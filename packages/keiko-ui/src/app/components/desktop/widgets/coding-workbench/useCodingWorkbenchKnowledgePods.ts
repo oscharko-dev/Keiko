@@ -2,34 +2,56 @@
 
 import { useState } from "react";
 import type { CodingWorkbenchKnowledgeScope } from "@oscharko-dev/keiko-contracts";
+import { CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import type { CapsuleListEntry, CapsuleSetListEntry } from "@/lib/local-knowledge-api";
 
-import { isReadyCapsule, useKnowledgeCatalog } from "../../knowledge-catalog";
-import type { KnowledgePodSelectionMenu } from "../../ConnectorsMenu";
-import type { PodChoice } from "../../useJiraPodChoices";
+import {
+  isReadyCapsule,
+  isReadyCapsuleSet,
+  modelMayReadKnowledgePod,
+  useKnowledgeCatalog,
+} from "../../knowledge-catalog";
+import type { KnowledgePodChoice, KnowledgePodSelectionMenu } from "../../ConnectorsMenu";
 
 const NO_BOUND_SCOPES: readonly [] = [];
 const CAPSULE = "capsule:";
 const CAPSULE_SET = "capsule-set:";
 
-/** Every listed Pod, capsules first: a capsule is ready once indexed, a set once it holds one. */
+/**
+ * Every listed Pod, capsules first, judged by the rule a run's start applies: a Pod is offered when
+ * it (or every member of a Set) is ready AND its policy lets a model read its content. The server
+ * still revalidates the selection at start, for a change made after it was chosen.
+ */
 export function knowledgePodChoices(
   capsules: readonly CapsuleListEntry[],
   capsuleSets: readonly CapsuleSetListEntry[],
-): readonly PodChoice[] {
+): readonly KnowledgePodChoice[] {
   return [
-    ...capsules.map((capsule) => ({
-      id: `${CAPSULE}${capsule.id}`,
-      name: capsule.displayName,
-      ready: isReadyCapsule(capsule),
-    })),
-    ...capsuleSets.map((set) => ({
-      id: `${CAPSULE_SET}${set.id}`,
-      name: set.displayName,
-      ready: set.capsuleCount > 0,
-    })),
+    ...capsules.map((capsule) =>
+      knowledgePodChoice(`${CAPSULE}${capsule.id}`, capsule, isReadyCapsule(capsule)),
+    ),
+    ...capsuleSets.map((set) =>
+      knowledgePodChoice(`${CAPSULE_SET}${set.id}`, set, isReadyCapsuleSet(set)),
+    ),
   ];
+}
+
+function knowledgePodChoice(
+  id: string,
+  entry: CapsuleListEntry | CapsuleSetListEntry,
+  ready: boolean,
+): KnowledgePodChoice {
+  // Without the server's summary the policy is unknown, and the server's default for a Pod without
+  // one denies model reading: such a Pod is not offered until its summary is known.
+  const known = entry.knowledgePod !== undefined;
+  const policyDenied = known && !modelMayReadKnowledgePod(entry);
+  return {
+    id,
+    name: entry.displayName,
+    ready: known && ready && !policyDenied,
+    ...(policyDenied ? { unavailable: "policy-denied" as const } : {}),
+  };
 }
 
 /** The start request's selection for the switched-on Pods; an unknown key adds nothing. */
@@ -67,12 +89,18 @@ export function useCodingWorkbenchKnowledgePods(): {
       selected,
       loading: catalog.loading,
       failed,
+      limit: CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
       onToggle: (podId, on): void => {
-        setPicked((current) =>
-          on
-            ? [...current.filter((key) => key !== podId), podId]
-            : current.filter((key) => key !== podId),
-        );
+        setPicked((current) => {
+          const others = current.filter((key) => key !== podId);
+          if (!on) return others;
+          // A run reads at most the contract's number of Pods: one more is never added, and the
+          // person's own selection is never cut.
+          const live = others.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
+          return live.length >= CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX
+            ? current
+            : [...others, podId];
+        });
       },
     },
     knowledgeScopes: selected.length === 0 ? undefined : knowledgeScopesOf(selected),

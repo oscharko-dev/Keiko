@@ -32,6 +32,7 @@ function capsule(id: string, lifecycleState = "ready"): CapsuleListEntry {
     lifecycleState,
     sourceCount: 1,
     updatedAt: 1,
+    knowledgePod: { readiness: lifecycleState, deniedModelOperations: [] },
   } as unknown as CapsuleListEntry;
 }
 function set(id: string, capsuleCount = 2): CapsuleSetListEntry {
@@ -40,6 +41,10 @@ function set(id: string, capsuleCount = 2): CapsuleSetListEntry {
     displayName: `Set ${id}`,
     capsuleCount,
     composedAt: 1,
+    knowledgePod: {
+      readiness: capsuleCount > 0 ? "ready" : "unavailable",
+      deniedModelOperations: [],
+    },
   } as unknown as CapsuleSetListEntry;
 }
 
@@ -103,5 +108,71 @@ describe("Knowledge Pods for the next Coding run", () => {
     const { result } = renderHook(() => useCodingWorkbenchKnowledgePods());
     result.current.reload();
     expect(mocks.catalog.refreshOnPickerOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers neither a sealed ready capsule nor a set with a stale member", () => {
+    const sealed = {
+      ...capsule("sealed"),
+      knowledgePod: { deniedModelOperations: ["rawContentRelease"] },
+    } as unknown as CapsuleListEntry;
+    const noSynthesis = {
+      ...capsule("quiet"),
+      knowledgePod: { deniedModelOperations: ["answerSynthesis"] },
+    } as unknown as CapsuleListEntry;
+    const staleMember = {
+      ...set("mixed"),
+      knowledgePod: { readiness: "stale", deniedModelOperations: [] },
+    } as unknown as CapsuleSetListEntry;
+    const readySet = {
+      ...set("good"),
+      knowledgePod: { readiness: "degraded", deniedModelOperations: [] },
+    } as unknown as CapsuleSetListEntry;
+    // A set's policy is resolved across its members: one sealed member seals the set.
+    const sealedMember = {
+      ...set("sealed"),
+      knowledgePod: { readiness: "ready", deniedModelOperations: ["answerSynthesis"] },
+    } as unknown as CapsuleSetListEntry;
+    expect(
+      knowledgePodChoices([sealed, noSynthesis], [staleMember, readySet, sealedMember]),
+    ).toEqual([
+      { id: "capsule:sealed", name: "Pod sealed", ready: false, unavailable: "policy-denied" },
+      { id: "capsule:quiet", name: "Pod quiet", ready: false, unavailable: "policy-denied" },
+      { id: "capsule-set:mixed", name: "Set mixed", ready: false },
+      { id: "capsule-set:good", name: "Set good", ready: true },
+      { id: "capsule-set:sealed", name: "Set sealed", ready: false, unavailable: "policy-denied" },
+    ]);
+  });
+
+  it("offers no Pod or set whose summary the server did not send", () => {
+    const { knowledgePod: _pod, ...bareCapsule } = capsule("bare");
+    const { knowledgePod: _set, ...bareSet } = set("bare");
+    expect(knowledgePodChoices([bareCapsule], [bareSet])).toEqual([
+      { id: "capsule:bare", name: "Pod bare", ready: false },
+      { id: "capsule-set:bare", name: "Set bare", ready: false },
+    ]);
+  });
+
+  it("takes at most the contract's number of Pods and never cuts the person's selection", () => {
+    mocks.catalog = {
+      ...mocks.catalog,
+      capsules: Array.from({ length: 17 }, (_, index) => capsule(`p${String(index)}`)),
+      capsuleSets: [],
+    };
+    const { result } = renderHook(() => useCodingWorkbenchKnowledgePods());
+    expect(result.current.menu.limit).toBe(16);
+    act(() => {
+      for (let index = 0; index < 17; index += 1) {
+        result.current.menu.onToggle(`capsule:p${String(index)}`, true);
+      }
+    });
+    expect(result.current.menu.selected).toHaveLength(16);
+    expect(result.current.menu.selected).not.toContain("capsule:p16");
+    act(() => {
+      result.current.menu.onToggle("capsule:p0", false);
+      result.current.menu.onToggle("capsule:p16", true);
+    });
+    expect(result.current.menu.selected).toHaveLength(16);
+    expect(result.current.menu.selected).toContain("capsule:p16");
+    expect(result.current.knowledgeScopes).toHaveLength(16);
   });
 });

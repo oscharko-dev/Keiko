@@ -463,6 +463,7 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     selected: [],
     loading: false,
     failed: false,
+    limit: 16,
     onToggle: vi.fn(),
     ...overrides,
   });
@@ -490,6 +491,52 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     expect(onToggle).toHaveBeenLastCalledWith("capsule:specs", false);
     expect(await axe(container)).toHaveNoViolations();
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("disables only the unchecked switches at the limit and says how to free a place", async () => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          knowledge: knowledge({ limit: 1, selected: ["capsule:specs"] }),
+        })}
+      />,
+    );
+    const panel = await openMenu(user, "Connectors: 1 active");
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    const chosen = within(section).getByRole("switch", { name: /Product specs/ });
+    expect(chosen).toBeChecked();
+    expect(chosen).toBeEnabled();
+    expect(within(section).getByRole("switch", { name: /All requirements/ })).toBeDisabled();
+    expect(chosen).toHaveAccessibleDescription(
+      "Limit: 1 Knowledge Pods per task. Switch one off to choose another.",
+    );
+  });
+
+  it("names a Pod whose policy keeps models from reading it", async () => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          knowledge: knowledge({
+            pods: [
+              {
+                id: "capsule:sealed",
+                name: "Sealed specs",
+                ready: false,
+                unavailable: "policy-denied",
+              },
+            ],
+          }),
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    const sealed = within(panel).getByRole("switch", { name: /Sealed specs/ });
+    expect(sealed).toBeDisabled();
+    expect(sealed).toHaveTextContent("Its policy keeps models from reading it");
   });
 
   it("says when there are no Pods, and disables every switch when the list failed", async () => {

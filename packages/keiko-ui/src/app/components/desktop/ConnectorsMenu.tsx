@@ -24,12 +24,27 @@ export interface GitHubPodSelectionMenu {
   readonly onChange: (podId: string | null) => void;
 }
 
+/** A Knowledge Pod as the menu offers it; `unavailable` names why a listed Pod cannot be used. */
+export interface KnowledgePodChoice extends PodChoice {
+  readonly unavailable?: "policy-denied";
+}
+
 export interface KnowledgePodSelectionMenu {
-  readonly pods: readonly PodChoice[];
+  readonly pods: readonly KnowledgePodChoice[];
   readonly selected: readonly string[];
   readonly loading: boolean;
   readonly failed: boolean;
+  /** How many Pods one task may read; at the limit only switching one off frees a place. */
+  readonly limit: number;
   readonly onToggle: (podId: string, on: boolean) => void;
+}
+
+function knowledgePodHint(
+  pod: KnowledgePodChoice,
+  t: ReturnType<typeof useTranslate>,
+): string | undefined {
+  if (pod.unavailable === "policy-denied") return t("chat.connectors.knowledgePolicyDenied");
+  return pod.ready ? undefined : t("chat.connectors.knowledgeNotReady");
 }
 
 export interface ConnectorsMenuProps {
@@ -317,6 +332,26 @@ function GitHubPodSection({
   );
 }
 
+// The section's help: at the limit it says how to free a place, otherwise what the task reads.
+function KnowledgePodHelp({
+  id,
+  atLimit,
+  limit,
+}: {
+  readonly id: string;
+  readonly atLimit: boolean;
+  readonly limit: number;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <p id={id} className={styles.cmpEmpty}>
+      {atLimit
+        ? t("chat.connectors.knowledgeLimit", { limit })
+        : t("chat.connectors.knowledgeHelp")}
+    </p>
+  );
+}
+
 function KnowledgePodSection({
   menu,
   busy,
@@ -329,6 +364,7 @@ function KnowledgePodSection({
   const t = useTranslate();
   const helpId = useId();
   const chosen = new Set(menu.selected);
+  const atLimit = chosen.size >= menu.limit;
   return (
     <section className={styles.cmpSection} aria-label={t("chat.connectors.knowledge")}>
       <SectionHeader
@@ -349,9 +385,9 @@ function KnowledgePodSection({
             key={pod.id}
             label={pod.name}
             checked={on}
-            disabled={busy || menu.failed || (!pod.ready && !on)}
+            disabled={busy || menu.failed || (!on && (!pod.ready || atLimit))}
             tone={pod.ready ? "connected" : "attention"}
-            hint={pod.ready ? undefined : t("chat.connectors.knowledgeNotReady")}
+            hint={knowledgePodHint(pod, t)}
             describedBy={helpId}
             onToggle={(next) => {
               menu.onToggle(pod.id, next);
@@ -360,9 +396,7 @@ function KnowledgePodSection({
         );
       })}
       {menu.pods.length === 0 ? null : (
-        <p id={helpId} className={styles.cmpEmpty}>
-          {t("chat.connectors.knowledgeHelp")}
-        </p>
+        <KnowledgePodHelp id={helpId} atLimit={atLimit} limit={menu.limit} />
       )}
     </section>
   );

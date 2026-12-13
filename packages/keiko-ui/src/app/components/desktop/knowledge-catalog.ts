@@ -279,6 +279,32 @@ export function isReadyCapsule(capsule: CapsuleListEntry): boolean {
   return capsule.lifecycleState === "ready";
 }
 
+// The pod-set readiness projection (keiko-local-knowledge `setReadiness`) is `ready`/`degraded`
+// exactly when every member is itself ready, and `draft`/`indexing`/`stale`/`error`/`unavailable`
+// otherwise, with a member-less set projecting `unavailable`.
+const READY_SET_READINESS: ReadonlySet<string> = new Set(["ready", "degraded"]);
+
+/**
+ * A Knowledge Pod Set is ready when the same rule as for a Pod holds for every member. Without a
+ * summary echoed by the server the member count is the only signal available, and withholding
+ * every set on a missing-metadata response would hide sets that are in fact usable; the server
+ * still revalidates every member when the set is used.
+ */
+export function isReadyCapsuleSet(set: CapsuleSetListEntry): boolean {
+  if (set.capsuleCount <= 0) return false;
+  const readiness = set.knowledgePod?.readiness;
+  return readiness === undefined || READY_SET_READINESS.has(readiness);
+}
+
+/**
+ * Whether a model may read a Pod's or Set's content: a policy that denies answer synthesis or the
+ * release of raw content (a sealed Pod) is refused wherever a model would read it.
+ */
+export function modelMayReadKnowledgePod(entry: CapsuleListEntry | CapsuleSetListEntry): boolean {
+  const denied = entry.knowledgePod?.deniedModelOperations ?? [];
+  return !denied.includes("answerSynthesis") && !denied.includes("rawContentRelease");
+}
+
 // A ready pod is named bare, so it has no state label.
 const CAPSULE_STATE_LABEL_KEYS: Readonly<
   Record<Exclude<CapsuleLifecycleState, "ready">, MessageKey>
