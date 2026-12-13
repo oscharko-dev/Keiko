@@ -7,6 +7,7 @@ import { autonomyOptions } from "./autonomyOptions";
 import { useContextDisclosure } from "./useContextDisclosure";
 import type { McpServerChoice } from "./useMcpServerChoices";
 import type { PodChoice } from "./useJiraPodChoices";
+import { jiraFailureKey } from "./jiraFailureText";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -46,6 +47,8 @@ export interface ConnectorsMenuProps {
   readonly loading: boolean;
   readonly busy: boolean;
   readonly failed: boolean;
+  /** The closed code of the failed change, when it came with one: it decides the sentence. */
+  readonly failureCode?: string | undefined;
   readonly mode?: ConnectorsMenuMode | undefined;
   readonly onServersChange: (selection: readonly string[] | null) => void;
   readonly onPodChange: (podId: string | null) => void;
@@ -436,7 +439,7 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
       {props.mode === undefined ? null : <ModeSection mode={props.mode} busy={props.busy} />}
       {props.failed ? (
         <p role="alert" className={styles.cmpError}>
-          {t("chat.connectors.failed")}
+          {t(jiraFailureKey(props.failureCode, "chat.connectors.failed"))}
         </p>
       ) : null}
     </>

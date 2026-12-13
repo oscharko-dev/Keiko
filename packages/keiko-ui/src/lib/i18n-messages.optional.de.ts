@@ -3557,6 +3557,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Änderung wurde vorgenommen. Der Vorgang verletzt bereits diese Vorlagenregeln in Feldern, die diese Änderung nicht berührt hat. Bitte Keiko, sie zu beheben, oder korrigiere sie in Jira.",
   "chat.jira.outcome.failure.releaseScope":
     "Anhänge gehören nicht zu diesem Release, deshalb wurde in Jira nichts geändert. Beschreibe die Datei stattdessen in einem Kommentar oder füge sie direkt in Jira hinzu.",
+  "chat.jira.failure.unavailable":
+    "Diese Anfrage ist nicht mehr verfügbar. Sie wurde bereits entschieden, ist abgelaufen oder wurde zurückgezogen. Lade den Chat neu und prüfe den Stand in Jira.",
+  "chat.jira.failure.invalid":
+    "Keiko konnte das so nicht annehmen. Prüfe die Eingaben und versuche es noch einmal.",
+  "chat.jira.failure.tooLarge":
+    "Das ist zu groß zum Senden. Verkleinere die Auswahl und versuche es noch einmal.",
+  "chat.jira.failure.connection":
+    "Die Jira-Verbindung ist nicht bereit. Öffne das Fenster Lokales Wissen und verifiziere die Verbindung.",
+  "chat.jira.failure.authentication":
+    "Jira hat das Token dieser Verbindung abgelehnt. Öffne das Fenster Lokales Wissen und ersetze das Token am Jira Pod.",
   "chat.jira.tool": "Jira-Aktion",
   "chat.jira.catalog.discover": "Jira-Aktionen finden",
   "chat.jira.catalog.describe": "Jira-Aktionen auswählen",

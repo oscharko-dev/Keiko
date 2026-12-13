@@ -18,6 +18,7 @@ import {
   type GitHubPodsCatalog,
 } from "./useGitHubPodChoices";
 import { usePodChoices } from "./useJiraPodChoices";
+import { jiraConnectorFailureCode, jiraFailureCode } from "./jiraFailureText";
 import { useMcpServerChoices } from "./useMcpServerChoices";
 import { beginChatConnectorEvidence } from "./chat-connector-evidence";
 
@@ -114,10 +115,15 @@ function useChatConnectorPatch(
   chat: Chat,
   publication: ChatPublication,
   persist: typeof updateGroundingScopes,
-): { busy: boolean; failed: boolean; submit: (patch: UpdateChatInput) => void } {
+): {
+  busy: boolean;
+  failed: boolean;
+  failureCode: string | undefined;
+  submit: (patch: UpdateChatInput) => void;
+} {
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [failedChat, setFailedChat] = useState<string>();
+  const [failedChat, setFailedChat] = useState<{ chatId: string; code: string | undefined }>();
   const submit = (patch: UpdateChatInput): void => {
     if (locked.current) return;
     locked.current = true;
@@ -129,14 +135,15 @@ function useChatConnectorPatch(
       .catch((error: unknown) => {
         evidence.settle("failed");
         reportConnectorFailure("Chat connector selection failed.", error);
-        setFailedChat(chat.id);
+        setFailedChat({ chatId: chat.id, code: jiraFailureCode(error) });
       })
       .finally(() => {
         locked.current = false;
         setBusy(false);
       });
   };
-  return { busy, failed: failedChat === chat.id, submit };
+  const failure = failedChat?.chatId === chat.id ? failedChat : undefined;
+  return { busy, failed: failure !== undefined, failureCode: failure?.code, submit };
 }
 
 function selectedChatToolMode(chat: Chat): NonNullable<Chat["toolMode"]> {
@@ -160,12 +167,23 @@ function useCanonicalChatRefresh(publication: ChatPublication): void {
 function connectorFeedback(
   servers: Pick<ReturnType<typeof useMcpServerChoices>, "loading" | "failed">,
   pods: Pick<ReturnType<typeof usePodChoices>, "loading" | "failed">,
-  patch: { readonly busy: boolean; readonly failed: boolean },
-): { readonly loading: boolean; readonly busy: boolean; readonly failed: boolean } {
+  patch: {
+    readonly busy: boolean;
+    readonly failed: boolean;
+    readonly failureCode?: string | undefined;
+  },
+): {
+  readonly loading: boolean;
+  readonly busy: boolean;
+  readonly failed: boolean;
+  readonly failureCode: string | undefined;
+} {
   return {
     loading: servers.loading || pods.loading,
     busy: patch.busy,
     failed: patch.failed || servers.failed || pods.failed,
+    // Only the change's own refusal names a code; a list that did not load keeps the general text.
+    failureCode: patch.failed ? jiraConnectorFailureCode(patch.failureCode) : undefined,
   };
 }
 

@@ -44,6 +44,7 @@ import { jiraDraftExcluded, jiraDraftTree } from "./jiraDraftTree";
 import { JiraNamesContext, withApprovalProjects, type JiraNames } from "./jiraNames";
 import { jiraNamesBinding } from "./jiraFieldChoices";
 import { useJiraDecision } from "./useJiraDecision";
+import { jiraFailureKey } from "./jiraFailureText";
 import { useStagedJiraDraft, type StagedJiraDraft } from "./useStagedJiraDraft";
 import styles from "./JiraChatTools.module.css";
 
@@ -109,7 +110,9 @@ function WriteApprovalActions({
   const labels = writeDecisionLabels(state.view);
   return (
     <>
-      {state.failed ? <p role="alert">{t("chat.jira.writeApproval.failed")}</p> : null}
+      {state.failed ? (
+        <p role="alert">{t(jiraFailureKey(state.failureCode, "chat.jira.writeApproval.failed"))}</p>
+      ) : null}
       {pending ? (
         <JiraDecisionActions
           disabled={!state.verified || state.busy || state.uncertain}
@@ -303,13 +306,19 @@ function useRevealWhileDecidable(decidable: boolean): RefObject<HTMLElement | nu
 }
 
 /** A staged draft that is not shown cannot be approved: the human would not see what it covers. */
-function StagedDraftNote({ status }: { readonly status: "loading" | "unavailable" }): ReactNode {
+function StagedDraftNote({
+  status,
+  code,
+}: {
+  readonly status: "loading" | "unavailable";
+  readonly code?: string | undefined;
+}): ReactNode {
   const t = useTranslate();
   if (status === "loading")
     return <output className={styles.cmpDraftNote}>{t("chat.jira.draft.loading")}</output>;
   return (
     <p role="alert" className={styles.cmpDraftNote}>
-      {t("chat.jira.draft.unavailable")}
+      {t(jiraFailureKey(code, "chat.jira.draft.unavailable"))}
     </p>
   );
 }
@@ -623,7 +632,12 @@ function ApprovalContent({
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.
   if (staged.status === "unavailable" && !decidable) return null;
   if (staged.status === "loading" || staged.status === "unavailable")
-    return <StagedDraftNote status={staged.status} />;
+    return (
+      <StagedDraftNote
+        status={staged.status}
+        code={staged.status === "unavailable" ? staged.code : undefined}
+      />
+    );
   if (draft.tree !== undefined)
     return (
       <JiraDraftPreview

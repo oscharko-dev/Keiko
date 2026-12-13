@@ -3370,6 +3370,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The change was made. The issue already breaks these template rules in fields this change did not touch. Ask Keiko to repair them, or fix them in Jira.",
   "chat.jira.outcome.failure.releaseScope":
     "Attachments are not part of this release, so nothing was changed in Jira. Describe the file in a comment instead, or add it in Jira itself.",
+  "chat.jira.failure.unavailable":
+    "This request is no longer available. It was already decided, has expired or was withdrawn. Reload the chat and check the state in Jira.",
+  "chat.jira.failure.invalid":
+    "Keiko could not accept this as it is. Check the entries and try again.",
+  "chat.jira.failure.tooLarge": "This is too large to send. Reduce the selection and try again.",
+  "chat.jira.failure.connection":
+    "The Jira connection is not ready. Open the Local Knowledge window and verify the connection.",
+  "chat.jira.failure.authentication":
+    "Jira rejected the token of this connection. Open the Local Knowledge window and replace the token on the Jira Pod.",
   "chat.jira.tool": "Jira action",
   "chat.jira.catalog.discover": "Find Jira actions",
   "chat.jira.catalog.describe": "Select Jira actions",
