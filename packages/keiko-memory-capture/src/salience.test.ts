@@ -824,6 +824,13 @@ describe("extractSalientMemories", () => {
     "I almost went with cork.",
     "I almost went for cork.",
     "Ich habe mich beinahe dafür entschieden, Kork zu nehmen.",
+    "Ich habe mich fast endgültig für Kork entschieden.",
+    "Ich habe mich beinahe ganz für Kork entschieden.",
+    "Ich habe mich für Kork fast endgültig entschieden.",
+    "Ich entschied mich fast endgültig für Kork.",
+    "I almost definitely chose cork.",
+    "Beinahe habe ich mich für Kork entschieden.",
+    "Fast hätte ich Kork gewählt.",
   ])("learns no choice that nearly happened, from any path (%s)", async (text) => {
     const claim = text.slice(0, -1);
     expect(await learn(text, [])).toEqual([]);
@@ -840,6 +847,11 @@ describe("extractSalientMemories", () => {
     ["Ich habe mich für Kork entschieden, fast für alle Räume.", "decision"],
     ["I almost chose cork, but in the end I chose wool.", "decision"],
     ["I chose cork and almost picked wool too.", "decision"],
+    ["Ich habe mich endgültig für Kork entschieden.", "decision"],
+    ["Ich habe mich ganz für Kork entschieden.", "decision"],
+    ["Ich habe mich endgültig für die fast neuen Möbel entschieden.", "decision"],
+    ["Ich habe mich fast immer für Tee entschieden.", "decision"],
+    ["Ich habe mich entschieden, fast für alle Räume.", "decision"],
   ])("keeps a near-miss word that belongs to the option or a habit (%s)", async (text, type) => {
     const claim = text.slice(0, -1);
     expect(bodies(await learn(text, [fact(claim, claim, { type })]))).toEqual([claim]);

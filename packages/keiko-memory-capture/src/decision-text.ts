@@ -477,7 +477,26 @@ const NEAR_MISS_WORDS: ReadonlySet<string> = new Set([
   "fast",
   "nahezu",
 ]);
-const NEAR_MISS_FILLERS: ReadonlySet<string> = new Set(["have", "had", "schon"]);
+// Words that may stand between the near-miss word and what it bends: an auxiliary, or a qualifier
+// of the choice itself ("fast endgültig", "almost definitely").
+const NEAR_MISS_FILLERS: ReadonlySet<string> = new Set([
+  "have",
+  "had",
+  "schon",
+  "already",
+  "completely",
+  "definitely",
+  "entirely",
+  "finally",
+  "fully",
+  "really",
+  "definitiv",
+  "endgültig",
+  "ganz",
+  "komplett",
+  "sicher",
+  "wirklich",
+]);
 const REFLEXIVE_OPTION_WORDS: ReadonlySet<string> = new Set(["für", "fuer", "dafür", "dafuer"]);
 const CHOICE_PHRASES: ReadonlySet<string> = new Set(["went with", "went for", "settled on"]);
 // How far "mich" may stand before the near-miss word ("mich in diesem Projekt fast für").
@@ -494,23 +513,36 @@ function afterFillers(words: readonly string[], index: number): number {
   return next;
 }
 
-// The near-miss word stands inside "mich … für": "mich" close before it and no "für" between.
-function inReflexiveChoice(words: readonly string[], index: number): boolean {
-  const before = words.slice(Math.max(0, index - REFLEXIVE_REACH), index);
-  const mich = before.lastIndexOf("mich");
-  return mich >= 0 && !before.slice(mich).some((word) => REFLEXIVE_OPTION_WORDS.has(word));
+// Where "mich" stands close before the near-miss word with no "für" between, or -1.
+function reflexiveBefore(words: readonly string[], index: number): number {
+  const from = Math.max(0, index - REFLEXIVE_REACH);
+  const mich = words.lastIndexOf("mich", index - 1);
+  if (mich < from) return -1;
+  return words.slice(mich, index).some((word) => REFLEXIVE_OPTION_WORDS.has(word)) ? -1 : mich;
+}
+
+// A fronted German perfect: "Beinahe habe ich mich für Kork entschieden".
+const FRONTED_AUXILIARIES: ReadonlySet<string> = new Set(["habe", "hab", "hatte", "hätte"]);
+const INVERTED_SUBJECTS: ReadonlySet<string> = new Set(["ich", "wir"]);
+
+function frontsPerfect(words: readonly string[], index: number): boolean {
+  return (
+    FRONTED_AUXILIARIES.has(words[index + 1] ?? "") && INVERTED_SUBJECTS.has(words[index + 2] ?? "")
+  );
 }
 
 // The choice verb a near-miss word bends, if any.
 function bentVerb(words: readonly string[], verbs: readonly number[], index: number): number {
   const next = afterFillers(words, index);
   if (verbs.includes(next)) return next;
-  if (!REFLEXIVE_OPTION_WORDS.has(words[next] ?? "") || !inReflexiveChoice(words, index)) return -1;
-  // "Ich entschied mich beinahe für Kork" bends the verb before it, "Ich habe mich fast für Kork
-  // entschieden" the one after it.
-  for (let verb = index - 1; verb >= Math.max(0, index - REFLEXIVE_REACH); verb -= 1) {
-    if (verbs.includes(verb)) return verb;
-  }
+  if (frontsPerfect(words, index)) return verbs.find((verb) => verb > index) ?? -1;
+  const mich = reflexiveBefore(words, index);
+  if (mich < 0 || !REFLEXIVE_OPTION_WORDS.has(words[next] ?? "")) return -1;
+  // "Ich entschied mich beinahe für Kork" bends the verb just before "mich", "Ich habe mich fast
+  // für Kork entschieden" the one after "für". A verb between "mich" and the near-miss word
+  // ("mich entschieden, fast für alle Räume") is a choice already made.
+  if (verbs.some((verb) => verb > mich && verb < index)) return -1;
+  if (verbs.includes(mich - 1)) return mich - 1;
   return verbs.find((verb) => verb > next) ?? -1;
 }
 
