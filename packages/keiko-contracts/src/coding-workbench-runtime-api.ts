@@ -1437,7 +1437,7 @@ export type CodingWorkbenchContextUsage =
       readonly updatedAt: string;
     };
 
-export const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
+const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
   "memory-pressure",
   "in-flight-starts",
   "observation-unavailable",
