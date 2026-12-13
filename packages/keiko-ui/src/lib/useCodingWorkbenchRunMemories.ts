@@ -29,6 +29,18 @@ const NONE: CodingWorkbenchRunMemoriesView = Object.freeze({ memories: [], parti
  */
 export const RUN_MEMORIES_REVALIDATE_MS = 30_000;
 
+/**
+ * How long one read (pairing plus the request) may take before it counts as unavailable: shorter
+ * than the revalidation pause, so a stalled read ends before the next confirmation is due.
+ */
+export const RUN_MEMORIES_READ_DEADLINE_MS = 10_000;
+
+/**
+ * How long a confirmed list is shown without a newer confirmation: one revalidation pause plus one
+ * read deadline. A stalled or superseded read can never extend it.
+ */
+export const RUN_MEMORIES_FRESH_MS = RUN_MEMORIES_REVALIDATE_MS + RUN_MEMORIES_READ_DEADLINE_MS;
+
 /** The first pause before a failed read is tried again; it doubles up to the revalidation pause. */
 export const RUN_MEMORIES_RETRY_MS = 2_000;
 
@@ -44,13 +56,37 @@ export function runMemoriesRetryDelayMs(failures: number): number {
 /**
  * The memories one run used, as read under one view key; empty while unknown or unpaired.
  * `failures` counts the reads in a row that could not reach the server for this key: an
- * unavailable read, unlike a confirmed empty list, is tried again.
+ * unavailable read, unlike a confirmed empty list, is tried again. `confirmedAt` is when the server
+ * last confirmed `view` (epoch ms), bounding how long it is shown.
  */
 interface RunMemories {
   readonly key: string | undefined;
   readonly view: CodingWorkbenchRunMemoriesView;
   readonly failures: number;
+  readonly confirmedAt: number;
 }
+
+/** Whether the confirmation at `confirmedAt` is older than {@link RUN_MEMORIES_FRESH_MS}. */
+function useExpired(confirmedAt: number): boolean {
+  const [expiredAt, setExpiredAt] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    // Nothing confirmed, nothing shown: no expiry to schedule.
+    if (confirmedAt === 0) return;
+    const remaining = confirmedAt + RUN_MEMORIES_FRESH_MS - Date.now();
+    const timer = setTimeout(
+      () => {
+        setExpiredAt(confirmedAt);
+      },
+      Math.max(remaining, 0),
+    );
+    return (): void => {
+      clearTimeout(timer);
+    };
+  }, [confirmedAt]);
+  return expiredAt === confirmedAt;
+}
+
+const UNREAD = Object.freeze({ key: undefined, view: NONE, failures: 0, confirmedAt: 0 });
 
 /** Counts memory changes made anywhere in this window: a Forget, an edit, a clear, memory off. */
 function useMemoryVaultChanges(): number {
@@ -106,8 +142,9 @@ function useRetryTick(failures: number): number {
  * the run, the established app session, and the memory changes seen in this window — so a new
  * session, a memory change or an unpaired read drops it at once and reads it again from the
  * server; a shown list is confirmed again on a bounded interval for changes made elsewhere, and a
- * failed read shows nothing rather than text the server could no longer confirm, then tries again
- * after a bounded, growing pause until the server answers.
+ * failed or stalled read (each read has a deadline) shows nothing rather than text the server could
+ * no longer confirm, then tries again after a bounded, growing pause until the server answers; a
+ * shown list expires {@link RUN_MEMORIES_FRESH_MS} after its last confirmation whatever happens.
  */
 export function useCodingWorkbenchRunMemories(input: {
   readonly runId: string | undefined;
@@ -121,10 +158,12 @@ export function useCodingWorkbenchRunMemories(input: {
     runId === undefined
       ? undefined
       : `${runId}:${String(redemptions)}:${String(changes)}:${String(unpaired)}`;
-  const [read, setRead] = useState<RunMemories>({ key: undefined, view: NONE, failures: 0 });
+  const [read, setRead] = useState<RunMemories>(UNREAD);
   const current = key !== undefined && read.key === key;
-  const shown = current ? read.view : NONE;
-  const tick = useRevalidationTick(shown.memories.length > 0);
+  const expired = useExpired(read.confirmedAt);
+  const shown = current && !expired ? read.view : NONE;
+  // Confirmation continues while the read list has entries, also once it expired from view.
+  const tick = useRevalidationTick(current && read.view.memories.length > 0);
   const retry = useRetryTick(current ? read.failures : 0);
 
   useEffect(() => {
@@ -134,8 +173,13 @@ export function useCodingWorkbenchRunMemories(input: {
       if (controller.signal.aborted) return;
       setRead((previous) =>
         view === undefined
-          ? { key, view: NONE, failures: previous.key === key ? previous.failures + 1 : 1 }
-          : { key, view, failures: 0 },
+          ? {
+              key,
+              view: NONE,
+              failures: previous.key === key ? previous.failures + 1 : 1,
+              confirmedAt: 0,
+            }
+          : { key, view, failures: 0, confirmedAt: Date.now() },
       );
     });
     return (): void => {
@@ -146,20 +190,51 @@ export function useCodingWorkbenchRunMemories(input: {
   return shown;
 }
 
+/** Settles with `work`, or rejects once `signal` aborts first (the read's deadline or supersession). */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = (): void => {
+      reject(
+        signal.reason instanceof Error ? signal.reason : new Error("run memories read aborted"),
+      );
+    };
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", abort);
+    });
+  });
+}
+
+/**
+ * One read under {@link RUN_MEMORIES_READ_DEADLINE_MS}. `undefined` means unavailable: a failure or
+ * an expired deadline, reported body-free. A superseded read also answers `undefined`, unreported;
+ * its caller ignores it.
+ */
 async function readRunMemories(
   runId: string,
-  signal: AbortSignal,
+  superseded: AbortSignal,
 ): Promise<CodingWorkbenchRunMemoriesView | undefined> {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    deadline.abort(new Error("run memories read deadline expired"));
+  }, RUN_MEMORIES_READ_DEADLINE_MS);
+  const signal = AbortSignal.any([superseded, deadline.signal]);
   try {
-    await codingAppSessionPairingSettled();
-    if (signal.aborted) return undefined;
-    const payload = await fetchCodingWorkbenchRunMemories(runId, { signal });
+    await untilAborted(codingAppSessionPairingSettled(), signal);
+    // The request also ends at the deadline when a transport does not honour the signal.
+    const payload = await untilAborted(fetchCodingWorkbenchRunMemories(runId, { signal }), signal);
     return { memories: payload.memories ?? [], partial: payload.partial === true };
   } catch (error) {
-    if (signal.aborted) return undefined;
+    if (superseded.aborted) return undefined;
     reportClientDiagnostic(`[keiko] run memories read failed: ${clientErrorSummary(error)}`, {
       correlationId: correlationIdOf(error),
     });
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }

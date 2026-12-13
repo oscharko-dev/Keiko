@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contracts";
 
 import {
+  RUN_MEMORIES_FRESH_MS,
+  RUN_MEMORIES_READ_DEADLINE_MS,
   RUN_MEMORIES_RETRY_MS,
   RUN_MEMORIES_REVALIDATE_MS,
   runMemoriesRetryDelayMs,
@@ -226,6 +228,131 @@ describe("useCodingWorkbenchRunMemories", () => {
       await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
       expect(fetchMock).toHaveBeenCalledTimes(4);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A read that never answers must not keep an excerpt on screen: it ends at its deadline and
+  // counts as unavailable, so the retry loop takes over.
+  it("ends a stalled confirmation at its deadline, clears the list and retries", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
+      );
+      await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+      fetchMock.mockReturnValueOnce(new Promise(() => undefined));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS);
+      });
+      expect(result.current.memories).toEqual([PRETTIER]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_READ_DEADLINE_MS);
+      });
+      expect(result.current.memories).toEqual([]);
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_RETRY_MS);
+      });
+      await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a stalled pairing at the deadline and reports it, then retries", async () => {
+    vi.useFakeTimers();
+    const diagnostics: string[] = [];
+    setClientDiagnosticWriter((message) => {
+      diagnostics.push(message);
+    });
+    try {
+      pairingSettledMock.mockReturnValueOnce(new Promise(() => undefined));
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_READ_DEADLINE_MS);
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(diagnostics.join("\n")).toContain("run memories read failed");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_RETRY_MS);
+      });
+      await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports nothing for a read superseded by unmounting", async () => {
+    const diagnostics: string[] = [];
+    setClientDiagnosticWriter((message) => {
+      diagnostics.push(message);
+    });
+    fetchMock.mockReturnValueOnce(new Promise(() => undefined));
+    const { unmount } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    unmount();
+    await Promise.resolve();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("enters the retry loop when the first read stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockReturnValueOnce(new Promise(() => undefined));
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_READ_DEADLINE_MS);
+      });
+      expect(result.current.memories).toEqual([]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_RETRY_MS);
+      });
+      await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Reads superseded before they answer never confirm anything: the shown list expires a bounded
+  // time after its last confirmation.
+  it("stops showing a list its freshness window no longer covers", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      fetchMock.mockReturnValue(new Promise(() => undefined));
+      const { result, rerender } = renderHook(
+        ({ refresh }: { readonly refresh: string }) =>
+          useCodingWorkbenchRunMemories({ runId: "run-1", refresh }),
+        { initialProps: { refresh: "r0" } },
+      );
+      await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+      const step = RUN_MEMORIES_READ_DEADLINE_MS / 2;
+      for (let elapsed = 0; elapsed < RUN_MEMORIES_FRESH_MS - step; elapsed += step) {
+        rerender({ refresh: `r${String(elapsed)}` });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(step);
+        });
+      }
+      expect(result.current.memories).toEqual([PRETTIER]);
+      rerender({ refresh: "last" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(step);
+      });
+      expect(result.current.memories).toEqual([]);
+    } finally {
+      fetchMock.mockReset();
       vi.useRealTimers();
     }
   });
