@@ -72,7 +72,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx",
-      "sha256": "fc12ae3063b30730ce30c1653ff0913df475374938ddbb0ea2f037dd2067d7ff"
+      "sha256": "b93213616af15875a481550a5162514e64d83b6c187466da1743e024088e82d5"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css",

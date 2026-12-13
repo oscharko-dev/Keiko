@@ -1308,4 +1308,5 @@ The real BFF outage journey pairs its browser before reading protected state and
 launcher attestation in the same tab after restart. The Update window reloads authorized status
 after pairing and discards results from older reads. All nine Chromium cases passed in the Linux
 gates image with Node 26.13.1. The three generated records bind that run, and the Editor B1, B2 and
-B3 budget checks passed against the committed bundle record.
+B3 budget checks passed against the committed bundle record. The same nine cases and all three
+Editor checks passed again after the manual-install state handling was consolidated.

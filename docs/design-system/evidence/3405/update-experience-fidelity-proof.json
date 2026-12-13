@@ -71,7 +71,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx",
-      "sha256": "fc12ae3063b30730ce30c1653ff0913df475374938ddbb0ea2f037dd2067d7ff"
+      "sha256": "b93213616af15875a481550a5162514e64d83b6c187466da1743e024088e82d5"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-13T11:51:15.873Z",
+  "generatedAt": "2026-12-13T12:04:30.119Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {

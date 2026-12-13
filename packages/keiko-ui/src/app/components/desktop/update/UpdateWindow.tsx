@@ -1673,17 +1673,6 @@ function computePreviousManualTarget(
   return undefined;
 }
 
-function computeManualInstallVerified(
-  previousManualTarget: string | undefined,
-  report: UpdatePreflightReport,
-): boolean {
-  return (
-    previousManualTarget !== undefined &&
-    !report.updateAvailable &&
-    report.currentVersion === previousManualTarget
-  );
-}
-
 function applyReleaseNotesState(
   report: UpdatePreflightReport,
   setReleaseNotesReport: (report: UpdatePreflightReport) => void,
@@ -1693,22 +1682,25 @@ function applyReleaseNotesState(
   }
 }
 
-function applyVerifiedManualInstallState(
+function applyManualInstallState(
   previousManualTarget: string | undefined,
-  setVerifiedManualTargetVersion: (value: string | undefined) => void,
-  setManualInstructionsOpen: (open: boolean) => void,
-): void {
-  setVerifiedManualTargetVersion(previousManualTarget);
-  setManualInstructionsOpen(false);
-}
-
-function applyAvailableUpdateManualInstallState(
   report: UpdatePreflightReport,
   setVerifiedManualTargetVersion: (value: string | undefined) => void,
-): void {
+  setManualInstructionsOpen: (open: boolean) => void,
+): ManualInstallDisplayState {
+  if (
+    previousManualTarget !== undefined &&
+    !report.updateAvailable &&
+    report.currentVersion === previousManualTarget
+  ) {
+    setVerifiedManualTargetVersion(previousManualTarget);
+    setManualInstructionsOpen(false);
+    return "verified";
+  }
   if (report.updateAvailable) {
     setVerifiedManualTargetVersion(undefined);
   }
+  return "standard";
 }
 
 function portableInstallModeFeedback(
@@ -1816,10 +1808,6 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         const remediationKey = remediationProjectionKey(report, session);
         remediationProjectionRef.current = { key: remediationKey, report: remediation };
         remediationRefreshRequiredRef.current = false;
-        const manualInstallVerified = computeManualInstallVerified(previousManualTarget, report);
-        const manualInstallState: ManualInstallDisplayState = manualInstallVerified
-          ? "verified"
-          : "standard";
         const nextReadyState: Extract<LoadState, { status: "ready" }> = {
           status: "ready",
           report,
@@ -1831,15 +1819,12 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         setReconnecting(false);
         setPollFailures(0);
         applyReleaseNotesState(report, setReleaseNotesReport);
-        if (manualInstallVerified) {
-          applyVerifiedManualInstallState(
-            previousManualTarget,
-            setVerifiedManualTargetVersion,
-            setManualInstructionsOpen,
-          );
-        } else {
-          applyAvailableUpdateManualInstallState(report, setVerifiedManualTargetVersion);
-        }
+        const manualInstallState = applyManualInstallState(
+          previousManualTarget,
+          report,
+          setVerifiedManualTargetVersion,
+          setManualInstructionsOpen,
+        );
         if (manual) {
           setCheckFeedback(checkFeedbackMessage(report, session, manualInstallState, t));
         }
