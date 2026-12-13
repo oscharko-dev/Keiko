@@ -1,32 +1,9 @@
 // An abort-aware sleep shared by the Chat session's poll loops (GEN-PERF-CHAT-011), and the run
 // summary poll's timing: kept apart so the lazily loaded poll and the first-load session share it.
 
-// GEN-PERF-CHAT-011 — an abort-aware sleep: resolves after `ms`, or rejects immediately if the
-// signal aborts (or is already aborted), so a parked poll loop stops at the sleep edge instead of
-// burning the full delay before its next abort check.
-class PollAbortError extends Error {
-  public constructor() {
-    super("run-summary poll aborted");
-    this.name = "PollAbortError";
-  }
-}
-
-export function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  if (signal?.aborted === true) return Promise.reject(new PollAbortError());
-  return new Promise<void>((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      globalThis.clearTimeout(timer);
-      reject(new PollAbortError());
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-/** Waits `ms`; answers false at once when the signal aborts (or already has), never rejects. */
+// GEN-PERF-CHAT-011 — an abort-aware sleep: waits `ms`, and answers false at once when the signal
+// aborts (or already has), so a parked poll loop stops at the sleep edge instead of burning the full
+// delay before its next abort check. It never rejects: cancellation is an ordinary answer.
 export function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
   if (signal?.aborted === true) return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {

@@ -50,7 +50,6 @@ import {
   EDITOR_SIDEBAR_MIN_WIDTH,
   EDITOR_SIDEBAR_PERSISTED_MAX_WIDTH,
 } from "../editorSidebarSizing";
-import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { connectedScopeFingerprint, isConnectedScopeFingerprint } from "./workspaceScopeIdentity";

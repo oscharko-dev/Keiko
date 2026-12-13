@@ -634,7 +634,14 @@ async function reconcileImpl(
       reconciled.push(...group.map(carriedForward));
       continue;
     }
-    reconciled.push(...(await reconcileRepositoryGroup(ctx, adapter, group, correlationId)));
+    reconciled.push(
+      ...(await /* NOSONAR typescript:S9382 -- one repository at a time bounds the git spawns. */ reconcileRepositoryGroup(
+        ctx,
+        adapter,
+        group,
+        correlationId,
+      )),
+    );
   }
   return buildReport(ctx, reconciled, ctx.deps.now(), true);
 }
@@ -709,13 +716,14 @@ async function reconcileRepositoryGroup(
     // its whole operation and re-enters reconcileSingleInstance inside it (locking there would
     // self-deadlock), and that path already fetches its worktree list fresh immediately before use with
     // no intervening await, so it has no equivalent staleness gap to close.
-    const result = await reconcileOneOrCarryForward(
-      ctx,
-      adapter,
-      reachability,
-      instance,
-      correlationId,
-    );
+    const result =
+      await /* NOSONAR typescript:S9382 -- rows run in order: the reachability latch reads the previous row. */ reconcileOneOrCarryForward(
+        ctx,
+        adapter,
+        reachability,
+        instance,
+        correlationId,
+      );
     if (result !== undefined) reconciled.push(result);
   }
   return reconciled;

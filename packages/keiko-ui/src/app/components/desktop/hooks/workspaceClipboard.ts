@@ -4,7 +4,7 @@ import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import type { AppWindow, WindowCfgValue } from "../windows/types";
 import { clampWorkspaceGroupOrigin } from "../windowRecovery";
 import type { ViewportWorld } from "./useWorkspace.types";
-import { MAX_WORKSPACE_WINDOWS, sanitizePersistedWindows } from "./workspace-persistence";
+import { sanitizePersistedWindows } from "./workspace-persistence";
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 const WORKSPACE_CLIPBOARD_KIND = "keiko.workspace.windows";

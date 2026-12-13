@@ -118,7 +118,7 @@ import { electConversationDefault, isConversationEligibleModel } from "@/lib/typ
 import { formatUserError } from "../format-error";
 import { canonicalVoiceSha256Hex } from "./canonical-voice-hasher";
 import type { PendingDocument } from "./documentContext";
-import { abortableSleep } from "./abortable-sleep";
+import { sleepUnlessAborted } from "./abortable-sleep";
 export { RUN_SUMMARY_SYNC_INTERVAL_MS } from "./abortable-sleep";
 import type { PendingAttachmentPreparation } from "./chat-attachment-upload";
 import type {
@@ -3165,8 +3165,8 @@ async function canonicalReconciliationPayload(input: {
     )
   ) {
     try {
-      await abortableSleep(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, input.signal);
-      if (!input.current()) return payload;
+      const waited = await sleepUnlessAborted(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, input.signal);
+      if (!waited || !input.current()) return payload;
       payload = await read();
     } catch (error) {
       if (!input.signal.aborted && input.current())
