@@ -146682,7 +146682,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-learning.ts:673",
+      "site": "packages/keiko-server/src/memory-learning.ts:675",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
