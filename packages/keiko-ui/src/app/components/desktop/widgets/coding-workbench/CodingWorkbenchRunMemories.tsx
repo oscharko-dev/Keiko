@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contracts";
 import { useCodingWorkbenchRunMemories } from "@/lib/useCodingWorkbenchRunMemories";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
@@ -30,15 +31,17 @@ export function RunMemoriesView({
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  // One id per Workbench: parallel Workbenches render this disclosure side by side.
+  const labelId = useWorkbenchDomId()(MEMORIES_LABEL_ID);
   if (memories.length === 0) return null;
   return (
     <details className={styles["cmp-skills-disclosure"]}>
-      <summary className={styles["cmp-skills-summary"]} id={MEMORIES_LABEL_ID}>
+      <summary className={styles["cmp-skills-summary"]} id={labelId}>
         {t("codingWorkbench.memories.summary", { count: memories.length })}
         <DisclosureChevron />
       </summary>
       <p className={styles["cmp-skills-unavailable"]}>{t("codingWorkbench.memories.help")}</p>
-      <ul className={styles["cmp-skills-list"]} aria-labelledby={MEMORIES_LABEL_ID}>
+      <ul className={styles["cmp-skills-list"]} aria-labelledby={labelId}>
         {memories.map((memory) => (
           <li key={memory.memoryId} className={styles["cmp-skill-row"]}>
             <span className={styles["cmp-memory-text"]}>{memory.bodyExcerpt}</span>
