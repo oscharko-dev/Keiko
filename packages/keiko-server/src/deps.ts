@@ -979,7 +979,7 @@ interface CodingWorkbenchRunDependencies {
   readonly codingRunHost?: CodingRunHost | undefined;
   /** Exact owner and durable scope of a coding run. */
   readonly resolveCodingRun?: RunResolver | undefined;
-  readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]> | undefined;
+  readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
   readonly codingHistoryCompletionBlocked?: ((taskId: string) => boolean) | undefined;
   readonly hasLiveCodingRun?: (() => boolean) | undefined;
   readonly removeCodingRepository?: CodingWorkbenchRuntimeControl["removeRepository"] | undefined;
