@@ -30,7 +30,10 @@ const env = devServerEnv({
 });
 const egress = resolveOutboundHttpEgressConfig(undefined, env);
 // Only the route is under test here.
-const UNLOGGED = { log: { write: (): void => undefined }, logContext: {} };
+const UNLOGGED = {
+  log: { write: (): void => undefined },
+  logContext: { correlationId: undefined },
+};
 const REGISTRY_DIST_TAGS_URL =
   "https://registry.npmjs.org/-/package/%40oscharko-dev%2Fkeiko/dist-tags";
 

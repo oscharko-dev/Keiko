@@ -236,8 +236,8 @@ export interface GatewayFetchOptions extends RequestInit {
   // The enclosing operation's correlation id. Every line this call writes carries it, which is
   // what makes one of N concurrent in-flight requests identifiable as the stuck one. Stripped
   // from the options before they reach the transport — it never becomes a RequestInit field.
-  // Required for the same reason as `log`.
-  readonly logContext: ModelGatewayLogContext;
+  // Required for the same reason as `log`; a caller that has no id says so with `undefined`.
+  readonly logContext: ModelGatewayLogContext & { readonly correlationId: string | undefined };
 }
 
 type PreparedRequestInit = RequestInit &

@@ -6,5 +6,9 @@ export function unloggedGatewayFetch(
   url: string,
   options: Partial<GatewayFetchOptions> = {},
 ): Promise<Response> {
-  return gatewayFetch(url, { log: nullModelGatewayLogSink, logContext: {}, ...options });
+  return gatewayFetch(url, {
+    log: nullModelGatewayLogSink,
+    logContext: { correlationId: undefined },
+    ...options,
+  });
 }

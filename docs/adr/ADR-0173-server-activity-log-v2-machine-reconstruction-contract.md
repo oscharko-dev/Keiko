@@ -564,7 +564,8 @@ analyzed failure evidence, including bound seed data and safe failure-site frame
    counted as `port-unwired`, so a missed composition edge is visible instead of silent.
    Every production `gatewayFetch` call therefore names its sink and correlation id, including the
    update checks, the voice negotiations and the credential relays; `GatewayFetchOptions` requires
-   both, so the compiler refuses a call that leaves one out.
+   both, so the compiler refuses a call that leaves one out. A model adapter whose own caller gave no
+   sink passes the null sink, which counts the loss as `port-unwired`.
 5. It reports a failing sink once per sink instance, on the independent process-warning channel.
 
 A step that the code recovers from is `info`; the line that ends the attempt carries the `warn`. The

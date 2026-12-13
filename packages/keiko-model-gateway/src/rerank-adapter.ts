@@ -174,7 +174,7 @@ async function dispatch(
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),
       log: resolveLogSink(log),
-      logContext: logContext ?? {},
+      logContext: { ...logContext, correlationId: logContext?.correlationId },
     });
   } catch (error) {
     return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);

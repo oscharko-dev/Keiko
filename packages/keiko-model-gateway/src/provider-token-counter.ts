@@ -114,7 +114,7 @@ async function fetchTokenCount(
     signal,
     egress: provider.egress,
     log,
-    logContext: request.logContext ?? {},
+    logContext: { ...request.logContext, correlationId: request.logContext?.correlationId },
     fetchImpl,
   });
 }

@@ -207,6 +207,12 @@ describe("server-owned shared MCP OAuth", () => {
     await f.owner.token(server, "second-run");
     expect(f.correlations.length).toBeGreaterThan(signedIn);
     expect(new Set(f.correlations.slice(signedIn))).toEqual(new Set(["second-run"]));
+    // A run that joins a refresh under way does not take its requests over.
+    const refreshed = f.correlations.length;
+    vi.spyOn(Date, "now").mockReturnValue(later + 7_200_000);
+    await Promise.all([f.owner.token(server, "third-run"), f.owner.token(server, "joining-run")]);
+    expect(f.correlations.length).toBeGreaterThan(refreshed);
+    expect(new Set(f.correlations.slice(refreshed))).toEqual(new Set(["third-run"]));
   });
   it("cannot reuse cached tokens after custody was cleared and generation persistence failed", async () => {
     const f = fixture();

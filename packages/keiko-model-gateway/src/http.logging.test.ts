@@ -50,9 +50,18 @@ describe("gatewayFetch — activity log", () => {
   it("refuses a request without a log or a correlation at compile time", () => {
     const log = { write: (): void => undefined };
     expectTypeOf({ log }).not.toExtend<GatewayFetchOptions>();
-    expectTypeOf({ logContext: {} }).not.toExtend<GatewayFetchOptions>();
-    expectTypeOf({ log: undefined, logContext: {} }).not.toExtend<GatewayFetchOptions>();
-    expectTypeOf({ log, logContext: {} }).toExtend<GatewayFetchOptions>();
+    expectTypeOf({
+      logContext: { correlationId: "request-1" },
+    }).not.toExtend<GatewayFetchOptions>();
+    expectTypeOf({
+      log: undefined,
+      logContext: { correlationId: "request-1" },
+    }).not.toExtend<GatewayFetchOptions>();
+    expectTypeOf({ log, logContext: {} }).not.toExtend<GatewayFetchOptions>();
+    expectTypeOf({
+      log,
+      logContext: { correlationId: "request-1" },
+    }).toExtend<GatewayFetchOptions>();
   });
 
   // THE ATTEMPT LINE. Every other line in this module is written when the call RETURNS, so a
