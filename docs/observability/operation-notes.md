@@ -1782,9 +1782,12 @@ the wait is bounded only by the runtime's own MCP start plus listing bounds (`mc
 each status read by the time left. `outcome` is `ready` (no admitted server pending), `timed-out`
 (the runtime's own bounds passed and the prompt went on; a server still starting joins a later
 prompt), `cancelled` (Stop ended the wait; the prompt is never posted and the next turn waits
-again) or `unavailable` (the status read failed, with `frames` and `causeChain`;
-the prompt went on). `serverCount` and `pendingCount` are counts and `waitedMs` the wait; no server
-name, URL or status text. While servers start, the run's event stream carries
+again) or `unavailable` (the runtime answered that it has no such status, refused it or answered it
+malformed, with `frames` and `causeChain`; the prompt went on). A status read that failed for a
+moment (no loopback connection, a 5xx, 408 or 429 answer) is read again after the usual pause within
+the same bound and keeps the last known pending count; `failedReadCount` counts those reads and is
+present only when one happened. `serverCount` and `pendingCount` are counts and `waitedMs` the wait;
+no server name, URL or status text. While servers start, the run's event stream carries
 `native-mcp-starting-changed` with `startingMcpServerCount` (a count only), and 0 once the wait
 ended; a server set that was ready at once is never announced.
 

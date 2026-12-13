@@ -4,7 +4,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { OPENCODE_MCP_TIMEOUT } from "./opencodeLaunchProfile.js";
-import type { OpenCodeV2McpServer } from "./opencodeV2HttpClient.js";
+import { OpenCodeV2HttpStatusError, type OpenCodeV2McpServer } from "./opencodeV2HttpClient.js";
 
 /**
  * A native run's first prompt waits for the MCP servers the person selected (Codex review #6,
@@ -14,7 +14,10 @@ import type { OpenCodeV2McpServer } from "./opencodeV2HttpClient.js";
  * (`GET /api/mcp`) until no admitted server is pending. The runtime itself ends a server's start
  * at its own startup and listing bounds (`OPENCODE_MCP_TIMEOUT`), so the wait is bounded by those
  * alone: Keiko adds no shorter limit of its own, and Stop ends the wait at once. The wait never
- * fails the turn: a server the runtime gave up on is simply not offered.
+ * fails the turn: a server the runtime gave up on is simply not offered. A status read that fails
+ * for a moment (no connection, a 5xx, 408 or 429 answer) is read again within the same bound and
+ * leaves the last known pending count standing (Codex review of #4681); only a runtime that answers
+ * that it has no such status, or answers it malformed, ends the wait at once.
  */
 export const OPENCODE_MCP_READINESS_MAX_MS =
   OPENCODE_MCP_TIMEOUT.startup + OPENCODE_MCP_TIMEOUT.catalog;
@@ -73,12 +76,28 @@ interface ReadinessState {
   error?: unknown;
 }
 
+/** Status answers that say the runtime cannot answer right now, not that it never will. */
+const TRANSIENT_STATUS_CODES: ReadonlySet<number> = new Set([408, 429]);
+
+/**
+ * True for a status read that may succeed when read again: the loopback connection failed or the
+ * runtime answered 5xx, 408 or 429. A 4xx answer or a malformed one (`opencode-v2-…`) is definite.
+ */
+function isTransientStatusReadFailure(error: unknown): boolean {
+  if (error instanceof OpenCodeV2HttpStatusError) {
+    return error.status >= 500 || TRANSIENT_STATUS_CODES.has(error.status);
+  }
+  return !(error instanceof Error && error.message.startsWith("opencode-v2-"));
+}
+
 /** What the wait learned so far: a failed status read is classified from it. */
 interface ReadinessProgress {
   pendingCount: number;
   readTimedOut: boolean;
   /** The pending count last told to `onPendingChanged`; undefined before the first read. */
   told?: number | undefined;
+  /** Status reads that failed for a moment and were read again. */
+  failedReads: number;
 }
 
 /**
@@ -151,11 +170,33 @@ async function pollUntilSettled(
     if (input.signal.aborted) return { outcome: "cancelled", pendingCount };
     const leftMs = maxMs - elapsed();
     if (leftMs <= 0) return { outcome: "timed-out", pendingCount };
-    notePending(input, progress, await readPending(input, admitted, leftMs, progress));
+    const pending = await readAgainIfTransient(input, admitted, leftMs, progress);
+    if (pending !== undefined) notePending(input, progress, pending);
     if (progress.pendingCount === 0) return { outcome: "ready", pendingCount: 0 };
     const pauseMs = Math.min(pollMs, maxMs - elapsed());
     if (pauseMs > 0 && !(await pause(pauseMs, input.signal)))
       return { outcome: "cancelled", pendingCount: progress.pendingCount };
+  }
+}
+
+/**
+ * One status read; a read that failed for a moment answers `undefined` so the wait reads again after
+ * its usual pause. Stop, the bound and a definite failure still throw to the wait's owner.
+ */
+async function readAgainIfTransient(
+  input: OpenCodeMcpReadinessInput,
+  admitted: readonly string[],
+  leftMs: number,
+  progress: ReadinessProgress,
+): Promise<number | undefined> {
+  try {
+    return await readPending(input, admitted, leftMs, progress);
+  } catch (error) {
+    if (input.signal.aborted || progress.readTimedOut || !isTransientStatusReadFailure(error)) {
+      throw error;
+    }
+    progress.failedReads += 1;
+    return undefined;
   }
 }
 
@@ -184,13 +225,17 @@ export async function awaitOpenCodeMcpReadiness(
   const now = input.now ?? Date.now;
   const startedAt = now();
   const elapsed = (): number => Math.max(0, now() - startedAt);
-  const progress: ReadinessProgress = { pendingCount: admitted.length, readTimedOut: false };
-  const line = { serverCount: admitted.length };
+  const progress: ReadinessProgress = {
+    pendingCount: admitted.length,
+    readTimedOut: false,
+    failedReads: 0,
+  };
   try {
     const state = await pollUntilSettled(input, admitted, progress, elapsed);
     recordMcpReadiness(input.activityLog, input.runId, input.correlationId, {
       ...state,
-      ...line,
+      serverCount: admitted.length,
+      failedReadCount: progress.failedReads,
       waitedMs: elapsed(),
     });
     return state.outcome;
@@ -198,7 +243,8 @@ export async function awaitOpenCodeMcpReadiness(
     const state = failedRead(input, progress, error);
     recordMcpReadiness(input.activityLog, input.runId, input.correlationId, {
       ...state,
-      ...line,
+      serverCount: admitted.length,
+      failedReadCount: progress.failedReads,
       waitedMs: elapsed(),
     });
     return state.outcome;
@@ -220,6 +266,7 @@ const MCP_READINESS_OPERATION = defineActivityLogOperation({
     outcome: { type: "string", dataClass: "closed-enum", required: true, values: [...OUTCOMES] },
     serverCount: COUNT,
     pendingCount: COUNT,
+    failedReadCount: { type: "integer", dataClass: "count", required: false },
     waitedMs: { type: "integer", dataClass: "duration", required: true },
     frames: {
       type: "string-array",
@@ -247,6 +294,8 @@ const MCP_READINESS_OPERATION = defineActivityLogOperation({
 
 interface ReadinessLine extends ReadinessState {
   readonly serverCount: number;
+  /** Status reads that failed for a moment and were read again; omitted from the line when 0. */
+  readonly failedReadCount: number;
   readonly waitedMs: number;
 }
 
@@ -257,7 +306,7 @@ function recordMcpReadiness(
   correlationId: string | undefined,
   line: ReadinessLine,
 ): void {
-  const { outcome, serverCount, pendingCount, waitedMs, error } = line;
+  const { outcome, serverCount, pendingCount, failedReadCount, waitedMs, error } = line;
   activityLog?.write(
     activityLogEvent(
       MCP_READINESS_OPERATION,
@@ -271,6 +320,7 @@ function recordMcpReadiness(
         outcome,
         serverCount,
         pendingCount,
+        ...(failedReadCount === 0 ? {} : { failedReadCount }),
         waitedMs,
         ...(error === undefined
           ? {}

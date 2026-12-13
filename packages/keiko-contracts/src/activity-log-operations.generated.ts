@@ -13700,6 +13700,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      failedReadCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       waitedMs: {
         type: "integer",
         dataClass: "duration",

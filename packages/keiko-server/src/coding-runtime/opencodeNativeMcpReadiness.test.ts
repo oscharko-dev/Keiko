@@ -10,7 +10,11 @@ import {
   type OpenCodeMcpReadinessInput,
 } from "./opencodeNativeMcpReadiness.js";
 import { OPENCODE_MCP_TIMEOUT } from "./opencodeLaunchProfile.js";
-import type { OpenCodeV2McpServer, OpenCodeV2McpStatus } from "./opencodeV2HttpClient.js";
+import {
+  OpenCodeV2HttpStatusError,
+  type OpenCodeV2McpServer,
+  type OpenCodeV2McpStatus,
+} from "./opencodeV2HttpClient.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -171,12 +175,78 @@ describe("the first prompt's wait for the run's MCP servers (Codex review #6)", 
     expect(h.lines()).toEqual([expect.objectContaining({ outcome: "cancelled", pendingCount: 2 })]);
   });
 
-  it("goes on without waiting when the runtime cannot answer its status", async () => {
-    const h = harness([new Error("status unavailable")]);
+  it.each([
+    ["has no status route", new OpenCodeV2HttpStatusError(404)],
+    ["refuses the status read", new OpenCodeV2HttpStatusError(403)],
+    ["answers the status malformed", new Error("opencode-v2-envelope-invalid")],
+  ])("goes on without waiting when the runtime %s", async (_label, failure) => {
+    const h = harness([failure]);
     await expect(awaitOpenCodeMcpReadiness(h.input)).resolves.toBe("unavailable");
+    expect(h.reads()).toBe(1);
     const [line] = h.lines();
     expect(line).toMatchObject({ outcome: "unavailable", serverCount: 2 });
     expect(line).not.toHaveProperty("message");
+    expect(line).not.toHaveProperty("failedReadCount");
+  });
+
+  // Codex review of #4681: a read that fails for a moment while a server is pending never ends the
+  // wait; the last known pending count stands until a read answers again.
+  it("reads a status that failed for a moment again and keeps the pending count", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const h = harness([
+      [entry("docs", "pending"), entry("wiki", "connected")],
+      new OpenCodeV2HttpStatusError(503),
+      new TypeError("fetch failed"),
+      new OpenCodeV2HttpStatusError(429),
+      new OpenCodeV2HttpStatusError(408),
+      [entry("docs", "connected"), entry("wiki", "connected")],
+    ]);
+    const told: number[] = [];
+    const waiting = awaitOpenCodeMcpReadiness({
+      ...h.input,
+      onPendingChanged: (count) => told.push(count),
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(waiting).resolves.toBe("ready");
+    expect(h.reads()).toBe(6);
+    // The failed reads told nothing: one pending, then none.
+    expect(told).toEqual([1, 0]);
+    expect(h.lines()).toEqual([
+      expect.objectContaining({ outcome: "ready", pendingCount: 0, failedReadCount: 4 }),
+    ]);
+  });
+
+  it("ends a wait whose status keeps failing for a moment at its bound", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const h = harness([[entry("docs", "pending")], new OpenCodeV2HttpStatusError(502)]);
+    let settled = false;
+    const waiting = awaitOpenCodeMcpReadiness(h.input).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(OPENCODE_MCP_READINESS_MAX_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(waiting).resolves.toBe("timed-out");
+    const [line] = h.lines();
+    expect(line).toMatchObject({ outcome: "timed-out", pendingCount: 2 });
+    expect(line?.failedReadCount).toBeGreaterThan(1);
+  });
+
+  it("ends at once when Stop comes while a failed status read waits to be read again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const stop = new AbortController();
+    const h = harness([[entry("docs", "pending")], new OpenCodeV2HttpStatusError(503)], {
+      signal: stop.signal,
+    });
+    const waiting = awaitOpenCodeMcpReadiness(h.input);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(h.reads()).toBe(2);
+    stop.abort();
+    await expect(waiting).resolves.toBe("cancelled");
+    expect(h.reads()).toBe(2);
+    expect(h.lines()).toEqual([
+      expect.objectContaining({ outcome: "cancelled", pendingCount: 2, failedReadCount: 1 }),
+    ]);
   });
 
   it("does not read the status of a run without admitted servers", async () => {

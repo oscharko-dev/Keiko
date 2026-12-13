@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0c1582cc8b5592dfd64434a80b42398e11e68e6495380bc8adcda3e6bcfe297d",
+    "catalogDigest": "c120846aeebbe094b847f8a0a703f7e431cf4bc8532106af1483d18895f55485",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -14255,6 +14255,11 @@
             "dataClass": "count",
             "required": true
           },
+          "failedReadCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "waitedMs": {
             "type": "integer",
             "dataClass": "duration",
@@ -14287,9 +14292,9 @@
         "failureClasses": ["coding-runtime-mcp-readiness"],
         "proofIds": ["coding-runtime.mcp-readiness.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativeMcpReadiness.ts:211",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativeMcpReadiness.ts:257",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeNativeMcpReadiness.ts:262"
+          "packages/keiko-server/src/coding-runtime/opencodeNativeMcpReadiness.ts:311"
         ]
       },
       {
@@ -91253,6 +91258,12 @@
                   "required": false
                 },
                 {
+                  "name": "failedReadCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "frames",
                   "type": "string-array",
                   "dataClass": "opaque-id",
@@ -143331,7 +143342,7 @@
     {
       "op": "coding-runtime.mcp-readiness",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeNativeMcpReadiness.ts:214",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeNativeMcpReadiness.ts:260",
       "package": "keiko-server"
     },
     {

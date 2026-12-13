@@ -873,7 +873,8 @@ interface StartBridgeControl {
     }[];
     readonly agentResponse?: () => Response;
     /** `GET /api/mcp`: the runtime's MCP server status, read before the first prompt. */
-    readonly mcpStatus?: () => readonly Readonly<Record<string, unknown>>[];
+    /** A `Response` answers that read as is (a failed status read). */
+    readonly mcpStatus?: () => readonly Readonly<Record<string, unknown>>[] | Response;
     /** How many `GET /api/mcp` reads the runtime answered, and prompts posted before each. */
     readonly mcpStatusReads?: number[];
     /** `GET /api/agent`: the agents the runtime lists for the run's workspace (#3903 AC1). */
@@ -1609,7 +1610,8 @@ async function startBridgeFixture(
     }
     if (path === "/api/mcp" && control?.runControl?.mcpStatus !== undefined) {
       control.runControl.mcpStatusReads?.push(control.runControl.promptBodies.length);
-      return Promise.resolve(v2Envelope(control.runControl.mcpStatus()));
+      const listing = control.runControl.mcpStatus();
+      return Promise.resolve(listing instanceof Response ? listing : v2Envelope(listing));
     }
     if (path === "/api/agent" && control?.runControl?.agentListing !== undefined) {
       return Promise.resolve(v2Envelope(control.runControl.agentListing));
@@ -3473,7 +3475,7 @@ describe("private OpenCode run control", () => {
       readonly diagnosticRecords: unknown[];
     }
     async function mcpFixture(
-      mcpStatus: () => readonly Readonly<Record<string, unknown>>[],
+      mcpStatus: () => readonly Readonly<Record<string, unknown>>[] | Response,
     ): Promise<McpFixture> {
       const activityLog = createBufferedServerLogSink();
       const starting: number[] = [];
@@ -3555,6 +3557,39 @@ describe("private OpenCode run control", () => {
         });
         // Every status read came before the prompt; the Workbench was told 1 starting, then 0.
         expect(new Set(runControl.mcpStatusReads)).toEqual(new Set([0]));
+        expect(starting).toEqual([1, 0]);
+        expect(readinessLines(activityLog)).toEqual([
+          expect.objectContaining({ outcome: "ready", serverCount: 1, pendingCount: 0 }),
+        ]);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    // Codex review of #4681: a status read that fails for a moment while the selected server is still
+    // starting keeps the wait going; only an answer that the server started posts the prompt.
+    it("keeps waiting through a transient status read failure while the server starts", async () => {
+      let reads = 0;
+      const { fixture, runControl, activityLog, starting } = await mcpFixture(() => {
+        reads += 1;
+        if (reads === 1) return [mcpEntry("docs", "pending")];
+        if (reads === 2) return new Response(null, { status: 503 });
+        return [mcpEntry("docs", reads >= 4 ? "connected" : "pending")];
+      });
+      try {
+        await expect(
+          fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task"),
+        ).resolves.toBe(true);
+        // Three pauses between four status reads.
+        await vi.waitFor(
+          () => {
+            expect(runControl.promptBodies).toHaveLength(1);
+          },
+          { timeout: 10_000 },
+        );
+        // The prompt came only after the read that showed the server started.
+        expect(runControl.mcpStatusReads).toEqual([0, 0, 0, 0]);
+        // The failed read changed nothing the Workbench was told: 1 starting, then 0.
         expect(starting).toEqual([1, 0]);
         expect(readinessLines(activityLog)).toEqual([
           expect.objectContaining({ outcome: "ready", serverCount: 1, pendingCount: 0 }),
