@@ -15,6 +15,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import {
   createRepositoryCredentialRelay,
+  egressRepositoryRelayUpstream,
   REPOSITORY_RELAY_BINDING_MAX_BYTES,
   REPOSITORY_RELAY_BINDING_MAX_REQUESTS,
   REPOSITORY_RELAY_CHALLENGE_REALM,
@@ -1672,5 +1673,27 @@ describe("a client that stops reading (#4522)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the production upstream", () => {
+  it("logs a refused exchange to the log it was given, under its run", async () => {
+    const records: ServerLogEvent[] = [];
+    const send = egressRepositoryRelayUpstream(() => undefined, {
+      write: (event) => void records.push(event),
+    });
+    await expect(
+      send(`${OWN_ORIGIN}/package`, {
+        method: "GET",
+        headers: {},
+        signal: new AbortController().signal,
+        deniedLoopbackPorts: [1983],
+        allowPrivateNetwork: false,
+        allowLoopback: false,
+        correlationId: RUN_ID,
+      }),
+    ).rejects.toThrow();
+    expect(records.length).toBeGreaterThan(0);
+    expect(new Set(records.map((record) => record.correlationId))).toEqual(new Set([RUN_ID]));
   });
 });

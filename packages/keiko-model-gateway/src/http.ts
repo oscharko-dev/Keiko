@@ -230,12 +230,14 @@ export interface GatewayFetchOptions extends RequestInit {
   // Override the default 10 MB cap for this fetch (e.g. large Figma render images).
   readonly maxResponseBytes?: number | undefined;
   // Activity-log sink (ADR-0019: a local port, see `observability.ts` — this package must not
-  // import the BFF's logger). Unset means no-op.
-  readonly log?: ModelGatewayLogSink | undefined;
+  // import the BFF's logger). Required, so the compiler finds a request that would lose the cause of
+  // its failure, also one made through a variable or an injected `typeof gatewayFetch`.
+  readonly log: ModelGatewayLogSink;
   // The enclosing operation's correlation id. Every line this call writes carries it, which is
   // what makes one of N concurrent in-flight requests identifiable as the stuck one. Stripped
   // from the options before they reach the transport — it never becomes a RequestInit field.
-  readonly logContext?: ModelGatewayLogContext | undefined;
+  // Required for the same reason as `log`; a caller that has no id says so with `undefined`.
+  readonly logContext: ModelGatewayLogContext & { readonly correlationId: string | undefined };
 }
 
 type PreparedRequestInit = RequestInit &
@@ -1876,7 +1878,9 @@ function gatewayRequestInit(
   };
 }
 
-function oneUseBody(options: GatewayFetchOptions): GatewayFetchOptions["prepareBody"] {
+function oneUseBody(
+  options: Omit<GatewayFetchOptions, "log" | "logContext">,
+): GatewayFetchOptions["prepareBody"] {
   const prepare = options.prepareBody;
   if (prepare === undefined) return undefined;
   if (
@@ -1898,7 +1902,10 @@ function oneUseBody(options: GatewayFetchOptions): GatewayFetchOptions["prepareB
 
 // The fetch itself. Split out of `gatewayFetch` so the outcome line can wrap it without pushing
 // either half past the function-length budget.
-async function performGatewayFetch(url: string, options: GatewayFetchOptions): Promise<Response> {
+async function performGatewayFetch(
+  url: string,
+  options: Omit<GatewayFetchOptions, "logContext">,
+): Promise<Response> {
   const {
     fetchImpl,
     useCaFallback = fetchImpl === undefined,
@@ -2042,16 +2049,13 @@ function logFetchCompleted(
 // `TLS_CA_FAILURE`, …), which is how every fail-closed rejection in this module — literal-address
 // policy, DNS-resolved-to-blocked, unpinnable research egress, missing pinned address, oversized
 // CONNECT header — becomes visible without threading a sink through each individual guard.
-export async function gatewayFetch(
-  url: string,
-  options: GatewayFetchOptions = {},
-): Promise<Response> {
+export async function gatewayFetch(url: string, options: GatewayFetchOptions): Promise<Response> {
   // `logContext` is separated from the transport options here, once, for two reasons: the sink
   // every line below writes through is bound to its correlation id (see `withCorrelationId`), and
   // the remaining options are the ones that may reach `RequestInit` — a correlation id must never
   // travel on the wire.
   const { logContext, ...fetchOptions } = options;
-  const log = withCorrelationId(resolveLogSink(options.log), logContext?.correlationId);
+  const log = withCorrelationId(resolveLogSink(options.log), logContext.correlationId);
   const elapsed = logTimer();
   logFetchStarted(log, url, options);
   try {

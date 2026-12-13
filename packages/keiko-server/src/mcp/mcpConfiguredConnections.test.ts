@@ -221,10 +221,11 @@ describe("configured MCP connections", () => {
     );
     let transport: ExternalMcpClientOptions["transport"] | undefined;
     const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+    const log = { write: (): void => undefined };
     const manager = createConfiguredMcpConnections({
       settings: f.store,
       stateDir: f.root,
-      log: { write: () => undefined },
+      log,
       egress: () => ({ allowLinkLocalAndMetadata: true, allowPrivateNetwork: true }),
       fetch,
       connect: (options) => {
@@ -248,9 +249,17 @@ describe("configured MCP connections", () => {
 
     const request = fetch.mock.calls[0] as unknown as [
       string,
-      { headers: Headers; redirect: string; egress: Record<string, unknown> },
+      {
+        headers: Headers;
+        redirect: string;
+        egress: Record<string, unknown>;
+        log: unknown;
+        logContext: unknown;
+      },
     ];
     expect(request[1].redirect).toBe("manual");
+    expect(request[1].log).toBe(log);
+    expect(request[1].logContext).toEqual({ correlationId: "test" });
     expect(request[1].egress).toMatchObject({
       requiredTargetClass: "private",
       allowLinkLocalAndMetadata: false,
@@ -258,6 +267,16 @@ describe("configured MCP connections", () => {
       pinProxiedConnectTarget: true,
     });
     expect(request[1].headers.get("Authorization")).toBe(`Bearer ${token}`);
+    // Another run calls a tool over the same connection: its request logs under that run.
+    await transport.fetch(
+      "https://synthetic.example.test/mcp",
+      { method: "POST", body: "{}" },
+      context(),
+    );
+    expect(fetch.mock.calls.at(-1)).toMatchObject([
+      "https://synthetic.example.test/mcp",
+      { log, logContext: { correlationId: "synthetic-correlation" } },
+    ]);
     expect(JSON.stringify(await connection.call("probe", {}, context()))).not.toContain(token);
     f.store.update(
       { expectedRevision: f.store.read("test").revision, servers: [], secrets: {} },
@@ -266,7 +285,7 @@ describe("configured MCP connections", () => {
     await expect(transport.fetch("https://synthetic.example.test/mcp")).rejects.toMatchObject({
       reason: "not-admitted",
     });
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it("imports .env into the existing vault and calls a real stdio tool through the production SDK", async () => {
     const f = fixture();

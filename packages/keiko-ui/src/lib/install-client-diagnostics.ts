@@ -395,7 +395,10 @@ function clientDiagnosticPostBody(
 // Two budgets (#3557): a page load posts about a dozen routine stage reports, and with one shared
 // budget a failure raised during boot, the one most likely to hold a real stall, was dropped
 // console-only. Routine evidence now spends its own budget and can never starve a failure report.
-const CLIENT_DIAGNOSTIC_POST_LIMITS = { failure: 20, routine: 60 } as const;
+//
+// One page with five open Workbenches wants to send about 210 routine reports a minute (Activity
+// Log, 2026-12-12); at 60 it dropped two of three. The server admits two such pages.
+export const CLIENT_DIAGNOSTIC_POST_LIMITS = { failure: 20, routine: 240 } as const;
 const CLIENT_DIAGNOSTIC_POST_WINDOW_MS = 60_000;
 
 type ClientDiagnosticPostBudget = keyof typeof CLIENT_DIAGNOSTIC_POST_LIMITS;

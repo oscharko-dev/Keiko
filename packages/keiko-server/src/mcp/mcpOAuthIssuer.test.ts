@@ -56,8 +56,13 @@ async function validate(
   return { result, records, requested };
 }
 
+// The reads leave their transport lines on the same sink.
+function ownRecords(records: readonly ServerLogEvent[]): readonly ServerLogEvent[] {
+  return records.filter((record) => record.op === "mcp.oauth.issuer.checked");
+}
+
 function lines(records: readonly ServerLogEvent[]): readonly Readonly<Record<string, unknown>>[] {
-  return records.map((record) =>
+  return ownRecords(records).map((record) =>
     expectActivityLogProof(
       "mcp.oauth.issuer.checked.emitted-line",
       formatActivityLogProofLine(record),
@@ -140,7 +145,7 @@ describe("validating an MCP server's expected OAuth issuer (#3903 AC3)", () => {
     const { result, records } = await validate({ [RFC8414]: document, [OIDC]: document });
     expect(result).toEqual({ ok: false, reason });
     expect(lines(records).map((line) => line.outcome)).toEqual([reason, reason]);
-    expect(records.every((record) => record.level === "warn")).toBe(true);
+    expect(ownRecords(records).every((record) => record.level === "warn")).toBe(true);
   });
 
   it("accepts a document without registration when the operator names its own client", async () => {
@@ -162,7 +167,7 @@ describe("validating an MCP server's expected OAuth issuer (#3903 AC3)", () => {
     expect(first).toMatchObject({ candidate: 0, outcome: "unreadable" });
     expect(second).toMatchObject({ candidate: 1, outcome: "unreadable" });
     expect(second?.frames).toEqual(expect.any(Array));
-    expect(records[1]?.errorKind).toBe("read-failed");
+    expect(ownRecords(records)[1]?.errorKind).toBe("read-failed");
   });
 
   it("never reads a document from a loopback issuer", async () => {

@@ -508,8 +508,47 @@ describe("interrupting the run's native session tree", () => {
     runtime.onInterrupt = (id): void => {
       if (id === "ses_a") stop.abort();
     };
-    const outcome = await interruptNativeTree(runtime.client, tree(), options(stop.signal));
+    const settings = options(stop.signal);
+    const outcome = await interruptNativeTree(runtime.client, tree(), settings);
     expect(outcome).toEqual({ interruptedChildren: 1, stoppedShells: 0, settled: false });
+    const line = settings.activityLog.events.find((event) => event.extra?.phase === "unsettled");
+    expect(line).toMatchObject({
+      level: "warn",
+      errorKind: "timeout",
+      correlationId: "run-tree",
+      extra: { primaryActive: false, activeChildCount: 1, ownedChildCount: 1 },
+    });
+    expectActivityLogProof(
+      "coding-runtime.native-session-tree.observed.emitted-line",
+      formatActivityLogProofLine(line ?? {}),
+    );
+  });
+
+  it("reports an unsettled tree when the signal ends inside a request", async () => {
+    const runtime = fakeRuntime([], []);
+    const stop = new AbortController();
+    runtime.onInterrupt = (): void => {
+      stop.abort();
+      stop.signal.throwIfAborted();
+    };
+    const settings = options(stop.signal);
+    const outcome = await interruptNativeTree(runtime.client, tree(), settings);
+    expect(outcome).toEqual({ interruptedChildren: 0, stoppedShells: 0, settled: false });
+    expect(settings.activityLog.events.map((event) => event.extra)).toEqual([
+      expect.objectContaining({ phase: "unsettled", activeChildCount: 0, ownedChildCount: 0 }),
+    ]);
+  });
+
+  it("keeps a failed answer a failure when the signal ended meanwhile", async () => {
+    const runtime = fakeRuntime([], []);
+    const stop = new AbortController();
+    runtime.onInterrupt = (): void => {
+      stop.abort();
+      throw new Error("interrupt-refused");
+    };
+    await expect(interruptNativeTree(runtime.client, tree(), options(stop.signal))).rejects.toThrow(
+      "interrupt-refused",
+    );
   });
 
   it("fails when an interrupt request fails", async () => {

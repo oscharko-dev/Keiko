@@ -23,6 +23,7 @@ import {
   readPersistedActivityLog,
 } from "../../../tests/support/activity-log-proof.js";
 import {
+  CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE,
   clientBindingDigest,
   clientDiagnosticNoteDigest,
   handleClientDiagnosticIngest,
@@ -1201,7 +1202,7 @@ describe("POST /api/diagnostics/client", () => {
 
   // Retain the loss-preservation pin across server throttling: a 429 leaves counts with the
   // browser until a later report is admitted, rather than acknowledging unbounded input.
-  it.each(["routine", "failure"])(
+  it.each(["routine", "failure"] as const)(
     "preserves refused loss for later %s admission",
     async (budget) => {
       const sink = captureServerLog();
@@ -1212,7 +1213,7 @@ describe("POST /api/diagnostics/client", () => {
         budget === "routine" ? { selectDismissal: { reason: "escape", focus: "trigger" } } : {};
       const report = { message: "report", clientTs: CLIENT_TS, ...metadata };
       try {
-        for (let index = 0; index < 60; index += 1) {
+        for (let index = 0; index < CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE[budget]; index += 1) {
           expect((await handleClientDiagnosticIngest(context(JSON.stringify(report)))).status).toBe(
             204,
           );
@@ -1462,7 +1463,7 @@ describe("POST /api/diagnostics/client", () => {
       correlationId: "ui_repo-discarded-0001",
       gitClientOperation: { operation: "repository-clone", outcome: "discarded-succeeded" },
     });
-    for (let index = 1; index <= 61; index += 1) {
+    for (let index = 1; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1; index += 1) {
       await handleClientDiagnosticIngest(context(settled));
     }
     expect(sink.events.some((event) => event.op === "client.diagnostic.rejected")).toBe(false);
@@ -1655,7 +1656,7 @@ describe("POST /api/diagnostics/client", () => {
       },
     });
     // One more than a budget admits in a window: the burst spends the routine budget alone.
-    for (let index = 1; index <= 61; index += 1) {
+    for (let index = 1; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1; index += 1) {
       await handleClientDiagnosticIngest(context(restored));
     }
     expect(sink.events.some((event) => event.op === "client.diagnostic.rejected")).toBe(false);
@@ -1966,7 +1967,7 @@ describe("POST /api/diagnostics/client", () => {
       },
     });
     // One more than a budget admits in a window: the burst spends the routine budget alone.
-    for (let index = 1; index <= 61; index += 1) {
+    for (let index = 1; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1; index += 1) {
       await handleClientDiagnosticIngest(context(toggled));
     }
 
@@ -2084,7 +2085,7 @@ describe("POST /api/diagnostics/client", () => {
       codingRequestTimeout: { call: "status", deadlineMs: 10_000 },
     });
     // One more than a budget admits in a window.
-    for (let index = 1; index <= 61; index += 1) {
+    for (let index = 1; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.failure + 1; index += 1) {
       await handleClientDiagnosticIngest(context(timedOut));
     }
     const routine = JSON.stringify({
@@ -2716,7 +2717,7 @@ describe("POST /api/diagnostics/client", () => {
       kind: "other",
       selectDismissal: { reason: "escape", focus: "option" },
     });
-    for (let index = 1; index <= 61; index += 1) {
+    for (let index = 1; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1; index += 1) {
       await handleClientDiagnosticIngest(context(dismissed));
     }
     expect(sink.events.some((event) => event.op === "client.diagnostic.rejected")).toBe(false);
@@ -3330,7 +3331,11 @@ describe("POST /api/diagnostics/client", () => {
   // failure report needs; each keeps its own sliding window.
   it("keeps a failure report admitted after a burst of routine stage evidence", async () => {
     const sink = captureServerLog();
-    for (let ordinal = 1; ordinal <= 70; ordinal += 1) {
+    for (
+      let ordinal = 1;
+      ordinal <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 10;
+      ordinal += 1
+    ) {
       const stage = { kind: "stage", stage: "window chunk", phase: "started", ordinal };
       await handleClientDiagnosticIngest(context(JSON.stringify(stage)));
     }
@@ -3346,7 +3351,9 @@ describe("POST /api/diagnostics/client", () => {
     });
     expect(clientDiagnosticEvents(sink)).toHaveLength(1);
     // The routine burst itself is still bounded, and its overflow is counted as a drop.
-    expect(sink.events.filter((event) => event.op === "client.stage.started")).toHaveLength(60);
+    expect(sink.events.filter((event) => event.op === "client.stage.started")).toHaveLength(
+      CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine,
+    );
     expect(sink.events.some((event) => event.op === "client.diagnostic.rate-limited")).toBe(true);
   });
 
@@ -3354,7 +3361,7 @@ describe("POST /api/diagnostics/client", () => {
   // up the budget a failure report needs.
   it("keeps a failure report admitted after a burst of offers", async () => {
     const sink = captureServerLog();
-    for (let index = 1; index <= 61; index += 1) {
+    for (let index = 1; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1; index += 1) {
       const offer = {
         kind: "binding",
         surface: "chat-window",
@@ -3675,7 +3682,7 @@ describe("POST /api/diagnostics/client", () => {
     // #3557 review: a stream repair is routine evidence, like a replayed read.
     it("keeps a failure report admitted after a burst of stream repairs", async () => {
       const sink = captureServerLog();
-      for (let index = 1; index <= 61; index += 1) {
+      for (let index = 1; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1; index += 1) {
         const repair = {
           kind: "session-repair",
           outcome: "stream-repaired",
@@ -3718,7 +3725,11 @@ describe("POST /api/diagnostics/client", () => {
   // #3557 review: routine overflow must never hide a dropped failure report's own notice.
   it("gives each budget its own rate-limit notice, under the first dropped report of each", async () => {
     const sink = captureServerLog();
-    for (let ordinal = 1; ordinal <= 61; ordinal += 1) {
+    for (
+      let ordinal = 1;
+      ordinal <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1;
+      ordinal += 1
+    ) {
       const stage = { kind: "stage", stage: "window chunk", phase: "started", ordinal };
       await handleClientDiagnosticIngest(
         context(JSON.stringify(stage), `ui_stage-${String(ordinal)}`),
@@ -3737,7 +3748,7 @@ describe("POST /api/diagnostics/client", () => {
 
     const notices = sink.events.filter((event) => event.op === "client.diagnostic.rate-limited");
     expect(notices.map((event) => [event.extra?.budget, event.correlationId])).toEqual([
-      ["routine", "ui_stage-61"],
+      ["routine", `ui_stage-${String(CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine + 1)}`],
       ["failure", "ui_failure-61"],
     ]);
   });
@@ -3878,8 +3889,11 @@ it("admits a final loss flush after both ordinary budgets are exhausted", async 
   const now = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
   const before = activityLogLossCounters()["client-post-throttled"];
   try {
-    for (const metadata of [{}, { selectDismissal: { reason: "escape", focus: "trigger" } }]) {
-      for (let index = 0; index < 60; index += 1) {
+    for (const [budget, metadata] of [
+      ["failure", {}],
+      ["routine", { selectDismissal: { reason: "escape", focus: "trigger" } }],
+    ] as const) {
+      for (let index = 0; index < CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE[budget]; index += 1) {
         expect(
           (
             await handleClientDiagnosticIngest(
@@ -4547,7 +4561,8 @@ it("preserves the server failure budget after localized Jira field presentation 
     clientTs: CLIENT_TS,
     jiraFieldPresentation: { fieldCount: 5, localizedCount: 3 },
   });
-  for (let index = 0; index < 61; index += 1) await handleClientDiagnosticIngest(context(routine));
+  for (let index = 0; index <= CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine; index += 1)
+    await handleClientDiagnosticIngest(context(routine));
   const failure = JSON.stringify({ message: "boundary", clientTs: CLIENT_TS, kind: "boundary" });
   expect((await handleClientDiagnosticIngest(context(failure))).status).toBe(204);
   expect(clientDiagnosticEvents(sink).some((event) => event.extra?.clientKind === "boundary")).toBe(

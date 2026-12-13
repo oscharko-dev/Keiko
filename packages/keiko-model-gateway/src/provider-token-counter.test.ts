@@ -160,6 +160,9 @@ it("records a body-free counter failure before falling back", async () => {
   );
   const event = events.find((entry) => entry.op === "gateway.prompt.counter-failed");
   expect(event?.correlationId).toBe("counter-failure-fixture");
+  expect(new Set(events.map((entry) => entry.correlationId))).toEqual(
+    new Set(["counter-failure-fixture"]),
+  );
   const line = formatActivityLogProofLine(event ?? {});
   expect(expectActivityLogProof("gateway.prompt.counter-failed.fallback", line)).toMatchObject({
     fallback: "local-estimate",
@@ -181,6 +184,10 @@ it.each([403, 200])("logs counter fallback evidence for HTTP %s", async (status)
   };
   await countProviderPromptTokens(request, provider, sink, () =>
     Promise.resolve(Response.json({ invalid: true }, { status })),
+  );
+  // Without an id the request's transport lines say so as well, like the counter's own line.
+  expect(new Set(events.map((event) => event.correlationId))).toEqual(
+    new Set([ACTIVITY_LOG_UNKNOWN_CORRELATION_ID]),
   );
   expect(events.find((event) => event.op === "gateway.prompt.counter-failed")).toMatchObject({
     correlationId: ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,

@@ -395,6 +395,8 @@ async function performSearch(
       egress: egressFor(config, deps.egress?.()),
       timeoutMs: TIMEOUT_MS,
       maxResponseBytes: MAX_RESPONSE_BYTES,
+      log: deps.activityLog,
+      logContext: { correlationId: request.runId },
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
     const bytes = await readBytesCapped(response, MAX_RESPONSE_BYTES);

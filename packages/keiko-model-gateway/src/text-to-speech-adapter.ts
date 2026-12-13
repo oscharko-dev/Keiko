@@ -477,6 +477,7 @@ async function dispatch(
   built: BuiltRequest,
   fetchImpl: typeof fetch | undefined,
   egress: OutboundHttpEgressConfig | undefined,
+  log: ModelGatewayLogSink,
 ): Promise<Response | TextToSpeechErrorKind> {
   try {
     return await gatewayFetch(built.url, {
@@ -484,6 +485,8 @@ async function dispatch(
       headers: built.headers,
       body: built.body,
       signal: built.signal,
+      log,
+      logContext: { correlationId: logCorrelationId(log) },
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),
     });
@@ -647,7 +650,12 @@ async function dispatchAndDecode(
   built: BuiltRequest,
   request: TextToSpeechRequestWithVoice,
 ): Promise<TextToSpeechOutcome> {
-  const dispatched = await dispatch(built, request.fetchImpl, request.egress);
+  const dispatched = await dispatch(
+    built,
+    request.fetchImpl,
+    request.egress,
+    withCorrelationId(resolveLogSink(request.log), request.correlationId),
+  );
   if (typeof dispatched === "string") {
     return { ok: false, kind: dispatched };
   }
@@ -820,7 +828,12 @@ async function dispatchAndOpenStream(
   built: BuiltRequest,
   request: TextToSpeechRequestWithVoice,
 ): Promise<TextToSpeechStreamOutcome> {
-  const dispatched = await dispatch(built, request.fetchImpl, request.egress);
+  const dispatched = await dispatch(
+    built,
+    request.fetchImpl,
+    request.egress,
+    withCorrelationId(resolveLogSink(request.log), request.correlationId),
+  );
   if (typeof dispatched === "string") {
     return { ok: false, kind: dispatched };
   }

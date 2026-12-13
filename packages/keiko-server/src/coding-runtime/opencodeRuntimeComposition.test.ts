@@ -201,6 +201,7 @@ import {
   openCodeV2PromptFileData,
 } from "./opencodeV2HttpClient.js";
 import { openCodePlanDirectory } from "./opencodeLaunchProfile.js";
+import { OPENCODE_STOP_QUIESCE_TIMEOUT_MS } from "./opencodeNativeSessionTree.js";
 
 const generatedToolSources = vi.hoisted(() => ({ passes: 0, utf8Bytes: 0 }));
 // #4359: a test can take the nested-effects fact off the pin the run is verified against.
@@ -798,6 +799,8 @@ interface StartBridgeControl {
   readonly pluginEntries?: (launch: RuntimeSupervisorLaunchRequest | undefined) => unknown[];
   readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
   readonly onSpawn?: (() => void) | undefined;
+  /** Called when the runtime's process tree is first told to end. */
+  readonly onTreeSignal?: (() => void) | undefined;
   readonly stdinLifetime?: {
     readonly supports: true;
     readonly launches: RuntimeSupervisorLaunchRequest[];
@@ -1475,7 +1478,7 @@ async function startBridgeFixture(
           onTreeExit: (): void => undefined,
         };
       },
-      signalTree: (): void => undefined,
+      signalTree: (): void => control?.onTreeSignal?.(),
       waitForCompleteTreeExit: (): Promise<true> => {
         stderr.end();
         return Promise.resolve(true);
@@ -3806,6 +3809,75 @@ describe("private OpenCode run control", () => {
         ),
       ).toEqual([]);
     } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("interrupts the native turn in flight when the run itself is stopped", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      statusResponses: [{}, { ses_tool: { type: "busy" } }, {}, {}, {}, {}] as unknown[],
+    };
+    const fixture = await startBridgeFixture(facade, undefined, { runControl });
+    try {
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(runControl.abortSessions).toContain("ses_tool");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("ends a runtime whose turn never settles after the bounded wait", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      // Idle for the start's readiness, then busy on every read of the stop.
+      statusResponses: [
+        {},
+        ...Array.from({ length: 2_000 }, () => ({ ses_tool: { type: "busy" } })),
+      ] as unknown[],
+    };
+    const activityLog = createBufferedServerLogSink();
+    const order: string[] = [];
+    let timeouts: { mockRestore: () => void } | undefined;
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl,
+      activityLog,
+      onTreeSignal: () => void order.push("process-ended"),
+      historyResponseFactory: () =>
+        Promise.resolve(v2Envelope(completedTurnHistory().slice(0, 1).reverse())),
+    });
+    try {
+      await expect(
+        fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "a task that never settles"),
+      ).resolves.toBe(true);
+      const waiting = fixture.runtime.runPort
+        .waitForTerminal(FIXTURE_RUN_ID, new AbortController().signal)
+        .then(() => order.push("wait-released"));
+      const unread = runControl.statusResponses.length;
+      timeouts = vi.spyOn(AbortSignal, "timeout");
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      // It kept asking while the turn was busy, then gave up: the stop above resolved all the same.
+      expect(runControl.statusResponses.length).toBeLessThan(unread - 1);
+      expect(timeouts).toHaveBeenCalledWith(OPENCODE_STOP_QUIESCE_TIMEOUT_MS);
+      await waiting;
+      expect(order.slice(0, 2)).toEqual(["wait-released", "process-ended"]);
+      expect(activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "coding-runtime.native-session-tree.observed",
+          level: "warn",
+          correlationId: FIXTURE_RUN_ID,
+          extra: expect.objectContaining({ phase: "unsettled", primaryActive: true }) as unknown,
+        }),
+      );
+      expect(runControl.statusResponses.length).toBeGreaterThan(1);
+    } finally {
+      timeouts?.mockRestore();
       await fixture.stop();
     }
   });
@@ -8604,6 +8676,9 @@ it("keeps real delegate admission private for duplicate and replay bridge respon
   }
 });
 
+/** More than the two idle reads a stop waits for between revocation and reap (10 ms apart). */
+const STOP_QUIESCE_POLLS_MS = 40;
+
 it("retains private state and authority release until the real admitted facade effect settles", async () => {
   let release!: (value: unknown) => void;
   let effectSettled = false;
@@ -8647,7 +8722,8 @@ it("retains private state and authority release until the real admitted facade e
     });
     vi.useFakeTimers();
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    await vi.advanceTimersByTimeAsync(21);
+    // The stop's idle reads of the native turn, then the bounded disposal.
+    await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
     expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
     expect(effectSettled).toBe(false);
     expect((): void => {
@@ -8800,7 +8876,8 @@ it("never removes private state after a timed-out adapter close eventually compl
   vi.useFakeTimers();
   try {
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    await vi.advanceTimersByTimeAsync(21);
+    // The stop's idle reads of the native turn, then the bounded disposal.
+    await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
     expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
     expect(closing).toHaveBeenCalledOnce();
     expect(onRelease).not.toHaveBeenCalled();

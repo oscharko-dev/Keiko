@@ -562,7 +562,15 @@ analyzed failure evidence, including bound seed data and safe failure-site frame
 4. It isolates its sink. A throwing `write` is caught and counted as `port-sink-failed` in the loss
    ledger, every time and not only the first. An event handed to a port with no sink wired is
    counted as `port-unwired`, so a missed composition edge is visible instead of silent.
+   Every production `gatewayFetch` call therefore names its sink and correlation id, including the
+   update checks, the voice negotiations and the credential relays; `GatewayFetchOptions` requires
+   both, so the compiler refuses a call that leaves one out. A model adapter whose own caller gave no
+   sink passes the null sink, which counts the loss as `port-unwired`.
 5. It reports a failing sink once per sink instance, on the independent process-warning channel.
+
+A step that the code recovers from is `info`; the line that ends the attempt carries the `warn`. The
+embedding compatibility ladder follows this: its minimal-shape retry is `info`, and only a rejected
+minimal shape, a degraded array or a failed request warns.
 
 **Loss is counted, never silent (#3532).** One bounded, process-wide loss ledger lives in the
 contracts leaf, so every layer can reach it without a dependency edge that points the wrong way.
@@ -1601,8 +1609,10 @@ client failure incident; their owning lifecycle evidence remains.
     It names no person, tab, title or URL, and a support export reduces it to an artifact-local
     reference like every other opaque id. A malformed one refuses the report as malformed.
     Routine evidence (a stage, a resolved binding, a recovered repair) spends its own rate-limit
-    budget in the browser (60 per minute, failures 20) and on the server (a separate 60-per-minute
-    sliding window), so it can never starve a failure report. Every drop is still counted as loss.
+    budget in the browser (240 per minute and page, failures 20) and on the server (a separate
+    sliding window of 480 per minute, failures 60), so it can never starve a failure report. Both
+    were 60 until 2026-12-12, when five open Workbenches on one page lost more than half of theirs.
+    Every drop is still counted as loss.
 
 The agent-reading step this adds: **for a failed request**, read `routeTemplate`,
 `queryParamNames`, `responseBytes`, `aborted` and — for a stream — the `sse.stream.closed` line's

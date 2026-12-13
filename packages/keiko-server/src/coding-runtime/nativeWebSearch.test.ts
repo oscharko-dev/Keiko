@@ -155,7 +155,9 @@ describe("the admitted web search integration (#3903 AC3)", () => {
     await expect(search.search("run-1", "governed search", undefined)).resolves.toMatchObject({
       reason: "ungranted",
     });
-    expect(calls).toHaveLength(1);
+    expect(calls).toMatchObject([
+      { options: { log: sink, logContext: { correlationId: "run-1" } } },
+    ]);
     const [call] = calls;
     expect(new URL(call?.url ?? "").origin).toBe("https://search.example.test");
     expect(new URL(call?.url ?? "").searchParams.get("exaApiKey")).toBe("operator-key");

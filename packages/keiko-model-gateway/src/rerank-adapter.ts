@@ -5,11 +5,11 @@
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
 import {
   gatewayFetch,
+  type GatewayFetchOptions,
   OutboundHttpEgressError,
   readJsonCapped,
   type OutboundHttpEgressErrorCode,
 } from "./http.js";
-import type { ModelGatewayLogContext, ModelGatewayLogSink } from "./observability.js";
 import { GATEWAY_RETRIEVAL_TIMEOUT_FLOOR_MS } from "./resilience.js";
 import type { OutboundHttpEgressConfig } from "./types.js";
 
@@ -28,12 +28,11 @@ export interface LiteLLMRerankRequest extends RerankRequest {
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly egress?: OutboundHttpEgressConfig | undefined;
-  // Activity-log port (ADR-0019). Unset means the transport's failure and TLS-trust lines are
-  // lost and counted as `port-unwired`, so the production rerank caller (the grounded rerank
-  // facade) supplies it.
-  readonly log?: ModelGatewayLogSink | undefined;
+  // Activity-log port (ADR-0019) for the transport's failure and TLS-trust lines. Required, as on
+  // the transport itself, so no caller can lose them unnoticed.
+  readonly log: GatewayFetchOptions["log"];
   // The enclosing operation's correlation id; every line this call writes carries it.
-  readonly logContext?: ModelGatewayLogContext | undefined;
+  readonly logContext: GatewayFetchOptions["logContext"];
 }
 
 export interface RerankResult {
@@ -169,8 +168,8 @@ async function dispatch(
       signal: built.signal,
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),
-      ...(log !== undefined ? { log } : {}),
-      ...(logContext !== undefined ? { logContext } : {}),
+      log,
+      logContext,
     });
   } catch (error) {
     return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);

@@ -3034,8 +3034,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     came back to read a report, stops every background job of the run with `shell.remove`
     (`DELETE /api/shell/{id}`), and settles on two consecutive inactive reads; budget exhaustion
     and every settled turn reap the whole process tree through the manager. Evidence:
-    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`; counts only,
-    `activeShellCount` for jobs, a line per change, never per poll).
+    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`, and the
+    warning `unsettled` when the interrupt's time ran out first; counts only, `activeShellCount` for
+    jobs, a line per change, never per poll).
   - *Questions.* `opencodeNativeQuestions.ts` lists the pending forms of the primary session and of
     its owned children. The producer scopes this list by location: Keiko queries the run's workspace
     and its admitted moved locations explicitly, never the runtime service's default directory.
@@ -3118,7 +3119,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   #3907: `abortTask` advances the run's `interruptSeq` around the interrupt) ends like a read of a gone
   run, with no `.refused` line; a failure on a live, uninterrupted run still logs it. A stop closes
   the read before it revokes anything (`OpenCodeLifecycleAdapter.beginStop`, #3907), so a read
-  between the revocation and the reaping never reaches the dying runtime.
+  between the revocation and the reaping never reaches the dying runtime. A read already under way
+  when a person's Stop begins asks the coordinator, if it fails, whether the run is stopping, ended
+  or replaced, and then leaves no `.refused` line either. A run that waits for an approval is live.
 - **A healthy settled native run keeps its undo for a bounded window (#3904 AC3).** A run used to settle when its turn ended and to remove its private state,
   snapshots included, so a settled turn could not be undone, unlike standalone OpenCode. Now a
   native run that succeeded or failed with an undoable newest turn (`session.diff` names a file, or an undo
@@ -3285,7 +3288,12 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     its current session only through the same strict database and binding audit as a successful run.
     Grants, credentials, pending input, staged reverts, unknown state or schema drift still refuse
     retention, remove the stale entry and use history replay. No persisted authority is restored.
-    Unsettled runs retain nothing.
+    Unsettled runs retain nothing. A stop therefore ends the turn in flight before it ends the
+    process: once the run's authority is revoked, `OpenCodeLifecycleAdapter.quiesce` interrupts the
+    session tree and waits at most 3 s for it to settle. Killed mid-turn, the runtime leaves the turn
+    suspended and the audit refuses it as `pending-input`, which is what happened to all 22
+    stopped runs in the Activity Log of 2026-12-12. An incomplete revocation, a timeout or an error never delays the reap
+    further. A message still queued in the inbox keeps refusing retention.
   - **Not done.** The mapped (non-native) profile retains nothing; `session.update` (rename) stays
     refused; a fork inside the run the timeline shows is offered only as a whole-task fork.
 

@@ -155,9 +155,14 @@ export interface CodingRuntimeTaskDispatcher {
    */
   readonly revert?:
     ((request: CodingRuntimeRevertRequest) => Promise<CodingRuntimeRevertResult>) | undefined;
-  /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
+  /**
+   * The counts the Workbench shows beside the undo control; absent when no undo is available.
+   * `ended` says whether the run is ending or gone: a read that fails then was overtaken by that end
+   * and is no failure.
+   */
   readonly revertState?:
-    ((runId: string) => Promise<CodingRuntimeRevertState | undefined>) | undefined;
+    | ((runId: string, ended?: () => boolean) => Promise<CodingRuntimeRevertState | undefined>)
+    | undefined;
   /**
    * Commits an undo left staged in a held run when its post-completion undo window closes (#3904
    * AC3); `none` when nothing is staged. Never rejects.
