@@ -913,15 +913,18 @@ export function newTaskReferenceRoot(
 }
 
 /**
- * The root a diff's file paths are relative to: the run's own workspace while one is bound, else
- * the workspace the next run would use.
+ * The root a diff's file paths are relative to. While the window shows a run, only that run's own
+ * workspace: until its binding resolves (a reload adopting a live run) a diff opens nothing, never
+ * the same-named file of the checkout the next task would use. Without a run, the next run's.
  */
-function openFileRoot(
-  runWorkspace: CodingWorkbenchRunWorkspaceBinding,
+export function openFileRoot(
+  state: Pick<CodingWorkbenchRuntimeState, "run">,
+  runWorkspace: Pick<CodingWorkbenchRunWorkspaceBinding, "bound">,
   workspace: WorkbenchWorkspaceApi,
   repositoryRoot: string | null,
 ): string | null {
-  return runWorkspace.bound?.root ?? newTaskReferenceRoot(workspace, repositoryRoot);
+  if (state.run.value !== null) return runWorkspace.bound?.root ?? null;
+  return newTaskReferenceRoot(workspace, repositoryRoot);
 }
 
 /** The workspace root the composer's `@` picker searches: the live run's own, else the next run's. */
@@ -1552,7 +1555,7 @@ export function CodingWorkbenchWindow({
   };
   return (
     <CodingWorkbenchOpenFileProvider
-      root={openFileRoot(runWorkspace, activeWorkspace, repositoryRoot)}
+      root={openFileRoot(state, runWorkspace, activeWorkspace, repositoryRoot)}
       openEditorFile={onOpenEditorFile}
     >
       <ActivityWaitingContext.Provider value={activityWaitingValue}>
