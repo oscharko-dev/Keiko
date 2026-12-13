@@ -12,6 +12,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { MAX_TIMER_DELAY_MS } from "../abort-race.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { isBrowserApprovalId } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 
@@ -638,7 +639,8 @@ function observeAdmissionTermination(state: RegistryState, stored: StoredSession
       controller.abort();
       return;
     }
-    timer = setTimeout(checkDeadline, Math.max(1, Math.min(0x7fff_ffff, Math.ceil(remaining))));
+    const delay = Math.max(1, Math.min(MAX_TIMER_DELAY_MS, Math.ceil(remaining)));
+    timer = setTimeout(checkDeadline, delay);
     timer.unref();
   };
   controller.signal.addEventListener(

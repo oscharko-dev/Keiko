@@ -607,7 +607,9 @@ export class CodingScheduledWakes {
   private async look(): Promise<void> {
     const store = this.options.store();
     if (store === undefined) return;
-    await this.applyDeferredPauses();
+    this.applyDeferredPauses();
+    // Let shutdown cancel the poll before it admits any wake.
+    await Promise.resolve();
     if (this.stopped) return;
     const host = this.options.host;
     if (!("forTask" in host)) {
@@ -697,7 +699,7 @@ export class CodingScheduledWakes {
     workbench: ScheduledWakeWorkbench,
     taskIds?: readonly string[],
   ): Promise<void> {
-    await this.settleWorkbenchWakes(store, workbench);
+    this.settleWorkbenchWakes(store, workbench);
     if (this.stopped) return;
     const block = workbench.host.blocked();
     if (block === "shutting-down") return;
@@ -716,17 +718,17 @@ export class CodingScheduledWakes {
     return pending?.workbench.workbenchSlot === workbench.workbenchSlot ? pending : undefined;
   }
 
-  private async settleWorkbenchWakes(
+  private settleWorkbenchWakes(
     store: RetainedSessionStore,
     workbench: ScheduledWakeWorkbench,
-  ): Promise<void> {
+  ): void {
     for (const pending of this.pending.values()) {
       if (this.stopped) return;
       if (pending.workbench.workbenchSlot !== workbench.workbenchSlot) continue;
       if (!this.canObserveRetention(pending, workbench.host)) continue;
-      await this.workForTask(pending.taskId, async () => {
+      this.withTaskClaim(pending.taskId, () => {
         try {
-          await this.settlePending(store, pending);
+          this.settlePending(store, pending);
         } catch (error) {
           recordScheduleWake(this.options.activityLog, failedWakeRecord(error, pending));
         }
@@ -743,13 +745,31 @@ export class CodingScheduledWakes {
     return heldTask !== undefined && heldTask !== pending.taskId;
   }
 
-  private async workForTask<T>(taskId: string, work: () => Promise<T>): Promise<T | undefined> {
+  private claimTask(taskId: string): (() => void) | undefined {
     if (this.workingTasks.has(taskId)) return undefined;
     this.workingTasks.add(taskId);
+    return (): void => {
+      this.workingTasks.delete(taskId);
+    };
+  }
+
+  private async workForTask<T>(taskId: string, work: () => Promise<T>): Promise<T | undefined> {
+    const release = this.claimTask(taskId);
+    if (release === undefined) return undefined;
     try {
       return await work();
     } finally {
-      this.workingTasks.delete(taskId);
+      release();
+    }
+  }
+
+  private withTaskClaim(taskId: string, work: () => void): void {
+    const release = this.claimTask(taskId);
+    if (release === undefined) return;
+    try {
+      work();
+    } finally {
+      release();
     }
   }
 
@@ -930,7 +950,7 @@ export class CodingScheduledWakes {
       });
       // A run that took the slot first is no miss: the wake waits for it. Any other refusal is.
       if (started.refusal !== "active-run-conflict")
-        await this.recordMiss(taskId, schedule.id, started.runId);
+        this.recordMiss(taskId, schedule.id, started.runId);
       return;
     }
     this.pending.set(taskId, {
@@ -953,7 +973,7 @@ export class CodingScheduledWakes {
   }
 
   /** An unresolved retention can delay only a later wake of the same task. */
-  private async settlePending(store: RetainedSessionStore, pending: PendingWake): Promise<void> {
+  private settlePending(store: RetainedSessionStore, pending: PendingWake): void {
     const listed = listRetainedSchedules(store, pending.taskId);
     const elapsed = this.now() - pending.startedAtMs;
     // An entry retained no later than the wake started is the one the wake run checked out.
@@ -963,7 +983,7 @@ export class CodingScheduledWakes {
       this.recordSettled(pending, "retain-lost");
       // Counted as a miss: a schedule whose wake never comes back would otherwise stay due and
       // start a wake every interval, without the pause that three misses bring.
-      await this.recordMiss(pending.taskId, pending.scheduleId, pending.runId);
+      this.recordMiss(pending.taskId, pending.scheduleId, pending.runId);
       return;
     }
     this.pending.delete(pending.taskId);
@@ -978,7 +998,7 @@ export class CodingScheduledWakes {
       this.recordSettled(pending, "fired", { firedCount: fired.count });
       return;
     }
-    await this.recordMiss(pending.taskId, pending.scheduleId, pending.runId);
+    this.recordMiss(pending.taskId, pending.scheduleId, pending.runId);
   }
 
   private recordSettled(
@@ -996,18 +1016,14 @@ export class CodingScheduledWakes {
     });
   }
 
-  private async recordMiss(
-    taskId: string,
-    scheduleId: string,
-    runId: string | undefined,
-  ): Promise<void> {
+  private recordMiss(taskId: string, scheduleId: string, runId: string | undefined): void {
     const key = scheduleStateKey(taskId, scheduleId);
     const misses = (this.misses.get(key)?.misses ?? 0) + 1;
     const correlationId = runId ?? scheduleCorrelationId(scheduleId);
     if (misses >= MAX_MISSES) {
       // No further wake until the pause is written, or a human resumes or deletes the schedule.
       this.misses.set(key, { misses, retryAtMs: Number.POSITIVE_INFINITY });
-      await this.autoPause({ taskId, scheduleId, correlationId, misses });
+      this.autoPause({ taskId, scheduleId, correlationId, misses });
       return;
     }
     const backoff = Math.min(MISS_BACKOFF_MS * 2 ** (misses - 1), MISS_BACKOFF_MAX_MS);
@@ -1027,14 +1043,12 @@ export class CodingScheduledWakes {
    * task's run holds the entry: a retain would otherwise overwrite the pause with the run's copy. A
    * pause that cannot be written now is retried at each look until it can.
    */
-  private async autoPause(deferred: DeferredPause): Promise<void> {
+  private autoPause(deferred: DeferredPause): void {
     const { taskId, scheduleId, correlationId, misses } = deferred;
     const key = scheduleStateKey(taskId, scheduleId);
     let result: ScheduleControlOutcome;
     try {
-      result = await this.withRetainedTask(taskId, (host) =>
-        this.pauseNow(taskId, scheduleId, host),
-      );
+      result = this.withRetainedTask(taskId, (host) => this.pauseNow(taskId, scheduleId, host));
     } catch (error) {
       this.deferredPauses.set(key, deferred);
       recordScheduleControl(this.options.activityLog, {
@@ -1087,11 +1101,13 @@ export class CodingScheduledWakes {
     return controlRetainedSchedule(store, taskId, scheduleId, "pause", this.now());
   }
 
-  private async applyDeferredPauses(): Promise<void> {
+  private applyDeferredPauses(): void {
     // Each pause rewrites one task's retained entry.
     for (const pause of this.deferredPauses.values()) {
       if (this.stopped) return;
-      await this.workForTask(pause.taskId, () => this.autoPause(pause));
+      this.withTaskClaim(pause.taskId, () => {
+        this.autoPause(pause);
+      });
     }
   }
 
@@ -1219,7 +1235,7 @@ export class CodingScheduledWakes {
   ): Promise<ScheduleControlOutcome> {
     let outcome: ScheduleControlOutcome;
     try {
-      outcome = await this.withRetainedTask(taskId, (host) =>
+      outcome = this.withRetainedTask(taskId, (host) =>
         this.controlNow(taskId, scheduleId, action, host),
       );
     } catch (error) {
@@ -1234,7 +1250,7 @@ export class CodingScheduledWakes {
         reason: "unavailable",
         error,
       });
-      return { ok: false, reason: "unavailable" };
+      return Promise.resolve({ ok: false, reason: "unavailable" });
     }
     recordScheduleControl(this.options.activityLog, {
       correlationId,
@@ -1245,20 +1261,19 @@ export class CodingScheduledWakes {
       scheduleId,
       ...(outcome.ok ? { status: outcome.status } : { reason: outcome.reason }),
     });
-    return outcome;
+    return Promise.resolve(outcome);
   }
 
   private withRetainedTask(
     taskId: string,
     operation: (host: ScheduledWakeHost) => ScheduleControlOutcome,
-  ): Promise<ScheduleControlOutcome> {
-    if (this.stopped) return Promise.resolve({ ok: false, reason: "unavailable" });
+  ): ScheduleControlOutcome {
+    if (this.stopped) return { ok: false, reason: "unavailable" };
     const workbench = this.workbenchForTask(taskId, "control");
-    if (workbench?.host.taskOwned(taskId) !== true)
-      return Promise.resolve({ ok: false, reason: "not-found" });
+    if (workbench?.host.taskOwned(taskId) !== true) return { ok: false, reason: "not-found" };
     // The operation checks this task's live and admission claims and commits the retained entry
     // synchronously. An unrelated Workbench's startup cannot delay it.
-    return Promise.resolve(operation(workbench.host));
+    return operation(workbench.host);
   }
 
   private controlNow(

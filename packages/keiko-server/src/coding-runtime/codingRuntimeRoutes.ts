@@ -542,12 +542,11 @@ function refuseLostAdmission(
 ): RouteResult {
   const reason = abandoned ? "start-abandoned" : "authority-resolution-failed";
   logMutationRefusal(deps, ctx, operationName, undefined, reason);
-  return runId === undefined
-    ? failureResult(
-        abandoned ? "runtime-unavailable" : "authority-resolution-failed",
-        ctx.correlationId,
-      )
-    : notFound(ctx.correlationId);
+  if (runId !== undefined) return notFound(ctx.correlationId);
+  return failureResult(
+    abandoned ? "runtime-unavailable" : "authority-resolution-failed",
+    ctx.correlationId,
+  );
 }
 
 async function mutateReadBody(
