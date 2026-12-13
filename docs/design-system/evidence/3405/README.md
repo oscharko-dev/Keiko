@@ -1310,3 +1310,9 @@ after pairing and discards results from older reads. All nine Chromium cases pas
 gates image with Node 26.13.1. The three generated records bind that run, and the Editor B1, B2 and
 B3 budget checks passed against the committed bundle record. The same nine cases and all three
 Editor checks passed again after the manual-install state handling was consolidated.
+
+## Git Client Pull preview binding — 2026-12-13 (#4682)
+
+The shared UI API now carries the reviewed Pull target to Execute. All nine updater Chromium
+cases passed again in the Linux gates image with Node 26.13.1. The generated records bind the
+updated API source. Editor B1, B2 and B3 passed against the committed bundle record.
