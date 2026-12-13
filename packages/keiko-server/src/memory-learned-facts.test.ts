@@ -1442,6 +1442,93 @@ describe("what a pronoun and a team's decision become", () => {
     },
   );
 
+  it.each([
+    [
+      "I decided to enable automatic updates",
+      "I decided to disable automatic updates because the restarts interrupt meetings.",
+      "the restarts interrupt meetings",
+    ],
+    [
+      "Ich habe entschieden, automatische Updates zu aktivieren",
+      "Ich habe entschieden, automatische Updates zu deaktivieren, weil die Neustarts Meetings stören.",
+      "die Neustarts Meetings stören",
+    ],
+  ])(
+    "keeps the reason of an opposite decision off the earlier one (%s / %s)",
+    async (decision, explanation, reason) => {
+      const changed = explanation.split(/,? (?:because|weil) /u)[0] ?? explanation;
+      const { vault, ctx } = await decideThenExplain(decision, explanation, () => [
+        { body: changed, evidence: changed, type: "decision", relation: "update", related: 1 },
+      ]);
+      const records = [
+        ...recordsWith(vault, ctx, "accepted"),
+        ...recordsWith(vault, ctx, "superseded"),
+      ];
+      const reasonOf = (body: string): readonly string[] =>
+        records
+          .filter((record) => record.body === body)
+          .flatMap((record) =>
+            record.payload?.kind === "key-value"
+              ? record.payload.entries
+                  .filter(({ key }) => key === "reason")
+                  .map(({ value }) => value)
+              : [],
+          );
+      expect(reasonOf(decision)).toEqual([]);
+      expect(reasonOf(changed)).toEqual([reason]);
+    },
+  );
+
+  it.each([
+    [
+      ["I chose cork for the walls", "I chose cork for the floor"],
+      "I keep cork because it absorbs noise.",
+    ],
+    [
+      ["Ich wähle Kork für die Wände", "Ich wähle Kork für den Boden"],
+      "Ich behalte Kork, weil er Lärm schluckt.",
+    ],
+  ])(
+    "changes neither of two decisions a model calls the same as a restatement fits both (%j)",
+    async (decisions, explanation) => {
+      const vault = makeVault();
+      const base = context();
+      const pair = decisions.map((decision) => `${decision}.`).join(" ");
+      const head = explanation.split(/,? (?:because|weil) /u)[0] ?? explanation;
+      let items: readonly ScriptedItem[] = decisions.map((body) => ({
+        body,
+        evidence: body,
+        type: "decision",
+      }));
+      const deps = {
+        ...makeDeps(vault, []),
+        modelPortFactory: (): ModelPort => scriptedModel(items),
+      };
+      deps.store.createProject(base.projectId, "Fixture");
+      const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
+      const ctx = { ...base, conversationId: chatId as ConversationId };
+      for (const [index, content] of [pair, explanation].entries()) {
+        const message = userMessage(deps, chatId, content, index + 1);
+        deps.store.memoryLearning?.markMessage(message.id, { surface: "desktop" });
+        if (index === 1) {
+          items = [{ body: head, evidence: head, type: "decision", relation: "same", related: 1 }];
+        }
+        await captureSalientFromTurn(
+          deps,
+          { content, sourceMessageId: message.id, memory: { enabled: true } },
+          ctx,
+          "gpt-test",
+          "ok",
+        );
+      }
+      const stored = recordsWith(vault, ctx, "accepted").filter((record) =>
+        decisions.includes(record.body),
+      );
+      expect(stored.map((record) => record.payload ?? null)).toEqual([null, null]);
+      expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
+    },
+  );
+
   it("ties a reason only to the one decision the previous message states", async () => {
     const vault = makeVault();
     const base = context();

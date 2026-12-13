@@ -60,7 +60,6 @@ import {
   decisionStatedBefore,
   followUpReason,
   reasonedClaims,
-  restatesKnownDecision,
 } from "./reason-follow-up.js";
 import type {
   CaptureContext,
@@ -844,7 +843,9 @@ function explainedDecisionOutcome(
 
 // A model may call a decision said again in other words with a new reason "same" as the stored one
 // ("I keep cork for the walls because …"): it is that decision with the reason, not an unconfirmed
-// repeat that would lose the reason (#4684).
+// repeat that would lose the reason (#4684). The person's own words must name that one stored
+// decision through the same resolver the deterministic path uses, so a model's pick among two
+// decisions the words fit ("I keep cork" with cork for the walls and for the floor) changes neither.
 function restatedWithDetails(
   fact: AdmittedFact,
   related: KnownFact | undefined,
@@ -855,7 +856,7 @@ function restatedWithDetails(
     fact.type !== "decision" ||
     related.type !== "decision" ||
     related.fixed === true ||
-    !restatesKnownDecision(claimClause(fact.body), related)
+    decisionRestatedBy(turn.known, claimClause(fact.evidence))?.id !== related.id
   ) {
     return null;
   }

@@ -407,10 +407,22 @@ function framedPositions(words: readonly string[]): ReadonlySet<number> {
   return framed;
 }
 
-// The words of a statement that say what was decided, without the verb of the decision frame.
+// A decision that gives something a value: "set the review interval to two weeks", "das
+// Intervall auf zwei Wochen zu setzen". Only there does the action say nothing beyond the value,
+// so "I keep the review interval" may restate it; "ban cork", "disable automatic updates" or
+// "avoid cork for the walls" keep their action, and "I keep cork" restates none of them.
+const VALUE_JOINS = wordSet("to auf");
+
+function assignsValue(words: readonly string[], framed: ReadonlySet<number>): boolean {
+  return words.some((word, index) => VALUE_JOINS.has(word) && !framed.has(index));
+}
+
+// The words of a decision that say what was decided, without the action of a decision that only
+// gives something a value.
 function unframedWords(text: string): readonly string[] {
   const words = wordsOf(text);
   const framed = framedPositions(words);
+  if (!assignsValue(words, framed)) return words;
   return words.filter((_word, index) => !framed.has(index));
 }
 
@@ -462,12 +474,18 @@ function withoutArticles(words: readonly string[]): readonly string[] {
 export function restatesDecision(statement: string, decision: string): boolean {
   const statementWords = wordsOf(statement);
   if (negates(statementWords) || isNegated(statement)) return false;
-  const stated = withoutFrame(unframedWords(statement));
-  const storedWords = unframedWords(decision);
+  const stated = withoutArticles(withoutFrame(statementWords));
   if (stated.length === 0) return false;
+  if (sameWords(stated, withoutArticles(withoutFrame(wordsOf(decision))))) return true;
+  // A statement that names an action of its own ("I decided to disable …") is a decision of its
+  // own unless it repeats the stored one's action; only a statement without one may leave the
+  // stored action out or name only what the decision is about, and only of a decision that states
+  // one option ("I keep cork" names no part of "cork for the walls and felt for the floor").
+  if (framedPositions(statementWords).size > 0) return false;
+  const storedWords = unframedWords(decision);
   return (
-    sameWords(withoutArticles(stated), withoutArticles(withoutFrame(storedWords))) ||
-    namesHeadOf(stated, storedWords)
+    sameWords(stated, withoutArticles(withoutFrame(storedWords))) ||
+    (namesHeadOf(stated, storedWords) && choicesIn(decision) <= 1)
   );
 }
 

@@ -512,10 +512,11 @@ interface ClauseWord {
   readonly word: string;
   readonly breaksClause: boolean;
   readonly capitalized: boolean;
+  readonly inAside?: boolean;
 }
 
 function clauseWordsOf(clause: string): readonly ClauseWord[] {
-  return Array.from(clause.matchAll(/[\p{L}\p{N}-]+|[,;:–—]/gu), ([token]) => {
+  const words = Array.from(clause.matchAll(/[\p{L}\p{N}-]+|[,;:–—]/gu), ([token]) => {
     const word = token.toLowerCase();
     return {
       word,
@@ -523,6 +524,32 @@ function clauseWordsOf(clause: string): readonly ClauseWord[] {
       capitalized: token !== word,
     };
   });
+  return withAsidesJoined(words);
+}
+
+// A paired comma aside that names no choice of its own leaves the clause whole: "Fast habe ich,
+// nach langem Nachdenken, Kork gewählt", "I almost, honestly, chose cork". A near-miss word inside
+// the aside belongs to it ("mich, fast ohne zu zögern, für Kork"). One pass over the commas.
+function withAsidesJoined(words: readonly ClauseWord[]): readonly ClauseWord[] {
+  const joined = new Set<number>();
+  const inAside = new Set<number>();
+  let open = -1;
+  for (const [index, { word, breaksClause }] of words.entries()) {
+    if (word === ",") {
+      if (open >= 0 && index > open + 1 && index + 1 < words.length) {
+        joined.add(open).add(index);
+        for (let inner = open + 1; inner < index; inner += 1) inAside.add(inner);
+      }
+      open = index;
+    } else if (breaksClause || statesChoice(word)) {
+      open = -1;
+    }
+  }
+  return words.map((word, index) => ({
+    ...word,
+    breaksClause: word.breaksClause && !joined.has(index),
+    inAside: inAside.has(index),
+  }));
 }
 
 function choiceVerbAt(words: readonly ClauseWord[], index: number): boolean {
@@ -673,7 +700,7 @@ function scopesOption(words: readonly ClauseWord[], index: number): boolean {
 
 // The choice verb a near-miss word bends, if any.
 function bentVerb(scan: ClauseScan, index: number): number {
-  if (scopesOption(scan.words, index)) return -1;
+  if (scopesOption(scan.words, index) || scan.words[index]?.inAside === true) return -1;
   if (frontsPerfect(scan.words, index)) return frontedVerb(scan, index);
   if (scan.inNounPhrase[index] === true) return -1;
   const mich = reflexiveBefore(scan.words, index);

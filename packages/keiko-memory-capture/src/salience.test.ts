@@ -839,6 +839,8 @@ describe("extractSalientMemories", () => {
     "I nearly very deliberately chose cork.",
     "Ich habe beinahe Kork gewählt.",
     "Ich hätte beinahe den teuren Kork gewählt.",
+    "Fast habe ich, nach langem Nachdenken, Kork gewählt.",
+    "Ich hätte, ehrlich gesagt, beinahe Kork gewählt.",
   ])("learns no choice that nearly happened, from any path (%s)", async (text) => {
     const claim = text.slice(0, -1);
     expect(await learn(text, [])).toEqual([]);
@@ -867,6 +869,8 @@ describe("extractSalientMemories", () => {
     ["Ich habe mich für fast neue Möbel entschieden.", "decision"],
     ["I chose the almost new desk.", "decision"],
     ["I firmly chose an almost new desk.", "decision"],
+    ["Ich habe, nach langem Nachdenken, Kork gewählt.", "decision"],
+    ["Ich habe mich, fast ohne zu zögern, für Kork entschieden.", "decision"],
     ["Ich habe mich fast schon immer für Tee entschieden.", "decision"],
     ["Ich habe mich für den fast neuen tisch entschieden.", "decision"],
     ["Ich habe mich für fast neue möbel entschieden.", "decision"],

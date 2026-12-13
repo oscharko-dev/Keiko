@@ -37,7 +37,9 @@ describe("isNearMissChoice", () => {
     ["Beinahe habe ich mich immer für Kork entschieden", false],
     ["Ich habe mich fast für alle Räume entschieden", false],
     ["Fast habe ich Kork für alle Räume gewählt", true],
-    ["Fast habe ich, nach langem Nachdenken, Kork gewählt", false],
+    ["Fast habe ich, nach langem Nachdenken, Kork gewählt", true],
+    ["I almost, honestly, chose cork", true],
+    ["Ich habe mich, fast, für Kork und dann, nach langem Nachdenken, für Tee entschieden", false],
   ])("reads %j as a near miss: %s", (clause, nearMiss) => {
     expect(isNearMissChoice(clause)).toBe(nearMiss);
   });

@@ -289,11 +289,15 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   words with its reason ("I keep cork for the walls because …", "Ich bleibe bei Kork für die Wände,
   weil …") adds it too: the same option and purpose in the same order, or only what the decision
   is about without its value ("I keep the review interval" after "I decided to set the review
-  interval to two weeks"), only the words saying a choice holds and the verb after "decided to"
-  differ, no negation or near miss, and exactly one changeable decision matches, by its stored
-  wording or the person's words it was learned from. These are read from the person's words,
-  whatever a model labels the message, and a model's "same"
-  for such a restatement adds the reason rather than dropping it as an unconfirmed repeat. The
+  interval to two weeks"), only the words saying a choice holds differ, no negation or near miss,
+  and exactly one changeable decision matches, by its stored wording or the person's words it was
+  learned from. A statement with an action of its own ("I decided to disable …") restates only a
+  decision with the same action; only a statement without one may leave out the action of a
+  decision that gives something a value ("set … to …"), never an action such as "ban" or
+  "disable". These are read from the person's words, whatever a model labels the message, and a
+  model's "same" for such a restatement adds the reason rather than dropping it as an unconfirmed
+  repeat, but only when the person's words name that one decision through the same check, so a
+  model's pick between two decisions the words fit changes neither. The
   reason names this message as its source. A reason that makes a choice, opens a clause of its own
   or gives none, a message before the reason that states more than that one choice ("… cork for
   the walls and oak for the floor", a second choice in another sentence), whatever the Vault
@@ -463,7 +467,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   nothing and is dropped on every path, whatever type the model gives it, also with a qualifier
   between ("fast schon fest für Kork", "I almost firmly chose"), the option between ("Ich habe
   beinahe Kork gewählt") or a fronted perfect ("Beinahe habe ich mich …"): the near-miss word
-  reaches its choice verb over any word up to a clause break, conjunction or subject, decided by
+  reaches its choice verb over any word up to a clause break, conjunction or subject, and over a
+  paired comma aside that names no choice ("Fast habe ich, nach langem Nachdenken, Kork gewählt";
+  a near-miss word inside the aside belongs to it), decided by
   closed word classes, not a list of qualifiers. A near-miss word inside the option's noun phrase
   ("die fast neuen Möbel"), before a habit ("fast schon immer") or a quantity of the option ("fast
   für alle Räume") stays. A
