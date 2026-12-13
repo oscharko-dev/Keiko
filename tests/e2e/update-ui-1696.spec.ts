@@ -20,7 +20,6 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
 import { pairBrowserPage, redeemLauncherPairingInPage } from "./support/browser-pairing.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
-import { pairBrowserWorkspace } from "./support/paired-browser-state.js";
 
 // Issue #3405 (Epic #3403) - current browser qualification for the governed update UI. The test
 // boots the packaged CLI UI and opens Updates through the real Settings/startup entry points. Its
@@ -813,7 +812,6 @@ async function seedSettingsWindow(
   locale: "en" | "de" = "en",
   origin: string = APP_ORIGIN,
 ): Promise<void> {
-  await pairBrowserWorkspace(page.request, origin);
   await page.addInitScript(
     ({ argument: { theme, highContrast, nextLocale }, storageKeys }) => {
       window.localStorage.setItem("keiko.theme", theme);
@@ -848,7 +846,6 @@ async function seedStartupOnly(
   theme: "dark" | "light",
   highContrast = false,
 ): Promise<void> {
-  await pairBrowserWorkspace(page.request, APP_ORIGIN);
   await page.addInitScript(
     ({ argument: { nextTheme, nextHighContrast }, storageKeys }) => {
       window.localStorage.setItem("keiko.theme", nextTheme);
