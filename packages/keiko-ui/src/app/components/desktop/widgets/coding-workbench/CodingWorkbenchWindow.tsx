@@ -3963,7 +3963,7 @@ function RecoveryTaskActions({
       </button>
       {/* Keep the cancel hit area after it disappears. A repeated click leaves focus on Retry. */}
       <span
-        className={styles.recoveryCancelSlot}
+        className={styles.cmpRecoveryCancelSlot}
         onPointerDown={(event) => {
           if (cancelRetry === undefined) event.preventDefault();
         }}
@@ -3971,7 +3971,7 @@ function RecoveryTaskActions({
         <button
           className={cx(
             styles.button,
-            cancelRetry === undefined && styles.recoveryCancelUnavailable,
+            cancelRetry === undefined && styles.cmpRecoveryCancelUnavailable,
           )}
           type="button"
           disabled={cancelRetry === undefined}

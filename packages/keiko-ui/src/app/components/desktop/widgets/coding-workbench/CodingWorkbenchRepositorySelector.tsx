@@ -103,8 +103,6 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
       request.current += 1;
     };
   }, [reload, refreshKey]);
-  // A repository removed in another window or tab leaves an open picker too (#4667).
-  useEffect(() => subscribeProjectRemoved(reload), [reload]);
   return { repositories, loading, error, reload };
 }
 

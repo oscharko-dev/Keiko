@@ -525,11 +525,11 @@
   background: color-mix(in oklch, var(--feedback-danger) 7%, var(--surface-primary));
 }
 
-.recoveryCancelSlot {
+.cmpRecoveryCancelSlot {
   display: inline-block;
 }
 
-.recoveryCancelUnavailable {
+.cmpRecoveryCancelUnavailable {
   visibility: hidden;
 }
 
