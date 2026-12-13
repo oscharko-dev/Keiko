@@ -531,6 +531,8 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
     workspaceLifecycle: { ...lifecycle, selectLocal, getActive },
     codingRuntimeOrchestrator: {
       workspaceSelectionRefused: hasLiveRun,
+      workspaceSelectionBlock: () =>
+        hasLiveRun() ? { cause: "run-executing", runId: "run-selected" } : undefined,
       admitWorkspaceSelection,
       hasLiveRun: vi.fn(() => true),
     } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
@@ -779,6 +781,20 @@ describe("POST /api/task-workspaces/local", () => {
     expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
     expect(hasLiveRun).toHaveBeenCalledTimes(phase === "at-admission" ? 1 : 2);
     expect(fixture.selectLocal).not.toHaveBeenCalled();
+  });
+
+  it("refuses checkout when a run claims the slot between the selection read and the switch", async () => {
+    const hasLiveRun = vi.fn(() => true);
+    hasLiveRun.mockReturnValueOnce(false).mockReturnValueOnce(false);
+    execFileSync("git", ["branch", "feature"], { cwd: repoRoot });
+    const fixture = await localRouteFixture(hasLiveRun);
+    const response = await postLocal({ root: repoRoot, branch: "feature", requestedBy: "u" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(hasLiveRun).toHaveBeenCalledTimes(3);
+    expect(fixture.selectLocal).not.toHaveBeenCalled();
+    const head = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: repoRoot });
+    expect(head.toString().trim()).toBe("main");
   });
 
   it("refuses checkout when a run starts while the HTTP body is still arriving", async () => {
@@ -1219,6 +1235,63 @@ describe("lifecycle actions under a live run", () => {
       );
     },
   );
+
+  it.each(["pause", "handoff"])(
+    "refuses to %s the active workspace when this Workbench's own run starts while it waits for the workspace lock",
+    async (action) => {
+      const { active, setRunning } = await liveRunFixture();
+      const lockRequests = vi.spyOn(__twMutex, "runExclusive");
+      let response: Promise<Response> | undefined;
+      await __twMutex.runExclusive([workspaceKey(active)], async () => {
+        // The route's early check passes: nothing runs in this Workbench yet. Its own run starts
+        // while the transition waits for this lock.
+        response = act(active, action);
+        await vi.waitFor(() => {
+          expect(lockRequests).toHaveBeenCalledTimes(2);
+        });
+        setRunning(true);
+      });
+      lockRequests.mockRestore();
+      if (response === undefined) throw new Error("expected the transition request");
+      const answered = await response;
+      expect(answered.status).toBe(409);
+      expect(await answered.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+      const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${active}`);
+      expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
+        "active",
+      );
+    },
+  );
+
+  it.each(["pause", "handoff"])(
+    "refuses to %s a workspace whose run in another Workbench still keeps its undo window",
+    async (action) => {
+      const { other } = await liveRunFixture();
+      anotherWorkbench(other, {
+        cause: "runtime-slot-held",
+        runId: "run-other",
+        undoWindowOpen: true,
+      } as { readonly cause: string; readonly runId?: string });
+      const response = await act(other, action);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    },
+  );
+
+  it("refuses to switch the branch of a checkout whose run in another Workbench keeps its undo window", async () => {
+    const { fixture } = await liveRunFixture();
+    anotherWorkbench(
+      "ws-other-checkout",
+      { cause: "runtime-slot-held", runId: "run-other", undoWindowOpen: true } as {
+        readonly cause: string;
+        readonly runId?: string;
+      },
+      { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "release" },
+    );
+    const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    expect(response.status).toBe(409);
+    expect(fixture.selectLocal).not.toHaveBeenCalled();
+  });
 
   it("pauses a workspace whose other Workbench only holds its settled runtime", async () => {
     const { other } = await liveRunFixture();

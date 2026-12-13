@@ -275,6 +275,31 @@ export function admitWorkspaceWindows<T extends { readonly type: WindowType }>(
   return typeLimitReached === undefined ? { admitted } : { admitted, typeLimitReached };
 }
 
+// The windows of an already open layout (a restored or synced snapshot, or a lowered limit) that
+// exceed the parallel-session limit of their type: the most recent (highest z) stay, the rest are
+// returned in layout order. A Coding Workbench is bound to its slot, which the server refuses above
+// the limit with its own in-place notice, so only slot-free types are counted here.
+export function windowsOverParallelLimit(
+  wins: readonly AppWindow[],
+  parallelSessionLimit: number,
+): { readonly excess: readonly AppWindow[]; readonly typeLimitReached?: WindowType } {
+  const byRecency = wins
+    .filter((win) => WIN_TYPES[win.type].parallelLimited === true && win.type !== "coding")
+    .sort((a, b) => b.z - a.z);
+  const open = new Map<WindowType, number>();
+  const over = new Set<string>();
+  let typeLimitReached: WindowType | undefined;
+  for (const win of byRecency) {
+    const count = open.get(win.type) ?? 0;
+    open.set(win.type, count + 1);
+    if (count < parallelSessionLimit) continue;
+    over.add(win.id);
+    typeLimitReached ??= win.type;
+  }
+  const excess = wins.filter((win) => over.has(win.id));
+  return typeLimitReached === undefined ? { excess } : { excess, typeLimitReached };
+}
+
 export function duplicateWorkspaceClipboardWindows({
   wins,
   payload,

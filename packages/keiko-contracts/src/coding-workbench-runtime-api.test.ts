@@ -80,6 +80,11 @@ describe("Coding Workbench runtime API contracts", () => {
       value: { ...start, expectedWorkspace },
     });
     expect(parseCodingWorkbenchRuntimeStartRequest(start)).toMatchObject({ ok: false });
+    // The branch the window showed the checkout on (#4681): optional, and kept as stated.
+    const onBranch = { root: "/work/repository-b", branch: "main" };
+    expect(
+      parseCodingWorkbenchRuntimeStartRequest({ ...start, expectedWorkspace: onBranch }),
+    ).toEqual({ ok: true, value: { ...start, expectedWorkspace: onBranch } });
     for (const bad of [
       {},
       { root: "" },
@@ -88,6 +93,9 @@ describe("Coding Workbench runtime API contracts", () => {
       { root: "/a\0b" },
       { root: "/".padEnd(4097, "x") },
       { root: "/work/b", workspaceId: "ws-1" },
+      { root: "/work/b", branch: "" },
+      { root: "/work/b", branch: 7 },
+      { root: "/work/b", branch: "a\0b" },
     ]) {
       expect(
         parseCodingWorkbenchRuntimeStartRequest({ ...start, expectedWorkspace: bad }),

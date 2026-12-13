@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExternalMcpConnection } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import type { ChatMessage } from "@oscharko-dev/keiko-contracts";
+import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type { ChatMessage } from "../store/index.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
 import { createChatToolTurn } from "../chat-tool-runtime.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -169,7 +170,11 @@ it.each([
   const created = deps.store.createChat(project.path, "Stop fixture", "synthetic");
   const chat = knowledge
     ? deps.store.updateChat(created.id, {
-        localKnowledgeScope: { kind: "capsule", capsuleId: "pod-stop", connectedAtMs: 1 },
+        localKnowledgeScope: {
+          kind: "capsule",
+          capsuleId: "pod-stop" as KnowledgeCapsuleId,
+          connectedAtMs: 1,
+        },
       })
     : created;
   const catalog = deps.mcpChatCatalog;

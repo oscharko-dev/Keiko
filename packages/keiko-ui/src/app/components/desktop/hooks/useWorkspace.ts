@@ -39,6 +39,7 @@ import {
 import {
   WORKSPACE_CLIPBOARD_PASTE_OFFSET_PX,
   admitWorkspaceWindows,
+  windowsOverParallelLimit,
   buildWorkspaceClipboardPayload,
   duplicateWorkspaceClipboardWindows,
 } from "./workspaceClipboard";
@@ -1617,6 +1618,38 @@ function applyPersistedWorkspaceSnapshot(
   return fitted;
 }
 
+interface UseParallelLimitClampArgs {
+  readonly wins: readonly AppWindow[] | null;
+  readonly parallelSessionLimit: number;
+  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
+  readonly cutBufferRef: CurrentRef<readonly AppWindow[] | null>;
+  readonly onTypeLimitRef: CurrentRef<((type: WindowType, limit: number) => void) | undefined>;
+}
+
+// Every interactive open is admitted against the parallel-session limit, but a restored or synced
+// layout (saved before the limit, under a higher limit, or by another tab) and a limit that arrives
+// lower than the open layout are not opens. Their excess Chats leave the canvas for the cut buffer,
+// with the type-limit notice, so a paste brings them back once a Chat closes; none is dropped.
+function useParallelLimitClamp({
+  wins,
+  parallelSessionLimit,
+  setWins,
+  cutBufferRef,
+  onTypeLimitRef,
+}: UseParallelLimitClampArgs): void {
+  useEffect(() => {
+    if (wins === null) return;
+    const { excess, typeLimitReached } = windowsOverParallelLimit(wins, parallelSessionLimit);
+    if (excess.length === 0) return;
+    const moved = new Set(excess.map((win) => win.id));
+    cutBufferRef.current = [...(cutBufferRef.current ?? []), ...excess];
+    setWins((current) => current?.filter((win) => !moved.has(win.id)) ?? current);
+    if (typeLimitReached !== undefined) {
+      onTypeLimitRef.current?.(typeLimitReached, parallelSessionLimit);
+    }
+  }, [cutBufferRef, onTypeLimitRef, parallelSessionLimit, setWins, wins]);
+}
+
 function useHydrate({
   storageScope,
   retireAutomaticGeometry,
@@ -2718,6 +2751,13 @@ export function useWorkspace(
   // the clipboard payload, never written to localStorage, and never reaches the
   // OS clipboard, so D5's "no content leaves the workspace" property is intact.
   const workspaceCutBufferRef = useRef<readonly AppWindow[] | null>(null);
+  useParallelLimitClamp({
+    wins,
+    parallelSessionLimit,
+    setWins,
+    cutBufferRef: workspaceCutBufferRef,
+    onTypeLimitRef: onWindowTypeLimitReachedRef,
+  });
   // A cut settles asynchronously, so the user can copy (or cut again) before it
   // finishes. Each cut takes a generation; copy bumps it. Only the completion
   // whose generation is still current may write the move buffer or the paste

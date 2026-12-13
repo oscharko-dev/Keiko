@@ -864,6 +864,12 @@ export interface CodingWorkbenchRuntimeForkRequest {
 
 export interface CodingWorkbenchExpectedWorkspace {
   readonly root: string;
+  /**
+   * The branch the Workbench showed the checkout on (#4681): another Workbench may switch a shared
+   * Local checkout, so the server refuses the start with `workspace-selection-mismatch` when its
+   * binding now names another branch. Absent when the window knows no bound branch.
+   */
+  readonly branch?: string | undefined;
 }
 
 const CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES = 4096;
@@ -873,16 +879,22 @@ function validateExpectedWorkspace(value: unknown, errors: string[]): void {
     errors.push("expectedWorkspace must be an object");
     return;
   }
-  errors.push(...exactKeys(value, ["root"], "expectedWorkspace"));
-  const root = value.root;
-  if (
-    typeof root !== "string" ||
-    root.trim() === "" ||
-    root.includes("\0") ||
-    new TextEncoder().encode(root).length > CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES
-  ) {
+  errors.push(...exactKeys(value, ["root", "branch"], "expectedWorkspace"));
+  if (!isBoundedExpectedText(value.root)) {
     errors.push("expectedWorkspace.root must be a bounded, non-empty path");
   }
+  if (value.branch !== undefined && !isBoundedExpectedText(value.branch)) {
+    errors.push("expectedWorkspace.branch must be a bounded, non-empty name");
+  }
+}
+
+function isBoundedExpectedText(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    !value.includes("\0") &&
+    new TextEncoder().encode(value).length <= CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES
+  );
 }
 
 export interface CodingWorkbenchRuntimeStartRequest {

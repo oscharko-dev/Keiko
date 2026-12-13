@@ -906,6 +906,11 @@ export interface WorkspaceSelectionBlock {
   readonly cause:
     "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
   readonly runId: string;
+  /**
+   * Set on a `runtime-slot-held` block whose settled run still keeps its undo window: a revert may
+   * still write to its workspace, so another Workbench must not move that workspace or checkout.
+   */
+  readonly undoWindowOpen?: true;
 }
 
 /**
@@ -1516,6 +1521,12 @@ function wakeModelSelection(modelId: string | undefined): { readonly modelId?: s
 function selectionMismatchDetail(expectedRoot: string, activeRoot: string): string {
   const digest = (root: string): string => sha256Hex(root).slice(0, 16);
   return `:expected=${digest(expectedRoot)}:active=${digest(activeRoot)}`;
+}
+
+// The two branches a branch mismatch compares, named in the log by digest only, like the roots.
+function branchMismatchDetail(expectedBranch: string, activeBranch: string): string {
+  const digest = (branch: string): string => sha256Hex(branch).slice(0, 16);
+  return `:expected-branch=${digest(expectedBranch)}:active-branch=${digest(activeBranch)}`;
 }
 
 // The start refusal `authority-resolution-failed` covers four different gaps; the operator's log
@@ -2843,7 +2854,10 @@ export class CodingRuntimeOrchestrator {
     }
     const health = this.deps.manager.health();
     if (health.status === "stopped") return undefined;
-    return { cause: "runtime-slot-held", runId: health.activeRunId };
+    const runId = health.activeRunId;
+    return this.undoWindow.heldRunId() === runId
+      ? { cause: "runtime-slot-held", runId, undoWindowOpen: true }
+      : { cause: "runtime-slot-held", runId };
   }
   snapshot(): PublicSnapshot {
     const visibleRunId = this.activeRunId ?? this.settledRunId;
@@ -5279,6 +5293,15 @@ export class CodingRuntimeOrchestrator {
           request.expectedWorkspace.root,
           active.instance.repositoryRoot,
         ),
+      };
+    }
+    // Two Workbenches can share one Local checkout (#4681): when another window switched its branch
+    // since this one showed it, the run must not start on a branch the person never saw.
+    const expectedBranch = request.expectedWorkspace.branch;
+    if (expectedBranch !== undefined && expectedBranch !== active.instance.taskBranch) {
+      return {
+        gap: "workspace-selection-mismatch",
+        detail: branchMismatchDetail(expectedBranch, active.instance.taskBranch),
       };
     }
     // The checkout the run executes in (the Local checkout, or a managed task's own worktree), not

@@ -8,6 +8,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { WorkspaceSelectionBlock } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { getServerLogger } from "./observability/index.js";
@@ -51,14 +52,20 @@ export function holdWorkbenchCheckout(repositoryRoot: string): (() => void) | un
 }
 
 /**
- * Whether any Workbench's run executes, awaits its recovery or is starting in this Local checkout.
- * A settled run that only holds its runtime does not count: nothing it does touches the checkout.
+ * Whether a Workbench's run still uses its workspace: it executes, awaits its recovery, is starting,
+ * or has settled but keeps its undo window (a revert may still write there). A settled run that only
+ * holds its runtime does not count: nothing it does touches the workspace any more.
  */
+export function runUsesWorkspace(block: WorkspaceSelectionBlock | undefined): boolean {
+  if (block === undefined) return false;
+  return block.cause !== "runtime-slot-held" || block.undoWindowOpen === true;
+}
+
+/** Whether any Workbench's run uses this Local checkout (see `runUsesWorkspace`). */
 export function workbenchRunsInCheckout(deps: UiHandlerDeps, repositoryRoot: string): boolean {
   const roster = deps.workbenchSlotRoster?.() ?? [deps];
   return roster.some((view) => {
-    const block = view.codingRuntimeOrchestrator?.workspaceSelectionBlock();
-    if (block === undefined || block.cause === "runtime-slot-held") return false;
+    if (!runUsesWorkspace(view.codingRuntimeOrchestrator?.workspaceSelectionBlock())) return false;
     const workspaceId = view.workspaceLifecycle?.activeWorkspaceId();
     if (workspaceId === undefined) return false;
     const instance = view.workspaceProvisioning?.getInstance(workspaceId);

@@ -114,10 +114,12 @@ export function withBufferedChatModelStatus(
   statusKey: string,
   correlationId: string | undefined,
 ): ModelPort {
-  const ours = bufferedChatModelStatusObserver(owner, statusKey, correlationId);
   const observed = <R extends { readonly retryObserver?: GatewayRetryObserver | undefined }>(
     request: R,
   ): R => {
+    // One observer per call: a port can run several calls at once (entailment verification), and
+    // each call's settle must release only its own retry, never a parallel call's.
+    const ours = bufferedChatModelStatusObserver(owner, statusKey, correlationId);
     const theirs = request.retryObserver;
     return {
       ...request,

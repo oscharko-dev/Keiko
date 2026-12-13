@@ -30,6 +30,7 @@ import { isRegisteredLocalRoot } from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
 import {
   logWorkbenchCheckoutRefused,
+  runUsesWorkspace,
   sameCheckout,
   workbenchCheckoutHeld,
 } from "../workbench-checkout.js";
@@ -509,20 +510,21 @@ async function admitWorkspaceSelection(
  * handoff, a branch switch of a shared checkout) is refused while the run executes or awaits its
  * recovery. A settled run that only holds its runtime does not refuse it.
  */
-function anotherWorkbenchRunsIn(
+function workbenchRunsIn(
   deps: UiHandlerDeps,
   holds: (instance: WorkspaceInstance) => boolean,
+  includeSelected: boolean,
 ): boolean {
-  const roster = deps.workbenchSlotRoster?.() ?? [];
-  return roster.some((other) => {
-    const orchestrator = other.codingRuntimeOrchestrator;
-    if (orchestrator === undefined || orchestrator === deps.codingRuntimeOrchestrator) return false;
-    const workspaceId = other.workspaceLifecycle?.activeWorkspaceId();
+  const roster = deps.workbenchSlotRoster?.() ?? [deps];
+  return roster.some((view) => {
+    const orchestrator = view.codingRuntimeOrchestrator;
+    if (orchestrator === undefined) return false;
+    if (!includeSelected && orchestrator === deps.codingRuntimeOrchestrator) return false;
+    const workspaceId = view.workspaceLifecycle?.activeWorkspaceId();
     if (workspaceId === undefined) return false;
-    const instance = other.workspaceProvisioning?.getInstance(workspaceId);
+    const instance = view.workspaceProvisioning?.getInstance(workspaceId);
     if (instance === undefined || !holds(instance)) return false;
-    const block = orchestrator.workspaceSelectionBlock();
-    return block !== undefined && block.cause !== "runtime-slot-held";
+    return runUsesWorkspace(orchestrator.workspaceSelectionBlock());
   });
 }
 
@@ -530,11 +532,25 @@ function refuseWhileAnotherWorkbenchRuns(
   deps: UiHandlerDeps,
   holds: (instance: WorkspaceInstance) => boolean,
 ): void {
-  if (anotherWorkbenchRunsIn(deps, holds)) {
+  if (workbenchRunsIn(deps, holds, false)) {
     throw new TaskWorkspaceError(
       "RUN_ACTIVE",
       "A coding run in another Workbench is still using this workspace.",
     );
+  }
+}
+
+/**
+ * The selected Workbench's own run, checked again in the same synchronous turn as the selection it
+ * guards: `readInPlaceSelection` checks it before returning, but its caller resumes only after
+ * further microtasks, in which a start in this Workbench could claim the workspace.
+ */
+function refuseWhileSelectedWorkbenchRuns(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): void {
+  if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(correlationId) === true) {
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
 }
 
@@ -715,6 +731,7 @@ export async function handleSelectLocalCheckout(
         return { status: 200, body: redacted(deps, { active: selection.current }) };
       const { body, realRoot, requestedBy } = selection;
       const branch = requireSafeField(body.branch, "branch");
+      refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
       refuseSharedCheckoutSwitch(deps, { realRoot, branch }, ctx.correlationId);
       let active: ActiveWorkspaceView;
       try {
@@ -761,6 +778,7 @@ export async function handleSelectFolderWorkspace(
       if (selection.current !== undefined)
         return { status: 200, body: redacted(deps, { active: selection.current }) };
       const { realRoot, requestedBy } = selection;
+      refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
       const active = selectFolder({
         root: realRoot,
         requestedBy,
@@ -834,10 +852,11 @@ async function runLifecycleAction(
       // lifecycle checks this inside the workspace's critical section, right before its write, so a
       // run that starts while the transition waits for the workspace lock still refuses it.
       const admit = (): void => {
-        refuseWhileAnotherWorkbenchRuns(
-          deps,
-          (instance) => instance.workspaceId === request.workspaceId,
-        );
+        if (
+          workbenchRunsIn(deps, (instance) => instance.workspaceId === request.workspaceId, true)
+        ) {
+          throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+        }
       };
       const result = await pick(guard)(operation === "resume" ? request : { ...request, admit });
       return {
