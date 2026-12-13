@@ -115,13 +115,26 @@ objective_c_flags=(-fobjc-arc -fblocks -Wall -Wextra -Werror -O2 -arch "$archite
 extension="$extension_root/keiko_runtime_monitor.m"
 manager="$extension_root/keiko_system_extension_manager.m"
 extension_frameworks=(-lEndpointSecurity -lbsm -framework Security -framework CoreFoundation)
-manager_frameworks=(-framework Foundation -framework SystemExtensions)
+manager_frameworks=(-framework Foundation -framework SystemExtensions -framework Security -framework CoreFoundation -lbsm)
 clang "${objective_c_flags[@]}" "${extension_frameworks[@]}" \
   "$extension" -o "$scratch/keiko-runtime-monitor"
 clang --analyze "${objective_c_flags[@]}" "$extension" -o /dev/null
 clang "${objective_c_flags[@]}" "${manager_frameworks[@]}" \
   "$manager" -o "$scratch/keiko-system-extension-manager"
 clang --analyze "${objective_c_flags[@]}" "$manager" -o /dev/null
+
+# Prove the exact monitor signature against an isolated live peer. Both fixtures are ad-hoc
+# signed under the same identifier, so no signing identity, keychain or system extension is used.
+monitor_proof="$extension_root/qualification-monitor.test.m"
+for variant in 0 1; do
+  image="$scratch/monitor-proof-$variant"
+  clang "${objective_c_flags[@]}" "${manager_frameworks[@]}" \
+    -DKEIKO_QUALIFICATION_FIXTURE_VARIANT="$variant" "$monitor_proof" -o "$image"
+  /usr/bin/codesign --force --sign - --timestamp=none \
+    --identifier com.oscharko.keiko.qualification-fixture "$image"
+done
+node "$extension_root/test-qualification-monitor.mjs" \
+  "$scratch/monitor-proof-0" "$scratch/monitor-proof-1"
 
 set +e
 "$scratch/keiko-system-extension-manager" >/dev/null 2>&1

@@ -158,6 +158,9 @@ the configured cap without attempting a further association. A separate nested J
 checks that the owning run can finish when only a child Job reaches its own cap. The signed
 macOS release and Windows qualification harnesses target their staged helpers. The relay
 development proof supplies candidate evidence before release approval and platform qualification.
+The macOS release driver verifies the running Endpoint Security monitor against the staged
+monitor's signed code identity before and after the protocol cases. Its passing receipt requires
+the same monitor process across those checks.
 The support scenario drives five run lifecycles through the persisted writer, selects one run's
 correlation and runs `keiko support analyze`.
 `tests/e2e/parallel-sessions-limit.spec.ts` exercises the five-window default for Workbenches and
