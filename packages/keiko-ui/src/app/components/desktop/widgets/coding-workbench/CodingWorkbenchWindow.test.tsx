@@ -4883,7 +4883,15 @@ describe("CodingWorkbenchWindow", () => {
       const base = actions();
       runtimeHookMock.mockImplementation(
         function useRetryRuntime(): UseCodingWorkbenchRuntimeResult {
-          const [state, dispatch] = useReducer(codingWorkbenchRuntimeReducer, recoveryState(true));
+          const [state, dispatch] = useReducer(
+            codingWorkbenchRuntimeReducer,
+            {
+              ...recoveryState(true),
+              requestedMode: "governed-assist",
+            } satisfies CodingWorkbenchRuntimeState,
+            (initial): CodingWorkbenchRuntimeState =>
+              codingWorkbenchRuntimeReducer(initial, { kind: "pairing-set", pairing: "paired" }),
+          );
           const stateRef = useRef(state);
           stateRef.current = state;
           const mutations = useCodingWorkbenchRuntimeMutations({
@@ -4923,7 +4931,9 @@ describe("CodingWorkbenchWindow", () => {
         });
         expect(screen.getByRole("region", { name: copy.recovery })).toBeVisible();
         expect(within(card).queryByText(copy.status)).not.toBeInTheDocument();
-        await user.click(within(card).getByRole("button", { name: copy.retry }));
+        const retryButton = within(card).getByRole("button", { name: copy.retry });
+        expect(retryButton).toBeEnabled();
+        await user.click(retryButton);
         await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
         await act(() => {
           admitted.resolve(successor);
