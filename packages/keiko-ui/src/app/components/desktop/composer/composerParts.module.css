@@ -1,0 +1,38 @@
+/* Parts every composer shares, in Chat and in the Coding Workbench alike. The input stack and the
+   bar come from ComposerShell; a surface adds only its own controls. */
+
+/* One quiet line under the input for anything the composer has to say: a model check, a refused
+   send, a skill that needs a connection. It never sits in the control bar, so the bar never wraps. */
+.cmpComposerNotice {
+  display: block;
+  margin: var(--space-2) 0 0;
+  /* Starts where the input's text starts. */
+  padding-inline: 4px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.cmpComposerNotice[data-state="failed"] {
+  color: var(--feedback-warning);
+}
+
+.cmpComposerNotice[data-state="danger"] {
+  color: var(--feedback-danger);
+}
+
+/* #3873 live review: a fixed 9rem chip cut "gemma-4-31b-it" to "gemma-4-…". The chip grows with
+   the model identifier up to a readable bound and ellipsizes only beyond it; its title and
+   accessible name always carry the full identifier. The doubled class outranks the global
+   `.cmp-model { min-width: 0 }` and a surface's `.row > div { min-width: 0 }`, whatever the load
+   order. */
+.cmpModelChip.cmpModelChip {
+  flex: 0 1 auto;
+  min-width: min(9rem, 100%);
+  max-width: min(22rem, 100%);
+}
+
+.cmpModelChip.cmpModelChip :global(.cmp-model-select) {
+  max-width: none;
+}

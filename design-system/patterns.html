@@ -149,6 +149,85 @@
         background: var(--card);
         font: 500 11px var(--font-mono);
       }
+      /* 05 — Viewer specimen: a scaled-down workspace with the centred viewer above it. */
+      .vw-stage {
+        position: relative;
+        height: 360px;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        overflow: hidden;
+      }
+      .vw-stage .gd {
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 0);
+        background-size: 24px 24px;
+      }
+      .vw-backdrop {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 22px;
+        background: var(--modal-backdrop);
+      }
+      .vw-win {
+        display: flex;
+        flex-direction: column;
+        width: min(560px, 100%);
+        height: 100%;
+        border: 1px solid var(--modal-border);
+        border-radius: 12px;
+        background: var(--modal-surface);
+        box-shadow: var(--modal-shadow);
+        overflow: hidden;
+      }
+      .vw-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px 8px 20px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .vw-title {
+        flex: 1;
+        min-width: 0;
+      }
+      .vw-title b {
+        display: block;
+        font-size: 13px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .vw-title span {
+        font-size: 11px;
+        color: var(--fg-muted);
+      }
+      .vw-act {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        color: var(--fg-muted);
+      }
+      .vw-body {
+        flex: 1;
+        padding: 10px 0;
+        font: 12px/1.7 var(--font-mono, monospace);
+        color: var(--fg-muted);
+      }
+      .vw-body div {
+        padding: 0 16px;
+      }
+      .vw-body i {
+        display: inline-block;
+        width: 28px;
+        color: var(--fg-faint);
+        font-style: normal;
+      }
     </style>
   </head>
   <body class="ds">
@@ -163,7 +242,7 @@
         <h1>Patterns</h1>
         <p class="lead">
           How the pieces behave together — the spatial workspace, how cards connect and ground their
-          answers, and what an empty surface invites you to do.
+          answers, what an empty surface invites you to do, and how one item opens to be read.
         </p>
       </header>
 
@@ -411,6 +490,137 @@
                 <span class="ico" data-licon="plus" data-size="15"></span>New window
               </button>
             </div>
+          </div>
+        </div>
+      </section>
+      <section class="sec" id="viewer">
+        <div class="sec-head">
+          <div class="num">05 — VIEWER</div>
+          <h2>Viewing one thing</h2>
+          <p>
+            When a person opens something to read — a file from Files, a Git diff, a pull-request
+            diff — it opens in the <b>viewer</b>: one centred window above the whole workspace. The
+            window it came from stays where it was; closing the viewer puts the person back exactly
+            there. One component serves every such view: <span class="cls">ViewerDialog</span> in
+            <span class="cls">components/desktop/modals/</span>.
+          </p>
+        </div>
+        <div class="card" style="padding: 24px">
+          <div class="vw-stage" aria-hidden="true">
+            <div class="gd"></div>
+            <div class="mini-win" style="left: 24px; top: 24px">
+              <div class="h"><span class="tt">Files</span></div>
+              <div class="b"><i style="width: 70%"></i><i style="width: 50%"></i></div>
+            </div>
+            <div class="mini-win" style="right: 24px; top: 60px">
+              <div class="h"><span class="tt">Chat</span></div>
+              <div class="b"><i style="width: 80%"></i><i style="width: 55%"></i></div>
+            </div>
+            <div class="vw-backdrop">
+              <div class="vw-win">
+                <div class="vw-head">
+                  <span class="ico" data-licon="code" data-size="16"></span>
+                  <div class="vw-title"><b>guide.ts</b><span>docs · 412 B</span></div>
+                  <span class="vw-act"
+                    ><span class="ico" data-licon="copy" data-size="14"></span
+                  ></span>
+                  <span class="vw-act"
+                    ><span class="ico" data-licon="regenerate" data-size="14"></span
+                  ></span>
+                  <span class="vw-act"
+                    ><span class="ico" data-licon="code" data-size="14"></span
+                  ></span>
+                  <span class="vw-act"
+                    ><span class="ico" data-licon="close" data-size="16"></span
+                  ></span>
+                </div>
+                <div class="vw-body">
+                  <div><i>1</i>export function guide(topic: string): string {</div>
+                  <div><i>2</i>&nbsp;&nbsp;return `Read ${topic} first.`;</div>
+                  <div><i>3</i>}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <table class="tbl" style="margin-top: 18px">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>Rule</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Window</td>
+              <td>
+                Centred, up to 1180 × 920 px, never larger than the viewport less its margin. The
+                backdrop dims the workspace. The window never scrolls; its content does.
+              </td>
+            </tr>
+            <tr>
+              <td>Header</td>
+              <td>
+                Left: the item's icon, its <b>name</b> (the window's accessible name, one line,
+                ellipsis with the full name as tooltip) and one quiet meta line with what the data
+                proves — the folder and size, or the repository, folder and line counts; never an
+                invented label. Right: the item's actions as quiet 32 px icon buttons, in the order
+                a reader reaches for them; <b>Close always ends the row</b>.
+              </td>
+            </tr>
+            <tr>
+              <td>Body</td>
+              <td>
+                Full height, one focusable scroll region named for what it shows ("File preview:
+                guide.ts", "Git diff: pom.xml"). Loading, failure and truncation notices sit at the
+                top of the body, not in a toast.
+              </td>
+            </tr>
+            <tr>
+              <td>Footer</td>
+              <td>
+                Only for a notice that must stay visible, such as "only part of this diff is shown".
+                Never a second Close; copy and every other action live in the header.
+              </td>
+            </tr>
+            <tr>
+              <td>Dismissal</td>
+              <td>
+                Close button, <span class="cls">Esc</span> and a click on the backdrop all close it.
+                The focus then returns to what opened it.
+              </td>
+            </tr>
+            <tr>
+              <td>Focus &amp; a11y</td>
+              <td>
+                <span class="cls">dialog</span> with <span class="cls">aria-modal</span>, labelled
+                by its name. Focus moves into it on open and Tab stays inside it. Every icon button
+                has a label. The rest of the workspace is inert while it is open.
+              </td>
+            </tr>
+            <tr>
+              <td>Motion</td>
+              <td>
+                A 120 ms fade and 4 px rise on open (<span class="cls">--dur-fast</span>); none
+                under reduced motion. No exit animation: closing is instant.
+              </td>
+            </tr>
+            <tr>
+              <td>Themes</td>
+              <td>
+                Built only from the modal tokens (<span class="cls">--modal-surface</span>,
+                <span class="cls">--modal-border</span>, <span class="cls">--modal-shadow</span>,
+                <span class="cls">--modal-backdrop</span>), so light, dark and high contrast follow.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="note" style="margin-top: 18px">
+          <span class="tag" style="color: var(--fg-faint)">Use it for</span>
+          <div>
+            Reading one item in full: a file preview, a working-tree diff, a pull-request diff.
+            <b>Not</b> for forms, confirmations or settings — those keep the ordinary modal shell —
+            and not for anything the person edits; that belongs in the Editor.
           </div>
         </div>
       </section>

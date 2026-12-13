@@ -331,6 +331,12 @@ export interface CodingSafeActivityToolPresentation extends CodingSafeActivityTo
   readonly durationMs?: number;
   /** How many times this call's command has failed in the run, this call included. */
   readonly failureCount?: number;
+  /**
+   * Lines a native file change (edit, write, patch) added and removed, counted on the whole diff the
+   * runtime reported (`metadata.diff`), not on the bounded preview in `output`. Both or neither.
+   */
+  readonly addedLineCount?: number;
+  readonly removedLineCount?: number;
   /** A subagent call's agent name (the model's argument). Same rules as the detail texts. */
   readonly agentName?: CodingSafeActivityToolText;
   /** A subagent call's short task description. Same rules as the detail texts. */
@@ -1170,6 +1176,8 @@ export function isCodingSafeActivityToolPresentation(
     "refusalCause",
     "durationMs",
     "failureCount",
+    "addedLineCount",
+    "removedLineCount",
     "command",
     "input",
     "output",
@@ -1193,6 +1201,7 @@ export function isCodingSafeActivityToolPresentation(
 function validPresentationScalars(value: Record<string, unknown>): boolean {
   return (
     (value.exitCode === undefined || Number.isSafeInteger(value.exitCode)) &&
+    (value.addedLineCount === undefined) === (value.removedLineCount === undefined) &&
     (value.detailOmitted === undefined || value.detailOmitted === true) &&
     (value.outputShortened === undefined || isOutputShortened(value.outputShortened))
   );
@@ -1324,6 +1333,8 @@ function validPresentationCounts(value: Record<string, unknown>): boolean {
     "bridgeDurationMs",
     "durationMs",
     "failureCount",
+    "addedLineCount",
+    "removedLineCount",
   ].every((key) => {
     const count = value[key];
     return (

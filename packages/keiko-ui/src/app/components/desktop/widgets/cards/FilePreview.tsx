@@ -21,6 +21,7 @@ import { Icons } from "../../Icons";
 import { FileIcon } from "../shared/projectTree";
 import { highlightLines, langOf, type Token } from "./shared/syntaxHighlight";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
+import { ViewerDialog, viewerActionClassName } from "../../modals/ViewerDialog";
 import selectableTextStyles from "./shared/selectableText.module.css";
 import styles from "./FilePreview.module.css";
 
@@ -40,6 +41,75 @@ interface FilePreviewProps {
   readonly revealRequestId?: string | undefined;
   readonly parentCorrelationId?: string | undefined;
   readonly onOpenInEditor?: ((root: string, path: string) => void) | undefined;
+  /**
+   * `panel` fills the surface it is placed in (the Editor's source preview); `viewer` opens the
+   * standard centred viewer above the whole workspace (the Files window).
+   */
+  readonly variant?: "panel" | "viewer" | undefined;
+}
+
+interface ViewerPreviewActionsProps {
+  readonly canCopy: boolean;
+  readonly onCopyPath: () => void;
+  readonly loading: boolean;
+  readonly refreshStatus: PreviewRefreshStatus;
+  readonly onRefresh: () => void;
+  readonly onOpenInEditor: (() => void) | undefined;
+  readonly t: I18nTranslate;
+}
+
+// The viewer's quiet meta line: where the file lives and how large it is, as the preview proves it;
+// before a preview arrives it says what is happening instead.
+function viewerMeta(preview: FilesPreviewResponse | null, fallback: string): string {
+  if (preview === null) return fallback;
+  const cut = preview.path.lastIndexOf("/");
+  const folder = cut === -1 ? null : preview.path.slice(0, cut);
+  const size = formatBytes(preview.sizeBytes);
+  return folder === null ? size : `${folder} · ${size}`;
+}
+
+// The viewer's header actions, in the order a reader reaches for them; Close ends the row.
+function ViewerPreviewActions(props: ViewerPreviewActionsProps): ReactNode {
+  const { t } = props;
+  const refreshLabel = props.loading ? t("filePreview.refreshing") : t("filePreview.refresh");
+  return (
+    <>
+      {/* The path holds the name, so one copy action serves both. */}
+      {props.canCopy ? (
+        <button
+          className={viewerActionClassName}
+          type="button"
+          onClick={props.onCopyPath}
+          title={t("filePreview.copyFilePath")}
+          aria-label={t("filePreview.copyFilePath")}
+        >
+          <CopyIcon size={15} />
+        </button>
+      ) : null}
+      <button
+        className={`${viewerActionClassName} fpv-refresh`}
+        type="button"
+        onClick={props.onRefresh}
+        disabled={props.loading}
+        data-state={props.refreshStatus}
+        title={refreshLabel}
+        aria-label={refreshLabel}
+      >
+        <ResetIcon size={15} />
+      </button>
+      {props.onOpenInEditor === undefined ? null : (
+        <button
+          className={viewerActionClassName}
+          type="button"
+          onClick={props.onOpenInEditor}
+          title={t("filePreview.openInEditor")}
+          aria-label={t("filePreview.openInEditor")}
+        >
+          <EditorIcon size={16} />
+        </button>
+      )}
+    </>
+  );
 }
 
 // Server-defined deny is a safety invariant the user must not be able to probe.
@@ -464,6 +534,7 @@ function TextFilePreview(props: TextFilePreviewProps): ReactNode {
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG 2.1.1 focusable scroll region
         tabIndex={0}
         aria-label={props.t("filePreview.previewRegionLabel", { name: props.preview.name })}
+        data-viewer-scroll=""
         style={
           {
             "--fpv-gutter-w": `max(44px, calc(${String(String(props.lines.length).length)}ch + 16px))`,
@@ -674,6 +745,187 @@ function PreviewFailure({
   );
 }
 
+/** What both frames of a preview show around its content. */
+interface PreviewChrome {
+  readonly t: I18nTranslate;
+  /** The name the file icon is chosen by; empty while nothing may be shown. */
+  readonly fileName: string;
+  readonly headerName: string;
+  readonly meta: string;
+  readonly canCopy: boolean;
+  readonly copyStatus: CopyStatusKind | null;
+  readonly loading: boolean;
+  readonly refreshStatus: PreviewRefreshStatus;
+  readonly refreshStatusText: string;
+  readonly onCopy: (target: MetadataCopyTarget) => void;
+  readonly onRefresh: () => void;
+  readonly onOpenInEditor: (() => void) | undefined;
+  readonly onClose: () => void;
+}
+
+function RefreshStatusOutput({ chrome }: { readonly chrome: PreviewChrome }): ReactNode {
+  if (chrome.refreshStatusText.length === 0) return null;
+  return (
+    <output className="fpv-status mono" data-state={chrome.refreshStatus} aria-live="polite">
+      {chrome.refreshStatusText}
+    </output>
+  );
+}
+
+// The Files window's frame: the standard viewer above the whole workspace.
+function ViewerPreviewFrame({
+  chrome,
+  children,
+}: {
+  readonly chrome: PreviewChrome;
+  readonly children: ReactNode;
+}): ReactNode {
+  const { t } = chrome;
+  return (
+    <ViewerDialog
+      title={chrome.headerName}
+      icon={<FileIcon name={chrome.fileName} />}
+      meta={
+        <>
+          <span>{chrome.meta}</span>
+          <RefreshStatusOutput chrome={chrome} />
+          <CopyStatusOutput status={chrome.copyStatus} t={t} />
+        </>
+      }
+      actions={
+        <ViewerPreviewActions
+          canCopy={chrome.canCopy}
+          onCopyPath={(): void => {
+            chrome.onCopy("path");
+          }}
+          loading={chrome.loading}
+          refreshStatus={chrome.refreshStatus}
+          onRefresh={chrome.onRefresh}
+          onOpenInEditor={chrome.onOpenInEditor}
+          t={t}
+        />
+      }
+      closeLabel={t("filePreview.closePreview")}
+      onClose={chrome.onClose}
+      testId="file-preview-viewer"
+    >
+      {children}
+    </ViewerDialog>
+  );
+}
+
+function PanelCopyActions({ chrome }: { readonly chrome: PreviewChrome }): ReactNode {
+  const { t } = chrome;
+  if (!chrome.canCopy) return null;
+  return (
+    <>
+      <button
+        className="fpv-back fpv-copy"
+        type="button"
+        onClick={() => chrome.onCopy("name")}
+        title={t("filePreview.copyFileName")}
+        aria-label={t("filePreview.copyFileName")}
+      >
+        <CopyIcon size={13} />
+      </button>
+      <button
+        className="fpv-back fpv-copy"
+        type="button"
+        onClick={() => chrome.onCopy("path")}
+        title={t("filePreview.copyFilePath")}
+        aria-label={t("filePreview.copyFilePath")}
+      >
+        <CopyIcon size={13} />
+      </button>
+    </>
+  );
+}
+
+function PanelTrailingActions({ chrome }: { readonly chrome: PreviewChrome }): ReactNode {
+  const { t } = chrome;
+  const refreshLabel = chrome.loading ? t("filePreview.refreshing") : t("filePreview.refresh");
+  return (
+    <>
+      <CopyStatusOutput status={chrome.copyStatus} t={t} />
+      <button
+        className="fpv-back fpv-refresh"
+        type="button"
+        onClick={chrome.onRefresh}
+        disabled={chrome.loading}
+        data-state={chrome.refreshStatus}
+        title={refreshLabel}
+        aria-label={refreshLabel}
+      >
+        <ResetIcon size={14} />
+      </button>
+      <RefreshStatusOutput chrome={chrome} />
+      {chrome.onOpenInEditor === undefined ? null : (
+        <button
+          className="fpv-back"
+          type="button"
+          onClick={chrome.onOpenInEditor}
+          title={t("filePreview.openInEditor")}
+          aria-label={t("filePreview.openInEditor")}
+        >
+          <EditorIcon size={15} />
+        </button>
+      )}
+      <button
+        className="fpv-back"
+        type="button"
+        onClick={chrome.onClose}
+        title={t("filePreview.closePreview")}
+        aria-label={t("filePreview.closePreview")}
+      >
+        <CloseIcon size={15} />
+      </button>
+    </>
+  );
+}
+
+// The Editor's frame: the preview fills the surface it is placed in, under a compact bar.
+function PanelPreviewFrame({
+  chrome,
+  backRef,
+  onKeyDown,
+  children,
+}: {
+  readonly chrome: PreviewChrome;
+  readonly backRef: RefObject<HTMLButtonElement | null>;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
+  readonly children: ReactNode;
+}): ReactNode {
+  const { t } = chrome;
+  return (
+    // The keydown listener is a keyboard shortcut for the Back/Close buttons inside this
+    // container, not a standalone interaction — static-element-interactions does not apply.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div className="fpv" onKeyDown={onKeyDown}>
+      <div className="fpv-bar">
+        <button
+          className="fpv-back"
+          type="button"
+          ref={backRef}
+          onClick={chrome.onClose}
+          title={t("filePreview.backToFiles")}
+          aria-label={t("filePreview.backToFiles")}
+        >
+          <BackIcon size={15} />
+        </button>
+        <FileIcon name={chrome.fileName} />
+        <span className="fpv-name" title={chrome.headerName}>
+          {chrome.headerName}
+        </span>
+        <PanelCopyActions chrome={chrome} />
+        <span className="fpv-lang mono">{chrome.meta}</span>
+        <span className="spacer" />
+        <PanelTrailingActions chrome={chrome} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export function FilePreview({
   root,
   path,
@@ -683,6 +935,7 @@ export function FilePreview({
   revealLineEnd,
   revealRequestId,
   parentCorrelationId,
+  variant = "panel",
 }: FilePreviewProps): ReactNode {
   const t = useTranslate();
   const [preview, setPreview] = useState<FilesPreviewResponse | null>(null);
@@ -775,7 +1028,6 @@ export function FilePreview({
   const denied = error?.denied === true;
   const lang = previewLanguageLabel(activePreview, error, t);
   const headerName = previewHeaderName(activePreview, error, t);
-  const headerTitle = headerName;
   const shouldHighlight =
     activePreview?.kind === "text" && activePreview.content.length <= MAX_HIGHLIGHT_BYTES;
   const canOpenInEditor = canOpenPreviewInEditor(activePreview, onOpenInEditor);
@@ -822,89 +1074,8 @@ export function FilePreview({
       window: { ...lineWindow, start: Math.max(0, lineWindow.start - PREVIEW_LINE_BATCH) },
     });
 
-  return (
-    // The keydown listener is a keyboard shortcut for the Back/Close buttons inside this
-    // container, not a standalone interaction — static-element-interactions does not apply.
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div className="fpv" onKeyDown={onPreviewKeyDown}>
-      <div className="fpv-bar">
-        <button
-          className="fpv-back"
-          type="button"
-          ref={backRef}
-          onClick={onClose}
-          title={t("filePreview.backToFiles")}
-          aria-label={t("filePreview.backToFiles")}
-        >
-          <BackIcon size={15} />
-        </button>
-        <FileIcon name={denied || activePreview === null ? "" : activePreview.name} />
-        <span className="fpv-name" title={headerTitle}>
-          {headerName}
-        </span>
-        {activePreview !== null ? (
-          <>
-            <button
-              className="fpv-back fpv-copy"
-              type="button"
-              onClick={() => copyMetadata("name")}
-              title={t("filePreview.copyFileName")}
-              aria-label={t("filePreview.copyFileName")}
-            >
-              <CopyIcon size={13} />
-            </button>
-            <button
-              className="fpv-back fpv-copy"
-              type="button"
-              onClick={() => copyMetadata("path")}
-              title={t("filePreview.copyFilePath")}
-              aria-label={t("filePreview.copyFilePath")}
-            >
-              <CopyIcon size={13} />
-            </button>
-          </>
-        ) : null}
-        <span className="fpv-lang mono">{lang}</span>
-        <span className="spacer" />
-        <CopyStatusOutput status={copyStatus} t={t} />
-        <button
-          className="fpv-back fpv-refresh"
-          type="button"
-          onClick={refreshPreview}
-          disabled={loading}
-          data-state={refreshStatus}
-          title={loading ? t("filePreview.refreshing") : t("filePreview.refresh")}
-          aria-label={loading ? t("filePreview.refreshing") : t("filePreview.refresh")}
-        >
-          <ResetIcon size={14} />
-        </button>
-        {refreshStatusText.length > 0 ? (
-          <output className="fpv-status mono" data-state={refreshStatus} aria-live="polite">
-            {refreshStatusText}
-          </output>
-        ) : null}
-        {canOpenInEditor ? (
-          <button
-            className="fpv-back"
-            type="button"
-            onClick={() => onOpenInEditor?.(root, path)}
-            title={t("filePreview.openInEditor")}
-            aria-label={t("filePreview.openInEditor")}
-          >
-            <EditorIcon size={15} />
-          </button>
-        ) : null}
-        <button
-          className="fpv-back"
-          type="button"
-          onClick={onClose}
-          title={t("filePreview.closePreview")}
-          aria-label={t("filePreview.closePreview")}
-        >
-          <CloseIcon size={15} />
-        </button>
-      </div>
-
+  const body = (
+    <>
       {loading && activePreview === null ? (
         <output className="fpv-state" style={NATIVE_BLOCK_STYLE}>
           {t("filePreview.loadingState")}
@@ -927,6 +1098,33 @@ export function FilePreview({
         onShowMore={showMoreLines}
         t={t}
       />
-    </div>
+    </>
+  );
+
+  const chrome: PreviewChrome = {
+    t,
+    fileName: denied || activePreview === null ? "" : activePreview.name,
+    headerName,
+    meta: variant === "viewer" ? viewerMeta(activePreview, lang) : lang,
+    canCopy: activePreview !== null,
+    copyStatus,
+    loading,
+    refreshStatus,
+    refreshStatusText,
+    onCopy: copyMetadata,
+    onRefresh: refreshPreview,
+    onOpenInEditor: canOpenInEditor
+      ? (): void => {
+          onOpenInEditor?.(root, path);
+        }
+      : undefined,
+    onClose,
+  };
+  return variant === "viewer" ? (
+    <ViewerPreviewFrame chrome={chrome}>{body}</ViewerPreviewFrame>
+  ) : (
+    <PanelPreviewFrame chrome={chrome} backRef={backRef} onKeyDown={onPreviewKeyDown}>
+      {body}
+    </PanelPreviewFrame>
   );
 }

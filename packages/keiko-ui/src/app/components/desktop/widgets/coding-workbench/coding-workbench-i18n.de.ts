@@ -597,11 +597,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeAction": "Repository entfernen…",
   "codingWorkbench.repository.removeTitle": "{name} aus Keiko entfernen?",
   "codingWorkbench.repository.removeBody":
-    "Keiko vergisst dieses Repository und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+    "Keiko nimmt dieses Repository aus seiner Liste und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeWithTasksBody":
     "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus der Coding History gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeUnavailableNote":
     "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst. Hast du den Ordner verschoben, füge ihn mit „Ordner öffnen…“ an seinem neuen Ort hinzu: Seine Chats bleiben bei diesem Eintrag, und beim Entfernen des Eintrags werden sie endgültig gelöscht.",
+  "codingWorkbench.repository.removeMemoryNote":
+    "Was Keiko sich zu diesem Repository gemerkt hat, bleibt gespeichert. Fügst du den Ordner später vom selben Ort wieder hinzu, nutzt Keiko es wieder.",
   "codingWorkbench.repository.removeConfirm": "Entfernen",
   "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
   "codingWorkbench.repository.removeWithTasksCheck": "Auch seine Coding-Aufgaben endgültig löschen",
@@ -1732,6 +1734,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
   "codingWorkbench.activity.subagentReport": "Bericht",
   "codingWorkbench.activity.output": "Ausgabe",
+  "codingWorkbench.activity.changeStat": "Zeilen hinzugefügt: {added}, entfernt: {removed}",
+  "codingWorkbench.activity.diffRegion": "Diff dieser Dateiänderung",
   "codingWorkbench.activity.hiddenLines": "{count} Zeilen ausgeblendet",
   "codingWorkbench.activity.hiddenLines.one": "1 Zeile ausgeblendet",
   "codingWorkbench.activity.linesShortened": "Lange Zeilen wurden gekürzt.",

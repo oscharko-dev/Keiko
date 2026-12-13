@@ -183,6 +183,8 @@ export const Icons = {
       <rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none" />
     </Ico>
   ),
+  /* Lift: pause — two upright bars. */
+  pause: (p: IcoProps): ReactNode => <Ico {...p} d="M9 5.5V18.5M15 5.5V18.5" />,
   arrowUp: (p: IcoProps): ReactNode => <Ico {...p} d="M12 19V5M6 11l6-6 6 6" />,
   /* Lift: four-point star, traced from the top pen-start. */
   spark: (p: IcoProps): ReactNode => (

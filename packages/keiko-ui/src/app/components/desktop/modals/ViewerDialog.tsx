@@ -1,0 +1,147 @@
+"use client";
+import { useEffect, useId, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { useDialogTabTrap } from "../hooks/useDialogTabTrap";
+import { useModalInteractionLock } from "../hooks/useModalInteractionLock";
+import { Icons } from "../Icons";
+import shell from "./modalShell.module.css";
+import styles from "./viewerDialog.module.css";
+
+const CloseIcon = Icons.close;
+
+export interface ViewerDialogProps {
+  /** The name of what is shown; it is the window's accessible name. */
+  readonly title: string;
+  /** A small mark in front of the name, such as the file's icon. */
+  readonly icon?: ReactNode;
+  /** One quiet line beneath the name: the kind, size or source of what is shown. */
+  readonly meta?: ReactNode;
+  /** The header's actions, before the close button that always ends the row. */
+  readonly actions?: ReactNode;
+  readonly closeLabel: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+  /** Optional bottom bar, for a notice or a final action such as Done. */
+  readonly footer?: ReactNode;
+  readonly testId?: string;
+}
+
+// Dismissal works from the moment the window opens: the modal lock moves the focus into it one
+// frame later, so the key is heard on the document, not only inside the window.
+function useCloseOnEscape(onClose: () => void): void {
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  useEffect(() => {
+    const close = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      latest.current();
+    };
+    document.addEventListener("keydown", close, true);
+    return (): void => {
+      document.removeEventListener("keydown", close, true);
+    };
+  }, []);
+}
+
+/** Marks the content's scroll region: it takes the focus on open, so the keys scroll at once. */
+export const VIEWER_SCROLL_REGION = { "data-viewer-scroll": "" } as const;
+
+// The scroll region when the content already shows one, otherwise the window itself.
+function useInitialFocus(
+  dialog: RefObject<HTMLDialogElement | null>,
+): RefObject<HTMLElement | null> {
+  return useMemo(
+    () => ({
+      get current(): HTMLElement | null {
+        return dialog.current?.querySelector<HTMLElement>("[data-viewer-scroll]") ?? dialog.current;
+      },
+    }),
+    [dialog],
+  );
+}
+
+/** The header every viewer shares: icon, name and meta on the left, actions and close on the right. */
+function ViewerHeader({
+  titleId,
+  title,
+  icon,
+  meta,
+  actions,
+  closeLabel,
+  onClose,
+}: Omit<ViewerDialogProps, "children" | "footer" | "testId"> & {
+  readonly titleId: string;
+}): ReactNode {
+  return (
+    <header className={styles.cmpViewerHeader}>
+      {icon === undefined ? null : <span className={styles.cmpViewerIcon}>{icon}</span>}
+      <div className={styles.cmpViewerTitle}>
+        <h2 id={titleId} title={title}>
+          {title}
+        </h2>
+        {meta === undefined ? null : <div className={styles.cmpViewerMeta}>{meta}</div>}
+      </div>
+      <div className={styles.cmpViewerActions}>
+        {actions}
+        <button
+          type="button"
+          className={styles.cmpViewerAction}
+          onClick={onClose}
+          title={closeLabel}
+          aria-label={closeLabel}
+        >
+          <CloseIcon size={18} />
+        </button>
+      </div>
+    </header>
+  );
+}
+
+/**
+ * The standard viewer: one centred window above the whole workspace for reading one file or
+ * diff. The focus stays inside it, Escape and a click beside it close it, and the focus returns
+ * to what opened it.
+ */
+export function ViewerDialog({
+  children,
+  footer,
+  testId,
+  ...header
+}: ViewerDialogProps): ReactNode {
+  const titleId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useCloseOnEscape(header.onClose);
+  useDialogTabTrap(dialog);
+  const initialFocusRef = useInitialFocus(dialog);
+  useModalInteractionLock({ initialFocusRef });
+  return createPortal(
+    // A click beside the window closes it, as every other modal of the product does.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <div
+      className={shell.cmpShellBackdrop}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) header.onClose();
+      }}
+    >
+      <dialog
+        open
+        ref={dialog}
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`${shell.cmpShellDialog ?? ""} ${styles.cmpViewer ?? ""}`}
+        data-testid={testId}
+      >
+        <ViewerHeader titleId={titleId} {...header} />
+        <div className={styles.cmpViewerBody}>{children}</div>
+        {footer}
+      </dialog>
+    </div>,
+    document.body,
+  );
+}
+
+/** A quiet square header action of a viewer. */
+export const viewerActionClassName = styles.cmpViewerAction ?? "";

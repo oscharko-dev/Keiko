@@ -1739,6 +1739,13 @@ describe("POST /api/diagnostics/client", () => {
       totalLineCount: 16_777_216,
       totalByteCount: 1_073_741_824,
     },
+    {
+      interaction: "diff-windowed",
+      surface: "tool-diff",
+      fileCount: 1,
+      totalLineCount: 2_001,
+      totalByteCount: 0,
+    },
     // #3880: an unpaired window held one of its secondary notices behind the pairing state.
     { interaction: "notice-held", notice: "task-session" },
     { interaction: "notice-held", notice: "skills" },

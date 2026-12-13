@@ -44,6 +44,7 @@ import { Icons } from "../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { FileIcon } from "../shared/projectTree";
 import { FilePreview } from "./FilePreview";
+import { ViewerDialog } from "../../modals/ViewerDialog";
 import {
   observeFilesDirectoryRead,
   type FilesNavigationRead,
@@ -74,8 +75,6 @@ import { FilesAppDataNotice } from "../../AppDataNotice";
 const FolderIcon = Icons.folder;
 const ChevronRIcon = Icons.chevronR;
 const DiffIcon = Icons.diff;
-const BackIcon = Icons.back;
-const CloseIcon = Icons.close;
 const GitIcon = Icons.git;
 const BranchIcon = Icons.branch;
 const FileGlyphIcon = Icons.file;
@@ -424,11 +423,14 @@ function directoryRefusalMessage(error: unknown, t: FilesWidgetTranslate): strin
   }
 }
 
-// CSS.escape with a fallback for environments without the CSSOM utility (older jsdom):
-// escaping quotes/backslashes is enough for an attribute-value selector.
-function cssEscape(value: string): string {
-  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
-  return value.replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`);
+// A viewer is titled with the file's name; its folder stands in the meta line.
+function pathTail(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function diffViewerMeta(path: string, kind: string): string {
+  const cut = path.lastIndexOf("/");
+  return cut === -1 ? kind : `${kind} · ${path.slice(0, cut)}`;
 }
 
 function fileTreeItemLabelId(prefix: string, path: string): string {
@@ -891,11 +893,6 @@ export function FilesWidget({
   const [treeTooltip, setTreeTooltip] = useState<TreeTooltipState | null>(null);
   const activeFileChangeRef = useRef(onActiveFileChange);
   activeFileChangeRef.current = onActiveFileChange;
-  // Focus restore (WCAG 2.4.3): closing the preview re-mounts the whole tree, which would drop
-  // focus onto document.body. Remember the previewed path on close and put focus back onto its
-  // tree row once the tree is rendered again (fallback: the widget container).
-  const filesRef = useRef<HTMLDivElement | null>(null);
-  const restoreFocusPathRef = useRef<string | null>(null);
   const treeTooltipTimerRef = useRef<number | null>(null);
   const treeTooltipPointerRef = useRef({ x: 0, y: 0 });
   const directoryLoadSeqRef = useRef(0);
@@ -1018,17 +1015,6 @@ export function FilesWidget({
     el.style.left = `${String(position.x)}px`;
     el.style.top = `${String(position.y)}px`;
   }, []);
-
-  useEffect(() => {
-    if (selectedPath !== null || gitDiffState !== null) return;
-    const path = restoreFocusPathRef.current;
-    if (path === null) return;
-    restoreFocusPathRef.current = null;
-    const row = filesRef.current?.querySelector<HTMLElement>(
-      `.tr-file[data-path="${cssEscape(path)}"]`,
-    );
-    (row ?? filesRef.current)?.focus({ preventScroll: true });
-  }, [gitDiffState, selectedPath]);
 
   useEffect(
     () => () => {
@@ -2383,39 +2369,17 @@ export function FilesWidget({
   const renderGitDiffView = (state: GitDiffState): ReactNode => {
     const diff = state.response?.diff ?? "";
     return (
-      <div className="fpv" ref={filesRef} tabIndex={-1}>
-        <div className="fpv-bar">
-          <button
-            className="fpv-back"
-            type="button"
-            onClick={() => {
-              restoreFocusPathRef.current = state.path;
-              setGitDiffState(null);
-            }}
-            title={t("filesWidget.diff.backToFiles")}
-            aria-label={t("filesWidget.diff.backToFiles")}
-          >
-            <BackIcon size={15} />
-          </button>
-          <DiffIcon size={15} />
-          <span className="fpv-name" title={state.path}>
-            {state.path}
-          </span>
-          <span className="fpv-lang mono">{t("filesWidget.diff.langLabel")}</span>
-          <span className="spacer" />
-          <button
-            className="fpv-back"
-            type="button"
-            onClick={() => {
-              restoreFocusPathRef.current = state.path;
-              setGitDiffState(null);
-            }}
-            title={t("filesWidget.diff.close")}
-            aria-label={t("filesWidget.diff.close")}
-          >
-            <CloseIcon size={15} />
-          </button>
-        </div>
+      <ViewerDialog
+        title={pathTail(state.path)}
+        icon={<DiffIcon size={16} />}
+        meta={<span>{diffViewerMeta(state.path, t("filesWidget.diff.langLabel"))}</span>}
+        closeLabel={t("filesWidget.diff.close")}
+        // The viewer hands the focus back to the button that opened it.
+        onClose={(): void => {
+          setGitDiffState(null);
+        }}
+        testId="files-diff-viewer"
+      >
         {state.loading ? (
           <output className="fpv-state" style={NATIVE_BLOCK_STYLE}>
             {t("filesWidget.diff.loading")}
@@ -2442,6 +2406,7 @@ export function FilesWidget({
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
             tabIndex={0}
             aria-label={t("filesWidget.diff.regionLabel", { path: state.path })}
+            data-viewer-scroll=""
           >
             {diff.length > 0 ? (
               diffLineRecords(diff).map(({ line, key }) => (
@@ -2456,28 +2421,33 @@ export function FilesWidget({
             )}
           </section>
         ) : null}
-      </div>
+      </ViewerDialog>
     );
   };
 
-  if (gitDiffState !== null) {
-    return renderGitDiffView(gitDiffState);
-  }
-
-  if (selectedPath !== null) {
-    return (
+  // The preview opens in the standard viewer above the workspace; the tree stays where it was.
+  const renderFileViewer = (): ReactNode =>
+    selectedPath !== null ? (
       <FilePreview
+        variant="viewer"
         root={effectiveRoot}
         path={selectedPath}
-        onOpenInEditor={onOpenFile}
-        onClose={() => {
-          restoreFocusPathRef.current = selectedPath;
+        // The file moves on to the Editor: the viewer steps aside and the Editor reports the file.
+        onOpenInEditor={
+          onOpenFile === undefined
+            ? undefined
+            : (root, path): void => {
+                setSelectedPath(null);
+                onOpenFile(root, path);
+              }
+        }
+        // The viewer hands the focus back to the file row that opened it.
+        onClose={(): void => {
           setSelectedPath(null);
           activeFileChangeRef.current?.(null, effectiveRoot);
         }}
       />
-    );
-  }
+    ) : null;
 
   const renderRootBar = (): ReactNode => (
     <FilesRootBar
@@ -2782,9 +2752,9 @@ export function FilesWidget({
       : null;
 
   const renderTreeView = (): ReactNode => (
-    // tabIndex -1: programmatic focus target only — the fallback for the focus restore above
-    // when the previously previewed row no longer exists after a refresh.
-    <div className="files" ref={filesRef} tabIndex={-1}>
+    // The tree stays mounted while a file or diff shows in the viewer; the viewer's modal lock
+    // hands the focus back to the row or button that opened it (WCAG 2.4.3).
+    <div className="files">
       {renderRootBar()}
       {renderGitSummary()}
       {gitStatusState.status?.available === true && gitStatusState.status.truncated ? (
@@ -2812,6 +2782,8 @@ export function FilesWidget({
       {renderContextMenu()}
       {renderDeleteDialog()}
       {renderTreeTooltip()}
+      {/* One viewer at a time: a Git diff takes precedence, as it did in the window. */}
+      {gitDiffState === null ? renderFileViewer() : renderGitDiffView(gitDiffState)}
     </div>
   );
 

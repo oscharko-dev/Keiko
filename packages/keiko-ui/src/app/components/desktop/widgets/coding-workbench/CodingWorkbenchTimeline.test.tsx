@@ -1035,13 +1035,13 @@ describe("CodingWorkbenchTimeline", () => {
       callId: string,
     ): AvailableCodingSafeActivityFeed["turns"][number]["tools"][number] => ({
       callId,
-      tool: callId.startsWith("read") ? "read" : "edit",
+      tool: callId.startsWith("read") ? "read" : "glob",
       state: "succeeded",
       occurredAt: AT,
     });
     const refused = feed.turns[0]?.tools.find((tool) => tool.callId === "git-verification-missing");
     if (refused === undefined) throw new Error("fixture lacks the refused commit");
-    const tools = [plain("read-1"), plain("edit-1"), refused, plain("read-2"), plain("edit-2")];
+    const tools = [plain("read-1"), plain("glob-1"), refused, plain("read-2"), plain("glob-2")];
     const { container } = render(
       <Timeline
         active={false}
