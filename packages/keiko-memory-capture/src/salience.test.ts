@@ -2660,6 +2660,14 @@ describe("a decision whose reason follows as a sentence of its own (#4684)", () 
       "Ich wähle Kork für die Wände (die Muster liegen im Schuppen). Weil er Geräusche schluckt.",
       "er Geräusche schluckt",
     ],
+    [
+      "I chose cork for the walls (samples are in the shed and receipts are at home). Because it absorbs noise.",
+      "it absorbs noise",
+    ],
+    [
+      "Ich wähle Kork für die Wände (die Muster liegen im Schuppen und die Belege sind zu Hause). Weil er Geräusche schluckt.",
+      "er Geräusche schluckt",
+    ],
   ])(
     "keeps the reason beside a bracketed aside that makes no choice (%j)",
     async (text, reason) => {

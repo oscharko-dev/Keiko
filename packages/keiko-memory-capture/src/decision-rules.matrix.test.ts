@@ -126,6 +126,9 @@ const NONE: Record<string, readonly string[]> = {
     "I have not, as yet, chosen cork.",
     "I never explicitly chose cork for the walls.",
     "Ich habe mich für das nicht wirklich entschieden.",
+    "Ich habe mich für das nicht wieder endgültig entschieden.",
+    "I never managed to choose cork.",
+    "I never got to choose cork for the walls.",
   ],
   modal: [
     "I would choose cork.",
@@ -239,6 +242,11 @@ const CLEAR_RESTATEMENTS: readonly (readonly [string, string])[] = [
   ["Ich behalte das Intervall", "Ich habe entschieden, das Intervall auf zwei Wochen zu setzen"],
   ["Ich behalte das Intervall", "Ich habe entschieden, das Intervall auf die zehn Tage zu setzen"],
   ["I keep cork", "I chose cork for the walls"],
+  [
+    "Ich behalte das Intervall",
+    "Ich habe entschieden, das Intervall auf die bisherigen zwei Wochen zu setzen",
+  ],
+  ["I keep the review interval", "I decided to set the review interval to the usual 14 days"],
   ["I keep the review interval", "I decided to set the review interval to twenty-one days"],
   ["I keep the review interval", "I decided to set the review interval to 2.5 weeks"],
   [
@@ -264,7 +272,7 @@ const UNCLEAR_RESTATEMENTS: Record<string, readonly (readonly [string, string])[
     ["I keep the interval", "I decided to set the interval to two weeks for the team"],
     [
       "Ich behalte das Intervall",
-      "Ich habe entschieden, das Intervall auf die bisherigen zwei Wochen zu setzen",
+      "Ich habe entschieden, das Intervall auf zwei Wochen für das Team zu setzen",
     ],
   ],
   "an action of its own": [
@@ -280,6 +288,8 @@ const UNCLEAR_RESTATEMENTS: Record<string, readonly (readonly [string, string])[
 const CLEAR_ASIDES: readonly string[] = [
   "I chose cork for the walls (samples are in the shed).",
   "Ich wähle Kork für die Wände (die Muster liegen im Schuppen).",
+  "I chose cork for the walls (samples are in the shed and receipts are at home).",
+  "Ich wähle Kork für die Wände (die Muster liegen im Schuppen und die Belege sind zu Hause).",
 ];
 
 const UNCLEAR_ASIDES: readonly string[] = [

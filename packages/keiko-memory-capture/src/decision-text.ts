@@ -181,12 +181,32 @@ const GERMAN_CLOSING_VERBS: ReadonlySet<string> = new Set([
   "beschlossen",
 ]);
 
+// The noun-phrase evidence after such a "nicht": an attribute with its ending ("brennbaren",
+// "isolierte") right before a noun. Adverbs that happen to end the same way ("wieder", "immer") are
+// no attribute, and a word with an adverb's or adjective's suffix ("endgültig", "wirklich") is no
+// noun, so "für das nicht wieder endgültig entschieden" stays denied. A capitalized word is a noun.
+const ATTRIBUTE_ENDING = /(?:e|en|er|es|em)$/u;
+const ENDING_ADVERBS: ReadonlySet<string> = new Set(
+  "wieder immer später früher eher lieber mehr weiter ferner gerne gerade aber oder außer daher bisher vorher nachher seither sehr ganz".split(
+    " ",
+  ),
+);
+const NON_NOUN_SUFFIX = /(?:ig|lich|isch|bar|sam|los|haft|weise|e|en|er|es|em)$/u;
+
+function namesNegatedAttribute(attribute: string, noun: string, capitalized: boolean): boolean {
+  const lower = attribute.toLowerCase();
+  if (!ATTRIBUTE_ENDING.test(lower) || ENDING_ADVERBS.has(lower)) return false;
+  return capitalized || (!NON_NOUN_SUFFIX.test(noun) && !ENDING_ADVERBS.has(noun));
+}
+
 function negatedAttribute(rest: string): boolean {
   const all = rest.trim().split(/\s+/u);
   const words = GERMAN_CLOSING_VERBS.has((all.at(-1) ?? "").toLowerCase()) ? all.slice(0, -1) : all;
-  const attribute = (words.at(-2) ?? "").toLowerCase();
+  const noun = words.at(-1) ?? "";
   return (
-    words[0]?.toLowerCase() === "nicht" && words.length > 2 && /(?:e|en|er|es|em)$/u.test(attribute)
+    words[0]?.toLowerCase() === "nicht" &&
+    words.length > 2 &&
+    namesNegatedAttribute(words.at(-2) ?? "", noun.toLowerCase(), /^\p{Lu}/u.test(noun))
   );
 }
 
@@ -807,7 +827,6 @@ const GERMAN_ATTRIBUTE_OPENERS: ReadonlySet<string> = new Set(
   "der die das den dem des ein eine einen einem einer für fuer mit ohne auf an in zu".split(" "),
 );
 // A German attribute before its noun carries an ending: "brennbaren", "isolierte", "neuer".
-const GERMAN_ATTRIBUTE_ENDING = /(?:e|en|er|es|em)$/u;
 
 // "für die nicht brennbaren Möbel": after an article or preposition, the negation is followed, up to
 // the choice verb or the stretch's end, by an attribute with its ending and then the noun.
@@ -818,8 +837,15 @@ function qualifiesNoun(scan: ClauseScan, at: number): boolean {
     nextAfter(scan.nextBreak, at),
     scan.words.length,
   );
-  const attribute = scan.words[end - 2]?.word ?? "";
-  return end - at > 2 && GERMAN_ATTRIBUTE_ENDING.test(attribute);
+  const noun = scan.words[end - 1];
+  return (
+    end - at > 2 &&
+    namesNegatedAttribute(
+      scan.words[end - 2]?.word ?? "",
+      noun?.word ?? "",
+      noun?.capitalized === true,
+    )
+  );
 }
 
 function germanDeniesAt(scan: ClauseScan, at: number): boolean {
@@ -885,8 +911,23 @@ function denialScan(scan: ClauseScan): DenialScan {
   return { englishBefore, germanDenied, affirmedBefore };
 }
 
+// A negated verb whose "to" infinitive is the choice still says the choice was made only when its
+// negation asserts it: "I never hesitated to choose cork". "never managed to", "never got to" or
+// "did not want to" choose made no choice.
+const CHOICE_ASSERTING_NEGATIONS: ReadonlySet<string> = new Set([
+  "hesitate",
+  "hesitated",
+  "hesitates",
+]);
+
+function governedChoice(words: readonly ClauseWord[], verb: number): boolean {
+  return (
+    words[verb - 1]?.word === "to" && CHOICE_ASSERTING_NEGATIONS.has(words[verb - 2]?.word ?? "")
+  );
+}
+
 function deniesVerb(words: readonly ClauseWord[], denial: DenialScan, verb: number): boolean {
-  if (denial.englishBefore[verb] === true && words[verb - 1]?.word !== "to") return true;
+  if (denial.englishBefore[verb] === true && !governedChoice(words, verb)) return true;
   return denial.germanDenied[verb] === true && denial.affirmedBefore[verb] !== true;
 }
 

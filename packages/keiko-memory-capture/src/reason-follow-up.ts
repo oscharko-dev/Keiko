@@ -329,10 +329,18 @@ const BRACKET_CLOSES: ReadonlyMap<string, string> = new Map([
   ["(", ")"],
   ["[", "]"],
 ]);
-const OPTION_WORDS = wordSet("and or und oder sowie for für");
+// "and" adds an option only where it opens the bracket ("(and oak for the floor)"); inside an aside
+// it joins two remarks ("(samples are in the shed and receipts are at home)").
+const OPTION_OPENERS = wordSet("and und sowie");
+const OPTION_WORDS = wordSet("or oder for für");
 
 function namesOption(content: string): boolean {
-  return wordsOf(content).some((word) => OPTION_WORDS.has(word)) || statesChoice(content);
+  const words = wordsOf(content);
+  return (
+    OPTION_OPENERS.has(words[0] ?? "") ||
+    words.some((word) => OPTION_WORDS.has(word)) ||
+    statesChoice(content)
+  );
 }
 
 function bracketContent(content: string): string {
@@ -534,11 +542,25 @@ function onlyFrameFrom(words: readonly string[], at: number, framed: ReadonlySet
   );
 }
 
+// A qualifier that only describes the amount: "auf die bisherigen zwei Wochen", "to the usual 14
+// days".
+const AMOUNT_QUALIFIERS = wordSet(
+  "previous current usual same former existing",
+  "bisherige bisherigen aktuelle aktuellen gleiche gleichen übliche üblichen gewohnte gewohnten",
+);
+
+function valueStart(words: readonly string[], join: number): number {
+  let at = join + 1;
+  if (ARTICLES.has(words[at] ?? "")) at += 1;
+  if (AMOUNT_QUALIFIERS.has(words[at] ?? "")) at += 1;
+  return at;
+}
+
 // Whether the words after a join are a value and nothing more: an optional article, an amount, an
 // optional unit, then only the decision's own frame.
 function namesValue(words: readonly string[], join: number, framed: ReadonlySet<number>): boolean {
   if (!VALUE_JOINS.has(words[join] ?? "")) return false;
-  const start = ARTICLES.has(words[join + 1] ?? "") ? join + 2 : join + 1;
+  const start = valueStart(words, join);
   const end = amountEnd(words, start);
   if (end < 0) return false;
   return onlyFrameFrom(words, VALUE_UNITS.has(words[end] ?? "") ? end + 1 : end, framed);

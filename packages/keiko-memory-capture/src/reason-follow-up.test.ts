@@ -333,7 +333,7 @@ describe("restatesDecision", () => {
     ],
     [
       "Ich behalte das Intervall",
-      "Ich habe entschieden, das Intervall auf die bisherigen zwei Wochen zu setzen",
+      "Ich habe entschieden, das Intervall auf zwei Wochen für das Team zu setzen",
     ],
     ["I keep the notes", "I decided to put the notes at home, in the shed, about three times"],
     ["Ich behalte die Notizen", "Ich habe entschieden, die Notizen auf dem Tablet zu lassen"],
