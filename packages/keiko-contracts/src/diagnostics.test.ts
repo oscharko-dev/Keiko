@@ -39,6 +39,8 @@ import {
   CLIENT_STAGE_DURATION_MS_MAX,
   CLIENT_STAGE_IDS,
   CLIENT_WINDOW_HELP_TOPICS,
+  CLIENT_WINDOW_HELP_READ_MODES,
+  CLIENT_WINDOW_HELP_STEPS_MAX,
   CLIENT_WINDOW_HELP_TRIGGERS,
   CLIENT_STAGE_ORDINAL_MAX,
   CLIENT_VOICE_DIALOGUE_STAGES,
@@ -826,6 +828,52 @@ describe("isClientStageIngestRequest", () => {
     { action: "read", topic: "chat", trigger: "f1" },
     { action: "close", topic: "chat", title: "Private window title" },
   ])("refuses window help evidence outside the closed shape (%j)", (windowHelp) => {
+    expect(
+      isClientStageIngestRequest({ ...startedRequest(), stage: "window help", windowHelp }),
+    ).toBe(false);
+  });
+
+  it.each(CLIENT_WINDOW_HELP_READ_MODES)(
+    "accepts a %s read session with its size, and its progress once it settles (#4653)",
+    (mode) => {
+      const read = (base: Record<string, unknown>, reading: unknown): boolean =>
+        isClientStageIngestRequest({
+          ...base,
+          stage: "window help",
+          windowHelp: { action: "read", topic: "chat", reading },
+        });
+      expect(read(startedRequest(), { mode, stepCount: 5 })).toBe(true);
+      for (const stepsReached of [0, 3, 5])
+        expect(read(settledRequest(), { mode, stepCount: 5, stepsReached })).toBe(true);
+
+      // Progress belongs to the settled phase alone, and never exceeds the guide.
+      expect(read(startedRequest(), { mode, stepCount: 5, stepsReached: 0 })).toBe(false);
+      expect(read(settledRequest(), { mode, stepCount: 5 })).toBe(false);
+      expect(read(settledRequest(), { mode, stepCount: 5, stepsReached: 6 })).toBe(false);
+      expect(read(settledRequest(), { mode, stepCount: 5, stepsReached: -1 })).toBe(false);
+    },
+  );
+
+  it.each([
+    { action: "read", topic: "chat" },
+    { action: "read", topic: "chat", reading: "text" },
+    { action: "read", topic: "chat", reading: { mode: "braille", stepCount: 5 } },
+    { action: "read", topic: "chat", reading: { mode: "text", stepCount: 0 } },
+    { action: "read", topic: "chat", reading: { mode: "text", stepCount: 2.5 } },
+    {
+      action: "read",
+      topic: "chat",
+      reading: { mode: "text", stepCount: CLIENT_WINDOW_HELP_STEPS_MAX + 1 },
+    },
+    {
+      action: "read",
+      topic: "chat",
+      reading: { mode: "text", stepCount: 5, question: "Private question" },
+    },
+    { action: "read", topic: "chat", trigger: "click", reading: { mode: "text", stepCount: 5 } },
+    { action: "open", topic: "chat", trigger: "click", reading: { mode: "text", stepCount: 5 } },
+    { action: "close", topic: "chat", reading: { mode: "text", stepCount: 5 } },
+  ])("refuses read evidence outside the closed shape (%j)", (windowHelp) => {
     expect(
       isClientStageIngestRequest({ ...startedRequest(), stage: "window help", windowHelp }),
     ).toBe(false);

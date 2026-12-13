@@ -2192,6 +2192,16 @@ the Knowledge Pod window records the topic of the guide it opens). An `open` als
 is one Help window per topic, so a second `open` of the same topic settles `applied` on the guide it
 focused. No guide text, window title or path enters these lines.
 
+A read session of the Keiko orb (#4653) is one more pair on the same stage with `helpAction` `read`:
+`client.stage.started` when Keiko begins to read a guide, `client.stage.settled` when the reading
+finishes, is stopped, or ends with the orb, its window or another guide that takes the orb over. Both
+lines carry `helpTopic`, `helpReadMode` (`text` when the steps are shown paced for reading, `voice`
+when they are spoken) and `helpStepCount`; the settled line adds `helpStepsReached`, the furthest step
+the session came to (0 while only the introduction was read), and the session's `durationMs`,
+including pauses. A `read` carries no `helpTrigger` and no `navigationOutcome`. Reading the same guide
+again is a new session with its own correlation id. A started line without its settled line means the
+page itself went away while Keiko was reading. A question typed into the orb's panel is never logged.
+
 The help button loads after the first paint. When its module cannot load, the client diagnostic
 carries `moduleLoadFailure=window-help-button`; only the button is missing, F1 still opens the guide.
 

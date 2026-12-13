@@ -9795,6 +9795,24 @@
               "required": false
             },
             {
+              "name": "helpReadMode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpStepCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "helpStepsReached",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "helpTopic",
               "type": "string",
               "dataClass": "closed-enum",
@@ -9918,6 +9936,24 @@
               "name": "helpAction",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpReadMode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpStepCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "helpStepsReached",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

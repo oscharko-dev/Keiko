@@ -21,7 +21,7 @@ export interface HelpStep {
   readonly figure?: HelpFigure;
 }
 
-interface HelpTopicContent {
+export interface HelpTopicContent {
   readonly titleKey: OptionalWidgetMessageKey;
   readonly summaryKey: OptionalWidgetMessageKey;
   readonly pointKeys: readonly OptionalWidgetMessageKey[];

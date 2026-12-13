@@ -326,3 +326,95 @@ test("window help @smoke — keyboard, click and F1 open one guide per topic", a
   const violations = seriousOrCritical(await runAxe(page, ".window"));
   expect(violations, formatViolations(violations)).toEqual([]);
 });
+
+function orbButton(guide: Locator): Locator {
+  return guide.getByRole("button", { name: "Read aloud & ask" });
+}
+
+// The Keiko orb (#4653): summoned from a guide it lands in the workspace, reads the guide step by
+// step and goes home again. There is one orb, so a second guide takes it over.
+test("window help @smoke — the Keiko orb reads a guide and moves to another one", async ({
+  page,
+}) => {
+  await seedHelpWindows(page);
+  await page.goto("/");
+  await expect(helpButton(page, "e2e-help-files")).toBeVisible({ timeout: 30_000 });
+  await helpButton(page, "e2e-help-files").focus();
+  await page.keyboard.press("Enter");
+  const filesGuide = page.getByRole("region", { name: /^Help · Files/ });
+
+  await orbButton(filesGuide).focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("dialog", { name: /^Keiko reads: / });
+  const orb = page.locator("[data-orb-state]");
+  await expect(panel.getByRole("button", { name: "Pause reading" })).toBeFocused();
+  // The orb lands at its full size and begins to read on its own.
+  await expect(orb).toHaveAttribute("data-orb-state", "reading");
+  await expect.poll(async () => Math.round((await orb.boundingBox())?.width ?? 0)).toBe(150);
+
+  const currentStep = filesGuide.locator("[aria-current='step']");
+  const steps = filesGuide.locator("ol > li");
+  await panel.getByRole("button", { name: "Next step" }).press("Enter");
+  await expect(steps.nth(0)).toHaveAttribute("aria-current", "step");
+  await panel.getByRole("button", { name: "Next step" }).press("Enter");
+  await panel.getByRole("button", { name: "Pause reading" }).press("Enter");
+  await expect(steps.nth(1)).toHaveAttribute("aria-current", "step");
+  await expect(steps.nth(1)).toBeInViewport();
+  await panel.getByRole("button", { name: "Previous step" }).press("Enter");
+  await expect(steps.nth(0)).toHaveAttribute("aria-current", "step");
+  await expect(currentStep).toHaveCount(1);
+
+  const violations = seriousOrCritical(await runAxe(page, "main"));
+  expect(violations, formatViolations(violations)).toEqual([]);
+
+  // F1 in another window opens its guide, which takes the orb over.
+  await windowFrame(page, "e2e-help-knowledge").focus();
+  await page.keyboard.press("F1");
+  const knowledgeGuide = page.getByRole("region", { name: /^Help · Local Knowledge/ });
+  await orbButton(knowledgeGuide).focus();
+  await page.keyboard.press("Enter");
+  await expect(orb).toHaveCount(1);
+  await expect(orbButton(filesGuide)).toHaveAttribute("aria-expanded", "false");
+  await expect(orbButton(knowledgeGuide)).toHaveAttribute("aria-expanded", "true");
+  await expect(currentStep).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await expect(orb).toHaveCount(0);
+  await expect(orbButton(knowledgeGuide)).toBeFocused();
+});
+
+test("window help @smoke — the Keiko orb skips its flight with reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    const flights: string[] = [];
+    Object.assign(window, { orbFlights: flights });
+    const animate = Reflect.get(Element.prototype, "animate");
+    Element.prototype.animate = function (...args): Animation {
+      if (this.hasAttribute("data-orb-state")) flights.push("flight");
+      return animate.apply(this, args);
+    };
+  });
+  const flights = (): Promise<unknown> =>
+    page.evaluate((): unknown => Reflect.get(window, "orbFlights"));
+  await seedHelpWindows(page);
+  await page.goto("/");
+  await expect(helpButton(page, "e2e-help-files")).toBeVisible({ timeout: 30_000 });
+  await helpButton(page, "e2e-help-files").press("Enter");
+  const guide = page.getByRole("region", { name: /^Help · Files/ });
+  const orb = page.locator("[data-orb-state]");
+  await orbButton(guide).press("Enter");
+  await expect(orb).toHaveAttribute("data-orb-state", "reading");
+  await page.keyboard.press("Escape");
+  await expect(orb).toHaveCount(0);
+  expect(await flights()).toEqual([]);
+
+  // A positive control: with motion allowed the same journey flies out and home.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await orbButton(guide).press("Enter");
+  await expect(orb).toHaveAttribute("data-orb-state", "reading");
+  await page.keyboard.press("Escape");
+  await expect(orb).toHaveCount(0);
+  expect(await flights()).toEqual(["flight", "flight"]);
+});

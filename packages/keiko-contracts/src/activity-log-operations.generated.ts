@@ -8708,7 +8708,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["open", "close"],
+        values: ["open", "close", "read"],
       },
       helpTopic: {
         type: "string",
@@ -8735,6 +8735,22 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
         values: ["click", "f1", "guide"],
+      },
+      helpReadMode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["text", "voice"],
+      },
+      helpStepCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      helpStepsReached: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       browserOutcome: {
         type: "string",
@@ -8956,7 +8972,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["open", "close"],
+        values: ["open", "close", "read"],
       },
       helpTopic: {
         type: "string",
@@ -8983,6 +8999,22 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
         values: ["click", "f1", "guide"],
+      },
+      helpReadMode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["text", "voice"],
+      },
+      helpStepCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      helpStepsReached: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
     },
     causal: "correlation",
