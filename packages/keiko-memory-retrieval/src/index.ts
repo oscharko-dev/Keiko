@@ -45,7 +45,6 @@ export {
 
 // ─── Ranking primitives + orchestration ──────────────────────────────────────
 export { tokenize, lexicalRelevance, sharedInformativeWordCount } from "./relevance.js";
-export { decisionDetailOf } from "./decision-details.js";
 export { recencyScore, RECENCY_HALF_LIFE_MS } from "./recency.js";
 export {
   reinforcementStrength,

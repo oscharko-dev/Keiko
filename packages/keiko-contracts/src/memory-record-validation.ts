@@ -89,22 +89,6 @@ function validateRecordRetentionHint(input: Record<string, unknown>, errors: str
   validateRetentionHint("record.retentionHint", hint, errors);
 }
 
-// Only a decision names the messages of its details, and only of details its payload holds.
-function validateRecordDetailSources(input: Record<string, unknown>, errors: string[]): void {
-  const provenance = isRecord(input.provenance) ? input.provenance : {};
-  const sources = provenance.detailSources;
-  if (!Array.isArray(sources)) return;
-  const payload = isRecord(input.payload) ? input.payload : {};
-  const entries = Array.isArray(payload.entries) ? (payload.entries as readonly unknown[]) : [];
-  const keys = new Set(entries.map((entry) => (isRecord(entry) ? entry.key : undefined)));
-  const held = (sources as readonly unknown[]).every(
-    (source) => isRecord(source) && keys.has(source.detail),
-  );
-  if (input.type !== "decision" || !held) {
-    errors.push("record.provenance.detailSources must name details of a decision's payload");
-  }
-}
-
 // ─── validateMemoryRecord ─────────────────────────────────────────────────────
 export function validateMemoryRecord(input: unknown): MemoryValidation<MemoryRecord> {
   if (!isRecord(input)) {
@@ -118,7 +102,6 @@ export function validateMemoryRecord(input: unknown): MemoryValidation<MemoryRec
     pushNestedErrors("record", validateMemoryStructuredPayload(input.payload), errors);
   }
   pushNestedErrors("record", validateMemoryProvenance(input.provenance), errors);
-  validateRecordDetailSources(input, errors);
   pushNestedErrors("record", validateMemoryValidityInterval(input.validity), errors);
   validateTags("record.tags", input.tags, errors);
   validateRecordRetentionHint(input, errors);

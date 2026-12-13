@@ -15,18 +15,10 @@ import type {
   WorkflowDefinitionId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import {
-  STANDING_FACT_RETENTION_POLICY_KEY,
-  validateMemoryProvenance,
-} from "@oscharko-dev/keiko-contracts/memory";
+import { STANDING_FACT_RETENTION_POLICY_KEY } from "@oscharko-dev/keiko-contracts/memory";
 import { memoryRecordToRow, rowToMemoryRecord, type MemoryRow } from "./serialize.js";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
-import type {
-  ListMemoriesOptions,
-  MemoryConfirmingSourceOutcome,
-  MemoryMetadata,
-  MemoryVaultStore,
-} from "./types.js";
+import type { ListMemoriesOptions, MemoryMetadata, MemoryVaultStore } from "./types.js";
 import type { MemoryContentCipher } from "./cipher.js";
 import { MemoryStorageError } from "./errors.js";
 import { cachedPrepare } from "./statements.js";
@@ -38,9 +30,8 @@ INSERT INTO memories (
   tags_json, source_kind, source_surface, source_conversation_id, source_workflow_run_id,
   source_evidence_manifest_id, captured_at, capture_rationale, model_provider,
   model_id, model_revision, retention_policy_key, retention_retain_until,
-  retention_notes, evidence_span, source_message_ids_json, detail_sources_json, created_at,
-  updated_at, body_hash
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  retention_notes, evidence_span, source_message_ids_json, created_at, updated_at, body_hash
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `;
 
 const SELECT_BY_ID_SQL = "SELECT * FROM memories WHERE id = ?";
@@ -101,7 +92,6 @@ UPDATE memories SET
   retention_notes = ?,
   evidence_span = ?,
   source_message_ids_json = ?,
-  detail_sources_json = ?,
   updated_at = ?,
   body_hash = ?
 WHERE id = ?
@@ -151,7 +141,6 @@ function bindValues(
     r.retention_notes,
     r.evidence_span,
     r.source_message_ids_json,
-    r.detail_sources_json,
     r.created_at,
     r.updated_at,
     sealing.bodyHash(record.body),
@@ -240,7 +229,6 @@ export function updateMemoryRow(
     r.retention_notes,
     r.evidence_span,
     r.source_message_ids_json,
-    r.detail_sources_json,
     r.updated_at,
     sealing.bodyHash(record.body),
     r.id,
@@ -471,94 +459,6 @@ function appendPagingParams(params: (string | number)[], options: ListMemoriesOp
   if (typeof options.offset === "number") {
     params.push(options.offset);
   }
-}
-
-const UPDATE_SOURCES_SQL =
-  "UPDATE memories SET source_message_ids_json = ? WHERE id = ? AND source_message_ids_json = ?";
-
-// A live decision in the same scope that rests on the same message is a companion stated with it:
-// that shared message is what links the two, so a write that trims a source list never drops it
-// (#4684). Only a decision recall can still return counts: one that has expired, by the same clock
-// and rule recall applies, or a memory of another type links nothing.
-const SELECT_SHARED_SOURCES_SQL = `
-  SELECT DISTINCT membership.source_message_id AS source_message_id
-  FROM memory_message_sources membership CROSS JOIN memories companion
-    ON companion.id = membership.memory_id
-  WHERE membership.unreadable = 0
-    AND membership.source_message_id IN (SELECT value FROM json_each(?))
-    AND companion.id NOT IN (SELECT value FROM json_each(?))
-    AND companion.scope_kind = ? AND companion.scope_coordinate = ?
-    AND companion.status IN ('proposed', 'accepted')
-    AND companion.type = 'decision'
-    AND (companion.valid_until IS NULL OR companion.valid_until > ?)`;
-
-export function listSharedSourceRows(
-  db: DatabaseSync,
-  scope: MemoryScope,
-  sourceMessageIds: readonly string[],
-  excludedIds: readonly MemoryId[],
-  nowMs: number,
-): readonly string[] {
-  if (sourceMessageIds.length === 0) return [];
-  const rows = cachedPrepare(db, SELECT_SHARED_SOURCES_SQL).all(
-    JSON.stringify(sourceMessageIds),
-    JSON.stringify(excludedIds),
-    scopeKindOf(scope),
-    toUSVString(scopeCoordinateOf(scope)),
-    nowMs,
-  ) as unknown as readonly { readonly source_message_id: string }[];
-  return rows.map((row) => row.source_message_id);
-}
-
-// A fact said again in another message also rests on that message: the message joins its sources,
-// so facts stated together there stay together (#4684). Only the source list changes; the content,
-// revision and timestamps stay. A fact without recorded sources gains none, since the message it was
-// first learned from is unknown. When the list is full, the oldest source gives way that is not the
-// first, not the source of a detail the fact keeps and not shared with a live companion decision; with
-// none to give, the list stays as it is.
-export function appendConfirmingSourceRow(
-  db: DatabaseSync,
-  id: MemoryId,
-  sourceMessageId: string,
-  cipher: MemoryContentCipher,
-  nowMs: number,
-): MemoryConfirmingSourceOutcome {
-  const record = getMemoryRow(db, id, cipher);
-  if (record === undefined) return "missing";
-  const sources = record.provenance.sourceMessageIds ?? [];
-  const [first, ...rest] = sources;
-  if (first === undefined) return "no-sources";
-  if (sources.includes(sourceMessageId)) return "already-present";
-  const kept = new Set(
-    (record.provenance.detailSources ?? []).map((entry) => entry.sourceMessageId),
-  );
-  const shared = new Set(listSharedSourceRows(db, record.scope, rest, [record.id], nowMs));
-  const droppable = rest.filter((source) => !kept.has(source) && !shared.has(source));
-  for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
-    const gone = new Set(droppable.slice(0, dropped));
-    const sourceMessageIds = [
-      first,
-      ...rest.filter((source) => !gone.has(source)),
-      sourceMessageId,
-    ];
-    if (validateMemoryProvenance({ ...record.provenance, sourceMessageIds }).ok) {
-      const result = cachedPrepare(db, UPDATE_SOURCES_SQL).run(
-        JSON.stringify(sourceMessageIds),
-        id,
-        JSON.stringify(sources),
-      );
-      if (Number(result.changes) === 0) return "changed";
-      return dropped === 0 ? "recorded" : "recorded-evicting";
-    }
-  }
-  return "refused";
-}
-
-const SELECT_SCOPE_BY_ID_SQL = "SELECT scope_kind, scope_coordinate FROM memories WHERE id = ?";
-
-export function getMemoryScopeRow(db: DatabaseSync, id: MemoryId): MemoryScope | undefined {
-  const row = cachedPrepare(db, SELECT_SCOPE_BY_ID_SQL).get(id) as unknown as ScopeRow | undefined;
-  return row === undefined ? undefined : scopeFromRow(row.scope_kind, row.scope_coordinate);
 }
 
 export function listMemoryScopeRows(db: DatabaseSync): readonly MemoryScope[] {

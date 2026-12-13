@@ -252,42 +252,13 @@ function validateLearnedEvidence(input: Record<string, unknown>, errors: string[
     errors.push("provenance.evidenceSpan must be a bounded control-free string when set");
   }
   const ids = input.sourceMessageIds;
-  if (ids !== undefined && !isSourceIdList(ids)) {
+  if (ids === undefined) return;
+  if (
+    !Array.isArray(ids) ||
+    ids.length > MEMORY_SOURCE_MESSAGE_IDS_MAX ||
+    !ids.every((id) => isSafeText(id, MEMORY_SOURCE_MESSAGE_ID_MAX_CHARS))
+  ) {
     errors.push("provenance.sourceMessageIds must be a bounded list of ids when set");
-  }
-  validateDetailSources(input.detailSources, isSourceIdList(ids) ? ids : [], errors);
-}
-
-function isSourceIdList(ids: unknown): ids is readonly string[] {
-  return (
-    Array.isArray(ids) &&
-    ids.length <= MEMORY_SOURCE_MESSAGE_IDS_MAX &&
-    ids.every((id) => isSafeText(id, MEMORY_SOURCE_MESSAGE_ID_MAX_CHARS))
-  );
-}
-
-const MEMORY_DETAIL_SOURCES_MAX = 8;
-const MEMORY_DETAIL_NAME_RE = /^[a-z][a-z-]{0,31}$/u;
-
-// Each detail names its source once, and that source is one the record rests on.
-function validateDetailSources(input: unknown, sources: readonly string[], errors: string[]): void {
-  if (input === undefined) return;
-  const entries = Array.isArray(input) ? (input as readonly unknown[]) : [];
-  const details = entries.map((entry) => (isRecord(entry) ? entry.detail : undefined));
-  const valid =
-    Array.isArray(input) &&
-    entries.length <= MEMORY_DETAIL_SOURCES_MAX &&
-    new Set(details).size === entries.length &&
-    entries.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.detail === "string" &&
-        MEMORY_DETAIL_NAME_RE.test(entry.detail) &&
-        typeof entry.sourceMessageId === "string" &&
-        sources.includes(entry.sourceMessageId),
-    );
-  if (!valid) {
-    errors.push("provenance.detailSources must name each detail once with one of its sources");
   }
 }
 

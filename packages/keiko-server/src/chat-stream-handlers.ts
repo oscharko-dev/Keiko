@@ -374,11 +374,10 @@ function resolveMemory(
   request: SendDesktopChatRequest,
   memoryContext: ConversationMemoryRuntimeContext | undefined,
   signal: AbortSignal,
-  correlationId: string | undefined,
 ): Promise<ConversationMemoryResultWire> {
   return memoryContext === undefined
     ? Promise.resolve(emptyMemoryResult(false))
-    : buildMemoryResult(request, deps, memoryContext, signal, correlationId);
+    : buildMemoryResult(request, deps, memoryContext, signal);
 }
 
 // Maps a thrown gateway error to a REDACTED { code, message, correlationId } SSE error payload,
@@ -467,8 +466,7 @@ async function streamAndPersist(
   const { request, memoryContext } = prepared;
   const startedAt = Date.now();
   const memory =
-    admitted.memory ??
-    (await resolveMemory(deps, request, memoryContext, controller.signal, ctx.correlationId));
+    admitted.memory ?? (await resolveMemory(deps, request, memoryContext, controller.signal));
   if (requestIsAborted(controller.signal)) {
     failCancelledStreamTurn(ctx, deps, request, true, controller.signal);
     return;
@@ -1159,13 +1157,7 @@ async function prepareDesktopChatProviderStream(
     memory =
       deps.gatewayConfig === undefined
         ? undefined
-        : await resolveMemory(
-            deps,
-            prepared.request,
-            prepared.memoryContext,
-            controller.signal,
-            correlationId,
-          );
+        : await resolveMemory(deps, prepared.request, prepared.memoryContext, controller.signal);
   } catch (error) {
     return rejectPreparedStream(deps, prepared, admitted, controller.signal, error, correlationId);
   }

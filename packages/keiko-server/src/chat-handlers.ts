@@ -1550,12 +1550,6 @@ function retrievalSignalFields(
   };
 }
 
-interface ChatMemoryRetrievalOptions {
-  readonly profile: StandingProfile;
-  readonly signal?: AbortSignal | undefined;
-  readonly correlationId?: string | undefined;
-}
-
 async function retrieveChatMemory(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -1563,9 +1557,12 @@ async function retrieveChatMemory(
   content: string,
   budgetTokens: number | undefined,
   nowMs: number,
-  { profile, signal, correlationId }: ChatMemoryRetrievalOptions,
+  {
+    profile,
+    signal,
+  }: { readonly profile: StandingProfile; readonly signal?: AbortSignal | undefined },
 ): Promise<ChatMemoryRetrieval> {
-  const port = vaultAsQueryPort(vault, correlationId);
+  const port = vaultAsQueryPort(vault);
   if (budgetTokens === 0) {
     return { retrieval: retrieveMemoryWithZeroBudget(deps, port, scopes, nowMs) };
   }
@@ -1634,7 +1631,6 @@ export async function buildMemoryResult(
   deps: UiHandlerDeps,
   context: ConversationMemoryRuntimeContext,
   signal?: AbortSignal,
-  correlationId?: string,
 ): Promise<ConversationMemoryResultWire> {
   const memory = memoryRequestForRecall(deps, request.memory);
   if (memory === undefined) return emptyMemoryResult(false);
@@ -1661,7 +1657,7 @@ export async function buildMemoryResult(
     request.content,
     Math.max(0, memoryBudget - profile.tokens),
     nowMs,
-    { profile, signal, correlationId },
+    { profile, signal },
   );
   signal?.throwIfAborted();
   if (!memoryTurnEnabled(deps, memory)) return emptyMemoryResult(false);
@@ -2620,7 +2616,7 @@ async function resolveBufferedMemory(
     memory =
       memoryContext === undefined
         ? emptyMemoryResult(false)
-        : await buildMemoryResult(request, deps, memoryContext, abortSignal, correlationId);
+        : await buildMemoryResult(request, deps, memoryContext, abortSignal);
   } catch (error) {
     const cancelled = requestSignalAborted(abortSignal);
     settleRejectedDesktopChatTurn(deps, prepared, admitted, cancelled ? "cancelled" : "failed");
@@ -4730,8 +4726,6 @@ export async function buildCanonicalTurnMemoryResult(
           canonicalTurnAsSendRequest(request, content),
           deps,
           memoryContext,
-          undefined,
-          options.correlationId,
         )));
   const actions = await collectCanonicalTurnLocalMemoryActions(
     deps,
@@ -4836,12 +4830,11 @@ function resolveRegenerateMemory(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatRegenerate,
   signal: AbortSignal,
-  correlationId: string | undefined,
 ): Promise<ConversationMemoryResultWire> {
   const { memoryRequest, memoryContext } = prepared;
   return memoryContext === undefined
     ? Promise.resolve(emptyMemoryResult(false))
-    : buildMemoryResult(memoryRequest, deps, memoryContext, signal, correlationId);
+    : buildMemoryResult(memoryRequest, deps, memoryContext, signal);
 }
 
 async function buildRegenerateContext(
@@ -4992,7 +4985,7 @@ async function persistRegeneratedChatTurn(
     surface: "desktop-chat",
   });
   try {
-    const memory = await resolveRegenerateMemory(deps, prepared, signal, correlationId);
+    const memory = await resolveRegenerateMemory(deps, prepared, signal);
     const response = await withAdoptedContextWindowRetry(
       deps,
       { modelId, surface: "chat-buffered", correlationId },

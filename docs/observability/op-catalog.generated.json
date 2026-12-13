@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c120846aeebbe094b847f8a0a703f7e431cf4bc8532106af1483d18895f55485",
+    "catalogDigest": "ad9cd964304f897a1c0f993bca34aa06a2c5dfe6cbe92655958526ee22ed8355",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -22786,39 +22786,6 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
-        "op": "consolidation.decisions.preserved",
-        "category": "consolidation",
-        "owner": "keiko-memory-consolidation",
-        "emitter": "consolidate.logPreservedDecisions",
-        "fields": {
-          "completeness": {
-            "type": "string",
-            "dataClass": "completeness-state",
-            "required": true
-          },
-          "loss": {
-            "type": "string",
-            "dataClass": "loss-state",
-            "required": true
-          },
-          "pairCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": true
-          }
-        },
-        "causal": "none",
-        "lifecycle": "state",
-        "analyzerProjection": "timeline",
-        "failureClasses": ["consolidation-summary-generation"],
-        "proofIds": ["consolidation.decisions.preserved.line"],
-        "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:106",
-        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:126"]
-      },
-      {
-        "contractKind": "activity-log-operation",
-        "schemaVersion": 1,
         "op": "consolidation.log.sink-failed",
         "category": "diagnostic",
         "owner": "keiko-memory-consolidation",
@@ -22893,8 +22860,8 @@
         "failureClasses": ["consolidation-summary-generation"],
         "proofIds": ["consolidation.summary.fallback.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:80",
-        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:521"]
+        "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:82",
+        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:499"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49036,8 +49003,8 @@
         "failureClasses": ["memory-vault-encryption-checkpoint"],
         "proofIds": ["memory-vault.store.encryption-checkpoint-degraded.state"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-memory-vault/src/schema.ts:78",
-        "emitterSites": ["packages/keiko-memory-vault/src/schema.ts:542"]
+        "registrationSite": "packages/keiko-memory-vault/src/schema.ts:77",
+        "emitterSites": ["packages/keiko-memory-vault/src/schema.ts:535"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49183,8 +49150,8 @@
           "memory-vault.store.opened.body-hash-backfill"
         ],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-memory-vault/src/vault.ts:151",
-        "emitterSites": ["packages/keiko-memory-vault/src/vault.ts:539"]
+        "registrationSite": "packages/keiko-memory-vault/src/vault.ts:147",
+        "emitterSites": ["packages/keiko-memory-vault/src/vault.ts:535"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49418,7 +49385,7 @@
         "failureClasses": ["memory-capture-novelty"],
         "proofIds": ["memory.capture.novelty-gate.line"],
         "registrationSite": "packages/keiko-server/src/memory-embedding.ts:204",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1123"]
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1126"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49447,7 +49414,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["updated", "not-found", "refused", "conflict"]
+            "values": ["updated", "not-found", "conflict"]
           }
         },
         "causal": "correlation",
@@ -49772,8 +49739,8 @@
           }
         },
         "proofIds": ["memory.learn.dropped.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:110",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:134"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:83",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:107"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49822,21 +49789,11 @@
             "type": "integer",
             "dataClass": "count",
             "required": false
-          },
-          "decisionReasonCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": false
-          },
-          "statedFactCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": false
           }
         },
         "proofIds": ["memory.learn.extraction.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:29",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:58"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:28",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:53"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50025,33 +49982,18 @@
               "polarity-changed",
               "slot-changed",
               "stated-change",
-              "validity-changed",
-              "details-added"
+              "validity-changed"
             ]
           },
           "sourceMessageCount": {
             "type": "integer",
             "dataClass": "count",
             "required": true
-          },
-          "confirmingSource": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": false,
-            "values": [
-              "recorded",
-              "recorded-evicting",
-              "missing",
-              "no-sources",
-              "already-present",
-              "changed",
-              "refused"
-            ]
           }
         },
         "proofIds": ["memory.learn.relation.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:186",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:231"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:143",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:181"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50135,39 +50077,6 @@
         },
         "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:71",
         "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:98"]
-      },
-      {
-        "contractKind": "activity-log-operation",
-        "schemaVersion": 1,
-        "op": "memory.retrieval.decision-details",
-        "category": "memory",
-        "owner": "keiko-server",
-        "emitter": "memory-learned-facts-log.logDecisionDetailsIncluded",
-        "fields": {
-          "completeness": {
-            "type": "string",
-            "dataClass": "completeness-state",
-            "required": true
-          },
-          "loss": {
-            "type": "string",
-            "dataClass": "loss-state",
-            "required": true
-          },
-          "count": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": true
-          }
-        },
-        "causal": "none",
-        "lifecycle": "state",
-        "analyzerProjection": "timeline",
-        "failureClasses": ["memory-learned-facts"],
-        "proofIds": ["memory.retrieval.decision-details.line"],
-        "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:62",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:80"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -68251,23 +68160,17 @@
         "requiredProductSurfaces": ["keiko-memory-consolidation"],
         "requiredLifecycleOperations": {
           "start": [],
-          "state": ["consolidation.decisions.preserved", "consolidation.summary.fallback"],
+          "state": ["consolidation.summary.fallback"],
           "end": [],
           "failure": [],
           "loss": []
         },
         "requiredCausalOperations": [],
         "requiredLossOperations": [],
-        "requiredProofOperations": [
-          "consolidation.decisions.preserved",
-          "consolidation.summary.fallback"
-        ],
+        "requiredProofOperations": ["consolidation.summary.fallback"],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": [
-          "consolidation.decisions.preserved",
-          "consolidation.summary.fallback"
-        ],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredResourceOperations": ["consolidation.summary.fallback"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -72818,12 +72721,7 @@
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
           "start": [],
-          "state": [
-            "memory.learn.dropped",
-            "memory.learn.extraction",
-            "memory.learn.relation",
-            "memory.retrieval.decision-details"
-          ],
+          "state": ["memory.learn.dropped", "memory.learn.extraction", "memory.learn.relation"],
           "end": [],
           "failure": [],
           "loss": []
@@ -72833,15 +72731,13 @@
         "requiredProofOperations": [
           "memory.learn.dropped",
           "memory.learn.extraction",
-          "memory.learn.relation",
-          "memory.retrieval.decision-details"
+          "memory.learn.relation"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
           "memory.learn.dropped",
           "memory.learn.extraction",
-          "memory.learn.relation",
-          "memory.retrieval.decision-details"
+          "memory.learn.relation"
         ],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
@@ -101786,52 +101682,21 @@
           "lifecycleTransitions": ["state"],
           "lifecycleOperations": {
             "start": [],
-            "state": ["consolidation.decisions.preserved", "consolidation.summary.fallback"],
+            "state": ["consolidation.summary.fallback"],
             "end": [],
             "failure": [],
             "loss": []
           },
           "causalEdges": [
             {
-              "op": "consolidation.decisions.preserved",
-              "mode": "none"
-            },
-            {
               "op": "consolidation.summary.fallback",
               "mode": "none"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": [
-            "consolidation.decisions.preserved",
-            "consolidation.summary.fallback"
-          ],
+          "resourceSignals": ["consolidation.summary.fallback"],
           "replayReferences": [],
           "operations": [
-            {
-              "op": "consolidation.decisions.preserved",
-              "owner": "keiko-memory-consolidation",
-              "category": "consolidation",
-              "lifecycle": "state",
-              "causal": "none",
-              "analyzerProjection": "timeline",
-              "safeContextFields": [
-                {
-                  "name": "pairCount",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": true
-                }
-              ],
-              "evidenceClasses": ["completeness-state", "count", "loss-state"],
-              "frameCauseEvidence": {
-                "frames": false,
-                "causeChain": false
-              },
-              "proofIds": ["consolidation.decisions.preserved.line"],
-              "replayReferences": [],
-              "missingObligations": []
-            },
             {
               "op": "consolidation.summary.fallback",
               "owner": "keiko-memory-consolidation",
@@ -124850,12 +124715,7 @@
           "lifecycleTransitions": ["state"],
           "lifecycleOperations": {
             "start": [],
-            "state": [
-              "memory.learn.dropped",
-              "memory.learn.extraction",
-              "memory.learn.relation",
-              "memory.retrieval.decision-details"
-            ],
+            "state": ["memory.learn.dropped", "memory.learn.extraction", "memory.learn.relation"],
             "end": [],
             "failure": [],
             "loss": []
@@ -124872,18 +124732,13 @@
             {
               "op": "memory.learn.relation",
               "mode": "none"
-            },
-            {
-              "op": "memory.retrieval.decision-details",
-              "mode": "none"
             }
           ],
           "lossSignals": [],
           "resourceSignals": [
             "memory.learn.dropped",
             "memory.learn.extraction",
-            "memory.learn.relation",
-            "memory.retrieval.decision-details"
+            "memory.learn.relation"
           ],
           "replayReferences": [],
           "operations": [
@@ -124938,12 +124793,6 @@
                   "required": true
                 },
                 {
-                  "name": "decisionReasonCount",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": false
-                },
-                {
                   "name": "knownFactCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -124960,12 +124809,6 @@
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
-                },
-                {
-                  "name": "statedFactCount",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": false
                 },
                 {
                   "name": "statedPreferenceCount",
@@ -124998,12 +124841,6 @@
                   "required": false
                 },
                 {
-                  "name": "confirmingSource",
-                  "type": "string",
-                  "dataClass": "closed-enum",
-                  "required": false
-                },
-                {
                   "name": "decision",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -125028,30 +124865,6 @@
                 "causeChain": false
               },
               "proofIds": ["memory.learn.relation.line"],
-              "replayReferences": [],
-              "missingObligations": []
-            },
-            {
-              "op": "memory.retrieval.decision-details",
-              "owner": "keiko-server",
-              "category": "memory",
-              "lifecycle": "state",
-              "causal": "none",
-              "analyzerProjection": "timeline",
-              "safeContextFields": [
-                {
-                  "name": "count",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": true
-                }
-              ],
-              "evidenceClasses": ["completeness-state", "count", "loss-state"],
-              "frameCauseEvidence": {
-                "frames": false,
-                "causeChain": false
-              },
-              "proofIds": ["memory.retrieval.decision-details.line"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -140765,12 +140578,6 @@
       "package": "keiko-mcp"
     },
     {
-      "op": "consolidation.decisions.preserved",
-      "category": "consolidation",
-      "site": "packages/keiko-memory-consolidation/src/consolidate.ts:109",
-      "package": "keiko-memory-consolidation"
-    },
-    {
       "op": "consolidation.log.sink-failed",
       "category": "diagnostic",
       "site": "packages/keiko-memory-consolidation/src/log-port.ts:105",
@@ -140779,7 +140586,7 @@
     {
       "op": "consolidation.summary.fallback",
       "category": "consolidation",
-      "site": "packages/keiko-memory-consolidation/src/consolidate.ts:83",
+      "site": "packages/keiko-memory-consolidation/src/consolidate.ts:85",
       "package": "keiko-memory-consolidation"
     },
     {
@@ -140791,7 +140598,7 @@
     {
       "op": "memory-vault.store.encryption-checkpoint-degraded",
       "category": "diagnostic",
-      "site": "packages/keiko-memory-vault/src/schema.ts:81",
+      "site": "packages/keiko-memory-vault/src/schema.ts:80",
       "package": "keiko-memory-vault"
     },
     {
@@ -140809,7 +140616,7 @@
     {
       "op": "memory-vault.store.opened",
       "category": "memory",
-      "site": "packages/keiko-memory-vault/src/vault.ts:154",
+      "site": "packages/keiko-memory-vault/src/vault.ts:150",
       "package": "keiko-memory-vault"
     },
     {
@@ -141506,7 +141313,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1962",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1958",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141788,7 +141595,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3531",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3525",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141844,7 +141651,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:371",
+      "site": "packages/keiko-server/src/memory-salience.ts:329",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142344,7 +142151,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2347",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2343",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145635,7 +145442,7 @@
     {
       "op": "grounded.memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3969",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3963",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146202,13 +146009,13 @@
     {
       "op": "memory.learn.dropped",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:112",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:85",
       "package": "keiko-server"
     },
     {
       "op": "memory.learn.extraction",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:31",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:30",
       "package": "keiko-server"
     },
     {
@@ -146221,7 +146028,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1170",
+      "site": "packages/keiko-server/src/memory-salience.ts:1032",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146240,7 +146047,7 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:188",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:145",
       "package": "keiko-server"
     },
     {
@@ -146277,12 +146084,6 @@
       "package": "keiko-server"
     },
     {
-      "op": "memory.retrieval.decision-details",
-      "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:65",
-      "package": "keiko-server"
-    },
-    {
       "op": "memory.retrieval.semantic-disabled",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/memory-retrieval-signals.ts:504",
@@ -146299,7 +146100,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:302",
+      "site": "packages/keiko-server/src/memory-salience.ts:266",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146748,7 +146549,7 @@
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:1251",
+      "site": "packages/keiko-server/src/memory-embedding.ts:1254",
       "package": "keiko-server"
     },
     {
@@ -147732,7 +147533,6 @@
     "coding.runtime.discover",
     "command.terminated",
     "connector.standalone.lifecycle",
-    "consolidation.decisions.preserved",
     "consolidation.log.sink-failed",
     "consolidation.summary.fallback",
     "credential.migration",
@@ -148165,7 +147965,6 @@
     "memory.maintenance.retention-policy",
     "memory.person-setting.read",
     "memory.recall.withdrawn",
-    "memory.retrieval.decision-details",
     "memory.retrieval.semantic-disabled",
     "memory.retrieval.semantic-skipped",
     "memory.salience",

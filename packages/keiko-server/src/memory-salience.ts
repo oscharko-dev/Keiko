@@ -22,15 +22,13 @@ import {
   type MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
-import { decisionDetailOf } from "@oscharko-dev/keiko-memory-retrieval";
 import {
   extractSalientMemories,
   isExplicitMemoryStatement,
-  learnerReadsPreviousTurn,
+  mayResolvePreviousTurn,
   memoryTextSecretEgressRejectionReason,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
-  type KnownDecisionDetail,
   type KnownFact,
   type LearnedFactRelation,
   type RejectionReason,
@@ -79,19 +77,11 @@ import {
   SENSITIVE_MEMORY_REJECTION_REASON,
   type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
-import {
-  applyLearnedSupersession,
-  duplicateChange,
-  isReplaceable,
-  withStoredDetails,
-  type SeenFact,
-  type SharedSourceReader,
-} from "./memory-learned-facts.js";
+import { applyLearnedSupersession, isReplaceable, type SeenFact } from "./memory-learned-facts.js";
 import {
   logLearnedDrop,
   logLearnedExtraction,
   logLearnedRelation,
-  type ConfirmingSourceOutcome,
   type LearnedRelationDecision,
 } from "./memory-learned-facts-log.js";
 import { exactCaptureSuppressionReason } from "./memory-suppression.js";
@@ -139,33 +129,12 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
 interface KnownFactSnapshot {
   readonly facts: readonly KnownFact[];
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
-  // When the snapshot was read: a fact unchanged since then stood as it stands now when the learner
-  // started, even if the bounded snapshot left it out.
-  readonly readAt: number;
-}
-
-// The reason and comparison stored with a learned decision, read as recall reads them. They stay in
-// the learner to compare a repeated decision's details; the model is shown none of them.
-function knownDecisionDetails(record: MemoryRecord): {
-  readonly decisionDetails?: readonly KnownDecisionDetail[];
-} {
-  const details = (["reason", "comparison"] as const).flatMap((key) => {
-    const value = decisionDetailOf(record, key);
-    return value === "" ? [] : [{ key, value }];
-  });
-  return details.length === 0 ? {} : { decisionDetails: details };
-}
-
-// The facts the learner may compare a turn with, and so replace.
-function mayCompare(record: MemoryRecord): boolean {
-  return record.provenance.sensitivity === "public" && !isUnconfirmedMemoryUpdate(record);
 }
 
 function gatherKnownFacts(
   vault: MemoryVaultStore,
   context: ConversationMemoryRuntimeContext,
 ): KnownFactSnapshot {
-  const readAt = Date.now();
   const known: KnownFact[] = [];
   const seen = new Map<MemoryId, SeenFact>();
   for (const scope of conversationMemoryScopes(context)) {
@@ -175,27 +144,22 @@ function gatherKnownFacts(
       limit: MAX_KNOWN_FACTS - known.length,
     });
     for (const record of records) {
-      if (!mayCompare(record)) continue;
+      if (record.provenance.sensitivity !== "public" || isUnconfirmedMemoryUpdate(record)) continue;
       seen.set(record.id, { status: record.status, updatedAt: record.updatedAt });
       known.push({
         id: record.id,
         body: record.body,
-        ...(record.provenance.evidenceSpan === undefined
-          ? {}
-          : { evidence: record.provenance.evidenceSpan }),
         // Only what Keiko learned, in the person's own scope, gives way to what it learns next.
         fixed: record.provenance.evidenceSpan === undefined || record.scope.kind !== "user",
         scopeKind: record.scope.kind,
-        type: record.type,
         ...(record.validity.validUntil === undefined
           ? {}
           : { validUntil: record.validity.validUntil }),
-        ...knownDecisionDetails(record),
       });
-      if (known.length >= MAX_KNOWN_FACTS) return { facts: known, seen, readAt };
+      if (known.length >= MAX_KNOWN_FACTS) return { facts: known, seen };
     }
   }
-  return { facts: known, seen, readAt };
+  return { facts: known, seen };
 }
 
 function buildSalienceContext(
@@ -322,12 +286,6 @@ function logSalienceDiagnostic(
         admittedCount: diagnostic.acceptedCount,
         knownFactCount: diagnostic.knownFactCount,
         sourceMessageCount,
-        ...(diagnostic.decisionReasonCount === undefined
-          ? {}
-          : { decisionReasonCount: diagnostic.decisionReasonCount }),
-        ...(diagnostic.statedFactCount === undefined
-          ? {}
-          : { statedFactCount: diagnostic.statedFactCount }),
         ...(diagnostic.statedPreferenceCount === undefined
           ? {}
           : { statedPreferenceCount: diagnostic.statedPreferenceCount }),
@@ -445,103 +403,34 @@ function personRefused(
   );
 }
 
-// How a duplicate the Vault found stood when the learner started: as the snapshot read it, or, for
-// one the bounded snapshot left out, as it stands now if it was last written before the snapshot
-// was read. A person's pin, rewrite or decision is stamped when it happens, so one made since then is
-// newer and keeps the fact as it is; a concurrent learner's write may carry its turn's earlier
-// stamp, but it only ever adds what Keiko learned. A fact the learner may not compare with is never
-// replaced.
-function seenDuplicate(trace: LearningTrace, existing: MemoryRecord): SeenFact | undefined {
-  const seen = trace.seen.get(existing.id);
-  if (seen !== undefined) return seen;
-  if (!mayCompare(existing) || existing.scope.kind !== "user") return undefined;
-  return existing.updatedAt < trace.seenAt
-    ? { status: existing.status, updatedAt: existing.updatedAt }
-    : undefined;
-}
-
-// A repeat with another end date, or a decision said again with a reason or comparison it lacks,
-// replaces the fact it repeats, if the learner may; the repeat keeps every detail it does not state
-// anew (#4212, #4684).
-function duplicateReplacer(
-  vault: MemoryVaultStore,
-  trace: LearningTrace,
-  onDecision: SettledDecision,
-  readShared: SharedSourceReader,
-): (record: MemoryRecord, duplicateOf: MemoryId) => MemoryRecord | undefined {
-  return (record, duplicateOf) => {
-    const existing = vault.getMemory(duplicateOf);
-    if (!isReplaceable(existing)) return undefined;
-    const change = duplicateChange(existing, record);
-    const seenFact = seenDuplicate(trace, existing);
-    const successor = withStoredDetails(record, existing);
-    if (change === undefined || seenFact === undefined || successor === undefined) return undefined;
-    const applied = applyLearnedSupersession(
-      vault,
-      successor,
-      duplicateOf,
-      seenFact,
-      change,
-      readShared,
-    );
-    if (applied.superseded !== undefined) onDecision("superseded");
-    return applied.record;
-  };
-}
-
-type SettledDecision = (
-  decision: LearnedRelationDecision,
-  confirmingSource?: ConfirmingSourceOutcome,
-) => void;
-
-// When the Vault cannot tell which messages link a decision to the companions stated with it, every
-// message counts as linked, so none gives way before the others. The failure is reported and the
-// turn's other facts still settle.
-function sharedSourceReader(
-  deps: UiHandlerDeps,
-  vault: MemoryVaultStore,
-  trace: LearningTrace,
-): SharedSourceReader {
-  return (scope, sourceMessageIds, excludedIds) => {
-    try {
-      return new Set(vault.listSharedSourceMessageIds(scope, sourceMessageIds, excludedIds));
-    } catch (error: unknown) {
-      emitSalienceFailureDiagnostic(
-        deps,
-        trace.correlationId,
-        "memory.salience.capture",
-        "memory-salience.sharedSourceReader",
-        error,
-      );
-      return new Set(sourceMessageIds);
-    }
-  };
-}
-
 function noveltyOptions(
-  deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   relation: LearnedFactRelation,
   trace: LearningTrace,
-  onDecision: SettledDecision,
+  onDecision: (decision: LearnedRelationDecision) => void,
 ): NoveltyInsertOptions {
-  const readShared = sharedSourceReader(deps, vault, trace);
   const { seen } = trace;
   // The person may forget the turn while its embedding is computed.
   const refusedSinceStart = (record: MemoryRecord): MemoryCaptureSuppressionReason | null =>
     personRefused(vault, record, trace.statement);
-  // The duplicate is read from the Vault as it stands now, not from the learner's snapshot, so no
-  // stale state is confirmed. A decision said again also rests on this message.
   const confirmDuplicate = (id: MemoryId): void => {
-    if (restsOn(vault.getMemory(id), trace.sourceMessageId)) {
-      onDecision("merged");
-      return;
-    }
-    const counted = recordLearningConfirmation(vault, id, trace);
-    onDecision(counted ? "confirmed" : "merged", recordConfirmingSource(vault, id, trace));
+    const counted =
+      !restsOn(vault.getMemory(id), trace.sourceMessageId) &&
+      recordLearningConfirmation(vault, id, trace);
+    onDecision(counted ? "confirmed" : "merged");
   };
   const common = { signal: trace.signal, refusedSinceStart, confirmDuplicate };
-  const replaceDuplicate = duplicateReplacer(vault, trace, onDecision, readShared);
+  // A paraphrased repeat with another end date replaces the fact it repeats, if the learner may.
+  const replaceDuplicate = (
+    record: MemoryRecord,
+    duplicateOf: MemoryId,
+  ): MemoryRecord | undefined => {
+    const seenFact = seen.get(duplicateOf);
+    if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
+    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact);
+    if (applied.superseded !== undefined) onDecision("superseded");
+    return applied.record;
+  };
   if (relation.kind === "same-unconfirmed") {
     return { ...common, onlyConfirm: true, replaceDuplicate };
   }
@@ -555,8 +444,6 @@ function noveltyOptions(
         record,
         relation.memoryId,
         seen.get(relation.memoryId),
-        relation.basis,
-        readShared,
       );
       if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;
@@ -578,9 +465,8 @@ interface LearningTrace {
   readonly signal: AbortSignal;
   // What the person said in the turn, which they may have forgotten while this capture was running.
   readonly statement: string;
-  // How the facts the learner compared with stood before the model call, and when it read them.
+  // How the facts the learner compared with stood before the model call.
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
-  readonly seenAt: number;
 }
 
 function recordLearningConfirmation(
@@ -600,7 +486,6 @@ function recordRelation(
   outcome: SalienceOutcome,
   decision: LearnedRelationDecision,
   trace: LearningTrace,
-  confirmingSource?: ConfirmingSourceOutcome,
 ): void {
   const basis =
     outcome.kind === "candidate" && outcome.relation.kind === "supersede"
@@ -612,7 +497,6 @@ function recordRelation(
       decision,
       ...(basis === undefined ? {} : { basis }),
       sourceMessageCount: trace.sourceMessageCount,
-      ...(confirmingSource === undefined ? {} : { confirmingSource }),
     },
     trace.correlationId,
   );
@@ -638,24 +522,8 @@ function confirmKnownFact(
     return { action: null, disposition: "none" };
   }
   const counted = recordLearningConfirmation(vault, outcome.memoryId, trace);
-  const confirmingSource = recordConfirmingSource(vault, outcome.memoryId, trace);
-  recordRelation(outcome, counted ? "confirmed" : "merged", trace, confirmingSource);
+  recordRelation(outcome, counted ? "confirmed" : "merged", trace);
   return { action: null, disposition: "merged" };
-}
-
-// A decision said again rests on this message too, so a decision first stated here sits beside it
-// when the person asks what else they chose in that message (#4684). The Vault keeps the message
-// the decision was learned from and the message of each detail it keeps; what became of this one
-// is logged with the relation.
-function recordConfirmingSource(
-  vault: MemoryVaultStore,
-  id: MemoryId,
-  trace: LearningTrace,
-): ConfirmingSourceOutcome | undefined {
-  if (trace.sourceMessageId === undefined || vault.getMemory(id)?.type !== "decision") {
-    return undefined;
-  }
-  return vault.recordConfirmingSource(id, trace.sourceMessageId);
 }
 
 function restsOn(record: MemoryRecord | undefined, sourceMessageId: string | undefined): boolean {
@@ -733,14 +601,12 @@ async function persistCandidate(
   const admission = admitFreshMemoryCapture(deps, mode, outcome, record);
   if (admission.kind === "rejected") return refuse(admission.reason);
   let decision: LearnedRelationDecision = "new";
-  let confirmingSource: ConfirmingSourceOutcome | undefined;
   const outcomeOfInsert = await insertSalienceMemoryWithNoveltyGate(
     deps,
     vault,
     admission.record,
-    noveltyOptions(deps, vault, outcome.relation, trace, (settled, source) => {
+    noveltyOptions(vault, outcome.relation, trace, (settled) => {
       decision = settled;
-      confirmingSource = source;
     }),
   );
   if (outcomeOfInsert.kind === "suppressed" || outcomeOfInsert.kind === "disabled") {
@@ -750,7 +616,7 @@ async function persistCandidate(
     recordRelation(outcome, "unconfirmed-dropped", trace);
     return { action: null, disposition: "none" };
   }
-  recordRelation(outcome, decision, trace, confirmingSource);
+  recordRelation(outcome, decision, trace);
   if (outcomeOfInsert.kind === "merged") {
     return { action: null, disposition: "merged" };
   }
@@ -813,7 +679,6 @@ type TurnSalienceExtraction =
       readonly kind: "outcomes";
       readonly outcomes: readonly SalienceOutcome[];
       readonly seen: ReadonlyMap<MemoryId, SeenFact>;
-      readonly seenAt: number;
       // Each content reason the learner refused an item for, once per turn (#4206).
       readonly refusals: ReadonlySet<LearnedRefusalReason>;
     };
@@ -833,17 +698,15 @@ interface TurnSalienceInputs {
   readonly signal: AbortSignal;
 }
 
-// A pronoun, or a reason given for an earlier decision, can point back only to the person's
-// immediate preceding message when they wrote it with Memory on. The same content policy applies
-// to both messages.
+// A pronoun can point back only to the person's immediate preceding message when they wrote it
+// with Memory on. The same content policy applies to both messages.
 function previousUserText(
   deps: UiHandlerDeps,
   request: SalienceTurnRequest,
   context: ConversationMemoryRuntimeContext,
   policy: ReturnType<typeof memoryCapturePolicyForDeps>,
-  known: readonly KnownFact[],
 ): string | undefined {
-  if (request.sourceMessageId === undefined || !learnerReadsPreviousTurn(request.content, known))
+  if (request.sourceMessageId === undefined || !mayResolvePreviousTurn(request.content))
     return undefined;
   const previous = deps.store.memoryLearning?.readPreviousUserText(
     context.conversationId,
@@ -870,8 +733,8 @@ async function extractTurnSalienceOutcomes(
   const refusalReason = memoryTextSecretEgressRejectionReason(request.content, policy);
   if (refusalReason !== null) return { kind: "refused", reason: refusalReason };
   const sourceMessageCount = request.sourceMessageId === undefined ? 0 : 1;
+  const previous = previousUserText(deps, request, context, policy);
   const known = gatherKnownFacts(vault, context);
-  const previous = previousUserText(deps, request, context, policy, known.facts);
   const refusals = new Set<LearnedRefusalReason>();
   const outcomes = await extractSalientMemories(
     {
@@ -902,7 +765,7 @@ async function extractTurnSalienceOutcomes(
       },
     },
   );
-  return { kind: "outcomes", outcomes, seen: known.seen, seenAt: known.readAt, refusals };
+  return { kind: "outcomes", outcomes, seen: known.seen, refusals };
 }
 
 interface SalienceCaptureSummary {
@@ -1058,7 +921,7 @@ async function runSalienceCapture(
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, extraction.reason);
     return { kind: "captured", actions: [] };
   }
-  const { outcomes, seen, seenAt, refusals } = extraction;
+  const { outcomes, seen, refusals } = extraction;
   for (const reason of refusals) {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, reason);
   }
@@ -1074,7 +937,6 @@ async function runSalienceCapture(
     signal: inputs.signal,
     statement: request.content,
     seen,
-    seenAt,
   });
   if (outcomes.length > 0) logSalienceCaptureSummary(mode, summary, deps, correlationId);
   return { kind: "captured", actions };
