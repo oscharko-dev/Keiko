@@ -216,9 +216,7 @@ describe("ending a Workbench's safe activity on a workspace switch", () => {
     const refuse: WorkspaceWriteAdmission = () => {
       throw new Error("refused");
     };
-    await expect(lifecycle.setActive({ ...REQUEST, admit: refuse })).rejects.toThrow(
-      "refused",
-    );
+    await expect(lifecycle.setActive({ ...REQUEST, admit: refuse })).rejects.toThrow("refused");
     expect(purgeAll).not.toHaveBeenCalled();
   });
 

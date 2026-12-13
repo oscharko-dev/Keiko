@@ -144,7 +144,7 @@ export type ChatModelProgressView = DesktopChatStreamModelProgressEvent["data"];
 // Client-side validation only. Server-side modality enforcement is deferred to
 // issue #149. Pending attachments are cleared on successful sendMessage.
 
-export type PendingAttachmentKind = "image" | "document";
+type PendingAttachmentKind = "image" | "document";
 
 // Why: attachment rejection reasons are a closed, typed union so callers can
 // show human-readable messages per reason without string matching.
