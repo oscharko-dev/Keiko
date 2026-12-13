@@ -7377,7 +7377,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.update": "Aktualisieren",
   "runtimeHub.ui.commands": "Befehle",
   "runtimeHub.ui.containers": "Container",
-  "gitClientWindow.ui.new": "Neu",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
   "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
   "gitClientWindow.ui.repositoryUnreadableNote":

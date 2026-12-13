@@ -7028,7 +7028,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.update": "Update",
   "runtimeHub.ui.commands": "Commands",
   "runtimeHub.ui.containers": "Containers",
-  "gitClientWindow.ui.new": "New",
   "gitClientWindow.ui.recent": "Recent",
   "gitClientWindow.ui.repositoryUnavailable": "Unavailable",
   "gitClientWindow.ui.repositoryUnreadableNote":
