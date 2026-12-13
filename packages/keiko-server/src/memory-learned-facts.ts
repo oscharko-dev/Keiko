@@ -15,7 +15,11 @@ import {
   supersededValidity,
 } from "@oscharko-dev/keiko-memory-governance";
 import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
-import type { MemoryGraphPrecondition, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import {
+  MemoryStorageError,
+  type MemoryGraphPrecondition,
+  type MemoryVaultStore,
+} from "@oscharko-dev/keiko-memory-vault";
 
 import { exactCaptureSuppressionReason } from "./memory-suppression.js";
 
@@ -39,6 +43,16 @@ export interface SeenFact {
 // Only what Keiko learned gives way: what the person stated or rewrote stays until they change it.
 export function isReplaceable(record: MemoryRecord | undefined): record is MemoryRecord {
   return record?.status === "accepted" && record.provenance.evidenceSpan !== undefined;
+}
+
+// A fact a restatement may replace: one Keiko learned that is still accepted and in force at the
+// write's own time. The one rule both the last check before the write and the write itself apply.
+export function isLivePredecessor(
+  record: MemoryRecord | undefined,
+  nowMs: number,
+): record is MemoryRecord {
+  if (!isReplaceable(record)) return false;
+  return record.validity.validUntil === undefined || record.validity.validUntil > nowMs;
 }
 
 function unchangedSince(predecessor: MemoryRecord, seen: SeenFact): MemoryGraphPrecondition {
@@ -167,8 +181,40 @@ export function applyLearnedSupersession(
   options: SupersessionOptions = {},
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
+  if (options.restates === true)
+    return restatePredecessor(vault, record, predecessor, seen, options);
   if (seen === undefined || !isReplaceable(predecessor)) {
     return { record: vault.insertMemory(record) };
+  }
+  const strength = effectiveStrength(record, undefined, record.createdAt);
+  if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {
+    return {
+      record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
+    };
+  }
+  return supersedeMemoryFact(
+    vault,
+    record,
+    predecessor,
+    seen,
+    LEARNED_SUPERSESSION_REASON,
+    options,
+  );
+}
+
+// A restatement is the same fact with another end date, so it is never stored beside the fact it
+// restates: it replaces the live predecessor the turn saw, under the write's own status and revision
+// precondition, or nothing is written. Another writer, the CLI or the person in a second window may
+// archive, forget or edit it until that transaction runs.
+function restatePredecessor(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  predecessor: MemoryRecord | undefined,
+  seen: SeenFact | undefined,
+  options: SupersessionOptions,
+): LearnedSupersession {
+  if (seen === undefined || !isLivePredecessor(predecessor, record.createdAt)) {
+    throw new MemoryStorageError("precondition-failed", "The restated fact is no longer live.");
   }
   const strength = effectiveStrength(record, undefined, record.createdAt);
   if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {

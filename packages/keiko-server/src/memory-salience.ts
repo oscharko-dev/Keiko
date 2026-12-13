@@ -85,7 +85,12 @@ import {
   SENSITIVE_MEMORY_REJECTION_REASON,
   type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
-import { applyLearnedSupersession, isReplaceable, type SeenFact } from "./memory-learned-facts.js";
+import {
+  applyLearnedSupersession,
+  isLivePredecessor,
+  isReplaceable,
+  type SeenFact,
+} from "./memory-learned-facts.js";
 import {
   logLearnedDrop,
   logLearnedExtraction,
@@ -600,7 +605,7 @@ function restatedGoneCheck(
   const { memoryId } = relation;
   return {
     restatedGone: () =>
-      !isReplaceable(vault.getMemory(memoryId)) ||
+      !isLivePredecessor(vault.getMemory(memoryId), Date.now()) ||
       !standsAsSeen(vault, memoryId, seen.get(memoryId)),
   };
 }
@@ -745,10 +750,9 @@ function isOpenForReason(
   nowMs: number,
   conversationId: string,
 ): record is MemoryRecord {
-  if (!isReplaceable(record) || record.provenance.sourceConversationId !== conversationId) {
-    return false;
-  }
-  return record.validity.validUntil === undefined || record.validity.validUntil > nowMs;
+  return (
+    isLivePredecessor(record, nowMs) && record.provenance.sourceConversationId === conversationId
+  );
 }
 
 function restsOn(record: MemoryRecord | undefined, sourceMessageId: string | undefined): boolean {

@@ -360,7 +360,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     keeps the reason and the messages it rests on, unless the person forgot or rejected that reason;
     in another conversation it carries neither. Every such replacement keeps the person's pin, and
     replaces only the live fact the turn saw: one the person archived, forgot or edited while the
-    turn was learned stores nothing (`refused`), immediately before the write.
+    turn was learned, or whose validity ended meanwhile, stores nothing (`refused`), immediately
+    before the write. The write itself applies the same rule under its own status and revision
+    precondition and never stores a restatement beside a predecessor that is gone, whatever other
+    writer changed it.
   - _Request._ The salience call waits for a slow gateway like a coding turn (the coding timeout
     floors and outage window), and a newer turn's abort ends it. The gateway may still end the call
     on a provider failure or when its outage budget is spent; the turn then learns nothing. A model that samples

@@ -53,6 +53,7 @@ import {
 } from "./memory-conversation-context.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
+import { applyLearnedSupersession } from "./memory-learned-facts.js";
 import {
   MEMORY_LEARN_CHANGE_BASES,
   MEMORY_LEARN_DROP_REASONS,
@@ -1492,6 +1493,47 @@ describe("what a pronoun and a team's decision become", () => {
     );
     expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
     expect(vault.getMemory(first.id)?.status).toBe("archived");
+  });
+
+  it("restates only a live predecessor at the write itself, never beside one that is gone", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    const seen = { status: first.status, updatedAt: first.updatedAt };
+    const successor = (id: string, createdAt: number): MemoryRecord => ({
+      ...first,
+      id: id as MemoryId,
+      createdAt,
+      updatedAt: createdAt,
+      validity: { ...first.validity, validUntil: createdAt + 86_400_000 },
+    });
+    // Ended meanwhile: its end lies before the write.
+    const ended = first.createdAt + 1;
+    vault.updateMemory(
+      first.id,
+      { validity: { ...first.validity, validUntil: ended } },
+      first.updatedAt + 1,
+    );
+    const endedNow = vault.getMemory(first.id);
+    if (endedNow === undefined) throw new Error("expected the decision");
+    const endedSeen = { status: endedNow.status, updatedAt: endedNow.updatedAt };
+    expect(() =>
+      applyLearnedSupersession(vault, successor("s-1", ended + 1), first.id, endedSeen, {
+        restates: true,
+      }),
+    ).toThrow(/no longer live/u);
+    // Archived by another writer after the last check: the snapshot still says accepted.
+    vault.updateMemory(first.id, { status: "archived" }, first.updatedAt + 2);
+    expect(() =>
+      applyLearnedSupersession(vault, successor("s-2", Date.now()), first.id, seen, {
+        restates: true,
+      }),
+    ).toThrow(/no longer live/u);
+    expect(vault.getMemory("s-1" as MemoryId)).toBeUndefined();
+    expect(vault.getMemory("s-2" as MemoryId)).toBeUndefined();
+    expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
   });
 
   it("takes the end date only from the decision's own words, and repeats nothing already stored", async () => {
