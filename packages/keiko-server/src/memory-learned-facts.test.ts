@@ -72,6 +72,11 @@ interface ScriptedItem {
   readonly type?: string;
   readonly relation?: string;
   readonly related?: number | null;
+  readonly decision?: {
+    readonly status: string;
+    readonly option: string;
+    readonly reason: string | null;
+  } | null;
 }
 
 let vaults: MemoryVaultStore[] = [];
@@ -118,6 +123,7 @@ function scriptedModel(items: readonly ScriptedItem[]): ModelPort {
       type: "preference",
       relation: "new",
       related: null,
+      decision: null,
       ...item,
     })),
   });
@@ -717,6 +723,7 @@ describe("what a fact keeps from the person's words", () => {
         body: "Ich habe mich für eine lokale Warteschlange entschieden",
         evidence: "Ich habe mich für eine lokale Warteschlange entschieden",
         type: "decision",
+        decision: { status: "chosen", option: "lokale Warteschlange", reason: "sie offline läuft" },
       },
     ]);
 
@@ -1113,7 +1120,14 @@ describe("what a pronoun and a team's decision become", () => {
     const vault = makeVault();
     const ctx = context();
     const decision = "We decided as a team to release only on Tuesdays.";
-    await say(vault, ctx, decision, [{ body: decision, about: "team", type: "decision" }]);
+    await say(vault, ctx, decision, [
+      {
+        body: decision,
+        about: "team",
+        type: "decision",
+        decision: { status: "chosen", option: "Tuesdays", reason: null },
+      },
+    ]);
 
     expect(recordsWith(vault, ctx, "accepted").map((record) => record.scope.kind)).toEqual([
       "project",

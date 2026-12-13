@@ -33,7 +33,15 @@ import { applyPolicy } from "./policy.js";
 import { inferScopeFromContext } from "./scope-inference.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
 import { startsWithStatedPreference } from "./fact-text.js";
-import { statedDateDots, statedDateEnd, statedReason } from "./stated-validity.js";
+import { statedDateDots, statedDateEnd } from "./stated-validity.js";
+import {
+  DECISION_STATUSES,
+  hasExactKeys,
+  rawDecision,
+  verifyDecision,
+  type DecisionCheck,
+  type RawDecision,
+} from "./decision-structure.js";
 import type {
   CaptureContext,
   CapturePolicyOptions,
@@ -70,6 +78,9 @@ interface RawSalienceItem {
   readonly type: string;
   readonly relation: FactRelationLabel;
   readonly related: number | null;
+  // How the person stands to a choice, verified before a decision is learned (#4697).
+  // "invalid" when the model gave a decision that does not match the schema exactly.
+  readonly decision: RawDecision | null | "invalid";
 }
 
 // ─── Extraction prompt ───────────────────────────────────────────────────────
@@ -83,15 +94,17 @@ export const SALIENCE_FACT_TYPES = [
   "procedural",
 ] as const;
 const factTypeChoices = SALIENCE_FACT_TYPES.map((type) => JSON.stringify(type)).join("|");
+const decisionStatusChoices = DECISION_STATUSES.map((status) => JSON.stringify(status)).join("|");
 
 export const SALIENCE_SYSTEM_PROMPT = `You extract few durable facts about the person from their chat message.
 
-Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null}]}
+Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null,"decision":null|{"status":${decisionStatusChoices},"option":string,"reason":string|null}}]}
 
 evidence: the person's exact words for this one fact, copied character for character, one clause only.
 body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
 about: "self" for the person, "team" for their team or project as a whole.
 relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
+decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason: copied exactly; reason null if none.
 
 Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
 
@@ -235,6 +248,22 @@ function stringField(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+const ITEM_KEYS = ["about", "body", "decision", "evidence", "related", "relation", "type"];
+const ABOUT_VALUES: ReadonlySet<unknown> = new Set(["self", "team", "other", "unclear"]);
+const RELATION_VALUES: ReadonlySet<unknown> = new Set(FACT_RELATION_LABELS);
+
+// A decision is read only from an item that matches the response schema exactly, whether the
+// gateway enforced the schema or the model only read it in the prompt (#4697).
+function schemaDecision(item: Record<string, unknown>): RawDecision | null | "invalid" {
+  if (item.decision === null || item.decision === undefined) return null;
+  const schemaItem =
+    hasExactKeys(item, ITEM_KEYS) &&
+    ABOUT_VALUES.has(item.about) &&
+    RELATION_VALUES.has(item.relation) &&
+    (item.related === null || Number.isInteger(item.related));
+  return (schemaItem ? rawDecision(item.decision) : null) ?? "invalid";
+}
+
 function rawSalienceItem(value: unknown): RawSalienceItem | null {
   if (typeof value !== "object" || value === null) return null;
   const item = value as Record<string, unknown>;
@@ -246,6 +275,7 @@ function rawSalienceItem(value: unknown): RawSalienceItem | null {
     about: stringField(item.about),
     relation: relationLabel(item.relation),
     related: typeof item.related === "number" ? item.related : null,
+    decision: schemaDecision(item),
   };
 }
 
@@ -364,13 +394,10 @@ function isDeniedContent(texts: readonly string[], policy: CapturePolicyOptions)
 }
 
 function decisionPayload(
-  type: MemoryType,
-  body: string,
-  sentence: string,
+  fact: AdmittedFact,
   policy: CapturePolicyOptions,
 ): MemoryStructuredPayload | undefined {
-  if (type !== "decision") return undefined;
-  const reason = statedReason(sentence);
+  const { reason, body, sentence } = fact;
   if (
     reason === null ||
     namesOtherPerson(reason) ||
@@ -408,6 +435,45 @@ interface AdmittedFact {
   readonly validUntil: number | null;
   readonly subject: "self" | "team";
   readonly confidence: number;
+  // A decision's reason in the person's own words, as the verified model answer quotes it.
+  readonly reason: string | null;
+}
+
+// A decision, and any item the model marks as a choice whatever its type, is verified against the
+// model's structured answer, so a choice the person negated or took back is learned under no type.
+function decisionCheck(
+  type: MemoryType,
+  item: RawSalienceItem,
+  evidence: string,
+  turn: LearningTurn,
+): DecisionCheck {
+  if (type !== "decision" && item.decision === null) return { kind: "kept", reason: null };
+  const { userText, previousUserText } = turn.input;
+  return verifyDecision(item.decision === "invalid" ? null : item.decision, {
+    evidence,
+    messages: previousUserText === undefined ? [userText] : [userText, previousUserText],
+  });
+}
+
+type SettledCheck =
+  | { readonly kind: "kept"; readonly reason: string | null }
+  | { readonly kind: "dropped"; readonly drop: SalienceDropReason };
+
+// The last checks of an admitted fact: its length, its content and, for a choice, the model's
+// verified classification.
+function settledCheck(
+  type: MemoryType,
+  item: RawSalienceItem,
+  words: { readonly evidence: string; readonly body: string },
+  turn: LearningTurn,
+): SettledCheck {
+  if (words.body.length > (turn.policy.maxBodyChars ?? MEMORY_BODY_MAX_CHARS_DEFAULT)) {
+    return { kind: "dropped", drop: "evidence-too-long" };
+  }
+  if (isDeniedContent([item.body, words.evidence, words.body], turn.policy)) {
+    return { kind: "dropped", drop: "denied-content" };
+  }
+  return decisionCheck(type, item, words.evidence, turn);
 }
 
 function admitItem(
@@ -441,12 +507,9 @@ function admitItem(
   }
   // The model's statement only proves the fact; the person's own words are what is learned.
   const body = admission.claim.trim();
-  if (body.length > (turn.policy.maxBodyChars ?? MEMORY_BODY_MAX_CHARS_DEFAULT)) {
-    turn.drop("evidence-too-long");
-    return null;
-  }
-  if (isDeniedContent([item.body, admission.evidence, body], turn.policy)) {
-    turn.drop("denied-content");
+  const check = settledCheck(type, item, { evidence: admission.evidence, body }, turn);
+  if (check.kind === "dropped") {
+    turn.drop(check.drop);
     return null;
   }
   return {
@@ -459,6 +522,7 @@ function admitItem(
     subject: admission.subject,
     confidence: admission.confidence,
     subjectless: admission.subjectless,
+    reason: check.reason,
   };
 }
 
@@ -486,7 +550,7 @@ function learnedCandidate(
     }),
   });
   const { validUntil } = fact;
-  const payload = decisionPayload(fact.type, fact.body, fact.sentence, turn.policy);
+  const payload = fact.type === "decision" ? decisionPayload(fact, turn.policy) : undefined;
   const proposal = buildProposal(
     {
       context: turn.context,
@@ -754,6 +818,7 @@ function statedPreferenceItems(
       type: "preference",
       relation: "new",
       related: null,
+      decision: null,
     }));
 }
 

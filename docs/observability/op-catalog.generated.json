@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "19c43658a329f456c9e21ca30af9b7f561ae436063e11cae8924120fbacd24d1",
+    "catalogDigest": "c4014c5dc623dffdccdd997ac34cfce6df2f77db689d8e8cb0c2073f14e1e2fa",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49426,7 +49426,10 @@
               "polarity-changed",
               "personal-identifier",
               "unknown-type",
-              "denied-content"
+              "denied-content",
+              "decision-unstructured",
+              "decision-not-chosen",
+              "decision-unanchored"
             ]
           },
           "count": {
@@ -49441,8 +49444,8 @@
           }
         },
         "proofIds": ["memory.learn.dropped.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:83",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:107"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:86",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:110"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49694,8 +49697,8 @@
           }
         },
         "proofIds": ["memory.learn.relation.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:143",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:181"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:146",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:184"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -140864,7 +140867,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:329",
+      "site": "packages/keiko-server/src/memory-salience.ts:346",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145172,7 +145175,7 @@
     {
       "op": "memory.learn.dropped",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:85",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:88",
       "package": "keiko-server"
     },
     {
@@ -145191,7 +145194,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1032",
+      "site": "packages/keiko-server/src/memory-salience.ts:1049",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145210,7 +145213,7 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:145",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:148",
       "package": "keiko-server"
     },
     {
@@ -145263,7 +145266,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:266",
+      "site": "packages/keiko-server/src/memory-salience.ts:283",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

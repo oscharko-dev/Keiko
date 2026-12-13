@@ -47669,6 +47669,9 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "personal-identifier",
           "unknown-type",
           "denied-content",
+          "decision-unstructured",
+          "decision-not-chosen",
+          "decision-unanchored",
         ],
       },
       count: {

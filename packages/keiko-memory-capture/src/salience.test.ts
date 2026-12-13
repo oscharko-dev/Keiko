@@ -75,8 +75,14 @@ function fact(body: string, evidence: string, overrides: object = {}): object {
     type: "preference",
     relation: "new",
     related: null,
+    decision: null,
     ...overrides,
   };
+}
+
+// The model's verified classification of a decision (#4697).
+function chose(option: string, reason: string | null = null): object {
+  return { decision: { status: "chosen", option, reason } };
 }
 
 function input(userText: string, overrides: Partial<SalienceInput> = {}): SalienceInput {
@@ -108,7 +114,9 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     expect(SALIENCE_SYSTEM_PROMPT).toContain("character for character");
     expect(SALIENCE_SYSTEM_PROMPT).toContain("anything the assistant said");
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
-    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1000);
+    // A deliberate design change (#4697, ADR-0146): the decision classification grew the prompt
+    // from about 990 to 1377 characters; the bound keeps a small margin above that.
+    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1400);
   });
 
   it("offers the labels that mark a fact standing, so the model can emit them (#4228)", () => {
@@ -244,7 +252,7 @@ describe("extractSalientMemories", () => {
           fact(
             "Entscheidung: lokale Warteschlange",
             "Ich habe mich für eine lokale Warteschlange entschieden",
-            { type: "decision" },
+            { type: "decision", ...chose("lokale Warteschlange", "sie offline läuft") },
           ),
         ],
       ),
@@ -265,7 +273,12 @@ describe("extractSalientMemories", () => {
   ])("keeps a reason that is someone else's wish out of the payload: %s", async (text) => {
     const evidence = text.slice(0, text.search(/,? (?:weil|because)/u));
     const [learned] = candidates(
-      await learn(text, [fact("Entscheidung: Jira", evidence, { type: "decision" })]),
+      await learn(text, [
+        fact("Entscheidung: Jira", evidence, {
+          type: "decision",
+          ...chose("Jira", text.slice(text.search(/(?:weil|because)/u) + 6, -1).trim()),
+        }),
+      ]),
     );
     expect(learned?.proposal.type).toBe("decision");
     expect(learned?.proposal.payload).toBeUndefined();
@@ -274,7 +287,10 @@ describe("extractSalientMemories", () => {
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [
-        fact("Decided on a local queue", "I decided on a local queue", { type: "decision" }),
+        fact("Decided on a local queue", "I decided on a local queue", {
+          type: "decision",
+          ...chose("a local queue", "it works offline"),
+        }),
       ]),
     );
     expect(decision?.proposal.payload).toEqual({
@@ -919,7 +935,11 @@ describe("a team's fact and a pronoun from the previous message", () => {
 
   it("learns the team's decision into the project, never into the person's own scope", async () => {
     const outcomes = await learn(decision, [
-      fact(decision, decision, { about: "team", type: "decision" }),
+      fact(decision, decision, {
+        about: "team",
+        type: "decision",
+        ...chose("release only on Tuesdays"),
+      }),
     ]);
     const [learned] = candidates(outcomes);
     expect(learned?.proposal.scope).toEqual({ kind: "project", projectId: "p-1" });
@@ -931,7 +951,15 @@ describe("a team's fact and a pronoun from the previous message", () => {
   ])("does not %s the person's private fact with a team's", async (_, relation, privateBody) => {
     const [learned] = await learn(
       decision,
-      [fact(decision, decision, { about: "team", type: "decision", relation, related: 1 })],
+      [
+        fact(decision, decision, {
+          about: "team",
+          type: "decision",
+          relation,
+          related: 1,
+          ...chose("Tuesdays"),
+        }),
+      ],
       { knownFacts: [{ id: "private", body: privateBody, scopeKind: "user" }] },
     );
     expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
@@ -941,7 +969,15 @@ describe("a team's fact and a pronoun from the previous message", () => {
   it("confirms the project's own fact with the team's repeat", async () => {
     const [learned] = await learn(
       decision,
-      [fact(decision, decision, { about: "team", type: "decision", relation: "same", related: 1 })],
+      [
+        fact(decision, decision, {
+          about: "team",
+          type: "decision",
+          relation: "same",
+          related: 1,
+          ...chose("Tuesdays"),
+        }),
+      ],
       { knownFacts: [{ id: "team-fact", body: decision, scopeKind: "project", fixed: true }] },
     );
     expect(learned).toMatchObject({ kind: "confirmation", memoryId: "team-fact" });
@@ -954,6 +990,7 @@ describe("a team's fact and a pronoun from the previous message", () => {
       fact("The team releases only on Tuesdays", "release only on Tuesdays", {
         about: "team",
         type: "decision",
+        ...chose("Tuesdays"),
       }),
       fact(
         "The team decided to release only on Tuesdays",
@@ -961,6 +998,7 @@ describe("a team's fact and a pronoun from the previous message", () => {
         {
           about: "team",
           type: "decision",
+          ...chose("Tuesdays"),
         },
       ),
     ]);
@@ -976,7 +1014,13 @@ describe("a team's fact and a pronoun from the previous message", () => {
     const { projectId: _projectId, ...withoutProject } = baseContext();
     const outcomes = await learn(
       decision,
-      [fact(decision, decision, { about: "team", type: "decision" })],
+      [
+        fact(decision, decision, {
+          about: "team",
+          type: "decision",
+          ...chose("release only on Tuesdays"),
+        }),
+      ],
       { context: withoutProject },
     );
     expect(candidates(outcomes)).toEqual([]);
@@ -1014,7 +1058,15 @@ describe("parseSalienceItems", () => {
 
   it("reads a missing evidence as empty, so admission can drop it with a reason", () => {
     expect(parseSalienceItems(JSON.stringify([{ body: "a", type: "fact" }]))).toEqual([
-      { body: "a", type: "fact", evidence: "", about: "", relation: "new", related: null },
+      {
+        body: "a",
+        type: "fact",
+        evidence: "",
+        about: "",
+        relation: "new",
+        related: null,
+        decision: null,
+      },
     ]);
   });
 
@@ -1036,5 +1088,114 @@ describe("parseSalienceItems", () => {
   it("handles escaped quotes and brackets inside strings", () => {
     const output = JSON.stringify([fact('a "quoted" ] one', "b")]);
     expect(parseSalienceItems(output)[0]?.body).toBe('a "quoted" ] one');
+  });
+});
+
+// The model classifies a decision, capture only verifies it (#4697): one strict check for an
+// answer the gateway held to the schema and for one the model wrote after reading it in the prompt.
+describe("a decision learned from the model's verified classification", () => {
+  const said = "Ich nehme Kork für den Boden.";
+  const evidence = "Ich nehme Kork für den Boden";
+
+  async function dropsOf(text: string, item: object): Promise<readonly SalienceDiagnostic[]> {
+    const run = harness(reply(item));
+    const outcomes = await extractSalientMemories(input(text), run.deps);
+    expect(candidates(outcomes).filter((learned) => learned.proposal.type === "decision")).toEqual(
+      [],
+    );
+    return run.diagnostics.filter((diagnostic) => diagnostic.kind === "dropped-model-items");
+  }
+
+  it("learns a decision the person chose, in their own words", async () => {
+    const [learned] = candidates(
+      await learn(said, [fact(evidence, evidence, { type: "decision", ...chose("Kork") })]),
+    );
+    expect(learned?.proposal.type).toBe("decision");
+    expect(learned?.proposal.body).toBe(evidence);
+  });
+
+  it("learns the same decision from the prompt-only path", async () => {
+    const run = harness(reply(fact(evidence, evidence, { type: "decision", ...chose("Kork") })));
+    const { callModelMessages: _, ...promptOnly } = run.deps;
+    const [learned] = candidates(await extractSalientMemories(input(said), promptOnly));
+    expect(learned?.proposal.type).toBe("decision");
+  });
+
+  it.each([
+    ["negated", "Ich nehme nicht Kork für den Boden.", "Ich nehme nicht Kork für den Boden"],
+    ["retracted", "Ich nehme Kork. Nein, doch Filz.", "Ich nehme Kork"],
+    ["hypothetical", "Ich nehme Kork für den Boden.", "Ich nehme Kork für den Boden"],
+    ["one-off", "I chose cork this time.", "I chose cork this time"],
+  ])("learns nothing the model classifies as %s", async (status, text, words) => {
+    const option = /Kork|cork/u.exec(words)?.[0] ?? "";
+    const drops = await dropsOf(
+      text,
+      fact(words, words, { type: "decision", decision: { status, option, reason: null } }),
+    );
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-not-chosen" }));
+  });
+
+  it.each([
+    ["no decision object", {}],
+    ["a malformed decision", { decision: { status: "chosen", option: "Kork" } }],
+    [
+      "an extra decision key",
+      { decision: { status: "chosen", option: "Kork", reason: null, x: 1 } },
+    ],
+    ["an extra item key", { ...chose("Kork"), confidence: 1 }],
+    ["a related number as text", { ...chose("Kork"), related: "1" }],
+    ["an unknown relation", { ...chose("Kork"), relation: "maybe" }],
+  ])("learns no decision from an answer with %s", async (_, overrides) => {
+    const drops = await dropsOf(said, fact(evidence, evidence, { type: "decision", ...overrides }));
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-unstructured" }));
+  });
+
+  it.each([
+    ["an invented option", chose("Filz")],
+    ["an invented reason", chose("Kork", "er warm ist")],
+  ])("learns no decision from %s", async (_, overrides) => {
+    const drops = await dropsOf(said, fact(evidence, evidence, { type: "decision", ...overrides }));
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-unanchored" }));
+  });
+
+  it("learns no decision from a model error", async () => {
+    const run = harness("");
+    run.deps = {
+      ...run.deps,
+      callModelMessages: (): Promise<string> => Promise.reject(new Error("gateway unavailable")),
+    };
+    await expect(extractSalientMemories(input(said), run.deps)).rejects.toThrow();
+  });
+
+  it("learns no decision from invalid JSON", async () => {
+    const outcomes = await extractSalientMemories(input(said), harness("{not json").deps);
+    expect(outcomes).toEqual([]);
+  });
+
+  it.each(["preference", "fact"])(
+    "learns no choice the model marks as negated under the type %s",
+    async (type) => {
+      const words = "Ich nehme nicht Kork für den Boden";
+      const drops = await dropsOf(
+        `${words}.`,
+        fact(words, words, { type, decision: { status: "negated", option: "Kork", reason: null } }),
+      );
+      expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-not-chosen" }));
+    },
+  );
+
+  it("learns nothing from another type with a malformed decision", async () => {
+    const drops = await dropsOf(
+      said,
+      fact(evidence, evidence, { type: "preference", decision: { status: "chosen" } }),
+    );
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-unstructured" }));
+  });
+
+  it("still learns another type without a decision object", async () => {
+    const [learned] = candidates(
+      await learn("Ich mag Tabellen.", [fact("Mag Tabellen", "Ich mag Tabellen")]),
+    );
+    expect(learned?.proposal.type).toBe("preference");
   });
 });

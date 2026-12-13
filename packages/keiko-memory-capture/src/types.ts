@@ -24,6 +24,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import type { RejectionReason } from "./errors.js";
+import type { DecisionDropReason } from "./decision-structure.js";
 import type { FactDropReason } from "./fact-admission.js";
 import type { FactChangeBasis, FactRelationLabel, KnownFact } from "./fact-relation.js";
 
@@ -141,7 +142,8 @@ export interface SalienceInput {
   readonly policy?: CapturePolicyOptions;
 }
 
-export type SalienceDropReason = FactDropReason | "unknown-type" | "denied-content";
+export type SalienceDropReason =
+  FactDropReason | DecisionDropReason | "unknown-type" | "denied-content";
 
 // How a learned candidate stands to what is already stored. "same-unconfirmed" is stored only as a
 // confirmation of a semantic duplicate, never as a new record.

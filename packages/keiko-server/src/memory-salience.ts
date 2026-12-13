@@ -27,6 +27,7 @@ import {
   isExplicitMemoryStatement,
   mayResolvePreviousTurn,
   memoryTextSecretEgressRejectionReason,
+  DECISION_STATUSES,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
   type KnownFact,
@@ -109,7 +110,7 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["body", "evidence", "about", "type", "relation", "related"],
+          required: ["body", "evidence", "about", "type", "relation", "related", "decision"],
           properties: {
             body: { type: "string", minLength: 1 },
             evidence: { type: "string", minLength: 1 },
@@ -117,6 +118,22 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
             type: { type: "string", enum: SALIENCE_FACT_TYPES },
             relation: { type: "string", enum: ["new", "same", "update", "contradiction"] },
             related: { type: ["integer", "null"] },
+            // How the person stands to a choice; capture verifies it before a decision is learned.
+            decision: {
+              anyOf: [
+                { type: "null" },
+                {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["status", "option", "reason"],
+                  properties: {
+                    status: { type: "string", enum: DECISION_STATUSES },
+                    option: { type: "string", minLength: 1 },
+                    reason: { type: ["string", "null"] },
+                  },
+                },
+              ],
+            },
           },
         },
       },

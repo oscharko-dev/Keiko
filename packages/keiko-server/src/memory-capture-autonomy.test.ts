@@ -65,7 +65,15 @@ const PUBLIC_FACT = JSON.stringify([
 // A fact about the team belongs to the project, so it keeps the mode rule (project memory is step 3).
 const TEAM_SENTENCE = "We decided as a team to release only on Tuesdays.";
 const TEAM_FACT = JSON.stringify([
-  { about: "team", body: TEAM_SENTENCE, evidence: TEAM_SENTENCE, type: "decision" },
+  {
+    about: "team",
+    body: TEAM_SENTENCE,
+    evidence: TEAM_SENTENCE,
+    type: "decision",
+    relation: "new",
+    related: null,
+    decision: { status: "chosen", option: "Tuesdays", reason: null },
+  },
 ]);
 
 const CONFIDENTIAL_FACT = JSON.stringify([
