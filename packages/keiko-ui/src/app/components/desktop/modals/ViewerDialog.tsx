@@ -73,7 +73,7 @@ const VIEWER_SCROLL_SELECTOR = "[data-viewer-scroll]";
 function useFocusLateScrollRegion(dialog: RefObject<HTMLDialogElement | null>): void {
   useEffect(() => {
     const frame = dialog.current;
-    if (frame === null || frame.querySelector(VIEWER_SCROLL_SELECTOR) !== null) return;
+    if (frame?.querySelector(VIEWER_SCROLL_SELECTOR) !== null) return;
     // Watches only until the region arrives, or until the person moves focus themselves: a later
     // mutation never pulls focus back into the region.
     const stop = (): void => {

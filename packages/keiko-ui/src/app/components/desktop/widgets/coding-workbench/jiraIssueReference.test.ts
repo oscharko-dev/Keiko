@@ -93,9 +93,9 @@ describe("jiraIssueSuggestion", () => {
       [root, team],
       [team, root],
     ])
-      expect(jiraIssueSuggestion("https://j.test/team/browse/APP-12", pods, undefined)).toBe(
-        undefined,
-      );
+      expect(
+        jiraIssueSuggestion("https://j.test/team/browse/APP-12", pods, undefined),
+      ).toBeUndefined();
     expect(
       jiraIssueSuggestion(
         "https://j.test/team/browse/APP-12",
