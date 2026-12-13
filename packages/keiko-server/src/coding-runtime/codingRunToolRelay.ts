@@ -30,20 +30,14 @@ export type CodingRunToolAuthority = Pick<
  * Work a tool call defers until its result is actually handed to the run: a receipt that the
  * result was used (a memory recall's use record, for example) must not be written for a result the
  * relay then discards because the run stopped or lost its authority while the call was in flight.
+ * Each call gets its own; the relay settles it after its final admission check.
  */
-export class CodingRunToolDelivery {
-  readonly #pending: (() => void)[] = [];
-
-  /** Runs `commit` once the call's result passed the relay's final delivery checks. */
-  defer(commit: () => void): void {
-    this.#pending.push(commit);
-  }
-
-  /** Called by the relay only after the final checks held; each deferred commit runs once. */
-  commit(): void {
-    for (const commit of this.#pending.splice(0)) commit();
-  }
+export interface CodingRunToolDelivery {
+  defer(commit: () => void): void;
 }
+
+// Outside a relay call nothing is ever handed to a run, so nothing deferred is ever recorded.
+const UNDELIVERED: CodingRunToolDelivery = Object.freeze({ defer: (): void => undefined });
 
 /** What every invocation of a run's tool carries beside the managed host's own context. */
 export interface CodingRunToolInvocationContext extends ManagedMcpInvocationContext {
@@ -147,11 +141,13 @@ function nativeConnection<Context extends CodingRunToolInvocationContext>(
     call: async (name, args, context): ReturnType<ExternalMcpConnection["call"]> => {
       if (!current(context)) throw noEffectError("not-admitted");
       try {
-        const invocation = context as Context;
+        // This call's own receipt queue, settled by the relay after its last check.
+        const onDelivered = context.onDelivered;
+        const delivery: CodingRunToolDelivery =
+          onDelivered === undefined ? UNDELIVERED : { defer: onDelivered };
+        const invocation = { ...(context as Context), delivery };
         const result = await host.call(name, args, invocation);
         if (!current(context)) throw denied();
-        // The result is handed to the run now; only from here may its use be recorded.
-        invocation.delivery.commit();
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],
           structuredContent: result,
@@ -251,7 +247,7 @@ export class CodingRunToolRelay<
       ...context,
       signal: AbortSignal.any([context.signal, entry.lifetime.signal]),
       beforeEffect,
-      delivery: new CodingRunToolDelivery(),
+      delivery: UNDELIVERED,
     });
     return entry.endpoint.fetch(request, invocation);
   }

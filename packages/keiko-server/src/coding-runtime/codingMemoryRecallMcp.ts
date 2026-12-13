@@ -313,15 +313,19 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
         taskIntent: question,
         scopes: context.memoryScopes,
       });
-      // The memories count as used only once the relay hands this answer to the run.
-      if (recalled.recordUse !== undefined) context.delivery.defer(recalled.recordUse);
-      recordCodingMemoryRecall(
-        this.#log,
-        context.runId,
-        "recall",
-        undefined,
-        recalled.includedMemoryIds.length,
-      );
+      // The memories count as used, and the recall as answered, only once the relay hands this
+      // answer to the run.
+      const log = this.#log;
+      context.delivery.defer(() => {
+        recalled.recordUse?.();
+        recordCodingMemoryRecall(
+          log,
+          context.runId,
+          "recall",
+          undefined,
+          recalled.includedMemoryIds.length,
+        );
+      });
       return recalledResult(recalled);
     } catch (error) {
       emitServerDiagnostic(

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { MANAGED_MCP_PROTOCOL_VERSION } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type {
@@ -925,4 +925,51 @@ it("keeps missing-scope guidance uncertain after a possible effect", async () =>
   expect(permit.release).not.toHaveBeenCalled();
   expect(permit.fail).toHaveBeenCalledOnce();
   expect(f.recover).toHaveBeenCalledOnce();
+});
+
+// A receipt that a result was used (a memory recall's use record) settles only once the relay hands
+// that call's result to the client, after its final admission check, and only for that call.
+describe("delivery receipts", () => {
+  function receiving(f: Fixture, receipt: () => void, after?: () => void): void {
+    f.call.mockImplementationOnce((_name, args, invocation) => {
+      invocation?.onDelivered?.(receipt);
+      after?.();
+      return Promise.resolve({
+        content: [{ type: "text", text: typeof args.text === "string" ? args.text : "" }],
+      });
+    });
+  }
+
+  it("settles a delivered call's receipt once", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    receiving(f, receipt);
+    const result = await legacy(f, "tools/call", { name: "echo", arguments: { text: "hi" } });
+    expect(result.result?.content?.[0]?.text).toBe("hi");
+    expect(receipt).toHaveBeenCalledOnce();
+  });
+
+  it("drops the receipt when the call loses its admission before the result is handed back", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    receiving(f, receipt, f.revoke);
+    const result = await legacy(f, "tools/call", { name: "echo", arguments: { text: "hi" } });
+    expect(result.result?.isError).toBe(true);
+    expect(receipt).not.toHaveBeenCalled();
+  });
+
+  it("never settles a refused call's receipt through a later call", async () => {
+    const f = fixture();
+    const refused = vi.fn();
+    f.call.mockImplementationOnce((_name, _args, invocation) => {
+      invocation?.onDelivered?.(refused);
+      return Promise.reject(new Error("provider failed"));
+    });
+    await legacy(f, "tools/call", { name: "echo", arguments: { text: "one" } });
+    const delivered = vi.fn();
+    receiving(f, delivered);
+    await legacy(f, "tools/call", { name: "echo", arguments: { text: "two" } });
+    expect(delivered).toHaveBeenCalledOnce();
+    expect(refused).not.toHaveBeenCalled();
+  });
 });

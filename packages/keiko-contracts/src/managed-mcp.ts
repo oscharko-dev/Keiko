@@ -66,6 +66,12 @@ export interface ManagedMcpInvocationContext {
    * server asked and did not get one is never a confirmed success, whatever the server replies.
    */
   readonly serverRequestUnconfirmed?: ((outcome: ManagedMcpUnconfirmedOutcome) => void) | undefined;
+  /**
+   * Registers work that runs only once this call's result is handed back to the client, after the
+   * relay's final admission check: a receipt that the result was used. The relay keeps one queue per
+   * call; a refused or failed call drops its receipts. Absent outside a relay: nothing is recorded.
+   */
+  readonly onDelivered?: ((receipt: () => void) => void) | undefined;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly signal: AbortSignal;
