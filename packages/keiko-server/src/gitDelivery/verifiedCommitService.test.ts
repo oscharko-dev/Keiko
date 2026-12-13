@@ -453,13 +453,14 @@ describe("verified commit ownership of a shared HEAD", () => {
       reason: "authority-denied",
     });
     expect(git(["rev-parse", "HEAD"])).toBe(before);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        op: "git.verified-commit",
-        correlationId: "verified-commit-test",
-        extra: expect.objectContaining({ state: "blocked", reason: "authority-denied" }),
-      }),
-    );
+    expect(
+      events.find(
+        (event) => event.op === "git.verified-commit" && event.extra?.state === "blocked",
+      ),
+    ).toMatchObject({
+      correlationId: "verified-commit-test",
+      extra: { state: "blocked", reason: "authority-denied" },
+    });
     expect(events.some((event) => event.extra?.phase === "write-ahead")).toBe(false);
   });
 
@@ -528,9 +529,9 @@ describe("verified commit ownership of a shared HEAD", () => {
         ...options.snapshots,
         recordVerifiedCommit: (
           ...args: Parameters<typeof options.snapshots.recordVerifiedCommit>
-        ): void => {
+        ): ReturnType<typeof options.snapshots.recordVerifiedCommit> => {
           if (args[0].status === "succeeded") held.push(shared.workspaceHeld());
-          options.snapshots.recordVerifiedCommit(...args);
+          return options.snapshots.recordVerifiedCommit(...args);
         },
       },
     };

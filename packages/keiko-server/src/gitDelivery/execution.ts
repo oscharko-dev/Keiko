@@ -12,6 +12,7 @@ import type {
   CommandTerminationEvidence,
   GitDeliveryActionEnvelope,
   GitDeliveryActionKind,
+  GitDeliveryApprovalGranted,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
   GitPreflightFindingCode,
@@ -1417,7 +1418,17 @@ async function snapshotOrReportFailure(
  * The admitted managed-root authority is re-proved immediately before the snapshot read and again
  * immediately before every mutation command (#3347 owner P1): both are spawn boundaries, and the
  * awaits between them are exactly where an archive or identity replacement lands.
+ * A deferred claim is consumed only while the checkout is available and reserved. The caller
+ * receives undefined if the claim cannot be redeemed.
  */
+export function executeGovernedMutation(
+  command: GitMutationCommand,
+  approval: RedeemGitDeliveryApproval,
+  workspace: WorkspaceInfo,
+  deps: GitDeliveryMutationDeps,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): Promise<GitMutationLifecycleResult | undefined>;
 export function executeGovernedMutation(
   command: GitMutationCommand,
   approval: GitDeliveryApprovalRequirement,
@@ -1425,7 +1436,15 @@ export function executeGovernedMutation(
   deps: GitDeliveryMutationDeps,
   seams: GitDeliveryExecutionSeams,
   correlationId: string | undefined,
-): Promise<GitMutationLifecycleResult> {
+): Promise<GitMutationLifecycleResult>;
+export function executeGovernedMutation(
+  command: GitMutationCommand,
+  approval: GitDeliveryApprovalRequirement | RedeemGitDeliveryApproval,
+  workspace: WorkspaceInfo,
+  deps: GitDeliveryMutationDeps,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): Promise<GitMutationLifecycleResult | undefined> {
   // One scope for the whole operation: its snapshot read, its preflight and every governed process
   // count in it and share one promisor verdict, which ends with this call (#4491).
   const scoped =
@@ -1521,9 +1540,11 @@ function mutationCanMoveHead(command: GitMutationCommand): boolean {
   }
 }
 
+type RedeemGitDeliveryApproval = () => GitDeliveryApprovalGranted | undefined;
+
 interface CheckoutMutationInput {
   readonly command: GitMutationCommand;
-  readonly approval: GitDeliveryApprovalRequirement;
+  readonly approval: GitDeliveryApprovalRequirement | RedeemGitDeliveryApproval;
   readonly workspace: WorkspaceInfo;
   readonly deps: GitDeliveryMutationDeps;
   readonly seams: GitDeliveryExecutionSeams;
@@ -1532,21 +1553,24 @@ interface CheckoutMutationInput {
   readonly admitted: boolean;
 }
 
+function checkoutMutationApproval(
+  input: CheckoutMutationInput,
+): GitDeliveryApprovalRequirement | undefined {
+  if (typeof input.approval !== "function") return input.approval;
+  // A refused reservation still reports the governed block, with no approval or Git write.
+  return input.admitted ? input.approval() : { required: false };
+}
+
 async function executeCheckoutMutation(
   input: CheckoutMutationInput,
-): Promise<GitMutationLifecycleResult> {
-  const { command, approval, workspace, deps, seams, correlationId } = input;
+): Promise<GitMutationLifecycleResult | undefined> {
+  const { command, workspace, deps, seams, correlationId, admitted } = input;
   const now = seams.now ?? Date.now;
   const startedAtMs = now();
   const activityLog = seams.activityLog ?? processServerLogSink();
-  const root = admitMutationRoot(
-    command,
-    deps,
-    workspace,
-    activityLog,
-    correlationId,
-    input.admitted,
-  );
+  const root = admitMutationRoot(command, deps, workspace, activityLog, correlationId, admitted);
+  const approval = checkoutMutationApproval(input);
+  if (approval === undefined) return undefined;
   const snapshot = await snapshotOrReportFailure(
     workspace,
     seams,

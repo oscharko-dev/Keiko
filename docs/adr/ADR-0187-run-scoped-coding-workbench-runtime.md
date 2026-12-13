@@ -117,9 +117,10 @@ acknowledged predecessor and retains its task lineage in the transaction that cr
   Governed branch changes, verified commits and pulls reserve the checkout through adoption or
   rollback. A preparing, live or unreaped peer blocks a HEAD change in that checkout. A new run
   cannot enter while the reservation is held. Registered aliases resolve to the same physical
-  checkout, and Git acts on that proved directory. A checkout refusal leaves a verified commit's
-  proposal and approval eligible for retry while they remain valid. Git reads and operations on
-  other checkouts remain available. Git also enforces its index lock.
+  checkout, and Git acts on that proved directory. A checkout refusal leaves an ordinary Git
+  Client commit's unused approval and a verified commit's proposal and approval eligible for retry
+  while they remain valid. Git reads and operations on other checkouts remain available. Git also
+  enforces its index lock.
   Worktree creation remains an explicit action.
 
 ## Verification
