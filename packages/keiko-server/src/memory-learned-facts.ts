@@ -188,9 +188,15 @@ export function applyLearnedSupersession(
   }
   const strength = effectiveStrength(record, undefined, record.createdAt);
   if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {
-    return {
-      record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
-    };
+    // A weak restatement is kept beside its predecessor as unconfirmed, but only while that
+    // predecessor still stands as seen, in the same transaction.
+    const mutation = vault.applyGraphMutation({
+      preconditions: [unchangedSince(predecessor, seen)],
+      inserts: [{ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }],
+      updates: [],
+      edges: [],
+    });
+    return { record: mutation.inserted[0] ?? record };
   }
   return supersedeMemoryFact(
     vault,
@@ -220,9 +226,15 @@ function restatePredecessor(
   }
   const strength = effectiveStrength(record, undefined, record.createdAt);
   if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {
-    return {
-      record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
-    };
+    // A weak restatement is kept beside its predecessor as unconfirmed, but only while that
+    // predecessor still stands as seen, in the same transaction.
+    const mutation = vault.applyGraphMutation({
+      preconditions: [unchangedSince(predecessor, seen)],
+      inserts: [{ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }],
+      updates: [],
+      edges: [],
+    });
+    return { record: mutation.inserted[0] ?? record };
   }
   return supersedeMemoryFact(
     vault,

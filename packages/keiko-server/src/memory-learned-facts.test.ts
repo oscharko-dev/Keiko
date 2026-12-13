@@ -1541,6 +1541,39 @@ describe("what a pronoun and a team's decision become", () => {
     expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
   });
 
+  it("keeps a weak restatement only while its predecessor stands, in the same transaction", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    const seen = { status: first.status, updatedAt: first.updatedAt };
+    const now = Date.now();
+    const weak = (id: string): MemoryRecord => ({
+      ...first,
+      id: id as MemoryId,
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
+      provenance: { ...first.provenance, confidence: 0.1 },
+      validity: { ...first.validity, validUntil: now + 86_400_000 },
+    });
+    // Positive control: a standing predecessor keeps the weak restatement as unconfirmed.
+    const kept = applyLearnedSupersession(vault, weak("w-1"), first.id, seen, { restates: true });
+    expect(kept.record.staleReason).toBeDefined();
+    expect(vault.getMemory(first.id)?.status).toBe("accepted");
+    // Another writer archives it after this learner's last read, which still returns the old record.
+    vault.updateMemory(first.id, { status: "archived" }, first.updatedAt + 1);
+    const staleRead: MemoryVaultStore = {
+      ...vault,
+      getMemory: (id) => (id === first.id ? first : vault.getMemory(id)),
+    };
+    expect(() =>
+      applyLearnedSupersession(staleRead, weak("w-2"), first.id, seen, { restates: true }),
+    ).toThrow(MemoryStoragePreconditionError);
+    expect(vault.getMemory("w-2" as MemoryId)).toBeUndefined();
+  });
+
   it("takes the end date only from the decision's own words, and repeats nothing already stored", async () => {
     const vault = makeVault();
     const ctx = context();
