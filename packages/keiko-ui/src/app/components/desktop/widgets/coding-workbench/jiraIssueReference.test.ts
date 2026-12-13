@@ -25,14 +25,14 @@ describe("jiraIssueSuggestion", () => {
   it("names the Pod whose site a pasted issue link belongs to", () => {
     expect(
       jiraIssueSuggestion("Fix https://ctx.test/jira/browse/PAY-42 please", [acme, ctx], undefined),
-    ).toEqual({ key: "PAY-42", pod: ctx, fromLink: true });
+    ).toEqual({ key: "PAY-42", pod: ctx });
     expect(
       jiraIssueSuggestion(
         "https://jira.acme.test/secure/RapidBoard.jspa?selectedIssue=OPS-7",
         [acme, ctx],
         undefined,
       ),
-    ).toEqual({ key: "OPS-7", pod: acme, fromLink: true });
+    ).toEqual({ key: "OPS-7", pod: acme });
   });
 
   it("offers nothing for a link to a site no ready Pod reads", () => {
@@ -48,27 +48,21 @@ describe("jiraIssueSuggestion", () => {
     ).toBeUndefined();
   });
 
-  it("matches a bare key only while exactly one Pod is ready", () => {
-    expect(jiraIssueSuggestion("Implement PAY-42", [acme, offline], undefined)).toEqual({
-      key: "PAY-42",
-      pod: acme,
-      fromLink: false,
-    });
-    expect(jiraIssueSuggestion("Implement PAY-42", [acme, ctx], undefined)).toBeUndefined();
-  });
-
-  it("does not read standards or encodings as issue keys", () => {
-    expect(
-      jiraIssueSuggestion("Store it as UTF-8 with SHA-256", [acme], undefined),
-    ).toBeUndefined();
-    expect(jiraIssueSuggestion("UTF-8 for PAY-9", [acme], undefined)?.key).toBe("PAY-9");
+  it("offers nothing for a bare key, which names no site and reads like other words", () => {
+    for (const draft of ["Implement PAY-42", "Compare GPT-4 with ES-6", "Store it as UTF-8"]) {
+      expect(jiraIssueSuggestion(draft, [acme], undefined)).toBeUndefined();
+    }
   });
 
   it("keeps the person's own Pod choice and ignores drafts without an issue", () => {
-    expect(jiraIssueSuggestion("Implement PAY-42", [acme], "pod-acme")).toBeUndefined();
+    expect(
+      jiraIssueSuggestion("https://jira.acme.test/browse/PAY-42", [acme], "pod-acme"),
+    ).toBeUndefined();
     expect(jiraIssueSuggestion("Refactor the parser", [acme], undefined)).toBeUndefined();
     expect(jiraIssueSuggestion("pay-42 lower case", [acme], undefined)).toBeUndefined();
-    expect(jiraIssueSuggestion("Implement PAY-42", [], undefined)).toBeUndefined();
+    expect(
+      jiraIssueSuggestion("https://jira.acme.test/browse/PAY-42", [], undefined),
+    ).toBeUndefined();
   });
 
   it("ignores a Pod with a malformed site", () => {
@@ -80,9 +74,10 @@ describe("jiraIssueSuggestion", () => {
 
   it("scans only the start of a long draft", () => {
     const filler = "x ".repeat(3000);
-    expect(jiraIssueSuggestion(`Implement PAY-42 ${filler}`, [acme], undefined)?.key).toBe(
+    const link = "https://jira.acme.test/browse/PAY-42";
+    expect(jiraIssueSuggestion(`Implement ${link} ${filler}`, [acme], undefined)?.key).toBe(
       "PAY-42",
     );
-    expect(jiraIssueSuggestion(`${filler}Implement PAY-42`, [acme], undefined)).toBeUndefined();
+    expect(jiraIssueSuggestion(`${filler}Implement ${link}`, [acme], undefined)).toBeUndefined();
   });
 });

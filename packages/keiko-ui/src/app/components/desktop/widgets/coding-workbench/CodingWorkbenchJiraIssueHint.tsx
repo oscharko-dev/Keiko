@@ -23,7 +23,7 @@ export function CodingWorkbenchJiraIssueHint({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (suggestion === undefined) return null;
-  const { key, pod, fromLink } = suggestion;
+  const { key, pod } = suggestion;
   return (
     <div className={styles["cmp-issue-actions"]} data-testid="coding-workbench-jira-issue-hint">
       <output className={styles["cmp-issue-hint"]}>
@@ -34,7 +34,7 @@ export function CodingWorkbenchJiraIssueHint({
         className={workbenchStyles.button}
         onClick={() => {
           onChoose(pod.id);
-          reportCodingWorkbenchInteraction({ interaction: "jira-issue-pod-chosen", fromLink });
+          reportCodingWorkbenchInteraction({ interaction: "jira-issue-pod-chosen" });
         }}
       >
         {t("codingWorkbench.jiraIssue.use")}

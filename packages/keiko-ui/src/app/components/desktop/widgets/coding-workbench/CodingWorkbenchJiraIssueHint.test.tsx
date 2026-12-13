@@ -16,7 +16,6 @@ afterEach(() => {
 const suggestion = {
   key: "PAY-42",
   pod: { id: "pod-acme", name: "Acme", ready: true },
-  fromLink: true,
 };
 
 describe("CodingWorkbenchJiraIssueHint", () => {
@@ -29,10 +28,7 @@ describe("CodingWorkbenchJiraIssueHint", () => {
     expect(await axe(container)).toHaveNoViolations();
     fireEvent.click(screen.getByRole("button", { name: "Use this Jira Pod" }));
     expect(onChoose).toHaveBeenCalledExactlyOnceWith("pod-acme");
-    expect(reported).toHaveBeenCalledExactlyOnceWith({
-      interaction: "jira-issue-pod-chosen",
-      fromLink: true,
-    });
+    expect(reported).toHaveBeenCalledExactlyOnceWith({ interaction: "jira-issue-pod-chosen" });
   });
 
   it("renders nothing without a suggestion", () => {

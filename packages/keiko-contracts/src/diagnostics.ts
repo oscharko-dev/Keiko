@@ -2824,7 +2824,7 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly opened: boolean;
     }
   | { readonly interaction: "task-seeded"; readonly appended: boolean }
-  | { readonly interaction: "jira-issue-pod-chosen"; readonly fromLink: boolean }
+  | { readonly interaction: "jira-issue-pod-chosen" }
   | {
       readonly interaction: "diff-line-referenced";
       readonly surface: ClientCodingWorkbenchDiffSurface;
@@ -2953,7 +2953,7 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
     opened: (value) => typeof value === "boolean",
   },
   "task-seeded": { appended: (value) => typeof value === "boolean" },
-  "jira-issue-pod-chosen": { fromLink: (value) => typeof value === "boolean" },
+  "jira-issue-pod-chosen": {},
   "diff-line-referenced": {
     surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
     side: (value) => value === "new" || value === "old",
