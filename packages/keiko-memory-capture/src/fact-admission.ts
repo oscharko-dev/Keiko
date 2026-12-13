@@ -1637,6 +1637,37 @@ function dropped(reason: FactDropReason): FactAdmission {
   return { admitted: false, reason };
 }
 
+/**
+ * Why a clause that gives a reason for a learned decision is not the person's own statement of it,
+ * or null (#4697). It passes the same span, quotation, speech-act, condition and attribution checks
+ * as any fact, without a subject, which a reason ("Weil Kork leiser ist") does not need; a reason the
+ * person denies ("Das liegt nicht daran, dass …") is none.
+ */
+export function reasonClauseDropReason(
+  evidence: string,
+  spokenText: string,
+): FactDropReason | null {
+  const userText = spokenText.normalize("NFC");
+  const quoted = evidence.normalize("NFC").trim();
+  const spanReason = spanDropReason(quoted, userText);
+  if (spanReason !== null) return spanReason;
+  const span = clauseSpan(userText, quoted);
+  if (typeof span === "string") return span;
+  if (
+    isForeignMaterial(userText, span.start) ||
+    isForeignMaterial(userText, userText.indexOf(quoted))
+  ) {
+    return "quoted";
+  }
+  if (looksLikePersonalIdentifier(span.words)) return "personal-identifier";
+  const sentence = userText.slice(span.from, span.to);
+  const reason =
+    contextDropReason(span.words, sentence, userText.slice(span.from, span.start)) ??
+    surroundingDropReason(userText, span, "self");
+  if (reason !== null) return reason;
+  return isNegated(sentence) ? "negated-context" : null;
+}
+
 export function admitProposedFact(
   fact: ProposedFact,
   spokenText: string,

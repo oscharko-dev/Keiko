@@ -276,25 +276,32 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
   day. A day given without a year uses its next calendar occurrence, including February 29.
 - **Decisions (#4697, 2026-12-13).** The model classifies a choice and capture only verifies the
-  classification; no word list decides whether a choice was negated, taken back, hypothetical or
-  one-off, because such rules never converged across review rounds (#4684). Every item the model
+  classification; no new word list decides whether a choice was negated, taken back, hypothetical
+  or one-off, because such rules never converged across review rounds (#4684). Every item the model
   reports as a decision, and every item of another type that carries a `decision` object, must
   match the response schema exactly (`status`, `option`, `reason`; known keys, enums and types
   only), carry `status: "chosen"`, quote its option as whole words from its own evidence, and quote
-  any reason as whole words from the person's words in this or the previous message (after Unicode
-  NFC and whitespace normalisation, case-sensitive; a blank reason is none). Anything else learns
-  nothing and is dropped as `decision-unstructured`, `decision-not-chosen` or
-  `decision-unanchored`, so a choice the person negated or took back is learned under no memory
-  type. The check is the same whether the gateway enforced the `json_schema` response format
+  any reason as whole words from the evidence's own admitted sentence (after Unicode NFC and
+  whitespace normalisation, case-sensitive; a blank reason is none). Anything else learns nothing
+  and is dropped as `decision-unstructured`, `decision-not-chosen` or `decision-unanchored`. The
+  check is the same whether the gateway enforced the `json_schema` response format
   (`supportsResponseFormat`) or the model only read the schema in the prompt, because a local model
   may offer no structured output. A decision keeps its verified reason in the key-value payload.
+  What the code cannot see stays the model's call: a choice the model reports as `chosen` although
+  the person negated it, or a negated choice reported as another type without a `decision` object,
+  passes only the ordinary admission checks; the lab corpus measures this.
   A reason given later for a decision Keiko learned in the person's own scope is learned when the
-  model names that decision by its number with relation `update`, quotes the option from it and
-  the reason and its words from this message; the decision keeps its stored words and is replaced
-  with basis `details-added`. A reason it already holds only confirms it, and a reason the Vault
-  would not keep changes nothing. The expanded extraction prompt grew from about 990 to about 1470
-  characters for this classification and stays under 1500; its effect on small models is measured
-  in the lab.
+  model names that decision by its number with relation `update` and `about: "self"`, quotes the
+  option from it, and quotes the reason inside the words that give it in this message. Those words
+  pass the same span, quotation, speech-act, condition, attribution and negation checks as any
+  fact, without a subject. Only a decision without a reason gains one, replaced with basis
+  `details-added` in its stored words; the same reason only confirms it, a different one leaves
+  the stored reason alone, a reason the Vault would not keep changes nothing, and one message adds
+  a reason to at most one decision (a second is dropped as `decision-ambiguous`). Which decision a
+  reason explains is the model's number; the code checks that the number names one changeable
+  decision of the person and that its option is that decision's. The expanded extraction prompt
+  grew from about 990 to about 1470 characters for this classification and stays under 1500; its
+  effect on small models is measured in the lab.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
   A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
   for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0bfc3aafd929faf09d52ce9ed044180ffebbd5bc9b51e1efcc1980bfda0e7a82",
+    "catalogDigest": "a9193d63665a1e74ead4502c5442110bf5a66e398fbc785dc38636ae05bbd630",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49429,7 +49429,8 @@
               "denied-content",
               "decision-unstructured",
               "decision-not-chosen",
-              "decision-unanchored"
+              "decision-unanchored",
+              "decision-ambiguous"
             ]
           },
           "count": {
@@ -49444,8 +49445,8 @@
           }
         },
         "proofIds": ["memory.learn.dropped.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:86",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:110"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:87",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:111"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49698,8 +49699,8 @@
           }
         },
         "proofIds": ["memory.learn.relation.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:147",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:185"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:148",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:186"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -145176,7 +145177,7 @@
     {
       "op": "memory.learn.dropped",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:88",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:89",
       "package": "keiko-server"
     },
     {
@@ -145214,7 +145215,7 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:149",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:150",
       "package": "keiko-server"
     },
     {

@@ -17,6 +17,7 @@ import {
   admitProposedFact,
   mayResolvePreviousTurn,
   namesOtherPerson,
+  reasonClauseDropReason,
   reasonNamesOtherPerson,
 } from "./fact-admission.js";
 import {
@@ -446,17 +447,17 @@ interface AdmittedFact {
 
 // A decision, and any item the model marks as a choice whatever its type, is verified against the
 // model's structured answer, so a choice the person negated or took back is learned under no type.
+// The reason must stand in the decision's own admitted sentence, so a quote, a question or another
+// sentence of the message never lends it one.
 function decisionCheck(
   type: MemoryType,
   item: RawSalienceItem,
-  evidence: string,
-  turn: LearningTurn,
+  words: { readonly evidence: string; readonly sentence: string },
 ): DecisionCheck {
   if (type !== "decision" && item.decision === null) return { kind: "kept", reason: null };
-  const { userText, previousUserText } = turn.input;
   return verifyDecision(item.decision === "invalid" ? null : item.decision, {
-    evidence,
-    messages: previousUserText === undefined ? [userText] : [userText, previousUserText],
+    evidence: words.evidence,
+    messages: [words.sentence],
   });
 }
 
@@ -469,7 +470,7 @@ type SettledCheck =
 function settledCheck(
   type: MemoryType,
   item: RawSalienceItem,
-  words: { readonly evidence: string; readonly body: string },
+  words: { readonly evidence: string; readonly sentence: string; readonly body: string },
   turn: LearningTurn,
 ): SettledCheck {
   if (words.body.length > (turn.policy.maxBodyChars ?? MEMORY_BODY_MAX_CHARS_DEFAULT)) {
@@ -478,13 +479,11 @@ function settledCheck(
   if (isDeniedContent([item.body, words.evidence, words.body], turn.policy)) {
     return { kind: "dropped", drop: "denied-content" };
   }
-  return decisionCheck(type, item, words.evidence, turn);
+  return decisionCheck(type, item, words);
 }
 
-function admitItem(
-  item: RawSalienceItem,
-  turn: LearningTurn,
-): (AdmittedFact & { subjectless: boolean }) | null {
+// The memory type of an item that names one and states something.
+function admittedType(item: RawSalienceItem, turn: LearningTurn): MemoryType | null {
   const type = mapType(item.type);
   if (type === null) {
     turn.drop("unknown-type");
@@ -495,6 +494,15 @@ function admitItem(
     turn.drop("not-entailed");
     return null;
   }
+  return type;
+}
+
+function admitItem(
+  item: RawSalienceItem,
+  turn: LearningTurn,
+): (AdmittedFact & { subjectless: boolean }) | null {
+  const type = admittedType(item, turn);
+  if (type === null) return null;
   const admission = admitProposedFact(item, turn.input.userText, {
     previousUserText: turn.input.previousUserText,
   });
@@ -512,7 +520,12 @@ function admitItem(
   }
   // The model's statement only proves the fact; the person's own words are what is learned.
   const body = admission.claim.trim();
-  const check = settledCheck(type, item, { evidence: admission.evidence, body }, turn);
+  const check = settledCheck(
+    type,
+    item,
+    { evidence: admission.evidence, sentence: admission.sentence, body },
+    turn,
+  );
   if (check.kind === "dropped") {
     turn.drop(check.drop);
     return null;
@@ -637,7 +650,7 @@ function reasonForKnownDecision(
     return null;
   }
   if (check.reason === null) return undefined;
-  const drop = reasonDrop(item.evidence, turn);
+  const drop = reasonDrop(item.evidence, check.reason, turn);
   if (drop !== null) {
     turn.drop(drop);
     return null;
@@ -656,18 +669,28 @@ function knownDecisionNamed(
   if (decision === null || decision === "invalid" || known === undefined) return undefined;
   const named =
     item.relation === "update" &&
+    item.about === "self" &&
     mapType(item.type) === "decision" &&
-    known.type === "decision" &&
-    known.fixed !== true &&
-    known.scopeKind !== "project" &&
+    isChangeableOwnDecision(known) &&
     isQuotedFrom(decision.option, [known.body]);
   return named ? { known, decision } : undefined;
 }
 
+// A decision Keiko learned in the person's own scope and may change.
+function isChangeableOwnDecision(known: KnownFact): boolean {
+  return known.type === "decision" && known.fixed !== true && known.scopeKind !== "project";
+}
+
 // The words that give the reason must be the person's own in this message and content the Vault
 // keeps; the reason inside them is checked again where the payload is built.
-function reasonDrop(evidence: string, turn: LearningTurn): SalienceDropReason | null {
-  if (!isQuotedFrom(evidence, [turn.input.userText])) return "decision-unanchored";
+function reasonDrop(
+  evidence: string,
+  reason: string,
+  turn: LearningTurn,
+): SalienceDropReason | null {
+  if (!isQuotedFrom(reason, [evidence])) return "decision-unanchored";
+  const clause = reasonClauseDropReason(evidence, turn.input.userText);
+  if (clause !== null) return clause;
   return isDeniedContent([evidence], turn.policy) ? "denied-content" : null;
 }
 
@@ -677,7 +700,9 @@ function reasonedDecision(
   reason: string,
   turn: LearningTurn,
 ): SalienceOutcome | null {
-  if (known.reason !== undefined && reason === normalized(known.reason)) {
+  if (known.reason !== undefined) {
+    // Only a decision without a reason gains one; a different reason leaves the stored one alone.
+    if (reason !== normalized(known.reason)) return null;
     return { kind: "confirmation", memoryId: known.id as MemoryId, relationLabel: item.relation };
   }
   const evidence = item.evidence.trim();
@@ -712,7 +737,21 @@ function outcomeForItem(
   accepted: readonly SalienceOutcome[],
 ): SalienceOutcome | null {
   const reasoned = reasonForKnownDecision(item, turn);
-  return reasoned === undefined ? admittedOutcome(item, turn, accepted) : reasoned;
+  if (reasoned === undefined) return admittedOutcome(item, turn, accepted);
+  // One message adds a reason to at most one decision: a second is a model's guess between them.
+  if (reasoned?.kind === "candidate" && accepted.some(addsDetails)) {
+    turn.drop("decision-ambiguous");
+    return null;
+  }
+  return reasoned;
+}
+
+function addsDetails(outcome: SalienceOutcome): boolean {
+  return (
+    outcome.kind === "candidate" &&
+    outcome.relation.kind === "supersede" &&
+    outcome.relation.basis === "details-added"
+  );
 }
 
 function admittedOutcome(

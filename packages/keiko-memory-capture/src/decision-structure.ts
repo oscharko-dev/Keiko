@@ -23,7 +23,11 @@ export interface RawDecision {
 }
 
 export type DecisionDropReason =
-  "decision-unstructured" | "decision-not-chosen" | "decision-unanchored";
+  | "decision-unstructured"
+  | "decision-not-chosen"
+  | "decision-unanchored"
+  // A second reason in one message, for the same or another learned decision.
+  | "decision-ambiguous";
 
 export type DecisionCheck =
   | { readonly kind: "kept"; readonly reason: string | null }
