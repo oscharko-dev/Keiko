@@ -345,3 +345,11 @@ paths = ['''^packages/keiko-connectors/src/github-provider/projections\.test\.ts
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?const T[O]KEN = "vault-custodied-s[e]cret-[0-9a-f]{16}";[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4696 / issue #4652: the manifest of the generated help screenshots records the SHA-256 of every source file a screenshot was captured from. Where a file name contains a word such as token, key or auth, the generic-api-key rule mistakes the public source digest for a credential. Matches only a complete line that maps a repository source path to one 64-hex digest, in this one generated file; `check:help-screenshots` recomputes every digest, so no other value can stay there. No commit scope: the file is regenerated with every change to a guided window, and the squash merge must pass too."
+condition = "AND"
+paths = ['''^packages/keiko-ui/public/help/manifest\.json$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*"(?:design-system|packages|scripts|tests)/[\w@./\[\]-]+\.(?:css|json|mjs|ts|tsx)": "[0-9a-f]{64}",?[ \t]*$''']

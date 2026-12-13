@@ -306,7 +306,7 @@
   "windows": {
     "chat": {
       "sourceCount": 436,
-      "sourcesSha256": "04fe85bc62abaff8501eb61a1c2c183808c9d1832a924de65f00e63bc83c843b",
+      "sourcesSha256": "3a96700343cb4078ba549a2df826030628c44772a8877903d8a19099e07626f0",
       "messagesSha256": {
         "en": "e630448111dd2188992986ace5deb37212964e21b7f106ad580904f6e9b68203",
         "de": "00c946d101a6159b31d14e102010a2adec88d9c996fcdddd39a3347c9b0717aa"
@@ -314,7 +314,7 @@
     },
     "files": {
       "sourceCount": 110,
-      "sourcesSha256": "54791a2c61efc061ff6521ca25eed95d4636b32f671358065fb9591adc7c6a27",
+      "sourcesSha256": "144acb631ceebf990b90d97bab811a5c640ca4a83ebf421cb8923c0c120c8be0",
       "messagesSha256": {
         "en": "2e488296bc90b3834efd3bb09c3f99154df4d124059486a6bc08c50b0e7a255c",
         "de": "6509b101e6decc2961d5f95c627214445898ce445085ab46291f75ae637060d0"
@@ -322,7 +322,7 @@
     },
     "chatHistory": {
       "sourceCount": 109,
-      "sourcesSha256": "2839c1510b67cb0578b4661e8c34205dfcdc638c70b78e16753a6915176a0a10",
+      "sourcesSha256": "de7a144d2a975b1b06b89d92fcb46836e5828a08bbbbe2121dc4008b4f47f59e",
       "messagesSha256": {
         "en": "4fb690150cd67a384f9a623112922d2f39515431bd6b735ab8fac34cfd82f0a9",
         "de": "e62633c7cf62026112ebe004140cf077a4fafc086805242ac156118ce0b03343"
@@ -330,7 +330,7 @@
     },
     "codingHistory": {
       "sourceCount": 138,
-      "sourcesSha256": "52f24c5cf8dafc8fbc1329e32498681e9e014ead607afa65c31c15c0af2f17ce",
+      "sourcesSha256": "acdd64fd7461bab427a913f1c1b82bb21686135e0d7f7ca329c8b406e85a0564",
       "messagesSha256": {
         "en": "054fb68e32049d60194970fc779b8deb60a98ba8d21427a936c6d4b3413d4e23",
         "de": "9aa6ff5c67275647bfd0b2f23e5b0ded91ed7d5dccffd10759c32a3aedbe90d5"
@@ -338,7 +338,7 @@
     },
     "memoria": {
       "sourceCount": 91,
-      "sourcesSha256": "a250272d7c6819e2edd297d36ce70c311506c5c9e132ae0a482d370ab0f77f63",
+      "sourcesSha256": "99460cbab1e23320658f28b93da5f00bc4626447800b8a76e9dfe60b6819910c",
       "messagesSha256": {
         "en": "aea9a5051a9eff6f94e6c503802b02cc6879183873c75da753aab246a61dd44e",
         "de": "c95366a4b411a8c2ff448e4fc4e702d7d8e82ea3eef477b09e424d1a92113928"
@@ -346,7 +346,7 @@
     },
     "quality": {
       "sourceCount": 94,
-      "sourcesSha256": "d142d092054e04de59067904d88bdef8f3e2af3ced27b37ace0d89c2d580e636",
+      "sourcesSha256": "55e4d07fe87c23108631f91d5d011bfea390d7a1a3fec8d64b92d0edca7d6d8f",
       "messagesSha256": {
         "en": "9285cba9d7d47263c8df4955125904c8a792c3d10c39aa18c35b8192f6aeff3b",
         "de": "0ad2e77ad85475e389bc0e95d486c941a92cfe141e32cba1266bab6e18a7b029"
@@ -354,7 +354,7 @@
     },
     "promptEnhancer": {
       "sourceCount": 93,
-      "sourcesSha256": "4e136e4bdcb8835f963cf8e2a1f84998c0e0d55ca557840483cbb596c2be98ee",
+      "sourcesSha256": "e3eda713a1e2a19d7a5b63e23b821722559cd8582ca53bcc161d1f7981b12158",
       "messagesSha256": {
         "en": "bec5b378e2c09ef57b82a1cfc597063d8b4856ce424a0d9c8fb9bd55cff68feb",
         "de": "e986bd47d4784781afc3ca6f1f0f906ca6e7d1c1ee5d51a8e1907cf2e895f4ab"
@@ -362,7 +362,7 @@
     },
     "coding": {
       "sourceCount": 426,
-      "sourcesSha256": "0541c12fa5f7b5655e039b57de4f8c401180ac0fac650722ae5b15ba65bb1040",
+      "sourcesSha256": "a009908457411a3e3bca08477e30966961ac0c0e19e38a93cb03d005122f7139",
       "messagesSha256": {
         "en": "8e4fbdb2795c44ff212d94a3a89268916858d0a20f1c7fb85b3ebbc535177893",
         "de": "bbfa97ac54adc355f4dfab2a44f6ce8ddba0f40847cc4fbe08a0f84e83cb23ce"
@@ -370,7 +370,7 @@
     },
     "governedGit": {
       "sourceCount": 154,
-      "sourcesSha256": "bc57ab946cb1237fda1046ccc3bedb9be444190206db9c4623a81c855ff8fd18",
+      "sourcesSha256": "92e1d626559e69f148d55c331435cfd581826a540cde851cb5256ed9131ab68c",
       "messagesSha256": {
         "en": "0b008ac45ff875a2993e21183ec312a2ac1ab93e017cad1da02c18c640a80be7",
         "de": "c0e5e9498d3c8f5eb4cc54ae452353d079b585b1e7d1e7ba86e9047367f4ff4d"
@@ -378,7 +378,7 @@
     },
     "editor": {
       "sourceCount": 255,
-      "sourcesSha256": "879c51bceee3ed76a08d8207487b6c4e6ca09f188397742d8d3497ca6f81d832",
+      "sourcesSha256": "ac94fb1a01602ffb8e541c2fbe2b5ad5893915340a700b313b087b9bd8e83680",
       "messagesSha256": {
         "en": "9e06416c3c6651fd76da7af7619e29198b7462d31f0ab2df6697c9173291d151",
         "de": "579f105bb4d7a775d1c8e46a5dc1076269098a5281d7d0ae97bd42c4533c5089"
@@ -386,7 +386,7 @@
     },
     "localKnowledge": {
       "sourceCount": 131,
-      "sourcesSha256": "3e8afb182d9787d9ddd2d23c4e98a8a38f49ea9ed62d8c95068b2e2f72e7b18c",
+      "sourcesSha256": "5e63eeef8c5947452d9852b017c289b992a34ef072054bd231963f2ea4d38784",
       "messagesSha256": {
         "en": "333ad8d36d757fc63f17b1ebfa1289d0d214e5dd0a79a28599dcf8b0913eab8f",
         "de": "6a39f668188ba09d2b58d194c1af06ae741bad6c9cea41054a934491a2ea7074"
@@ -394,7 +394,7 @@
     },
     "figma": {
       "sourceCount": 73,
-      "sourcesSha256": "a01ba7f8f98df3f99cac04de95f65fce4b607fc49a957b6a1d78a468fb0dadfa",
+      "sourcesSha256": "97adeb43c21cddef21c0a9c330ebd522fe183371377ebb844d29422ec6dc359f",
       "messagesSha256": {
         "en": "d4064c4f0cb061ba3b10615ddea701a1ef635e4dee8cb2650a0545049726b156",
         "de": "29e5123c69b2170adcaf04cdbe45874a13ef33d8adc0ba83bbb541c2cfd6a675"
@@ -402,7 +402,7 @@
     },
     "settings": {
       "sourceCount": 149,
-      "sourcesSha256": "2c6ab4db2e85982e1ac42e9d178345bf70507fca60c880e140d6494d4ce96188",
+      "sourcesSha256": "5c5b009415488c5bc6fa1f729b2a2debd524251a25f2c81b24f3762bcc54f536",
       "messagesSha256": {
         "en": "6fed2b3027dc403dada85d4647cd63bfd86da674ee2ca3579767714479fbf8f2",
         "de": "a9d25c550f68e5935ae10f3f88e2dd156eab05ec04411b9af917f1ae42ca3eae"
@@ -1091,7 +1091,7 @@
     "packages/keiko-ui/src/app/components/desktop/workspace-trust/WorkspaceTrust.module.css": "b8c6823a7bd533979fc54fc158a1b9ddc72279f0001508ee5ca8a221bdb8fe30",
     "packages/keiko-ui/src/app/components/desktop/workspace-trust/WorkspaceTrustSurfaces.tsx": "fa588e86fb8f9866bb73f409bbfc1875af748eb31ad818bf88bd68e7b5b0de9c",
     "packages/keiko-ui/src/app/components/desktop/workspace-trust/useWorkspaceTrust.ts": "4cb7f1cfc9b710803ca138d1618c749b435aea06d3d4f2fccb0316df48da13f0",
-    "packages/keiko-ui/src/app/globals.css": "1f40f2b68c3818a16368196af133baf29d1bc48021c45ef65fc7c9554842aa60",
+    "packages/keiko-ui/src/app/globals.css": "620a1576c58c24bc21673512969c56a215ad6d6c5c7564077787000cb278c126",
     "packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-actions.tsx": "e187967b03bfc4aadaaca4f758cc2a0b5e871cd93faa08365f5593ec3cc29077",
     "packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-detail-state.ts": "5275b17ad3339a9f8c57f5d9073125a7ee07a8b2ed6a7e91206c164a523d79d1",
     "packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-detail.tsx": "57ad6777b9f1ae5c496250a30a1f4736548cf0bec244e96d57c2764fab30c978",
