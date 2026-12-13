@@ -872,6 +872,19 @@ describe("a reason belongs to exactly one choice", () => {
     expect(out.map(reasonOf)).toEqual([undefined]);
   });
 
+  it("E06b a lone choice keeps no reason from beyond a semicolon", async () => {
+    const t =
+      "Ich nehme Kork für den Boden, weil er leise ist; ich nehme Filz für die Wand, weil er warm ist.";
+    const own = decisions(
+      await learn(t, [fact(floor, floor, { type: "decision", ...chose("Kork", "er leise ist") })]),
+    );
+    expect(own.map(reasonOf)).toEqual(["er leise ist"]);
+    const beyond = decisions(
+      await learn(t, [fact(floor, floor, { type: "decision", ...chose("Kork", "er warm ist") })]),
+    );
+    expect(beyond.map(reasonOf)).toEqual([undefined]);
+  });
+
   it("E06 a lone choice keeps the reason of its own sentence", async () => {
     const t = "Ich nehme Kork für den Boden, weil er leise ist.";
     const out = decisions(
@@ -1312,6 +1325,28 @@ describe("third review round on #4699: strict rules, not single cases", () => {
       knownFacts: known,
     });
     expect(supersedes(alone).map((m) => m.memoryId)).toEqual(["d-1"]);
+  });
+
+  it("G18 a reason that repeats another decision's words explains no other decision", async () => {
+    const cork = "I chose cork for my floor";
+    const felt = "I chose felt for my wall";
+    const known = [dec("d-1", cork, { latestInConversation: true }), dec("d-2", felt)];
+    const text = `${felt} because it is quieter.`;
+    const n = await numberOf(text, known, cork);
+    const whole = text.slice(0, -1);
+    const out = await learn(
+      text,
+      [
+        fact(cork, whole, {
+          type: "decision",
+          relation: "update",
+          related: n,
+          ...chose("cork", whole),
+        }),
+      ],
+      { knownFacts: known },
+    );
+    expect(supersedes(out)).toEqual([]);
   });
 
   it("G17 a choice not made blocks every spelling of its words", async () => {

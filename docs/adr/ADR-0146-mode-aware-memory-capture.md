@@ -315,7 +315,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     their choices but no reason; a later reason the model marks as not the person's own claims no
     reason from the others. These are settled before any outcome is emitted. A reason comes only
     from the decision's own sentence: a new decision whose reason the model quotes from an earlier
-    turn or from another sentence of the same message is unanchored and not learned.
+    turn or from another sentence of the same message is unanchored and not learned. Within the
+    sentence, a semicolon closes the decision's own part: a reason quoted from beyond it is dropped
+    and the decision is kept without one.
   - _The stored reason._ It is checked once against the Vault's payload contract (bounds, control
     characters) and the capture content policy; a reason that fails drops the decision with it
     (`denied-content`), never an independent item. The reason is classified for sensitivity with the
@@ -344,7 +346,8 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     meanwhile, or whose validity ended by the time of the write, is left alone. A reason that would
     need a person's review, or that the person forgot or rejected, changes nothing; a new decision
     whose reason the person forgot or rejected is refused by the same gate. An option that names
-    any other learned decision, shown to the model or not, tells nothing. Because the
+    any other learned decision, shown to the model or not, or a sentence that repeats another
+    learned decision's words, tells nothing. Because the
     reason's message becomes a source of the decision, forgetting that message forgets the decision
     too, as for any memory resting on it. A reason given together with a new end date replaces the
     decision, in its stored words, through the governed validity change by one that carries both.

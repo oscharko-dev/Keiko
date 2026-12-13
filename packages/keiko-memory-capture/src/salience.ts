@@ -559,10 +559,19 @@ function decisionCheck(
 ): DecisionCheck {
   if (type !== "decision" && item.decision === null)
     return { kind: "kept", reason: null, reasonDisowned: false };
-  return verifyDecision(item.decision === "invalid" ? null : item.decision, {
-    evidence: words.evidence,
-    messages: [words.sentence],
-  });
+  const decision = item.decision === "invalid" ? null : item.decision;
+  const check = verifyDecision(decision, { evidence: words.evidence, messages: [words.sentence] });
+  if (check.kind !== "kept" || check.reason === null || decision === null) return check;
+  // A semicolon closes the person's own clause: a reason beyond it belongs to what follows.
+  const own = ownParts(words.sentence, decision.option);
+  return isQuotedFrom(check.reason, own) ? check : { ...check, reason: null };
+}
+
+// The semicolon-separated parts of a sentence that name the option; the whole sentence when none
+// does on its own.
+function ownParts(sentence: string, option: string): readonly string[] {
+  const parts = sentence.split(";").filter((part) => isQuotedFrom(option, [part]));
+  return parts.length === 0 ? [sentence] : parts;
 }
 
 type SettledCheck =
@@ -869,10 +878,13 @@ function isDistinguished(
 ): boolean {
   const { option, reason } = claim;
   if (known.inConversation !== true) return false;
-  // Every decision the person could mean, shown to the model or not.
-  const shared = [...turn.shown, ...turn.known].some(
-    (other) =>
-      other.id !== known.id && isChangeableOwnDecision(other) && isQuotedFrom(option, [other.body]),
+  // Every decision the person could mean, shown to the model or not. A sentence that repeats another
+  // decision's own words, or an option that names one, tells nothing about which is meant.
+  const others = [...turn.shown, ...turn.known].filter(
+    (other) => other.id !== known.id && isChangeableOwnDecision(other),
+  );
+  const shared = others.some(
+    (other) => isQuotedFrom(option, [other.body]) || isQuotedFrom(other.body, [sentence]),
   );
   if (shared) return false;
   if (isQuotedFrom(option, [sentence])) return true;
