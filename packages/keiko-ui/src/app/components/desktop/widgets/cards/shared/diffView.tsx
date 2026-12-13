@@ -227,10 +227,26 @@ export interface DiffOpenFile {
   readonly label: (path: string) => string;
 }
 
-/** The first line of the file's new side that a hunk shows; none for a file without hunks. */
+/**
+ * Where a hunk's first change stands on the file's new side: an added line's own number; for a
+ * removal, the surviving line that now follows the removed ones, else the one before them. None
+ * when the hunk leaves no line on the new side.
+ */
+function hunkChangedLine(lines: DiffHunk["lines"]): number | undefined {
+  const first = lines.findIndex((line) => line.kind === "add" || line.kind === "del");
+  if (first < 0) return undefined;
+  const after = lines.slice(first).find((line) => line.newLine !== null)?.newLine;
+  if (after !== null && after !== undefined) return after;
+  return lines.slice(0, first).findLast((line) => line.newLine !== null)?.newLine ?? undefined;
+}
+
+/** The file's first changed line on its new side, for the Editor; none for a file without one. */
 function firstChangedLine(file: DiffFile): number | undefined {
-  const start = file.hunks[0]?.newStart;
-  return start === undefined || start < 1 ? undefined : start;
+  for (const hunk of file.hunks) {
+    const line = hunkChangedLine(hunk.lines);
+    if (line !== undefined && line >= 1) return line;
+  }
+  return undefined;
 }
 
 function DiffFilePath({

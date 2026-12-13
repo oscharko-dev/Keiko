@@ -524,8 +524,64 @@ describe("opening a diff's file in the Editor", () => {
     expect(open).toHaveBeenCalledWith({
       root: "/work/task",
       path: "src/generated/module-000.ts",
-      lineStart: 1,
+      // The hunk starts with one line of context; its first change is new line 2.
+      lineStart: 2,
     });
+  });
+
+  const hunkPatch = (...hunk: readonly string[]): string =>
+    ["diff --git a/src/a.ts b/src/a.ts", "--- a/src/a.ts", "+++ b/src/a.ts", ...hunk, ""].join(
+      "\n",
+    );
+
+  it.each([
+    {
+      name: "an insertion after leading context, at the inserted line",
+      patch: hunkPatch("@@ -100,4 +100,5 @@", " c100", " c101", " c102", "+added", " c103"),
+      line: 103,
+    },
+    {
+      name: "a replacement after leading context, at the new line",
+      patch: hunkPatch("@@ -20,3 +20,3 @@", " c20", "-old", "+new", " c22"),
+      line: 21,
+    },
+    {
+      name: "a removal, at the surviving line that now follows it",
+      patch: hunkPatch("@@ -10,4 +10,3 @@", " c10", "-gone", " c12", " c13"),
+      line: 11,
+    },
+    {
+      name: "a replaced last line without a final newline, at the new line",
+      patch: hunkPatch(
+        "@@ -5,2 +5,2 @@",
+        " c5",
+        "-old",
+        "\\ No newline at end of file",
+        "+new",
+        "\\ No newline at end of file",
+      ),
+      line: 6,
+    },
+    {
+      name: "a removal at the end of the file, at the surviving line before it",
+      patch: hunkPatch("@@ -10,2 +10,1 @@", " c10", "-gone"),
+      line: 10,
+    },
+  ])("opens $name", async ({ patch, line }) => {
+    const user = userEvent.setup();
+    const open = opener();
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(patch).files}
+          idPrefix="t-line"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open src/a.ts in the Editor" }));
+    expect(open).toHaveBeenCalledWith({ root: "/work/task", path: "src/a.ts", lineStart: line });
   });
 
   it("offers no button for a diff inside an answer, whose paths are model text", () => {
