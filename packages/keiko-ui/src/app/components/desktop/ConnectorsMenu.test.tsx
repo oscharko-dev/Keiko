@@ -504,6 +504,12 @@ describe("ConnectorsMenu Knowledge Pods", () => {
       name: "Knowledge Pods",
     });
     for (const row of within(section).getAllByRole("switch")) expect(row).toBeDisabled();
+    // A partly failed list still names the failure, and never as a failed save.
+    expect(within(section).getByText("Knowledge Pods could not be loaded.")).toBeInTheDocument();
+    expect(within(section).queryByText("Not saved. Try again.")).toBeNull();
+    rerender(<ConnectorsMenu {...props({ knowledge: knowledge({ pods: [], failed: true }) })} />);
+    expect(within(section).getByText("Knowledge Pods could not be loaded.")).toBeInTheDocument();
+    expect(within(section).queryByText("No Knowledge Pods yet")).toBeNull();
   });
 
   it("renders no Knowledge section where the surface offers none", async () => {

@@ -336,10 +336,11 @@ function KnowledgePodSection({
         manageLabel={t("chat.connectors.manage")}
         onManage={onManage}
       />
-      {menu.pods.length === 0 && !menu.loading ? (
-        <p className={styles.cmpEmpty}>
-          {t(menu.failed ? "chat.connectors.failed" : "chat.connectors.noKnowledgePods")}
-        </p>
+      {menu.failed ? (
+        <p className={styles.cmpEmpty}>{t("chat.connectors.knowledgeLoadFailed")}</p>
+      ) : null}
+      {menu.pods.length === 0 && !menu.loading && !menu.failed ? (
+        <p className={styles.cmpEmpty}>{t("chat.connectors.noKnowledgePods")}</p>
       ) : null}
       {menu.pods.map((pod) => {
         const on = chosen.has(pod.id);

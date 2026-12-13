@@ -2769,6 +2769,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.githubVerify": "Verbindung des GitHub-Pods aktualisieren",
   "chat.connectors.knowledge": "Knowledge Pods",
   "chat.connectors.noKnowledgePods": "Noch keine Knowledge Pods",
+  "chat.connectors.knowledgeLoadFailed": "Knowledge Pods konnten nicht geladen werden.",
   "chat.connectors.knowledgeNotReady": "Noch nicht bereit",
   "chat.connectors.knowledgeHelp": "Die Aufgabe liest nur die hier eingeschalteten Pods.",
   "chat.grounding.githubOnly": "Nur GitHub-Pod",
