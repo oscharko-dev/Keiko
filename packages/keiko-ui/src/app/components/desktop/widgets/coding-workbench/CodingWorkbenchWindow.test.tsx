@@ -4879,6 +4879,7 @@ describe("CodingWorkbenchWindow", () => {
         retry: "Retry as a fresh run",
         status: "Starting a fresh run…",
         cancel: "Cancel retry",
+        newTask: "Start a new task",
         stop: "Stop run",
       },
       {
@@ -4888,6 +4889,7 @@ describe("CodingWorkbenchWindow", () => {
         retry: "Als neuen Lauf wiederholen",
         status: "Ein neuer Lauf wird gestartet …",
         cancel: "Wiederholung abbrechen",
+        newTask: "Neue Aufgabe starten",
         stop: "Lauf anhalten",
       },
     ] as const)("announces and cancels a deferred recovery retry in $locale", async (copy) => {
@@ -4932,6 +4934,7 @@ describe("CodingWorkbenchWindow", () => {
           </I18nProvider>,
         );
         const card = screen.getByRole("region", { name: copy.recovery });
+        const newTaskButton = within(card).getByRole("button", { name: copy.newTask });
         await user.type(screen.getByLabelText(copy.instructions), "Run the checks");
         await user.click(within(card).getByRole("button", { name: copy.retry }));
         await waitFor(() => expect(retry).toHaveBeenCalledOnce());
@@ -4940,6 +4943,8 @@ describe("CodingWorkbenchWindow", () => {
         expect(announced).toHaveTextContent(copy.status);
         expect(announced).toBeVisible();
         const cancel = within(card).getByRole("button", { name: copy.cancel });
+        expect(newTaskButton).toBeDisabled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
         expect(screen.getAllByRole("button", { name: copy.cancel })).toEqual([cancel]);
         expect(cancel).toHaveTextContent(copy.cancel);
         expect(await axe(document.body)).toHaveNoViolations();
@@ -4947,6 +4952,8 @@ describe("CodingWorkbenchWindow", () => {
         expect(retry.mock.calls[0]?.[2]?.aborted).toBe(true);
         expect(stop).not.toHaveBeenCalled();
         expect(newTask).not.toHaveBeenCalled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
+        expect(newTaskButton).toBeEnabled();
         expect(screen.getByLabelText(copy.instructions)).toHaveValue("Run the checks");
 
         const successor = snapshot({ state: "running", runId: "run-2", revision: 2 });
