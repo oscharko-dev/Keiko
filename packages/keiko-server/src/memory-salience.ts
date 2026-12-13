@@ -63,6 +63,7 @@ import type { MemoryLearningPosition } from "./store/chatMemoryLearning.js";
 import {
   insertSalienceMemoryWithNoveltyGate,
   type NoveltyInsertOptions,
+  type NoveltyInsertOutcome,
 } from "./memory-embedding.js";
 import {
   recordAutoAcceptedMemoryCaptureDecision,
@@ -572,6 +573,7 @@ function noveltyOptions(
   if (relation.kind === "new") return { ...common, replaceDuplicate };
   return {
     ...common,
+    ...restatedGoneCheck(vault, relation, seen),
     replaces: relation.memoryId,
     insert: (record): MemoryRecord => {
       const applied = applyLearnedSupersession(
@@ -584,6 +586,22 @@ function noveltyOptions(
       if (applied.superseded !== undefined) onDecision("superseded", applied.superseded);
       return applied.record;
     },
+  };
+}
+
+// A restatement with another end date replaces only the live fact the turn saw; one archived,
+// forgotten or edited meanwhile is never recreated from the turn's snapshot.
+function restatedGoneCheck(
+  vault: MemoryVaultStore,
+  relation: Extract<LearnedFactRelation, { readonly kind: "supersede" }>,
+  seen: LearningTrace["seen"],
+): Pick<NoveltyInsertOptions, "restatedGone"> {
+  if (relation.basis !== "validity-changed") return {};
+  const { memoryId } = relation;
+  return {
+    restatedGone: () =>
+      !isReplaceable(vault.getMemory(memoryId)) ||
+      !standsAsSeen(vault, memoryId, seen.get(memoryId)),
   };
 }
 
@@ -821,18 +839,40 @@ async function persistCandidate(
       replaced = superseded;
     }),
   );
-  if (outcomeOfInsert.kind === "suppressed" || outcomeOfInsert.kind === "disabled") {
-    return refuse(outcomeOfInsert.reason);
-  }
-  if (outcomeOfInsert.kind === "unconfirmed") {
-    recordRelation(outcome, "unconfirmed-dropped", trace);
-    return { action: null, disposition: "none" };
+  if (outcomeOfInsert.kind !== "inserted") {
+    return notInserted(outcomeOfInsert, { outcome, trace, decision, refuse });
   }
   recordRelation(outcome, decision, trace);
-  if (outcomeOfInsert.kind === "merged") {
-    return { action: null, disposition: "merged" };
-  }
   return acceptedCandidate(deps, outcomeOfInsert.record, replaced, trace);
+}
+
+// How a candidate the gate stored nothing for settles: refused by the person or by Memory being off,
+// merged into a duplicate, unconfirmed, or a restatement of a fact gone meanwhile, which the person's
+// change refuses as it refuses an in-place reason.
+function notInserted(
+  stored: Exclude<NoveltyInsertOutcome, { readonly kind: "inserted" }>,
+  settle: {
+    readonly outcome: SalienceOutcome;
+    readonly trace: LearningTrace;
+    readonly decision: LearnedRelationDecision;
+    readonly refuse: (reason: RejectionReason | MemoryCaptureDisabledReason) => PersistedCandidate;
+  },
+): PersistedCandidate {
+  const { outcome, trace } = settle;
+  switch (stored.kind) {
+    case "suppressed":
+    case "disabled":
+      return settle.refuse(stored.reason);
+    case "merged":
+      recordRelation(outcome, settle.decision, trace);
+      return { action: null, disposition: "merged" };
+    case "unconfirmed":
+      recordRelation(outcome, "unconfirmed-dropped", trace);
+      return { action: null, disposition: "none" };
+    case "stale":
+      recordRelation(outcome, "refused", trace);
+      return { action: null, disposition: "none" };
+  }
 }
 
 function acceptedCandidate(

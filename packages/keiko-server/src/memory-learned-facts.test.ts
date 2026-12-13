@@ -1462,6 +1462,38 @@ describe("what a pronoun and a team's decision become", () => {
     expect(vault.getMemory(first.id)).toMatchObject({ status: "superseded", pinned: false });
   });
 
+  it("recreates no decision that was archived while a reason and a new end date were learned", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    const said = `${decided} bis zum 14. März 2099, weil Kork leiser ist`;
+    const item = reasonFor("Kork", said, "Kork leiser ist");
+    await learnStoredTurn(
+      {
+        ...makeDeps(vault, [item]),
+        modelPortFactory: () =>
+          changingDuringCall(scriptedModel([item]), () => {
+            vault.updateMemory(first.id, { status: "archived" }, first.updatedAt + 1);
+          }),
+      },
+      {
+        request: { content: `${said}.`, sourceMessageId: "m-2", memory: { enabled: true } },
+        context: ctx,
+        modelId: "gpt-test",
+        assistantText: "ok",
+        surface: "desktop",
+        correlationId: "m-2",
+        parentCorrelationId: "source-replay-pass",
+        sourcePosition: { timestamp: Date.now(), rowid: 2 },
+      },
+      new AbortController().signal,
+    );
+    expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
+    expect(vault.getMemory(first.id)?.status).toBe("archived");
+  });
+
   it("takes the end date only from the decision's own words, and repeats nothing already stored", async () => {
     const vault = makeVault();
     const ctx = context();

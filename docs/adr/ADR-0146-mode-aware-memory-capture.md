@@ -358,7 +358,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     the sentence, or the end the decision already has, only adds the reason in place. When the
     person later only gives the decision another end date in the same conversation, the replacement
     keeps the reason and the messages it rests on, unless the person forgot or rejected that reason;
-    in another conversation it carries neither. Every such replacement keeps the person's pin.
+    in another conversation it carries neither. Every such replacement keeps the person's pin, and
+    replaces only the live fact the turn saw: one the person archived, forgot or edited while the
+    turn was learned stores nothing (`refused`), immediately before the write.
   - _Request._ The salience call waits for a slow gateway like a coding turn (the coding timeout
     floors and outage window), and a newer turn's abort ends it. The gateway may still end the call
     on a provider failure or when its outage budget is spent; the turn then learns nothing. A model that samples

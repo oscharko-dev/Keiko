@@ -973,7 +973,9 @@ export type NoveltyInsertOutcome =
   | { readonly kind: "suppressed"; readonly reason: MemoryCaptureSuppressionReason }
   | { readonly kind: "disabled"; readonly reason: MemoryCaptureDisabledReason }
   // The model called it the same fact and no duplicate confirms that: nothing was stored.
-  | { readonly kind: "unconfirmed" };
+  | { readonly kind: "unconfirmed" }
+  // The fact the candidate restates is no longer the live one the turn saw: nothing was stored.
+  | { readonly kind: "stale" };
 
 export interface NoveltyInsertOptions {
   readonly signal?: AbortSignal;
@@ -988,6 +990,9 @@ export interface NoveltyInsertOptions {
   // A refusal by the person that may have arrived while the embedding was computed. Checked after
   // the last wait, immediately before anything is merged or stored.
   readonly refusedSinceStart?: (record: MemoryRecord) => MemoryCaptureSuppressionReason | null;
+  // Whether the fact this candidate restates has changed or left the live set since the turn saw
+  // it. Checked with the refusal, immediately before anything is stored: then nothing is stored.
+  readonly restatedGone?: () => boolean;
   // Learning turns can retry after the vault commits, so their confirmation is replay-safe.
   readonly confirmDuplicate?: (id: MemoryId) => void;
   // Replaces the semantic duplicate when the person now gives the fact another end date. Returns
@@ -1152,6 +1157,27 @@ function noveltySuppression(
   );
 }
 
+// What stops a candidate after the last wait and before anything is stored: the person's refusal,
+// then a restated fact that is no longer the live one the turn saw.
+function blockedBeforeStore(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  gate: { readonly embedding: MemoryEmbeddingInput | null; readonly dedupThreshold: number },
+  options: NoveltyInsertOptions,
+): NoveltyInsertOutcome | null {
+  const { embedding, dedupThreshold } = gate;
+  const suppression = noveltySuppression(vault, record, embedding, dedupThreshold, options);
+  if (suppression !== null) {
+    logNoveltyDecision(record.scope.kind, embedding !== null, {
+      outcome: "suppressed",
+      reason: suppression,
+      dedupThreshold,
+    });
+    return { kind: "suppressed", reason: suppression };
+  }
+  return options.restatedGone?.() === true ? { kind: "stale" } : null;
+}
+
 type DuplicateSettlement =
   | { readonly kind: "none" }
   | { readonly kind: "merged"; readonly mergedInto: MemoryId }
@@ -1204,15 +1230,8 @@ export async function insertSalienceMemoryWithNoveltyGate(
   const scopeKind = record.scope.kind;
   const calibration = embedding === null ? {} : memoryEmbeddingCalibrationFor(deps.env, embedding);
   const dedupThreshold = calibration.semanticDedupThreshold ?? SEMANTIC_DEDUP_COSINE_THRESHOLD;
-  const suppression = noveltySuppression(vault, record, embedding, dedupThreshold, options);
-  if (suppression !== null) {
-    logNoveltyDecision(scopeKind, embedded, {
-      outcome: "suppressed",
-      reason: suppression,
-      dedupThreshold,
-    });
-    return { kind: "suppressed", reason: suppression };
-  }
+  const blocked = blockedBeforeStore(vault, record, { embedding, dedupThreshold }, options);
+  if (blocked !== null) return blocked;
   const neighbors = gatherScopeEmbeddings(vault, record, embedding);
   const neighborCount = neighbors.size;
   const duplicateOf = confirmedDuplicate(
