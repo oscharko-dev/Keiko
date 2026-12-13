@@ -57,10 +57,6 @@ import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js
 import * as nativeBackend from "./devLaneRuntimeProcessBackend.js";
 import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { VerificationRunnerManager } from "../editor/verificationRunner.js";
-import {
-  withLocalCheckout,
-  type LocalCheckoutLifecycle,
-} from "../task-workspace/local-checkout.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
@@ -159,12 +155,29 @@ interface FunctionalVerificationFixture {
 interface FunctionalPipeline {
   readonly baseUrl: string;
   readonly deps: UiHandlerDeps;
-  readonly orchestrator: CodingWorkbenchRuntimeControl;
   readonly timeline: CodingWorkbenchRuntimeSseEvent[];
   readonly verification: FunctionalVerificationFixture;
   readonly evidenceBodies: ReadonlyMap<string, string>;
   readonly diagnostics: readonly ServerDiagnosticRecord[];
   readonly subscribeTimeline: (runId: string) => void;
+}
+
+function owningRunControl(
+  pipeline: FunctionalPipeline,
+  runId: string,
+): CodingWorkbenchRuntimeControl {
+  const control = pipeline.deps.resolveCodingRun?.(runId)?.orchestrator;
+  if (control === undefined) throw new Error("functional-run-control-missing");
+  return control;
+}
+
+function runSnapshot(
+  pipeline: FunctionalPipeline,
+  runId: string,
+): Promise<CodingWorkbenchRuntimeSnapshot | undefined> {
+  return Promise.resolve(
+    pipeline.deps.resolveCodingRun?.(runId)?.host.operations.getSnapshot(runId),
+  );
 }
 
 afterEach(async () => {
@@ -1141,34 +1154,6 @@ async function waitForParallelSuccess(base: string, runIds: readonly string[]): 
   );
 }
 
-/** A Local checkout of the fixture repository, selected the way the Workbench selects one (#3907). */
-interface FunctionalLocalCheckout {
-  readonly root: string;
-  readonly lifecycle: LocalCheckoutLifecycle;
-  readonly store: ReturnType<typeof createInMemoryUiStore>;
-}
-
-function selectLocalCheckout(
-  fixture: FunctionalWorkspaceFixture,
-  branch: string,
-): FunctionalLocalCheckout {
-  const store = createInMemoryUiStore();
-  store.createProject(fixture.repository, "functional");
-  const lifecycle = withLocalCheckout(
-    fixture.lifecycle,
-    fixture.activePointerStore,
-    store,
-    fixture.instances,
-    {
-      evidenceStore: fixture.evidenceStore,
-      redactString: (value) => value,
-      now: Date.now,
-    },
-  );
-  lifecycle.selectLocal({ root: fixture.repository, branch, requestedBy: "functional" });
-  return { root: fixture.repository, lifecycle, store };
-}
-
 /**
  * Boots the BFF with production composition only: activation must discover the dev-lane payload
  * staged for this repository checkout (`npm run dev:coding-runtime:stage`). The absence of the
@@ -1179,18 +1164,12 @@ async function bootDiscoveryPipeline(
   fixture: FunctionalWorkspaceFixture,
   observeGatewayRequest?: (request: GatewayRequest) => void,
   operatorEnv?: Readonly<Record<string, string>>,
-  localCheckout?: FunctionalLocalCheckout,
+  localRoot?: string,
 ): Promise<FunctionalPipeline> {
-  const verification = createVerification(localCheckout?.root ?? fixture.workspace);
+  const verification = createVerification(localRoot ?? fixture.workspace);
   const served = await startFunctionalDiscoveryServer({
     stateRoot: join(fixture.root, "bff-state"),
-    workspaceLifecycle: localCheckout?.lifecycle ?? fixture.lifecycle,
-    ...(localCheckout === undefined
-      ? {}
-      : {
-          store: localCheckout.store,
-          codingRuntimeSnapshotStore: createCodingRuntimeSnapshotStore(fixture.db),
-        }),
+    workspaceLifecycle: fixture.lifecycle,
     // The run's Git preparation re-proves the managed workspace through the same provisioning
     // owner that created it, as the composed server does.
     workspaceProvisioning: fixture.provisioning,
@@ -1211,7 +1190,6 @@ async function bootDiscoveryPipeline(
   return {
     baseUrl: served.baseUrl,
     deps,
-    orchestrator,
     timeline,
     verification,
     evidenceBodies: new Map<string, string>(),
@@ -1278,11 +1256,10 @@ async function runDiscoveryProductiveScenario(
     run,
     `start snapshot: ${JSON.stringify(run)}; timeline: ${JSON.stringify(pipeline.timeline)}`,
   ).toMatchObject({ state: "running" });
-  const question = await waitForQuestion(pipeline.orchestrator, run.runId, "discovery-question");
+  const control = owningRunControl(pipeline, run.runId);
+  const question = await waitForQuestion(control, run.runId, "discovery-question");
   expect(question.questions[0]?.question).toBe("Approve?");
-  await expect(
-    answerQuestion(pipeline.orchestrator, run.runId, question.id, [["Approve"]]),
-  ).resolves.toBe(true);
+  await expect(answerQuestion(control, run.runId, question.id, [["Approve"]])).resolves.toBe(true);
   // The question's arrival above already proves the full governed round-trip against the real
   // child: gateway canary → task turn → tool bridge → dev-lane secure-read helper → scripted
   // model → runtime question → answer. The edit and verification legs are deliberately out of
@@ -1291,7 +1268,7 @@ async function runDiscoveryProductiveScenario(
   // staged-seam control and the W1.10 real-binary UI journey own them. The workspace file must
   // remain untouched, and the run must stop under governance.
   expect(readFile(fixture.target)).toBe(OLD);
-  const status = pipeline.orchestrator.getSnapshot(run.runId);
+  const status = control.getSnapshot(run.runId);
   expect(status?.state).toBe("running");
   await stopRun(pipeline.baseUrl, run.runId);
 }
@@ -1360,7 +1337,6 @@ async function bootPipeline(
   return {
     baseUrl: `http://${UI_HOST}:${String(port)}`,
     deps,
-    orchestrator,
     timeline,
     verification,
     evidenceBodies,
@@ -1392,7 +1368,8 @@ async function runProductiveScenario(
   const run = (await started.json()) as { runId: string; state: string };
   expect(run.state).toBe("running");
   pipeline.subscribeTimeline(run.runId);
-  const question = await waitForQuestion(pipeline.orchestrator, run.runId, "productive-question");
+  const control = owningRunControl(pipeline, run.runId);
+  const question = await waitForQuestion(control, run.runId, "productive-question");
   expect(question.questions).toHaveLength(1);
   expect(question.questions[0]?.question).toBe("Approve?");
   const preAnswerActivity = JSON.stringify(
@@ -1411,9 +1388,7 @@ async function runProductiveScenario(
     },
     { timeout: 30_000, interval: 100 },
   );
-  const answered = await answerQuestion(pipeline.orchestrator, run.runId, question.id, [
-    ["Approve"],
-  ]);
+  const answered = await answerQuestion(control, run.runId, question.id, [["Approve"]]);
   expect(answered).toBe(true);
   await vi.waitFor(
     () => {
@@ -1468,8 +1443,8 @@ async function runProductiveScenario(
   // keeps it (owner decision 2026-10-30, #3907). The real child may report the verification before
   // the run settles, so wait for the settlement this pin is about instead of racing it.
   await vi.waitFor(
-    () => {
-      expect(pipeline.orchestrator.getSnapshot(run.runId)?.state).toBe("succeeded");
+    async () => {
+      expect((await runSnapshot(pipeline, run.runId))?.state).toBe("succeeded");
     },
     { timeout: 30_000, interval: 100 },
   );
@@ -1651,8 +1626,9 @@ async function runRejectedQuestionScenario(
   expect(started.status).toBe(200);
   const run = (await started.json()) as { runId: string; state: string };
   expect(run.state).toBe("running");
-  const question = await waitForQuestion(pipeline.orchestrator, run.runId, "reject-question");
-  const rejected = await rejectQuestion(pipeline.orchestrator, run.runId, question.id);
+  const control = owningRunControl(pipeline, run.runId);
+  const question = await waitForQuestion(control, run.runId, "reject-question");
+  const rejected = await rejectQuestion(control, run.runId, question.id);
   expect(rejected).toBe(true);
   await waitForChildTurns(scripted, 2);
   expect(readFile(fixture.target)).toBe(NEW);
@@ -1673,7 +1649,7 @@ async function runStopPendingQuestionScenario(
   expect(started.status).toBe(200);
   const run = (await started.json()) as { runId: string; state: string };
   expect(run.state).toBe("running");
-  await waitForQuestion(pipeline.orchestrator, run.runId, "stop-question");
+  await waitForQuestion(owningRunControl(pipeline, run.runId), run.runId, "stop-question");
   await stopRun(pipeline.baseUrl, run.runId);
   expect(readFile(fixture.target)).toBe(NEW);
 }
@@ -1695,7 +1671,7 @@ async function runFollowUpReplacementScenario(
   );
   expect(started.status).toBe(200);
   const run = (await started.json()) as { runId: string; state: string };
-  await waitForQuestion(pipeline.orchestrator, run.runId, "follow-up-question");
+  await waitForQuestion(owningRunControl(pipeline, run.runId), run.runId, "follow-up-question");
   const paused = await post(
     pipeline.baseUrl,
     `/api/coding-workbench/runtime/runs/${run.runId}/pause`,
@@ -1712,7 +1688,8 @@ async function runFollowUpReplacementScenario(
     `/api/coding-workbench/runtime/runs/${run.runId}/follow-up`,
     {
       requestId: "follow-up-replacement-turn",
-      expectedRevision: pipeline.orchestrator.getSnapshot(run.runId)?.revision ?? -1,
+      expectedRevision:
+        owningRunControl(pipeline, run.runId).getSnapshot(run.runId)?.revision ?? -1,
       taskIntent: "Follow up on the accepted task",
     },
   );
@@ -1724,7 +1701,7 @@ async function runFollowUpReplacementScenario(
     },
     { timeout: 30_000, interval: 50 },
   );
-  expect(pipeline.orchestrator.getSnapshot(run.runId)?.state).not.toBe("failed");
+  expect((await runSnapshot(pipeline, run.runId))?.state).not.toBe("failed");
   expect(pipeline.diagnostics.map((record) => record.code)).not.toContain(
     "stage=dispatch:reason=interrupt-rejected",
   );
@@ -2095,7 +2072,7 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
         await stopRun(run.pipeline.baseUrl, run.runId);
         // Physical execution is settled before Stop answers: nothing is left to wait for (#3901 AC3).
         expectNothingLeft(run.service);
-        expect(run.pipeline.orchestrator.getSnapshot(run.runId)?.state).toBe("cancelled");
+        expect((await runSnapshot(run.pipeline, run.runId))?.state).toBe("cancelled");
         await vi.waitFor(() => {
           expect(sweepLines(run.log, run.runId)).toEqual([
             expect.objectContaining({ outcome: "reaped" }),
@@ -2126,14 +2103,14 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
       // The background job, the busy foreground child and the detached process remained.
       expect(sweepLines(run.log, run.runId)[0]?.roundCount).toBeGreaterThanOrEqual(1);
       await vi.waitFor(
-        () => {
-          expect(run.pipeline.orchestrator.getSnapshot(run.runId)?.state).not.toBe("running");
+        async () => {
+          expect((await runSnapshot(run.pipeline, run.runId))?.state).not.toBe("running");
         },
         { timeout: 30_000, interval: 100 },
       );
       // A runtime ended by a signal nobody in Keiko sent is a human reconciliation (ADR-0137 D5):
       // the Workbench offers "Acknowledge recovery", and the next start takes the slot.
-      const crashed = run.pipeline.orchestrator.getSnapshot(run.runId);
+      const crashed = await runSnapshot(run.pipeline, run.runId);
       expect(crashed?.state).toBe("recovery-required");
       const acknowledged = await post(
         run.pipeline.baseUrl,
@@ -2893,7 +2870,7 @@ async function startEscapeProbe(
       snapshotLog = runtimeGitLines(live.fixture.root);
       // What the run's newest turn changed, as the undo window reads it, while the turn runs.
       midTurn = live.runId
-        .then((runId) => live.pipeline().orchestrator.revertState(runId))
+        .then((runId) => owningRunControl(live.pipeline(), runId).revertState(runId))
         .then(
           (state) => `revert-state ${JSON.stringify(state ?? "none")}`,
           (error: unknown) => `revert-state unreadable: ${String(error)}`,
@@ -3092,11 +3069,12 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
         const asked: string[] = [];
         await vi.waitFor(
           async () => {
-            const snapshot = pipeline.orchestrator.getSnapshot(runId);
+            const control = owningRunControl(pipeline, runId);
+            const snapshot = control.getSnapshot(runId);
             const pending = snapshot?.pendingPermission;
             if (snapshot?.state === "awaiting-approval" && pending !== undefined) {
               asked.push(pending.actionKind ?? "native");
-              await pipeline.orchestrator.decideApproval(runId, {
+              await control.decideApproval(runId, {
                 requestId: pending.requestId,
                 decision: "approved",
                 expectedRevision: snapshot.revision,
@@ -3135,7 +3113,6 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
       "creates and switches to a task branch through Keiko in %s, while the shell's own checkout -b stays refused",
       async (mode) => {
         const fixture = await setupWorkspace(["bff-state", "ui-db", "task-workspaces"]);
-        const local = selectLocalCheckout(fixture, "main");
         fixture.script.mode = "branch";
         const transcripts: string[] = [];
         const pipeline = await bootDiscoveryPipeline(
@@ -3144,8 +3121,16 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
             transcripts.push(JSON.stringify(request.messages));
           },
           undefined,
-          local,
+          fixture.repository,
         );
+        pipeline.deps.store.createProject(fixture.repository, "functional");
+        const lifecycle = pipeline.deps.workspaceLifecycle;
+        if (lifecycle?.selectLocal === undefined) throw new Error("local-checkout-unavailable");
+        lifecycle.selectLocal({
+          root: fixture.repository,
+          branch: "main",
+          requestedBy: "functional",
+        });
         const runId = await startRun(pipeline, {
           requestId: `branch-${mode}`,
           taskIntent: SECRET,
@@ -3156,11 +3141,12 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
         const asked: string[] = [];
         await vi.waitFor(
           async () => {
-            const snapshot = pipeline.orchestrator.getSnapshot(runId);
+            const control = owningRunControl(pipeline, runId);
+            const snapshot = control.getSnapshot(runId);
             const pending = snapshot?.pendingPermission;
             if (snapshot?.state === "awaiting-approval" && pending !== undefined) {
               asked.push(pending.actionKind ?? "native");
-              await pipeline.orchestrator.decideApproval(runId, {
+              await control.decideApproval(runId, {
                 requestId: pending.requestId,
                 decision: "approved",
                 expectedRevision: snapshot.revision,
@@ -3188,7 +3174,7 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
         expect(readFile(join(fixture.repository, FUNCTIONAL_INDEX_PATH))).toContain(
           "edited by the agent",
         );
-        expect(local.lifecycle.getActive()?.instance).toMatchObject({
+        expect(lifecycle.getActive()?.instance).toMatchObject({
           taskBranch: FUNCTIONAL_BRANCH_NAME,
           baseBranch: "main",
         });
