@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -12,11 +13,17 @@ import { useLocale } from "@/lib/i18n";
 import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { useOptionalChatSessionCatalog } from "../context/ChatSessionContext";
 import { GuideOrbPanel } from "./GuideOrbPanel";
-import { markOfSource, type GuideMark, type GuideSegment } from "./guideReading";
+import {
+  markOfSource,
+  type GuideMark,
+  type GuideReadingAction,
+  type GuideReadingState,
+  type GuideSegment,
+} from "./guideReading";
 import type { HelpTopic } from "./helpTopics";
 import { KeikoOrb, type KeikoOrbState } from "./KeikoOrb";
 import { flyOrb, placeDock } from "./orbMotion";
-import { useGuideQuestion, type GuideExchange } from "./useGuideQuestion";
+import { useGuideQuestion, type GuideExchange, type GuideQuestion } from "./useGuideQuestion";
 import { useGuideReading } from "./useGuideReading";
 import styles from "./GuideOrb.module.css";
 
@@ -61,24 +68,11 @@ function orbStateOf(exchange: GuideExchange | null, reading: boolean): KeikoOrbS
 
 /** The Keiko orb in the middle of the workspace, reading one guide, with its panel underneath. */
 export function GuideOrb(props: GuideOrbProps): ReactNode {
-  const { stage, segments, takenOver, leaving, onClose, onClosed, onMarkChange } = props;
+  const { stage, segments, takenOver, leaving, onClose, onClosed } = props;
   const dockRef = useRef<HTMLDivElement>(null);
   const orbRef = useRef<HTMLDivElement>(null);
   const playRef = useRef<HTMLButtonElement>(null);
-  const stepCount = props.guide.steps.length;
-  const [reading, dispatch] = useGuideReading(props.topic, stepCount, segments.length);
-  const catalog = useOptionalChatSessionCatalog();
-  const questions = useGuideQuestion({
-    topic: props.topic,
-    uiLanguage: useLocale(),
-    guide: props.guide,
-    modelId: catalog?.selectedModel,
-  });
-  const mark = markOf(
-    questions.exchange,
-    reading.status === "idle" ? null : reading.segment,
-    stepCount,
-  );
+  const { reading, dispatch, questions, noModel } = useGuideSession(props);
   const { dismiss } = questions;
   const segment = segments[reading.segment];
 
@@ -95,9 +89,6 @@ export function GuideOrb(props: GuideOrbProps): ReactNode {
     dismiss();
     dispatch("stop");
   }, [leaving, dismiss, dispatch]);
-  useEffect(() => {
-    onMarkChange(mark);
-  }, [mark, onMarkChange]);
 
   if (segment === undefined) return null;
   const orbState = orbStateOf(questions.exchange, reading.status === "reading");
@@ -116,7 +107,7 @@ export function GuideOrb(props: GuideOrbProps): ReactNode {
         segment={segment}
         segments={segments}
         questions={questions}
-        noModel={catalog?.noEligibleModels === true}
+        noModel={noModel}
         onOpenModelSettings={props.onOpenModelSettings}
         dispatch={dispatch}
         onClose={onClose}
@@ -125,6 +116,36 @@ export function GuideOrb(props: GuideOrbProps): ReactNode {
     </div>,
     stage.workspace,
   );
+}
+
+interface GuideSession {
+  readonly reading: GuideReadingState;
+  readonly dispatch: Dispatch<GuideReadingAction>;
+  readonly questions: GuideQuestion;
+  /** Keiko knows that no chat model is active, so a question could not be answered. */
+  readonly noModel: boolean;
+}
+
+/** What the orb reads and answers about its guide; the guide marks the part it is at. */
+function useGuideSession({ topic, guide, segments, onMarkChange }: GuideOrbProps): GuideSession {
+  const stepCount = guide.steps.length;
+  const [reading, dispatch] = useGuideReading(topic, stepCount, segments.length);
+  const catalog = useOptionalChatSessionCatalog();
+  const questions = useGuideQuestion({
+    topic,
+    uiLanguage: useLocale(),
+    guide,
+    modelId: catalog?.selectedModel,
+  });
+  const mark = markOf(
+    questions.exchange,
+    reading.status === "idle" ? null : reading.segment,
+    stepCount,
+  );
+  useEffect(() => {
+    onMarkChange(mark);
+  }, [mark, onMarkChange]);
+  return { reading, dispatch, questions, noModel: catalog?.noEligibleModels === true };
 }
 
 function useDockPlacement(

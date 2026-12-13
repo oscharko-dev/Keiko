@@ -89,19 +89,7 @@ function HelpGuide({
           showSegment(index + 1);
         }}
       />
-      <ol className={styles.cmpSteps}>
-        {content.steps.map((step, index) => (
-          <GuideStep
-            key={step.titleKey}
-            t={t}
-            step={step}
-            index={index}
-            marked={isMarked(mark, index + 1)}
-            current={mark === index + 1}
-            stepRef={refSegment(index + 1)}
-          />
-        ))}
-      </ol>
+      <GuideSteps t={t} steps={content.steps} mark={mark} refSegment={refSegment} />
       <aside ref={refSegment(note)} className={styles.cmpNote} data-reading={isMarked(mark, note)}>
         <InfoIcon size={16} />
         <GuideNote t={t} content={content} />
@@ -120,6 +108,31 @@ function HelpGuide({
         onOpenModelSettings={onOpenModelSettings}
       />
     </article>
+  );
+}
+
+interface GuideStepsProps {
+  readonly t: OptionalWidgetTranslate;
+  readonly steps: readonly HelpStep[];
+  readonly mark: GuideMark;
+  readonly refSegment: (segment: number) => SegmentRef;
+}
+
+function GuideSteps({ t, steps, mark, refSegment }: GuideStepsProps): ReactNode {
+  return (
+    <ol className={styles.cmpSteps}>
+      {steps.map((step, index) => (
+        <GuideStep
+          key={step.titleKey}
+          t={t}
+          step={step}
+          index={index}
+          marked={isMarked(mark, index + 1)}
+          current={mark === index + 1}
+          stepRef={refSegment(index + 1)}
+        />
+      ))}
+    </ol>
   );
 }
 
