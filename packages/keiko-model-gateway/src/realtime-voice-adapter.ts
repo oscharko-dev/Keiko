@@ -28,7 +28,7 @@ import {
   type GatewayFetchOptions,
   type OutboundHttpEgressErrorCode,
 } from "./http.js";
-import { resolveLogSink, withCorrelationId, type ModelGatewayLogSink } from "./observability.js";
+import { resolveLogSink, type ModelGatewayLogSink } from "./observability.js";
 import type { OutboundHttpEgressConfig, RealtimeAuthMode } from "./types.js";
 import { providerSpeechLanguage } from "./provider-language.js";
 // #3409 AC6: a Realtime adapter that cannot represent tools must reject a caller-supplied `tools`
@@ -320,9 +320,10 @@ async function discardBody(response: Response): Promise<void> {
 
 function transportOptions(
   request: RealtimeNegotiationRequest,
-): Pick<GatewayFetchOptions, "fetchImpl" | "egress" | "log"> {
+): Pick<GatewayFetchOptions, "fetchImpl" | "egress" | "log" | "logContext"> {
   return {
-    log: withCorrelationId(resolveLogSink(request.log), request.correlationId),
+    log: resolveLogSink(request.log),
+    logContext: { correlationId: request.correlationId },
     ...(request.fetchImpl !== undefined ? { fetchImpl: request.fetchImpl } : {}),
     ...(request.egress !== undefined ? { egress: request.egress } : {}),
   };

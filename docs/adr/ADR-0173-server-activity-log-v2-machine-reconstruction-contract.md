@@ -563,8 +563,8 @@ analyzed failure evidence, including bound seed data and safe failure-site frame
    ledger, every time and not only the first. An event handed to a port with no sink wired is
    counted as `port-unwired`, so a missed composition edge is visible instead of silent.
    Every production `gatewayFetch` call therefore names its sink and correlation id, including the
-   update checks, the voice negotiations and the credential relays;
-   `tests/outbound-request-log-wiring.test.ts` fails on a call that does not.
+   update checks, the voice negotiations and the credential relays; `GatewayFetchOptions` requires
+   both, so the compiler refuses a call that leaves one out.
 5. It reports a failing sink once per sink instance, on the independent process-warning channel.
 
 A step that the code recovers from is `info`; the line that ends the attempt carries the `warn`. The

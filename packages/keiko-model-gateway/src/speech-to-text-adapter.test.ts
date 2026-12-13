@@ -53,6 +53,25 @@ async function bodyToText(init: RequestInit): Promise<string> {
 }
 
 describe("requestSpeechToText", () => {
+  it("logs a failed request under the caller's correlation id", async () => {
+    const events: ModelGatewayLogEvent[] = [];
+    await requestSpeechToText({
+      endpoint: ENDPOINT,
+      apiKey: SECRET_API_KEY,
+      modelId: "voice-model",
+      audio: AUDIO,
+      mimeType: "audio/webm",
+      timeoutMs: 1_000,
+      correlationId: "voice-0002",
+      log: { write: (event) => events.push(event) },
+      fetchImpl: mockFetch(() => Promise.reject(new TypeError("fetch failed"))),
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({ op: "http.gateway.fetch.failed", correlationId: "voice-0002" }),
+    );
+    expect(JSON.stringify(events)).not.toContain(SECRET_API_KEY);
+  });
+
   it("records provider HTTP status and sent audio format without provider error bodies", async () => {
     const events: ModelGatewayLogEvent[] = [];
     await requestSpeechToText({

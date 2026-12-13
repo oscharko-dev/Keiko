@@ -134,7 +134,7 @@ export interface CreateAtlassianHttpPortOptions extends AtlassianHttpLifecycleOp
     ((signal: AbortSignal) => Promise<AtlassianTargetAdmission | undefined>) | undefined;
   readonly activity: AtlassianHttpActivity;
   readonly reportCredentialScanFailure: AtlassianHttpDiagnosticReporter;
-  readonly gatewayLog: () => NonNullable<GatewayFetchOptions["log"]>;
+  readonly gatewayLog: () => GatewayFetchOptions["log"];
   readonly deniedLoopbackPorts?: () => readonly number[];
   readonly baseUrl: string;
   readonly authRef: string;

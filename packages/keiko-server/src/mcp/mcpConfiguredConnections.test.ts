@@ -217,10 +217,11 @@ describe("configured MCP connections", () => {
     );
     let transport: ExternalMcpClientOptions["transport"] | undefined;
     const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+    const log = { write: (): void => undefined };
     const manager = createConfiguredMcpConnections({
       settings: f.store,
       stateDir: f.root,
-      log: { write: () => undefined },
+      log,
       egress: () => ({ allowLinkLocalAndMetadata: true, allowPrivateNetwork: true }),
       fetch,
       connect: (options) => {
@@ -244,9 +245,17 @@ describe("configured MCP connections", () => {
 
     const request = fetch.mock.calls[0] as unknown as [
       string,
-      { headers: Headers; redirect: string; egress: Record<string, unknown> },
+      {
+        headers: Headers;
+        redirect: string;
+        egress: Record<string, unknown>;
+        log: unknown;
+        logContext: unknown;
+      },
     ];
     expect(request[1].redirect).toBe("manual");
+    expect(request[1].log).toBe(log);
+    expect(request[1].logContext).toEqual({ correlationId: "test" });
     expect(request[1].egress).toMatchObject({
       requiredTargetClass: "private",
       allowLinkLocalAndMetadata: false,

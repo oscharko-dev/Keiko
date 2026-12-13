@@ -523,6 +523,7 @@ async function dispatch(
       body: built.body,
       signal: built.signal,
       log,
+      logContext: { correlationId: logCorrelationId(log) },
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),
     });

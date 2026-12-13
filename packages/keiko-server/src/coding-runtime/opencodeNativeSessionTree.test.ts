@@ -539,6 +539,18 @@ describe("interrupting the run's native session tree", () => {
     ]);
   });
 
+  it("keeps a failed answer a failure when the signal ended meanwhile", async () => {
+    const runtime = fakeRuntime([], []);
+    const stop = new AbortController();
+    runtime.onInterrupt = (): void => {
+      stop.abort();
+      throw new Error("interrupt-refused");
+    };
+    await expect(interruptNativeTree(runtime.client, tree(), options(stop.signal))).rejects.toThrow(
+      "interrupt-refused",
+    );
+  });
+
   it("fails when an interrupt request fails", async () => {
     const runtime = fakeRuntime([], []);
     runtime.onInterrupt = (): void => {

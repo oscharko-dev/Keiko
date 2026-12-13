@@ -9,7 +9,11 @@ import {
   readJsonCapped,
   type OutboundHttpEgressErrorCode,
 } from "./http.js";
-import type { ModelGatewayLogContext, ModelGatewayLogSink } from "./observability.js";
+import {
+  resolveLogSink,
+  type ModelGatewayLogContext,
+  type ModelGatewayLogSink,
+} from "./observability.js";
 import { GATEWAY_RETRIEVAL_TIMEOUT_FLOOR_MS } from "./resilience.js";
 import type { OutboundHttpEgressConfig } from "./types.js";
 
@@ -169,8 +173,8 @@ async function dispatch(
       signal: built.signal,
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),
-      log,
-      logContext,
+      log: resolveLogSink(log),
+      logContext: logContext ?? {},
     });
   } catch (error) {
     return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);

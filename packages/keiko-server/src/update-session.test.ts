@@ -8,6 +8,7 @@ import type {
   UpdateInstallMode,
   UpdatePortableActivationSummary,
   UpdatePortableStagingSummary,
+  UpdateSession,
   UpdateSessionStartRequest,
 } from "@oscharko-dev/keiko-contracts";
 import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
@@ -195,11 +196,13 @@ function commandResult(overrides: Partial<CommandResult> = {}): CommandResult {
 
 function expectPortableStageInput(
   stage: ReturnType<typeof vi.fn<PortableUpdateStager["stage"]>>,
+  session: UpdateSession,
 ): void {
   const stageInput = stage.mock.calls[0]?.[0];
   expect(stageInput?.sessionId).toBe("session-1");
   // Its downloads log under the session's own id, not under a placeholder.
-  expect(stageInput?.correlationId).toEqual(expect.stringMatching(/./u));
+  expect(stageInput?.correlationId).toBe(session.correlationId);
+  expect(session.correlationId).not.toBe(session.sessionId);
   expect(stageInput?.targetVersion).toBe("0.2.12");
   expect(stageInput?.installMode.installKind).toBe("portable-managed");
   expect(stageInput?.runtimeFacts?.packageRoot).toBe("/Users/alice/Applications/Keiko/app");
@@ -422,7 +425,7 @@ describe("UpdateSessionManager", () => {
 
     expect(started.session.commandPreview).toBeUndefined();
     expect(runCommandImpl).not.toHaveBeenCalled();
-    expectPortableStageInput(stage);
+    expectPortableStageInput(stage, started.session);
     expectPortableActivationInput({ activate, stageSummary });
     expect(manager.getStatus().lastSession).toMatchObject({
       phase: "succeeded",

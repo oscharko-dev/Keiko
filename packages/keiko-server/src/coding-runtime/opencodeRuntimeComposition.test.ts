@@ -3545,6 +3545,7 @@ describe("private OpenCode run control", () => {
     };
     const activityLog = createBufferedServerLogSink();
     const order: string[] = [];
+    let timeouts: { mockRestore: () => void } | undefined;
     const fixture = await startBridgeFixture(facade, undefined, {
       runControl,
       activityLog,
@@ -3560,7 +3561,7 @@ describe("private OpenCode run control", () => {
         .waitForTerminal(FIXTURE_RUN_ID, new AbortController().signal)
         .then(() => order.push("wait-released"));
       const unread = runControl.statusResponses.length;
-      const timeouts = vi.spyOn(AbortSignal, "timeout");
+      timeouts = vi.spyOn(AbortSignal, "timeout");
       await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
         ok: true,
       });
@@ -3579,6 +3580,7 @@ describe("private OpenCode run control", () => {
       );
       expect(runControl.statusResponses.length).toBeGreaterThan(1);
     } finally {
+      timeouts?.mockRestore();
       await fixture.stop();
     }
   });

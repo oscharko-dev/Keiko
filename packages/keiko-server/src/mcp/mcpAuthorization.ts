@@ -140,6 +140,7 @@ function oauthFetch(
   server: McpServerDefinition,
   signal: AbortSignal,
   current: () => boolean,
+  correlationId: () => string,
 ): typeof fetch {
   return async (input, init): Promise<Response> => {
     requireCurrent(signal, current);
@@ -155,6 +156,8 @@ function oauthFetch(
       redirect: "manual",
       timeoutMs: 10_000,
       maxResponseBytes: 65536,
+      log: options.log,
+      logContext: { correlationId: correlationId() },
       signal: AbortSignal.any([signal, request.signal]),
       egress: {
         ...options.egress(),
@@ -206,6 +209,8 @@ function authorizationCode(query: URLSearchParams): string | undefined {
 class AuthorizationOwner implements McpAuthorization {
   readonly #attempts = new Map<string, Attempt>();
   readonly #clients = new Map<string, { signal: AbortSignal; client: McpOAuthClient }>();
+  /** The newest operation that asked for a server's token, by server name. */
+  readonly #tokenRequests = new Map<string, string>();
   readonly #lifetime = new AbortController();
   readonly #starting = new Set<string>();
   constructor(private readonly options: Options) {}
@@ -257,7 +262,14 @@ class AuthorizationOwner implements McpAuthorization {
       oauth: server.transport.oauth,
       persistence: persistence(this.options, server),
       beforeEffect: current,
-      fetch: oauthFetch(this.options, server, signal, current),
+      // One client serves every later refresh, so its requests name the operation asking now.
+      fetch: oauthFetch(
+        this.options,
+        server,
+        signal,
+        current,
+        () => this.#tokenRequests.get(server.name) ?? "mcp-authorization",
+      ),
     });
   }
   private credentialView(
@@ -287,6 +299,7 @@ class AuthorizationOwner implements McpAuthorization {
   }
   async token(server: McpServerDefinition, correlationId: string): Promise<string> {
     const client = this.client(server, correlationId);
+    this.#tokenRequests.set(server.name, correlationId);
     const evidenceId = `con_${randomBytes(24).toString("hex")}`;
     try {
       const token = await client.token();
@@ -438,7 +451,7 @@ class AuthorizationOwner implements McpAuthorization {
       oauth: server.transport.oauth,
       persistence: staged,
       beforeEffect: admitted,
-      fetch: oauthFetch(this.options, server, signal, admitted),
+      fetch: oauthFetch(this.options, server, signal, admitted, () => correlationId),
     });
     const attempt: Attempt = {
       correlationId,

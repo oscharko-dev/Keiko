@@ -28,6 +28,8 @@ function fixture(): {
   settings: ReturnType<typeof createMcpSettingsStore>;
   events: ServerLogEvent[];
   requests: string[];
+  /** The correlation id each request logs under, in request order. */
+  correlations: (string | undefined)[];
   server: McpServerDefinition;
   reopen: () => McpAuthorization;
 } {
@@ -35,6 +37,7 @@ function fixture(): {
   roots.push(stateDir);
   const events: ServerLogEvent[] = [];
   const requests: string[] = [];
+  const correlations: (string | undefined)[] = [];
   const input = {
     stateDir,
     env: { KEIKO_MCP_OAUTH_CREDENTIALS_KEY: randomBytes(32).toString("base64") },
@@ -67,8 +70,9 @@ function fixture(): {
         },
       },
       egress: () => undefined,
-      fetch: (url): Promise<Response> => {
+      fetch: (url, options): Promise<Response> => {
         requests.push(url);
+        correlations.push(options.logContext.correlationId);
         if (url.includes("oauth-protected-resource"))
           return Promise.resolve(
             Response.json({ resource: endpoint, authorization_servers: [issuer] }),
@@ -98,7 +102,7 @@ function fixture(): {
     owners.push(owner);
     return owner;
   };
-  return { owner: make(), settings, events, requests, server, reopen: make };
+  return { owner: make(), settings, events, requests, correlations, server, reopen: make };
 }
 async function started(f: ReturnType<typeof fixture>): Promise<{ id: string; callback: URL }> {
   const result = await f.owner.start("synthetic", "session", () => true, "synthetic-correlation");
@@ -188,6 +192,22 @@ describe("server-owned shared MCP OAuth", () => {
       expect(f.requests).toHaveLength(calls);
     },
   );
+  it("logs each request under the operation that caused it", async () => {
+    const f = fixture();
+    const attempt = await started(f);
+    expect((await fetch(attempt.callback)).status).toBe(200);
+    expect(new Set(f.correlations)).toEqual(new Set(["synthetic-correlation"]));
+    const server = f.settings.read("fixture").servers[0];
+    if (server === undefined) throw new TypeError("Missing fixture server");
+    await f.owner.token(server, "first-run");
+    const signedIn = f.correlations.length;
+    // The access token expired: the cached client refreshes it for the run that asks now.
+    const later = Date.now() + 7_200_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    await f.owner.token(server, "second-run");
+    expect(f.correlations.length).toBeGreaterThan(signedIn);
+    expect(new Set(f.correlations.slice(signedIn))).toEqual(new Set(["second-run"]));
+  });
   it("cannot reuse cached tokens after custody was cleared and generation persistence failed", async () => {
     const f = fixture();
     const attempt = await started(f);

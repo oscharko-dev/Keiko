@@ -178,6 +178,8 @@ function remoteTransport(
         redirect: "manual",
         signal: AbortSignal.any([signal, request.signal]),
         maxResponseBytes: 2 * 1024 * 1024,
+        log: options.log,
+        logContext: { correlationId },
         egress: {
           ...options.egress(),
           allowPrivateNetwork: transport.network === "private",

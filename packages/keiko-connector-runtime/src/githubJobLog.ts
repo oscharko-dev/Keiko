@@ -76,7 +76,7 @@ export interface GitHubJobLogHop {
   readonly deployment: GitHubTargetAdmission["endpoints"]["deployment"];
   readonly addressClass: ConnectorAddressClass;
   readonly egress?: OutboundHttpEgressConfig | undefined;
-  readonly gatewayLog: () => NonNullable<GatewayFetchOptions["log"]>;
+  readonly gatewayLog: () => GatewayFetchOptions["log"];
   readonly fetchImpl?: typeof fetch | undefined;
   readonly correlationId?: string | undefined;
   readonly signal: AbortSignal;

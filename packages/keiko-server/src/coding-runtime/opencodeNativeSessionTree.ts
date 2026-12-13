@@ -364,8 +364,9 @@ async function settleTree(
       if (!(await pause(signal))) break;
     }
   } catch (error) {
-    // The end of the wait cuts the request in flight: that is an unsettled tree, not a failure.
-    if (!signal.aborted) throw error;
+    // The end of the wait cuts the request in flight: that is an unsettled tree, not a failure. An
+    // answer that failed on its own stays one, also when the wait ended meanwhile.
+    if (!signal.aborted || error !== signal.reason) throw error;
   }
   return false;
 }

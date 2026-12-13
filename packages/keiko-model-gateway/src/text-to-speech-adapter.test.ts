@@ -60,6 +60,25 @@ function bodyText(init: RequestInit): string {
 }
 
 describe("requestTextToSpeech", () => {
+  it("logs a failed request under the caller's correlation id", async () => {
+    const events: ModelGatewayLogEvent[] = [];
+    await requestTextToSpeech({
+      endpoint: ENDPOINT,
+      apiKey: SECRET_API_KEY,
+      modelId: "voice-model",
+      input: "Hello",
+      voice: "alloy",
+      timeoutMs: 1_000,
+      correlationId: "voice-0002",
+      log: { write: (event) => events.push(event) },
+      fetchImpl: mockFetch(() => Promise.reject(new TypeError("fetch failed"))),
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({ op: "http.gateway.fetch.failed", correlationId: "voice-0002" }),
+    );
+    expect(JSON.stringify(events)).not.toContain(SECRET_API_KEY);
+  });
+
   it("POSTs JSON to /audio/speech with model, input, voice, instructions, response_format, and auth header", async () => {
     let seenUrl = "";
     let seenMethod = "";

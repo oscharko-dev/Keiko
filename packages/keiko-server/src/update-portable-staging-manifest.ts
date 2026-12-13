@@ -182,7 +182,7 @@ function checksumName(target: UpdatePortableTarget): string {
 }
 
 // What a download takes from its stage: whom its log lines belong to, and when to give up.
-type StageRequest = Pick<PortableUpdateStageInput, "correlationId" | "sessionId" | "signal">;
+type StageRequest = Pick<PortableUpdateStageInput, "correlationId" | "signal">;
 
 function fetchOptions(
   options: PortableUpdateStagerOptions,
@@ -196,7 +196,7 @@ function fetchOptions(
     timeoutMs: UPDATE_DOWNLOAD_TIMEOUT_MS,
     maxResponseBytes: extra.maxBytes,
     log: processServerLogSink(),
-    logContext: { correlationId: stage.correlationId ?? stage.sessionId },
+    logContext: { correlationId: stage.correlationId },
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
     ...(egress === undefined ? {} : { egress }),
     ...(stage.signal === undefined ? {} : { signal: stage.signal }),

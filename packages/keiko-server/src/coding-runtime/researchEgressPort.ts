@@ -27,6 +27,7 @@
 // Every failure drops the response body and returns a bare `failed`; every fail-closed denial and
 // every success emits a content-free `research-performed` event (byte count + outcome only — never
 // the page, the URL, the path, or the query).
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 import type {
@@ -95,6 +96,8 @@ export interface ResearchEgressPortDeps {
   // `denyLoopback`. Resolved per request so runtime config updates are honored immediately.
   readonly gatewayEgress: () => OutboundHttpEgressConfig | undefined;
   readonly emitEvent: (event: CodingWorkbenchRuntimeEvent) => void;
+  /** Receives the transport lines of each research request, under its run. */
+  readonly activityLog: ServerLogSink;
   // Invoked when no live grant covers the requested host (#2387 approval loop): the composition
   // raises a `network-egress` permission request for the exact URL so an operator approval can mint
   // the grant. The fetch itself still fails closed on this call — the model retries after approval.
@@ -444,10 +447,7 @@ async function safeFetch(
     expiry.dispose();
   };
   try {
-    const response = await ctx.fetchImpl(
-      url.toString(),
-      buildFetchOptions(ctx, state.cfg, combined),
-    );
+    const response = await ctx.fetchImpl(url.toString(), buildFetchOptions(ctx, state, combined));
     return { ok: true, response, release: disposeAll };
   } catch {
     // Any transport-class failure (blocked target, DNS, TLS, timeout, redirect-policy) fails the
@@ -502,15 +502,17 @@ function expiryAbort(expiresAtMs: number, nowMs: number): ExpiryAbort {
 
 function buildFetchOptions(
   ctx: ResearchEgressContext,
-  cfg: OutboundHttpEgressConfig,
+  state: ResearchFollowState,
   signal: AbortSignal | undefined,
 ): GatewayFetchOptions {
   return {
     method: "GET",
     headers: { ...RESEARCH_HEADERS },
-    egress: cfg,
+    egress: state.cfg,
     timeoutMs: ctx.config.timeoutMs,
     maxResponseBytes: ctx.config.maxReadBytes,
+    log: ctx.deps.activityLog,
+    logContext: { correlationId: state.runId },
     ...(signal === undefined ? {} : { signal }),
   };
 }
