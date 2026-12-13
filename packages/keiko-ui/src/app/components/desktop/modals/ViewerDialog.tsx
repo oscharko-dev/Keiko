@@ -55,12 +55,14 @@ function useInitialFocus(
   return useMemo(
     () => ({
       get current(): HTMLElement | null {
-        return dialog.current?.querySelector<HTMLElement>("[data-viewer-scroll]") ?? dialog.current;
+        return dialog.current?.querySelector<HTMLElement>(VIEWER_SCROLL_SELECTOR) ?? dialog.current;
       },
     }),
     [dialog],
   );
 }
+
+const VIEWER_SCROLL_SELECTOR = "[data-viewer-scroll]";
 
 /**
  * A viewer whose content loads after it opened (a file preview, a Files Git diff) mounts its scroll
@@ -71,15 +73,25 @@ function useInitialFocus(
 function useFocusLateScrollRegion(dialog: RefObject<HTMLDialogElement | null>): void {
   useEffect(() => {
     const frame = dialog.current;
-    if (frame === null) return;
+    if (frame === null || frame.querySelector(VIEWER_SCROLL_SELECTOR) !== null) return;
+    // Watches only until the region arrives, or until the person moves focus themselves: a later
+    // mutation never pulls focus back into the region.
+    const stop = (): void => {
+      observer.disconnect();
+      frame.removeEventListener("focusin", onFocusIn);
+    };
+    const onFocusIn = (event: FocusEvent): void => {
+      if (event.target !== frame) stop();
+    };
     const observer = new MutationObserver(() => {
-      if (frame.ownerDocument.activeElement !== frame) return;
-      frame.querySelector<HTMLElement>("[data-viewer-scroll]")?.focus({ preventScroll: true });
+      const region = frame.querySelector<HTMLElement>(VIEWER_SCROLL_SELECTOR);
+      if (region === null) return;
+      stop();
+      if (frame.ownerDocument.activeElement === frame) region.focus({ preventScroll: true });
     });
     observer.observe(frame, { childList: true, subtree: true });
-    return (): void => {
-      observer.disconnect();
-    };
+    frame.addEventListener("focusin", onFocusIn);
+    return stop;
   }, [dialog]);
 }
 

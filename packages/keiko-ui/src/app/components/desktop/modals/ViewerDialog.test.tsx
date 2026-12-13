@@ -138,4 +138,43 @@ describe("ViewerDialog", () => {
     await screen.findByRole("region", { name: "File preview: late.ts" });
     expect(close).toHaveFocus();
   });
+
+  it("never pulls a focus back into the region on a later content change", async () => {
+    let grow: () => void = () => undefined;
+    function GrowingPreview(): ReactNode {
+      const [rows, setRows] = useState(0);
+      useEffect(() => {
+        grow = (): void => {
+          setRows((count) => count + 1);
+        };
+      }, []);
+      return rows === 0 ? null : (
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        <section aria-label="File preview: late.ts" tabIndex={0} {...VIEWER_SCROLL_REGION}>
+          {Array.from({ length: rows }, (_, row) => (
+            <p key={row}>row {row}</p>
+          ))}
+        </section>
+      );
+    }
+    render(
+      <ViewerDialog title="late.ts" closeLabel="Close preview" onClose={vi.fn()}>
+        <GrowingPreview />
+      </ViewerDialog>,
+    );
+    const viewer = screen.getByRole("dialog", { name: "late.ts" });
+    await waitFor(() => {
+      expect(viewer).toHaveFocus();
+    });
+    grow();
+    const region = await screen.findByRole("region", { name: "File preview: late.ts" });
+    await waitFor(() => {
+      expect(region).toHaveFocus();
+    });
+    // The person clicks blank space in the window: focus returns to the frame and stays there.
+    viewer.focus();
+    grow();
+    await screen.findByText("row 1");
+    expect(viewer).toHaveFocus();
+  });
 });

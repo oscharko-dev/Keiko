@@ -62,6 +62,15 @@ describe("opencode-release-watch-issue", () => {
     ]);
   });
 
+  it("still owns its issue after a web edit turned the body's line ends into CRLF", async () => {
+    const { api, writes } = fakeApi([[issue(4, { body: `${WATCH_MARKER}\r\nedited` })]]);
+    expect(await upsert(api, { title: "t", body: `${WATCH_MARKER}\nb` })).toEqual({
+      action: "updated",
+      number: 4,
+    });
+    expect(writes).toHaveLength(1);
+  });
+
   it("files the issue when the workflow owns none", async () => {
     const { api, writes } = fakeApi([[issue(1, { user: { login: "someone" } })]]);
     expect(await upsert(api, { title: "t", body: `${WATCH_MARKER}\nb` })).toEqual({

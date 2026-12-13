@@ -27,7 +27,7 @@ export function ownedWatchIssue(entry) {
     entry.state === "open" &&
     entry.user?.login === WATCH_AUTHOR &&
     typeof entry.body === "string" &&
-    entry.body.split("\n", 1)[0] === WATCH_MARKER &&
+    entry.body.split(/\r?\n/u, 1)[0] === WATCH_MARKER &&
     Number.isSafeInteger(entry.number)
   );
 }
