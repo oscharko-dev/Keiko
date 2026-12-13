@@ -1345,8 +1345,9 @@ interface DesktopChatStreamState {
 function writeGitChangeDescriptionStream(
   ctx: RouteContext,
   response: DesktopChatSendResponse,
+  hold: QueuedStreamHold,
 ): HandlerOutcome {
-  openSseResponse(ctx.res, { openFrame: false });
+  if (!hold.opened()) openSseResponse(ctx.res, { openFrame: false });
   const assistant = response.messages.find((message) => message.role === "assistant");
   if (assistant !== undefined) {
     writeTerminalFrame(ctx, sseMessage({ event: "token", data: { text: assistant.content } }));
@@ -1357,32 +1358,65 @@ function writeGitChangeDescriptionStream(
   return STREAMING;
 }
 
+// A Git-connected turn writes the change description and waits through a slow gateway like every
+// Chat turn (owner decision 2026-12-12): its stream opens while it waits, or at once when the
+// gateway reports a retry, keeps the heartbeat, and carries the calm `model-status` notice.
 async function runGitChangeDescriptionStream(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   start: Extract<DesktopChatStreamPreparation, { readonly kind: "ready" }>,
   controller: AbortController,
 ): Promise<HandlerOutcome> {
-  const result = await runSerializedChatTurn(
-    deps,
-    start.parsed.request.chatId,
-    controller.signal,
-    async () => {
-      const prepared = validateCurrentDesktopChatSend(start.parsed, deps);
-      if ("status" in prepared) return prepared;
-      const denial =
-        chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP) ??
-        admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
-      return denial ?? persistGitChangeDescriptionTurn(ctx, deps, prepared, controller.signal);
-    },
-    controller,
-  );
-  if (result === CHAT_TURN_WAIT_CANCELLED) {
-    return { status: 499, body: errorBody("REQUEST_CANCELLED", "Request was cancelled.") };
+  const hold = holdQueuedChatStream(ctx, controller);
+  const waitPolicy = chatModelWaitTrace(
+    (state) => hold.openNow() && writeModelStatusFrame(ctx, controller, state),
+    ctx.correlationId,
+  ).policy;
+  try {
+    const result = await runSerializedChatTurn(
+      deps,
+      start.parsed.request.chatId,
+      controller.signal,
+      async () => {
+        const prepared = validateCurrentDesktopChatSend(start.parsed, deps);
+        if ("status" in prepared) return prepared;
+        const denial =
+          chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP) ??
+          admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
+        return (
+          denial ??
+          persistGitChangeDescriptionTurn(ctx, deps, prepared, controller.signal, waitPolicy)
+        );
+      },
+      controller,
+    );
+    return gitChangeDescriptionOutcome(ctx, deps, hold, result, controller.signal);
+  } catch (error) {
+    // Headers are committed once the stream opened: the failure ends it with a redacted frame.
+    if (!hold.opened()) throw error;
+    return writeQueuedStreamFailure(ctx, deps, error);
+  } finally {
+    hold.settle();
   }
-  return result.status === 200
-    ? writeGitChangeDescriptionStream(ctx, result.body as DesktopChatSendResponse)
-    : result;
+}
+
+function gitChangeDescriptionOutcome(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  hold: QueuedStreamHold,
+  result: HandlerOutcome | typeof CHAT_TURN_WAIT_CANCELLED,
+  signal: AbortSignal,
+): HandlerOutcome {
+  if (result === CHAT_TURN_WAIT_CANCELLED) {
+    if (!hold.opened()) {
+      return { status: 499, body: errorBody("REQUEST_CANCELLED", "Request was cancelled.") };
+    }
+    writeQueuedStreamCancellation(ctx, deps, signal);
+    return STREAMING;
+  }
+  return result !== STREAMING && result.status === 200
+    ? writeGitChangeDescriptionStream(ctx, result.body as DesktopChatSendResponse, hold)
+    : queuedStreamOutcome(ctx, hold, result);
 }
 
 async function runDesktopChatStream(

@@ -16,6 +16,11 @@ export const QUEUED_STREAM_OPEN_MS = 10_000;
 export interface QueuedStreamHold {
   /** Whether the stream opened while the turn still waited. */
   readonly opened: () => boolean;
+  /**
+   * Opens the stream now (a wait notice must reach the window before the open timer fires).
+   * Returns whether the stream is open; a cancelled or already answered request stays closed.
+   */
+  readonly openNow: () => boolean;
   /** Ends the hold: the turn's own stream (or its outcome) takes over. Idempotent. */
   readonly settle: () => void;
 }
@@ -27,11 +32,18 @@ export function holdQueuedChatStream(
   log?: Pick<ProcessServerLogSink, "write">,
 ): QueuedStreamHold {
   let opened = false;
+  let settled = false;
   let stopHeartbeat: (() => void) | undefined;
   const heldSince = Date.now();
-  const timer = setTimeout(() => {
-    if (controller.signal.aborted || ctx.res.headersSent || isDetachedRequestResponse(ctx.res))
-      return;
+  const open = (): boolean => {
+    if (opened) return true;
+    if (
+      settled ||
+      controller.signal.aborted ||
+      ctx.res.headersSent ||
+      isDetachedRequestResponse(ctx.res)
+    )
+      return false;
     openSseResponse(ctx.res, { correlationId: ctx.correlationId, openFrame: false });
     opened = true;
     stopHeartbeat = startSseHeartbeat(ctx.res, undefined, undefined, {
@@ -40,10 +52,17 @@ export function holdQueuedChatStream(
     });
     // The measured wait: a timer that fires late under load says so.
     recordQueuedChatStream(ctx.correlationId, Math.max(0, Date.now() - heldSince), log);
-  }, openAfterMs);
+    return true;
+  };
+  const timer = setTimeout(open, openAfterMs);
   return {
     opened: (): boolean => opened,
+    openNow: (): boolean => {
+      clearTimeout(timer);
+      return open();
+    },
     settle: (): void => {
+      settled = true;
       clearTimeout(timer);
       stopHeartbeat?.();
       stopHeartbeat = undefined;

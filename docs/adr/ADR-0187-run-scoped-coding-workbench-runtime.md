@@ -39,7 +39,11 @@ live.
 
 Several Workbenches may work in the same repository, and Keiko creates no worktree for them
 automatically. A change that would pull a workspace from under another slot's executing run is
-refused: pausing it, handing it off, or switching the branch of a shared Local checkout.
+refused: pausing it, handing it off, or switching the branch of a shared Local checkout. Every
+branch change of a shared Local checkout (the Git Client's switch and a run's governed task branch)
+takes one claim on that checkout (`workbench-checkout.ts`): it is refused while another slot's run
+uses the checkout and held until the change has settled, so no slot starts in, selects or switches
+that checkout meanwhile. A separate worktree is another checkout.
 
 This step changes nothing for one Workbench, and the seam is the only place that knows that more
 than one Workbench exists.

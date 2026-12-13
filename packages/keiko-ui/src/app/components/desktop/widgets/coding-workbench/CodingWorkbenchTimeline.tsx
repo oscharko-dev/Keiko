@@ -546,15 +546,18 @@ function modelStepKey(
   return `${feed?.runId ?? "run"}:${turn.turnId}:${String(settled.length)}`;
 }
 
+// While the first prompt waits for its MCP servers to start, the model has not been asked yet, so
+// its measurement (the slow notice's clock and the first-token time) starts only once they started.
 function useRunModelSpeed(
   feed: UseCodingWorkbenchSafeActivityResult["feed"],
   texts: ModelTextsView,
   generating: boolean,
+  mcpStarting: boolean,
 ): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
   const waitKey = awaitedFirstStep(feed, generating);
   const stepKey = modelStepKey(feed, generating);
   const modelSpeed = useModelSpeed({
-    active: stepKey !== undefined,
+    active: stepKey !== undefined && !(mcpStarting && waitKey !== undefined),
     answerKey: stepKey,
     chars: openMessageChars(feed, openMessageId(feed, generating), texts),
   });
@@ -574,9 +577,14 @@ function RunModelProgress({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const texts = useContext(ModelTextsContext);
-  const { waitKey, modelSpeed } = useRunModelSpeed(activity.feed, texts, generating);
   // Selected MCP servers still starting: the first prompt waits for them, not for the model.
   const startingMcp = generating ? runStartingMcpServers(events, events.at(-1)?.runId) : 0;
+  const { waitKey, modelSpeed } = useRunModelSpeed(
+    activity.feed,
+    texts,
+    generating,
+    startingMcp > 0,
+  );
   if (waitKey !== undefined && startingMcp > 0)
     return <StartingMcpWait count={startingMcp} t={t} />;
   return (

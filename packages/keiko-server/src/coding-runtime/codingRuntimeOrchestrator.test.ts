@@ -114,6 +114,7 @@ import {
   type ActivityLogOperationRegistration,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { TaskWorkspaceError } from "../task-workspace/errors.js";
+import { claimWorkbenchCheckout, workbenchCheckoutHeld } from "../workbench-checkout.js";
 import { CODING_WORKBENCH_RUNTIME_ORIGINS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 type OptionalOrchestratorDeps = Pick<
@@ -11431,6 +11432,27 @@ describe("native session continuity requested by a start", () => {
         failureCode: "active-run-conflict",
       });
       expect(f.manager.start).not.toHaveBeenCalled();
+    });
+
+    // Codex review of #4681: a run's governed task branch switches the shared checkout under the
+    // same claim as the Git Client, so a start that races into that step is refused the same way.
+    it("refuses a start while another Workbench's governed task branch holds the checkout", async () => {
+      const f = fixtureFrom({
+        activeRoot: () => ACTIVE_REPOSITORY_ROOT,
+        checkoutHeld: workbenchCheckoutHeld,
+      });
+      const claim = claimWorkbenchCheckout(ACTIVE_REPOSITORY_ROOT, () => false, undefined);
+      if (claim === "refused") throw new Error("the fixture could not claim the checkout");
+      try {
+        expect(await f.orchestrator.start(start)).toMatchObject({
+          ok: false,
+          failureCode: "active-run-conflict",
+        });
+        expect(f.manager.start).not.toHaveBeenCalled();
+      } finally {
+        claim();
+      }
+      expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
     });
 
     // Codex review of #4681: the lease was checked on the source repository, so a managed task in

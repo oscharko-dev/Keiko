@@ -28,6 +28,7 @@ import {
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { wakeHostBesideOtherWorkbenches } from "./codingRuntimeControlPlane.js";
 import {
   createRetainedSessionStore,
   retainedSessionKey,
@@ -275,6 +276,50 @@ describe("waking a task when its schedule is due", () => {
       ok: true,
       schedules: [{ id: "aut_a", wait }],
     });
+  });
+
+  // Review 4903528448: slot 0's listing reads the live rows of the Workbench that holds the task.
+  it("lists another Workbench's live rows for a task that Workbench holds", () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    const liveRows: readonly RetainedSchedule[] = [
+      {
+        id: "aut_a",
+        status: "done",
+        cadence: "at",
+        runCount: 1,
+        failures: 0,
+        prompt: PROMPT,
+        consentMode: "governed-assist",
+      },
+    ];
+    let holder: "slot-1" | "none" = "slot-1";
+    // Slot 0 holds nothing itself: its own live reader answers `undefined`.
+    const slotZero = wakeHostBesideOtherWorkbenches(scriptedHost(h.state, h.starts), {
+      liveTaskIdsElsewhere: () => (holder === "slot-1" ? [TASK] : []),
+      liveSchedulesElsewhere: (taskId: string) =>
+        holder === "slot-1" && taskId === TASK ? liveRows : undefined,
+    } as never);
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host: slotZero,
+    });
+
+    expect(wakes.list(TASK, "corr-list-slot-1")).toEqual({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "done", cadence: "at", runCount: 1 }],
+    });
+    holder = "none";
+    expect(wakes.list(TASK, "corr-list-slot-free")).toMatchObject({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "active", runCount: 0 }],
+    });
+    expect(lines(h, "coding-runtime.schedule.control").map((line) => line.scheduleSource)).toEqual([
+      "live",
+      "retained",
+    ]);
   });
 
   it("lists the holding run's live rows, not the copy retained before that run", () => {

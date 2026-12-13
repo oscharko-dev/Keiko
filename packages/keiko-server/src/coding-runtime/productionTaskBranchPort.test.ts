@@ -127,6 +127,26 @@ describe("the workspace side of a governed task branch (#3907)", () => {
     expect(branches.latest("run-branch")).toBeUndefined();
   });
 
+  // #4681: the shared-checkout claim is asked for this run's own workspace, and a port composed
+  // without one offers no claim rather than an always-granted one.
+  it("asks the shared-checkout claim for this run's own workspace", () => {
+    const release = vi.fn();
+    const claims: string[] = [];
+    const port = createProductionTaskBranchPort({
+      workspaceId: "local:one",
+      lifecycle: { admitTaskBranch: () => "admitted", adoptTaskBranch: () => ({}) as never },
+      branches: createGovernedTaskBranches(),
+      authority: { rebindGitDeliveryBranch: () => vi.fn() },
+      claimCheckout: (workspaceId, correlationId) => {
+        claims.push(`${workspaceId}:${String(correlationId)}`);
+        return workspaceId === "local:one" ? release : "refused";
+      },
+    });
+    expect(port?.claimCheckout?.("corr-1")).toBe(release);
+    expect(claims).toEqual(["local:one:corr-1"]);
+    expect(fixture().port?.claimCheckout).toBeUndefined();
+  });
+
   it("offers no port when the lifecycle cannot admit or adopt a task branch", () => {
     const branches = createGovernedTaskBranches();
     const authority = { rebindGitDeliveryBranch: (): undefined => undefined };

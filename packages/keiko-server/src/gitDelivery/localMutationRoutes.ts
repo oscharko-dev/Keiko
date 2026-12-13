@@ -32,11 +32,7 @@ import {
   type GitDeliveryExecutionSeams,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
-import {
-  holdWorkbenchCheckout,
-  logWorkbenchCheckoutRefused,
-  workbenchRunsInCheckout,
-} from "../workbench-checkout.js";
+import { claimWorkbenchCheckout, workbenchRunsInCheckout } from "../workbench-checkout.js";
 import {
   gitDeliveryAuthorityDenial,
   logGitDeliveryAuthorityAdmission,
@@ -450,16 +446,11 @@ function holdCheckoutForSwitch(
   correlationId: string | undefined,
 ): (() => void) | "refused" | undefined {
   if (command.kind !== "branch-switch") return undefined;
-  if (workbenchRunsInCheckout(deps, repositoryRoot)) {
-    logWorkbenchCheckoutRefused("workbench-run-active", correlationId);
-    return "refused";
-  }
-  const release = holdWorkbenchCheckout(repositoryRoot);
-  if (release === undefined) {
-    logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
-    return "refused";
-  }
-  return release;
+  return claimWorkbenchCheckout(
+    repositoryRoot,
+    (root) => workbenchRunsInCheckout(deps, root),
+    correlationId,
+  );
 }
 
 // The Git Client's own closed answer for "another operation uses this repository": a failed local

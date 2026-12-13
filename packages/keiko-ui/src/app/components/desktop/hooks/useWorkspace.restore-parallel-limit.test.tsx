@@ -13,7 +13,18 @@ const WORKSPACE_STORAGE_KEY = "keiko.workspace.v4";
 const CONNECTION_STORAGE_KEY = "keiko.conns.v1";
 
 function chatWindow(id: string, x: number, z: number): AppWindow {
-  return { id, type: "chat", x, y: 40, w: 500, h: 360, z, cfg: {}, max: false, zoom: 1 };
+  return {
+    id,
+    type: "chat",
+    x,
+    y: 40,
+    w: 500,
+    h: 360,
+    z,
+    cfg: { title: `Chat ${id}` },
+    max: false,
+    zoom: 1,
+  };
 }
 
 function Harness({
@@ -90,5 +101,25 @@ describe("restoring a layout at the parallel-session limit", () => {
     view.rerender(<Harness limit={2} onTypeLimit={onTypeLimit} />);
     await waitFor(() => expect(chatIds()).toEqual(["chat-2", "chat-3"]));
     expect(onTypeLimit).toHaveBeenCalledWith("chat", 2);
+  });
+
+  it("keeps one Chat when the server limit drops to 1 after hydration and brings the others back intact", async () => {
+    const onTypeLimit = vi.fn();
+    const view = render(<Harness limit={5} onTypeLimit={onTypeLimit} />);
+    await waitFor(() => expect(chatIds()).toEqual(["chat-1", "chat-2", "chat-3"]));
+    view.rerender(<Harness limit={1} onTypeLimit={onTypeLimit} />);
+    await waitFor(() => expect(chatIds()).toEqual(["chat-3"]));
+    expect(onTypeLimit).toHaveBeenCalledWith("chat", 1);
+    expect(onTypeLimit).toHaveBeenCalledTimes(1);
+
+    // Nothing is lost: closing the open Chat frees the slot and a paste restores the
+    // most recent waiting Chat verbatim (its id keeps its chat record and draft).
+    fireEvent.click(screen.getByRole("button", { name: "close top chat" }));
+    await waitFor(() => expect(chatIds()).toEqual([]));
+    fireEvent.click(screen.getByRole("button", { name: "paste" }));
+    await waitFor(() => expect(chatIds()).toHaveLength(1));
+    const restored = (JSON.parse(screen.getByTestId("wins").textContent ?? "[]") as AppWindow[])[0];
+    expect(restored?.cfg).toEqual({ title: `Chat ${restored?.id ?? ""}` });
+    expect(["chat-1", "chat-2"]).toContain(restored?.id);
   });
 });

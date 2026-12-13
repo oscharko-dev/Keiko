@@ -1327,6 +1327,18 @@ describe("lifecycle actions under a live run", () => {
     expect(fixture.selectLocal).toHaveBeenCalledOnce();
   });
 
+  // #4681: a pause or a handoff never touches a Local checkout, which other Workbenches may share
+  // and whose branch only the shared-checkout claim may change: the lifecycle refuses both outright.
+  it.each(["pause", "handoff"])("never lets %s take a Local checkout", async (action) => {
+    await liveRunFixture();
+    const local = (await (await postLocal()).json()) as {
+      readonly active: { readonly instance: { readonly workspaceId: string } };
+    };
+    const response = await act(local.active.instance.workspaceId, action);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "ILLEGAL_TRANSITION" } });
+  });
+
   it("refuses to switch a checkout another Workbench's run names by another spelling", async () => {
     const { fixture } = await liveRunFixture();
     const alias = join(mkdtempSync(join(tmpdir(), "keiko-checkout-alias-")), "repo");

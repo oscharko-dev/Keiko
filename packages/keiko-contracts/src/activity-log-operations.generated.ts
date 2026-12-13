@@ -20156,7 +20156,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["workbench-run-active", "git-mutation-in-flight"],
+        values: ["workbench-run-active", "git-mutation-in-flight", "workspace-not-local"],
       },
     },
     causal: "correlation",

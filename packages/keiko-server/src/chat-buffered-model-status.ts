@@ -3,7 +3,7 @@ import type { DesktopChatModelStatusView } from "@oscharko-dev/keiko-contracts/b
 import type { GatewayRetryObserver } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
-import { chatModelWaitTrace } from "./chat-model-wait.js";
+import { chatModelWaitTrace, type ChatModelWaitPolicy } from "./chat-model-wait.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { errorBody } from "./route-error.js";
 import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
@@ -174,6 +174,25 @@ export function withBufferedChatModelStatusRequest(
     },
     deps,
   );
+}
+
+/**
+ * The wait policy of a buffered Chat call that reaches the gateway directly rather than through a
+ * model port (the Git-connected change description): the outage window, plus the request's status
+ * when the window named a key.
+ */
+export function bufferedChatWaitPolicy(
+  deps: Pick<UiHandlerDeps, "store">,
+  request: IncomingMessage,
+  correlationId: string | undefined,
+): ChatModelWaitPolicy {
+  const statusKey = chatModelStatusKey(request);
+  return {
+    outagePolicy: "outage-window",
+    ...(statusKey === undefined
+      ? {}
+      : { retryObserver: bufferedChatModelStatusObserver(deps.store, statusKey, correlationId) }),
+  };
 }
 
 /** A buffered Chat request's deps: its Markdown-skill authority and its model status. */

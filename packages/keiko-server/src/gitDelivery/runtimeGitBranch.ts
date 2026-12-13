@@ -57,6 +57,13 @@ export interface RuntimeGitTaskBranchPort {
    * nothing stays half-moved either way.
    */
   readonly adopt: (adoption: RuntimeGitTaskBranchAdoption) => boolean;
+  /**
+   * Holds the run's shared Local checkout for the whole step (create, switch, adopt or switch back)
+   * and returns its release, or `"refused"` while another Workbench's run uses that checkout or
+   * another branch change holds it (workbench-checkout.ts). A port without it serves a workspace no
+   * other Workbench can share.
+   */
+  readonly claimCheckout?: (correlationId: string | undefined) => (() => void) | "refused";
 }
 
 export interface RuntimeGitBranchInput {
@@ -334,9 +341,17 @@ export async function runTaskBranch(input: RuntimeGitBranchInput): Promise<Codin
   const name = input.branchName;
   const refusal = taskBranchAskRefusal(input);
   if (refusal !== undefined) return branchResult("blocked", refusal, name);
-  const existing = await existingBranch(input);
-  if (existing === "elsewhere") return branchResult("blocked", "branch-exists", name);
-  const stepped = await createAndSwitch(input, existing);
-  if (!stepped.done) return stepped.result;
-  return adoptOrRestore(input);
+  // The checkout is claimed in the same synchronous turn as the scope check above and held until
+  // the step has settled, so no other Workbench starts in it, selects it or switches it meanwhile.
+  const claim = input.port?.claimCheckout?.(input.context.correlationId);
+  if (claim === "refused") return branchResult("blocked", "preflight-block", name);
+  try {
+    const existing = await existingBranch(input);
+    if (existing === "elsewhere") return branchResult("blocked", "branch-exists", name);
+    const stepped = await createAndSwitch(input, existing);
+    if (!stepped.done) return stepped.result;
+    return await adoptOrRestore(input);
+  } finally {
+    claim?.();
+  }
 }

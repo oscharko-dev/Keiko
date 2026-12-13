@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
   bufferedChatModelStatusObserver,
+  bufferedChatWaitPolicy,
   CHAT_MODEL_STATUS_KEY_HEADER,
   readBufferedChatModelStatus,
   withBufferedChatModelStatus,
@@ -90,5 +91,23 @@ describe("buffered Chat model status", () => {
     const scoped = withBufferedChatModelStatusRequest(deps, request(FIRST), undefined);
     expect(scoped.modelPortFactory).not.toBe(factory);
     expect(derivedSource(scoped.modelPortFactory)).toBe(factory);
+  });
+
+  // Review 4903487412: the Git-connected description calls the gateway directly, not a model port.
+  it("gives a direct gateway call the outage window and the request's status", () => {
+    const store = {};
+    const keyed = {
+      headers: { [CHAT_MODEL_STATUS_KEY_HEADER]: FIRST },
+    } as unknown as IncomingMessage;
+    const policy = bufferedChatWaitPolicy({ store } as unknown as UiHandlerDeps, keyed, undefined);
+    expect(policy.outagePolicy).toBe("outage-window");
+    policy.retryObserver?.(RETRY);
+    expect(readBufferedChatModelStatus(store, FIRST).state).toBe("retrying");
+    policy.retryObserver?.(ANSWERED);
+    expect(readBufferedChatModelStatus(store, FIRST).state).toBe("waiting");
+    const unkeyed = { headers: {} } as unknown as IncomingMessage;
+    expect(
+      bufferedChatWaitPolicy({ store } as unknown as UiHandlerDeps, unkeyed, undefined),
+    ).toEqual({ outagePolicy: "outage-window" });
   });
 });
