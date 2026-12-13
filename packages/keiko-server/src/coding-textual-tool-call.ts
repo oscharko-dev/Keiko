@@ -515,7 +515,7 @@ const TOOL_CALL_KEY = /"(?:name|tool|tool_name|function|function_name|arguments|
 /**
  * Holds back a live answer that may turn out to be a tool call written as text. A detected call must
  * be essentially the whole answer (`MIN_MARKUP_SHARE`), and a turn whose prose already reached the
- * runtime is never retried (`retry-skipped`), so an answer is held while nothing but whitespace has
+ * runtime is never retried (`retry-skipped`, it fails instead), so an answer is held while nothing but whitespace has
  * been forwarded. It is held from its first non-whitespace text when that is a code fence, a `{` or
  * `[`, or a `<` naming an advertised tool, a wrapper tag or `function=`. Local models also write a
  * short preface first ("Ok." and then the call), so any other first line of at most

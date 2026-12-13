@@ -13248,7 +13248,7 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     expect(liveText(liveRun.body)).toBe(content);
   });
 
-  it("passes the final live attempt through when its prose already reached the runtime, so nothing is duplicated", async () => {
+  it("fails the final live attempt as an invalid tool call when its prose already reached the runtime", async () => {
     const preface = "I will run the tests now, then report what they say. ".repeat(4);
     const last = `${preface}\n<shell command="${"npm test ".repeat(300)}" />`;
     const { body, seq, sink } = await live([
@@ -13258,28 +13258,38 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     ]);
 
     expect(seq.requests).toHaveLength(3);
-    expect(liveText(body)).toBe(last);
+    // The prose already shown stays and is not repeated; the turn ends with an error, not an answer.
+    expect(liveText(body).startsWith(preface)).toBe(true);
+    expect(liveText(body).split(preface)).toHaveLength(2);
+    expect(body).not.toContain('"finish_reason":"stop"');
+    expect(body).not.toContain('"tool_calls"');
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
-      outcome: "accepted",
+      outcome: "failed",
       textualToolCallRecovery: "retry-exhausted",
       textualToolCallRetries: 2,
     });
-    expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")).toBeUndefined();
+    expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")?.extra).toMatchObject({
+      failureCode: "invalid-tool-call",
+    });
   });
 
-  it("passes a live turn through when a long first line already reached the runtime, so nothing is duplicated", async () => {
+  it("fails a live turn as an invalid tool call when a long first line already reached the runtime, so nothing is duplicated", async () => {
     const preface = "I will run the tests now, then report what they say. ".repeat(4);
     expect(preface.length).toBeGreaterThan(160);
     const markup = `${preface}\n<shell command="${"npm test ".repeat(300)}" />`;
     const { body, seq, sink } = await live([textual(markup), nativeCall()]);
 
     expect(seq.requests).toHaveLength(1);
-    expect(liveText(body)).toBe(markup);
+    expect(liveText(body).startsWith(preface)).toBe(true);
     expect(body).not.toContain('"tool_calls"');
+    expect(body).not.toContain('"finish_reason":"stop"');
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
-      outcome: "accepted",
+      outcome: "failed",
       textualToolCallRecovery: "retry-skipped",
       textualToolCallRetries: 0,
+    });
+    expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")?.extra).toMatchObject({
+      failureCode: "invalid-tool-call",
     });
   });
 

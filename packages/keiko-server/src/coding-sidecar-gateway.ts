@@ -987,9 +987,9 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
     ...OUTPUT_REPAIR_FIELDS,
     // Live defect M-1: the model wrote its tool call as text and the gateway re-requested it. Present
     // only on a turn that needed the recovery: `retried-native` when a retry ended without markup,
-    // `retry-exhausted` when the retries were spent: the call then fails as an invalid tool call,
-    // `retry-skipped` when prose had already reached the runtime so a retry would have duplicated it
-    // (the response passes through), `retry-interrupted` when a retry failed or was cancelled. The
+    // `retry-exhausted` when the retries were spent, `retry-skipped` when prose had already reached
+    // the runtime so a retry would have duplicated it — both then fail as an invalid tool call, the
+    // prose already shown kept — and `retry-interrupted` when a retry failed or was cancelled. The
     // retry count is the number of extra model requests; the markup itself is never recorded.
     textualToolCallRecovery: {
       type: "string",
@@ -4782,39 +4782,37 @@ async function settleTerminalResponse(
 }
 
 // A turn that wrote its tool call as text is asked for again, unless the retries are spent or text
-// already reached the runtime: a retry after forwarded prose would deliver that prose and then the
-// retry's output, so the response passes through instead (the safer of the two, `retry-skipped`).
+// already reached the runtime (a retry would then duplicate that prose): either way it then fails
+// as an invalid tool call (`retry-exhausted`, `retry-skipped`) and never passes through as an answer.
 async function settleTextualRecovery(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<"retry" | "deliver" | "stop"> {
   const { state } = session.recovery;
   if (textualToolCallForm(response, state.tools) !== undefined) {
-    if (await settleTextualAnswer(session, response)) return "retry";
-  } else if (state.retries > 0) state.outcome = "retried-native";
+    await settleTextualAnswer(session, response);
+    return "retry";
+  }
+  if (state.retries > 0) state.outcome = "retried-native";
   return (await flushHeldText(session)) ? "deliver" : "stop";
 }
 
-// An answer that wrote its tool call as text: true when a retry started. Once the retries are spent
-// and nothing reached the runtime yet, the call fails as an invalid tool call, so a run never
-// settles as a success on a call that never ran; after forwarded prose it passes through.
+// An answer that wrote its tool call as text: it is asked for again, or fails. A call that cannot be
+// asked for again — its retries are spent, or prose of this attempt already reached the runtime, so
+// a retry would duplicate it — fails as an invalid tool call, so a run never settles as a success on
+// a call that never ran. The prose already shown stays; markup still held is dropped, so the failure
+// path forwards nothing more of this attempt; its measured usage still settles there.
 async function settleTextualAnswer(
   session: GatewayStreamSession,
   response: NormalizedResponse,
-): Promise<boolean> {
+): Promise<void> {
   const { state, proseForwarded } = session.recovery;
-  if (state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES && !proseForwarded) {
+  const retriesLeft = state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES;
+  if (retriesLeft && !proseForwarded) {
     await startTextualToolCallRetry(session, response);
-    return true;
+    return;
   }
-  if (state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES) {
-    state.outcome = "retry-skipped";
-    return false;
-  }
-  state.outcome = "retry-exhausted";
-  if (proseForwarded) return false;
-  // Drops the held markup, so the failure path forwards nothing of this attempt; its measured usage
-  // still settles there.
+  state.outcome = retriesLeft ? "retry-skipped" : "retry-exhausted";
   session.recovery.hold.restart(false);
   state.exhausted = response;
   throw textualToolCallUnrecovered();
