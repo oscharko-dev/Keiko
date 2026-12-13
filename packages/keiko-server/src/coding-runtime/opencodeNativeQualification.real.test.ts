@@ -5195,7 +5195,6 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
       taskAdmitted: (): boolean => true,
       taskOwned: (): boolean => true,
       liveTaskId: (): undefined => undefined,
-      serial: <T>(work: () => T): Promise<T> => Promise.resolve(work()),
       start: (plan: ScheduledWakePlan): Promise<ScheduledWakeStart> => {
         seen.starts.push(plan);
         // The wake path is reached only after the automation is due; the runtime has not fired it.

@@ -1006,6 +1006,7 @@ export interface OpenCodeRunPort {
 interface PreparedRun {
   mcpRecovery?: Promise<void> | undefined;
   nativeMutationTurnBound?: boolean | undefined;
+  readonly mcpAuthorizationLifetime: AbortController;
   readonly runId: string;
   readonly runRoot: string;
   readonly workspaceRoot: string;
@@ -2111,6 +2112,7 @@ function lifecycleAdapter(
         run.ready = false;
         run.revertReady = false;
         run.turnStartStop?.abort();
+        run.mcpAuthorizationLifetime.abort();
         onFailure();
       });
       return dispose === undefined
@@ -2120,6 +2122,7 @@ function lifecycleAdapter(
             // operator revert client. Failure and disposal invalidate that client separately.
             run.ready = false;
             run.turnStartStop?.abort();
+            run.mcpAuthorizationLifetime.abort();
             dispose();
           };
     },
@@ -2132,6 +2135,7 @@ function lifecycleAdapter(
       run.revertReady = false;
       // A turn still waiting for its index start must not post its prompt into a stopping run.
       run.turnStartStop?.abort();
+      run.mcpAuthorizationLifetime.abort();
     },
     dispose: (runId, signal, settlement): Promise<boolean> =>
       disposeRun(input, bridge, runs, runId, signal, settlement),
@@ -2160,6 +2164,7 @@ async function disposeRun(
     run.ready = false;
     run.revertReady = false;
     run.turnStartStop?.abort();
+    run.mcpAuthorizationLifetime.abort();
   }
   try {
     const drained = bridge.close(signal);
@@ -2934,6 +2939,7 @@ function preparedRun(
     launchMode: mode,
     observedPermissionIds: new Set(),
     commandPresentation: createOpenCodeCommandPresentation(),
+    mcpAuthorizationLifetime: new AbortController(),
     initialTurnBaselineStable: false,
     ready: false,
     revertReady: false,
