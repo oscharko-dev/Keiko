@@ -27,7 +27,12 @@ function renderGuide(topic: unknown): {
   const onTopicChange = vi.fn();
   const onAskChat = vi.fn();
   const { container } = render(
-    <HelpWindow topic={topic} onTopicChange={onTopicChange} onAskChat={onAskChat} />,
+    <HelpWindow
+      topic={topic}
+      onTopicChange={onTopicChange}
+      onAskChat={onAskChat}
+      onOpenModelSettings={vi.fn()}
+    />,
   );
   return { onTopicChange, onAskChat, container };
 }
@@ -37,7 +42,12 @@ describe("HelpWindow", () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     render(
       <I18nProvider>
-        <HelpWindow topic="chat" onTopicChange={vi.fn()} onAskChat={vi.fn()} />
+        <HelpWindow
+          topic="chat"
+          onTopicChange={vi.fn()}
+          onAskChat={vi.fn()}
+          onOpenModelSettings={vi.fn()}
+        />
       </I18nProvider>,
     );
     await waitFor(() => {

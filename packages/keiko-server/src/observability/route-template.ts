@@ -74,7 +74,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target enablement end " +
     "evaluate events evidence exception-breakpoints execute executions explain export fetch " +
     "figma files focus folder follow-up forget gateway git git-change github-authorization github-connectors " +
-    "git-delivery grounded handoff health history hot-exit human-inputs image " +
+    "git-delivery grounded handoff health help history hot-exit human-inputs image " +
     "impact import inbox index initialize inline-completion instrumentation issue " +
     "jira-drafts jira-reports jira-templates jobs journey json language local local-branch " +
     "local-history local-knowledge local-session lsp maintenance manual-citation manual-pods mark-ready mcp " +

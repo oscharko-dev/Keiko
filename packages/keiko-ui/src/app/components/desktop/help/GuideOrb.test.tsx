@@ -38,7 +38,12 @@ function Workspace({ topics }: { readonly topics: readonly HelpTopic[] }): React
     <main>
       {topics.map((topic) => (
         <section key={topic} data-window-id={`help-${topic}`} aria-label={topic}>
-          <HelpWindow topic={topic} onTopicChange={vi.fn()} onAskChat={vi.fn()} />
+          <HelpWindow
+            topic={topic}
+            onTopicChange={vi.fn()}
+            onAskChat={vi.fn()}
+            onOpenModelSettings={vi.fn()}
+          />
         </section>
       ))}
       <input aria-label="Other window" />
@@ -241,32 +246,6 @@ describe("the Keiko orb", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await openOrb("chat");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-  });
-
-  it("takes a question, pauses, and says that it cannot answer yet", async () => {
-    render(<Workspace topics={["files"]} />);
-    await openOrb("files");
-    const question = panel().getByRole("textbox", { name: en("help.orb.question.label") });
-    const send = panel().getByRole("button", { name: en("help.orb.question.send") });
-    await settle(() => {
-      fireEvent.change(question, { target: { value: "   " } });
-      fireEvent.click(send);
-    });
-    expect(panel().getByText(en("help.orb.state.reading"))).toBeVisible();
-    await settle(() => {
-      fireEvent.change(question, { target: { value: "Where are my files?" } });
-    });
-    await settle(() => {
-      fireEvent.click(send);
-    });
-    expect(panel().getByText(en("help.orb.state.paused"))).toBeVisible();
-    expect(panel().getByRole("status")).toHaveTextContent("Where are my files?");
-    expect(panel().getByRole("status")).toHaveTextContent(en("help.orb.question.unavailable"));
-    expect(question).toHaveValue("");
-    await press("help.orb.resume");
-    expect(panel().getByRole("status")).toHaveTextContent(segmentsOf("files")[0]?.text ?? "");
-    // The question stays on the screen it was typed on.
-    expect(JSON.stringify(report.mock.calls)).not.toContain("Where are my files?");
   });
 
   it("jest-axe: has no violations while it reads", async () => {

@@ -1350,9 +1350,24 @@ Chromium cases passed in the Linux gates image with Node 26.13.1. The three reco
 from a clean clone of this branch; the Editor bundle record did not change. A pixel comparison of
 the new captures with the committed ones showed no visible change, so the committed ones were kept.
 
-## Help screenshots and reading orb together � 2026-12-13 (#4653)
+## Help screenshots and reading orb together — 2026-12-13 (#4653)
 
 The records were renewed from a clean clone of `d363faa94`, which holds the generated help
 screenshots and the reading orb together. All nine cases passed in the Linux gates image with Node
 26.13.1, and the Editor bundle record did not change. A pixel comparison of the 14 captures showed
 no visible change, so the committed ones were kept.
+
+## Settings tabs wrap on narrow windows — 2026-12-13 (#4656)
+
+`globals.css` lets the Settings tabs move to a second row instead of running below the help button.
+The records were renewed from a clean clone of `0b612dc41`. All nine cases passed in the Linux gates
+image with Node 26.13.1, and the Editor bundle record did not change. A pixel comparison of the 14
+captures showed no visible change, so the committed ones were kept.
+
+## Questions about the help guides — 2026-12-13 (#4654)
+
+The optional widget catalogs gained the texts of the questions a person asks the Keiko orb about a
+guide. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three records
+were renewed from a clean clone of `0d0410a8c`, which also holds the wrapping Settings tabs. A pixel
+comparison of the 14 captures with the committed ones showed no visible change, so the committed
+ones were kept.

@@ -19,6 +19,10 @@
       "types": "./dist/http.d.ts",
       "import": "./dist/http.js"
     },
+    "./internal/observability": {
+      "types": "./dist/observability.d.ts",
+      "import": "./dist/observability.js"
+    },
     "./internal/resilience": {
       "types": "./dist/resilience.d.ts",
       "import": "./dist/resilience.js"

@@ -25,6 +25,9 @@ export function HelpWindowHost({
       onAskChat={() => {
         ctx.openWindow("chat");
       }}
+      onOpenModelSettings={() => {
+        ctx.openWindow("settings", { initialTab: "models" });
+      }}
     />
   );
 }

@@ -1,4 +1,4 @@
-import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
+import { DE_AUTONOMY_MODE_LABELS } from "./autonomy-mode-labels";
 import type { OptionalWidgetMessageCatalog } from "./i18n-messages.optional.en";
 export const OPTIONAL_WIDGET_DE_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
@@ -7572,8 +7572,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.orb.question.placeholder": "Frage zur Anleitung …",
   "help.orb.question.send": "Frage senden",
   "help.orb.question.asked": "Du: {question}",
-  "help.orb.question.unavailable":
-    "Keiko kann Fragen hier noch nicht beantworten. Nutze dafür „Im Chat nachfragen“ am Ende der Anleitung.",
+  "help.orb.question.thinking": "Keiko schaut in dieser Anleitung nach …",
+  "help.orb.question.source": "Quelle: {part}",
+  "help.orb.question.wholeGuide": "die ganze Anleitung",
+  "help.orb.question.notCovered":
+    "Das steht nicht in dieser Anleitung. Über „Im Chat nachfragen“ am Ende der Anleitung kannst du weiterfragen.",
+  "help.orb.question.unusable":
+    "Keiko hat in dieser Anleitung keine verlässliche Antwort gefunden. Frag noch einmal mit anderen Worten.",
+  "help.orb.question.failed": "Keiko konnte die Frage nicht beantworten. Versuch es noch einmal.",
+  "help.orb.question.noModel":
+    "Für Antworten braucht Keiko ein aktives Chat-Modell. Das Vorlesen geht auch ohne.",
+  "help.orb.question.openModels": "Modelleinstellungen öffnen",
   "help.topic.chat.title": "Mit Keiko chatten",
   "help.topic.chat.lead":
     "Das Chat-Fenster ist ein Gespräch mit einem Modell, das du aktiviert hast. Keiko kann die Antwort auf Knowledge Pods oder ein verbundenes Dateien-Fenster stützen und zeigt, woher die Antwort stammt.",

@@ -5397,6 +5397,9 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
 .set-tabs,
 .twin-tabs {
   display: flex;
+  /* A window narrower than its tab labels moves tabs to a second row. Overflowing tabs would run
+     below the window's help button, which then takes their clicks (#4656). */
+  flex-wrap: wrap;
   gap: 2px;
   padding: 8px 8px 0;
   border-bottom: 1px solid var(--line-soft);

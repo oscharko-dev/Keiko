@@ -112,6 +112,7 @@ import {
   handleRevokeMcpAuthorization,
 } from "./mcp/mcpAuthorizationRoutes.js";
 import { handleAttachmentText } from "./attachment-text-routes.js";
+import { handleHelpAnswer } from "./help-answer-routes.js";
 import {
   handleDeleteConversationAttachment,
   handleUploadConversationAttachment,
@@ -852,6 +853,8 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   { method: "POST", pattern: "/api/desktop/chat/regenerate", handler: handleRegenerateDesktopChat },
   { method: "POST", pattern: "/api/desktop/chat/stream", handler: handleSendDesktopChatStream },
   { method: "POST", pattern: "/api/desktop/chat/cancel", handler: handleCancelDesktopChat },
+  // #4654: a question about one help guide, answered from that guide alone. No tools, nothing stored.
+  { method: "POST", pattern: "/api/desktop/help/answer", handler: handleHelpAnswer },
   // ADR-0018 — bounded permitted-command execution. PTY routes (shells/sessions/WS upgrade) and
   // the WebSocket upgrade handler in server.ts are removed; commands run via synchronous POST.
   { method: "GET", pattern: "/api/terminal/policy", handler: handleTerminalPolicy },

@@ -1,4 +1,4 @@
-import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
+import { EN_AUTONOMY_MODE_LABELS } from "./autonomy-mode-labels";
 export const OPTIONAL_WIDGET_EN_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
   "atlassianConnectors.action.unlock-user-anonymization": "Request Jira anonymization unlock",
@@ -7216,8 +7216,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.orb.question.placeholder": "Ask about this guide …",
   "help.orb.question.send": "Send question",
   "help.orb.question.asked": "You: {question}",
-  "help.orb.question.unavailable":
-    "Keiko cannot answer questions here yet. Use “Ask in a chat” at the end of the guide instead.",
+  "help.orb.question.thinking": "Keiko is looking it up in this guide …",
+  "help.orb.question.source": "Source: {part}",
+  "help.orb.question.wholeGuide": "the whole guide",
+  "help.orb.question.notCovered":
+    "This guide does not cover that. Use “Ask in a chat” at the end of the guide to ask further.",
+  "help.orb.question.unusable":
+    "Keiko could not find a reliable answer in this guide. Ask again in other words.",
+  "help.orb.question.failed": "Keiko could not answer the question. Try again.",
+  "help.orb.question.noModel":
+    "To answer questions, Keiko needs an active chat model. Reading the guide works without one.",
+  "help.orb.question.openModels": "Open model settings",
   "help.topic.chat.title": "Chatting with Keiko",
   "help.topic.chat.lead":
     "The Chat window is a conversation with a model you activated. Keiko can ground the answer in Knowledge Pods or in a connected Files window and shows where the answer comes from.",

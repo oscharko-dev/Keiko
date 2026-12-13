@@ -42,6 +42,8 @@ export const APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH = "/api/github-connectors"
  * session may read, so the destructive request proves the same pairing.
  */
 export const APP_SESSION_PROJECTS_COOKIE_PATH = "/api/projects";
+/** A question about a help guide spends on the person's chat model, so it proves the pairing. */
+export const APP_SESSION_HELP_COOKIE_PATH = "/api/desktop/help";
 /**
  * Chat review observation (GET) and decision (POST) revalidate the original paired app session.
  * The route carries the approval id as its last segment, so this prefix contains exactly those two
@@ -71,6 +73,7 @@ const APP_SESSION_ACTIVE_COOKIE_PATHS = [
   APP_SESSION_MCP_COOKIE_PATH,
   APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH,
   APP_SESSION_PROJECTS_COOKIE_PATH,
+  APP_SESSION_HELP_COOKIE_PATH,
   APP_SESSION_CHAT_APPROVAL_COOKIE_PATH,
   "/api/atlassian-connectors/action-approvals",
   "/api/atlassian-connectors/credentials",

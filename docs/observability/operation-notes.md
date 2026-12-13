@@ -2200,7 +2200,18 @@ when they are spoken) and `helpStepCount`; the settled line adds `helpStepsReach
 the session came to (0 while only the introduction was read), and the session's `durationMs`,
 including pauses. A `read` carries no `helpTrigger` and no `navigationOutcome`. Reading the same guide
 again is a new session with its own correlation id. A started line without its settled line means the
-page itself went away while Keiko was reading. A question typed into the orb's panel is never logged.
+page itself went away while Keiko was reading.
+
+A question typed into the orb's panel (#4654) is one `help.answer.completed` line, written by the
+server under the request's correlation id once the question is settled. `outcome` is `answered`,
+`not-covered` (the guide does not hold the answer), `invalid-request`, `model-unavailable` (no chat
+model is active, or the chosen one stopped being active), `model-failed`, `unusable-answer` (the
+model named no valid source, gave no text, asked for a tool or was cut off) or `cancelled` (the
+person closed the orb or asked anew). A question that was read carries `helpTopic`, `helpStepCount`
+and `historyTurnCount`; a settled answer adds `sourceKind` (`step`, `note`, `guide`, `none`) and, for
+a step, `sourceStep`. `durationMs` is the whole request. Failures carry `errorKind`; a model failure's
+redacted diagnostic is on the same correlation id, and so are the Model Gateway's own lines. The
+question, the answer, the guide's text and the model's unusable reply are never logged.
 
 The help button loads after the first paint. When its module cannot load, the client diagnostic
 carries `moduleLoadFailure=window-help-button`; only the button is missing, F1 still opens the guide.
