@@ -123,6 +123,21 @@ describe("parallel Coding Workbench slots", () => {
     expect(slot?.workspaceProvisioning).toBe(deps.workspaceProvisioning);
   });
 
+  it("gives every Workbench the one project memory port that mid-run recall records into", () => {
+    // A run's "Memories used" list lives in the port. Mid-run recall writes into the one port it
+    // was given, so a port per Workbench lost the recalls of every run outside the last one built.
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    const graphs = [deps, ...(deps.workbenchSlotDeps?.values() ?? [])];
+    const ports = graphs.map(
+      (graph) =>
+        (graph.codingRuntimeOrchestrator as unknown as { deps: { projectMemory?: object } }).deps
+          .projectMemory,
+    );
+    expect(graphs).toHaveLength(3);
+    expect(ports[0]).toBeDefined();
+    expect(new Set(ports).size).toBe(1);
+  });
+
   it("bounds the live activity streams of all Workbenches together, not per Workbench", () => {
     const content = { kind: "probe", body: "bounded-canary-payload" } as const;
     const deps = buildUiHandlerDeps({

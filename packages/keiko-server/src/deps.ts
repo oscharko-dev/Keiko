@@ -5972,7 +5972,14 @@ function assembleUiHandlerRuntimeServices(
   );
   const peripherals = buildAssemblyPeripherals(args, dapRuntime);
   const dapProduction = composeDapRuntime(args, peripherals, dapRuntime);
+  const projectMemory =
+    peripherals.memoryVault === undefined
+      ? undefined
+      : createUiCodingRuntimeProjectMemory(args, peripherals.memoryVault);
+  // Mid-run recall shares the start context's port, so one run memory list holds both.
+  args.codingMemoryRecall?.useProjectMemory(projectMemory);
   const shared: WorkbenchSlotSharedServices = {
+    projectMemory,
     peripherals,
     codingRuntimeEvidenceAggregator,
     codingRuntimeCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
@@ -6009,6 +6016,11 @@ interface WorkbenchSlotSharedServices {
   readonly mutationPorts: RuntimeMutationPorts;
   /** One installation discovery for every slot; each launch still verifies the runtime. */
   readonly runtimeDiscovery: OpenCodeRuntimeDiscovery;
+  /**
+   * One project memory port for every slot: it holds each run's used-memory list, and mid-run
+   * recall writes into the same port, so a run's list is complete in whichever slot owns it.
+   */
+  readonly projectMemory: CodingRuntimeProjectMemoryPort | undefined;
   readonly channel: CodingAppSessionChannelBase;
   /**
    * The task each Workbench holds live or is starting, by slot: read by every other Workbench's
@@ -6052,7 +6064,7 @@ function buildWorkbenchSlotServices(
     args,
     shared.codingRuntimeEvidenceAggregator,
     codingRuntimeHost,
-    peripherals.memoryVault,
+    shared.projectMemory,
     runtimeComposition.runtimeVersion,
     { workbenchSlot: slot, liveTaskIdsElsewhere: liveTaskIdsElsewhere(shared, slot) },
   );
@@ -6195,15 +6207,11 @@ function buildUiCodingRuntimeControlPlane(
   args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
   codingRuntimeHost: NonNullable<BuildHandlerDepsOptions["codingRuntimeHost"]> | undefined,
-  memoryVault: MemoryVaultStore | undefined,
+  projectMemory: CodingRuntimeProjectMemoryPort | undefined,
   runtimeVersion: CodingWorkbenchRuntimeVersion | undefined,
   slot: ControlPlaneSlot,
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
-  const projectMemory =
-    memoryVault === undefined ? undefined : createUiCodingRuntimeProjectMemory(args, memoryVault);
-  // Mid-run recall shares the start context's port, so one run memory list holds both.
-  args.codingMemoryRecall?.useProjectMemory(projectMemory);
   const repositoryInstructions = createUiCodingRuntimeRepositoryInstructions(
     args,
     codingRuntimeHost,
