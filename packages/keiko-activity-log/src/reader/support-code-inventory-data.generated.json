@@ -1310,6 +1310,7 @@
     "keiko-memory-capture/intent-ambient",
     "keiko-memory-capture/intent-explicit",
     "keiko-memory-capture/policy",
+    "keiko-memory-capture/reason-follow-up",
     "keiko-memory-capture/rule-antecedent",
     "keiko-memory-capture/salience",
     "keiko-memory-capture/scope-inference",
