@@ -43,7 +43,11 @@ import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gatewa
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createCodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
 import { createCodingRuntimeContextUsageRegistry } from "./codingRuntimeContextUsage.js";
-import type { CodingJiraConnections, CodingJiraPods } from "./codingJiraPodMcp.js";
+import type {
+  CodingJiraConnections,
+  CodingJiraPods,
+  CodingJiraRunAuthority,
+} from "./codingJiraPodMcp.js";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { createRepositoryCredentialRelay } from "../repository-relay/repositoryCredentialRelay.js";
@@ -986,8 +990,10 @@ describe("production OpenCode backend composition", () => {
     try {
       const own = (name: string): McpServerDefinition => ({
         name,
+        description: undefined,
         enabled: true,
         transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+        tools: {},
       });
       const stepAside = vi.fn<(runId: string) => void>();
       const recall = {
@@ -1018,7 +1024,10 @@ describe("production OpenCode backend composition", () => {
         mcpRelay: createMcpCredentialRelay(),
         mcpServers: () => [own(CODING_MEMORY_SERVER_NAME), own(CODING_KNOWLEDGE_SERVER_NAME)],
       });
-      const authority = { runId: input.request.runId, currentScopes: (): readonly string[] => [] };
+      const authority: CodingJiraRunAuthority = {
+        runId: input.request.runId,
+        currentScopes: () => [],
+      };
       const digest = "d".repeat(64);
       const run = backend.createRun({
         ...input,

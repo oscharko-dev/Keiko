@@ -951,22 +951,30 @@ export function parseCodingWorkbenchRunMemoriesChannelPayload(
 ): CodingWorkbenchRunMemoriesChannelPayload | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const payload = value as Record<string, unknown>;
-  if (payload.session === "unpaired")
-    return payload.memories === undefined && payload.partial === undefined
-      ? { session: "unpaired" }
-      : undefined;
+  if (payload.session === "unpaired") return unpairedRunMemoriesPayload(payload);
   if (payload.session !== "active") return undefined;
-  if (payload.partial !== undefined && payload.partial !== true) return undefined;
-  if (payload.memories === undefined)
-    return payload.partial === undefined ? { session: "active" } : undefined;
-  if (!Array.isArray(payload.memories) || !payload.memories.every(isRunMemoryEntry))
-    return undefined;
-  return {
-    session: "active",
-    memories: payload.memories,
-    ...(payload.partial === true ? { partial: true } : {}),
-  };
+  return activeRunMemoriesPayload(payload);
 }
+
+function unpairedRunMemoriesPayload(
+  payload: Record<string, unknown>,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  return payload.memories === undefined && payload.partial === undefined
+    ? { session: "unpaired" }
+    : undefined;
+}
+
+// `partial` is only ever `true`, and only beside a list it qualifies.
+function activeRunMemoriesPayload(
+  payload: Record<string, unknown>,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  const { memories, partial } = payload;
+  if (partial !== undefined && partial !== true) return undefined;
+  if (memories === undefined) return partial === undefined ? { session: "active" } : undefined;
+  if (!Array.isArray(memories) || !memories.every(isRunMemoryEntry)) return undefined;
+  return { session: "active", memories, ...(partial === true ? { partial: true } : {}) };
+}
+
 const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;
 
 export interface CodingWorkbenchRuntimeStartRequest {

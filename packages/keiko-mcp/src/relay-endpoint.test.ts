@@ -932,7 +932,7 @@ it("keeps missing-scope guidance uncertain after a possible effect", async () =>
 describe("delivery receipts", () => {
   function receiving(f: Fixture, receipt: () => void, after?: () => void): void {
     f.call.mockImplementationOnce((_name, args, invocation) => {
-      invocation?.onDelivered?.(receipt);
+      invocation.onDelivered?.(receipt);
       after?.();
       return Promise.resolve({
         content: [{ type: "text", text: typeof args.text === "string" ? args.text : "" }],
@@ -962,7 +962,7 @@ describe("delivery receipts", () => {
     const f = fixture();
     const refused = vi.fn();
     f.call.mockImplementationOnce((_name, _args, invocation) => {
-      invocation?.onDelivered?.(refused);
+      invocation.onDelivered?.(refused);
       return Promise.reject(new Error("provider failed"));
     });
     await legacy(f, "tools/call", { name: "echo", arguments: { text: "one" } });
