@@ -911,7 +911,18 @@ export interface CodingWorkbenchRunMemoryEntry {
 export interface CodingWorkbenchRunMemoriesChannelPayload {
   readonly session: "active" | "unpaired";
   readonly memories?: readonly CodingWorkbenchRunMemoryEntry[] | undefined;
+  /** True when the run used more memories than the list keeps: the list is not the whole count. */
+  readonly partial?: true | undefined;
 }
+
+/** The memories a run used as the server reads them now, and whether the list is cut. */
+export interface CodingWorkbenchRunMemoriesUsed {
+  readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
+  readonly partial: boolean;
+}
+
+/** The managed MCP server through which a run recalls MemoriaViva mid-run. */
+export const CODING_MEMORY_RECALL_SERVER_NAME = "keiko-memory";
 
 export function unpairedCodingWorkbenchRunMemoriesChannelPayload(): CodingWorkbenchRunMemoriesChannelPayload {
   return { session: "unpaired" };
@@ -941,12 +952,20 @@ export function parseCodingWorkbenchRunMemoriesChannelPayload(
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const payload = value as Record<string, unknown>;
   if (payload.session === "unpaired")
-    return payload.memories === undefined ? { session: "unpaired" } : undefined;
+    return payload.memories === undefined && payload.partial === undefined
+      ? { session: "unpaired" }
+      : undefined;
   if (payload.session !== "active") return undefined;
-  if (payload.memories === undefined) return { session: "active" };
+  if (payload.partial !== undefined && payload.partial !== true) return undefined;
+  if (payload.memories === undefined)
+    return payload.partial === undefined ? { session: "active" } : undefined;
   if (!Array.isArray(payload.memories) || !payload.memories.every(isRunMemoryEntry))
     return undefined;
-  return { session: "active", memories: payload.memories };
+  return {
+    session: "active",
+    memories: payload.memories,
+    ...(payload.partial === true ? { partial: true } : {}),
+  };
 }
 const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;
 

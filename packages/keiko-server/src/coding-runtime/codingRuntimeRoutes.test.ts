@@ -255,7 +255,7 @@ function runtime(
         : undefined,
     researchGrant: (runId: string) => (runId === "run-1" ? researchGrant : undefined),
     approvedSkills: (runId: string) => (runId === "run-1" ? approvedSkills : undefined),
-    memoriesUsed: (): readonly [] => [],
+    memoriesUsed: () => ({ memories: [], partial: false }),
     pendingApprovalReview: (runId: string) =>
       runId === "run-1"
         ? {
@@ -893,6 +893,14 @@ describe("coding runtime routes", () => {
     expect(
       handleCodingRuntimeMemories(context("", { runId: "run-1" }, route, session.cookie), deps),
     ).toEqual({ status: 200, body: { session: "active", memories: [] } });
+    const entry = { memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "recall" };
+    const cut = runtime({ codingAppSessionChannel: session.channel });
+    Object.assign(cut.codingRuntimeOrchestrator as object, {
+      memoriesUsed: () => ({ memories: [entry], partial: true }),
+    });
+    expect(
+      handleCodingRuntimeMemories(context("", { runId: "run-1" }, route, session.cookie), cut),
+    ).toEqual({ status: 200, body: { session: "active", memories: [entry], partial: true } });
     expect(
       handleCodingRuntimeMemories(context("", { runId: "run-404" }, route, session.cookie), deps),
     ).toMatchObject({ status: 404 });

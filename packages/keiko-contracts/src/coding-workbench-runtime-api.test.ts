@@ -55,6 +55,7 @@ import {
   validateCodingWorkbenchRuntimeStatus,
   codingWorkbenchKnowledgeScopeKey,
   CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
+  parseCodingWorkbenchRunMemoriesChannelPayload,
 } from "./coding-workbench-runtime-api.js";
 
 const AT = "2026-07-13T12:00:00.000Z";
@@ -2938,5 +2939,32 @@ describe("Knowledge Pods selected for a Coding run", () => {
     expect(
       codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleId: "a" }),
     ).toBeUndefined();
+  });
+});
+
+describe("parseCodingWorkbenchRunMemoriesChannelPayload", () => {
+  const entry = { memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "recall" };
+
+  it("keeps a cut list's partial flag only next to its memories", () => {
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({
+        session: "active",
+        memories: [entry],
+        partial: true,
+      }),
+    ).toEqual({ session: "active", memories: [entry], partial: true });
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({ session: "active", memories: [entry] }),
+    ).toEqual({ session: "active", memories: [entry] });
+  });
+
+  it("refuses a partial flag that is not true or that stands without memories", () => {
+    for (const payload of [
+      { session: "active", memories: [entry], partial: false },
+      { session: "active", memories: [entry], partial: "yes" },
+      { session: "active", partial: true },
+      { session: "unpaired", partial: true },
+    ])
+      expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
   });
 });

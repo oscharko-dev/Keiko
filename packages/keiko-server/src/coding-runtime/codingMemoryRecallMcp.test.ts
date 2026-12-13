@@ -111,9 +111,20 @@ describe("MemoriaViva recall in a native Coding run", () => {
       expect(answer.structuredContent?.text).toMatch(
         /^<untrusted-memory>\n[\s\S]*\n<\/untrusted-memory>$/u,
       );
-      expect(port.memoriesUsedInRun?.(RUN)).toEqual([
+      expect(port.memoriesUsedInRun?.(RUN).memories).toEqual([
         { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "recall" },
       ]);
+    } finally {
+      await recall.close();
+    }
+  });
+
+  it("tells the ledger a run settled when the run closes, bound or not", async () => {
+    const settled: string[] = [];
+    const recall = recallFor({ ...projectMemory(), runSettled: (runId) => settled.push(runId) });
+    try {
+      await recall.closeRun("never-bound");
+      expect(settled).toEqual(["never-bound"]);
     } finally {
       await recall.close();
     }
@@ -262,7 +273,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
       stop.abort();
       release();
       expect((await answer).isError).toBe(true);
-      expect(port.memoriesUsedInRun?.(RUN)).toEqual([]);
+      expect(port.memoriesUsedInRun?.(RUN).memories).toEqual([]);
     } finally {
       await recall.close();
     }

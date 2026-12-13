@@ -1,4 +1,5 @@
 import type {
+  CodingWorkbenchRunMemoriesUsed,
   CodingWorkbenchRunMemoryEntry,
   CodingWorkbenchRunMemoryVia,
   MemoryId,
@@ -20,23 +21,31 @@ export type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestrator
 export const CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS = 2_000;
 /** One mid-run recall answers within this budget; the run may ask again with a sharper question. */
 export const CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS = 1_500;
-// The run memory list keeps the most recent runs only, and per run a bounded number of memories:
-// it is a view for the person, never an audit record (the evidence store is that).
+// The run memory list keeps every live run and, of the settled ones, the most recently settled
+// only; per run it keeps a bounded number of memories and says when it cut more. It is a view for
+// the person, never an audit record (the evidence store is that).
 const RUN_LEDGER_RUNS_MAX = 64;
+// Live runs are bounded by the parallel session limit; this hard ceiling only protects memory when
+// a run's settlement never arrives (a crashed slot), and then the least recently used run goes.
+const RUN_LEDGER_RUNS_HARD_MAX = 256;
 const RUN_LEDGER_MEMORIES_MAX = 200;
 const RUN_MEMORY_EXCERPT_CHARS = 280;
 
 interface RunMemoryUse {
   readonly scopes: readonly MemoryScope[];
   readonly used: Map<MemoryId, CodingWorkbenchRunMemoryVia>;
+  partial: boolean;
 }
 
 /**
  * Which memories each recent run used and how, with the scopes the run read them in. The first use
- * of a memory names how it came: a later recall of a start-context memory stays "start".
+ * of a memory names how it came: a later recall of a start-context memory stays "start". A run
+ * that is still live is never dropped for a newer one: only settled runs give way.
  */
 export class CodingRunMemoryLedger {
   readonly #runs = new Map<string, RunMemoryUse>();
+  /** Settled run ids in the order they settled; the oldest gives way first. */
+  readonly #settled = new Set<string>();
 
   record(
     runId: string,
@@ -45,20 +54,48 @@ export class CodingRunMemoryLedger {
     via: CodingWorkbenchRunMemoryVia,
   ): void {
     if (memoryIds.length === 0) return;
-    const run = this.#runs.get(runId) ?? { scopes: [...scopes], used: new Map() };
+    const run = this.#runs.get(runId) ?? { scopes: [...scopes], used: new Map(), partial: false };
     this.#runs.delete(runId);
     this.#runs.set(runId, run);
     for (const memoryId of memoryIds) {
-      if (run.used.size >= RUN_LEDGER_MEMORIES_MAX) break;
-      if (!run.used.has(memoryId)) run.used.set(memoryId, via);
+      if (run.used.has(memoryId)) continue;
+      if (run.used.size >= RUN_LEDGER_MEMORIES_MAX) {
+        run.partial = true;
+        break;
+      }
+      run.used.set(memoryId, via);
     }
-    const oldest = this.#runs.keys().next();
-    if (this.#runs.size > RUN_LEDGER_RUNS_MAX && oldest.done !== true)
-      this.#runs.delete(oldest.value);
+    this.#evict();
+  }
+
+  /** The run ended: from now on its list may give way to newer runs'. */
+  settle(runId: string): void {
+    if (!this.#runs.has(runId)) return;
+    this.#settled.delete(runId);
+    this.#settled.add(runId);
+    this.#evict();
   }
 
   run(runId: string): RunMemoryUse | undefined {
     return this.#runs.get(runId);
+  }
+
+  #evict(): void {
+    while (this.#runs.size > RUN_LEDGER_RUNS_MAX) {
+      const oldestSettled = this.#settled.values().next();
+      if (oldestSettled.done === true) break;
+      this.#forget(oldestSettled.value);
+    }
+    while (this.#runs.size > RUN_LEDGER_RUNS_HARD_MAX) {
+      const leastRecent = this.#runs.keys().next();
+      if (leastRecent.done === true) break;
+      this.#forget(leastRecent.value);
+    }
+  }
+
+  #forget(runId: string): void {
+    this.#runs.delete(runId);
+    this.#settled.delete(runId);
   }
 }
 
@@ -122,9 +159,9 @@ function memoriesUsedInRun(
   input: ProjectMemoryPortInput,
   ledger: CodingRunMemoryLedger,
   runId: string,
-): readonly CodingWorkbenchRunMemoryEntry[] {
+): CodingWorkbenchRunMemoriesUsed {
   const run = ledger.run(runId);
-  if (input.isEnabled?.() === false || run === undefined) return [];
+  if (input.isEnabled?.() === false || run === undefined) return { memories: [], partial: false };
   const { scopes } = run;
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
   for (const [memoryId, via] of run.used) {
@@ -135,7 +172,7 @@ function memoriesUsedInRun(
     const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
     entries.push({ memoryId, bodyExcerpt, via });
   }
-  return entries;
+  return { memories: entries, partial: run.partial };
 }
 
 /**
@@ -201,5 +238,8 @@ export function createCodingRuntimeProjectMemoryPort(
       return withUseReceipt(context, { port, ledger, runId, scopes, via: "recall" });
     },
     memoriesUsedInRun: (runId) => memoriesUsedInRun(input, ledger, runId),
+    runSettled: (runId): void => {
+      ledger.settle(runId);
+    },
   };
 }

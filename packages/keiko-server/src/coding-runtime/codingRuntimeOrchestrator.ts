@@ -26,7 +26,7 @@ import type {
   CodingWorkbenchRuntimeResult,
   CodingWorkbenchRuntimeSnapshot as PublicSnapshot,
   CodingWorkbenchRuntimeStartRequest,
-  CodingWorkbenchRunMemoryEntry,
+  CodingWorkbenchRunMemoriesUsed,
   MemoryScope,
   CodingWorkbenchRuntimeStateName,
   CodingWorkbenchStopCause,
@@ -3213,8 +3213,8 @@ export class CodingRuntimeOrchestrator {
    * view. A run that is not the current one has none.
    */
   /** The memories this run used, start context and mid-run recalls; nothing while memory is off. */
-  memoriesUsed(runId: string): readonly CodingWorkbenchRunMemoryEntry[] {
-    return this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? [];
+  memoriesUsed(runId: string): CodingWorkbenchRunMemoriesUsed {
+    return this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? { memories: [], partial: false };
   }
 
   approvedSkills(runId: string): SkillDiscoveryResultV1 | undefined {

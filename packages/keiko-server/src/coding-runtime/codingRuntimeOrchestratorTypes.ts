@@ -16,7 +16,7 @@ import type {
   CodingWorkbenchRuntimeQuestionsResponse,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
-  CodingWorkbenchRunMemoryEntry,
+  CodingWorkbenchRunMemoriesUsed,
   MemoryScope,
   MemoryWorkflowContext,
   SkillDiscoveryResultV1,
@@ -130,7 +130,9 @@ export interface CodingRuntimeProjectMemoryPort {
     request: CodingRuntimeProjectMemoryRequest,
   ) => Promise<CodingRuntimeProjectMemoryContext>;
   /** The memories a run used, start context and recalls, as they read now in the run's scopes. */
-  readonly memoriesUsedInRun?: (runId: string) => readonly CodingWorkbenchRunMemoryEntry[];
+  readonly memoriesUsedInRun?: (runId: string) => CodingWorkbenchRunMemoriesUsed;
+  /** The run ended: its list may now give way to newer runs', never while it is still live. */
+  readonly runSettled?: (runId: string) => void;
 }
 
 export interface CodingRuntimeApprovalAuthority {

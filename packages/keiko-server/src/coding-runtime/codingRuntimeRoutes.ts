@@ -1133,7 +1133,10 @@ export function handleCodingRuntimeMemories(ctx: RouteContext, deps: UiHandlerDe
     ctx,
     deps,
     unpairedCodingWorkbenchRunMemoriesChannelPayload,
-    ({ orchestrator, runId }) => ({ memories: orchestrator.memoriesUsed(runId) }),
+    ({ orchestrator, runId }) => {
+      const { memories, partial } = orchestrator.memoriesUsed(runId);
+      return { memories, ...(partial ? { partial: true as const } : {}) };
+    },
   );
 }
 

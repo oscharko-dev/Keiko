@@ -113,12 +113,12 @@ describe("memories a Coding run used", () => {
       taskIntent: "format the repository with Prettier",
       scopes,
     });
-    expect(port.memoriesUsedInRun?.("run-start")).toEqual([]);
+    expect(port.memoriesUsedInRun?.("run-start").memories).toEqual([]);
     prepared.recordUse?.();
-    expect(port.memoriesUsedInRun?.("run-start")).toEqual([
+    expect(port.memoriesUsedInRun?.("run-start").memories).toEqual([
       { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "start" },
     ]);
-    expect(port.memoriesUsedInRun?.("another-run")).toEqual([]);
+    expect(port.memoriesUsedInRun?.("another-run").memories).toEqual([]);
   });
 
   it("records a mid-run recall once its receipt is committed, and keeps how a memory first came", async () => {
@@ -131,9 +131,9 @@ describe("memories a Coding run used", () => {
     expect(recalled?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
     expect(recalled?.text).toContain(PROJECT_FACT_BODY);
     // Found is not used: nothing is recorded until the answer was delivered.
-    expect(port.memoriesUsedInRun?.("run-recall")).toEqual([]);
+    expect(port.memoriesUsedInRun?.("run-recall").memories).toEqual([]);
     recalled?.recordUse?.();
-    expect(port.memoriesUsedInRun?.("run-recall")).toEqual([
+    expect(port.memoriesUsedInRun?.("run-recall").memories).toEqual([
       { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "recall" },
     ]);
     const prepared = await port.getContextForRun({
@@ -142,7 +142,9 @@ describe("memories a Coding run used", () => {
       scopes,
     });
     prepared.recordUse?.();
-    expect(port.memoriesUsedInRun?.("run-recall").map(({ via }) => via)).toEqual(["recall"]);
+    expect(port.memoriesUsedInRun?.("run-recall").memories.map(({ via }) => via)).toEqual([
+      "recall",
+    ]);
   });
 
   it("recalls and lists nothing while memory is off, and drops a memory forgotten since", async () => {
@@ -153,12 +155,12 @@ describe("memories a Coding run used", () => {
     expect(await port.recallForRun?.(request)).toEqual({ text: "", includedMemoryIds: [] });
     enabled = true;
     (await port.recallForRun?.(request))?.recordUse?.();
-    expect(port.memoriesUsedInRun?.("run-off")).toHaveLength(1);
+    expect(port.memoriesUsedInRun?.("run-off").memories).toHaveLength(1);
     enabled = false;
-    expect(port.memoriesUsedInRun?.("run-off")).toEqual([]);
+    expect(port.memoriesUsedInRun?.("run-off").memories).toEqual([]);
     enabled = true;
     vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, 1_700_000_000_001);
-    expect(port.memoriesUsedInRun?.("run-off")).toEqual([]);
+    expect(port.memoriesUsedInRun?.("run-off").memories).toEqual([]);
   });
 });
 
@@ -167,27 +169,54 @@ describe("CodingRunMemoryLedger", () => {
   const ids = (count: number, prefix = "m"): MemoryId[] =>
     Array.from({ length: count }, (_, index) => `${prefix}-${String(index)}` as MemoryId);
 
-  it("keeps the first way a memory came and at most 200 memories per run", () => {
+  it("keeps the first way a memory came and at most 200 memories per run, saying when it cut", () => {
     const ledger = new CodingRunMemoryLedger();
     ledger.record("run-1", scopes, ids(2), "start");
+    ledger.record("run-1", scopes, ids(200), "recall");
+    expect(ledger.run("run-1")?.partial).toBe(false);
     ledger.record("run-1", scopes, ids(250), "recall");
-    const used = ledger.run("run-1")?.used;
-    expect(used?.size).toBe(200);
-    expect(used?.get("m-0" as MemoryId)).toBe("start");
-    expect(used?.get("m-2" as MemoryId)).toBe("recall");
-    expect(used?.has("m-200" as MemoryId)).toBe(false);
+    const run = ledger.run("run-1");
+    expect(run?.used.size).toBe(200);
+    expect(run?.partial).toBe(true);
+    expect(run?.used.get("m-0" as MemoryId)).toBe("start");
+    expect(run?.used.get("m-2" as MemoryId)).toBe("recall");
+    expect(run?.used.has("m-200" as MemoryId)).toBe(false);
   });
 
-  it("forgets the least recently used run beyond 64 and ignores an empty use", () => {
+  it("never drops a live run for newer ones and ignores an empty use", () => {
     const ledger = new CodingRunMemoryLedger();
     ledger.record("run-0", scopes, [], "start");
     expect(ledger.run("run-0")).toBeUndefined();
-    for (let run = 1; run <= 64; run += 1)
+    for (let run = 1; run <= 100; run += 1)
       ledger.record(`run-${String(run)}`, scopes, ids(1), "start");
-    ledger.record("run-1", scopes, ids(1, "again"), "recall");
+    expect(ledger.run("run-1")).toBeDefined();
+    expect(ledger.run("run-100")).toBeDefined();
+  });
+
+  it("lets the oldest settled runs give way beyond 64, live runs stay", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("live", scopes, ids(1), "start");
+    for (let run = 1; run <= 64; run += 1) {
+      ledger.record(`run-${String(run)}`, scopes, ids(1), "start");
+      ledger.settle(`run-${String(run)}`);
+    }
+    // 65 runs, one live: the run settled first gives way, the live one stays.
+    expect(ledger.run("run-1")).toBeUndefined();
+    expect(ledger.run("live")).toBeDefined();
+    ledger.settle("run-2");
     ledger.record("run-65", scopes, ids(1), "start");
-    expect(ledger.run("run-2")).toBeUndefined();
-    expect(ledger.run("run-1")?.used.size).toBe(2);
-    expect(ledger.run("run-65")).toBeDefined();
+    // run-2 settled again last, so run-3 is now the oldest settled.
+    expect(ledger.run("run-2")).toBeDefined();
+    expect(ledger.run("run-3")).toBeUndefined();
+    ledger.settle("unknown");
+    expect(ledger.run("unknown")).toBeUndefined();
+  });
+
+  it("drops the least recently used run only past the hard ceiling of 256", () => {
+    const ledger = new CodingRunMemoryLedger();
+    for (let run = 1; run <= 257; run += 1)
+      ledger.record(`run-${String(run)}`, scopes, ids(1), "start");
+    expect(ledger.run("run-1")).toBeUndefined();
+    expect(ledger.run("run-2")).toBeDefined();
   });
 });

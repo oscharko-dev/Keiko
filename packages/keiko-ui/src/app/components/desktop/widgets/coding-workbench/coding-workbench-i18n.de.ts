@@ -1827,6 +1827,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.memories.summary": "Genutzte Erinnerungen ({count})",
   "codingWorkbench.memories.help":
     "Dieser Lauf hat diese Erinnerungen aus MemoriaViva genutzt. Ändern oder vergessen kannst du sie in MemoriaViva.",
+  "codingWorkbench.memories.summaryPartial": "Genutzte Erinnerungen ({count}+)",
+  "codingWorkbench.memories.partial":
+    "Der Lauf hat mehr Erinnerungen genutzt, als diese Liste festhält; hier stehen die ersten {count}.",
   "codingWorkbench.memories.viaStart": "Zum Start",
   "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
   "codingWorkbench.mcp.status.connected": "Verbunden",

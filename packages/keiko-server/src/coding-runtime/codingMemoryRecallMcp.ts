@@ -5,6 +5,7 @@
 // own path. The memory logic stays behind the project memory port.
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
+import { CODING_MEMORY_RECALL_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpTool,
@@ -41,7 +42,7 @@ import {
   type CodingRunToolAuthority,
 } from "./codingRunToolRelay.js";
 
-export const CODING_MEMORY_SERVER_NAME = "keiko-memory";
+export const CODING_MEMORY_SERVER_NAME = CODING_MEMORY_RECALL_SERVER_NAME;
 export const CODING_MEMORY_RECALL_TOOL = "memory.recall";
 const MEMORY_RECALL_TOOL_ID = "keiko.memory.recall";
 const QUESTION_CHARS_MAX = 500;
@@ -227,6 +228,27 @@ function questionOf(args: CatalogJsonObject): string | undefined {
 
 // ─── Service ────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The memories count as used, and the recall as answered, only once the relay hands this answer to
+ * the run: the receipt runs after the relay's final check, per call.
+ */
+function deferRecallReceipt(
+  log: ServerLogSink | undefined,
+  context: RecallContext,
+  recalled: CodingRuntimeProjectMemoryContext,
+): void {
+  context.delivery.defer(() => {
+    recalled.recordUse?.();
+    recordCodingMemoryRecall(
+      log,
+      context.runId,
+      "recall",
+      undefined,
+      recalled.includedMemoryIds.length,
+    );
+  });
+}
+
 class CodingMemoryRecallService implements CodingMemoryRecall {
   readonly #log: ServerLogSink | undefined;
   readonly #bound = new Set<string>();
@@ -313,19 +335,7 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
         taskIntent: question,
         scopes: context.memoryScopes,
       });
-      // The memories count as used, and the recall as answered, only once the relay hands this
-      // answer to the run.
-      const log = this.#log;
-      context.delivery.defer(() => {
-        recalled.recordUse?.();
-        recordCodingMemoryRecall(
-          log,
-          context.runId,
-          "recall",
-          undefined,
-          recalled.includedMemoryIds.length,
-        );
-      });
+      deferRecallReceipt(this.#log, context, recalled);
       return recalledResult(recalled);
     } catch (error) {
       emitServerDiagnostic(
@@ -344,6 +354,8 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
   }
 
   closeRun(runId: string): Promise<void> {
+    // The run ended, bound or not: its memory list may now give way to newer runs'.
+    this.#port?.runSettled?.(runId);
     return closeBoundRun(this.#relay, this.#bound, runId, () => {
       recordCodingMemoryRecall(this.#log, runId, "unbind", undefined);
     });

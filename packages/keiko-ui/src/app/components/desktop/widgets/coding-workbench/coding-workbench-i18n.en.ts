@@ -1763,6 +1763,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.memories.summary": "Memories used ({count})",
   "codingWorkbench.memories.help":
     "This run used these MemoriaViva memories. Change or forget one in MemoriaViva.",
+  "codingWorkbench.memories.summaryPartial": "Memories used ({count}+)",
+  "codingWorkbench.memories.partial":
+    "The run used more memories than this list keeps; these are the first {count}.",
   "codingWorkbench.memories.viaStart": "At the start",
   "codingWorkbench.memories.viaRecall": "Asked during the run",
   "codingWorkbench.mcp.status.connected": "Connected",
