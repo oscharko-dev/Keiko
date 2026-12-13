@@ -80,7 +80,9 @@ export async function admitConnectorVerification<
   return { ...destination, addressClass };
 }
 
-type ConnectorFetchOptions = Omit<GatewayFetchOptions, "logContext"> & {
+type ConnectorFetchOptions = Omit<GatewayFetchOptions, "log" | "logContext"> & {
+  /** Required: a connector request without a log would lose the cause of its failure. */
+  readonly log: NonNullable<GatewayFetchOptions["log"]>;
   readonly correlationId?: string | undefined;
 };
 

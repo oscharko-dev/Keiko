@@ -55,6 +55,8 @@ export interface TextAsset {
 export interface PortableUpdateStageInput {
   readonly candidate: UpdateCandidateSnapshot;
   readonly sessionId: string;
+  /** The update session's own id in the Activity Log; its `sessionId` stands in where it has none. */
+  readonly correlationId?: string | undefined;
   readonly targetVersion: string;
   readonly installMode: UpdateInstallMode;
   readonly runtimeFacts?: UpdateRuntimeFacts | undefined;

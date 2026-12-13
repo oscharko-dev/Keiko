@@ -596,6 +596,7 @@ describe("batch embedding — activity log", () => {
     });
 
     const minimalRetry = eventFor(viaMinimalRetry.events, "embedding.batch.minimal-shape-retry");
+    expect(minimalRetry.level).toBe("info");
     const persistedMinimalRetry = expectActivityLogProof(
       "embedding.batch.minimal-shape-retry.emitted-line",
       formatActivityLogProofLine(minimalRetry),

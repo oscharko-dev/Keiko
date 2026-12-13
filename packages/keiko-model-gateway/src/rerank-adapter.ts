@@ -169,8 +169,8 @@ async function dispatch(
       signal: built.signal,
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       ...(egress !== undefined ? { egress } : {}),
-      ...(log !== undefined ? { log } : {}),
-      ...(logContext !== undefined ? { logContext } : {}),
+      log,
+      logContext,
     });
   } catch (error) {
     return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);

@@ -53,7 +53,6 @@ import {
   type WindowsGenerationBinding,
 } from "./update-portable-windows-generation.js";
 import { processServerLogSink } from "./process-log-sink.js";
-import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 
 export interface PortableStageAssets {
   readonly release: PortableRelease;
@@ -182,9 +181,13 @@ function checksumName(target: UpdatePortableTarget): string {
   return `${target}-SHA256SUMS.txt`;
 }
 
+// What a download takes from its stage: whom its log lines belong to, and when to give up.
+type StageRequest = Pick<PortableUpdateStageInput, "correlationId" | "sessionId" | "signal">;
+
 function fetchOptions(
   options: PortableUpdateStagerOptions,
-  extra: { readonly accept: string; readonly maxBytes: number; readonly signal?: AbortSignal },
+  stage: StageRequest,
+  extra: { readonly accept: string; readonly maxBytes: number },
 ): Parameters<typeof gatewayFetch>[1] {
   const egress = options.egress?.();
   return {
@@ -193,10 +196,10 @@ function fetchOptions(
     timeoutMs: UPDATE_DOWNLOAD_TIMEOUT_MS,
     maxResponseBytes: extra.maxBytes,
     log: processServerLogSink(),
-    logContext: { correlationId: UNKNOWN_CORRELATION_ID },
+    logContext: { correlationId: stage.correlationId ?? stage.sessionId },
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
     ...(egress === undefined ? {} : { egress }),
-    ...(extra.signal === undefined ? {} : { signal: extra.signal }),
+    ...(stage.signal === undefined ? {} : { signal: stage.signal }),
   };
 }
 
@@ -215,10 +218,9 @@ async function fetchRelease(
     () =>
       gatewayFetch(
         `https://api.github.com/repos/oscharko-dev/keiko/releases/${String(portable.releaseId)}`,
-        fetchOptions(options, {
+        fetchOptions(options, input, {
           accept: "application/vnd.github+json",
           maxBytes: MAX_RELEASE_METADATA_BYTES,
-          ...(input.signal === undefined ? {} : { signal: input.signal }),
         }),
       ),
     { signal: input.signal },
@@ -253,7 +255,7 @@ async function fetchPortableAssetResponse(
   options: PortableUpdateStagerOptions,
   asset: GitHubAsset,
   maxBytes: number,
-  signal?: AbortSignal,
+  stage: StageRequest,
 ): Promise<Response> {
   try {
     return await fetchGitHubReleaseAsset(asset.downloadUrl, (url) =>
@@ -261,13 +263,9 @@ async function fetchPortableAssetResponse(
         () =>
           gatewayFetch(
             url,
-            fetchOptions(options, {
-              accept: "application/octet-stream",
-              maxBytes,
-              ...(signal === undefined ? {} : { signal }),
-            }),
+            fetchOptions(options, stage, { accept: "application/octet-stream", maxBytes }),
           ),
-        { signal },
+        { signal: stage.signal },
       ),
     );
   } catch {
@@ -279,9 +277,9 @@ export async function fetchPortableAssetBytes(
   options: PortableUpdateStagerOptions,
   asset: GitHubAsset,
   maxBytes: number,
-  signal?: AbortSignal,
+  stage: StageRequest,
 ): Promise<Uint8Array> {
-  const response = await fetchPortableAssetResponse(options, asset, maxBytes, signal);
+  const response = await fetchPortableAssetResponse(options, asset, maxBytes, stage);
   if (!response.ok) {
     throw new PortableUpdateStagingError("portable-download-failed", "asset download failed");
   }
@@ -294,12 +292,7 @@ export async function fetchPortableAssetToFile(
   destination: string,
   input: PortableUpdateStageInput,
 ): Promise<string> {
-  const response = await fetchPortableAssetResponse(
-    options,
-    asset,
-    archiveSizeLimit(asset),
-    input.signal,
-  );
+  const response = await fetchPortableAssetResponse(options, asset, archiveSizeLimit(asset), input);
   if (!response.ok || response.body === null) {
     throw new PortableUpdateStagingError("portable-download-failed", "asset download failed");
   }
@@ -419,9 +412,9 @@ function webBodyChunks(
 async function fetchTextAsset(
   options: PortableUpdateStagerOptions,
   asset: GitHubAsset,
-  signal?: AbortSignal,
+  stage: StageRequest,
 ): Promise<TextAsset> {
-  const bytes = await fetchPortableAssetBytes(options, asset, MAX_PORTABLE_MANIFEST_BYTES, signal);
+  const bytes = await fetchPortableAssetBytes(options, asset, MAX_PORTABLE_MANIFEST_BYTES, stage);
   return { text: new TextDecoder().decode(bytes), sha256: sha256Bytes(bytes) };
 }
 
@@ -641,8 +634,8 @@ async function fetchCandidateTextEvidence(
     name: checksumName(target),
     size: portable.checksumSizeBytes,
   });
-  const manifest = await fetchTextAsset(options, manifestAsset, input.signal);
-  const checksum = await fetchTextAsset(options, checksumAsset, input.signal);
+  const manifest = await fetchTextAsset(options, manifestAsset, input);
+  const checksum = await fetchTextAsset(options, checksumAsset, input);
   if (
     portable.manifestAssetName !== manifestName(target) ||
     manifest.sha256 !== portable.manifestSha256 ||

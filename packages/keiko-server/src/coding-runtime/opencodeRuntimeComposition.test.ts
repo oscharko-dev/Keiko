@@ -201,6 +201,7 @@ import {
   openCodeV2PromptFileData,
 } from "./opencodeV2HttpClient.js";
 import { openCodePlanDirectory } from "./opencodeLaunchProfile.js";
+import { OPENCODE_STOP_QUIESCE_TIMEOUT_MS } from "./opencodeNativeSessionTree.js";
 
 const generatedToolSources = vi.hoisted(() => ({ passes: 0, utf8Bytes: 0 }));
 // #4359: a test can take the nested-effects fact off the pin the run is verified against.
@@ -3543,11 +3544,13 @@ describe("private OpenCode run control", () => {
     const fixture = await startBridgeFixture(facade, undefined, { runControl });
     try {
       const unread = runControl.statusResponses.length;
+      const timeouts = vi.spyOn(AbortSignal, "timeout");
       await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
         ok: true,
       });
       // It kept asking while the turn was busy, then gave up: the stop above resolved all the same.
       expect(runControl.statusResponses.length).toBeLessThan(unread - 1);
+      expect(timeouts).toHaveBeenCalledWith(OPENCODE_STOP_QUIESCE_TIMEOUT_MS);
       expect(runControl.statusResponses.length).toBeGreaterThan(1);
     } finally {
       await fixture.stop();

@@ -1095,6 +1095,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     const runtimeFacts = this.facts();
     const portableStage = await stager.stage({
       sessionId: session.sessionId,
+      correlationId: session.correlationId,
       targetVersion: session.targetVersion,
       installMode: mode,
       runtimeFacts,

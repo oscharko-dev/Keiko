@@ -1603,7 +1603,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     return barrierComplete ? receipt : undefined;
   }
 
-  /** Every independent revocation barrier must fail closed without skipping termination. */
   /**
    * A runtime killed mid-turn leaves the turn suspended, and its task loses the native history to
    * continue from. A run that succeeded has no turn in flight. Never throws.
@@ -1617,6 +1616,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
+  /** Every independent revocation barrier must fail closed without skipping termination. */
   private async runShutdownBarrier(active: ActiveRuntime): Promise<boolean> {
     let barrierComplete = true;
     try {

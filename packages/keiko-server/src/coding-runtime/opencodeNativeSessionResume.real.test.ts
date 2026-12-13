@@ -874,12 +874,13 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
 
   // A person's Stop: the run's gateway is revoked first, then the process ends. Ended straight away,
   // the runtime leaves the turn suspended and the task loses its native history (22 of 22 stopped
-  // runs, Activity Log 2026-12-12). Interrupted first, the turn settles and the history stays.
+  // runs, Activity Log 2026-12-12). Interrupted first, the turn settles and the history stays. This
+  // proves the native behaviour; that a Stop interrupts first is proven in the composition tests.
   it.skipIf(skip).each([
     [false, { outcome: "refused", reason: "pending-input" }],
     [true, { outcome: "retained" }],
   ] as const)(
-    "ends a turn in flight at a stop, interrupted first: %s",
+    "keeps the history of a turn cut off by the process end only when it was interrupted first: %s",
     async (interrupted, expected) => {
       await withWorld(async (world) => {
         const { context: settled } = await terminalHistoryRun(world, "succeeded");
