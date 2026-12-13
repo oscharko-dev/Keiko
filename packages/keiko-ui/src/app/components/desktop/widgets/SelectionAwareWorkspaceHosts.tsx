@@ -34,6 +34,7 @@ import {
   type ChatSessionApi,
 } from "../hooks/useChatSession";
 import { useWorkspaceManifest } from "../hooks/useWorkspaceManifest";
+import { codingTaskHandoffCfg } from "../hooks/codingWorkbenchSlots";
 import {
   CHAT_ID_FINGERPRINT_CFG_KEY,
   persistedReferenceEvidence,
@@ -1655,12 +1656,15 @@ export function ChatWindowSessionHost({
   );
 }
 
-/** Opens the Coding Workbench with a chat answer as the draft of a new task (never starts it). */
+/**
+ * Opens a further Coding Workbench with a chat answer as the draft of a new task (never starts it),
+ * so the answer never lands in the composer of a Workbench that is busy with another run.
+ */
 function useStartCodingTask(ctx: WindowRenderContext): StartCodingTask {
   const { openWindow } = ctx;
   return useCallback(
     (text: string): void => {
-      openWindow("coding", { taskSeed: text, taskSeedId: `seed:${String(Date.now())}` });
+      openWindow("coding", codingTaskHandoffCfg(text, `seed:${String(Date.now())}`));
     },
     [openWindow],
   );
