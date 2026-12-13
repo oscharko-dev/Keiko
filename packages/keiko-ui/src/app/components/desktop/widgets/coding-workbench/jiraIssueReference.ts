@@ -12,6 +12,10 @@ const ISSUE_SCAN_MAX_CHARS = 4096;
 const LINK_CANDIDATE = /\bhttps?:\/\/[^\s<>"')\]]+/gu;
 const EXACT_ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8}$/u;
 const BROWSE_PREFIX = "/browse/";
+// A bare key counts only where the draft itself says it is a Jira issue: "Jira APP-12" or
+// "Jira issue APP-12". Alone, "PAY-42" reads like many other words ("GPT-4", "UTF-8").
+const EXPLICIT_JIRA_KEY =
+  /\b[Jj][Ii][Rr][Aa][ \t]+(?:[Ii]ssue[ \t]+)?([A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8})\b/u;
 
 interface IssueLink {
   readonly url: string;
@@ -94,11 +98,32 @@ function podForLink(link: string, pods: readonly PodChoice[]): PodChoice | undef
   return ambiguous ? undefined : best;
 }
 
+function linkSuggestion(
+  link: IssueLink,
+  pods: readonly PodChoice[],
+): JiraIssueSuggestion | undefined {
+  const pod = podForLink(link.url, pods);
+  return pod === undefined ? undefined : { key: link.key, pod };
+}
+
 /**
- * The Jira Pod to offer for the issue a link in the draft names: the ready Pod whose site the link
- * belongs to. Only a link is unambiguous; a bare key ("PAY-42") reads like many other words
- * ("GPT-4", "UTF-8") and names no site, so it offers nothing. Nothing is offered once a Pod is
- * chosen: the person's own choice stands.
+ * The one Jira site an explicitly named key ("Jira APP-12") can mean: only when the catalog holds
+ * exactly one Jira Pod. With several sites the key names none of them, and the person chooses.
+ */
+function soleSiteKey(text: string, pods: readonly PodChoice[]): JiraIssueSuggestion | undefined {
+  const key = EXPLICIT_JIRA_KEY.exec(text)?.[1];
+  const [only, ...others] = pods;
+  return key === undefined || only === undefined || others.length > 0
+    ? undefined
+    : { key, pod: only };
+}
+
+/**
+ * The Jira Pod to offer for the issue the draft names: for a link, the Pod whose site holds it; for
+ * a key the draft calls a Jira issue, the catalog's only Jira Pod. The site is identified across
+ * the whole catalog first, so a Pod that is unavailable for a moment is never replaced by another
+ * site's; only then is the identified Pod offered, and only while it is ready. Nothing is offered
+ * once a Pod is chosen: the person's own choice stands.
  */
 export function jiraIssueSuggestion(
   draft: string,
@@ -108,11 +133,9 @@ export function jiraIssueSuggestion(
   if (boundPodId !== undefined) return undefined;
   // Only the start of a long draft is scanned: an issue a task names comes early, and the scan
   // stays linear for any paste.
-  const link = firstIssueLink(draft.slice(0, ISSUE_SCAN_MAX_CHARS));
-  if (link === undefined) return undefined;
-  const pod = podForLink(
-    link.url,
-    pods.filter((choice) => choice.ready),
-  );
-  return pod === undefined ? undefined : { key: link.key, pod };
+  const text = draft.slice(0, ISSUE_SCAN_MAX_CHARS);
+  const link = firstIssueLink(text);
+  // A link names its site; one on a site no Pod reads names none, and no bare key overrides it.
+  const identified = link === undefined ? soleSiteKey(text, pods) : linkSuggestion(link, pods);
+  return identified?.pod.ready === true ? identified : undefined;
 }

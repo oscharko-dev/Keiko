@@ -75,6 +75,50 @@ describe("jiraIssueSuggestion", () => {
     ).toBeUndefined();
   });
 
+  it("identifies the site across the whole catalog before it asks whether the Pod is ready", () => {
+    const root: PodChoice = {
+      id: "pod-root",
+      name: "Root",
+      ready: true,
+      baseUrl: "https://j.test",
+    };
+    const team: PodChoice = {
+      id: "pod-team",
+      name: "Team",
+      ready: false,
+      baseUrl: "https://j.test/team",
+    };
+    // The nested site is the link's, even while its Pod is unavailable: no other site stands in.
+    for (const pods of [
+      [root, team],
+      [team, root],
+    ])
+      expect(jiraIssueSuggestion("https://j.test/team/browse/APP-12", pods, undefined)).toBe(
+        undefined,
+      );
+    expect(
+      jiraIssueSuggestion(
+        "https://j.test/team/browse/APP-12",
+        [root, { ...team, ready: true }],
+        undefined,
+      )?.pod.id,
+    ).toBe("pod-team");
+  });
+
+  it("offers the only Jira Pod for a key the draft calls a Jira issue", () => {
+    for (const draft of ["Fix Jira APP-12", "fix jira issue APP-12 today", "JIRA  OPS-7"])
+      expect(jiraIssueSuggestion(draft, [acme], undefined)?.pod).toBe(acme);
+    expect(jiraIssueSuggestion("Fix Jira APP-12", [acme], undefined)?.key).toBe("APP-12");
+    // Several sites: the key names none of them. An unavailable only Pod is not offered.
+    expect(jiraIssueSuggestion("Fix Jira APP-12", [acme, ctx], undefined)).toBeUndefined();
+    expect(jiraIssueSuggestion("Fix Jira APP-12", [offline], undefined)).toBeUndefined();
+    // "Jira" must name the key itself, and a link to an unknown site is not overridden by a key.
+    expect(jiraIssueSuggestion("Jira config uses APP-12", [acme], undefined)).toBeUndefined();
+    expect(
+      jiraIssueSuggestion("Jira APP-12 https://other.test/browse/APP-12", [acme], undefined),
+    ).toBeUndefined();
+  });
+
   it("offers nothing for a bare key, which names no site and reads like other words", () => {
     for (const draft of ["Implement PAY-42", "Compare GPT-4 with ES-6", "Store it as UTF-8"]) {
       expect(jiraIssueSuggestion(draft, [acme], undefined)).toBeUndefined();
