@@ -2,7 +2,11 @@
 // checks confirm it, because a wrong replacement would quietly lose a true fact and nobody approves
 // learned facts. A check that cannot confirm a change leaves both facts standing.
 
-import { normalizeMemoryText, type MemoryScopeKind } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  normalizeMemoryText,
+  type MemoryScopeKind,
+  type MemoryType,
+} from "@oscharko-dev/keiko-contracts/memory";
 
 import {
   anyWordPattern,
@@ -53,6 +57,8 @@ export interface KnownFact {
   // Where the fact lives. A team's fact is compared only with its project's facts, so it never
   // confirms or replaces what the person keeps privately.
   readonly scopeKind?: MemoryScopeKind;
+  // What kind of fact it is, so a reason given in the next message finds the decision it explains.
+  readonly type?: MemoryType;
   // When the fact stops holding. Absent means it holds without a stated end.
   readonly validUntil?: number;
   // A learned decision's stored reason and comparison, so a repeat that adds one keeps the others.

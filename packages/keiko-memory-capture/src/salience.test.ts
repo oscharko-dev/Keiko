@@ -12,6 +12,7 @@ import { REDACTION_PLACEHOLDER, redact } from "@oscharko-dev/keiko-security";
 import {
   buildSalienceMessages,
   extractSalientMemories,
+  learnerReadsPreviousTurn,
   parseSalienceItems,
   SALIENCE_SYSTEM_PROMPT,
 } from "./salience.js";
@@ -22,6 +23,7 @@ import type {
   SalienceInput,
   SalienceOutcome,
 } from "./types.js";
+import type { KnownFact } from "./fact-relation.js";
 
 const FIXED_NOW = Date.UTC(2026, 10, 5);
 
@@ -2383,5 +2385,245 @@ describe("parseSalienceItems", () => {
   it("handles escaped quotes and brackets inside strings", () => {
     const output = JSON.stringify([fact('a "quoted" ] one', "b")]);
     expect(parseSalienceItems(output)[0]?.body).toBe('a "quoted" ] one');
+  });
+});
+
+describe("a reason given in the message after its decision (#4684)", () => {
+  const decision = {
+    id: "m-cork",
+    body: "I chose cork for the walls",
+    type: "decision",
+  } as const;
+  const previousUserText = "I chose cork for the walls.";
+
+  it("replaces the decision with one carrying the reason, resting on this message", async () => {
+    const outcomes = await learn("Because it absorbs echoes.", [], {
+      knownFacts: [decision],
+      previousUserText,
+      sourceMessageIds: ["turn-2"],
+    });
+    expect(outcomes).toMatchObject([
+      {
+        kind: "candidate",
+        relation: { kind: "supersede", memoryId: "m-cork", basis: "details-added" },
+        proposal: {
+          body: "I chose cork for the walls",
+          type: "decision",
+          provenance: { evidenceSpan: "Because it absorbs echoes", sourceMessageIds: ["turn-2"] },
+          payload: {
+            kind: "key-value",
+            entries: [
+              { key: "decision", value: "I chose cork for the walls" },
+              { key: "reason", value: "it absorbs echoes" },
+            ],
+          },
+        },
+      },
+    ]);
+  });
+
+  it("keeps the comparison the decision already holds", async () => {
+    const compared = {
+      ...decision,
+      decisionDetails: [{ key: "comparison", value: "cork or wool" }],
+    } as const;
+    const [outcome] = candidates(
+      await learn("Weil er Echos schluckt.", [], { knownFacts: [compared], previousUserText }),
+    );
+    expect(outcome?.proposal.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: "I chose cork for the walls" },
+        { key: "reason", value: "er Echos schluckt" },
+        { key: "comparison", value: "cork or wool" },
+      ],
+    });
+  });
+
+  it("changes nothing when the decision already holds that reason", async () => {
+    const reasoned = {
+      ...decision,
+      decisionDetails: [{ key: "reason", value: "it absorbs echoes" }],
+    } as const;
+    const outcomes = await learn("Because it absorbs echoes.", [], {
+      knownFacts: [reasoned],
+      previousUserText,
+    });
+    expect(outcomes).toEqual([]);
+  });
+
+  it("keeps no reason that names another person", async () => {
+    const outcomes = await learn("Because my wife likes it.", [], {
+      knownFacts: [decision],
+      previousUserText,
+    });
+    expect(outcomes).toEqual([]);
+  });
+
+  it("lets no model item state the same decision again without the reason", async () => {
+    const update = fact("I chose cork for the walls", "Because it absorbs echoes", {
+      type: "decision",
+      relation: "update",
+      related: 1,
+    });
+    const other = fact("I prefer tea", "I prefer tea");
+    const outcomes = await learn("Because it absorbs echoes. I prefer tea.", [update, other], {
+      knownFacts: [decision],
+      previousUserText,
+    });
+    expect(bodies(outcomes)).toEqual(["I chose cork for the walls", "I prefer tea"]);
+    expect(candidates(outcomes)[0]?.relation).toMatchObject({ basis: "details-added" });
+  });
+
+  it("ties nothing without the previous message", async () => {
+    expect(await learn("Because it absorbs echoes.", [], { knownFacts: [decision] })).toEqual([]);
+  });
+
+  it.each([
+    ["Because it absorbs echoes.", [decision], true],
+    ["Der Grund ist, dass er Echos schluckt.", [decision], true],
+    ["Because it absorbs echoes.", [], false],
+    ["Because it absorbs echoes.", [{ ...decision, fixed: true }], false],
+    ["I chose cork because it absorbs echoes.", [decision], false],
+    ["I use Vim.", [decision], false],
+    ["Thanks. It starts with a summary.", [], true],
+  ] as const)("reads the previous message for %j beside %j: %s", (text, known, reads) => {
+    expect(learnerReadsPreviousTurn(text, known)).toBe(reads);
+  });
+
+  it("still learns a preference stated beside the reason", async () => {
+    const outcomes = await learn("Because it absorbs echoes. I prefer tea.", [], {
+      knownFacts: [decision],
+      previousUserText,
+    });
+    expect(bodies(outcomes)).toEqual(["I chose cork for the walls", "I prefer tea"]);
+  });
+
+  const restatements = [
+    ["I keep cork for the walls because it absorbs echoes.", "it absorbs echoes"],
+    ["I'm sticking with cork for the walls because it absorbs echoes.", "it absorbs echoes"],
+    ["Ich bleibe bei Kork für die Wände, weil er Echos schluckt.", "er Echos schluckt"],
+    ["Ich behalte Kork für die Wände, weil er Echos schluckt.", "er Echos schluckt"],
+  ] as const;
+  const known = (text: string): KnownFact =>
+    text.startsWith("Ich") ? { ...decision, body: "Ich wähle Kork für die Wände" } : decision;
+  // What the model made of such a message in a lab trace: the restated decision as the "same" known
+  // decision, for the person or labelled a team's, and the reason as a team's fact.
+  const answers = (text: string, about: string): readonly object[] => [
+    fact(
+      text.split(/,? (?:because|weil) /u)[0] ?? text,
+      text.split(/,? (?:because|weil) /u)[0] ?? text,
+      {
+        type: "decision",
+        relation: "same",
+        related: 1,
+        about,
+      },
+    ),
+    fact("The walls absorb echoes", text.slice(0, -1), { type: "fact", about: "team" }),
+  ];
+
+  it.each(
+    restatements.flatMap(([text, reason]) =>
+      ["self", "team", "none"].map((about) => [text, reason, about] as const),
+    ),
+  )(
+    "adds the reason of %j to the stored decision (%s, model item about: %s)",
+    async (text, reason, about) => {
+      const stored = known(text);
+      const outcomes = await learn(text, about === "none" ? [] : answers(text, about), {
+        knownFacts: [stored],
+      });
+      expect(outcomes).toMatchObject([
+        {
+          kind: "candidate",
+          relation: { kind: "supersede", memoryId: "m-cork", basis: "details-added" },
+          proposal: {
+            body: stored.body,
+            payload: {
+              entries: [
+                { key: "decision", value: stored.body },
+                { key: "reason", value: reason },
+              ],
+            },
+          },
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    "I don't keep cork for the walls because it absorbs echoes.",
+    "I keep oak for the walls because it absorbs echoes.",
+    "I almost kept cork for the walls because it absorbs echoes.",
+  ])("adds no reason from %j", async (text) => {
+    const outcomes = await learn(text, [], { knownFacts: [decision] });
+    expect(JSON.stringify(outcomes)).not.toContain("details-added");
+  });
+});
+
+describe("a model's repeat of a known decision with a new reason (#4684)", () => {
+  const decision = { id: "m-cork", body: "I chose cork for the walls", type: "decision" } as const;
+  const kork = { ...decision, body: "Ich wähle Kork für die Wände" } as const;
+
+  it.each([
+    ["I keep cork for the walls. Because it absorbs echoes.", decision, "it absorbs echoes"],
+    ["Ich bleibe bei Kork für die Wände. Weil er Echos schluckt.", kork, "er Echos schluckt"],
+  ] as const)("adds the reason of %j instead of dropping it", async (text, stored, reason) => {
+    const said = text.slice(0, text.indexOf("."));
+    const item = fact(said, said, { type: "decision", relation: "same", related: 1 });
+    const outcomes = await learn(text, [item], { knownFacts: [stored] });
+    expect(outcomes).toMatchObject([
+      {
+        kind: "candidate",
+        relation: { kind: "supersede", memoryId: "m-cork", basis: "details-added" },
+        proposal: {
+          body: stored.body,
+          payload: {
+            entries: [
+              { key: "decision", value: stored.body },
+              { key: "reason", value: reason },
+            ],
+          },
+        },
+      },
+    ]);
+  });
+
+  it("leaves a repeat of another option to the semantic check", async () => {
+    const said = "I keep oak for the walls";
+    const item = fact(said, said, { type: "decision", relation: "same", related: 1 });
+    const outcomes = await learn(`${said}. Because it absorbs echoes.`, [item], {
+      knownFacts: [decision],
+    });
+    expect(candidates(outcomes).map((outcome) => outcome.relation.kind)).not.toContain("supersede");
+  });
+});
+
+describe("a decision whose reason follows as a sentence of its own (#4684)", () => {
+  it.each([
+    ["I chose cork for the walls. Because it absorbs echoes.", "it absorbs echoes"],
+    ["Ich wähle Kork für die Wände. Weil er Echos schluckt.", "er Echos schluckt"],
+  ])("keeps the reason of %j", async (text, reason) => {
+    const said = text.slice(0, text.indexOf("."));
+    const outcomes = await learn(text, [fact(said, said, { type: "decision" })]);
+    expect(candidates(outcomes)[0]?.proposal.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: said },
+        { key: "reason", value: reason },
+      ],
+    });
+  });
+
+  it.each([
+    "I chose cork for the walls. Because I don't want it.",
+    "I chose cork for the walls. Because my wife likes it.",
+    "I chose cork for the walls. I use Vim because it is fast.",
+  ])("keeps no reason from %j", async (text) => {
+    const said = "I chose cork for the walls";
+    const outcomes = await learn(text, [fact(said, said, { type: "decision" })]);
+    const decision = candidates(outcomes).find((outcome) => outcome.proposal.body === said);
+    expect(JSON.stringify(decision?.proposal.payload ?? null)).not.toContain('"reason"');
   });
 });

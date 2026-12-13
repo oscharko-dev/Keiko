@@ -54,6 +54,13 @@ import { inferScopeFromContext } from "./scope-inference.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
 import { startsWithStatedPreference } from "./fact-text.js";
 import { statedDateDots, statedDateEnd, statedReason } from "./stated-validity.js";
+import {
+  decisionRestatedBy,
+  decisionStatedBefore,
+  followUpReason,
+  reasonedClaims,
+  restatesDecision,
+} from "./reason-follow-up.js";
 import type {
   CaptureContext,
   CapturePolicyOptions,
@@ -399,8 +406,10 @@ function decisionPayload(
   known?: KnownFact,
 ): MemoryStructuredPayload | undefined {
   if (fact.type !== "decision") return undefined;
+  const clause = decisionClauseForEvidence(fact.sentence, fact.evidence);
+  const stated = fact.reason ?? statedReason(clause);
   const reason = firstStorableDetail(fact.body, "reason", [
-    safeDecisionReason(decisionClauseForEvidence(fact.sentence, fact.evidence), turn.policy),
+    stated === null ? followingReason(fact, turn) : safeReason(stated, clause, turn.policy),
     knownDetail(known, "reason"),
   ]);
   const comparison = firstStorableDetail(fact.body, "comparison", [
@@ -442,8 +451,22 @@ function payloadDetails(payload: MemoryStructuredPayload | undefined): readonly 
   return payload.entries.filter(({ key }) => key !== "decision").map(({ value }) => value);
 }
 
-function safeDecisionReason(clause: string, policy: CapturePolicyOptions): string | null {
-  const reason = statedReason(clause);
+// A decision whose reason follows as a sentence of its own: "I chose cork for the walls. Because it
+// absorbs echoes."
+function followingReason(fact: AdmittedFact, turn: LearningTurn): string | null {
+  const sentences = sentencesOf(turn.input.userText).map(withoutClosingStop);
+  const at = sentences.findIndex((sentence) => sentence.includes(fact.evidence.trim()));
+  const next = at < 0 ? undefined : sentences[at + 1];
+  const followUp = next === undefined ? null : followUpReason([next]);
+  return followUp === null ? null : safeReason(followUp.reason, followUp.sentence, turn.policy);
+}
+
+// A reason that names another person, holds an identifier or that the policy refuses is not kept.
+function safeReason(
+  reason: string | null,
+  clause: string,
+  policy: CapturePolicyOptions,
+): string | null {
   if (
     reason === null ||
     namesOtherPerson(reason) ||
@@ -477,6 +500,8 @@ interface AdmittedFact {
   readonly validUntil: number | null;
   readonly subject: "self" | "team";
   readonly confidence: number;
+  // A reason the person gave apart from the decision's own words, in the message after it.
+  readonly reason?: string;
 }
 
 // The person's whole choice from the model's span on, with what follows it in the same decision
@@ -740,6 +765,101 @@ function addedDecisionDetails(
     : undefined;
 }
 
+// The person's own decision, said in their previous message: as sure as a first-person statement.
+const FOLLOW_UP_CONFIDENCE = 0.7;
+
+// The person's reason for a learned decision Keiko may change: the decision is replaced by one
+// carrying the reason, through the same governed, revision-checked replacement as a decision said
+// again with a reason. The decision keeps its stored words; the message giving the reason is its
+// source and evidence. A reason the decision already holds, or one the Vault would not keep,
+// changes nothing (#4684).
+function reasonOutcome(
+  turn: LearningTurn,
+  decision: KnownFact,
+  sentence: string,
+  reason: string | undefined,
+): SalienceOutcome | null {
+  if (isDeniedContent([sentence], turn.policy)) return null;
+  const item = {
+    body: decision.body,
+    evidence: sentence,
+    about: "self",
+    type: "decision",
+  } as const;
+  const fact: AdmittedFact = {
+    item: { ...item, relation: "update", related: null },
+    type: "decision",
+    body: decision.body,
+    evidence: sentence,
+    sentence,
+    validUntil: decision.validUntil ?? null,
+    subject: "self",
+    confidence: FOLLOW_UP_CONFIDENCE,
+    ...(reason === undefined ? {} : { reason }),
+  };
+  return detailsAddedTo(fact, decision, turn);
+}
+
+function detailsAddedTo(
+  fact: AdmittedFact,
+  decision: KnownFact,
+  turn: LearningTurn,
+): SalienceOutcome | null {
+  if (addedDecisionDetails(fact, decision, turn) === undefined) return null;
+  const relation = {
+    kind: "supersede",
+    memoryId: decision.id as MemoryId,
+    basis: "details-added",
+  } as const;
+  return learnedCandidate(fact, relation, turn, decision);
+}
+
+// A learned decision the person explains in this message, whatever a model makes of it: a sentence
+// that says the decision again in other words with its reason ("I keep cork for the walls because
+// it absorbs echoes"), or a message that gives only the reason for the decision stated just before.
+function explainedDecisionOutcome(
+  turn: LearningTurn,
+  sentences: readonly string[],
+): SalienceOutcome | null {
+  for (const { sentence, claim, reason } of reasonedClaims(sentences)) {
+    const decision = decisionRestatedBy(turn.known, claim);
+    const outcome = decision === undefined ? null : reasonOutcome(turn, decision, sentence, reason);
+    if (outcome !== null) return outcome;
+  }
+  const followUp = followUpReason(sentences);
+  if (followUp === null) return null;
+  const decision = decisionStatedBefore(turn.known, turn.input.previousUserText);
+  return decision === undefined
+    ? null
+    : reasonOutcome(turn, decision, followUp.sentence, followUp.reason);
+}
+
+// A model may call a decision said again in other words with a new reason "same" as the stored one
+// ("I keep cork for the walls because …"): it is that decision with the reason, not an unconfirmed
+// repeat that would lose the reason (#4684).
+function restatedWithDetails(
+  fact: AdmittedFact,
+  related: KnownFact | undefined,
+  turn: LearningTurn,
+): SalienceOutcome | null {
+  if (
+    related === undefined ||
+    fact.type !== "decision" ||
+    related.type !== "decision" ||
+    related.fixed === true ||
+    !restatesDecision(claimClause(fact.body), related.body)
+  ) {
+    return null;
+  }
+  return detailsAddedTo({ ...fact, body: related.body }, related, turn);
+}
+
+// The stored memory an outcome confirms or replaces.
+function targetOf(outcome: SalienceOutcome): MemoryId | undefined {
+  if (outcome.kind === "confirmation") return outcome.memoryId;
+  return outcome.relation.kind === "supersede" ? outcome.relation.memoryId : undefined;
+}
+
 function outcomeForItem(
   item: RawSalienceItem,
   turn: LearningTurn,
@@ -770,7 +890,18 @@ function outcomeForItem(
     } as const;
     return learnedCandidate(fact, relation, turn);
   }
-  return learnedCandidate(fact, { kind: decision.kind }, turn);
+  return unlinkedOutcome(fact, decision.kind, related, turn);
+}
+
+// A fact that changes no known one: new, or a repeat only a semantic duplicate may confirm.
+function unlinkedOutcome(
+  fact: AdmittedFact,
+  kind: "new" | "same-unconfirmed",
+  related: KnownFact | undefined,
+  turn: LearningTurn,
+): SalienceOutcome | null {
+  const restated = kind === "same-unconfirmed" ? restatedWithDetails(fact, related, turn) : null;
+  return restated ?? learnedCandidate(fact, { kind }, turn);
 }
 
 // Repeats are told apart by the person's words they rest on, before any pronoun is resolved.
@@ -1317,6 +1448,29 @@ function selectOutcomes(
   return { outcomes, fromModel };
 }
 
+// The decision a message explains comes first. Another outcome for the same decision, or for the
+// same words, would only state it again without the reason.
+function withExplainedDecision(
+  followUp: SalienceOutcome | null,
+  selected: { readonly outcomes: readonly SalienceOutcome[]; readonly fromModel: number },
+): { readonly outcomes: readonly SalienceOutcome[]; readonly fromModel: number } {
+  if (followUp === null) return selected;
+  const target = targetOf(followUp);
+  const kept = selected.outcomes
+    .map((outcome, index) => ({ outcome, fromModel: index < selected.fromModel }))
+    .filter(({ outcome }) => {
+      const evidence = evidenceOf(outcome);
+      return (
+        targetOf(outcome) !== target && (evidence === null || !isRepeatInTurn(evidence, [followUp]))
+      );
+    })
+    .slice(0, MAX_CANDIDATES - 1);
+  return {
+    outcomes: [followUp, ...kept.map(({ outcome }) => outcome)],
+    fromModel: kept.filter((entry) => entry.fromModel).length,
+  };
+}
+
 function settleItems(
   items: readonly RawSalienceItem[],
   turn: LearningTurn,
@@ -1328,17 +1482,40 @@ function settleItems(
   readonly statedPreferenceCount: number;
 } {
   const stated = takeStatedItems(turn, sentences, choices, items);
-  const { outcomes, fromModel } = selectOutcomes(items, turn, stated);
-  if (outcomes.length > 0)
+  const selected = selectOutcomes(items, turn, stated);
+  const explained = explainedDecisionOutcome(turn, sentences);
+  if (selected.outcomes.length > 0) {
+    const { outcomes, fromModel } = withExplainedDecision(explained, selected);
     return { outcomes, statedFactCount: outcomes.length - fromModel, statedPreferenceCount: 0 };
+  }
   const preferences = collectOutcomes(statedPreferenceItems(turn.input.userText, turn.known), {
     ...turn,
     drop: () => undefined,
   });
-  return { outcomes: preferences, statedFactCount: 0, statedPreferenceCount: preferences.length };
+  const { outcomes } = withExplainedDecision(explained, { outcomes: preferences, fromModel: 0 });
+  const statedPreferenceCount = outcomes.length - (explained === null ? 0 : 1);
+  return {
+    outcomes,
+    statedFactCount: outcomes.length - statedPreferenceCount,
+    statedPreferenceCount,
+  };
 }
 
 // ─── Public entry point ──────────────────────────────────────────────────────
+/**
+ * Whether learning a message needs the person's previous message: a pronoun may point back to it,
+ * or the message gives only a reason for a learned decision Keiko may change, which the previous
+ * message may state (#4684).
+ */
+export function learnerReadsPreviousTurn(
+  userText: string,
+  knownFacts: readonly KnownFact[] = [],
+): boolean {
+  if (mayResolvePreviousTurn(userText)) return true;
+  const decisions = knownFacts.some((fact) => fact.type === "decision" && fact.fixed !== true);
+  return decisions && followUpReason(sentencesOf(userText).map(withoutClosingStop)) !== null;
+}
+
 export async function extractSalientMemories(
   input: SalienceInput,
   deps: SalienceDeps,

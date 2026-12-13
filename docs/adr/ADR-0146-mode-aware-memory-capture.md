@@ -281,7 +281,19 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   together with the one it replaces. A decision said again with a reason or comparison it lacks or
   states differently, or with another end, replaces the stored one and keeps every detail it does
   not state anew, also when the learner's bounded snapshot left it out and only the Vault's duplicate
-  check finds it, as long as it was last written before the learner read its snapshot. A message another live, unexpired
+  check finds it, as long as it was last written before the learner read its snapshot. A message
+  that gives nothing but a reason ("Because it absorbs echoes", "Der Grund ist, dass …") adds that
+  reason the same way to the one learned decision the person stated in their message just before
+  it. A decision keeps a reason that follows it as a sentence of its own in the same message ("I
+  chose cork for the walls. Because …"), and a sentence that says a learned decision again in other
+  words with its reason ("I keep cork for the walls because …", "Ich bleibe bei Kork für die Wände,
+  weil …") adds it too: the same option and purpose in the same order, only the words saying a
+  choice holds differ, and no negation or near miss. These are read from the person's words,
+  whatever a model labels the message, and a model's "same"
+  for such a restatement adds the reason rather than dropping it as an unconfirmed repeat. The
+  reason names this message as its source. A reason that makes a choice, opens a clause of its own
+  or gives none, a previous message that states no learned decision or several, and a decision
+  Keiko may not change are left as they are. A message another live, unexpired
   decision of the scope also rests on links the decisions stated together there: a confirmation never
   drops it, and a restatement drops it only after every other source. Keiko derives both directly from the
   person's words in the clause for that fact. A stated end that has passed means the fact is over,

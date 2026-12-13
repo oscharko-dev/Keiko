@@ -1198,6 +1198,193 @@ describe("what a pronoun and a team's decision become", () => {
       "project",
     ]);
   });
+
+  async function decideThenExplain(
+    decision: string,
+    explanation: string,
+    secondTurn: (decision: string, explanation: string) => readonly ScriptedItem[],
+  ): Promise<{ vault: MemoryVaultStore; ctx: ConversationMemoryRuntimeContext }> {
+    const vault = makeVault();
+    const base = context();
+    let items: readonly ScriptedItem[] = [{ body: decision, evidence: decision, type: "decision" }];
+    const deps = {
+      ...makeDeps(vault, []),
+      modelPortFactory: (): ModelPort => scriptedModel(items),
+    };
+    deps.store.createProject(base.projectId, "Fixture");
+    const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
+    const ctx = { ...base, conversationId: chatId as ConversationId };
+    const turns = [`${decision}.`, explanation].map((content, index) => {
+      const message = userMessage(deps, chatId, content, index + 1);
+      deps.store.memoryLearning?.markMessage(message.id, { surface: "desktop" });
+      return message;
+    });
+    for (const [index, message] of turns.entries()) {
+      if (index === 1) items = secondTurn(decision, explanation);
+      await captureSalientFromTurn(
+        deps,
+        { content: message.content, sourceMessageId: message.id, memory: { enabled: true } },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    }
+    return { vault, ctx };
+  }
+
+  const reasonTurns = [
+    ["I chose cork for the walls", "Because it absorbs echoes.", "it absorbs echoes"],
+    ["I chose cork for the walls", "The reason is that it absorbs echoes.", "it absorbs echoes"],
+    ["Ich wähle Kork für die Wände", "Weil er Echos schluckt.", "er Echos schluckt"],
+    ["Ich wähle Kork für die Wände", "Der Grund ist, dass er Echos schluckt.", "er Echos schluckt"],
+  ] as const;
+  // What a model may answer for the reason alone: nothing, or the reason as an update of the decision.
+  const modelAnswers = [
+    ["nothing", (): readonly ScriptedItem[] => []],
+    [
+      "an update",
+      (decision: string, explanation: string): readonly ScriptedItem[] => [
+        {
+          body: `${decision} because of the acoustics`,
+          evidence: explanation.slice(0, -1),
+          type: "decision",
+          relation: "update",
+          related: 1,
+        },
+      ],
+    ],
+  ] as const;
+
+  it.each(
+    reasonTurns.flatMap((turn) => modelAnswers.map((answer) => [...turn, ...answer] as const)),
+  )(
+    "adds the reason given in the next message to the decision before it (%s / %s / %s / model: %s)",
+    async (decision, explanation, reason, _model, answer) => {
+      const { vault, ctx } = await decideThenExplain(decision, explanation, answer);
+      const [stored, ...others] = recordsWith(vault, ctx, "accepted");
+      expect(others).toEqual([]);
+      expect(stored?.body).toBe(decision);
+      expect(stored?.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: decision },
+          { key: "reason", value: reason },
+        ],
+      });
+      const [first, second] = stored?.provenance.sourceMessageIds ?? [];
+      expect(stored?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: second },
+      ]);
+      expect([first, second].every((id) => typeof id === "string")).toBe(true);
+      expect(recordsWith(vault, ctx, "superseded")).toHaveLength(1);
+    },
+  );
+
+  // A lab trace of a decision said again with its reason: the model split the message into the
+  // decision, called the "same" as the stored one and labelled the person's or a team's, and the
+  // reason as a team's fact.
+  const restatedAnswers = [
+    ["nothing", (): readonly ScriptedItem[] => []],
+    ...(["self", "team"] as const).map(
+      (about) =>
+        [
+          `the decision about ${about}`,
+          (decision: string, explanation: string): readonly ScriptedItem[] => [
+            {
+              body: explanation.split(/,? (?:because|weil) /u)[0] ?? explanation,
+              evidence: explanation.split(/,? (?:because|weil) /u)[0] ?? explanation,
+              about,
+              type: "decision",
+              relation: "same",
+              related: 1,
+            },
+            { body: `${decision} is quiet`, evidence: explanation.slice(0, -1), about: "team" },
+          ],
+        ] as const,
+    ),
+  ] as const;
+  const restatedTurns = [
+    [
+      "I chose cork for the walls",
+      "I keep cork for the walls because it absorbs echoes.",
+      "it absorbs echoes",
+    ],
+    [
+      "Ich wähle Kork für die Wände",
+      "Ich bleibe bei Kork für die Wände, weil er Echos schluckt.",
+      "er Echos schluckt",
+    ],
+  ] as const;
+
+  it.each(
+    restatedTurns.flatMap((turn) => restatedAnswers.map((answer) => [...turn, ...answer] as const)),
+  )(
+    "adds the reason of a decision said again in other words (%s / %s / %s / model: %s)",
+    async (decision, explanation, reason, _model, answer) => {
+      const { vault, ctx } = await decideThenExplain(decision, explanation, answer);
+      const [stored, ...others] = recordsWith(vault, ctx, "accepted");
+      expect(others).toEqual([]);
+      expect(stored?.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: decision },
+          { key: "reason", value: reason },
+        ],
+      });
+      const second = stored?.provenance.sourceMessageIds?.[1];
+      expect(stored?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: second },
+      ]);
+    },
+  );
+
+  it.each([
+    ["I chose cork for the walls", "Because it was on sale, I chose oak for the floor."],
+    ["I chose cork for the walls", "Because of you?"],
+    ["I chose cork for the walls", "Cork because it absorbs echoes."],
+    ["Ich wähle Kork für die Wände", "Weil es billig war, habe ich Eiche gewählt."],
+    ["Ich wähle Kork für die Wände", "Da habe ich noch nichts gekauft."],
+  ])(
+    "keeps a decision as it is when the next message is not only its reason (%s / %s)",
+    async (decision, explanation) => {
+      const { vault, ctx } = await decideThenExplain(decision, explanation, () => []);
+      const live = recordsWith(vault, ctx, "accepted").filter((record) => record.body === decision);
+      expect(live.map((record) => record.payload ?? null)).toEqual([null]);
+      expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
+    },
+  );
+
+  it("ties a reason only to the one decision the previous message states", async () => {
+    const vault = makeVault();
+    const base = context();
+    const pair = "I chose cork for the walls and I chose oak for the floor";
+    let items: readonly ScriptedItem[] = [
+      { body: "I chose cork for the walls", type: "decision" },
+      { body: "I chose oak for the floor", type: "decision" },
+    ];
+    const deps = {
+      ...makeDeps(vault, []),
+      modelPortFactory: (): ModelPort => scriptedModel(items),
+    };
+    deps.store.createProject(base.projectId, "Fixture");
+    const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
+    const ctx = { ...base, conversationId: chatId as ConversationId };
+    for (const [index, content] of [`${pair}.`, "Because it is quiet."].entries()) {
+      const message = userMessage(deps, chatId, content, index + 1);
+      deps.store.memoryLearning?.markMessage(message.id, { surface: "desktop" });
+      if (index === 1) items = [];
+      await captureSalientFromTurn(
+        deps,
+        { content, sourceMessageId: message.id, memory: { enabled: true } },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    }
+    const stored = recordsWith(vault, ctx, "accepted");
+    expect(stored).toHaveLength(2);
+    expect(stored.map((record) => record.payload ?? null)).toEqual([null, null]);
+  });
 });
 
 // The person changes a stored fact while the model call of a capture is still running.

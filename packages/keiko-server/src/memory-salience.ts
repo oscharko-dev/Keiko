@@ -26,7 +26,7 @@ import { decisionDetailOf } from "@oscharko-dev/keiko-memory-retrieval";
 import {
   extractSalientMemories,
   isExplicitMemoryStatement,
-  mayResolvePreviousTurn,
+  learnerReadsPreviousTurn,
   memoryTextSecretEgressRejectionReason,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
@@ -183,6 +183,7 @@ function gatherKnownFacts(
         // Only what Keiko learned, in the person's own scope, gives way to what it learns next.
         fixed: record.provenance.evidenceSpan === undefined || record.scope.kind !== "user",
         scopeKind: record.scope.kind,
+        type: record.type,
         ...(record.validity.validUntil === undefined
           ? {}
           : { validUntil: record.validity.validUntil }),
@@ -829,15 +830,17 @@ interface TurnSalienceInputs {
   readonly signal: AbortSignal;
 }
 
-// A pronoun can point back only to the person's immediate preceding message when they wrote it
-// with Memory on. The same content policy applies to both messages.
+// A pronoun, or a reason given for an earlier decision, can point back only to the person's
+// immediate preceding message when they wrote it with Memory on. The same content policy applies
+// to both messages.
 function previousUserText(
   deps: UiHandlerDeps,
   request: SalienceTurnRequest,
   context: ConversationMemoryRuntimeContext,
   policy: ReturnType<typeof memoryCapturePolicyForDeps>,
+  known: readonly KnownFact[],
 ): string | undefined {
-  if (request.sourceMessageId === undefined || !mayResolvePreviousTurn(request.content))
+  if (request.sourceMessageId === undefined || !learnerReadsPreviousTurn(request.content, known))
     return undefined;
   const previous = deps.store.memoryLearning?.readPreviousUserText(
     context.conversationId,
@@ -864,8 +867,8 @@ async function extractTurnSalienceOutcomes(
   const refusalReason = memoryTextSecretEgressRejectionReason(request.content, policy);
   if (refusalReason !== null) return { kind: "refused", reason: refusalReason };
   const sourceMessageCount = request.sourceMessageId === undefined ? 0 : 1;
-  const previous = previousUserText(deps, request, context, policy);
   const known = gatherKnownFacts(vault, context);
+  const previous = previousUserText(deps, request, context, policy, known.facts);
   const refusals = new Set<LearnedRefusalReason>();
   const outcomes = await extractSalientMemories(
     {
