@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { requestLiteLLMRerank, type LiteLLMRerankRequest } from "./rerank-adapter.js";
 import { OutboundHttpEgressError } from "./http.js";
-import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
+import {
+  nullModelGatewayLogSink,
+  type ModelGatewayLogEvent,
+  type ModelGatewayLogSink,
+} from "./observability.js";
 
 const SECRET_API_KEY = "sk-rerank-secret-1234567890";
 const QUERY = "Which policy mentions alpha?";
@@ -16,6 +20,8 @@ function baseRequest(overrides: Partial<LiteLLMRerankRequest> = {}): LiteLLMRera
     query: QUERY,
     documents: DOCUMENTS,
     topN: 2,
+    log: nullModelGatewayLogSink,
+    logContext: { correlationId: "rerank-fixture" },
     ...overrides,
   };
 }

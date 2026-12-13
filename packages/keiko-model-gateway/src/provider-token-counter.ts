@@ -114,7 +114,10 @@ async function fetchTokenCount(
     signal,
     egress: provider.egress,
     log,
-    logContext: { ...request.logContext, correlationId: request.logContext?.correlationId },
+    logContext: {
+      ...request.logContext,
+      correlationId: counterCorrelationId(log, request.logContext),
+    },
     fetchImpl,
   });
 }
@@ -151,6 +154,14 @@ const COUNTER_FAILED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// The request's transport lines and the counter's own failure line name the same call.
+function counterCorrelationId(
+  log: ModelGatewayLogSink,
+  context: ModelGatewayLogContext | undefined,
+): string {
+  return context?.correlationId ?? log.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID;
+}
+
 function logCounterFailure(
   log: ModelGatewayLogSink,
   context: ModelGatewayLogContext | undefined,
@@ -160,8 +171,7 @@ function logCounterFailure(
     activityLogEvent(
       COUNTER_FAILED,
       {
-        correlationId:
-          context?.correlationId ?? log.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+        correlationId: counterCorrelationId(log, context),
         errorKind: activityLogErrorKind(error),
       },
       {
