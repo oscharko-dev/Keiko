@@ -1301,3 +1301,11 @@ holds. The nine Chromium cases passed in the Linux gates image
 with Node 26.13.1, from a clean clone of this branch. `11-progress-state.png` and
 `13-reconnecting-state-mocked.png` changed bytes and were inspected; the Editor bundle record did
 not change.
+
+## Browser re-pairing after an outage — 2026-12-13 (#4682)
+
+The real BFF outage journey pairs its browser before reading protected state and redeems a new
+launcher attestation in the same tab after restart. The Update window reloads authorized status
+after pairing and discards results from older reads. All nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The three generated records bind that run, and the Editor B1, B2 and
+B3 budget checks passed against the committed bundle record.
