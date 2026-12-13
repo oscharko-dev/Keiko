@@ -583,6 +583,8 @@ async function setActiveImpl(
         );
       }
       assertBindableManagedPath(ctx, current);
+      // The caller's last check, right before the pointer moves (see SetActiveWorkspaceRequest).
+      request.admit?.();
       return ctx.deps.activePointerStore.set({
         workspaceId: current.workspaceId,
         setBy: request.requestedBy,
@@ -640,6 +642,7 @@ async function resumeImpl(
     requestedBy: request.requestedBy,
     acquireLock: false,
     correlationId: request.correlationId,
+    admit: request.admit,
   });
   return { instance: view.instance, binding: view.binding };
 }

@@ -469,6 +469,10 @@ export async function handleSetActiveTaskWorkspace(
         requestedBy,
         acquireLock: body.acquireLock === true,
         correlationId: ctx.correlationId,
+        // A run that starts in this Workbench while the activation awaits keeps its pointer.
+        admit: () => {
+          refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
+        },
       });
       return {
         status: 200,
@@ -851,14 +855,20 @@ async function runLifecycleAction(
       // A pause or a handoff is refused while another Workbench's run works in this workspace. The
       // lifecycle checks this inside the workspace's critical section, right before its write, so a
       // run that starts while the transition waits for the workspace lock still refuses it.
+      // A resume moves the selected Workbench's pointer, so it checks that Workbench's own run in
+      // the pointer's critical section: one that started while the activation awaited keeps it.
       const admit = (): void => {
+        if (operation === "resume") {
+          refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
+          return;
+        }
         if (
           workbenchRunsIn(deps, (instance) => instance.workspaceId === request.workspaceId, true)
         ) {
           throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
         }
       };
-      const result = await pick(guard)(operation === "resume" ? request : { ...request, admit });
+      const result = await pick(guard)({ ...request, admit });
       return {
         status: 200,
         body: redacted(deps, { instance: result.instance, binding: result.binding }),

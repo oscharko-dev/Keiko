@@ -205,6 +205,12 @@ export interface SetActiveWorkspaceRequest {
   readonly acquireLock: boolean;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
+  /**
+   * Throws to refuse the switch. It runs inside the active pointer's critical section, in the same
+   * synchronous turn as the pointer write, so a run that starts in the selected Workbench while the
+   * activation awaits still keeps its pointer (parallel Workbenches, 2026-12-12).
+   */
+  readonly admit?: (() => void) | undefined;
 }
 
 export interface WorkspaceLifecycleActionRequest {
@@ -213,9 +219,9 @@ export interface WorkspaceLifecycleActionRequest {
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
   /**
-   * Throws to refuse a pause or handoff. It runs inside the workspace's critical section, in the
-   * same synchronous turn as the transition write, so a run that starts in another Workbench while
-   * the transition waits for the workspace lock is still seen (parallel Workbenches, 2026-12-12).
+   * Throws to refuse the action. A pause or handoff runs it inside the workspace's critical section,
+   * a resume inside the active pointer's, each in the same synchronous turn as its write, so a run
+   * that starts while the action awaits a lock is still seen (parallel Workbenches, 2026-12-12).
    */
   readonly admit?: (() => void) | undefined;
 }

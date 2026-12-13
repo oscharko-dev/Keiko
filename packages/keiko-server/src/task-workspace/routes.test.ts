@@ -48,7 +48,7 @@ import type {
   WorkspaceLifecycleService,
   WorkspaceRepairService,
 } from "./types.js";
-import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
+import { activePointerKey, createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
@@ -1260,6 +1260,67 @@ describe("lifecycle actions under a live run", () => {
       expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
         "active",
       );
+    },
+  );
+
+  async function repositoryIdOf(workspaceId: string): Promise<string> {
+    const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${workspaceId}`);
+    return ((await read.json()) as { instance: WorkspaceInstance }).instance.repositoryId;
+  }
+
+  it.each(["activate", "resume"])(
+    "keeps the pointer when this Workbench's own run starts while a %s awaits the pointer lock",
+    async (entry) => {
+      const { fixture, active, other, setRunning } = await liveRunFixture();
+      if (entry === "resume") expect((await act(other, "pause")).status).toBe(200);
+      const repositoryId = await repositoryIdOf(other);
+      const lockRequests = vi.spyOn(__twMutex, "runExclusive");
+      let response: Promise<Response> | undefined;
+      await __twMutex.runExclusive([activePointerKey(repositoryId)], async () => {
+        // The route's early admission passes: nothing runs in this Workbench yet. Its own run starts
+        // on the current workspace while the switch waits for the pointer lock.
+        response =
+          entry === "resume"
+            ? act(other, "resume")
+            : browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+                method: "POST",
+                headers: csrfHeaders(),
+                body: JSON.stringify({ workspaceId: other, requestedBy: "u" }),
+              });
+        await vi.waitFor(() => {
+          // This test's own hold is the first request for the pointer key; the switch's is next.
+          expect(
+            lockRequests.mock.calls.filter(([keys]) =>
+              keys.includes(activePointerKey(repositoryId)),
+            ),
+          ).toHaveLength(2);
+        });
+        setRunning(true);
+      });
+      lockRequests.mockRestore();
+      if (response === undefined) throw new Error("expected the switch request");
+      const answered = await response;
+      expect(answered.status).toBe(409);
+      expect(await answered.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+      expect(fixture.pointer.get()?.workspaceId).toBe(active);
+    },
+  );
+
+  it.each(["activate", "resume"])(
+    "moves the pointer on %s when no run starts while it awaits the pointer lock",
+    async (entry) => {
+      const { fixture, other } = await liveRunFixture();
+      if (entry === "resume") expect((await act(other, "pause")).status).toBe(200);
+      const response =
+        entry === "resume"
+          ? await act(other, "resume")
+          : await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+              method: "POST",
+              headers: csrfHeaders(),
+              body: JSON.stringify({ workspaceId: other, requestedBy: "u" }),
+            });
+      expect(response.status).toBe(200);
+      expect(fixture.pointer.get()?.workspaceId).toBe(other);
     },
   );
 
