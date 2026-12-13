@@ -562,16 +562,18 @@ function decisionCheck(
   const decision = item.decision === "invalid" ? null : item.decision;
   const check = verifyDecision(decision, { evidence: words.evidence, messages: [words.sentence] });
   if (check.kind !== "kept" || check.reason === null || decision === null) return check;
-  // A semicolon closes the person's own clause: a reason beyond it belongs to what follows.
-  const own = ownParts(words.sentence, decision.option);
-  return isQuotedFrom(check.reason, own) ? check : { ...check, reason: null };
+  return oneClauseHolds(words.sentence, words.evidence, check.reason)
+    ? check
+    : { ...check, reason: null };
 }
 
-// The semicolon-separated parts of a sentence that name the option; the whole sentence when none
-// does on its own.
-function ownParts(sentence: string, option: string): readonly string[] {
-  const parts = sentence.split(";").filter((part) => isQuotedFrom(option, [part]));
-  return parts.length === 0 ? [sentence] : parts;
+// A reason belongs to a choice only inside the one clause that carries it: a semicolon closes a
+// clause, so words beyond it belong to what follows. The anchor (a decision's admitted words, or the
+// option a later reason names) must stand in exactly one clause, and the reason in that same clause;
+// otherwise which choice the reason explains cannot be told.
+function oneClauseHolds(sentence: string, anchor: string, reason: string): boolean {
+  const holding = sentence.split(/[;；]/u).filter((clause) => isQuotedFrom(anchor, [clause]));
+  return holding.length === 1 && isQuotedFrom(reason, holding);
 }
 
 type SettledCheck =
@@ -887,7 +889,7 @@ function isDistinguished(
     (other) => isQuotedFrom(option, [other.body]) || isQuotedFrom(other.body, [sentence]),
   );
   if (shared) return false;
-  if (isQuotedFrom(option, [sentence])) return true;
+  if (oneClauseHolds(sentence, option, reason)) return true;
   const alone =
     turn.itemCount === 1 &&
     turn.sentences.filter((s) => s.length > 0).length === 1 &&

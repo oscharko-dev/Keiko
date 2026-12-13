@@ -316,8 +316,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     reason from the others. These are settled before any outcome is emitted. A reason comes only
     from the decision's own sentence: a new decision whose reason the model quotes from an earlier
     turn or from another sentence of the same message is unanchored and not learned. Within the
-    sentence, a semicolon closes the decision's own part: a reason quoted from beyond it is dropped
-    and the decision is kept without one.
+    sentence, a semicolon closes a clause: the decision's admitted words must stand in exactly one
+    clause and its reason in that same clause, otherwise the decision is kept without a reason. A
+    later reason that names its decision explicitly must likewise share one clause with the option.
   - _The stored reason._ It is checked once against the Vault's payload contract (bounds, control
     characters) and the capture content policy; a reason that fails drops the decision with it
     (`denied-content`), never an independent item. The reason is classified for sensitivity with the

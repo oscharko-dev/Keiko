@@ -885,6 +885,17 @@ describe("a reason belongs to exactly one choice", () => {
     expect(beyond.map(reasonOf)).toEqual([undefined]);
   });
 
+  it("E06c a reason stays in the clause of the decision's own words, whatever the other clause names", async () => {
+    const t =
+      "Ich nehme Kork für den Boden, weil er leise ist; ich nehme Kork für die Wand, weil er warm ist.";
+    const reasonFrom = async (reason: string): Promise<readonly (string | undefined)[]> =>
+      decisions(
+        await learn(t, [fact(floor, floor, { type: "decision", ...chose("Kork", reason) })]),
+      ).map(reasonOf);
+    expect(await reasonFrom("er leise ist")).toEqual(["er leise ist"]);
+    expect(await reasonFrom("er warm ist")).toEqual([undefined]);
+  });
+
   it("E06 a lone choice keeps the reason of its own sentence", async () => {
     const t = "Ich nehme Kork für den Boden, weil er leise ist.";
     const out = decisions(
@@ -1347,6 +1358,42 @@ describe("third review round on #4699: strict rules, not single cases", () => {
       { knownFacts: known },
     );
     expect(supersedes(out)).toEqual([]);
+  });
+
+  it("G19 a named decision gains only a reason from the clause that names it", async () => {
+    const cork = "I chose cork for my floor";
+    const known = [dec("d-1", cork, { latestInConversation: true })];
+    const text = "I chose cork for my floor; I chose felt for my wall because it is cheaper.";
+    const n = await numberOf(text, known, cork);
+    const second = "I chose felt for my wall because it is cheaper";
+    const out = await learn(
+      text,
+      [
+        fact(cork, second, {
+          type: "decision",
+          relation: "update",
+          related: n,
+          ...chose("cork", "it is cheaper"),
+        }),
+      ],
+      { knownFacts: known },
+    );
+    expect(supersedes(out)).toEqual([]);
+    const own = "I chose cork for my floor because it is cheaper; I chose felt for my wall.";
+    const m = await numberOf(own, known, cork);
+    const kept = await learn(
+      own,
+      [
+        fact(cork, "I chose cork for my floor because it is cheaper", {
+          type: "decision",
+          relation: "update",
+          related: m,
+          ...chose("cork", "it is cheaper"),
+        }),
+      ],
+      { knownFacts: known },
+    );
+    expect(supersedes(kept).map((outcome) => outcome.memoryId)).toEqual(["d-1"]);
   });
 
   it("G17 a choice not made blocks every spelling of its words", async () => {
