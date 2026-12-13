@@ -845,8 +845,9 @@ function knownDecisionNamed(
   return named ? { known, decision } : undefined;
 }
 
-// Words that also give the decision a new end date change more than its reason.
-function statesEndDate(item: RawSalienceItem, turn: LearningTurn): boolean {
+// Whether the reason's sentence names any date at all; only then can the decision's own clause carry
+// a new end date, which admission alone decides.
+function namesDate(item: RawSalienceItem, turn: LearningTurn): boolean {
   const sentence = turn.sentences.find((candidate) => isQuotedFrom(item.evidence, [candidate]));
   return sentence !== undefined && statedDateEnd(sentence, turn.context.nowMs) !== null;
 }
@@ -945,7 +946,6 @@ interface LaterReason {
 
 function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutcome | null {
   const { item, known, reason } = later;
-  const memoryId = known.id as MemoryId;
   if (known.validUntil !== undefined && known.validUntil <= turn.context.nowMs) {
     // A decision no longer in force gains no reason.
     turn.drop("past-statement");
@@ -964,7 +964,18 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
     turn.drop("denied-content");
     return null;
   }
-  if (statesEndDate(item, turn)) return datedDecision(later, payload, turn);
+  if (namesDate(item, turn)) return datedDecision(later, payload, evidence, turn);
+  return reasonOutcome(later, payload, evidence, turn);
+}
+
+function reasonOutcome(
+  later: LaterReason,
+  payload: MemoryStructuredPayload,
+  evidence: string,
+  turn: LearningTurn,
+): SalienceOutcome {
+  const { item, known } = later;
+  const memoryId = known.id as MemoryId;
   if (known.reason !== undefined) {
     return { kind: "confirmation", memoryId, relationLabel: item.relation };
   }
@@ -980,15 +991,21 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
   };
 }
 
-// A reason given together with a new end date: the decision, in its stored words, is replaced through
-// the governed validity change by one that carries both, so neither is lost.
+// A reason given together with a new end date for the decision itself: the decision, in its stored
+// words, is replaced through the governed validity change by one that carries both, so neither is
+// lost. The end date is the one admission derives from the decision's own clause; a date elsewhere in
+// the sentence, or the end the decision already has, changes nothing but the reason.
 function datedDecision(
   later: LaterReason,
   payload: MemoryStructuredPayload,
+  evidence: string,
   turn: LearningTurn,
 ): SalienceOutcome | null {
   const fact = admitItem(later.item, later.index, turn);
   if (fact === null) return null;
+  if (fact.validUntil === null || fact.validUntil === later.known.validUntil) {
+    return reasonOutcome(later, payload, evidence, turn);
+  }
   const relation = {
     kind: "supersede",
     memoryId: later.known.id as MemoryId,

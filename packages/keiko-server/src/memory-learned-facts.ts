@@ -45,18 +45,27 @@ function unchangedSince(predecessor: MemoryRecord, seen: SeenFact): MemoryGraphP
   return { id: predecessor.id, expectedStatus: seen.status, expectedUpdatedAt: seen.updatedAt };
 }
 
-// A successor that restates its predecessor with only another end date, in the same conversation,
-// keeps what the predecessor carried beyond its words: a decision's reason, with the decision's words
-// as the successor states them, and the messages it rests on, so forgetting any of them, or the
-// conversation, still finds it (#4697). A reason the person forgot or rejected is never carried on.
+// A successor that restates its predecessor with only another end date is the same fact: it keeps
+// the person's pin. In the same conversation it also keeps what the predecessor carried beyond its
+// words: a decision's reason, with the decision's words as the successor states them, and the
+// messages it rests on, so forgetting any of them, or the conversation, still finds it (#4697). A
+// reason the person forgot or rejected is never carried on.
 function restatedRecord(
   vault: MemoryVaultStore,
   record: MemoryRecord,
   predecessor: MemoryRecord,
 ): MemoryRecord {
+  const pinned = { ...record, pinned: record.pinned || predecessor.pinned };
   const sameConversation =
     predecessor.provenance.sourceConversationId === record.provenance.sourceConversationId;
-  if (!sameConversation) return record;
+  return sameConversation ? withPredecessorContext(vault, pinned, predecessor) : pinned;
+}
+
+function withPredecessorContext(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord {
   const payload = record.payload ?? inheritedPayload(vault, record, predecessor);
   const sources = [
     ...new Set([

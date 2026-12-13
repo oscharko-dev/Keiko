@@ -1439,6 +1439,67 @@ describe("what a pronoun and a team's decision become", () => {
     });
   });
 
+  it("keeps the person's pin when a reason and a new end date replace the decision", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    vault.updateMemory(first.id, { pinned: true }, first.updatedAt + 1);
+    const said = `${decided} bis zum 14. März 2099, weil Kork leiser ist`;
+    await sourceLearner(
+      vault,
+      ctx,
+      `${said}.`,
+      "m-2",
+    )([reasonFor("Kork", said, "Kork leiser ist")]);
+    const [record, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(record?.id).not.toBe(first.id);
+    expect(record?.validity.validUntil).toBeDefined();
+    expect(record?.pinned).toBe(true);
+  });
+
+  it("takes the end date only from the decision's own words, and repeats nothing already stored", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const bounded = `${decided} bis zum 14. März 2099`;
+    await sourceLearner(vault, ctx, `${bounded}.`, "m-1")([{ ...decisionItem, evidence: bounded }]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    const end = first.validity.validUntil;
+    expect(end).toBeDefined();
+    const said = "Weil Kork leiser ist, und ich miete die Wohnung bis zum 1. Januar 2098";
+    await sourceLearner(
+      vault,
+      ctx,
+      `${said}.`,
+      "m-2",
+    )([reasonFor("Kork", said, "Kork leiser ist")]);
+    const [reasoned, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(reasoned?.id).toBe(first.id);
+    expect(reasoned?.validity.validUntil).toBe(end);
+    expect(reasoned?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: first.body },
+        { key: "reason", value: "Kork leiser ist" },
+      ],
+    });
+    const again = `${bounded}, weil Kork leiser ist`;
+    await sourceLearner(
+      vault,
+      ctx,
+      `${again}.`,
+      "m-3",
+    )([reasonFor("Kork", again, "Kork leiser ist")]);
+    const [repeated, ...others] = recordsWith(vault, ctx, "accepted");
+    expect(others).toEqual([]);
+    expect(repeated?.id).toBe(first.id);
+    expect(repeated?.validity.validUntil).toBe(end);
+  });
+
   it("carries no rejected reason, and no reason across conversations, into a dated restatement", async () => {
     const dated = `${decided} bis zum 14. März 2099`;
     const learnWithReason = async (
