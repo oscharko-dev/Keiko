@@ -731,7 +731,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
         canRetry: true,
       }),
     );
-    await act(() => mutations.retry("try again", EXPECTED_ROOT));
+    await act(() => mutations.retry("try again", EXPECTED_ROOT, { projectMemoryEnabled: true }));
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "mutation-failed",
@@ -755,7 +755,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
         canRetry: true,
       }),
     );
-    await act(() => mutations.retry("try again", EXPECTED_ROOT));
+    await act(() => mutations.retry("try again", EXPECTED_ROOT, { projectMemoryEnabled: true }));
     expect(dispatch).toHaveBeenCalledWith({
       kind: "mutation-complete",
       acknowledgedRunId: "run-2",
@@ -1331,7 +1331,9 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     const { mutations: retryMutations } = renderMutations(
       readyRunState(snapshot(), { canRetry: true }),
     );
-    await act(() => retryMutations.retry("try again", EXPECTED_ROOT));
+    await act(() =>
+      retryMutations.retry("try again", EXPECTED_ROOT, { projectMemoryEnabled: true }),
+    );
     expect(retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
       expect.objectContaining({ taskIntent: "try again" }),

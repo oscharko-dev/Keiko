@@ -58,6 +58,7 @@ import {
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeStartRequest,
+  parseCodingWorkbenchRuntimeRetryRequest,
   parseCodingWorkbenchRuntimeStopRequest,
   parseCodingWorkbenchRuntimeTakeoverRequest,
   type CodingWorkbenchCommand,
@@ -2622,7 +2623,7 @@ export class CodingRuntimeOrchestrator {
       if (statesNoExpectedWorkspace(input)) {
         return this.refuseStartScope({ gap: "expected-workspace-missing" }, correlationId);
       }
-      if (!parseCodingWorkbenchRuntimeStartRequest(input).ok) return this.fail("invalid-intent");
+      if (!parseCodingWorkbenchRuntimeRetryRequest(input).ok) return this.fail("invalid-intent");
       const prior = this.deps.snapshots.get(runId);
       if (prior?.state !== "recovery-required" || !prior.recoveryAcknowledgedAt)
         return this.fail("invalid-intent");

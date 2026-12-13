@@ -1,4 +1,7 @@
-import type { CodingWorkbenchStartOptions } from "./coding-workbench-runtime-actions";
+import type {
+  CodingWorkbenchRunContextSelection,
+  CodingWorkbenchStartOptions,
+} from "./coding-workbench-runtime-actions";
 import { ApiError } from "./api";
 import { newClientCorrelationId } from "./bff-correlation";
 import { reportGatewayProfileRefresh, reportClientDiagnostic } from "./client-diagnostics";
@@ -100,6 +103,7 @@ export interface RuntimeMutationActions {
   readonly retry: (
     taskIntent: string,
     expectedWorkspaceRoot: string,
+    context: CodingWorkbenchRunContextSelection,
     references?: readonly CodingWorkbenchPromptReference[],
   ) => Promise<void>;
   readonly acknowledgeRecovery: () => Promise<void>;
@@ -782,10 +786,11 @@ export function useCodingWorkbenchRuntimeMutations(
     (
       taskIntent: string,
       expectedWorkspaceRoot: string,
+      context: CodingWorkbenchRunContextSelection,
       references?: readonly CodingWorkbenchPromptReference[],
     ): Promise<void> =>
       enqueueMutation("retry", (current) =>
-        createRetryMutation(taskIntent, current, expectedWorkspaceRoot, references),
+        createRetryMutation(taskIntent, current, expectedWorkspaceRoot, context, references),
       ),
     [enqueueMutation],
   );

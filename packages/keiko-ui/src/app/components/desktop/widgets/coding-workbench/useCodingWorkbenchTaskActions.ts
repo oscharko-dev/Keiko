@@ -7,7 +7,10 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import type { CodingWorkbenchFollowUpInputs } from "@/lib/coding-workbench-runtime-mutations";
-import type { CodingWorkbenchStartOptions } from "@/lib/coding-workbench-runtime-actions";
+import type {
+  CodingWorkbenchRunContextSelection,
+  CodingWorkbenchStartOptions,
+} from "@/lib/coding-workbench-runtime-actions";
 import type { CodingWorkbenchRuntimeActions } from "@/lib/useCodingWorkbenchRuntime";
 import type { TaskComposerActions, TaskStartInputs } from "./CodingWorkbenchSections";
 import type { CodingTaskForkSource } from "./useCodingTaskSession";
@@ -46,6 +49,20 @@ export interface TaskActionsInput {
 
 export interface TaskActions {
   readonly composer: TaskComposerActions;
+  /** The composer's context selection, which a start and a recovery retry both carry. */
+  readonly runContext: CodingWorkbenchRunContextSelection;
+}
+
+/** What the composer selected for the next run: Project Memory, Pods and MCP servers. */
+function selectedRunContext(input: TaskActionsInput): CodingWorkbenchRunContextSelection {
+  return {
+    projectMemoryEnabled: input.projectMemoryEnabled,
+    ...(input.jiraPodId === undefined ? {} : { jiraPodId: input.jiraPodId }),
+    ...(input.githubPodId === undefined ? {} : { githubPodId: input.githubPodId }),
+    ...(input.knowledgeScopes === undefined ? {} : { knowledgeScopes: input.knowledgeScopes }),
+    ...(input.connectorScopes === undefined ? {} : { connectorScopes: input.connectorScopes }),
+    ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+  };
 }
 
 /** What the first prompt carries beside its text; both fields are absent for the ordinary start. */
@@ -91,16 +108,11 @@ function beginStart(
     async (issue): Promise<void> => {
       runWorkspace.captureSubmission();
       await actions.start(submitted, {
-        projectMemoryEnabled: input.projectMemoryEnabled,
+        ...selectedRunContext(input),
         expectedWorkspaceRoot: expectedRoot,
         ...startedFrom(input),
         issue,
         ...startPromptInputs(inputs),
-        ...(input.jiraPodId === undefined ? {} : { jiraPodId: input.jiraPodId }),
-        ...(input.githubPodId === undefined ? {} : { githubPodId: input.githubPodId }),
-        ...(input.knowledgeScopes === undefined ? {} : { knowledgeScopes: input.knowledgeScopes }),
-        ...(input.connectorScopes === undefined ? {} : { connectorScopes: input.connectorScopes }),
-        ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
       });
     },
     input.githubPodId !== undefined,
@@ -149,5 +161,5 @@ export function useTaskComposerActions(input: TaskActionsInput): TaskActions {
       });
     },
   };
-  return { composer };
+  return { composer, runContext: selectedRunContext(input) };
 }

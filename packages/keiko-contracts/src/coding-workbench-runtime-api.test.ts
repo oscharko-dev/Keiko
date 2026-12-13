@@ -69,6 +69,11 @@ const TERMINAL_RUN_CAUSES = [
   "model-turn-failed",
 ] as const;
 
+// A retry states the person's Project Memory choice, as the Workbench's composer does.
+function withMemoryChoice<T extends object>(input: T): T & { projectMemory: { enabled: boolean } } {
+  return { projectMemory: { enabled: true }, ...input };
+}
+
 describe("Coding Workbench runtime API contracts", () => {
   it("requires the repository the person sees, exact-keyed and bounded", () => {
     const start = {
@@ -160,7 +165,9 @@ describe("Coding Workbench runtime API contracts", () => {
       ok: true,
       value: beforeMessage,
     });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(beforeMessage)).toMatchObject({ ok: true });
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(beforeMessage))).toMatchObject({
+      ok: true,
+    });
   });
 
   it.each([
@@ -206,7 +213,12 @@ describe("Coding Workbench runtime API contracts", () => {
     };
 
     expect(parseCodingWorkbenchRuntimeStartRequest(start)).toEqual({ ok: true, value: start });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(start)).toEqual({ ok: true, value: start });
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(start))).toEqual({
+      ok: true,
+      value: withMemoryChoice(start),
+    });
+    // A retry must state the Project Memory choice; the start may leave it to the default.
+    expect(parseCodingWorkbenchRuntimeRetryRequest(start).ok).toBe(false);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" })).toMatchObject({
       ok: false,
     });
@@ -319,7 +331,9 @@ describe("Coding Workbench runtime API contracts", () => {
         ok: true,
         value: { ...start, agent },
       });
-      expect(parseCodingWorkbenchRuntimeRetryRequest({ ...start, agent })).toMatchObject({
+      expect(
+        parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice({ ...start, agent })),
+      ).toMatchObject({
         ok: true,
       });
     }
@@ -1200,9 +1214,9 @@ describe("Coding Workbench issue binding contract (#3385)", () => {
         ok: true,
         value: request,
       });
-      expect(parseCodingWorkbenchRuntimeRetryRequest(request), issueRef).toEqual({
+      expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(request)), issueRef).toEqual({
         ok: true,
-        value: request,
+        value: withMemoryChoice(request),
       });
     }
   });
@@ -2362,9 +2376,10 @@ describe("Coding Workbench slash commands and first-prompt references", () => {
       "/init takes no arguments",
     ).toBe(true);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" }).ok).toBe(false);
-    expect(parseCodingWorkbenchRuntimeRetryRequest({ ...start, references, command }).ok).toBe(
-      true,
-    );
+    expect(
+      parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice({ ...start, references, command }))
+        .ok,
+    ).toBe(true);
   });
 
   it("refuses start references outside the follow-up's bounds, and a command beside an issue", () => {

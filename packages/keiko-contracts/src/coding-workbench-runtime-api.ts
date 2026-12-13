@@ -1913,12 +1913,15 @@ function validateStartPromptInputs(value: Record<string, unknown>, errors: strin
   validateForkRequest(value, errors);
 }
 
-// A retry uses the identical request shape as the initial start; the distinct name documents the
-// retry call site's intent to readers without duplicating the validation logic.
+// A retry uses the start's request shape, and it must state the person's Project Memory choice:
+// a retry starts a fresh run, and a missing choice would read as "enabled" and include memories the
+// person switched off in the composer.
 export function parseCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStartRequest> {
-  return parseCodingWorkbenchRuntimeStartRequest(value);
+  const parsed = parseCodingWorkbenchRuntimeStartRequest(value);
+  if (!parsed.ok || parsed.value.projectMemory !== undefined) return parsed;
+  return invalid("a retry must state projectMemory");
 }
 
 export function parseCodingWorkbenchRuntimeFollowUpRequest(

@@ -253,6 +253,7 @@ import {
   type WorkbenchModelReadiness,
 } from "./codingWorkbenchModelReadiness";
 import { useWorkbenchModelNotice } from "./useWorkbenchModelNotice";
+import type { CodingWorkbenchRunContextSelection } from "@/lib/coding-workbench-runtime-actions";
 import type { ModelActivation } from "@/lib/useModelActivation";
 import { agentSelectionLocked, reportAgentSelection } from "./codingWorkbenchAgent";
 import { useCodingWorkbenchIdentityEvidence } from "./useCodingWorkbenchIdentityEvidence";
@@ -2586,6 +2587,7 @@ function WorkbenchColumns(
                 taskIntent={taskIntent}
                 composerHandle={composerHandle}
                 actions={actions}
+                runContext={taskActions.runContext}
                 expectedRoot={repositoryRoot}
                 onNewTask={() => void history.newTask()}
                 newTaskPending={history.pending}
@@ -3905,6 +3907,8 @@ type RecoveryPanelProps = LiveSectionProps & {
   readonly taskIntent: string;
   /** The repository the Workbench shows; a retry states it like a start. */
   readonly expectedRoot: string | null;
+  /** The composer's Project Memory and Pod selection, which the retry carries like a start. */
+  readonly runContext: CodingWorkbenchRunContextSelection;
   readonly onNewTask: () => void;
   readonly newTaskPending: boolean;
 };
@@ -3918,6 +3922,7 @@ function RecoveryPanel({
   newTaskPending,
   anyToolStarted: toolStarted,
   composerHandle,
+  runContext,
 }: RecoveryPanelProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const wid = useWorkbenchDomId();
@@ -3940,6 +3945,7 @@ function RecoveryPanel({
         retryIntent={taskIntent}
         expectedRoot={expectedRoot}
         composerHandle={composerHandle}
+        runContext={runContext}
       />
       <button
         className={styles.button}
@@ -3993,8 +3999,10 @@ function RecoveryButtons({
   retryIntent,
   expectedRoot,
   composerHandle,
+  runContext,
 }: Pick<LiveSectionProps, "actions"> & {
   readonly expectedRoot: string | null;
+  readonly runContext: CodingWorkbenchRunContextSelection;
   readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
   readonly acknowledged: boolean;
   readonly busy: boolean;
@@ -4015,7 +4023,8 @@ function RecoveryButtons({
             // The retry sends the draft the composer shows, with its `@` files and added files.
             const composer = composerHandle?.current;
             const references = composer ? composer.retryReferences() : [];
-            if (references !== undefined) void actions.retry(retryIntent, expectedRoot, references);
+            if (references !== undefined)
+              void actions.retry(retryIntent, expectedRoot, runContext, references);
           }}
         >
           {t("codingWorkbench.recovery.retry")}

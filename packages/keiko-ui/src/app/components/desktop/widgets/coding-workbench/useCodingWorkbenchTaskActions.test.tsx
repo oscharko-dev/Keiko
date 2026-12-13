@@ -373,3 +373,26 @@ describe("sending to a paused run and to a running turn", () => {
     expect(resumable.actions.resume).toHaveBeenCalledExactlyOnceWith("supervised-coding");
   });
 });
+
+describe("the run context a recovery retry carries", () => {
+  it("is exactly the composer's selection a start carries", async () => {
+    const knowledgeScopes = [{ kind: "capsule", capsuleId: "cap-1" }] as const;
+    const { result, actions } = setup({
+      projectMemoryEnabled: false,
+      jiraPodId: "jira-1",
+      knowledgeScopes,
+      mcpServers: ["docs"],
+    });
+    expect(result.current.runContext).toEqual({
+      projectMemoryEnabled: false,
+      jiraPodId: "jira-1",
+      knowledgeScopes,
+      mcpServers: ["docs"],
+    });
+    act(() => {
+      result.current.composer.onStart("do it", undefined);
+    });
+    await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
+    expect(vi.mocked(actions.start).mock.calls[0]?.[1]).toMatchObject(result.current.runContext);
+  });
+});

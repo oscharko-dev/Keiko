@@ -61,6 +61,20 @@ export interface CodingWorkbenchStartOptions {
   readonly mcpServers?: readonly string[] | undefined;
 }
 
+/**
+ * The context the person selected in the composer for the next run: Project Memory and the Pods and
+ * MCP servers it may read. A start and a recovery retry both carry exactly this selection.
+ */
+export type CodingWorkbenchRunContextSelection = Pick<
+  CodingWorkbenchStartOptions,
+  | "projectMemoryEnabled"
+  | "jiraPodId"
+  | "githubPodId"
+  | "knowledgeScopes"
+  | "connectorScopes"
+  | "mcpServers"
+>;
+
 /** The public action surface: the run's mutations plus the profile, source and preference controls. */
 export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {
   readonly setRequestedMode: (mode: CodingWorkbenchMode) => void;

@@ -17,6 +17,8 @@ import {
   type CodingWorkbenchMutationCommand,
 } from "./coding-workbench-runtime-mutations";
 
+const RETRY_CONTEXT = { projectMemoryEnabled: true } as const;
+
 const EXPECTED_ROOT = "/work/displayed-repository";
 
 const apiMocks = vi.hoisted(() => ({
@@ -182,6 +184,7 @@ describe("createStartMutation", () => {
       "task",
       stateWithRun(snapshot(), { canRetry: true }),
       "C:\\work\\repository-b",
+      RETRY_CONTEXT,
     );
     await retry.run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
@@ -195,9 +198,13 @@ describe("createStartMutation", () => {
   // keeps the historical body.
   it("sends a retry's references, and none when it carries no file", async () => {
     const attached = { attached: { name: "shot.png", data: "iVBORw0K" } };
-    await createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true }), "/repo", [
-      attached,
-    ]).run(SIGNAL);
+    await createRetryMutation(
+      "task",
+      stateWithRun(snapshot(), { canRetry: true }),
+      "/repo",
+      RETRY_CONTEXT,
+      [attached],
+    ).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
       "run-1",
       expect.objectContaining({ references: [attached] }),
@@ -207,6 +214,7 @@ describe("createStartMutation", () => {
       "task",
       stateWithRun(snapshot(), { canRetry: true }),
       "/repo",
+      RETRY_CONTEXT,
       [],
     ).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).not.toHaveProperty(
@@ -526,9 +534,30 @@ describe("createRunBoundMutation", () => {
 });
 
 describe("createRetryMutation", () => {
+  it("states the composer's memory and Pod selection exactly like a start", async () => {
+    const knowledgeScopes = [{ kind: "capsule", capsuleId: "cap-1" }] as const;
+    await createRetryMutation(
+      "retry it",
+      stateWithRun(snapshot(), { canRetry: true }),
+      EXPECTED_ROOT,
+      { projectMemoryEnabled: false, jiraPodId: "jira-1", knowledgeScopes, mcpServers: ["docs"] },
+    ).run(SIGNAL);
+    expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toMatchObject({
+      projectMemory: { enabled: false },
+      jiraPodId: "jira-1",
+      knowledgeScopes,
+      mcpServers: ["docs"],
+    });
+  });
+
   it("requires acknowledged recovery before retrying", () => {
     expect(() =>
-      createRetryMutation("retry it", stateWithRun(snapshot(), { canRetry: false }), EXPECTED_ROOT),
+      createRetryMutation(
+        "retry it",
+        stateWithRun(snapshot(), { canRetry: false }),
+        EXPECTED_ROOT,
+        RETRY_CONTEXT,
+      ),
     ).toThrowError(expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }));
   });
 
@@ -537,6 +566,7 @@ describe("createRetryMutation", () => {
       "retry it",
       stateWithRun(snapshot(), { canRetry: true }),
       EXPECTED_ROOT,
+      RETRY_CONTEXT,
     );
     expect(mutation.mayInstallNewRun).toBe(true);
     expect(mutation.expected).toEqual({ runId: "run-1", revision: 4 });
@@ -544,6 +574,7 @@ describe("createRetryMutation", () => {
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
       {
+        projectMemory: { enabled: true },
         requestId: mutation.requestId,
         taskIntent: "retry it",
         requestedMode: "supervised-coding",
@@ -561,13 +592,14 @@ describe("createRetryMutation", () => {
       selectedModelId: "stale-model",
       reasoningEffort: "high",
     });
-    const mutation = createRetryMutation("retry it", state, EXPECTED_ROOT);
+    const mutation = createRetryMutation("retry it", state, EXPECTED_ROOT, RETRY_CONTEXT);
 
     await mutation.run(SIGNAL);
 
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
       {
+        projectMemory: { enabled: true },
         requestId: mutation.requestId,
         taskIntent: "retry it",
         requestedMode: "supervised-coding",
@@ -689,6 +721,7 @@ describe("primary agent on the mutations (#3897)", () => {
         "outline the change",
         stateWithRun(snapshot(), { canRetry: true, ...offered, agent }),
         EXPECTED_ROOT,
+        RETRY_CONTEXT,
       );
       await retried.run(SIGNAL);
       expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
@@ -710,6 +743,7 @@ describe("primary agent on the mutations (#3897)", () => {
       "task",
       stateWithRun(snapshot(), { canRetry: true, ...stale }),
       EXPECTED_ROOT,
+      RETRY_CONTEXT,
     ).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).not.toHaveProperty("agent");
     await createFollowUpMutation("task", stateWithRun(snapshot({ state: "paused" }), stale)).run(
@@ -735,6 +769,7 @@ describe("primary agent on the mutations (#3897)", () => {
       "task",
       stateWithRun(snapshot(), { canRetry: true, ...custom }),
       EXPECTED_ROOT,
+      RETRY_CONTEXT,
     ).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toHaveProperty(
       "agent",
