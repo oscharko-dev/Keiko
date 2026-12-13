@@ -1,4 +1,5 @@
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-contracts";
+import type { ChatModelWaitPolicy } from "./chat-model-wait.js";
 import { isGitChangeSnapshot } from "@oscharko-dev/keiko-contracts/runtime/git-change-snapshot";
 import {
   activityLogEvent,
@@ -324,6 +325,7 @@ async function generateFromCapturedSnapshot(
     },
     {
       ...generation,
+      ...(input.waitPolicy === undefined ? {} : { callPolicy: input.waitPolicy }),
       revalidateAuthority: async (authority, signal) => {
         if (
           authority.authorityDigest !== authorityDigest ||
@@ -360,6 +362,8 @@ export async function generateGitChangeChatDescription(input: {
   readonly signal: AbortSignal;
   readonly history: readonly GitChangeChatHistoryMessage[];
   readonly latestIntent: string;
+  /** The Chat turn's outage window and its wait notice; the description waits like any turn. */
+  readonly waitPolicy?: ChatModelWaitPolicy;
 }): Promise<GitChangeChatDescriptionResult> {
   const generation = input.deps.prDescriptionGeneration;
   if (generation === undefined)

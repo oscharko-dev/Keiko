@@ -64,6 +64,7 @@ import type {
   CodingWorkbenchRuntimeApprovalDecision,
   CodingWorkbenchRuntimePendingPermission,
   CodingWorkbenchAgent,
+  CodingWorkbenchPromptReference,
   CodingWorkbenchRuntimeStateName,
   ModelCapability,
 } from "@oscharko-dev/keiko-contracts";
@@ -2422,11 +2423,14 @@ function WorkbenchColumns(
   }, [repositoryRoot]);
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
+  // The branch the window shows the root on: a start or retry states it (#4681).
+  const expectedBranch = boundCheckoutBranch(activeWorkspace, repositoryRoot);
   const taskActions = useTaskComposerActions({
     actions,
     issueIntake,
     runWorkspace,
     expectedRoot: repositoryRoot,
+    expectedBranch,
     promptDelivery,
     projectMemoryEnabled,
     jiraPodId: connectors.jiraPodId,
@@ -2646,6 +2650,7 @@ function WorkbenchColumns(
                 actions={actions}
                 runContext={taskActions.runContext}
                 expectedRoot={repositoryRoot}
+                expectedBranch={expectedBranch}
                 onNewTask={() => void history.newTask()}
                 newTaskPending={history.pending}
                 anyToolStarted={anyToolStarted(
@@ -3967,6 +3972,8 @@ type RecoveryPanelProps = LiveSectionProps & {
   readonly expectedRoot: string | null;
   /** The composer's Project Memory and Pod selection, which the retry carries like a start. */
   readonly runContext: CodingWorkbenchRunContextSelection;
+  /** The branch the Workbench shows that repository on, when its binding names one (#4681). */
+  readonly expectedBranch: string | null;
   readonly onNewTask: () => void;
   readonly newTaskPending: boolean;
 };
@@ -3976,6 +3983,7 @@ function RecoveryPanel({
   taskIntent,
   actions,
   expectedRoot,
+  expectedBranch,
   onNewTask,
   newTaskPending,
   anyToolStarted: toolStarted,
@@ -4002,6 +4010,7 @@ function RecoveryPanel({
         retryDisabled={busy || !state.canRetry || intentEmpty}
         retryIntent={taskIntent}
         expectedRoot={expectedRoot}
+        expectedBranch={expectedBranch}
         composerHandle={composerHandle}
         runContext={runContext}
       />
@@ -4049,25 +4058,38 @@ function RecoverySupportReport({ runId }: { readonly runId: string | undefined }
 
 // The ways forward from Recovery required: acknowledge, then retry as a fresh run with the
 // person's own description, or leave with a new task. Nothing here sends the unknown write again.
-/** The retry sends the draft the composer shows, with its `@` files and added files. */
+// A retry sends the draft the composer shows, with its `@` files and added files, the composer's
+// run context like a start, and the branch the window shows (#4681) only when its binding names one.
 function retryWithComposer({
   actions,
   retryIntent,
   expectedRoot,
+  expectedBranch,
   runContext,
   composerHandle,
-}: Pick<LiveSectionProps, "actions"> & {
-  readonly retryIntent: string;
-  readonly expectedRoot: string | null;
-  readonly runContext: CodingWorkbenchRunContextSelection;
-  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
-}): void {
+}: Pick<
+  RecoveryButtonsProps,
+  "actions" | "retryIntent" | "expectedRoot" | "expectedBranch" | "runContext" | "composerHandle"
+>): void {
   if (expectedRoot === null) return;
   const composer = composerHandle?.current;
   const references = composer ? composer.retryReferences() : [];
-  if (references !== undefined)
-    void actions.retry(retryIntent, expectedRoot, runContext, references);
+  if (references === undefined) return;
+  void (expectedBranch === null
+    ? actions.retry(retryIntent, expectedRoot, runContext, references)
+    : actions.retry(retryIntent, expectedRoot, runContext, references, expectedBranch));
 }
+
+type RecoveryButtonsProps = Pick<LiveSectionProps, "actions"> & {
+  readonly expectedRoot: string | null;
+  readonly expectedBranch: string | null;
+  readonly runContext: CodingWorkbenchRunContextSelection;
+  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
+  readonly acknowledged: boolean;
+  readonly busy: boolean;
+  readonly retryDisabled: boolean;
+  readonly retryIntent: string;
+};
 
 function RecoveryButtons({
   actions,
@@ -4076,17 +4098,10 @@ function RecoveryButtons({
   retryDisabled,
   retryIntent,
   expectedRoot,
+  expectedBranch,
   composerHandle,
   runContext,
-}: Pick<LiveSectionProps, "actions"> & {
-  readonly expectedRoot: string | null;
-  readonly runContext: CodingWorkbenchRunContextSelection;
-  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
-  readonly acknowledged: boolean;
-  readonly busy: boolean;
-  readonly retryDisabled: boolean;
-  readonly retryIntent: string;
-}): ReactNode {
+}: RecoveryButtonsProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
     <>
@@ -4097,7 +4112,14 @@ function RecoveryButtons({
           disabled={retryDisabled || expectedRoot === null}
           aria-busy={busy}
           onClick={() => {
-            retryWithComposer({ actions, retryIntent, expectedRoot, runContext, composerHandle });
+            retryWithComposer({
+              actions,
+              retryIntent,
+              expectedRoot,
+              expectedBranch,
+              runContext,
+              composerHandle,
+            });
           }}
         >
           {t("codingWorkbench.recovery.retry")}

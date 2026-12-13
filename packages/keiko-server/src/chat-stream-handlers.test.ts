@@ -5861,6 +5861,73 @@ describe("git-change description-authority admission on the streaming send path 
     );
   });
 
+  // Review 4903487412: a Git-connected turn waits through a slow gateway like every Chat turn.
+  it("opens a Git-connected turn's stream with the wait notice while the gateway retries", async () => {
+    const chatId = seedChat();
+    const description = await initializeGitChangeDescriptionFixture(projectDir);
+    store.updateChat(chatId, { gitChangeScopes: [description.scope] });
+    const generation = description.deps.prDescriptionGeneration;
+    if (generation === undefined) throw new Error("expected a description generation fixture");
+    const requests: GatewayCallRequest[] = [];
+    const held = deferred<undefined>();
+    const dispatched = deferred<undefined>();
+    const heldGeneration = {
+      ...generation,
+      gateway: {
+        chat: async (request: GatewayCallRequest): Promise<NormalizedResponse> => {
+          requests.push(request);
+          request.retryObserver?.({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
+          dispatched.resolve(undefined);
+          await held.promise;
+          request.retryObserver?.({ kind: "settled", outcome: "answered" });
+          return generation.gateway.chat(request);
+        },
+      },
+    };
+    const captured = captureResWithEvents();
+    Object.defineProperty(captured.res, "headersSent", {
+      get: (): boolean => captured.status !== undefined,
+    });
+    const result = handleSendDesktopChatStream(
+      {
+        ...routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "refine the description",
+            memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+          }),
+          captured.res,
+        ),
+        correlationId: "corr-stream-git-change-slow",
+      },
+      {
+        ...deps(streamingModel("must not run").model),
+        ...description.deps,
+        prDescriptionGeneration: heldGeneration,
+        codingRuntimeDeploymentCeiling: "autonomous-delivery",
+        mintDescriptionAuthority: vi.fn<NonNullable<UiHandlerDeps["mintDescriptionAuthority"]>>(),
+        gitChangeDescriptionAuthorityPort: {
+          current: (): { readonly effectiveMode: string } => ({ effectiveMode: "governed-assist" }),
+        },
+      } as unknown as UiHandlerDeps,
+    );
+    await dispatched.promise;
+    // The stream is open and names the wait before the provider answers.
+    expect(captured.status).toBe(200);
+    expect(captured.ended).toBe(false);
+    expect(captured.writes.join("")).toContain('event: model-status\ndata: {"state":"retrying"}');
+    expect(requests[0]?.outagePolicy).toBe("outage-window");
+    held.resolve(undefined);
+    await expect(result).resolves.toBe(STREAMING);
+    const body = captured.writes.join("");
+    expect(body).toContain('data: {"state":"recovered"}');
+    expect(body).toContain("Update the exported value.");
+    expect(eventFrames(parseSse(captured.writes)).at(-1)).toMatchObject({ event: "done" });
+    expect(captured.ended).toBe(true);
+  });
+
   it("never gates a streamed turn on a chat with no connected git-change scope", async () => {
     const chatId = seedChat();
     let streamCalls = 0;

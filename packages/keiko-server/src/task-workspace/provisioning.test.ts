@@ -1477,7 +1477,123 @@ describe("drift + partial failure leave a visible classified state (SC4)", () =>
   });
 });
 
+describe("the write guard on a provision that reuses an existing row", () => {
+  it("runs before the drift flag, so a refused provision leaves the row as it was", async () => {
+    const service = makeService();
+    const created = await service.provision({
+      repositoryRequestPath: repoRoot,
+      taskId: "guarded-reuse",
+      baseBranch: "main",
+      requestedBy: "u",
+    });
+    rmSync(created.instance.managedWorktreePath, { recursive: true, force: true });
+    const before = store.getById(created.instance.workspaceId);
+    const admit = vi.fn((): never => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(
+      () =>
+        service.provision({
+          repositoryRequestPath: repoRoot,
+          taskId: "guarded-reuse",
+          baseBranch: "main",
+          requestedBy: "u",
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: created.instance.workspaceId,
+    });
+    expect(store.getById(created.instance.workspaceId)).toEqual(before);
+  });
+
+  it("checks again after the provisionability check before the row moves to provisioning", async () => {
+    const service = makeService();
+    const created = await service.provision({
+      repositoryRequestPath: repoRoot,
+      taskId: "guarded-complete",
+      baseBranch: "main",
+      requestedBy: "u",
+    });
+    rmSync(created.instance.managedWorktreePath, { recursive: true, force: true });
+    store.upsert({
+      ...created.instance,
+      lifecycleState: "recovery-required",
+      health: "missing",
+      lock: null,
+      driftMarkers: ["worktree-missing"],
+      recoveryHints: planWorkspaceRecoveryHints(["worktree-missing"]),
+    });
+    const before = store.getById(created.instance.workspaceId);
+    let calls = 0;
+    const admit = vi.fn(() => {
+      calls += 1;
+      if (calls > 1) {
+        throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+      }
+    });
+    await rejectsWithCode(
+      () =>
+        service.provision({
+          repositoryRequestPath: repoRoot,
+          taskId: "guarded-complete",
+          baseBranch: "main",
+          requestedBy: "u",
+          operatorApprovedRepair: true,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(store.getById(created.instance.workspaceId)).toEqual(before);
+  });
+
+  it("asks nothing for a task that has no row yet", async () => {
+    const admit = vi.fn();
+    await makeService().provision({
+      repositoryRequestPath: repoRoot,
+      taskId: "guarded-new",
+      baseBranch: "main",
+      requestedBy: "u",
+      admit,
+    });
+    expect(admit).not.toHaveBeenCalled();
+  });
+});
+
 describe("activate", () => {
+  // Parallel Coding Workbenches (2026-12-12): the server's write guard runs inside the workspace's
+  // critical section before the activation writes anything, a drift flag for a missing worktree too.
+  it("runs the write guard before any write, so a refused activation leaves the row as it was", async () => {
+    const service = makeService();
+    const provisioned = await service.provision({
+      repositoryRequestPath: repoRoot,
+      taskId: "act-guarded",
+      baseBranch: "main",
+      requestedBy: "u",
+    });
+    rmSync(provisioned.instance.managedWorktreePath, { recursive: true, force: true });
+    const before = store.getById(provisioned.instance.workspaceId);
+    const admit = vi.fn((): never => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(
+      () =>
+        service.activate({
+          workspaceId: provisioned.instance.workspaceId,
+          taskId: "act-guarded",
+          requestedBy: "u",
+          acquireLock: true,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledTimes(1);
+    expect(store.getById(provisioned.instance.workspaceId)).toEqual(before);
+  });
+
   it("activates an active workspace and yields its binding", async () => {
     const service = makeService();
     const provisioned = await service.provision({

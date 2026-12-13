@@ -32,9 +32,69 @@ export interface ActiveWorkspacePointerStore {
     readonly workspaceId: string;
     readonly setBy: string;
     readonly atIso: string;
+    /**
+     * The write binds the same workspace anew (a Local checkout selected on another branch keeps
+     * its workspace id): observers hear a change although the id stays. Not persisted.
+     */
+    readonly rebinds?: boolean;
   }) => ActiveWorkspacePointer;
   /** Delete the singleton row → unbound mode. Idempotent. */
   readonly clear: () => void;
+  /**
+   * Observes every change of the bound workspace: a `set` to another workspace, or a `clear` of a
+   * bound pointer. The listener runs synchronously inside the write that changed it, so it is
+   * attributed to the one write that committed the change, never to a concurrent one. A re-`set` of
+   * the same workspace (unless it `rebinds` it) and a `clear` of an unbound pointer are no change.
+   * Returns the unsubscribe.
+   */
+  readonly onBindingChange: (listener: () => void) => () => void;
+}
+
+type PointerWrites = Omit<ActiveWorkspacePointerStore, "onBindingChange">;
+
+const UNOBSERVED = Symbol("unobserved");
+
+/**
+ * The one place a pointer reports its binding changes. Every pointer write in the server (lifecycle,
+ * Local and folder selection, repair, reconciliation, cleanup) goes through a store built here, so
+ * no path can change the binding without its observers hearing it. A pointer row the database
+ * removed on its own (its instance deleted, `ON DELETE CASCADE`) is reported at the next read or
+ * write of this store, since no write of it committed that change.
+ */
+function observedPointerStore(writes: PointerWrites): ActiveWorkspacePointerStore {
+  const listeners = new Set<() => void>();
+  let seen: string | undefined | typeof UNOBSERVED = UNOBSERVED;
+  const settle = (current: string | undefined, rebinds = false): void => {
+    const previous = seen;
+    seen = current;
+    if (previous === UNOBSERVED || (previous === current && !rebinds)) return;
+    for (const listener of listeners) listener();
+  };
+  const get = (): ActiveWorkspacePointer | undefined => {
+    const pointer = writes.get();
+    settle(pointer?.workspaceId);
+    return pointer;
+  };
+  return {
+    get,
+    set: (input): ActiveWorkspacePointer => {
+      get();
+      const pointer = writes.set(input);
+      settle(pointer.workspaceId, input.rebinds === true);
+      return pointer;
+    },
+    clear: (): void => {
+      get();
+      writes.clear();
+      settle(undefined);
+    },
+    onBindingChange: (listener): (() => void) => {
+      listeners.add(listener);
+      return (): void => {
+        listeners.delete(listener);
+      };
+    },
+  };
 }
 
 interface PointerRow {
@@ -94,7 +154,7 @@ RETURNING workspace_id, set_by, set_at, updated_at
 `;
 
 function buildSlotPointerStore(db: DatabaseSync, slot: number): ActiveWorkspacePointerStore {
-  return {
+  return observedPointerStore({
     get: (): ActiveWorkspacePointer | undefined => {
       const row = db.prepare(SQL_SLOT_GET).get(slot) as unknown as PointerRow | undefined;
       return row === undefined ? undefined : rowToPointer(row);
@@ -114,7 +174,7 @@ function buildSlotPointerStore(db: DatabaseSync, slot: number): ActiveWorkspaceP
     clear: (): void => {
       db.prepare(SQL_SLOT_CLEAR).run(slot);
     },
-  };
+  });
 }
 
 /**
@@ -131,7 +191,7 @@ export function buildActiveWorkspacePointerStoreOverDatabase(
     }
     return buildSlotPointerStore(db, slot);
   }
-  return {
+  return observedPointerStore({
     get: (): ActiveWorkspacePointer | undefined => {
       const row = db.prepare(SQL_GET).get() as unknown as PointerRow | undefined;
       return row === undefined ? undefined : rowToPointer(row);
@@ -145,5 +205,5 @@ export function buildActiveWorkspacePointerStoreOverDatabase(
     clear: (): void => {
       db.prepare(SQL_CLEAR).run();
     },
-  };
+  });
 }

@@ -105,6 +105,7 @@ export interface RuntimeMutationActions {
     expectedWorkspaceRoot: string,
     context: CodingWorkbenchRunContextSelection,
     references?: readonly CodingWorkbenchPromptReference[],
+    expectedWorkspaceBranch?: string | null,
   ) => Promise<void>;
   readonly acknowledgeRecovery: () => Promise<void>;
   readonly pause: () => Promise<void>;
@@ -788,9 +789,17 @@ export function useCodingWorkbenchRuntimeMutations(
       expectedWorkspaceRoot: string,
       context: CodingWorkbenchRunContextSelection,
       references?: readonly CodingWorkbenchPromptReference[],
+      expectedWorkspaceBranch?: string | null,
     ): Promise<void> =>
       enqueueMutation("retry", (current) =>
-        createRetryMutation(taskIntent, current, expectedWorkspaceRoot, context, references),
+        createRetryMutation(
+          taskIntent,
+          current,
+          expectedWorkspaceRoot,
+          context,
+          references,
+          expectedWorkspaceBranch,
+        ),
       ),
     [enqueueMutation],
   );

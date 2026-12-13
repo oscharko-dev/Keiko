@@ -1161,6 +1161,7 @@ describe("trailing-slash normalization — regex-safety regression (S8786)", () 
     );
     const zc: MutableRefObject<number> = { current: 1 };
     const { openEditorFile } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: () => undefined,
       zc,
       worldVP: () => layoutViewport,
@@ -1751,6 +1752,7 @@ describe("makeMutations.update", () => {
     );
     const store = { value: [editor] as AppWindow[] };
     const { update } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (next) => applyState(store, next),
       zc: { current: 1 },
       worldVP: () => layoutViewport,
@@ -1783,6 +1785,7 @@ describe("makeMutations.update", () => {
     );
     const store = { value: [editor] as AppWindow[] };
     const { update } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (next) => applyState(store, next),
       zc: { current: 1 },
       worldVP: () => layoutViewport,
@@ -1811,6 +1814,7 @@ describe("makeMutations.add — visible initial geometry", () => {
       wins = typeof update === "function" ? update(wins) : update;
     };
     const actions = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 0 },
       worldVP: () => viewport,
@@ -1883,7 +1887,12 @@ describe("makeMutations.add — QI run-card dedup (#270)", () => {
       w: 1000,
       h: 800,
     });
-    const { add } = makeMutations({ setWins, zc, worldVP });
+    const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+      setWins,
+      zc,
+      worldVP,
+    });
     return { add, cards: () => (wins ?? []).filter((w) => w.type === "qiRun") };
   }
 
@@ -1954,6 +1963,7 @@ describe("makeMutations.add — the Coding Workbench window id keys its private 
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 0 },
       worldVP: () => ({ x: 0, y: 0, w: 2000, h: 2000 }),
@@ -1976,6 +1986,7 @@ describe("makeMutations.add — scoped Figma-view card geometry (#GEN-DUP-NEAR-0
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 0 },
       worldVP: () => ({ x: 0, y: 0, w: 2000, h: 2000 }),
@@ -2003,6 +2014,7 @@ describe("makeMutations.add — per-conversation Chat windows", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 4 },
       worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
@@ -2032,6 +2044,7 @@ describe("makeMutations.add — per-conversation Chat windows", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 1 },
       worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
@@ -2060,6 +2073,7 @@ describe("makeMutations.add — per-conversation Chat windows", () => {
     };
     const onWindowLimitReached = vi.fn();
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       onWindowLimitReached,
       setWins,
       zc: { current: MAX_WORKSPACE_WINDOWS },
@@ -2082,6 +2096,7 @@ describe("makeMutations.add — per-conversation Chat windows", () => {
     const setWins = vi.fn<Dispatch<SetStateAction<AppWindow[] | null>>>();
     const onWindowLimitReached = vi.fn();
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       onWindowLimitReached,
       setWins,
       winsRef,
@@ -2100,6 +2115,7 @@ describe("makeMutations.add — per-conversation Chat windows", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 1 },
       worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
@@ -2121,6 +2137,7 @@ describe("makeMutations.add — per-conversation Chat windows", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 4 },
       worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
@@ -2149,6 +2166,7 @@ describe("makeMutations.openEditorFile", () => {
     const zc: MutableRefObject<number> = { current: 10 };
     const winsRef: MutableRefObject<AppWindow[]> = { current: store.value ?? [] };
     const { openEditorFile } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         applyState(store, update);
         winsRef.current = store.value ?? [];
@@ -2305,6 +2323,7 @@ describe("makeMutations.openEditorFile", () => {
     const winsRef: MutableRefObject<AppWindow[]> = { current: initial };
     const onWindowLimitReached = vi.fn();
     const { openEditorFile } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       onWindowLimitReached,
       setWins: (update) => applyState(store, update),
       zc: { current: MAX_WORKSPACE_WINDOWS },
@@ -2363,6 +2382,7 @@ describe("makeMutations.openEditorFile", () => {
     const queued: SetStateAction<AppWindow[] | null>[] = [];
     const winsRef: MutableRefObject<AppWindow[]> = { current: [editor] };
     const { openEditorFile } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         queued.push(update);
       },
@@ -2391,6 +2411,7 @@ describe("makeMutations.maximize", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { maximize } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 10 },
       worldVP: () => vp,
@@ -2468,6 +2489,7 @@ describe("makeMutations.minimize/restore", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { focus, minimize, restore } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 10 },
       worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
@@ -2543,6 +2565,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
   it("opens a new tool above a persisted window when the z counter is stale", () => {
     let wins: AppWindow[] | null = [{ ...win("chat", { chatId: "chat-1" }, "chat-1"), z: 10 }];
     const { toggleTool } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         wins = typeof update === "function" ? update(wins) : update;
       },
@@ -2561,6 +2584,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
       { ...win("chat", { chatId: "chat-1" }, "chat-1"), z: 100 },
     ];
     const { toggleTool } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         wins = typeof update === "function" ? update(wins) : update;
       },
@@ -2582,6 +2606,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { toggleTool } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 0 },
       worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
@@ -2604,6 +2629,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
       { ...win("chat", { chatId: "chat-1" }, "chat-1"), z: 5 },
     ];
     const { toggleTool } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         wins = typeof update === "function" ? update(wins) : update;
       },
@@ -2637,6 +2663,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
       { ...win("chat", { chatId: "chat-1" }, "chat-1"), z: 5 },
     ];
     const { setToolOpen } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         wins = typeof update === "function" ? update(wins) : update;
       },
@@ -2662,6 +2689,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
       { ...win("chat", { chatId: "chat-1" }, "chat-1"), z: 9, minimized: true },
     ];
     const { toggleTool } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         wins = typeof update === "function" ? update(wins) : update;
       },
@@ -2685,15 +2713,27 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
       winsRef.current = wins ?? [];
     };
     const limited = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: MAX_WORKSPACE_WINDOWS },
       worldVP: () => layoutViewport,
       winsRef,
     });
     expect(limited.toggleTool("localKnowledge")).toBe("blocked");
-    const unmeasured = makeMutations({ setWins, zc: { current: 0 }, worldVP: () => null, winsRef });
+    const unmeasured = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+      setWins,
+      zc: { current: 0 },
+      worldVP: () => null,
+      winsRef,
+    });
     expect(unmeasured.toggleTool("settings")).toBe("blocked");
-    const noRef = makeMutations({ setWins, zc: { current: 0 }, worldVP: () => layoutViewport });
+    const noRef = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+      setWins,
+      zc: { current: 0 },
+      worldVP: () => layoutViewport,
+    });
     expect(noRef.toggleTool("settings")).toBe("blocked");
   });
 
@@ -2702,7 +2742,12 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
     const setWins = (update: SetStateAction<AppWindow[] | null>): void => {
       wins = typeof update === "function" ? update(wins) : update;
     };
-    const noRef = makeMutations({ setWins, zc: { current: 0 }, worldVP: () => layoutViewport });
+    const noRef = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+      setWins,
+      zc: { current: 0 },
+      worldVP: () => layoutViewport,
+    });
     expect(noRef.toggleTool("settings")).toBe("open");
     expect(wins?.map((w) => w.type)).toEqual(["settings"]);
 
@@ -2711,6 +2756,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
     );
     const onWindowLimitReached = vi.fn();
     const unmeasured = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 0 },
       worldVP: () => null,
@@ -2725,6 +2771,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
     const only = [{ ...win("governedGit", {}, "governedGit"), z: 3 }];
     let next: AppWindow[] | null = null;
     const { setToolOpen } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         next = typeof update === "function" ? update(only) : update;
       },
@@ -2739,6 +2786,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
     let wins: AppWindow[] | null = [];
     const winsRef: MutableRefObject<AppWindow[]> = { current: [] };
     const { toggleTool } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins: (update) => {
         wins = typeof update === "function" ? update(wins) : update;
         winsRef.current = wins ?? [];
@@ -2768,6 +2816,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
     const winsRef: MutableRefObject<AppWindow[]> = { current: wins };
     const onWindowLimitReached = vi.fn();
     const { toggleTool } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       onWindowLimitReached,
       setWins: (update) => {
         wins = typeof update === "function" ? update(wins) : update;
@@ -2790,6 +2839,7 @@ describe("makeMutations.toggleTool — Local Knowledge singleton", () => {
       wins = typeof fn === "function" ? fn(wins) : fn;
     };
     const { add } = makeMutations({
+      windowCapacity: () => MAX_WORKSPACE_WINDOWS,
       setWins,
       zc: { current: 4 },
       worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),

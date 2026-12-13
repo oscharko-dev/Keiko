@@ -1342,6 +1342,25 @@ describe("CodingWorkbenchWindow", () => {
     });
   });
 
+  // #4681: two Workbenches share one Local checkout. The start states the branch this window shows,
+  // so the server refuses it once the other window switched the checkout to another branch.
+  it("starts with the branch the window shows the checkout on", async () => {
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState(),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
+    );
+    await user.type(screen.getByLabelText("Task instructions"), "Investigate the failing test");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
+      projectMemoryEnabled: true,
+      expectedWorkspaceRoot: "/repo",
+      expectedWorkspaceBranch: "main",
+    });
+  });
+
   it("starts a new task with only the replacement typed draft (#3877)", async () => {
     const user = userEvent.setup();
     const actual =
@@ -4917,6 +4936,20 @@ describe("CodingWorkbenchWindow", () => {
         { projectMemoryEnabled: true },
         [],
       );
+    });
+
+    // #4681: a retry states the branch the window shows a shared Local checkout on, like a start.
+    it("retries with the branch the window shows the checkout on", async () => {
+      const user = userEvent.setup();
+      const liveActions = renderWorkbench(
+        recoveryState(true),
+        actions(),
+        undefined,
+        activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
+      );
+      await user.type(screen.getByLabelText("Task instructions"), "Try again");
+      await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
+      expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo", [], "main");
     });
   });
 

@@ -258,6 +258,37 @@ describe("the wait for the model's first step", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Waiting for the model's first step…");
   });
 
+  // The model's clock starts when the prompt reaches it: the MCP startup wait is not model time.
+  it("starts the first-step clock once the MCP servers started, not while they start", () => {
+    vi.useFakeTimers();
+    const starting = (sequence: number, count: number): TimelineProps["events"][number] => ({
+      schemaVersion: "1",
+      cursor: `run-1:${String(sequence)}`,
+      sequence,
+      occurredAt: AT,
+      kind: "runtime-event",
+      runId: "run-1",
+      state: "running",
+      revision: 1,
+      eventKind: "native-mcp-starting-changed",
+      startingMcpServerCount: count,
+    });
+    const waiting = feedOf([], [userMessage("msg-1")]);
+    const { rerender } = render(<TimelineOf feed={waiting} active events={[starting(1, 2)]} />);
+    act(() => {
+      vi.advanceTimersByTime(35_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for 2 MCP servers to start");
+    rerender(<TimelineOf feed={waiting} active events={[starting(1, 2), starting(2, 0)]} />);
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Still working — the model is slow to answer.");
+    expect(status).toHaveTextContent(/\b10 s$/u);
+    expect(status).not.toHaveTextContent(/\b45 s/u);
+  });
+
   it("is not shown for a run that no longer generates", () => {
     render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} />);
     expect(screen.queryByText("Waiting for the model's first step…")).toBeNull();

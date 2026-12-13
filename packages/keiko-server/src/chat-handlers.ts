@@ -19,8 +19,8 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
-import { withChatOutageWindow } from "./chat-model-wait.js";
-import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
+import { withChatOutageWindow, type ChatModelWaitPolicy } from "./chat-model-wait.js";
+import { bufferedChatRequestDeps, bufferedChatWaitPolicy } from "./chat-buffered-model-status.js";
 import { raceAbort } from "./abort-race.js";
 import {
   mappedConversationReadinessError,
@@ -3285,6 +3285,7 @@ async function generateAdmittedGitChangeTurn(
   admission: AdmittedTurnHandle,
   signal: AbortSignal,
   correlationId: string,
+  waitPolicy: ChatModelWaitPolicy,
 ): Promise<Awaited<ReturnType<typeof generateGitChangeChatDescription>>> {
   const gatewayTurn = captureGatewayTurnSnapshot(
     deps,
@@ -3301,6 +3302,7 @@ async function generateAdmittedGitChangeTurn(
     signal,
     history: gatewayHistoryPrefix(gatewayTurn),
     latestIntent: prepared.request.content,
+    waitPolicy,
   });
 }
 
@@ -3380,11 +3382,17 @@ function gitDescriptionScopeFailure(
   return failure;
 }
 
+/**
+ * A Git-connected Chat turn writes the change description. It waits through a slow or briefly
+ * failing gateway like every Chat turn (owner decision 2026-12-12): `waitPolicy` carries the
+ * outage window and the turn's wait notice (a stream frame or the buffered request's status).
+ */
 export async function persistGitChangeDescriptionTurn(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
   abortSignal: AbortSignal,
+  waitPolicy: ChatModelWaitPolicy,
 ): Promise<RouteResult> {
   const scopeFailure = gitDescriptionScopeFailure(deps, prepared, ctx.correlationId);
   if (scopeFailure !== undefined) return scopeFailure;
@@ -3405,15 +3413,11 @@ export async function persistGitChangeDescriptionTurn(
       bufferedTurnCancellationResult(deps, prepared, abortSignal, admission) ??
       emptyMemoryResult(false);
     if (isRouteResult(memory)) return memory;
-    return await completeGitChangeDescriptionTurn(
-      ctx,
-      deps,
-      prepared,
-      scope,
-      admission,
+    return await completeGitChangeDescriptionTurn(ctx, deps, prepared, scope, admission, {
       memory,
       abortSignal,
-    );
+      waitPolicy,
+    });
   } finally {
     releaseSession();
   }
@@ -3425,9 +3429,13 @@ async function completeGitChangeDescriptionTurn(
   prepared: PreparedDesktopChatSend,
   scope: ChatGitChangeScope,
   admission: AdmittedTurnHandle,
-  memory: ConversationMemoryResultWire,
-  abortSignal: AbortSignal,
+  turnRun: {
+    readonly memory: ConversationMemoryResultWire;
+    readonly abortSignal: AbortSignal;
+    readonly waitPolicy: ChatModelWaitPolicy;
+  },
 ): Promise<RouteResult> {
+  const { memory, abortSignal } = turnRun;
   const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
   const generated = await generateAdmittedGitChangeTurn(
     deps,
@@ -3436,6 +3444,7 @@ async function completeGitChangeDescriptionTurn(
     admission,
     abortSignal,
     correlationId,
+    turnRun.waitPolicy,
   );
   if (generated.status === "unavailable") {
     return rejectUnavailableGitChangeGeneration(deps, prepared, admission, generated.reason);
@@ -4376,7 +4385,13 @@ function persistCurrentDesktopChat(
         ctx.req,
         request.admit,
       )
-    : persistGitChangeDescriptionTurn(ctx, deps, prepared, request.signal);
+    : persistGitChangeDescriptionTurn(
+        ctx,
+        deps,
+        prepared,
+        request.signal,
+        bufferedChatWaitPolicy(deps, ctx.req, ctx.correlationId),
+      );
 }
 
 function interruptedChatResponse(

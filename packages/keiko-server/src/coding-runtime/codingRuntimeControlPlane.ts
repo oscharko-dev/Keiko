@@ -2,6 +2,7 @@ import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
 import type { RetainedSessionStore } from "./opencodeSessionRetention.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { UiStore } from "../store/types.js";
 import type {
   CodingWorkbenchMode,
@@ -244,6 +245,13 @@ export interface CodingRuntimeControlPlaneInput {
    * scheduled wake begins one of them here, which would run one task in two Workbenches at once.
    */
   readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
+  /**
+   * The live schedule rows of the other Workbench whose run holds the task (live or for undo);
+   * `undefined` when none does. Slot 0's schedule listing reads them, so a task held elsewhere never
+   * shows the older retained copy.
+   */
+  readonly liveSchedulesElsewhere?:
+    ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
 }
 
 export interface CodingRuntimeControlPlane {
@@ -348,11 +356,25 @@ export function wakeHostBesideOtherWorkbenches(
   input: CodingRuntimeControlPlaneInput,
 ): ScheduledWakeHost {
   const elsewhere = input.liveTaskIdsElsewhere;
-  if (elsewhere === undefined) return own;
+  const schedulesElsewhere = input.liveSchedulesElsewhere;
+  if (elsewhere === undefined && schedulesElsewhere === undefined) return own;
+  // The holding run's live rows, in whichever Workbench holds the task; the retained copy only
+  // when no run holds it. Wakes still start from slot 0 alone.
+  const liveSchedules =
+    schedulesElsewhere === undefined
+      ? own.liveSchedules
+      : (taskId: string): readonly RetainedSchedule[] | undefined =>
+          own.liveSchedules?.(taskId) ?? schedulesElsewhere(taskId);
   return {
     ...own,
-    taskAdmitted: (taskId): boolean => own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
-    taskHeldElsewhere: (taskId): boolean => elsewhere().includes(taskId),
+    liveSchedules,
+    ...(elsewhere === undefined
+      ? {}
+      : {
+          taskAdmitted: (taskId: string): boolean =>
+            own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
+          taskHeldElsewhere: (taskId: string): boolean => elsewhere().includes(taskId),
+        }),
   };
 }
 

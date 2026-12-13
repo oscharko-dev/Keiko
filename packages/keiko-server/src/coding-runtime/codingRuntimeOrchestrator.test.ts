@@ -114,6 +114,7 @@ import {
   type ActivityLogOperationRegistration,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { TaskWorkspaceError } from "../task-workspace/errors.js";
+import { claimWorkbenchCheckout, workbenchCheckoutHeld } from "../workbench-checkout.js";
 import { CODING_WORKBENCH_RUNTIME_ORIGINS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 type OptionalOrchestratorDeps = Pick<
@@ -343,11 +344,14 @@ interface FixtureOptions {
   // cloned again at the same path), while the Workbench still shows the repository.
   // `proof-failed`: the identity proof could not run, which is not a missing pointer.
   readonly noActiveWorkspace?: boolean | "proof-failed" | undefined;
+  // The branch the active checkout's binding names now; unset leaves the instance without one.
+  readonly activeTaskBranch?: string | undefined;
 }
 
 function fixtureActiveWorkspace(
   noActiveWorkspace: boolean | "proof-failed" | undefined,
   root: string,
+  taskBranch?: string,
 ): unknown {
   if (noActiveWorkspace === "proof-failed") {
     throw new TaskWorkspaceError("IDENTITY_PROOF_FAILED", "The identity proof could not run.");
@@ -360,6 +364,7 @@ function fixtureActiveWorkspace(
       repositoryId: ACTIVE_REPOSITORY_ID,
       repositoryRoot: ACTIVE_REPOSITORY_ROOT,
       baseBranch: "dev",
+      ...(taskBranch === undefined ? {} : { taskBranch }),
     },
     binding: { activeRoot: root },
   };
@@ -431,6 +436,7 @@ function fixtureFrom({
   taskHasShellTool,
   toolBudgetExhausted,
   noActiveWorkspace,
+  activeTaskBranch,
   taskHeldElsewhere,
   checkoutHeld,
 }: FixtureOptions) {
@@ -656,7 +662,7 @@ function fixtureFrom({
       workspaceLifecycle: {
         getActive: (correlationId?: string) => {
           activeLookups.push(correlationId);
-          return fixtureActiveWorkspace(noActiveWorkspace, activeRoot());
+          return fixtureActiveWorkspace(noActiveWorkspace, activeRoot(), activeTaskBranch);
         },
         listAll: () => workspaceInventory ?? [],
       } as never,
@@ -3683,6 +3689,81 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(serialized).not.toContain(ACTIVE_REPOSITORY_ROOT);
   });
 
+  // #4681: two Workbenches share one Local checkout. This one showed `main`; the other then switched
+  // the checkout to `feature`. The root alone still matches, but the run must not start on a branch
+  // the person never saw: the same recoverable selection refusal, before any launch or history row.
+  it("refuses a start whose shown branch is no longer the checkout's branch", async () => {
+    const captured = captureDiagnostics();
+    const begin = vi.fn();
+    const f = fixtureFrom({
+      diagnostics: captured.diagnostics,
+      history: { begin } as never,
+      activeTaskBranch: "feature",
+    });
+
+    expect(
+      await f.orchestrator.start(
+        { ...start, expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT, branch: "main" } },
+        "3f2b8a52-0d6e-4c1a-9a57-2f7f0c1e9b16",
+      ),
+    ).toEqual({ ok: false, failureCode: "workspace-selection-mismatch" });
+    expect(f.launchResolver.resolve).not.toHaveBeenCalled();
+    expect(f.manager.start).not.toHaveBeenCalled();
+    expect(f.rows.size).toBe(0);
+    expect(begin).not.toHaveBeenCalled();
+    const line = captured.records.find((record) =>
+      record.code?.startsWith("stage=start-scope:reason=workspace-selection-mismatch:"),
+    );
+    expect(line).toMatchObject({
+      correlationId: "3f2b8a52-0d6e-4c1a-9a57-2f7f0c1e9b16",
+      operation: "coding-runtime.start",
+      message: "runtime-start-failed",
+    });
+    expect(line?.code).toContain(":expected-branch=");
+    const serialized = JSON.stringify(captured.records);
+    expect(serialized).not.toContain('"main"');
+    expect(serialized).not.toContain("feature");
+  });
+
+  it("refuses a retry whose shown branch is no longer the checkout's branch", async () => {
+    const f = fixtureFrom({ activeTaskBranch: "feature" });
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    f.launchResolver.resolve.mockClear();
+
+    expect(
+      await f.orchestrator.retry("run-1", {
+        ...start,
+        requestId: "request-2",
+        expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT, branch: "main" },
+      }),
+    ).toEqual({ ok: false, failureCode: "workspace-selection-mismatch" });
+    expect(f.launchResolver.resolve).not.toHaveBeenCalled();
+    expect(f.rows.has("run-2")).toBe(false);
+  });
+
+  it("starts when the shown branch is the shared checkout's branch, or none is stated", async () => {
+    const same = fixtureFrom({ activeTaskBranch: "main" });
+    expect(
+      (
+        await same.orchestrator.start({
+          ...start,
+          expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT, branch: "main" },
+        })
+      ).ok,
+    ).toBe(true);
+    const unstated = fixtureFrom({ activeTaskBranch: "feature" });
+    expect(
+      (
+        await unstated.orchestrator.start({
+          ...start,
+          expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT },
+        })
+      ).ok,
+    ).toBe(true);
+  });
+
   // A window opened before the upgrade sends no `expectedWorkspace`. The start stays refused (the
   // selection guard cannot run), with a named, recoverable reason instead of a contract error.
   it("refuses a start that states no repository with a named, recoverable reason", async () => {
@@ -5640,7 +5721,7 @@ describe("CodingRuntimeOrchestrator", () => {
       runId: "run-1",
     });
     await f.orchestrator.startupReconcile();
-    await expect(f.orchestrator.admitWorkspaceSelection(correlationId)).resolves.toBe(false);
+    await expect(f.orchestrator.admitWorkspaceSelection(correlationId)).resolves.toBeUndefined();
     await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
     expect(f.orchestrator.workspaceSelectionRefused(correlationId)).toBe(false);
     f.manager.health.mockReturnValue({ status: "ready", activeRunId: "run-9" });
@@ -11406,6 +11487,56 @@ describe("native session continuity requested by a start", () => {
       expect(f.manager.start).not.toHaveBeenCalled();
     });
 
+    // Codex review of #4681: a run's governed task branch switches the shared checkout under the
+    // same claim as the Git Client, so a start that races into that step is refused the same way.
+    it("refuses a start while another Workbench's governed task branch holds the checkout", async () => {
+      const f = fixtureFrom({
+        activeRoot: () => ACTIVE_REPOSITORY_ROOT,
+        checkoutHeld: workbenchCheckoutHeld,
+      });
+      const claim = claimWorkbenchCheckout(ACTIVE_REPOSITORY_ROOT, () => false, undefined);
+      if (claim === "refused") throw new Error("the fixture could not claim the checkout");
+      try {
+        expect(await f.orchestrator.start(start)).toMatchObject({
+          ok: false,
+          failureCode: "active-run-conflict",
+        });
+        expect(f.manager.start).not.toHaveBeenCalled();
+      } finally {
+        claim();
+      }
+      expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    });
+
+    // Codex review of #4681: an admitted workspace selection reserves this Workbench until its
+    // pointer has settled, so no run starts on the old workspace while activation is under way.
+    it("refuses every start of this Workbench while an admitted selection is reserved", async () => {
+      const f = fixtureFrom({ activeRoot: () => ACTIVE_REPOSITORY_ROOT });
+      const release = await f.orchestrator.admitWorkspaceSelection();
+      if (release === undefined) throw new Error("expected the selection to be admitted");
+      try {
+        expect(await f.orchestrator.start(start)).toMatchObject({
+          ok: false,
+          failureCode: "workspace-selection-mismatch",
+        });
+        expect(f.manager.start).not.toHaveBeenCalled();
+      } finally {
+        release();
+        release();
+      }
+      expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    });
+
+    it("makes a due scheduled wake wait, not miss, while a selection is reserved", async () => {
+      const f = fixtureFrom({ activeRoot: () => ACTIVE_REPOSITORY_ROOT });
+      const host = f.orchestrator.scheduledWakeHost();
+      const release = await f.orchestrator.admitWorkspaceSelection();
+      if (release === undefined) throw new Error("expected the selection to be admitted");
+      expect(host.blocked()).toBe("run-active");
+      release();
+      expect(host.blocked()).toBeUndefined();
+    });
+
     // Codex review of #4681: the lease was checked on the source repository, so a managed task in
     // its own worktree could not start while the Git Client switched the source checkout.
     it("starts in a task's own worktree while the Git Client switches its source checkout", async () => {
@@ -11853,7 +11984,7 @@ describe("post-completion undo window", () => {
     );
     await run.f.orchestrator.start(start);
 
-    await expect(run.f.orchestrator.admitWorkspaceSelection()).resolves.toBe(false);
+    await expect(run.f.orchestrator.admitWorkspaceSelection()).resolves.toBeUndefined();
     expect(run.f.manager.stop).not.toHaveBeenCalled();
     run.finish("succeeded");
     await settled(run, "succeeded");
@@ -11865,7 +11996,9 @@ describe("post-completion undo window", () => {
       runId: "run-1",
     });
 
-    await expect(run.f.orchestrator.admitWorkspaceSelection()).resolves.toBe(true);
+    const release = await run.f.orchestrator.admitWorkspaceSelection();
+    expect(release).toBeTypeOf("function");
+    release?.();
     expect(run.commitRevert).toHaveBeenCalledWith("run-1");
     expect(run.f.manager.stop).toHaveBeenCalledWith("run-1", "succeeded");
     expect(windowLines(run).at(-1)).toMatchObject({

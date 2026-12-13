@@ -27,16 +27,13 @@ import {
 } from "./approvalStore.js";
 import {
   executeGovernedMutation,
+  gitCommandMovesCheckoutHead,
   gitDeliveryMutationResponse,
   resolveProjectWorkspace,
   type GitDeliveryExecutionSeams,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
-import {
-  holdWorkbenchCheckout,
-  logWorkbenchCheckoutRefused,
-  workbenchRunsInCheckout,
-} from "../workbench-checkout.js";
+import { claimWorkbenchCheckout, workbenchRunsInCheckout } from "../workbench-checkout.js";
 import {
   gitDeliveryAuthorityDenial,
   logGitDeliveryAuthorityAdmission,
@@ -420,7 +417,7 @@ export const createHandleLocalMutation = (
       seams,
     });
     if (authorityDenial !== undefined) return authorityDenial;
-    const hold = holdCheckoutForSwitch(deps, workspace.root, command, ctx.correlationId);
+    const hold = holdCheckoutForHeadMove(deps, workspace.root, command, ctx.correlationId);
     if (hold === "refused") return checkoutInUseResult(command);
     try {
       return await executeLocalMutationRoute({
@@ -429,7 +426,8 @@ export const createHandleLocalMutation = (
         workspace,
         command,
         approval,
-        seams,
+        // The route holds the claim across the whole HEAD move, so the kernel takes none of its own.
+        seams: hold === undefined ? seams : { ...seams, checkoutClaimHeld: true },
         correlationId: ctx.correlationId,
       });
     } finally {
@@ -439,27 +437,23 @@ export const createHandleLocalMutation = (
 };
 
 /**
- * A branch switch rewrites the shared Local checkout, so it is refused while a Workbench runs or
+ * A command that moves HEAD (`gitCommandMovesCheckoutHead`: a branch switch, or a branch created
+ * from an unborn HEAD) rewrites the shared Local checkout, so it is refused while a Workbench runs or
  * starts there and holds the checkout until it has finished, so no Workbench starts in it meanwhile
  * (owner decision 2026-12-12). Other local mutations leave HEAD where it is and need no hold.
  */
-function holdCheckoutForSwitch(
+function holdCheckoutForHeadMove(
   deps: UiHandlerDeps,
   repositoryRoot: string,
   command: GitMutationCommand,
   correlationId: string | undefined,
 ): (() => void) | "refused" | undefined {
-  if (command.kind !== "branch-switch") return undefined;
-  if (workbenchRunsInCheckout(deps, repositoryRoot)) {
-    logWorkbenchCheckoutRefused("workbench-run-active", correlationId);
-    return "refused";
-  }
-  const release = holdWorkbenchCheckout(repositoryRoot);
-  if (release === undefined) {
-    logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
-    return "refused";
-  }
-  return release;
+  if (!gitCommandMovesCheckoutHead(command)) return undefined;
+  return claimWorkbenchCheckout(
+    repositoryRoot,
+    (root) => workbenchRunsInCheckout(deps, root),
+    correlationId,
+  );
 }
 
 // The Git Client's own closed answer for "another operation uses this repository": a failed local

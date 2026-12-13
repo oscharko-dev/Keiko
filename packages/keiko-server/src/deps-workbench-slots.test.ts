@@ -26,6 +26,7 @@ import { UI_HOST } from "./server.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
 import { createInMemoryUiStore } from "./store/db.js";
 import { selectWorkbenchSlotDeps, workbenchRequestRunId } from "./workbench-slots.js";
+import { isWorkspaceWriteGuarded } from "./workspace-write-guard.js";
 import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
@@ -113,6 +114,15 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
+  it("hands every Workbench a lifecycle, repair and reconciliation service behind the one write guard", () => {
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    for (const graph of [deps, ...(deps.workbenchSlotDeps?.values() ?? [])]) {
+      expect(isWorkspaceWriteGuarded(graph.workspaceLifecycle)).toBe(true);
+      expect(isWorkspaceWriteGuarded(graph.workspaceRepair)).toBe(true);
+      expect(isWorkspaceWriteGuarded(graph.workspaceReconciliation)).toBe(true);
+    }
+  });
+
   it("shares the process-wide services instead of copying them", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "2" });
     const slot = deps.workbenchSlotDeps?.get(1);
@@ -121,6 +131,7 @@ describe("parallel Coding Workbench slots", () => {
     expect(slot?.gatewayConfig).toBe(deps.gatewayConfig);
     expect(slot?.codingWorkbenchEvidenceStore).toBe(deps.codingWorkbenchEvidenceStore);
     expect(slot?.workspaceProvisioning).toBe(deps.workspaceProvisioning);
+    expect(slot?.workspaceReconciliation).toBe(deps.workspaceReconciliation);
   });
 
   it("gives every Workbench the one project memory port that mid-run recall records into", () => {

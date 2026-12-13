@@ -50,9 +50,15 @@ export interface McpChatCatalog extends ManagedProviderCatalog<McpChatCatalogCon
   readonly retain: () => () => void;
 }
 export interface McpChatCatalogRuntime {
+  /**
+   * The catalog a Chat turn offers. `signal` is the turn's own: a Stop ends this turn's wait for
+   * servers still connecting at once (no catalog), while their shared connections keep warming
+   * for later turns.
+   */
   readonly get: (
     correlationId: string,
     selection?: readonly string[],
+    signal?: AbortSignal,
   ) => Promise<McpChatCatalog | undefined>;
   readonly close: () => Promise<void>;
 }
@@ -136,8 +142,10 @@ function discoverWithinTurn(
   options: McpChatCatalogOptions,
   server: McpServerDefinition,
   correlationId: string,
+  turnSignal: AbortSignal | undefined,
 ): Promise<Discovered | undefined> {
   let timer: NodeJS.Timeout | undefined;
+  let stopped: (() => void) | undefined;
   const late = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => {
       diagnostic(
@@ -147,9 +155,16 @@ function discoverWithinTurn(
       );
       resolve(undefined);
     }, MCP_CHAT_DISCOVERY_TURN_BUDGET_MS);
+    // A Stop ends only this turn's wait; the connection itself keeps starting for later turns.
+    stopped = (): void => {
+      resolve(undefined);
+    };
+    if (turnSignal?.aborted === true) stopped();
+    else turnSignal?.addEventListener("abort", stopped, { once: true });
   });
   return Promise.race([discover(options, server, correlationId), late]).finally(() => {
     clearTimeout(timer);
+    if (stopped !== undefined) turnSignal?.removeEventListener("abort", stopped);
   });
 }
 function providerTool(
@@ -322,6 +337,7 @@ class McpChatCatalogManager implements McpChatCatalogRuntime {
   async get(
     correlationId: string,
     selection?: readonly string[],
+    signal?: AbortSignal,
   ): Promise<McpChatCatalog | undefined> {
     requireDispatch(this.isOpen(), "failed", "handler-unavailable");
     const settings = this.options.deps.mcpSettings;
@@ -329,9 +345,11 @@ class McpChatCatalogManager implements McpChatCatalogRuntime {
     const snapshot = settings.read(correlationId);
     const results = await Promise.all(
       selectedMcpServers(snapshot.servers, selection).map((server) =>
-        discoverWithinTurn(this.options, server, correlationId),
+        discoverWithinTurn(this.options, server, correlationId, signal),
       ),
     );
+    // A stopped turn takes no catalog: it ends without a model call, and nothing waits for it.
+    if (signal?.aborted === true) return undefined;
     const discovered = results.filter((entry): entry is Discovered => entry !== undefined);
     requireDispatch(
       this.isOpen() && settings.read(correlationId).revision === snapshot.revision,

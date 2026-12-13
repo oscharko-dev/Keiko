@@ -194,6 +194,48 @@ describe("createStartMutation", () => {
     );
   });
 
+  // #4681: two Workbenches share one Local checkout. The submission states the branch this window
+  // shows, so the server refuses it once the other window switched the checkout; a window that knows
+  // no branch (a folder, an unbound root) states the root alone.
+  it("states the displayed branch on the start and on the retry request", async () => {
+    const start = createStartMutation("task", stateWithRun(null, { canStart: true }), {
+      projectMemoryEnabled: true,
+      expectedWorkspaceRoot: "/work/shared",
+      expectedWorkspaceBranch: "main",
+    });
+    await start.run(SIGNAL);
+    expect(apiMocks.startCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedWorkspace: { root: "/work/shared", branch: "main" } }),
+      SIGNAL,
+    );
+    const retry = createRetryMutation(
+      "task",
+      stateWithRun(snapshot(), { canRetry: true }),
+      "/work/shared",
+      [],
+      "main",
+    );
+    await retry.run(SIGNAL);
+    expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
+      "run-1",
+      expect.objectContaining({ expectedWorkspace: { root: "/work/shared", branch: "main" } }),
+      SIGNAL,
+    );
+    for (const branch of [null, undefined, "", "  "]) {
+      await createStartMutation("task", stateWithRun(null, { canStart: true }), {
+        projectMemoryEnabled: true,
+        expectedWorkspaceRoot: "/work/folder",
+        expectedWorkspaceBranch: branch,
+      }).run(SIGNAL);
+      expect(apiMocks.startCodingWorkbenchRuntime.mock.lastCall?.[0]).toMatchObject({
+        expectedWorkspace: { root: "/work/folder" },
+      });
+      expect(
+        apiMocks.startCodingWorkbenchRuntime.mock.lastCall?.[0].expectedWorkspace,
+      ).not.toHaveProperty("branch");
+    }
+  });
+
   // Review 2026-11-29: the Recovery Retry carries the draft's files like a start, and an empty list
   // keeps the historical body.
   it("sends a retry's references, and none when it carries no file", async () => {

@@ -26,6 +26,25 @@ export interface ProductionTaskBranchBinding {
   readonly branches: Pick<GovernedTaskBranches, "record" | "clear">;
   readonly authority: Pick<CodingRuntimeAuthorityService, "rebindGitDeliveryBranch">;
   readonly followHistory?: (runId: string, branch: string) => void;
+  /**
+   * The shared-checkout claim of the run's workspace (workbench-checkout.ts), held for the whole
+   * branch step. The server's own composition always supplies it (deps.ts): parallel Workbenches may
+   * share one Local checkout, and a branch switch under another Workbench's run would move that
+   * run's checkout. Only a composition of one Workbench without the Git Client may leave it out.
+   */
+  readonly claimCheckout?: (
+    workspaceId: string,
+    correlationId: string | undefined,
+  ) => (() => void) | "refused";
+}
+
+function claimCheckoutOf(
+  binding: ProductionTaskBranchBinding,
+): Pick<RuntimeGitTaskBranchPort, "claimCheckout"> {
+  const claim = binding.claimCheckout;
+  return claim === undefined
+    ? {}
+    : { claimCheckout: (correlationId) => claim(binding.workspaceId, correlationId) };
 }
 
 export function createProductionTaskBranchPort(
@@ -35,6 +54,7 @@ export function createProductionTaskBranchPort(
   if (admitTaskBranch === undefined || adoptTaskBranch === undefined) return undefined;
   return {
     admit: () => admitTaskBranch(binding.workspaceId),
+    ...claimCheckoutOf(binding),
     adopt: (adoption): boolean => {
       const undoAuthority = binding.authority.rebindGitDeliveryBranch(adoption.runId, {
         headRef: adoption.branch,

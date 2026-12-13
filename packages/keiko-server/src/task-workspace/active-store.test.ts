@@ -177,3 +177,83 @@ describe("per-slot workspace pointers for parallel Coding Workbenches", () => {
     ).toThrow();
   });
 });
+
+describe("binding changes of a pointer", () => {
+  const set = (target: ActiveWorkspacePointerStore, workspaceId: string): void => {
+    target.set({ workspaceId, setBy: "op", atIso: "2026-06-26T00:00:00.000Z" });
+  };
+
+  function observed(target: ActiveWorkspacePointerStore): { readonly count: () => number } {
+    let changes = 0;
+    target.onBindingChange(() => {
+      changes += 1;
+    });
+    return { count: () => changes };
+  }
+
+  it("reports a set to another workspace and a clear of a bound pointer, once each", () => {
+    const changes = observed(store);
+    set(store, "ws-1");
+    expect(changes.count()).toBe(1);
+    set(store, "ws-2");
+    expect(changes.count()).toBe(2);
+    store.clear();
+    expect(changes.count()).toBe(3);
+  });
+
+  it("reports nothing for a re-set of the bound workspace or a clear of an unbound pointer", () => {
+    const changes = observed(store);
+    store.clear();
+    set(store, "ws-1");
+    set(store, "ws-1");
+    expect(changes.count()).toBe(1);
+  });
+
+  it("reports a re-set of the bound workspace that rebinds it in place", () => {
+    set(store, "ws-1");
+    const changes = observed(store);
+    store.set({
+      workspaceId: "ws-1",
+      setBy: "op",
+      atIso: "2026-06-26T00:00:00.000Z",
+      rebinds: true,
+    });
+    expect(changes.count()).toBe(1);
+    store.set({
+      workspaceId: "ws-1",
+      setBy: "op",
+      atIso: "2026-06-26T00:00:00.000Z",
+      rebinds: false,
+    });
+    expect(changes.count()).toBe(1);
+  });
+
+  it("reports a pointer the database removed with its instance at the next read", () => {
+    set(store, "ws-1");
+    const changes = observed(store);
+    buildWorkspaceInstanceStoreOverDatabase(db).delete("ws-1");
+    expect(store.get()).toBeUndefined();
+    expect(changes.count()).toBe(1);
+    expect(store.get()).toBeUndefined();
+    expect(changes.count()).toBe(1);
+  });
+
+  it("reports the change of a Workbench slot's pointer to that slot's observers only", () => {
+    const slot = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    const primary = observed(store);
+    const other = observed(slot);
+    set(slot, "ws-2");
+    expect(other.count()).toBe(1);
+    expect(primary.count()).toBe(0);
+  });
+
+  it("stops reporting once the observer unsubscribed", () => {
+    let changes = 0;
+    const unsubscribe = store.onBindingChange(() => {
+      changes += 1;
+    });
+    unsubscribe();
+    set(store, "ws-1");
+    expect(changes).toBe(0);
+  });
+});

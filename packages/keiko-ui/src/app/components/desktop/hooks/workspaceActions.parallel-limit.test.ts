@@ -11,6 +11,7 @@ import {
   NEW_WORKBENCH_CFG_KEY,
   opensNewWorkbench,
 } from "./codingWorkbenchSlots";
+import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
 
 const viewport = { x: 0, y: 0, w: 1200, h: 800 };
 
@@ -38,6 +39,7 @@ function harness(
   const onWindowTypeLimitReached = vi.fn();
   const onWindowLimitReached = vi.fn();
   const mutations = makeMutations({
+    windowCapacity: () => MAX_WORKSPACE_WINDOWS,
     setWins: (update: SetStateAction<AppWindow[] | null>) => {
       wins = typeof update === "function" ? update(wins) : update;
       winsRef.current = wins ?? [];

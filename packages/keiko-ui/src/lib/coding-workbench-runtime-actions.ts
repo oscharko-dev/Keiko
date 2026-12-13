@@ -37,6 +37,11 @@ export interface CodingWorkbenchStartOptions {
    */
   readonly expectedWorkspaceRoot: string;
   /**
+   * The branch the Workbench showed that root on, when its binding names one (#4681). The server
+   * refuses the start when a shared Local checkout has since been switched to another branch.
+   */
+  readonly expectedWorkspaceBranch?: string | null | undefined;
+  /**
    * Workspace files the first prompt references with `@`, by path relative to the workspace the run
    * starts in (ADR-0137 D10). The server resolves them when the first turn is dispatched.
    */

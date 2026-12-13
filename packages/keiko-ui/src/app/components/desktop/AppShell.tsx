@@ -22,8 +22,6 @@ import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
 // raised during hydration or an early boot crash is delivered rather than only buffered.
 import "@/lib/install-client-diagnostics";
-import { GlobalSupportReportAction } from "./SupportReportButton";
-import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
 import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
 import { useWindowTypeLimitNotice, type WindowTypeLimitNoticeState } from "./WindowTypeLimitNotice";
 import {
@@ -350,6 +348,14 @@ const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail),
 const NewWindowDialog = dynamic(
   () => import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
   { ssr: false, loading: () => null },
+);
+
+// The readiness notice and the global failure's report action speak only once something failed, so
+// they and their Support report code load after the first page (Issue #1207 initial-page budget).
+// A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
+const ShellFailureNotices = dynamic(
+  () => import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices),
+  { ssr: false },
 );
 
 function unavailableStartupNotice(
@@ -3418,8 +3424,7 @@ function AppShellInner(): ReactNode {
                             {windowTypeLimit.refused === null ? null : (
                               <WindowTypeLimitNotice state={windowTypeLimit} wins={ws.wins} />
                             )}
-                            <DiagnosticReadinessNotice health={backendHealth} />
-                            <GlobalSupportReportAction />
+                            <ShellFailureNotices health={backendHealth} />
                             {sourceConnectionNotice !== null && (
                               <div className="source-limit-alert" role="alert">
                                 <span>{sourceConnectionNotice}</span>

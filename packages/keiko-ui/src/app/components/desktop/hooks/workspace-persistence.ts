@@ -924,6 +924,7 @@ function sanitizeWindow(win: unknown): AppWindow | null {
   return {
     ...next,
     ...(win["minimized"] === true ? { minimized: true } : {}),
+    ...(win["parked"] === true ? { parked: true } : {}),
     ...(prev !== undefined ? { prev } : {}),
     ...(isFiniteNumber(win["zoom"]) ? { zoom: clampWindowContentZoom(win["zoom"]) } : {}),
   };
@@ -954,7 +955,7 @@ function migrateLegacyFigmaWindow(win: AppWindow): AppWindow {
   };
 }
 
-function workspaceWindowIdentity(win: AppWindow): string | undefined {
+export function workspaceWindowIdentity(win: AppWindow): string | undefined {
   // Each Coding Workbench window owns one server slot: two windows only collide on the same slot.
   if (win.type === "coding") return `singleton:coding:${String(codingWindowSlot(win))}`;
   if (WIN_TYPES[win.type].singleton === true) return `singleton:${win.type}`;
@@ -966,6 +967,14 @@ function workspaceWindowIdentity(win: AppWindow): string | undefined {
     : undefined;
 }
 
+// An open window outranks a parked one of the same identity (a parked Chat whose Chat is open again
+// has nothing left to bring back); otherwise the topmost wins.
+function outranks(win: AppWindow, current: AppWindow): boolean {
+  const winParked = win.parked === true;
+  if (winParked !== (current.parked === true)) return !winParked;
+  return win.z > current.z;
+}
+
 function keepTopmostWindowByIdentity(
   wins: AppWindow[],
   identityFor: (win: AppWindow) => string | undefined,
@@ -975,7 +984,7 @@ function keepTopmostWindowByIdentity(
     const identity = identityFor(win);
     if (identity === undefined) continue;
     const current = keepers.get(identity);
-    if (current === undefined || win.z > current.z) keepers.set(identity, win);
+    if (current === undefined || outranks(win, current)) keepers.set(identity, win);
   }
   return wins.filter((win) => {
     const identity = identityFor(win);

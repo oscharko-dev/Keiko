@@ -397,6 +397,29 @@ describe("customer-shape activity log reading", () => {
     });
   });
 
+  it("validates a segment sealed between the sealed probe and the active read as sealed", () => {
+    withLogs((stateDir, logs) => {
+      const active = join(logs, `${SEGMENT}.active.jsonl`);
+      const sealed = join(logs, `${SEGMENT}.jsonl`);
+      writeFileSync(active, '{"op":"a"}\n{"op":');
+      const reads = [];
+      // The writer links the sealed name right after the first sealed probe missed it, and has not
+      // yet unlinked the active name, so the active read that follows still succeeds.
+      const readText = (path) => {
+        reads.push(path);
+        try {
+          return readFileSync(path, "utf8");
+        } finally {
+          if (path === sealed && reads.filter((read) => read === sealed).length === 1) {
+            linkSync(active, sealed);
+          }
+        }
+      };
+      expect(() => activityLogLines(stateDir, { readText })).toThrow(SyntaxError);
+      expect(reads.slice(0, 3)).toEqual([sealed, active, sealed]);
+    });
+  });
+
   it("reads a segment listed under both names while it is sealed only once", () => {
     withLogs((stateDir, logs) => {
       writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":"a"}');

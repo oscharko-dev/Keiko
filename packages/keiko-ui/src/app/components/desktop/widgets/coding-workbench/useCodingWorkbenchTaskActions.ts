@@ -27,6 +27,11 @@ export interface TaskActionsInput {
    * the start when its active workspace is another folder. Null (nothing shown) starts nothing.
    */
   readonly expectedRoot: string | null;
+  /**
+   * The branch the Workbench shows that repository on, when its binding names one (#4681): the
+   * server refuses the start when a shared Local checkout has since been switched elsewhere.
+   */
+  readonly expectedBranch?: string | null | undefined;
   readonly promptDelivery: PromptDeliveryNoticeController;
   readonly projectMemoryEnabled: boolean;
   /** The Jira Pod picked in the composer for the next start; absent starts without Jira. */
@@ -66,6 +71,13 @@ function selectedRunContext(input: TaskActionsInput): CodingWorkbenchRunContextS
 }
 
 /** What the first prompt carries beside its text; both fields are absent for the ordinary start. */
+
+// A start states the branch the window shows (#4681) only when its binding names one.
+function shownBranch(branch: string | null | undefined): {
+  readonly expectedWorkspaceBranch?: string;
+} {
+  return branch === null || branch === undefined ? {} : { expectedWorkspaceBranch: branch };
+}
 function startPromptInputs(
   inputs: TaskStartInputs | undefined,
 ): Pick<CodingWorkbenchStartOptions, "references" | "command" | "mentions"> {
@@ -110,6 +122,7 @@ function beginStart(
       await actions.start(submitted, {
         ...selectedRunContext(input),
         expectedWorkspaceRoot: expectedRoot,
+        ...shownBranch(input.expectedBranch),
         ...startedFrom(input),
         issue,
         ...startPromptInputs(inputs),

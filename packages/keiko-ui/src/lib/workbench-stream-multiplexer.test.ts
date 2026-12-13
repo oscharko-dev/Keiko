@@ -14,6 +14,7 @@ import {
   WorkbenchStreamMultiplexer,
   WORKBENCH_STREAMS_PATH,
 } from "./workbench-stream-multiplexer";
+import { streamCodingAppSessionChannelSnapshots } from "./coding-app-session-channel-api";
 
 /** One page connection the test serves: its streams, and a way to write and end it. */
 interface ServedConnection {
@@ -378,5 +379,50 @@ describe("the page's Workbench stream connection", () => {
     await settle();
     expect(admitted.filter(Boolean)).toHaveLength(PERSISTENT_STREAM_CONNECTION_CEILING);
     for (const lease of leases) lease.release();
+  });
+
+  // A reader that rejects a snapshot leaves its stream: the multiplexer stops writing into a body
+  // nobody reads, and the connection (with its browser lease) goes once no reader is left.
+  it("removes an activity reader whose consumer fails and keeps delivering to a healthy sibling", async () => {
+    const failing = streamCodingAppSessionChannelSnapshots({
+      signal: new AbortController().signal,
+      onSnapshot: vi.fn(),
+      fetchImpl: multiplexedActivityFetch(0),
+      workbenchSlot: 0,
+    });
+    const sibling = multiplexedActivityFetch(1)("/ignored", {});
+    await settle();
+    expect(live().streams).toEqual(["activity:0", "activity:1"]);
+    live().send("activity:1", "event: snapshot\ndata: {}\n\n");
+    live().send("activity:0", 'event: snapshot\ndata: {"incompatible":true}\n\n');
+    await expect(failing).rejects.toMatchObject({ code: "CONTRACT_VALIDATION_FAILED" });
+    await settle();
+    const reader = (await sibling).body?.getReader();
+    await reader?.read();
+    // The connection is opened again for the sibling alone, which keeps receiving.
+    const connection = live();
+    expect(connection.streams).toEqual(["activity:1"]);
+    connection.send("activity:1", "event: snapshot\ndata: {}\n\n");
+    await settle();
+    await expect(reader?.read()).resolves.toMatchObject({ done: false });
+    await reader?.cancel();
+    await settle();
+    // The last reader gone, the page's connection is given up.
+    expect(connection.signal?.aborted).toBe(true);
+  });
+
+  it("gives the connection up when its only activity reader fails", async () => {
+    const failing = streamCodingAppSessionChannelSnapshots({
+      signal: new AbortController().signal,
+      onSnapshot: vi.fn(),
+      fetchImpl: multiplexedActivityFetch(0),
+      workbenchSlot: 0,
+    });
+    await settle();
+    const connection = live();
+    connection.send("activity:0", 'event: snapshot\ndata: {"incompatible":true}\n\n');
+    await expect(failing).rejects.toMatchObject({ code: "CONTRACT_VALIDATION_FAILED" });
+    await settle();
+    expect(connection.signal?.aborted).toBe(true);
   });
 });

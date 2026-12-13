@@ -909,6 +909,11 @@ export interface WorkspaceSelectionBlock {
   readonly cause:
     "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
   readonly runId: string;
+  /**
+   * Set on a `runtime-slot-held` block whose settled run still keeps its undo window: a revert may
+   * still write to its workspace, so another Workbench must not move that workspace or checkout.
+   */
+  readonly undoWindowOpen?: true;
 }
 
 /**
@@ -1508,6 +1513,9 @@ type StartScopeGap =
   | "task-held-elsewhere"
   // A Git Client branch switch is rewriting the checkout right now (#4681).
   | "checkout-switching"
+  // A workspace selection admitted in this Workbench has not settled yet (#4681): the window
+  // re-reads and re-binds what it shows, exactly as after a selection elsewhere.
+  | "workspace-selecting"
   | "workspace-selection-mismatch"
   // The request states no repository (a stale window): the selection guard cannot run, so the start
   // stays refused.
@@ -1522,6 +1530,12 @@ function wakeModelSelection(modelId: string | undefined): { readonly modelId?: s
 function selectionMismatchDetail(expectedRoot: string, activeRoot: string): string {
   const digest = (root: string): string => sha256Hex(root).slice(0, 16);
   return `:expected=${digest(expectedRoot)}:active=${digest(activeRoot)}`;
+}
+
+// The two branches a branch mismatch compares, named in the log by digest only, like the roots.
+function branchMismatchDetail(expectedBranch: string, activeBranch: string): string {
+  const digest = (branch: string): string => sha256Hex(branch).slice(0, 16);
+  return `:expected-branch=${digest(expectedBranch)}:active-branch=${digest(activeBranch)}`;
 }
 
 // The start refusal `authority-resolution-failed` covers four different gaps; the operator's log
@@ -1556,7 +1570,11 @@ function startScopeFailureCode(
   | "active-run-conflict" {
   if (gap === "expected-workspace-missing") return "expected-workspace-missing";
   if (gap === "task-held-elsewhere" || gap === "checkout-switching") return "active-run-conflict";
-  if (gap === "workspace-selection-mismatch" || gap === "no-active-workspace")
+  if (
+    gap === "workspace-selection-mismatch" ||
+    gap === "no-active-workspace" ||
+    gap === "workspace-selecting"
+  )
     return "workspace-selection-mismatch";
   return "authority-resolution-failed";
 }
@@ -2431,6 +2449,8 @@ export class CodingRuntimeOrchestrator {
    * neither continue the same task nor switch the checkout under it.
    */
   private starting: { readonly runId: string; readonly taskId: string | undefined } | undefined;
+  // Admitted workspace selections still under way (see `admitWorkspaceSelection`).
+  private selectionReservations = 0;
   private startup:
     | {
         readonly runId: string;
@@ -2685,12 +2705,24 @@ export class CodingRuntimeOrchestrator {
    * Admits a task-workspace selection: the settled run's undo window ends first, on the serial lane
    * like the next run's start (r4368730403), because its held runtime would otherwise keep the slot
    * and refuse every switch. A staged undo is committed as at any close. A running run or an
-   * unacknowledged recovery still blocks the selection.
+   * unacknowledged recovery still blocks the selection (`undefined`).
+   *
+   * An admitted selection is reserved in the same serial turn and stays reserved until the caller
+   * runs the returned release: every start of this Workbench is refused meanwhile, so no run can
+   * begin on the old workspace while activation, the pointer change or a clear is still under way
+   * (parallel Workbenches, 2026-12-12). The release is idempotent; callers run it in `finally`.
    */
-  admitWorkspaceSelection(correlationId?: string): Promise<boolean> {
+  admitWorkspaceSelection(correlationId?: string): Promise<(() => void) | undefined> {
     return this.serial(async () => {
       await this.closeUndoWindow("workspace-selected");
-      return !this.workspaceSelectionRefused(correlationId);
+      if (this.workspaceSelectionRefused(correlationId)) return undefined;
+      this.selectionReservations += 1;
+      let released = false;
+      return (): void => {
+        if (released) return;
+        released = true;
+        this.selectionReservations -= 1;
+      };
     });
   }
 
@@ -2849,7 +2881,10 @@ export class CodingRuntimeOrchestrator {
     }
     const health = this.deps.manager.health();
     if (health.status === "stopped") return undefined;
-    return { cause: "runtime-slot-held", runId: health.activeRunId };
+    const runId = health.activeRunId;
+    return this.undoWindow.heldRunId() === runId
+      ? { cause: "runtime-slot-held", runId, undoWindowOpen: true }
+      : { cause: "runtime-slot-held", runId };
   }
   snapshot(): PublicSnapshot {
     const visibleRunId = this.activeRunId ?? this.settledRunId;
@@ -4916,6 +4951,8 @@ export class CodingRuntimeOrchestrator {
   private scheduledWakeBlock(): ScheduledWakeBlock | undefined {
     if (this.shuttingDown) return "shutting-down";
     if (this.activeRunId !== undefined || this.startup !== undefined) return "run-active";
+    // A selection still moving this Workbench's workspace: the wake waits, it is not missed.
+    if (this.selectionReservations > 0) return "run-active";
     return this.undoWindow.heldRunId() === undefined ? undefined : "undo-window";
   }
 
@@ -5010,6 +5047,11 @@ export class CodingRuntimeOrchestrator {
     const scope = this.historyStartScope(parsed.value, correlationId);
     if ("gap" in scope) return this.refuseStartScope(scope, correlationId);
     const taskId = scope.request.conversationId;
+    // A selection admitted in this Workbench is still moving its workspace: checked in the same
+    // synchronous turn as the claim below, so no start slips in before the pointer settles.
+    if (this.selectionReservations > 0) {
+      return this.refuseStartScope({ gap: "workspace-selecting" }, correlationId);
+    }
     // Checked and claimed in one synchronous turn: two Workbenches cannot both pass it.
     if (taskId !== undefined && this.deps.taskHeldElsewhere?.(taskId) === true) {
       return this.refuseStartScope({ gap: "task-held-elsewhere" }, correlationId);
@@ -5290,6 +5332,15 @@ export class CodingRuntimeOrchestrator {
           request.expectedWorkspace.root,
           active.instance.repositoryRoot,
         ),
+      };
+    }
+    // Two Workbenches can share one Local checkout (#4681): when another window switched its branch
+    // since this one showed it, the run must not start on a branch the person never saw.
+    const expectedBranch = request.expectedWorkspace.branch;
+    if (expectedBranch !== undefined && expectedBranch !== active.instance.taskBranch) {
+      return {
+        gap: "workspace-selection-mismatch",
+        detail: branchMismatchDetail(expectedBranch, active.instance.taskBranch),
       };
     }
     // The checkout the run executes in (the Local checkout, or a managed task's own worktree), not

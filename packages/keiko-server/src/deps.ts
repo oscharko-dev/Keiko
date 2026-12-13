@@ -235,6 +235,13 @@ import {
 } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
 import { newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
+import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
+import {
+  createTaskBranchCheckoutClaim,
+  registerWorkbenchRunCheckouts,
+  workbenchRunCheckout,
+} from "./workbench-checkout.js";
 import {
   activatedModelsOf,
   createModelActivationMemory,
@@ -571,6 +578,7 @@ import {
   createGovernedSyncHeads,
   type GovernedSyncHeads,
 } from "./coding-runtime/governedSyncHeads.js";
+import type { RetainedSchedule } from "./coding-runtime/opencodeRetainedSchedules.js";
 import {
   createGovernedTaskBranches,
   type GovernedTaskBranches,
@@ -5505,59 +5513,6 @@ function gatewayOutcomeFailureCode(
   return {};
 }
 
-// A selection (Local checkout, folder) ends the previous workspace's safe activity like any switch.
-function purgingSelection<Request, Result>(
-  select: ((request: Request) => Result) | undefined,
-  purge: () => void,
-): ((request: Request) => Result) | undefined {
-  return select === undefined
-    ? undefined
-    : (request): Result => {
-        purge();
-        return select(request);
-      };
-}
-
-function activityAwareWorkspaceLifecycle(
-  lifecycle: WorkspaceLifecycleService | undefined,
-  projection: CodingSafeActivityProjection | undefined,
-): WorkspaceLifecycleService | undefined {
-  if (lifecycle === undefined || projection === undefined) return lifecycle;
-  const purge = (): void => {
-    projection.purgeAll("workspace-switch");
-  };
-  return {
-    list: lifecycle.list,
-    listAll: lifecycle.listAll,
-    selectable: lifecycle.selectable,
-    getActive: lifecycle.getActive,
-    activeWorkspaceId: lifecycle.activeWorkspaceId,
-    activeRepositoryRoot: lifecycle.activeRepositoryRoot,
-    selectLocal: purgingSelection(lifecycle.selectLocal, purge),
-    selectFolder: purgingSelection(lifecycle.selectFolder, purge),
-    setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> => {
-      purge();
-      return lifecycle.setActive(request);
-    },
-    clearActive: (): void => {
-      purge();
-      lifecycle.clearActive();
-    },
-    pause: (request): ReturnType<WorkspaceLifecycleService["pause"]> => {
-      purge();
-      return lifecycle.pause(request);
-    },
-    resume: (request): ReturnType<WorkspaceLifecycleService["resume"]> => {
-      purge();
-      return lifecycle.resume(request);
-    },
-    prepareHandoff: (request): ReturnType<WorkspaceLifecycleService["prepareHandoff"]> => {
-      purge();
-      return lifecycle.prepareHandoff(request);
-    },
-  };
-}
-
 interface UiHandlerRuntimeServices {
   readonly gitChangeSnapshotService: GitChangeSnapshotService;
   readonly dapRuntime: DapRuntimeReference;
@@ -5752,10 +5707,15 @@ function finishAssembledUiHandlerDeps(
   installCodingPodService(deps, runtimeArgs.codingKnowledgePods);
   installCodingPodService(deps, runtimeArgs.codingMemoryRecall);
   installLauncherBrowserClose(deps);
-  return installWorkbenchSlotDeps(
-    services,
-    installConversationReadinessInitialization(installChatToolCatalogs(deps, runtimeArgs.options)),
-    prDescriptionGeneration,
+  // Every Workbench's lifecycle and repair service passes the one workspace write guard.
+  return installWorkspaceWriteGuards(
+    installWorkbenchSlotDeps(
+      services,
+      installConversationReadinessInitialization(
+        installChatToolCatalogs(deps, runtimeArgs.options),
+      ),
+      prDescriptionGeneration,
+    ),
   );
 }
 
@@ -5987,7 +5947,11 @@ function assembleUiHandlerRuntimeServices(
     runtimeDiscovery: createSharedOpenCodeRuntimeDiscovery(),
     channel: codingAppSessionChannelBase(args),
     workbenchLiveTasks: new Map(),
+    workbenchLiveSchedules: new Map(),
+    workbenchRunCheckouts: new Map(),
   };
+  // Git paths without a dependency view (the kernel's own branch switch) read the same roster.
+  registerWorkbenchRunCheckouts(shared.workbenchRunCheckouts);
   const primary = buildWorkbenchSlotServices(args, shared, 0);
   return {
     dapRuntime,
@@ -6027,6 +5991,19 @@ interface WorkbenchSlotSharedServices {
    * starts and by slot 0's scheduled wakes, so one task never runs in two Workbenches.
    */
   readonly workbenchLiveTasks: Map<number, () => string | undefined>;
+  /**
+   * The live schedule rows of the task a Workbench's run holds, by slot: slot 0's schedule listing
+   * reads the holding Workbench's rows, never the older retained copy.
+   */
+  readonly workbenchLiveSchedules: Map<
+    number,
+    (taskId: string) => readonly RetainedSchedule[] | undefined
+  >;
+  /**
+   * The Local checkout each Workbench's run uses, by slot (workbench-checkout.ts): read by every
+   * other Workbench's governed task branch, which must not switch a checkout under a peer's run.
+   */
+  readonly workbenchRunCheckouts: Map<number, () => string | undefined>;
 }
 
 /** One Coding Workbench: today's Workbench services over the slot's own workspace and run stores. */
@@ -6057,6 +6034,7 @@ function buildWorkbenchSlotServices(
       workbenchSlot: slot,
       mutationPorts: shared.mutationPorts,
       runtimeDiscovery: shared.runtimeDiscovery,
+      claimTaskBranchCheckout: taskBranchCheckoutClaim(args, shared, slot),
     },
   );
   const codingRuntimeHost = resolveAssemblyCodingRuntimeHost(args, runtimeComposition);
@@ -6066,14 +6044,10 @@ function buildWorkbenchSlotServices(
     codingRuntimeHost,
     shared.projectMemory,
     runtimeComposition.runtimeVersion,
-    { workbenchSlot: slot, liveTaskIdsElsewhere: liveTaskIdsElsewhere(shared, slot) },
+    controlPlaneSlot(shared, slot),
   );
-  if (codingRuntimeControlPlane !== undefined) {
-    shared.workbenchLiveTasks.set(
-      slot,
-      codingRuntimeControlPlane.orchestrator.scheduledWakeHost().liveTaskId,
-    );
-  }
+  if (codingRuntimeControlPlane !== undefined)
+    registerWorkbenchSlot(args, shared, slot, codingRuntimeControlPlane.orchestrator);
   return {
     slot,
     args,
@@ -6089,6 +6063,35 @@ function buildWorkbenchSlotServices(
       codingRuntimeControlPlane?.safeActivityProjection,
     ),
   };
+}
+
+function controlPlaneSlot(shared: WorkbenchSlotSharedServices, slot: number): ControlPlaneSlot {
+  return {
+    workbenchSlot: slot,
+    liveTaskIdsElsewhere: liveTaskIdsElsewhere(shared, slot),
+    liveSchedulesElsewhere: liveSchedulesElsewhere(shared, slot),
+  };
+}
+
+// What every other Workbench reads of this one: its live task, the live schedule rows of that task
+// and the Local checkout its run uses.
+function registerWorkbenchSlot(
+  args: UiHandlerRuntimeAssemblyArgs,
+  shared: WorkbenchSlotSharedServices,
+  slot: number,
+  orchestrator: CodingRuntimeOrchestrator,
+): void {
+  const wakeHost = orchestrator.scheduledWakeHost();
+  shared.workbenchLiveTasks.set(slot, wakeHost.liveTaskId);
+  if (wakeHost.liveSchedules !== undefined)
+    shared.workbenchLiveSchedules.set(slot, wakeHost.liveSchedules);
+  shared.workbenchRunCheckouts.set(slot, () =>
+    workbenchRunCheckout({
+      codingRuntimeOrchestrator: orchestrator,
+      workspaceLifecycle: args.bundle.workspaceLifecycle,
+      workspaceProvisioning: args.bundle.workspaceProvisioning,
+    }),
+  );
 }
 
 // Owner decision 2026-12-12: up to the parallel-session limit of Coding Workbenches, slot 0 being
@@ -6198,9 +6201,41 @@ function liveTaskIdsElsewhere(
     });
 }
 
+// The live schedule rows of the other Workbench whose run holds the task; `undefined` when none does.
+// Read at call time, so Workbenches composed later are seen too.
+function liveSchedulesElsewhere(
+  shared: WorkbenchSlotSharedServices,
+  slot: number,
+): (taskId: string) => readonly RetainedSchedule[] | undefined {
+  return (taskId): readonly RetainedSchedule[] | undefined => {
+    for (const [other, read] of shared.workbenchLiveSchedules) {
+      const rows = other === slot ? undefined : read(taskId);
+      if (rows !== undefined) return rows;
+    }
+    return undefined;
+  };
+}
+
+// A governed task branch switches the run's Local checkout, which other Workbenches may share (owner
+// decision 2026-12-12): it takes the same claim as the Git Client's branch switch and is refused
+// while another Workbench's run uses that checkout (workbench-checkout.ts).
+function taskBranchCheckoutClaim(
+  args: UiHandlerRuntimeAssemblyArgs,
+  shared: WorkbenchSlotSharedServices,
+  slot: number,
+): TaskBranchCheckoutClaim {
+  return createTaskBranchCheckoutClaim({
+    slot,
+    runCheckouts: shared.workbenchRunCheckouts,
+    getInstance: (workspaceId) => args.bundle.workspaceProvisioning?.getInstance(workspaceId),
+  });
+}
+
 interface ControlPlaneSlot {
   readonly workbenchSlot: number;
   readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
+  readonly liveSchedulesElsewhere?:
+    ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
 }
 
 function buildUiCodingRuntimeControlPlane(
@@ -6244,6 +6279,7 @@ function buildUiCodingRuntimeControlPlane(
     activityLog: processServerLogSink(),
     workbenchSlot: slot.workbenchSlot,
     liveTaskIdsElsewhere: slot.liveTaskIdsElsewhere,
+    liveSchedulesElsewhere: slot.liveSchedulesElsewhere,
   });
 }
 
@@ -7687,6 +7723,9 @@ function runtimeStartConfirmationConsumer(
   return activated ? createAuthenticatedSessionStartConfirmationPlane() : undefined;
 }
 
+// The primary Workbench's slot input, shared rather than rebuilt per call.
+const PRIMARY_RUNTIME_SLOT: RuntimeSlotInput = { workbenchSlot: 0 };
+
 function productionRuntimeResolver(
   args: UiHandlerRuntimeAssemblyArgs,
   commandRunner: PeripheralManagers["commandRunner"],
@@ -7694,11 +7733,9 @@ function productionRuntimeResolver(
   editorSettingsControl: PeripheralManagers["editorSettingsControl"],
   runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">,
   deploymentCeiling: CodingWorkbenchMode,
-  runtimeSlot?: RuntimeSlotInput,
+  slot: RuntimeSlotInput = PRIMARY_RUNTIME_SLOT,
 ): ProductionRuntimeComposition {
-  const slot = runtimeSlot ?? { workbenchSlot: 0 };
-  const workspaceLifecycle = args.bundle.workspaceLifecycle;
-  const managedTaskWorkspaceRoot = args.bundle.managedTaskWorkspaceRoot;
+  const { workspaceLifecycle, managedTaskWorkspaceRoot } = args.bundle;
   if (workspaceLifecycle === undefined || managedTaskWorkspaceRoot === undefined) {
     return unqualifiedComposition("runtime-unqualified");
   }
@@ -7733,6 +7770,7 @@ function productionRuntimeResolver(
       verificationRunner,
       editorSettingsControl,
       workspaceLifecycle,
+      claimTaskBranchCheckout: slot.claimTaskBranchCheckout,
     }),
     readiness,
     mutationPorts,
@@ -7761,8 +7799,15 @@ interface RuntimeMutationPorts {
 // Which Workbench slot a runtime composition serves. Every slot shares one Editor mutation lease
 // broker and one materialized patch registry, so an Editor save coordinates with the run of
 // whichever Workbench holds that file -- the broker already keys its leases by run.
+type TaskBranchCheckoutClaim = (
+  workspaceId: string,
+  correlationId: string | undefined,
+) => (() => void) | "refused";
+
 interface RuntimeSlotInput {
   readonly workbenchSlot: number;
+  /** The shared-checkout claim of this Workbench's governed task branches (#4681). */
+  readonly claimTaskBranchCheckout?: TaskBranchCheckoutClaim | undefined;
   readonly mutationPorts?: RuntimeMutationPorts | undefined;
   readonly runtimeDiscovery?: OpenCodeRuntimeDiscovery | undefined;
 }
@@ -7785,6 +7830,7 @@ interface QualifiedRuntimeResolverInput extends RuntimeMutationPorts {
   readonly verificationRunner: PeripheralManagers["verificationRunner"];
   readonly editorSettingsControl: PeripheralManagers["editorSettingsControl"];
   readonly workspaceLifecycle: WorkspaceLifecycleService;
+  readonly claimTaskBranchCheckout?: TaskBranchCheckoutClaim | undefined;
 }
 
 function qualifiedRuntimeResolver(
@@ -7808,7 +7854,7 @@ function qualifiedRuntimeResolver(
       governedSyncHead: records.governedSyncHeads.latest,
       governedTaskBranch: records.governedTaskBranches.latest,
     },
-    ...taskBranchRecordInput(args, records),
+    ...taskBranchRecordInput(args, records, input.claimTaskBranchCheckout),
     ...input.ports,
     serverRuntimeChangeset: createRuntimeChangesetApplyPort({
       runtimeMutationLease: input.runtimeMutationLeaseBroker,
@@ -7850,12 +7896,14 @@ function qualifiedRuntimeResolver(
 function taskBranchRecordInput(
   args: QualifiedRuntimeResolverInput["args"],
   records: RuntimeGitRecords,
+  claimTaskBranchCheckout: TaskBranchCheckoutClaim | undefined,
 ): Pick<
   Parameters<typeof createProductionCodingRuntimeResolver>[0],
-  "governedTaskBranches" | "followTaskBranchInHistory"
+  "governedTaskBranches" | "followTaskBranchInHistory" | "claimTaskBranchCheckout"
 > {
   return {
     governedTaskBranches: records.governedTaskBranches,
+    claimTaskBranchCheckout,
     followTaskBranchInHistory: createTaskBranchHistoryFollow(
       args.bundle.uiStore,
       processServerLogSink(),
