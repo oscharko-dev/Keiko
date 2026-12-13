@@ -1,16 +1,35 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readBytes, streamReader } from "../../protocol-harness.mjs";
 
-const [monitor, otherCandidate] = process.argv.slice(2);
-assert.ok(monitor && otherCandidate, "two signed fixture binaries are required");
+const [monitorFixture, otherFixture] = process.argv.slice(2);
+assert.ok(monitorFixture && otherFixture, "two fixture binaries are required");
 const root = await mkdtemp(join(tmpdir(), "keiko-monitor-proof-"));
 
-async function probe(name, candidate, status, expectedRefusal) {
+async function signFixture(fixture, name) {
+  const image = join(root, name);
+  await copyFile(fixture, image);
+  execFileSync(
+    "/usr/bin/codesign",
+    [
+      "--force",
+      "--sign",
+      "-",
+      "--timestamp=none",
+      "--identifier",
+      "com.oscharko.keiko.qualification-fixture",
+      image,
+    ],
+    { timeout: 10_000, stdio: "inherit" },
+  );
+  return image;
+}
+
+async function probe(monitor, name, candidate, status, expectedRefusal) {
   const socket = join(root, name);
   const listener = spawn(monitor, ["--listener", socket, status], {
     stdio: ["pipe", "pipe", "pipe"],
@@ -55,14 +74,17 @@ async function probe(name, candidate, status, expectedRefusal) {
 }
 
 try {
-  await probe("same", monitor, "active");
+  const monitor = await signFixture(monitorFixture, "monitor-proof-0");
+  const otherCandidate = await signFixture(otherFixture, "monitor-proof-1");
+  await probe(monitor, "same", monitor, "active");
   await probe(
+    monitor,
     "other",
     otherCandidate,
     "active",
     "monitor peer does not prove the candidate signature",
   );
-  await probe("starting", monitor, "starting", "candidate monitor is not active");
+  await probe(monitor, "starting", monitor, "starting", "candidate monitor is not active");
 } finally {
   await rm(root, { force: true, recursive: true });
 }

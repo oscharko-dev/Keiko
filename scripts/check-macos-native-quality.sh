@@ -123,15 +123,13 @@ clang "${objective_c_flags[@]}" "${manager_frameworks[@]}" \
   "$manager" -o "$scratch/keiko-system-extension-manager"
 clang --analyze "${objective_c_flags[@]}" "$manager" -o /dev/null
 
-# Prove the exact monitor signature against an isolated live peer. Both fixtures are ad-hoc
-# signed under the same identifier, so no signing identity, keychain or system extension is used.
+# Prove the exact monitor signature against an isolated live peer. The harness ad-hoc signs
+# both fixtures under the same identifier without a signing identity or system extension.
 monitor_proof="$extension_root/qualification-monitor.test.m"
 for variant in 0 1; do
   image="$scratch/monitor-proof-$variant"
   clang "${objective_c_flags[@]}" "${manager_frameworks[@]}" \
     -DKEIKO_QUALIFICATION_FIXTURE_VARIANT="$variant" "$monitor_proof" -o "$image"
-  /usr/bin/codesign --force --sign - --timestamp=none \
-    --identifier com.oscharko.keiko.qualification-fixture "$image"
 done
 node "$extension_root/test-qualification-monitor.mjs" \
   "$scratch/monitor-proof-0" "$scratch/monitor-proof-1"
