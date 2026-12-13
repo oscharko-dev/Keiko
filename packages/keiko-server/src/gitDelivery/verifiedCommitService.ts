@@ -87,6 +87,7 @@ const VERIFIED_COMMIT_RESULT_REASONS = [
   "approval-required",
   "approval-invalid",
   "authority-denied",
+  "checkout-busy",
   "verification-missing",
   "candidate-not-staged",
   "buffers-dirty",
@@ -1216,7 +1217,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       context.workspace.root,
       this.options.reserveCheckoutMutation,
       (admitted) =>
-        admitted ? execute() : this.record(context, binding, "blocked", "authority-denied"),
+        admitted ? execute() : this.record(context, binding, "blocked", "checkout-busy"),
     );
   }
 

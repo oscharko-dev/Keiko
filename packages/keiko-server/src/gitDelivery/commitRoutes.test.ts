@@ -2718,7 +2718,7 @@ describe("commit approve (mints the approval execute consumes) — #3386, ADR-01
     try {
       expect(await commit()).toMatchObject({
         status: 200,
-        body: { status: "blocked", blockReason: "authority-denied" },
+        body: { status: "blocked", blockReason: "checkout-busy" },
       });
       expect(adapter.calls()).toEqual([]);
     } finally {

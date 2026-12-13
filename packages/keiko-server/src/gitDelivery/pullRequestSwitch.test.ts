@@ -79,11 +79,52 @@ describe("the pull request switch", () => {
     const held = { ...request(run), reserveCheckoutMutation: (): undefined => undefined };
     await expect(switchToPullRequestBranch(held)).resolves.toEqual({
       outcome: "blocked",
+      reason: "checkout-busy",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(sink.events.at(-1)).toMatchObject({
+      op: "git.delivery.dispatch.no-spawn",
+      correlationId: "corr-switch",
+      extra: { operation: "branch-switch", reason: "checkout-busy" },
+    });
+  });
+
+  it("does not start a switch whose turn stopped before acquiring the write gate", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const run = vi.fn(() => Promise.resolve(git({})));
+    const aborted = { ...request(run), signal: stop.signal };
+    await expect(switchToPullRequestBranch(aborted)).resolves.toEqual({
+      outcome: "blocked",
+      reason: "turn-aborted",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(sink.events.at(-1)).toMatchObject({
+      op: "git.delivery.dispatch.no-spawn",
+      correlationId: "corr-switch",
+      extra: { operation: "branch-switch", reason: "cancelled" },
+    });
+  });
+
+  it("refuses a switch when authority was lost during the last checkout proof", async () => {
+    const run = vi.fn(() => Promise.resolve(git({})));
+    let active = true;
+    const revoked = {
+      ...request(run),
+      current: (): boolean => active,
+      checkCheckout: (): Promise<undefined> => {
+        active = false;
+        return Promise.resolve(undefined);
+      },
+    };
+    await expect(switchToPullRequestBranch(revoked)).resolves.toEqual({
+      outcome: "blocked",
       reason: "authority-denied",
     });
     expect(run).not.toHaveBeenCalled();
     expect(sink.events.at(-1)).toMatchObject({
       op: "git.delivery.dispatch.no-spawn",
+      errorKind: "authority-denied",
       correlationId: "corr-switch",
       extra: { operation: "branch-switch" },
     });
@@ -156,7 +197,7 @@ describe("the pull request switch", () => {
     gate.refuse = true;
     const run = vi.fn(() => Promise.resolve(git({})));
     const result = await switchToPullRequestBranch(request(run));
-    expect(result).toEqual({ outcome: "failed", reason: "git-error" });
+    expect(result).toEqual({ outcome: "blocked", reason: "checkout-busy" });
     expect(run).not.toHaveBeenCalled();
     expect(settledLine()).toMatchObject({ status: "failed", reason: "write-gate-timeout" });
     // The gate's own refusal line, the way the governed writes report it.

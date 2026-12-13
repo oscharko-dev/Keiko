@@ -146,7 +146,9 @@ function localCheckout(
 ): CheckoutFixture {
   mkdirSync(managedRoot);
   const workspaceOwners = createFunctionalTaskWorkspaceOwners(managedRoot, evidenceStore);
-  disposals.push(() => workspaceOwners.db.close());
+  disposals.push(() => {
+    workspaceOwners.db.close();
+  });
   const ledger = createCodingRuntimeRunStore(workspaceOwners.db);
   const projects = createInMemoryUiStore();
   projects.createProject(root, "journey");
@@ -307,7 +309,9 @@ function fixture(): Fixture {
     peer,
     ownerAuthorized,
     events,
-    addLivePeer: () => createFixtureRun(ledger, workspace, runs.peer, 1),
+    addLivePeer: () => {
+      createFixtureRun(ledger, workspace, runs.peer, 1);
+    },
     reserveOutsideCheckoutMutation: (workspaceRoot) =>
       ledger.hasBlockingWorkspaceRun(scope.workspaceDigest, "")
         ? undefined
@@ -346,7 +350,7 @@ it.each(["live", "preparing"] as const)(
     });
     expect(f.readHead()).toBe(before);
     await expect(execute(service, "pull", f.ownerAuthorized)).resolves.toMatchObject({
-      status: "authority-denied",
+      status: "checkout-busy",
     });
 
     expect(f.readHead()).toBe(before);
@@ -355,7 +359,7 @@ it.each(["live", "preparing"] as const)(
       f.events.find((event) => event.op === "git.runtime-action" && event.extra?.phase === "pull")
         ?.extra,
     ).toMatchObject({
-      syncOutcome: "authority-denied",
+      syncOutcome: "checkout-busy",
     });
   },
 );
@@ -410,17 +414,15 @@ it("declines the shared sync owner's pull on an occupied Workbench checkout", as
     },
   };
   await expect(runSyncExecute("pull", root, undefined, seams)).resolves.toMatchObject({
-    outcome: "authority-denied",
+    outcome: "checkout-busy",
   });
   expect(f.readHead()).toBe(before);
   expect(f.ownerAuthorized()).toBe(true);
-  expect(f.events).toContainEqual(
-    expect.objectContaining({
-      op: "git.delivery.dispatch.no-spawn",
-      correlationId: "human-pull",
-      extra: { operation: "pull" },
-    }),
-  );
+  expect(f.events.find((event) => event.op === "git.delivery.dispatch.no-spawn")).toMatchObject({
+    correlationId: "human-pull",
+    errorKind: "conflict",
+    extra: { operation: "pull", reason: "checkout-busy" },
+  });
 });
 
 function registeredAlias(root: string): string {

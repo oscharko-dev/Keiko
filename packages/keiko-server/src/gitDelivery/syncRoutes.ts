@@ -24,7 +24,6 @@
 
 import type {
   GitDeliveryApprovalClaim,
-  GitDeliveryApprovalRequirement,
   GitSyncExecuteResponse,
   GitSyncOperation,
   GitSyncPreview,
@@ -222,6 +221,7 @@ interface SyncDispatchInput {
   readonly before: GitSyncPreview;
   readonly remote: string | undefined;
   readonly authority: GitDeliveryAuthorityIdentity | undefined;
+  readonly redeemApproval: () => boolean;
 }
 
 interface SyncDispatchResult {
@@ -256,17 +256,15 @@ async function dispatchSync(input: SyncDispatchInput): Promise<SyncDispatchResul
     admitted: input.authority,
     next: input.seams.beforeRemoteDispatch,
     denialCapture,
-    // Final-audit F2 repair: the up-front admission gate already verified AND consumed a real,
-    // matching approval claim for this exact request (see `handleSyncExecute`'s
-    // `resolveGitDeliveryApprovalRequirement` call, which runs before `dispatchSync` is ever
-    // reached) when the mode required one. Peeking the store again here would find that record
-    // already gone and spuriously deny a request this same admission chain just admitted, so the
-    // continuity re-check defers instead — it still re-verifies the run authority hasn't changed
-    // (`admitted`/`expectedAuthority`), just not the approval a second time.
+    // Admission peeks at the claim. The first dispatch check redeems it after any checkout
+    // reservation and before the effect. Later checks verify authority without reusing the claim.
     audit: { logSink: input.seams.activityLog, deliveryApprovalDeferred: true },
   });
   const beforeRemoteDispatch = (): boolean => {
-    const allowed = authorityGuard();
+    const continuous = authorityGuard();
+    const allowed = continuous && input.redeemApproval();
+    if (continuous && !allowed)
+      denialCapture.result = errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST");
     if (!allowed) {
       logGitDeliveryNoSpawnRefusal(activityLog, input.operation, input.seams.correlationId);
     }
@@ -431,21 +429,19 @@ function syncAuthorityGate({
   );
 }
 
-// The single real, single-use consumption of the claim the admission gate above only peeked at —
-// mirrors `localMutationRoutes.ts`'s own `resolveGitDeliveryApprovalRequirement` call exactly.
-// Returns `{ required: false }` (never `undefined`) when no claim was offered at all, which is the
-// ordinary autonomous-delivery / no-approval-needed path.
-function resolveSyncApproval(
+function syncApprovalRedemption(
   approval: ParsedGitDeliveryApprovalRequest,
   binding: GitDeliveryApprovalBinding,
   seams: GitDeliverySyncSeams,
-  nowMs: number,
-): GitDeliveryApprovalRequirement | undefined {
-  return resolveGitDeliveryApprovalRequirement(approval, {
-    store: seams.approvalStore,
-    binding,
-    nowMs,
-  });
+): () => boolean {
+  let redeemed: boolean | undefined;
+  return (): boolean =>
+    (redeemed ??=
+      resolveGitDeliveryApprovalRequirement(approval, {
+        store: seams.approvalStore,
+        binding,
+        nowMs: (seams.now ?? Date.now)(),
+      }) !== undefined);
 }
 
 type SyncAdmission =
@@ -453,8 +449,7 @@ type SyncAdmission =
   | { readonly ok: false; readonly result: RouteResult };
 
 // Extracted purely to keep `handleSyncExecute` under the repo's max-lines-per-function bar
-// (AGENTS.md §6) — no behavioral seam of its own. Runs the admission gate (peek), then the single
-// real consumption, in that order.
+// (AGENTS.md §6). Admission checks a claim without consuming it.
 interface AdmitSyncExecuteInput {
   readonly ctx: RouteContext;
   readonly deps: UiHandlerDeps;
@@ -515,9 +510,6 @@ function admitSyncExecute({
     nowIso: new Date(nowMs).toISOString(),
   });
   if (!authority.allowed) return { ok: false, result: authority.result };
-  if (resolveSyncApproval(approval, binding, seams, nowMs) === undefined) {
-    return { ok: false, result: errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST") };
-  }
   return { ok: true, authority };
 }
 
@@ -582,6 +574,7 @@ async function handleSyncExecute(
     before,
     remote,
     authority: admission.authority,
+    redeemApproval: syncApprovalRedemption(approval, binding, seams),
   });
 }
 

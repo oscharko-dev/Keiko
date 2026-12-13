@@ -40,6 +40,7 @@ import {
 } from "../gitRoutes.js";
 import {
   HumanWriteGateTimeoutError,
+  WorkspaceWriteWaitCancelledError,
   runHumanWorkspaceWrite,
 } from "../coding-runtime/nativeWriteGate.js";
 import {
@@ -577,9 +578,12 @@ function blockedResultFor(preview: GitSyncPreview): SyncExecuteResult {
   };
 }
 
-function authorityStoppedResultFor(preview: GitSyncPreview): SyncExecuteResult {
+function dispatchStoppedResultFor(
+  preview: GitSyncPreview,
+  outcome: "authority-denied" | "checkout-busy",
+): SyncExecuteResult {
   return {
-    outcome: "authority-denied",
+    outcome,
     branch: preview.branch,
     upstream: preview.upstream,
     ahead: preview.ahead,
@@ -625,10 +629,14 @@ async function runSyncNetworkGit(
   repoRoot: string,
   seams: ReturnType<typeof normalizeSeams>,
   remote: string | undefined,
-  report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId" | "beforeRemoteDispatch">,
+  report: Pick<
+    GitDeliverySyncSeams,
+    "activityLog" | "correlationId" | "beforeRemoteDispatch" | "abortSignal"
+  >,
   recovery?: () => Promise<PullConflictRecovery | undefined>,
-): Promise<NetworkRun | "busy"> {
-  const run = async (): Promise<NetworkRun> => {
+): Promise<NetworkRun | "busy" | "cancelled"> {
+  const run = async (): Promise<NetworkRun | "cancelled"> => {
+    if (report.abortSignal?.aborted === true) return "cancelled";
     if (report.beforeRemoteDispatch?.() === false) return { result: "authority-denied" };
     const result = await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
     const stopped = typeof result === "object" && !isSettledOk(classifyOutcome(operation, result));
@@ -637,12 +645,14 @@ async function runSyncNetworkGit(
   if (operation !== "pull") return run();
   try {
     return await runHumanWorkspaceWrite(repoRoot, run, undefined, {
+      abortSignal: report.abortSignal,
       onTimeout: (_side, waitedMs) => {
         recordWriteGateTimeout(report.activityLog, waitedMs, report.correlationId);
       },
     });
   } catch (error) {
     if (error instanceof HumanWriteGateTimeoutError) return "busy";
+    if (error instanceof WorkspaceWriteWaitCancelledError) return "cancelled";
     throw error;
   }
 }
@@ -844,6 +854,7 @@ export async function runSyncExecute(
   seams: GitDeliverySyncSeams = {},
   preflight?: GitSyncPreview,
 ): Promise<SyncExecuteResult> {
+  if (seams.abortSignal?.aborted === true) return cancelledSync(operation, seams);
   const preview = preflight ?? (await buildSyncPreview(operation, repoRoot, remote, seams));
   if (!preview.executable) return blockedResultFor(preview);
   return operation === "pull"
@@ -861,19 +872,38 @@ function runReservedPull(
     repoRoot,
     seams.reserveCheckoutMutation,
     async (admitted, effectRoot) => {
-      if (!admitted) {
-        logGitDeliveryNoSpawnRefusal(
-          seams.activityLog ?? processServerLogSink(),
-          "pull",
-          seams.correlationId,
-        );
-        return authorityStoppedResultFor(preview);
+      if (!admitted) return refusedPullCheckout(preview, seams);
+      if (seams.reserveCheckoutMutation !== undefined) {
+        const current = await buildSyncPreview("pull", effectRoot, remote, seams);
+        if (!samePullTarget(preview, current)) return refusedPullCheckout(preview, seams);
       }
       const result = await runAdmittedSync("pull", preview, effectRoot, remote, seams);
       if (result.outcome === "succeeded") await seams.adoptSuccessfulPull?.();
       return result;
     },
   );
+}
+
+function samePullTarget(preview: GitSyncPreview, current: GitSyncPreview): boolean {
+  return (
+    current.executable &&
+    current.branch !== undefined &&
+    current.branch === preview.branch &&
+    current.upstream?.ref === preview.upstream?.ref
+  );
+}
+
+function refusedPullCheckout(
+  preview: GitSyncPreview,
+  seams: GitDeliverySyncSeams,
+): SyncExecuteResult {
+  logGitDeliveryNoSpawnRefusal(
+    seams.activityLog ?? processServerLogSink(),
+    "pull",
+    seams.correlationId,
+    "checkout-busy",
+  );
+  return dispatchStoppedResultFor(preview, "checkout-busy");
 }
 
 async function runAdmittedSync(
@@ -902,12 +932,27 @@ async function runAdmittedSync(
     watch?.recover,
   );
   // A Coding run is still writing the files: nothing was started, the person retries.
-  if (ran === "busy") return { outcome: "git-error", truncated: false };
+  if (ran === "busy") return refusedPullCheckout(preview, seams);
+  if (ran === "cancelled") return cancelledSync(operation, seams);
   const { result } = ran;
-  if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
+  if (result === "authority-denied" || authority.denied)
+    return dispatchStoppedResultFor(preview, "authority-denied");
   if (result === "github-connection-required") return { outcome: result, truncated: false };
   const outcome = await settledOutcome(operation, result, ran.conflict, watch);
   if (!isSettledOk(outcome)) return stoppedResult(outcome, result, ran.conflict);
   const post = await readPostState(repoRoot, normalized);
   return { outcome, ...post, truncated: result.truncated };
+}
+
+function cancelledSync(
+  operation: GitSyncOperation,
+  seams: GitDeliverySyncSeams,
+): SyncExecuteResult {
+  logGitDeliveryNoSpawnRefusal(
+    seams.activityLog ?? processServerLogSink(),
+    operation,
+    seams.correlationId,
+    "cancelled",
+  );
+  return { outcome: "git-error", truncated: false };
 }

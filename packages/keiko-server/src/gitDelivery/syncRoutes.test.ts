@@ -16,13 +16,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type {
+  GitDeliveryApprovalClaim,
   GitSyncExecuteResponse,
   GitSyncPreview,
   WorkspaceInstance,
 } from "@oscharko-dev/keiko-contracts";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "../index.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
-import type { RouteContext } from "../routes.js";
+import type { RouteContext, RouteResult } from "../routes.js";
 import type { GitProcessResult, GitProcessRunner } from "../gitRoutes.js";
 import {
   createGitDeliverySyncRouteGroup,
@@ -33,6 +34,7 @@ import {
 import type { GitDeliverySyncSeams } from "./syncExecution.js";
 import { permittedGitDeliveryAuthority } from "./runBoundAuthority.test-support.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
+import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
 import {
   deriveManagedWorktreePath,
   deriveRepositoryId,
@@ -823,6 +825,71 @@ describe("pull execute — outcomes", () => {
 // ─── explicit approval mint and admission redemption below autonomous-delivery ───────────────────
 
 describe("sync approval mint", () => {
+  it("preserves the same one-use Pull approval while a Workbench owns the checkout", async () => {
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const scripted = scriptedRunner({
+      status: ok(porcelain({ upstream: "origin/main" })),
+      pull: ok("Already up to date.\n"),
+    });
+    const activity = captureActivityLog();
+    const options = {
+      execution: {
+        runner: scripted.runner,
+        now: (): number => 1_700_000_000_000,
+        approvalStore,
+        activityLog: activity.sink,
+      },
+    };
+    const checkout = createCodingRunAdmission();
+    const modeDeps = deps({
+      gitDeliveryAuthority: permittedGitDeliveryAuthority(
+        () => projectId,
+        () => projectId,
+        "governed-assist",
+      ),
+      reserveCodingCheckoutMutation: (workspaceRoot): (() => void) | undefined =>
+        checkout.reserveBranchChange({ workspaceRoot: realpathSync(workspaceRoot), runId: "pull" }),
+    });
+    const approve = createHandleSyncApprove("pull", options);
+    const admitted = await approve(ctxFor(PULL_APPROVE, syncBody()), modeDeps);
+    expect(admitted.status).toBe(200);
+    const { approval } = admitted.body as { readonly approval: GitDeliveryApprovalClaim };
+    const pull = createHandleSyncExecute("pull", options);
+    const execute = (): Promise<RouteResult> =>
+      pull(
+        { ...ctxFor(PULL_EXECUTE, syncBody({ approval })), correlationId: "corr-pull-checkout" },
+        modeDeps,
+      );
+    const release = checkout.reserveBranchChange({
+      workspaceRoot: realpathSync(projectId),
+      runId: "peer",
+    });
+    if (release === undefined) throw new Error("Expected the peer to own the checkout");
+    try {
+      const refused = await execute();
+      expect(scripted.calls()).not.toContain("fetch");
+      expect(scripted.calls()).not.toContain("merge");
+      expect(
+        approvalStore.matches({
+          approval,
+          binding: { projectId, operation: "pull", command: { kind: "pull", remote: undefined } },
+          nowMs: 1_700_000_000_000,
+        }),
+      ).toBe(true);
+      expect(refused).toMatchObject({ status: 200, body: { status: "checkout-busy" } });
+      expect(
+        activity.events.find((event) => event.op === "git.delivery.dispatch.no-spawn"),
+      ).toMatchObject({ correlationId: "corr-pull-checkout", extra: { reason: "checkout-busy" } });
+    } finally {
+      release();
+    }
+
+    expect(await execute()).toMatchObject({ status: 200, body: { status: "up-to-date" } });
+    expect(await execute()).toMatchObject({ status: 403 });
+    expect(scripted.calls().filter((call) => call === "fetch")).toHaveLength(1);
+    expect(scripted.calls().filter((call) => call === "merge")).toHaveLength(1);
+  });
+
   const CASES = [
     ["governed-assist", "fetch", FETCH_APPROVE, FETCH_EXECUTE],
     ["governed-assist", "pull", PULL_APPROVE, PULL_EXECUTE],

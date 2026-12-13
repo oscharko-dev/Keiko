@@ -30,6 +30,14 @@ interface NativeWriteOwner {
 /** Told when a write gave up waiting: whose write, and how long it waited. */
 export interface GateReport {
   readonly onTimeout?: ((side: "human" | "native", waitedMs: number) => void) | undefined;
+  readonly abortSignal?: AbortSignal | undefined;
+}
+
+export class WorkspaceWriteWaitCancelledError extends Error {
+  constructor() {
+    super("workspace-write-wait-cancelled");
+    this.name = "WorkspaceWriteWaitCancelledError";
+  }
 }
 
 export class HumanWriteGateTimeoutError extends Error {
@@ -180,16 +188,23 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-function nextChange(timeoutMs: number): Promise<void> {
+function nextChange(timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise<void>((done) => {
     const finish = (): void => {
       clearTimeout(timer);
       listeners.delete(finish);
+      signal?.removeEventListener("abort", finish);
       done();
     };
     const timer = setTimeout(finish, timeoutMs);
     listeners.add(finish);
+    signal?.addEventListener("abort", finish, { once: true });
+    if (signal?.aborted === true) finish();
   });
+}
+
+function requireWriteWaitActive(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw new WorkspaceWriteWaitCancelledError();
 }
 
 /**
@@ -201,16 +216,18 @@ async function waitWhile(
   blocked: () => boolean,
   budgetMs: number,
   acquire: () => void,
+  signal: AbortSignal | undefined,
 ): Promise<boolean> {
   const deadline = Date.now() + budgetMs;
   for (;;) {
+    requireWriteWaitActive(signal);
     if (!blocked()) {
       acquire();
       return true;
     }
     const left = deadline - Date.now();
     if (left <= 0) return false;
-    await nextChange(left); // NOSONAR typescript:S9382 -- each wake re-reads the whole gate
+    await nextChange(left, signal); // NOSONAR typescript:S9382 -- each wake re-reads the whole gate
   }
 }
 
@@ -237,11 +254,13 @@ export async function runNativeWorkspaceWrite<Result>(
         [...humans].some((human) => related(human, entry)),
       waitMs,
       () => undefined,
+      report?.abortSignal,
     );
     if (!ready) {
       report?.onTimeout?.("native", Date.now() - startedAt);
       throw new NativeWriteGateTimeoutError();
     }
+    requireWriteWaitActive(report?.abortSignal);
     return await write();
   } finally {
     natives.splice(natives.indexOf(entry), 1);
@@ -268,12 +287,14 @@ export async function runHumanWorkspaceWrite<Result>(
     () => {
       humans.add(entry);
     },
+    report?.abortSignal,
   );
   if (!ready) {
     report?.onTimeout?.("human", Date.now() - startedAt);
     throw new HumanWriteGateTimeoutError();
   }
   try {
+    requireWriteWaitActive(report?.abortSignal);
     return await write();
   } finally {
     humans.delete(entry);

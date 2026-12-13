@@ -13,7 +13,7 @@ import {
 import { openNativeWriteGateEntries } from "../coding-runtime/nativeWriteGate.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
-import { runSyncExecute } from "./syncExecution.js";
+import { buildSyncPreview, runSyncExecute } from "./syncExecution.js";
 import { JOIN_TIMEOUT_MS } from "./syncIntegration.js";
 import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
@@ -91,6 +91,38 @@ function diverge(f: Repositories, incomingFiles: Readonly<Record<string, string>
   git(f.root, "add", "--all");
   git(f.root, "commit", "--quiet", "-m", "Local");
 }
+
+it.each(["branch", "upstream"] as const)(
+  "refuses a Pull whose %s changed before it could reserve the checkout",
+  async (change) => {
+    const f = repositories();
+    const preview = await buildSyncPreview("pull", f.root, undefined);
+    if (change === "branch") {
+      git(f.root, "switch", "--quiet", "--track", "-c", "topic", "origin/main");
+    } else {
+      git(f.root, "update-ref", "refs/remotes/origin/topic", "HEAD");
+      git(f.root, "branch", "--set-upstream-to", "origin/topic");
+    }
+    const head = git(f.root, "rev-parse", "HEAD");
+    const admission = createCodingRunAdmission();
+    const beforeRemoteDispatch = vi.fn(() => true);
+    const result = await runSyncExecute(
+      "pull",
+      f.root,
+      undefined,
+      {
+        beforeRemoteDispatch,
+        reserveCheckoutMutation: (workspaceRoot): (() => void) | undefined =>
+          admission.reserveBranchChange({ workspaceRoot, runId: "pull" }),
+      },
+      preview,
+    );
+    expect(result.outcome).toBe("checkout-busy");
+    expect(beforeRemoteDispatch).not.toHaveBeenCalled();
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(head);
+    expect(admission.branchChangeInProgress(f.root)).toBe(false);
+  },
+);
 
 describe("a merge or rebase pull that joined", () => {
   it.each(["merge", "rebase"] as const)(

@@ -33,6 +33,7 @@ export type GitSyncOutcome =
   | "not-fast-forward" // pull --ff-only refused
   | "upstream-branch-missing" // pull: the remote no longer has the upstream branch (merged and deleted)
   | "authority-denied" // admitted authority changed or narrowed before remote dispatch
+  | "checkout-busy" // another run or operation prevents taking the checkout reservation
   | "auth-failed"
   | "github-connection-required"
   | "untrusted-host-key"
@@ -55,6 +56,7 @@ export const GIT_SYNC_OUTCOMES: readonly GitSyncOutcome[] = Object.freeze([
   "not-fast-forward",
   "upstream-branch-missing",
   "authority-denied",
+  "checkout-busy",
   "auth-failed",
   "github-connection-required",
   "untrusted-host-key",

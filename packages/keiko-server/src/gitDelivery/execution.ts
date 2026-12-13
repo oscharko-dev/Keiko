@@ -12,7 +12,6 @@ import type {
   CommandTerminationEvidence,
   GitDeliveryActionEnvelope,
   GitDeliveryActionKind,
-  GitDeliveryApprovalGranted,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
   GitPreflightFindingCode,
@@ -140,6 +139,12 @@ const DISPATCH_NO_SPAWN_OPERATION = defineActivityLogOperation({
       required: true,
       values: [...GIT_DELIVERY_MUTATION_ACTIONS, "fetch", "pull"],
     },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["checkout-busy", "cancelled"],
+    },
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -240,6 +245,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
       values: [
         "policy-pack-blocked",
         "authority-denied",
+        "checkout-busy",
         "protected-branch",
         "provider-capability-absent",
         "approval-expired",
@@ -622,7 +628,7 @@ async function restampManagedTaskWorkspaceHead(
   logging: WorkspaceRootAccessDenialLogging,
 ): Promise<void> {
   // `succeeded` is the whole gate: a dispatch the authority guard refused is recorded as
-  // `blocked`/`authority-denied` by `authorityDeniedGitDeliveryLifecycle`, so it can never reach here.
+  // `blocked` by `dispatchBlockedGitDeliveryLifecycle`, so it can never reach here.
   if (command.kind !== "commit" || lifecycle.outcome.status !== "succeeded") return;
   await recordKeikoWrittenHead(deps, workspace, seams, logging);
 }
@@ -722,9 +728,11 @@ function recordVerifiedHeadThrough(
 // One refusal record per governed mutation: it writes the no-spawn marker the instant the guard
 // refuses a dispatch, and remembers that it did so, so the terminal lifecycle can be projected as
 // the governance block it is instead of the adapter's synthetic transport abort.
+type DispatchBlockReason = "authority-denied" | "checkout-busy";
+
 interface MutationDispatchRefusal {
-  readonly deny: () => void;
-  readonly denied: () => boolean;
+  readonly deny: (reason?: DispatchBlockReason) => void;
+  readonly reason: () => DispatchBlockReason | undefined;
 }
 
 function mutationDispatchRefusal(
@@ -732,14 +740,14 @@ function mutationDispatchRefusal(
   actionKind: GitDeliveryActionKind,
   correlationId: string | undefined,
 ): MutationDispatchRefusal {
-  let denied = false;
+  let blocked: DispatchBlockReason | undefined;
   return {
-    deny: (): void => {
-      if (denied) return;
-      denied = true;
-      logGitDeliveryNoSpawnRefusal(activityLog, actionKind, correlationId);
+    deny: (reason = "authority-denied"): void => {
+      if (blocked !== undefined) return;
+      blocked = reason;
+      logGitDeliveryNoSpawnRefusal(activityLog, actionKind, correlationId, reason);
     },
-    denied: (): boolean => denied,
+    reason: (): DispatchBlockReason | undefined => blocked,
   };
 }
 
@@ -826,20 +834,26 @@ export function gitDeliveryTerminationHandler(
 // instead: written the instant the guard refuses, strictly BEFORE the synthetic result is returned, so
 // its presence alone (never inferred from a zero duration or cross-referenced against a separate
 // authority-decision line) proves no process was spawned for this specific dispatch attempt.
+const NO_SPAWN_REFUSALS = {
+  "authority-denied": { status: 403, errorKind: "authority-denied" },
+  "checkout-busy": { status: 409, errorKind: "conflict" },
+  cancelled: { status: 499, errorKind: "cancelled" },
+} as const;
+
 export function logGitDeliveryNoSpawnRefusal(
   activityLog: ServerLogSink,
   operation: GitDeliveryActionKind | GitSyncOperation,
   correlationId: string | undefined,
+  reason: DispatchBlockReason | "cancelled" = "authority-denied",
 ): void {
   activityLog.write(
     activityLogEvent(
       DISPATCH_NO_SPAWN_OPERATION,
       {
         correlationId: correlationIdOrUnknown(correlationId),
-        status: 403,
-        errorKind: "authority-denied",
+        ...NO_SPAWN_REFUSALS[reason],
       },
-      { operation },
+      reason === "authority-denied" ? { operation } : { operation, reason },
     ),
   );
 }
@@ -1204,8 +1218,9 @@ export function persistGitDeliveryEvidence(
 // is a governance block: the accepted run no longer admitted the operation and no process started.
 // Project it onto the existing lifecycle/evidence schema instead of persisting the misleading
 // retryable internal-error result or growing a second authority ledger.
-export function authorityDeniedGitDeliveryLifecycle(
+function dispatchBlockedGitDeliveryLifecycle(
   result: GitMutationLifecycleResult,
+  blockReason: DispatchBlockReason,
 ): GitMutationLifecycleResult {
   return {
     ...result,
@@ -1218,7 +1233,7 @@ export function authorityDeniedGitDeliveryLifecycle(
     outcome: {
       status: "blocked",
       category: "policy-block",
-      blockReason: "authority-denied",
+      blockReason,
     },
     phaseReached: "execute",
   };
@@ -1232,7 +1247,7 @@ interface GitDeliveryLifecycleRecordInput {
   readonly now: () => number;
   readonly activityLog: ServerLogSink;
   readonly correlationId: string | undefined;
-  readonly authorityDenied: boolean;
+  readonly dispatchBlockReason: DispatchBlockReason | undefined;
   /** The provider adapter's closed failure words and counts (#3390), logged with the mutation. */
   readonly failureDetail?: GitDeliveryFailureDetail | undefined;
   /** How long the action ran and how many Git processes its scope started (body-free numbers). */
@@ -1254,9 +1269,10 @@ export type GitDeliveryFailureDetail = Readonly<Record<string, string | number |
 export function recordGitDeliveryLifecycle(
   input: GitDeliveryLifecycleRecordInput,
 ): GitMutationLifecycleResult {
-  const lifecycle = input.authorityDenied
-    ? authorityDeniedGitDeliveryLifecycle(input.result)
-    : input.result;
+  const lifecycle =
+    input.dispatchBlockReason === undefined
+      ? input.result
+      : dispatchBlockedGitDeliveryLifecycle(input.result, input.dispatchBlockReason);
   persistGitDeliveryEvidence(input.deps, lifecycle, input.snapshot, input.repoId, input.now);
   logGitDeliveryMutation(
     input.activityLog,
@@ -1297,7 +1313,8 @@ function recordRemoteGitDeliveryLifecycle<
     correlationId,
     now: seams.now ?? Date.now,
     activityLog: seams.activityLog ?? processServerLogSink(),
-    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
+    dispatchBlockReason:
+      seams.authorityDenialCapture?.result === undefined ? undefined : "authority-denied",
     failureDetail: result.failure,
   });
   return { ...result, lifecycle };
@@ -1518,7 +1535,7 @@ function admitMutationRoot(
     throw new GitDeliveryRootAuthorityRevokedError();
   }
   if (!checkoutAdmitted) {
-    refusal.deny();
+    refusal.deny("checkout-busy");
     return { logging, stillAuthorized: (): boolean => false, refusal };
   }
   return { logging, stillAuthorized, refusal };
@@ -1540,7 +1557,7 @@ function mutationCanMoveHead(command: GitMutationCommand): boolean {
   }
 }
 
-type RedeemGitDeliveryApproval = () => GitDeliveryApprovalGranted | undefined;
+type RedeemGitDeliveryApproval = () => GitDeliveryApprovalRequirement | undefined;
 
 interface CheckoutMutationInput {
   readonly command: GitMutationCommand;
@@ -1599,7 +1616,7 @@ async function executeCheckoutMutation(
     now,
     activityLog,
     correlationId,
-    authorityDenied: root.refusal.denied(),
+    dispatchBlockReason: root.refusal.reason(),
     timing: mutationTiming(seams.readSession, startedAtMs, now()),
   });
   await restampManagedTaskWorkspaceHead(deps, workspace, command, lifecycle, seams, root.logging);

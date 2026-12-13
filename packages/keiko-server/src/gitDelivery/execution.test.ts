@@ -336,15 +336,16 @@ describe("executeGovernedMutation — real git through the default seams", () =>
       { ...REAL_SEAMS, activityLog: activity.sink },
       "request-correlation-1",
     );
-    expect(result.outcome).toMatchObject({ status: "blocked", blockReason: "authority-denied" });
+    expect(result.outcome).toMatchObject({ status: "blocked", blockReason: "checkout-busy" });
     expect(git(["branch", "--show-current"]).trim()).toBe("main");
-    expect(activity.events).toContainEqual(
-      expect.objectContaining({
-        op: "git.delivery.dispatch.no-spawn",
-        correlationId: "request-correlation-1",
-        errorKind: "authority-denied",
-      }),
-    );
+    expect(
+      activity.events.find((event) => event.op === "git.delivery.dispatch.no-spawn"),
+    ).toMatchObject({
+      correlationId: "request-correlation-1",
+      status: 409,
+      errorKind: "conflict",
+      extra: { reason: "checkout-busy" },
+    });
   });
 
   it("creates a branch and records evidence", async () => {

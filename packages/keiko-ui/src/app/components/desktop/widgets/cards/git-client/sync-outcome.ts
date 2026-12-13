@@ -52,6 +52,7 @@ const SYNC_OUTCOME: Readonly<Record<GitSyncOutcome, OutcomePresentation>> = {
     failed: true,
   },
   "authority-denied": { labelKey: "gitClientWindow.sync.result.blockedByPolicy", failed: true },
+  "checkout-busy": { labelKey: "gitClientWindow.ui.repositoryBusy", failed: true },
   "auth-failed": { labelKey: "gitClientWindow.sync.result.authFailed", failed: true },
   "github-connection-required": {
     labelKey: "gitClientWindow.sync.rejection.githubConnectionRequired",

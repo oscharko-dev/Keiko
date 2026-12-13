@@ -24,6 +24,7 @@ export const VERIFIED_COMMIT_REASONS = [
   "approval-required",
   "approval-invalid",
   "authority-denied",
+  "checkout-busy",
   "verification-missing",
   // #3610: part of the change is still unstaged, so no verification can prove the commit yet; the
   // model must stage it and verify the staged change — never re-verify the unstaged working tree.
@@ -114,6 +115,7 @@ const STATUS_REASONS: Readonly<Record<VerifiedCommitStatus, readonly VerifiedCom
   blocked: [
     "approval-invalid",
     "authority-denied",
+    "checkout-busy",
     "message-policy",
     "review-incomplete",
     "issue-directive",

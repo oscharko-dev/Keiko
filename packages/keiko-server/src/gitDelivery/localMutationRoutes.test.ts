@@ -49,6 +49,7 @@ import {
 import { assertManagedRootOwned } from "../task-workspace/managed-root.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
 
 // The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
 const pairedBrowser = createPairedBrowserFixture();
@@ -626,6 +627,62 @@ describe("local mutation routes — governed execution (direct handler + seams)"
     expect(res.status).toBe(200);
     expect((res.body as { status: string }).status).toBe("succeeded");
     expect(adapter.calls()).toEqual(["stage"]);
+  });
+
+  it("preserves the same one-use branch switch approval while a Workbench owns the checkout", async () => {
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const command = { kind: "branch-switch" as const, branchName: "feature/x" };
+    const binding = { projectId, operation: "local-mutation" as const, command };
+    const issued = approvalStore.issue({
+      binding,
+      approvedByUserId: "local-operator",
+      nowMs: 1_700_000_000_000,
+    });
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(
+      {
+        pattern: SWITCH,
+        allowedKeys: new Set(["schemaVersion", "projectId", "approval", "branchName"]),
+        parse: () => ({ ok: true, command }),
+      },
+      { execution: seams({ adapterFactory: () => adapter.adapter, approvalStore }) },
+    );
+    const checkout = createCodingRunAdmission();
+    const workspaceRoot = realpathSync(projectId);
+    const modeDeps = deps({
+      gitDeliveryAuthority: permittedGitDeliveryAuthority(
+        () => projectId,
+        () => projectId,
+        "governed-assist",
+        LOCAL_BRANCH_AUTHORITY,
+      ),
+      reserveCodingCheckoutMutation: (root): (() => void) | undefined =>
+        checkout.reserveBranchChange({ workspaceRoot: realpathSync(root), runId: "switch" }),
+    });
+    const execute = (): Promise<RouteResult> =>
+      handler(
+        ctxFor(SWITCH, { schemaVersion: "1", projectId, approval: issued.approval }),
+        modeDeps,
+      );
+    const release = checkout.reserveBranchChange({ workspaceRoot, runId: "peer" });
+    if (release === undefined) throw new Error("Expected the peer to own the checkout");
+    try {
+      const refused = await execute();
+      expect(
+        approvalStore.matches({ binding, approval: issued.approval, nowMs: 1_700_000_000_000 }),
+      ).toBe(true);
+      expect(refused).toMatchObject({
+        status: 200,
+        body: { status: "blocked", blockReason: "checkout-busy" },
+      });
+      expect(adapter.calls()).toEqual([]);
+    } finally {
+      release();
+    }
+
+    expect(await execute()).toMatchObject({ status: 200, body: { status: "succeeded" } });
+    expect(await execute()).toMatchObject({ status: 403 });
+    expect(adapter.calls()).toEqual(["switchBranch"]);
   });
 
   // Unlike a delivery effect (commit/push/…), a local mutation has no downstream soft

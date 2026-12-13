@@ -117,6 +117,7 @@ describe("isGitSyncOutcome", () => {
       "not-fast-forward": true,
       "upstream-branch-missing": true,
       "authority-denied": true,
+      "checkout-busy": true,
       "github-connection-required": true,
       "auth-failed": true,
       "untrusted-host-key": true,

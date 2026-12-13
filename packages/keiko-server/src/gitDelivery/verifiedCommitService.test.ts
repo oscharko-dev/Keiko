@@ -450,7 +450,7 @@ describe("verified commit ownership of a shared HEAD", () => {
 
     await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
       status: "blocked",
-      reason: "authority-denied",
+      reason: "checkout-busy",
     });
     expect(git(["rev-parse", "HEAD"])).toBe(before);
     expect(
@@ -459,7 +459,7 @@ describe("verified commit ownership of a shared HEAD", () => {
       ),
     ).toMatchObject({
       correlationId: "verified-commit-test",
-      extra: { state: "blocked", reason: "authority-denied" },
+      extra: { state: "blocked", reason: "checkout-busy" },
     });
     expect(events.some((event) => event.extra?.phase === "write-ahead")).toBe(false);
   });
@@ -475,7 +475,7 @@ describe("verified commit ownership of a shared HEAD", () => {
     try {
       await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
         status: "blocked",
-        reason: "authority-denied",
+        reason: "checkout-busy",
       });
       expect(git(["rev-parse", "HEAD"])).toBe(before);
       expect(service.review(proposalId)).toBeDefined();
@@ -504,7 +504,7 @@ describe("verified commit ownership of a shared HEAD", () => {
     try {
       await expect(service.executeApproved(proposalId, lease)).resolves.toMatchObject({
         status: "blocked",
-        reason: "authority-denied",
+        reason: "checkout-busy",
       });
     } finally {
       release();
