@@ -325,6 +325,10 @@ export interface WorkspaceLifecycleService {
   // The repository root of the workspace the stored pointer names, proven or not: undefined without
   // a pointer or when its instance is gone. A repository's removal detaches by it (#4667).
   readonly activeRepositoryRoot: () => string | undefined;
+  // Observes every change of the bound workspace, from whichever path committed it (selection,
+  // switch, pause, clear, repair, reconciliation, cleanup): the pointer store reports it inside the
+  // write that changed it (`active-store.ts`). Returns the unsubscribe.
+  readonly onBindingChange: (listener: () => void) => () => void;
   // Clear the pointer → unbound mode. Does not change any instance lifecycle state. Idempotent.
   readonly clearActive: (options?: { readonly correlationId?: string | undefined }) => void;
   // active → paused. Clears the pointer iff the paused workspace was the active one.

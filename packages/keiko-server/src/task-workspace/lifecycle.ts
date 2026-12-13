@@ -754,6 +754,7 @@ export function createWorkspaceLifecycleService(
         ? undefined
         : deps.store.getById(pointer.workspaceId)?.repositoryRoot;
     },
+    onBindingChange: deps.activePointerStore.onBindingChange,
     clearActive: (): void => {
       // The server's write guard runs in the guarded lifecycle right before this call.
       deps.activePointerStore.clear();

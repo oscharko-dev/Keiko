@@ -3,7 +3,7 @@
 // one guard `installWorkspaceWriteGuards` puts on every Workbench's lifecycle, provisioning, repair
 // and reconciliation service.
 // One pin per write path; the route and lifecycle tests drive the same guard end to end.
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { UiHandlerDeps } from "./deps.js";
 import type {
@@ -19,7 +19,6 @@ import {
   installWorkspaceWriteGuards,
   isWorkspaceWriteGuarded,
 } from "./workspace-write-guard.js";
-import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
 
 const ROOT = "/work/guarded-checkout";
 
@@ -244,80 +243,5 @@ describe("the workspace write guard on every Workbench", () => {
     expect(() => {
       checkWorkspaceWrite(deps, write, "corr-guard");
     }).toThrow(expect.objectContaining({ code: "RUN_ACTIVE" }) as Error);
-  });
-});
-
-describe("ending a Workbench's safe activity on a workspace switch", () => {
-  // A fake lifecycle whose writes run the guard, then fail or move the active pointer as told.
-  function purgeFixture(): {
-    readonly purgeAll: ReturnType<typeof vi.fn>;
-    readonly lifecycle: WorkspaceLifecycleService;
-  } {
-    const purgeAll = vi.fn();
-    let active: string | undefined = "ws-current";
-    const write =
-      (moveTo: (request: { readonly workspaceId: string }) => string | undefined) =>
-      async (request: {
-        readonly workspaceId: string;
-        readonly admit?: WorkspaceWriteAdmission;
-      }): Promise<void> => {
-        await Promise.resolve();
-        request.admit?.({ kind: "pointer" });
-        if (request.workspaceId === "ws-missing") throw new Error("WORKSPACE_NOT_FOUND");
-        active = moveTo(request);
-      };
-    const inner = {
-      activeWorkspaceId: () => active,
-      activeRepositoryRoot: () => (active === undefined ? undefined : ROOT),
-      setActive: write((request) => request.workspaceId),
-      pause: write((request) => (request.workspaceId === active ? undefined : active)),
-      resume: write((request) => request.workspaceId),
-      prepareHandoff: write(() => active),
-      clearActive: () => {
-        active = undefined;
-      },
-    } as unknown as WorkspaceLifecycleService;
-    const lifecycle = activityAwareWorkspaceLifecycle(inner, { purgeAll } as never);
-    if (lifecycle === undefined) throw new Error("fixture has a lifecycle");
-    return { purgeAll, lifecycle };
-  }
-
-  it("keeps the activity when the guard refuses the switch", async () => {
-    const { purgeAll, lifecycle } = purgeFixture();
-    const refuse: WorkspaceWriteAdmission = () => {
-      throw new Error("refused");
-    };
-    await expect(lifecycle.setActive({ ...REQUEST, admit: refuse })).rejects.toThrow("refused");
-    expect(purgeAll).not.toHaveBeenCalled();
-  });
-
-  it("keeps the activity when the activation fails after the guard admitted it", async () => {
-    const { purgeAll, lifecycle } = purgeFixture();
-    await expect(
-      lifecycle.setActive({ ...REQUEST, workspaceId: "ws-missing", admit: () => undefined }),
-    ).rejects.toThrow("WORKSPACE_NOT_FOUND");
-    expect(purgeAll).not.toHaveBeenCalled();
-  });
-
-  it("keeps the activity when a pause or handoff leaves the selected workspace bound", async () => {
-    const { purgeAll, lifecycle } = purgeFixture();
-    await lifecycle.pause({ ...REQUEST, workspaceId: "ws-other" });
-    await lifecycle.prepareHandoff({ ...REQUEST, workspaceId: "ws-current" });
-    await lifecycle.setActive({ ...REQUEST, workspaceId: "ws-current" });
-    expect(purgeAll).not.toHaveBeenCalled();
-  });
-
-  it("ends the activity once a switch moved the binding", async () => {
-    const { purgeAll, lifecycle } = purgeFixture();
-    await lifecycle.setActive({ ...REQUEST, admit: () => undefined });
-    expect(purgeAll).toHaveBeenCalledWith("workspace-switch");
-  });
-
-  it("ends the activity when a pause unbinds the selected workspace or the pointer clears", async () => {
-    const { purgeAll, lifecycle } = purgeFixture();
-    await lifecycle.pause({ ...REQUEST, workspaceId: "ws-current" });
-    expect(purgeAll).toHaveBeenCalledTimes(1);
-    lifecycle.clearActive();
-    expect(purgeAll).toHaveBeenCalledTimes(1);
   });
 });

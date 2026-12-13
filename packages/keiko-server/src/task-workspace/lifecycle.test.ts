@@ -30,7 +30,8 @@ import type {
   WorkspaceLifecycleService,
   WorkspaceProvisioningService,
 } from "./types.js";
-import { createWorkspaceMutexRegistry } from "./mutex.js";
+import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
+import { activityAwareWorkspaceLifecycle } from "../workspace-activity-purge.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { type ServerLogEvent, type ServerLogSink } from "../observability/index.js";
 import { runWithWorkspaceLifecycleFailureLogging } from "./activity-log.js";
@@ -1111,5 +1112,90 @@ describe("identity proof before bindings and readiness", () => {
     const result = await pausing.pause({ workspaceId: inst.workspaceId, requestedBy: "op" });
 
     expect(result.instance.lifecycleState).toBe("paused");
+  });
+});
+
+// A Workbench's safe activity ends exactly when its binding changes, attributed to the one write that
+// committed the change (the pointer store reports it inside that write), whichever path made it.
+describe("ending a Workbench's safe activity on a binding change", () => {
+  function purging(): {
+    readonly purgeAll: ReturnType<typeof vi.fn>;
+    readonly lifecycle: WorkspaceLifecycleService;
+  } {
+    const purgeAll = vi.fn();
+    const lifecycle = activityAwareWorkspaceLifecycle(service, { purgeAll } as never);
+    if (lifecycle === undefined) throw new Error("fixture has a lifecycle");
+    return { purgeAll, lifecycle };
+  }
+  const select = (lifecycle: WorkspaceLifecycleService, workspaceId: string): Promise<unknown> =>
+    lifecycle.setActive({ workspaceId, requestedBy: "op", acquireLock: false });
+
+  it("ends it on a switch, and not on a re-selection or a failed activation", async () => {
+    const a = store.upsert(instance("purge-a"));
+    const b = store.upsert(instance("purge-b"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    await select(lifecycle, a.workspaceId);
+    await rejectsWithCode(
+      () => select(lifecycle, "ws_missingxxxxxxxxxxxxxxxx"),
+      "WORKSPACE_NOT_FOUND",
+    );
+    expect(purgeAll).not.toHaveBeenCalled();
+    await select(lifecycle, b.workspaceId);
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+    expect(purgeAll).toHaveBeenCalledWith("workspace-switch");
+  });
+
+  it("ends it when a pause unbinds the selected workspace or the pointer clears, not for another", async () => {
+    const a = store.upsert(instance("purge-pa"));
+    const b = store.upsert(instance("purge-pb"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    await lifecycle.pause({ workspaceId: b.workspaceId, requestedBy: "op" });
+    expect(purgeAll).not.toHaveBeenCalled();
+    await lifecycle.pause({ workspaceId: a.workspaceId, requestedBy: "op" });
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends it once when the pointer clears, and not when an unbound pointer clears again", async () => {
+    const a = store.upsert(instance("purge-clear"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    lifecycle.clearActive();
+    lifecycle.clearActive();
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not attribute a concurrent switch to a delayed pause of another workspace", async () => {
+    const a = store.upsert(instance("race-a"));
+    const b = store.upsert(instance("race-b"));
+    const c = store.upsert(instance("race-c"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    let release = (): void => undefined;
+    const held = __twMutex.runExclusive(
+      [workspaceKey(b.workspaceId)],
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pause = lifecycle.pause({ workspaceId: b.workspaceId, requestedBy: "op" });
+    await select(lifecycle, c.workspaceId);
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+    release();
+    await held;
+    await pause;
+    expect(pointerStore.get()?.workspaceId).toBe(c.workspaceId);
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends it when the selected workspace's pointer goes with its removed instance", async () => {
+    const a = store.upsert(instance("purge-gone"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    store.delete(a.workspaceId);
+    expect(lifecycle.activeWorkspaceId()).toBeUndefined();
+    expect(purgeAll).toHaveBeenCalledTimes(1);
   });
 });

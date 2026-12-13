@@ -1010,6 +1010,7 @@ describe("dangling active pointer", () => {
       clear: () => {
         clearCount += 1;
       },
+      onBindingChange: (): (() => void) => () => undefined,
     };
     const svc = createWorkspaceReconciliationService({
       store,
@@ -1078,6 +1079,7 @@ describe("dangling active pointer", () => {
         clear: () => {
           clearCount += 1;
         },
+        onBindingChange: (): (() => void) => () => undefined,
       },
       evidenceStore: capturingEvidence(),
       managedRoot,

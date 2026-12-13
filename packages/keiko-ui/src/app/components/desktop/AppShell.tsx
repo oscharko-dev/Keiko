@@ -22,8 +22,6 @@ import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
 // raised during hydration or an early boot crash is delivered rather than only buffered.
 import "@/lib/install-client-diagnostics";
-import { GlobalSupportReportAction } from "./SupportReportButton";
-import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
 import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
 import { useWindowTypeLimitNotice, type WindowTypeLimitNoticeState } from "./WindowTypeLimitNotice";
 import {
@@ -332,6 +330,18 @@ export function LeftRailLoading({ error }: Readonly<DynamicOptionsLoadingProps>)
 // so it stays out of the first-load chunk like the dialogs above (Issue #1207 initial-page budget).
 const WindowTypeLimitNotice = dynamic(
   () => import("./WindowTypeLimitNoticeView").then((mod) => mod.WindowTypeLimitNotice),
+  { ssr: false },
+);
+
+// The readiness notice and the global failure's report action speak only once something failed, so
+// their Support report code loads after the first page (Issue #1207 initial-page budget). A failed
+// chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
+const DiagnosticReadinessNotice = dynamic(
+  () => import("./DiagnosticReadinessNotice").then((mod) => mod.DiagnosticReadinessNotice),
+  { ssr: false },
+);
+const GlobalSupportReportAction = dynamic(
+  () => import("./SupportReportButton").then((mod) => mod.GlobalSupportReportAction),
   { ssr: false },
 );
 
