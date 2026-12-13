@@ -109,7 +109,12 @@ static int relayed_budget_configuration(ULONGLONG *threshold) {
          transferred == sizeof(result);
 }
 
-static int run_relayed_budget_probe(const wchar_t *image, wchar_t *command, int pressure) {
+enum relayed_budget_probe { RELAYED_BUDGET_PEER, RELAYED_BUDGET_MEMORY, RELAYED_BUDGET_NESTED };
+
+static int run_relayed_nested_process_limit(const wchar_t *image, wchar_t *command);
+
+static int run_relayed_budget_probe(const wchar_t *image, wchar_t *command,
+                                    enum relayed_budget_probe probe) {
   PROCESS_INFORMATION peer;
   ULONGLONG threshold = 0;
   int observed;
@@ -119,7 +124,8 @@ static int run_relayed_budget_probe(const wchar_t *image, wchar_t *command, int 
   CloseHandle(peer.hThread);
   CloseHandle(peer.hProcess);
   if (!observed || !await_budget_trigger()) return 4;
-  if (pressure) {
+  if (probe == RELAYED_BUDGET_NESTED) return run_relayed_nested_process_limit(image, command);
+  if (probe == RELAYED_BUDGET_MEMORY) {
     ULONGLONG committed;
     /* Trigger the installed commit limit without touching physical pages or changing Job policy. */
     for (committed = 0; committed <= threshold; committed += MIB) {
@@ -152,6 +158,7 @@ static void end_fixture_process(PROCESS_INFORMATION *process) {
 enum nested_stage {
   NESTED_REAPED = 0,
   NESTED_REFUSED = 1,
+  NESTED_RESULT = 2,
   NESTED_CREATE_JOB = 6,
   NESTED_SET_LIMIT,
   NESTED_SPAWN_PROBE,
@@ -318,6 +325,18 @@ static int prove_nested_process_limit(const wchar_t *image, wchar_t *command) {
   return result == 0 ? reap_result : result;
 }
 
+static int run_relayed_nested_process_limit(const wchar_t *image, wchar_t *command) {
+  const unsigned char marker = '\n';
+  DWORD written = 0;
+  int result = prove_nested_process_limit(image, command);
+  /* The relay's stdout reader forwards whole lines before seeing the runtime's listener.
+   * Keep the fixture alive until the host has the complete terminal record. */
+  if (!write_nested_observation(NESTED_RESULT, (DWORD)result) ||
+      !WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), &marker, sizeof(marker), &written, NULL) ||
+      written != sizeof(marker) || !await_budget_trigger()) return 4;
+  return result;
+}
+
 int wmain(int argc, wchar_t **argv) {
   PROCESS_INFORMATION child;
   /* Wide path buffers are heap-allocated: ~130 KiB of stack trips analyzer budgets (C6262). */
@@ -329,6 +348,7 @@ int wmain(int argc, wchar_t **argv) {
   int budget_peer = argc == 2 && wcscmp(argv[1], L"--budget-peer") == 0;
   int relay_pressure = argc == 2 && wcscmp(argv[1], L"--relayed-memory-budget") == 0;
   int relay_peer = argc == 2 && wcscmp(argv[1], L"--relayed-budget-peer") == 0;
+  int relay_nested = argc == 2 && wcscmp(argv[1], L"--relayed-nested-process-budget") == 0;
   int nested_budget = argc == 2 && wcscmp(argv[1], L"--nested-process-budget") == 0;
   int diagnostic_probe = argc == 2 && wcscmp(argv[1], L"--nested-budget-diagnostic-probe") == 0;
   int result = 0;
@@ -364,8 +384,11 @@ int wmain(int argc, wchar_t **argv) {
     free(command);
     return result;
   }
-  if (relay_pressure || relay_peer) {
-    result = run_relayed_budget_probe(executable, command, relay_pressure);
+  if (relay_pressure || relay_peer || relay_nested) {
+    enum relayed_budget_probe probe = RELAYED_BUDGET_PEER;
+    if (relay_pressure) probe = RELAYED_BUDGET_MEMORY;
+    if (relay_nested) probe = RELAYED_BUDGET_NESTED;
+    result = run_relayed_budget_probe(executable, command, probe);
     free(executable);
     free(command);
     return result;

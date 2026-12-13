@@ -260,8 +260,8 @@ async function readRelayedBudget(fixture) {
   return { memory, processes, notification };
 }
 
-async function qualifyRelayedMemoryBudget(helper, runtime, root) {
-  await withRelayBudgetStage(helper, runtime, async (peer, pressure) => {
+async function qualifyRelayedBudgetIsolation(helper, runtime, root, scenario) {
+  await withRelayBudgetStage(helper, runtime, scenario.argument, async (peer, pressure) => {
     await withWindowsFixture(
       peer.supervisor,
       runtime,
@@ -275,11 +275,11 @@ async function qualifyRelayedMemoryBudget(helper, runtime, root) {
           runtime,
           root,
           false,
-          "relayed memory pressure",
+          scenario.label,
           async (affected) => {
             assert.deepEqual(await readRelayedBudget(affected), peerBudget);
             for (const pid of healthy.pids) process.kill(pid, 0);
-            await reapBudgetFixture(affected, 1);
+            await scenario.verify(affected);
           },
           { relay: pressure },
         );
@@ -295,9 +295,12 @@ async function qualifyRelayedMemoryBudget(helper, runtime, root) {
   });
 }
 
+const RELAYED_NESTED_RESULT = 2;
+const MAX_NESTED_OBSERVATIONS = 3;
 const NESTED_STAGES = new Map([
   [0, "inner Job reaped"],
   [1, "over-limit process refused"],
+  [RELAYED_NESTED_RESULT, "inner Job fixture complete"],
   [6, "create inner Job"],
   [7, "set inner process limit"],
   [8, "create inner probe"],
@@ -318,21 +321,61 @@ const NESTED_STAGES = new Map([
   [23, "write fixture observation"],
 ]);
 
+function parseNestedObservation(record, label) {
+  const stage = record.readUInt32LE(4);
+  assert.ok(
+    record.subarray(0, 4).toString("ascii") === "KRN1" && NESTED_STAGES.has(stage),
+    `${label}: invalid diagnostic record`,
+  );
+  return { stage, detail: record.readUInt32LE(8) };
+}
+
 async function nestedBudgetObservations(output, fixtureExit) {
   const count = output.size / 12;
   const label = `nested process budget: fixture exit=${String(fixtureExit)}`;
-  assert.ok(Number.isInteger(count) && count <= 3, `${label}: invalid diagnostic byte count`);
-  const observations = [];
-  for (let index = 0; index < count; index += 1) {
-    const record = await readBytes(output, 12);
-    const stage = record.readUInt32LE(4);
-    assert.ok(
-      record.subarray(0, 4).toString("ascii") === "KRN1" && NESTED_STAGES.has(stage),
-      `${label}: invalid diagnostic record`,
+  assert.ok(
+    Number.isInteger(count) && count <= MAX_NESTED_OBSERVATIONS,
+    `${label}: invalid diagnostic byte count`,
+  );
+  const records = await readBytes(output, count * 12);
+  return Array.from({ length: count }, (_unused, index) =>
+    parseNestedObservation(records.subarray(index * 12, (index + 1) * 12), label),
+  );
+}
+
+async function readRelayedNestedResult(fixture, observations) {
+  const { output, exited, stderr } = fixture;
+  const label = "relayed nested process budget";
+  assert.ok(
+    observations.length <= MAX_NESTED_OBSERVATIONS,
+    `${label}: missing terminal observation`,
+  );
+  const record = await explained(label, readBytes(output, 12), exited, stderr);
+  const observation = parseNestedObservation(record, label);
+  if (observation.stage === RELAYED_NESTED_RESULT) {
+    assert.deepEqual(
+      await explained(label, readBytes(output, 1), exited, stderr),
+      Buffer.of(0x0a),
+      "relayed terminal record must be complete before acknowledging it",
     );
-    observations.push({ stage, detail: record.readUInt32LE(8) });
+    return observation.detail;
   }
-  return observations;
+  observations.push(observation);
+  return readRelayedNestedResult(fixture, observations);
+}
+
+async function verifyRelayedNestedBudget(fixture) {
+  const observations = [];
+  fixture.child.stdin.write(Buffer.of(1));
+  const reportedExit = await readRelayedNestedResult(fixture, observations);
+  const fixtureExit = await reapBudgetFixture(fixture);
+  assert.equal(
+    fixture.output.size,
+    0,
+    "relayed nested probe must emit exactly one terminal record",
+  );
+  assert.equal(fixtureExit, reportedExit, "owning relay Job must preserve the fixture exit");
+  requireNestedBudgetProof(fixtureExit, observations);
 }
 
 function requireNestedBudgetProof(fixtureExit, observations) {
@@ -667,9 +710,18 @@ if (process.platform === "win32") {
     console.log(
       "windows-runtime-supervisor: PASS (one Job reaches its bound while its peer completes; a child Job limit leaves the owning run healthy)",
     );
-    await qualifyRelayedMemoryBudget(helper, runtime, root);
+    await qualifyRelayedBudgetIsolation(helper, runtime, root, {
+      argument: "--relayed-memory-budget",
+      label: "relayed memory pressure",
+      verify: (affected) => reapBudgetFixture(affected, 1),
+    });
+    await qualifyRelayedBudgetIsolation(helper, runtime, root, {
+      argument: "--relayed-nested-process-budget",
+      label: "relayed nested process budget",
+      verify: verifyRelayedNestedBudget,
+    });
     console.log(
-      "windows-runtime-supervisor: PASS (relayed AppContainer commit bound and peer isolation)",
+      "windows-runtime-supervisor: PASS (relayed AppContainer commit bound, nested process budget and peer isolation)",
     );
     await qualifyMcpStdioOwner(helper, runtime, root);
     await qualifyMcpFinalResponse(helper);

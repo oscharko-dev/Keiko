@@ -189,7 +189,7 @@ function stageBudgetProbe(helper, runtime, root, gatewayPort, argument) {
   });
 }
 
-export async function withRelayBudgetStage(helper, runtime, verify) {
+export async function withRelayBudgetStage(helper, runtime, argument, verify) {
   const root = mkdtempSync(join(tmpdir(), "keiko-relay-budget-"));
   const gateway = await startGateway();
   try {
@@ -206,7 +206,7 @@ export async function withRelayBudgetStage(helper, runtime, verify) {
       runtime,
       join(root, "pressure"),
       gatewayPort,
-      "--relayed-memory-budget",
+      argument,
     );
     await verify(healthy, affected);
   } finally {

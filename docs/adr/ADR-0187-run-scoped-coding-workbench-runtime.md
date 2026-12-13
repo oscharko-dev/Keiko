@@ -161,6 +161,9 @@ the configured cap without attempting a further association. A separate nested J
 checks that the owning run can finish when only a child Job reaches its own cap. The signed
 macOS release and Windows qualification harnesses target their staged helpers. The relay
 development proof supplies candidate evidence before release approval and platform qualification.
+The Windows qualification also runs the nested Job case in one relay AppContainer while an
+independent AppContainer completes. It checks the installed outer limits and the inner and outer
+cleanup outcomes.
 The macOS release driver verifies the running Endpoint Security monitor against the staged
 monitor's signed code identity before and after the protocol cases. Its passing receipt requires
 the same monitor process across those checks.
