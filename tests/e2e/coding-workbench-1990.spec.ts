@@ -53,15 +53,36 @@ test("starts a Coding run with only the Knowledge Pods switched on @smoke", asyn
     route.fulfill({
       json: {
         capsules: [
-          { id: "specs", displayName: "Product specs", lifecycleState: "ready", sourceCount: 4 },
-          { id: "fresh", displayName: "Meeting notes", lifecycleState: "indexing", sourceCount: 1 },
+          {
+            id: "specs",
+            displayName: "Product specs",
+            lifecycleState: "ready",
+            sourceCount: 4,
+            knowledgePod: { readiness: "ready", deniedModelOperations: [] },
+          },
+          {
+            id: "fresh",
+            displayName: "Meeting notes",
+            lifecycleState: "indexing",
+            sourceCount: 1,
+            knowledgePod: { readiness: "indexing", deniedModelOperations: [] },
+          },
         ],
       },
     }),
   );
   await page.route("**/api/local-knowledge/capsule-sets*", (route) =>
     route.fulfill({
-      json: { capsuleSets: [{ id: "team", displayName: "Team handbook", capsuleCount: 2 }] },
+      json: {
+        capsuleSets: [
+          {
+            id: "team",
+            displayName: "Team handbook",
+            capsuleCount: 2,
+            knowledgePod: { readiness: "ready", deniedModelOperations: [] },
+          },
+        ],
+      },
     }),
   );
   // The other connector sources answer empty, so the menu shows only the Knowledge Pod rows.

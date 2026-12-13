@@ -371,6 +371,22 @@ const DUPLICATE_ITEM_STATUS = 45;
 export type MacosKeychainCreate = "created" | "exists" | "failed";
 
 /**
+ * The one `security add-generic-password` start every keychain write goes through. The secret goes
+ * over stdin twice (`-w` asks for it and its retype), never in the argument vector, and the start
+ * carries the shared no-terminal options and the resolved timeout. Throws what `execFileSync`
+ * throws; each caller decides what a refusal means.
+ */
+function addGenericPassword(spawn: ResolvedSpawn, flags: readonly string[], secret: string): void {
+  execFileSync(spawn.executable, ["add-generic-password", ...flags], {
+    input: `${secret}\n${secret}\n`,
+    stdio: ["pipe", "ignore", "ignore"],
+    ...KEYCHAIN_SPAWN_WITHOUT_TERMINAL,
+    timeout: spawn.timeout,
+    killSignal: spawn.killSignal,
+  });
+}
+
+/**
  * Stores `secret` only when no item exists for `service`/`account`; an existing item is never
  * replaced, whoever created it between a caller's read and this write. The keychain decides
  * atomically. Never throws.
@@ -388,13 +404,7 @@ export function createMacosKeychainSecret(
   try {
     // The secret goes over stdin twice, as for `writeMacosKeychainSecret`; without `-U` an
     // existing item makes `security` refuse.
-    execFileSync(spawn.executable, ["add-generic-password", "-s", service, "-a", account, "-w"], {
-      input: `${secret}\n${secret}\n`,
-      stdio: ["pipe", "ignore", "ignore"],
-      ...KEYCHAIN_SPAWN_WITHOUT_TERMINAL,
-      timeout: spawn.timeout,
-      killSignal: spawn.killSignal,
-    });
+    addGenericPassword(spawn, ["-s", service, "-a", account, "-w"], secret);
     return "created";
   } catch (error) {
     // An existing item is the create-only answer, not a failure; any other refusal is the same
@@ -432,17 +442,7 @@ export function writeMacosKeychainSecret(
     // fall through to the weaker keyfile tier instead of ever replacing anything. Measured against
     // the shipped binary: a second add without `-U` exits 45; with `-U` it exits 0 and the stored
     // value really changes.
-    execFileSync(
-      spawn.executable,
-      ["add-generic-password", "-U", "-s", service, "-a", account, "-w"],
-      {
-        input: `${secret}\n${secret}\n`,
-        stdio: ["pipe", "ignore", "ignore"],
-        ...KEYCHAIN_SPAWN_WITHOUT_TERMINAL,
-        timeout: spawn.timeout,
-        killSignal: spawn.killSignal,
-      },
-    );
+    addGenericPassword(spawn, ["-U", "-s", service, "-a", account, "-w"], secret);
     return true;
   } catch {
     return false;
