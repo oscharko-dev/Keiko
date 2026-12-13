@@ -55,6 +55,13 @@ describe("verifyDecision", () => {
     });
   });
 
+  it.each(["", "   "])("reads a blank reason %j as none", (reason) => {
+    expect(check({ status: "chosen", option: "Kork", reason })).toEqual({
+      kind: "kept",
+      reason: null,
+    });
+  });
+
   it("reads a reason from the person's previous message", () => {
     const previous = "Weil er leise ist.";
     expect(
@@ -81,7 +88,8 @@ describe("verifyDecision", () => {
     ["an empty option", { status: "chosen", option: "  ", reason: null }],
     ["an option only in the reason", { status: "chosen", option: "leise", reason: null }],
     ["an invented reason", { status: "chosen", option: "Kork", reason: "er billig ist" }],
-    ["an empty reason", { status: "chosen", option: "Kork", reason: "" }],
+    ["a part of a word as option", { status: "chosen", option: "or", reason: null }],
+    ["a single letter as option", { status: "chosen", option: "K", reason: null }],
     ["a paraphrased reason", { status: "chosen", option: "Kork", reason: "weil es ruhig ist" }],
   ] as const)("learns nothing from %s", (_, decision) => {
     expect(check(decision)).toEqual({ kind: "dropped", drop: "decision-unanchored" });
@@ -93,6 +101,9 @@ describe("isQuotedFrom", () => {
     expect(isQuotedFrom("für  Kork", ["Ich habe mich fu\u0308r Kork entschieden"])).toBe(true);
     expect(isQuotedFrom("für KORK", ["Ich habe mich für Kork entschieden"])).toBe(false);
     expect(isQuotedFrom("für Korken", ["Ich habe mich für Kork entschieden"])).toBe(false);
+    expect(isQuotedFrom("Kor", ["Ich habe mich für Kork entschieden"])).toBe(false);
+    expect(isQuotedFrom("ork", ["Ich habe mich für Kork entschieden"])).toBe(false);
+    expect(isQuotedFrom("Kork entschieden.", ["Ich habe mich für Kork entschieden."])).toBe(true);
   });
 
   it("finds no quote in no source", () => {

@@ -280,15 +280,21 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   one-off, because such rules never converged across review rounds (#4684). Every item the model
   reports as a decision, and every item of another type that carries a `decision` object, must
   match the response schema exactly (`status`, `option`, `reason`; known keys, enums and types
-  only), carry `status: "chosen"`, quote its option from its own evidence, and quote any reason
-  from the person's words in this or the previous message (after Unicode NFC and whitespace
-  normalisation, case-sensitive). Anything else learns nothing and is dropped as
-  `decision-unstructured`, `decision-not-chosen` or `decision-unanchored`, so a choice the person
-  negated or took back is learned under no memory type. The check is the same whether the gateway
-  enforced the `json_schema` response format (`supportsResponseFormat`) or the model only read the
-  schema in the prompt, because a local model may offer no structured output. A decision keeps its
-  verified reason in the key-value payload. The extraction prompt grew from under 1000 to under
-  1400 characters for this classification; its effect on small models is measured in the lab.
+  only), carry `status: "chosen"`, quote its option as whole words from its own evidence, and quote
+  any reason as whole words from the person's words in this or the previous message (after Unicode
+  NFC and whitespace normalisation, case-sensitive; a blank reason is none). Anything else learns
+  nothing and is dropped as `decision-unstructured`, `decision-not-chosen` or
+  `decision-unanchored`, so a choice the person negated or took back is learned under no memory
+  type. The check is the same whether the gateway enforced the `json_schema` response format
+  (`supportsResponseFormat`) or the model only read the schema in the prompt, because a local model
+  may offer no structured output. A decision keeps its verified reason in the key-value payload.
+  A reason given later for a decision Keiko learned in the person's own scope is learned when the
+  model names that decision by its number with relation `update`, quotes the option from it and
+  the reason and its words from this message; the decision keeps its stored words and is replaced
+  with basis `details-added`. A reason it already holds only confirms it, and a reason the Vault
+  would not keep changes nothing. The expanded extraction prompt grew from about 990 to about 1470
+  characters for this classification and stays under 1500; its effect on small models is measured
+  in the lab.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
   A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
   for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,

@@ -57,14 +57,36 @@ export function rawDecision(value: unknown): RawDecision | null {
 }
 
 // Unicode composition and runs of whitespace do not change what the person said; case does.
-function normalized(text: string): string {
+/** The text as quotes are compared and stored: NFC, single spaces, trimmed. */
+export function normalized(text: string): string {
   return text.normalize("NFC").replaceAll(/\s+/gu, " ").trim();
 }
 
-/** Whether a quote is non-empty and stands word for word in one of the sources. */
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
+
+function isWordCharacter(character: string | undefined): boolean {
+  return character !== undefined && WORD_CHARACTER.test(character);
+}
+
+// A quote must cover whole words: "e" is no quote from "Kork", nor "Kor" from "Korken".
+function standsWhole(source: string, wanted: string, at: number): boolean {
+  const opens = !isWordCharacter(source[at - 1]) || !isWordCharacter(wanted[0]);
+  const end = at + wanted.length;
+  const closes = !isWordCharacter(source[end]) || !isWordCharacter(wanted.at(-1));
+  return opens && closes;
+}
+
+function containsWhole(source: string, wanted: string): boolean {
+  for (let at = source.indexOf(wanted); at !== -1; at = source.indexOf(wanted, at + 1)) {
+    if (standsWhole(source, wanted, at)) return true;
+  }
+  return false;
+}
+
+/** Whether a quote is non-empty and stands as whole words, word for word, in one of the sources. */
 export function isQuotedFrom(quote: string, sources: readonly string[]): boolean {
   const wanted = normalized(quote);
-  return wanted.length > 0 && sources.some((source) => normalized(source).includes(wanted));
+  return wanted.length > 0 && sources.some((source) => containsWhole(normalized(source), wanted));
 }
 
 export interface DecisionSources {
@@ -85,9 +107,11 @@ export function verifyDecision(
 ): DecisionCheck {
   if (decision === null) return { kind: "dropped", drop: "decision-unstructured" };
   if (decision.status !== "chosen") return { kind: "dropped", drop: "decision-not-chosen" };
+  // A blank reason is no reason, whatever a small model writes for "none".
+  const reason = decision.reason === null ? "" : normalized(decision.reason);
   const anchored =
     isQuotedFrom(decision.option, [sources.evidence]) &&
-    (decision.reason === null || isQuotedFrom(decision.reason, sources.messages));
+    (reason.length === 0 || isQuotedFrom(reason, sources.messages));
   if (!anchored) return { kind: "dropped", drop: "decision-unanchored" };
-  return { kind: "kept", reason: decision.reason === null ? null : decision.reason.trim() };
+  return { kind: "kept", reason: reason.length === 0 ? null : reason };
 }

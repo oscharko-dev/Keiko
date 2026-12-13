@@ -38,6 +38,7 @@ import {
   DECISION_STATUSES,
   hasExactKeys,
   isQuotedFrom,
+  normalized,
   rawDecision,
   verifyDecision,
   type DecisionCheck,
@@ -658,6 +659,7 @@ function knownDecisionNamed(
     mapType(item.type) === "decision" &&
     known.type === "decision" &&
     known.fixed !== true &&
+    known.scopeKind !== "project" &&
     isQuotedFrom(decision.option, [known.body]);
   return named ? { known, decision } : undefined;
 }
@@ -675,7 +677,7 @@ function reasonedDecision(
   reason: string,
   turn: LearningTurn,
 ): SalienceOutcome | null {
-  if (reason === known.reason) {
+  if (known.reason !== undefined && reason === normalized(known.reason)) {
     return { kind: "confirmation", memoryId: known.id as MemoryId, relationLabel: item.relation };
   }
   const evidence = item.evidence.trim();
@@ -686,10 +688,16 @@ function reasonedDecision(
     evidence,
     sentence: evidence,
     validUntil: known.validUntil ?? null,
-    subject: known.scopeKind === "project" ? "team" : "self",
+    subject: "self",
     confidence: REASON_FOR_KNOWN_CONFIDENCE,
     reason,
   };
+  // A reason the Vault would not keep (someone else's wish, an identifier) changes nothing, so the
+  // decision keeps the reason it has.
+  if (decisionPayload(fact, turn.policy) === undefined) {
+    turn.drop("denied-content");
+    return null;
+  }
   const relation = {
     kind: "supersede",
     memoryId: known.id as MemoryId,

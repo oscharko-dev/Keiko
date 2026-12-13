@@ -276,7 +276,7 @@ describe("extractSalientMemories", () => {
       await learn(text, [
         fact("Entscheidung: Jira", evidence, {
           type: "decision",
-          ...chose("Jira", text.slice(text.search(/(?:weil|because)/u) + 6, -1).trim()),
+          ...chose("Jira", /(?:weil|because) (.+)\.$/u.exec(text)?.[1] ?? ""),
         }),
       ]),
     );
@@ -1202,6 +1202,12 @@ describe("a decision learned from the model's verified classification", () => {
 
 // A reason given later for a decision Keiko learned before (#4697): the model names the decision by
 // number, quotes its option from it and the reason from this message; capture verifies both.
+function supersessions(outcomes: readonly SalienceOutcome[]): readonly SalienceOutcome[] {
+  return outcomes.filter(
+    (outcome) => outcome.kind === "candidate" && outcome.relation.kind === "supersede",
+  );
+}
+
 describe("a reason for a decision Keiko learned before", () => {
   const stored = "Ich nehme Kork für den Boden";
   const later = "Weil Kork leiser ist.";
@@ -1265,6 +1271,36 @@ describe("a reason for a decision Keiko learned before", () => {
         (outcome) => outcome.kind === "candidate" && outcome.relation.kind === "supersede",
       ),
     ).toEqual([]);
+  });
+
+  it("keeps the stored reason when the new one is someone else's wish", async () => {
+    const said = "Weil mein Kollege Hans Kork teurer findet.";
+    const outcomes = await learn(
+      said,
+      [
+        reasonItem({
+          evidence: said.slice(0, -1),
+          ...chose("Kork", "mein Kollege Hans Kork teurer findet"),
+        }),
+      ],
+      { knownFacts: [{ ...knownDecision[0], id: "d-1", reason: "Kork leiser ist" }] },
+    );
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  it.each([
+    ["a letter of it as option", chose("e", "Kork leiser ist")],
+    ["an option it does not hold", chose("Filz", "Kork leiser ist")],
+  ])("adds no reason to a decision named with %s", async (_, overrides) => {
+    const outcomes = await learn(later, [reasonItem(overrides)], { knownFacts: knownDecision });
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  it("adds no reason to a team's decision", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: [{ ...knownDecision[0], id: "d-1", scopeKind: "project" }],
+    });
+    expect(supersessions(outcomes)).toEqual([]);
   });
 
   it("never adds a reason to a known fact that is no decision", async () => {
