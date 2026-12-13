@@ -39,7 +39,11 @@ upstream for its newest published release, reading every page of the release lis
 that is not complete within its page limit fails the run and leaves the issue as it is. When it is newer than the pin, the lane files or updates
 one issue titled `OpenCode <version> is available` that carries the upgrade report of section 2,
 step 1. The first run after the pin caught up closes it, and an issue closed earlier by hand is filed
-again on the next run. The lane never bumps anything itself: the fixtures need the real binary.
+again on the next run. Every write goes through one lookup
+(`scripts/opencode-release-watch-issue.mjs`): only an open issue the workflow opened itself, whose
+body starts with the marker, is edited or closed; more than one such issue fails the run without
+writing. Only a run on the default branch writes the issue; a run dispatched on another ref only
+reports in its summary. The lane never bumps anything itself: the fixtures need the real binary.
 
 ### Signed runtime update without a Keiko release
 

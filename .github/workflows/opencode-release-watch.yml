@@ -46,6 +46,7 @@ jobs:
         id: watch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -eo pipefail
           answer="$(node scripts/opencode-upgrade-report.mjs --watch)"
@@ -58,8 +59,17 @@ jobs:
             *) echo "unexpected watch answer" >&2; exit 1 ;;
           esac
           echo "OpenCode release watch: ${answer}" >> "${GITHUB_STEP_SUMMARY}"
+          # The tracking issue is repository-wide, so only the default branch's pin may file, edit
+          # or close it. A run dispatched on another ref only reports.
+          default_branch="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .default_branch)"
+          if [ "${GITHUB_REF}" = "refs/heads/${default_branch}" ]; then
+            echo "writes=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "writes=false" >> "${GITHUB_OUTPUT}"
+            echo "Report only: ${GITHUB_REF} is not the default branch." >> "${GITHUB_STEP_SUMMARY}"
+          fi
       - name: File or update the upgrade issue
-        if: steps.watch.outputs.status == 'newer'
+        if: steps.watch.outputs.status == 'newer' && steps.watch.outputs.writes == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -83,29 +93,16 @@ jobs:
             echo
             cat "${RUNNER_TEMP}/report-head.md"
           } > "${RUNNER_TEMP}/body.md"
-          title="OpenCode ${VERSION} is available"
-          # `set -e` matters here: a failed search must stop the step, not read as "no issue exists"
-          # and file a duplicate every week.
-          existing=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open \
-            --search "\"${marker}\" in:body" --json number --jq '.[0].number // empty')
-          if [ -n "${existing}" ]; then
-            gh issue edit "${existing}" --repo "${GITHUB_REPOSITORY}" \
-              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
-          else
-            gh issue create --repo "${GITHUB_REPOSITORY}" \
-              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
-          fi
+          # One lookup binds every write to the issue this workflow owns (its own account, the marker
+          # as the body's first line) and fails on ambiguity (scripts/opencode-release-watch-issue.mjs).
+          node scripts/opencode-release-watch-issue.mjs upsert \
+            --title "OpenCode ${VERSION} is available" --body-file "${RUNNER_TEMP}/body.md"
       - name: Close the upgrade issue once the pin caught up
-        if: steps.watch.outputs.status == 'current'
+        if: steps.watch.outputs.status == 'current' && steps.watch.outputs.writes == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -eo pipefail
-          marker="keiko-opencode-upgrade-available"
-          existing=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open \
-            --search "\"${marker}\" in:body" --json number --jq '.[0].number // empty')
-          if [ -n "${existing}" ]; then
-            gh issue close "${existing}" --repo "${GITHUB_REPOSITORY}" \
-              --comment "The pin now carries the newest upstream OpenCode release."
-          fi
+          node scripts/opencode-release-watch-issue.mjs close \
+            --comment "The pin now carries the newest upstream OpenCode release."
