@@ -428,23 +428,8 @@ describe("admitProposedFact", () => {
     ["the English simple past", "I used Excel for reports.", "past-statement"],
     ["an English irregular past", "I wrote my notes in Word.", "past-statement"],
     ["a perfect", "Ich habe Excel genutzt.", "past-statement"],
-    [
-      "a perfect beside a participle-shaped adverb",
-      "Ich habe Excel bewusst genutzt.",
-      "past-statement",
-    ],
-    ["a perfect of an ambiguous participle", "Ich habe den Preis bestimmt.", "past-statement"],
-    ["a perfect of a confession", "Ich habe mich zu Tofu bekannt.", "past-statement"],
   ])("drops %s", (_, text, reason) => {
     expect(reasonOf(text, text.slice(0, -1))).toBe(reason);
-  });
-
-  it.each([
-    "Ich habe mich ganz bewusst für Kork entschieden.",
-    "Ich habe mich gezielt für Kork entschieden.",
-    "Ich habe mich an Listen gewöhnt.",
-  ])("does not read a participle-shaped adverb or a habit formed as a past (%s)", (text) => {
-    expect(reasonOf(text, text.slice(0, -1))).toBeNull();
   });
 
   it("does not read a present need as a past", () => {

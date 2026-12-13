@@ -212,6 +212,12 @@ export interface WorkspaceLifecycleActionRequest {
   readonly requestedBy: string;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
+  /**
+   * Throws to refuse a pause or handoff. It runs inside the workspace's critical section, in the
+   * same synchronous turn as the transition write, so a run that starts in another Workbench while
+   * the transition waits for the workspace lock is still seen (parallel Workbenches, 2026-12-12).
+   */
+  readonly admit?: (() => void) | undefined;
 }
 
 export interface WorkspaceLifecycleActionResult {

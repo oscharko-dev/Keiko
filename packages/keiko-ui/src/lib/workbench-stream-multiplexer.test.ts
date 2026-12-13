@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
-import { resetBrowserStreamCapacityForTests } from "./browser-stream-capacity";
+import {
+  admitDirectBrowserStream,
+  PERSISTENT_STREAM_CONNECTION_CEILING,
+  resetBrowserStreamCapacityForTests,
+} from "./browser-stream-capacity";
 import {
   multiplexedActivityFetch,
   openMultiplexedRunEventSource,
@@ -229,18 +233,31 @@ describe("the page's Workbench stream connection", () => {
     source.close();
   });
 
-  it("gives up the socket of a connection whose unfinished frame outgrows its bound", async () => {
+  it("ends every stream of a connection whose unfinished frame outgrows its bound, without reconnecting", async () => {
     const source = openMultiplexedRunEventSource("run-a");
+    const errors = vi.fn();
+    source.onerror = errors;
+    const activity = multiplexedActivityFetch(0)("/ignored");
     await settle();
     const connection = live();
-    // An unfinished frame past the bound ends the connection; its socket must not stay open.
+    connection.send("activity:0", ": open\n\n");
+    const response = await activity;
+    const body = response.body?.getReader();
+    // An unfinished frame past the bound would arrive the same way from a reopened connection, so
+    // its streams end as refused and the connection is never asked for again.
     connection.raw(`event: mux\ndata: ${"x".repeat(16 * 1024 * 1024 + 1)}`);
     await settle();
 
     expect(connection.signal?.aborted).toBe(true);
-    expect(source.readyState).toBe(CONNECTING);
-    await settle(1_000);
-    expect(served).toHaveLength(2);
+    expect(source.readyState).toBe(CLOSED);
+    expect(errors).toHaveBeenCalledOnce();
+    // An errored body drops what it still held, so the next read is the refusal itself.
+    await expect(body?.read()).rejects.toMatchObject({
+      code: "WORKBENCH_STREAM_FRAME_TOO_LARGE",
+      status: 413,
+    });
+    await settle(60_000);
+    expect(served).toHaveLength(1);
     source.close();
   });
 
@@ -339,5 +356,27 @@ describe("the page's Workbench stream connection", () => {
     await expect(activity).rejects.toMatchObject({ name: "AbortError" });
     await settle();
     expect(connection.signal?.aborted).toBe(true);
+  });
+
+  it("opens one connection and gives every browser connection back without Web Locks", async () => {
+    Reflect.deleteProperty(navigator, "locks");
+    resetBrowserStreamCapacityForTests();
+    const source = openMultiplexedRunEventSource("run-a");
+    await settle();
+    // The admission is granted synchronously here; it must still lead to exactly one connection.
+    expect(served).toHaveLength(1);
+    expect(live().streams).toEqual(["run:run-a"]);
+    source.close();
+    await settle();
+
+    const admitted: boolean[] = [];
+    const leases = Array.from({ length: PERSISTENT_STREAM_CONNECTION_CEILING }, (_, index) =>
+      admitDirectBrowserStream(() => {
+        admitted[index] = true;
+      }),
+    );
+    await settle();
+    expect(admitted.filter(Boolean)).toHaveLength(PERSISTENT_STREAM_CONNECTION_CEILING);
+    for (const lease of leases) lease.release();
   });
 });

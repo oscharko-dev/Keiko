@@ -68,7 +68,6 @@ describe("persistCapturedMemory", () => {
     before.close();
     const raw = new DatabaseSync(dbPath);
     try {
-      raw.exec("ALTER TABLE memories DROP COLUMN detail_sources_json");
       raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
       raw.exec("PRAGMA user_version = 17");
       expect(raw.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });

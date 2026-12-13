@@ -932,20 +932,6 @@ Expected Memory capability states and salience extraction/capture summaries use 
 real model, vault or vector-index failures retain the failure channel. Shutdown start is info even
 with work in flight; faulted cleanup retains its warning and failure evidence.
 
-In `memory.learn.extraction`, `decisionReasonCount` counts decisions with a retained reason and
-`statedFactCount` counts directly evidenced related decisions and completed multi-turn rules that no
-model item proposed; `admittedCount` includes the model's items whose evidence that reading
-completed.
-In `memory.learn.relation`, `confirmingSource` says, for a decision said again in a new message and
-confirmed, what became of that message among the decision's sources (a `refused` relation for a
-decision changed while the turn was learned writes no source and carries none): `recorded`, `recorded-evicting` (the oldest source that is
-neither the first, a detail's, nor one a live, unexpired companion decision also rests on gave way),
-`already-present` (the message is already among its sources, so nothing changed), or why it stayed
-out (`missing`, `no-sources`, `changed`, `refused`).
-`memory.retrieval.decision-details` counts decisions whose comparison or reason fitted in the
-context block. `consolidation.decisions.preserved` counts pairs that were similar enough to cluster
-but differed in decision text or structured details. These events carry only counts.
-
 `cli.lifecycle.provisioned-config` records what `keiko start --provisioned-config` did with an
 administrator's gateway configuration (ADR-0121 D9), under the start's correlation: `adopted` (new
 or changed since the last adoption; it replaces the configuration as a whole), `unchanged`,

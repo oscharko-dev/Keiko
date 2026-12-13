@@ -23,8 +23,14 @@ const RECONNECT_RESET_AFTER_MS = 30_000;
 /** A run stream the server ended without a refusal is asked for again after this pause. */
 const RESUBSCRIBE_DELAY_MS = 1_000;
 
-/** A page connection never buffers more than this of an unfinished frame. */
+/**
+ * A page connection never buffers more than this of an unfinished frame. A frame past it is not
+ * read again from a reopened connection (it would arrive the same way every time), so its streams
+ * end with this refusal and their readers show the stream as unavailable.
+ */
 const MAX_FRAME_BUFFER_CHARS = 16 * 1024 * 1024;
+const FRAME_TOO_LARGE_STATUS = 413;
+const FRAME_TOO_LARGE_CODE = "WORKBENCH_STREAM_FRAME_TOO_LARGE";
 
 /**
  * The page's connection dropped or yielded its slot while an activity stream was open. Not a
@@ -243,7 +249,9 @@ export class WorkbenchStreamMultiplexer {
     this.admission = admitDirectBrowserStream(
       () => {
         this.admitted = true;
-        this.reconcile();
+        // Without Web Locks the admission is granted synchronously, before `this.admission` is
+        // assigned; reconciling inline would request a second admission for the same connection.
+        this.queueReconcile();
       },
       {
         replayRank: 2,
@@ -323,7 +331,10 @@ export class WorkbenchStreamMultiplexer {
       if (chunk.done) return connection.keys.size === 0 ? "finished" : "dropped";
       const taken = takeSseFrames(buffer + decoder.decode(chunk.value, { stream: true }));
       buffer = taken.rest;
-      if (buffer.length > MAX_FRAME_BUFFER_CHARS) return "dropped";
+      if (buffer.length > MAX_FRAME_BUFFER_CHARS) {
+        this.refuseAll(connection, FRAME_TOO_LARGE_STATUS, FRAME_TOO_LARGE_CODE);
+        return "refused";
+      }
       for (const frame of taken.frames) this.dispatch(connection, frame);
     }
   }

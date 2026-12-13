@@ -117,47 +117,6 @@ looks identical to "the setting didn't save" but is a different, fail-closed con
 
 ---
 
-## 3. Memory is unavailable after returning to an older Keiko version
-
-| Field             | Value                                                                   |
-| ----------------- | ----------------------------------------------------------------------- |
-| Severity          | High                                                                    |
-| Surface           | Memory Vault startup, `/api/health`, Status, workspace notice           |
-| Stable identifier | `memory-vault.store.open-failed` with `phase` `newer-schema` in the log |
-
-**Symptom**
-
-After installing an older Keiko version over a newer one, Memory is withheld: Status and the
-workspace notice report Memory as unavailable while the rest of Keiko runs.
-
-**Root Cause**
-
-Vault schema upgrades are forward-only. The first start of a newer version migrates the Vault in
-one transaction and raises its schema version; schema v19 (#4684) adds the source message of each
-decision detail. An older binary refuses a Vault whose schema version is newer than it knows and
-fails closed rather than read or rewrite records it does not understand. The upgraded Vault is
-never downgraded in place.
-
-**Diagnostic Steps**
-
-1. Run `keiko support query` for the startup correlation and confirm
-   `memory-vault.store.open-failed` with `phase` `newer-schema`. A `migration` phase is a different
-   failure: the upgrade itself rolled back and the Vault still has its earlier schema.
-2. Confirm which Keiko version is installed now and which version last ran against this state
-   directory.
-
-**Resolution**
-
-1. Preferred: install the newer Keiko version again (or a later one). It opens the upgraded Vault
-   with every memory, including those learned after the upgrade.
-2. If the older version is required, restore the Memory Vault from a backup of the state directory
-   taken before the newer version first started, with Keiko stopped. Memories learned after that
-   backup are not in it, so export or note them with the newer version first.
-3. Never lower the schema version by hand or edit the Vault with an external SQLite tool: content
-   is encrypted and the records are validated on every read.
-
----
-
 ## Related documentation
 
 - [ADR-0146](../adr/ADR-0146-mode-aware-memory-capture.md) — the normative mode-aware capture

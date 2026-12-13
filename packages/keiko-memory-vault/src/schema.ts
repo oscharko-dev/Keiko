@@ -70,8 +70,7 @@ import {
 // same vault-keyed fingerprint as a forget tombstone; the vault fills it for older rows once it opens
 // with its key.
 // v18 preserves the surface on which a fact was learned. Historical rows keep their existing metadata.
-// v19 names the source message of each detail a learned decision keeps (#4684).
-export const MEMORY_VAULT_SCHEMA_VERSION = 19;
+export const MEMORY_VAULT_SCHEMA_VERSION = 18;
 
 const ENCRYPTION_VERSION = 2;
 
@@ -340,11 +339,6 @@ CREATE INDEX IF NOT EXISTS idx_memories_body_hash_pending
   WHERE body_hash IS NULL;
 `;
 
-// v19 = the source of each decision detail (#4684). A learned decision names the message its reason
-// and its comparison were first stated in, so a later write keeps that message without reading the
-// decision's history. Message ids only; no content.
-const V19_SQL = "ALTER TABLE memories ADD COLUMN detail_sources_json TEXT;";
-
 // The SQL of each schema version, keyed by that version. Integer keys enumerate in ascending order,
 // so the list below cannot be out of order; version 2 is the encryption sweep, which has no DDL.
 const MIGRATION_SQL: Readonly<Record<number, string>> = {
@@ -368,7 +362,6 @@ const MIGRATION_SQL: Readonly<Record<number, string>> = {
     'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
     'voice', 'coding', 'editor-context', 'git-description', 'workflow'
   ));`,
-  19: V19_SQL,
 };
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the

@@ -228,28 +228,12 @@ export interface MemoryForgottenStatement {
   readonly bodyEmbedding?: MemoryEmbeddingInput | Float32Array;
 }
 
-/**
- * What became of a confirming source: added, added after the oldest source gave way, or not added
- * because the fact is gone, records no sources, already rests on the message, changed meanwhile, or
- * no source could give way.
- */
-export type MemoryConfirmingSourceOutcome =
-  | "recorded"
-  | "recorded-evicting"
-  | "missing"
-  | "no-sources"
-  | "already-present"
-  | "changed"
-  | "refused";
-
 export interface MemoryVaultStore {
   readonly insertMemory: (record: MemoryRecord) => MemoryRecord;
   readonly updateMemory: (id: MemoryId, patch: MemoryUpdatePatch, nowMs: number) => MemoryRecord;
   readonly updateMemories: (updates: readonly MemoryBatchUpdate[]) => readonly MemoryRecord[];
   readonly applyGraphMutation: (mutation: MemoryGraphMutation) => MemoryGraphMutationResult;
   readonly getMemory: (id: MemoryId, scopes?: readonly MemoryScope[]) => MemoryRecord | undefined;
-  /** The scope a memory is stored under, read from its metadata without decoding its content. */
-  readonly getMemoryScope: (id: MemoryId) => MemoryScope | undefined;
   readonly deleteMemory: (id: MemoryId, options: DeleteMemoryOptions) => void;
   readonly deleteMemories: (
     deletes: readonly MemoryBatchDelete[],
@@ -397,26 +381,6 @@ export interface MemoryVaultStore {
   // (a recall reflex from the retrieval surface); `getAccessStats` reads the counters back for the
   // maintenance planner. Both operate on the cleartext `memory_access` table — no content.
   readonly recordAccess: (ids: readonly MemoryId[], nowMs: number, conversationId?: string) => void;
-  /**
-   * Adds the message a stored fact was said again in to its sources. A full list lets its oldest
-   * source give way, never the first one, the source of a detail the fact keeps, nor a message
-   * a live companion memory also rests on.
-   */
-  readonly recordConfirmingSource: (
-    id: MemoryId,
-    sourceMessageId: string,
-  ) => MemoryConfirmingSourceOutcome;
-  /**
-   * The given source messages that another live (proposed or accepted) decision in the scope also
-   * rests on, leaving out the excluded memories and decisions that recall no longer returns because
-   * they have expired. Such a message links the memories stated together
-   * in it, so a write that trims a source list keeps it.
-   */
-  readonly listSharedSourceMessageIds: (
-    scope: MemoryScope,
-    sourceMessageIds: readonly string[],
-    excludedIds: readonly MemoryId[],
-  ) => readonly string[];
   /** Reinforces a fact once for an ordered learning turn. Returns true when counted. */
   readonly recordLearnedConfirmation: (
     id: MemoryId,

@@ -89,14 +89,6 @@ export interface MemoryProvenance {
   // normalized; this is what validation checked and what a person can be shown.
   readonly evidenceSpan?: string;
   readonly sourceMessageIds?: readonly string[];
-  // For a learned decision, the source message each detail it keeps (its reason, its comparison)
-  // was first stated in. Each is one of `sourceMessageIds`, so a later write keeps it (#4684).
-  readonly detailSources?: readonly MemoryDetailSource[];
-}
-
-export interface MemoryDetailSource {
-  readonly detail: string;
-  readonly sourceMessageId: string;
 }
 
 // ─── Validity interval ────────────────────────────────────────────────────────

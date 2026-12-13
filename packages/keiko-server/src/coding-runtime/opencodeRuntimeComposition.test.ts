@@ -3599,6 +3599,35 @@ describe("private OpenCode run control", () => {
       }
     });
 
+    // Codex review of #4681: a status answer the runtime sent malformed is definite, not transient,
+    // so the first prompt goes on after that one read instead of retrying to the bound.
+    it.each([
+      ["invalid JSON", new TextEncoder().encode("{not json")],
+      ["invalid UTF-8", Uint8Array.of(0x7b, 0xff, 0xfe, 0x7d)],
+    ])(
+      "goes on after one read when the runtime answers its status with %s",
+      async (_label, body) => {
+        const { fixture, runControl, activityLog } = await mcpFixture(
+          () =>
+            new Response(body, { status: 200, headers: { "content-type": "application/json" } }),
+        );
+        try {
+          await expect(
+            fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task"),
+          ).resolves.toBe(true);
+          await vi.waitFor(() => {
+            expect(runControl.promptBodies).toHaveLength(1);
+          });
+          expect(runControl.mcpStatusReads).toEqual([0]);
+          const [line] = readinessLines(activityLog);
+          expect(line).toMatchObject({ outcome: "unavailable", serverCount: 1 });
+          expect(line).not.toHaveProperty("failedReadCount");
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
     it("posts at once when the selected server already started", async () => {
       const { fixture, runControl, starting } = await mcpFixture(() => [
         mcpEntry("docs", "connected"),

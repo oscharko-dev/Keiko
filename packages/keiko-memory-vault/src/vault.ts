@@ -49,9 +49,6 @@ import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import {
   deleteMemoryRow,
   getMemoryRow,
-  getMemoryScopeRow,
-  appendConfirmingSourceRow,
-  listSharedSourceRows,
   getMemoryRowsByIds,
   backfillMemoryBodyHashes,
   insertMemoryRow,
@@ -131,7 +128,6 @@ import type {
   MemoryEmbeddingInput,
   MemoryEmbeddingRow,
   MemoryEvent,
-  MemoryConfirmingSourceOutcome,
   MemoryMetadata,
   MemoryForgottenStatement,
   MemoryUpdatePreImage,
@@ -698,7 +694,6 @@ type MemoryMutators = Pick<
   | "deleteMemory"
   | "deleteMemories"
   | "getMemory"
-  | "getMemoryScope"
   | "listMemoryScopes"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
@@ -997,7 +992,6 @@ type MemoryWriteOps = Pick<
 type MemoryReadOps = Pick<
   MemoryMutators,
   | "getMemory"
-  | "getMemoryScope"
   | "listMemoryScopes"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
@@ -1199,7 +1193,6 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
       for (const scope of scopes ?? []) gateMemoryScope(scope);
       return getMemoryRow(db, id, opts.cipher, scopes);
     },
-    getMemoryScope: (id): MemoryScope | undefined => getMemoryScopeRow(db, id),
     listMemoryScopes: (): readonly MemoryScope[] => listMemoryScopeRows(db),
     listMemoryCenterPage: (options): MemoryCenterPage => readMemoryCenterPage(db, opts, options),
     listMemoriesAcrossScopes: (scopes, options): readonly MemoryRecord[] => {
@@ -1625,12 +1618,6 @@ function buildStore(db: DatabaseSync, opts: ResolvedOptions): MemoryVaultStore {
     ...buildMemoryMutators(db, opts),
     ...buildEdgeAndEmbeddingOps(db, opts),
     ...buildTombstoneAndAccessOps(db, opts),
-    recordConfirmingSource: (id, sourceMessageId): MemoryConfirmingSourceOutcome =>
-      withSidecarHardening(opts, () =>
-        appendConfirmingSourceRow(db, id, sourceMessageId, opts.cipher, opts.now()),
-      ),
-    listSharedSourceMessageIds: (scope, sourceMessageIds, excludedIds): readonly string[] =>
-      listSharedSourceRows(db, scope, sourceMessageIds, excludedIds, opts.now()),
     recordLearnedConfirmation: (id, conversationId, position, nowMs): boolean =>
       withSidecarHardening(opts, () =>
         recordLearnedConfirmationRows(db, id, conversationId, position, nowMs),
