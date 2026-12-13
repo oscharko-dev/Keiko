@@ -5682,7 +5682,7 @@ describe("CodingRuntimeOrchestrator", () => {
       runId: "run-1",
     });
     await f.orchestrator.startupReconcile();
-    await expect(f.orchestrator.admitWorkspaceSelection(correlationId)).resolves.toBe(false);
+    await expect(f.orchestrator.admitWorkspaceSelection(correlationId)).resolves.toBeUndefined();
     await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
     expect(f.orchestrator.workspaceSelectionRefused(correlationId)).toBe(false);
     f.manager.health.mockReturnValue({ status: "ready", activeRunId: "run-9" });
@@ -11455,6 +11455,35 @@ describe("native session continuity requested by a start", () => {
       expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
     });
 
+    // Codex review of #4681: an admitted workspace selection reserves this Workbench until its
+    // pointer has settled, so no run starts on the old workspace while activation is under way.
+    it("refuses every start of this Workbench while an admitted selection is reserved", async () => {
+      const f = fixtureFrom({ activeRoot: () => ACTIVE_REPOSITORY_ROOT });
+      const release = await f.orchestrator.admitWorkspaceSelection();
+      if (release === undefined) throw new Error("expected the selection to be admitted");
+      try {
+        expect(await f.orchestrator.start(start)).toMatchObject({
+          ok: false,
+          failureCode: "workspace-selection-mismatch",
+        });
+        expect(f.manager.start).not.toHaveBeenCalled();
+      } finally {
+        release();
+        release();
+      }
+      expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    });
+
+    it("makes a due scheduled wake wait, not miss, while a selection is reserved", async () => {
+      const f = fixtureFrom({ activeRoot: () => ACTIVE_REPOSITORY_ROOT });
+      const host = f.orchestrator.scheduledWakeHost();
+      const release = await f.orchestrator.admitWorkspaceSelection();
+      if (release === undefined) throw new Error("expected the selection to be admitted");
+      expect(host.blocked()).toBe("run-active");
+      release();
+      expect(host.blocked()).toBeUndefined();
+    });
+
     // Codex review of #4681: the lease was checked on the source repository, so a managed task in
     // its own worktree could not start while the Git Client switched the source checkout.
     it("starts in a task's own worktree while the Git Client switches its source checkout", async () => {
@@ -11902,7 +11931,7 @@ describe("post-completion undo window", () => {
     );
     await run.f.orchestrator.start(start);
 
-    await expect(run.f.orchestrator.admitWorkspaceSelection()).resolves.toBe(false);
+    await expect(run.f.orchestrator.admitWorkspaceSelection()).resolves.toBeUndefined();
     expect(run.f.manager.stop).not.toHaveBeenCalled();
     run.finish("succeeded");
     await settled(run, "succeeded");
@@ -11914,7 +11943,9 @@ describe("post-completion undo window", () => {
       runId: "run-1",
     });
 
-    await expect(run.f.orchestrator.admitWorkspaceSelection()).resolves.toBe(true);
+    const release = await run.f.orchestrator.admitWorkspaceSelection();
+    expect(release).toBeTypeOf("function");
+    release?.();
     expect(run.commitRevert).toHaveBeenCalledWith("run-1");
     expect(run.f.manager.stop).toHaveBeenCalledWith("run-1", "succeeded");
     expect(windowLines(run).at(-1)).toMatchObject({

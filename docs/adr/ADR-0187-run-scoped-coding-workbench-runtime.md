@@ -43,7 +43,11 @@ refused: pausing it, handing it off, or switching the branch of a shared Local c
 branch change of a shared Local checkout (the Git Client's switch and a run's governed task branch)
 takes one claim on that checkout (`workbench-checkout.ts`): it is refused while another slot's run
 uses the checkout and held until the change has settled, so no slot starts in, selects or switches
-that checkout meanwhile. A separate worktree is another checkout.
+that checkout meanwhile. A separate worktree is another checkout. A workspace selection in a slot
+(activation, resume, a Local or folder selection, clearing the pointer, abandoning the active
+workspace) reserves that slot from its admission until its last write: every start of that slot is
+refused meanwhile, so no run begins on the old workspace while the pointer is still moving, and the
+pointer write rechecks the slot's own run in its critical section.
 
 This step changes nothing for one Workbench, and the seam is the only place that knows that more
 than one Workbench exists.

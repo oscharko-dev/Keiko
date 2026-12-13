@@ -491,7 +491,11 @@ describe("GET /api/task-workspaces/:workspaceId", () => {
 });
 
 interface LocalRouteFixture {
-  readonly admitWorkspaceSelection: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
+  readonly admitWorkspaceSelection: ReturnType<
+    typeof vi.fn<() => Promise<(() => void) | undefined>>
+  >;
+  /** Admitted selections whose reservation has not been released yet. */
+  readonly reserved: () => number;
   readonly getActive: ReturnType<typeof vi.fn<WorkspaceLifecycleService["getActive"]>>;
   readonly selectLocal: ReturnType<
     typeof vi.fn<NonNullable<WorkspaceLifecycleService["selectLocal"]>>
@@ -523,7 +527,18 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
   });
   const selectLocal = vi.fn(lifecycle.selectLocal);
   const getActive = vi.fn(lifecycle.getActive);
-  const admitWorkspaceSelection = vi.fn(() => Promise.resolve(!hasLiveRun()));
+  // Models the orchestrator's reservation: an admitted selection counts until its release runs.
+  let reserved = 0;
+  const admitWorkspaceSelection = vi.fn((): Promise<(() => void) | undefined> => {
+    if (hasLiveRun()) return Promise.resolve(undefined);
+    reserved += 1;
+    let released = false;
+    return Promise.resolve((): void => {
+      if (released) return;
+      released = true;
+      reserved -= 1;
+    });
+  });
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "debug" }));
   await rebuild({
@@ -537,7 +552,14 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
       hasLiveRun: vi.fn(() => true),
     } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
   });
-  return { selectLocal, getActive, sink, pointer, admitWorkspaceSelection };
+  return {
+    selectLocal,
+    getActive,
+    sink,
+    pointer,
+    admitWorkspaceSelection,
+    reserved: (): number => reserved,
+  };
 }
 
 function postLocal(
@@ -1305,6 +1327,87 @@ describe("lifecycle actions under a live run", () => {
       expect(fixture.pointer.get()?.workspaceId).toBe(active);
     },
   );
+
+  function activateRequest(workspaceId: string, acquireLock = false): Promise<Response> {
+    return browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({ workspaceId, requestedBy: "u", acquireLock }),
+    });
+  }
+
+  it.each(["activate", "resume"])(
+    "holds this Workbench's selection reservation until the %s has moved the pointer",
+    async (entry) => {
+      const { fixture, other } = await liveRunFixture();
+      if (entry === "resume") expect((await act(other, "pause")).status).toBe(200);
+      const repositoryId = await repositoryIdOf(other);
+      const lockRequests = vi.spyOn(__twMutex, "runExclusive");
+      let response: Promise<Response> | undefined;
+      await __twMutex.runExclusive([activePointerKey(repositoryId)], async () => {
+        response = entry === "resume" ? act(other, "resume") : activateRequest(other, true);
+        await vi.waitFor(() => {
+          expect(
+            lockRequests.mock.calls.filter(([keys]) =>
+              keys.includes(activePointerKey(repositoryId)),
+            ),
+          ).toHaveLength(2);
+        });
+        // Activation has already run; the pointer still waits. Every start of this Workbench is
+        // refused while the reservation holds, so no run can begin on the old workspace now.
+        expect(fixture.reserved()).toBe(1);
+      });
+      lockRequests.mockRestore();
+      if (response === undefined) throw new Error("expected the switch request");
+      expect((await response).status).toBe(200);
+      expect(fixture.pointer.get()?.workspaceId).toBe(other);
+      expect(fixture.reserved()).toBe(0);
+    },
+  );
+
+  it("refuses an activation before it changes the target or takes its lock when this Workbench's run is live", async () => {
+    const { fixture, active, other, setRunning } = await liveRunFixture();
+    expect((await act(other, "pause")).status).toBe(200);
+    setRunning(true);
+    const response = await activateRequest(other, true);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+    const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${other}`);
+    const instance = ((await read.json()) as { instance: WorkspaceInstance }).instance;
+    expect(instance.lifecycleState).toBe("paused");
+    expect(instance.lock).toBeNull();
+    expect(fixture.reserved()).toBe(0);
+  });
+
+  it("releases the reservation of a clear, a Local reselect and a refused switch", async () => {
+    const { fixture, other, setRunning } = await liveRunFixture();
+    const cleared = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+      method: "DELETE",
+      headers: csrfHeaders(),
+    });
+    expect(cleared.status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()).toBeUndefined();
+    expect(fixture.reserved()).toBe(0);
+    // A refusal at the pointer write (the belt-and-braces recheck) still releases it.
+    const repositoryId = await repositoryIdOf(other);
+    await __twMutex.runExclusive([activePointerKey(repositoryId)], async () => {
+      const pending = activateRequest(other);
+      await vi.waitFor(() => {
+        expect(fixture.reserved()).toBe(1);
+      });
+      setRunning(true);
+      await Promise.resolve();
+      void pending.then(async (answered) => {
+        expect(answered.status).toBe(409);
+        await answered.body?.cancel();
+      });
+    });
+    await vi.waitFor(() => {
+      expect(fixture.reserved()).toBe(0);
+    });
+  });
 
   it.each(["activate", "resume"])(
     "moves the pointer on %s when no run starts while it awaits the pointer lock",

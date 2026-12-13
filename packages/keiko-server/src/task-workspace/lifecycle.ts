@@ -550,6 +550,9 @@ async function setActiveImpl(
   // requestedBy is persisted as the active-pointer `setBy`; reject control/zero-width/bidi here so the
   // operator-visible pointer can never carry a spoofed actor name.
   assertSafeFieldValue(request.requestedBy, "requestedBy");
+  // The caller's check before anything changes, so a refusal leaves the target and its lock as
+  // they were; it runs again right before the pointer write (see SetActiveWorkspaceRequest).
+  request.admit?.();
   // Delegate the lifecycle walk (paused/active → active, drift + lock checks, persistence, evidence)
   // to the #445 service. That call already serializes on the target's `ws:` key (#449, ADR-0093 D1), so
   // we must NOT re-acquire `ws:` here — the in-process mutex is not reentrant. Only on success do we
