@@ -512,9 +512,9 @@ function runDirectTransition(
       validation.reasons,
     );
   }
-  // The last check before the write, with no await in between: nothing can claim the workspace
+  // The write guard's last check, with no await before the write: nothing can claim the workspace
   // after it admits the transition.
-  request.admit?.();
+  request.admit?.({ kind: "workspace-transition", workspaceId: instance.workspaceId });
   const fromState = instance.lifecycleState;
   const persisted = ctx.deps.store.upsert({
     ...instance,
@@ -550,9 +550,9 @@ async function setActiveImpl(
   // requestedBy is persisted as the active-pointer `setBy`; reject control/zero-width/bidi here so the
   // operator-visible pointer can never carry a spoofed actor name.
   assertSafeFieldValue(request.requestedBy, "requestedBy");
-  // The caller's check before anything changes, so a refusal leaves the target and its lock as
-  // they were; it runs again right before the pointer write (see SetActiveWorkspaceRequest).
-  request.admit?.();
+  // The write guard before anything changes, so a refusal leaves the target and its lock as they
+  // were; it runs again right before the pointer write (see SetActiveWorkspaceRequest).
+  request.admit?.({ kind: "pointer" });
   // Delegate the lifecycle walk (paused/active → active, drift + lock checks, persistence, evidence)
   // to the #445 service. That call already serializes on the target's `ws:` key (#449, ADR-0093 D1), so
   // we must NOT re-acquire `ws:` here — the in-process mutex is not reentrant. Only on success do we
@@ -586,8 +586,8 @@ async function setActiveImpl(
         );
       }
       assertBindableManagedPath(ctx, current);
-      // The caller's last check, right before the pointer moves (see SetActiveWorkspaceRequest).
-      request.admit?.();
+      // The write guard's last check, right before the pointer moves (see SetActiveWorkspaceRequest).
+      request.admit?.({ kind: "pointer" });
       return ctx.deps.activePointerStore.set({
         workspaceId: current.workspaceId,
         setBy: request.requestedBy,
@@ -737,6 +737,7 @@ export function createWorkspaceLifecycleService(
         : deps.store.getById(pointer.workspaceId)?.repositoryRoot;
     },
     clearActive: (): void => {
+      // The server's write guard runs in the guarded lifecycle right before this call.
       deps.activePointerStore.clear();
     },
     // pause / handoff are direct transitions on one instance — serialized under its `ws:` key (#449,

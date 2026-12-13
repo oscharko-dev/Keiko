@@ -3,6 +3,7 @@ import type { AppWindow, Connection } from "../windows/types";
 import { MAX_WORKSPACE_WINDOWS, sanitizePersistedWorkspace } from "./workspace-persistence";
 import {
   NO_PARKED_WORKSPACE,
+  distinctParkedWorkspace,
   mergeParkedWorkspace,
   parkOverLimit,
   pruneParkedConnections,
@@ -115,5 +116,60 @@ describe("parked Chats", () => {
     expect(withoutParkedConnections(parked, new Set(["c1"])).conns.map((c) => c.id)).toEqual([
       "c2",
     ]);
+  });
+
+  // A new window's id comes from the open canvas alone, so it can take a parked Chat's id. Every
+  // place where open and parked meet (persistence, reopening, teardown, pruning) must keep both.
+  describe("a parked Chat whose id an open window of another Chat took", () => {
+    const open = [win("chat-x", 5, "chat", { chatId: "new" }), win("files-1", 6, "files")];
+    const parked = {
+      wins: [win("chat-x", 1, "chat", { chatId: "old" })],
+      conns: [conn("files-1~chat-x", "files-1", "chat-x")],
+    };
+
+    it("moves to a free id with its connections", () => {
+      const distinct = distinctParkedWorkspace(open, parked);
+      expect(distinct.wins).toEqual([win("chat-x-p1", 1, "chat", { chatId: "old" })]);
+      expect(distinct.conns).toEqual([conn("files-1~chat-x-p1", "files-1", "chat-x-p1")]);
+      expect(distinctParkedWorkspace([], parked)).toBe(parked);
+    });
+
+    it("survives the persisted layout next to the open window", () => {
+      const merged = mergeParkedWorkspace(open, [], parked);
+      const persisted = sanitizePersistedWorkspace(merged.wins, merged.conns);
+      expect(persisted.wins.map((w) => [w.id, w.cfg["chatId"], w.parked === true])).toEqual([
+        ["chat-x", "new", false],
+        ["files-1", undefined, false],
+        ["chat-x-p1", "old", true],
+      ]);
+      expect(persisted.conns.map((c) => c.id)).toEqual(["files-1~chat-x-p1"]);
+    });
+
+    it("is reopened, not dropped as open again", () => {
+      const change = reopenParked(open, parked, 5);
+      expect(change?.reopened.wins.map((w) => w.id)).toEqual(["chat-x-p1"]);
+      expect(change?.reopened.conns.map((c) => c.id)).toEqual(["files-1~chat-x-p1"]);
+      expect(change?.parked).toEqual(NO_PARKED_WORKSPACE);
+    });
+
+    it("keeps its new id while the limit holds it parked", () => {
+      const change = reopenParked([...open, win("chat-y", 7)], parked, 2);
+      expect(change?.reopened).toEqual(NO_PARKED_WORKSPACE);
+      expect(change?.parked.wins.map((w) => w.id)).toEqual(["chat-x-p1"]);
+    });
+
+    it("is torn down under its own id, never as the open window", () => {
+      const index = workspaceTeardownIndex(new Map(open.map((w) => [w.id, w])), new Map(), parked);
+      expect(index.winsById.get("chat-x")?.cfg["chatId"]).toBe("new");
+      expect(index.winsById.get("chat-x-p1")?.cfg["chatId"]).toBe("old");
+      expect(index.connsByEndpoint.get("chat-x")).toBeUndefined();
+      expect(index.connsByEndpoint.get("files-1")?.map((c) => c.b)).toEqual(["chat-x-p1"]);
+    });
+
+    it("keeps its edge when pruning, under the new id", () => {
+      expect(pruneParkedConnections(parked, open).conns.map((c) => c.id)).toEqual([
+        "files-1~chat-x-p1",
+      ]);
+    });
   });
 });

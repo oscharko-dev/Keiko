@@ -98,9 +98,10 @@ interface MutateArgs {
   readonly parallelSessionLimit?: (() => number) | undefined;
   /**
    * Windows the canvas may still hold: the persisted-layout cap less the parked Chats the same
-   * layout carries (workspaceParking.ts). Defaults to the cap.
+   * layout carries (`workspaceWindowCapacity`, workspaceParking.ts). Required, so no way of opening
+   * a window can admit it against the bare cap and push a parked Chat off the saved layout.
    */
-  readonly windowCapacity?: (() => number) | undefined;
+  readonly windowCapacity: () => number;
   readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
   readonly zc: RefObject<number>;
   readonly worldVP: () => ViewportWorld | null;
@@ -397,7 +398,7 @@ function parallelSessionLimitOf(args: Pick<MutateArgs, "parallelSessionLimit">):
  * it matches the open windows the person sees.
  */
 function openWindowCapacity(args: Pick<MutateArgs, "windowCapacity">): number {
-  return args.windowCapacity?.() ?? MAX_WORKSPACE_WINDOWS;
+  return args.windowCapacity();
 }
 
 /** Whether the canvas is full: every open window plus every parked Chat counts (see MutateArgs). */

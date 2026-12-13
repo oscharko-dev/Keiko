@@ -9,6 +9,7 @@ import { registerWindowRender } from "./WindowsRegistry";
 import { subText } from "./connectionUtils";
 import { WindowFrame } from "./WindowFrame";
 import type { AppWindow } from "./types";
+import { MAX_WORKSPACE_WINDOWS } from "../hooks/workspace-persistence";
 
 const SCALE = "/manuals/Scale";
 const DISTINCT = "/manuals/Distinct";
@@ -36,7 +37,12 @@ function mutationProbe(initial: AppWindow): {
   const setWins: Dispatch<SetStateAction<AppWindow[] | null>> = (update): void => {
     windows = typeof update === "function" ? update(windows) : update;
   };
-  const mutations = makeMutations({ setWins, zc: { current: 1 }, worldVP: () => null });
+  const mutations = makeMutations({
+    windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+    setWins,
+    zc: { current: 1 },
+    worldVP: () => null,
+  });
   return {
     api: workspaceApiFixture({ update: mutations.update }),
     current: (): AppWindow => {

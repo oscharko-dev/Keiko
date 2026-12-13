@@ -425,7 +425,8 @@ export const createHandleLocalMutation = (
         workspace,
         command,
         approval,
-        seams,
+        // The route holds the claim across the whole switch, so the kernel takes none of its own.
+        seams: hold === undefined ? seams : { ...seams, checkoutClaimHeld: true },
         correlationId: ctx.correlationId,
       });
     } finally {

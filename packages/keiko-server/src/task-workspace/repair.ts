@@ -602,6 +602,9 @@ async function repairLocked(
   // requiresLock:true). executeRepairAndFinalize persists its own terminal lock state and releases the
   // repair lock in a finally.
   const fromState = reconciled.lifecycleState;
+  // The write guard, after the last await and before the first write: no Workbench's run loses its
+  // workspace to the repair (parallel Workbenches, 2026-12-12).
+  request.admit?.({ kind: "workspace-transition", workspaceId: reconciled.workspaceId });
   const locked = ctx.deps.store.upsert({
     ...reconciled,
     lock: makeRepairLock(ctx, request.requestedBy, nowMs),

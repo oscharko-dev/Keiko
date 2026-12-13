@@ -227,7 +227,13 @@ import {
 } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
 import { newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
-import { createTaskBranchCheckoutClaim, workbenchRunCheckout } from "./workbench-checkout.js";
+import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
+import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
+import {
+  createTaskBranchCheckoutClaim,
+  registerWorkbenchRunCheckouts,
+  workbenchRunCheckout,
+} from "./workbench-checkout.js";
 import {
   activatedModelsOf,
   createModelActivationMemory,
@@ -5497,59 +5503,6 @@ function gatewayOutcomeFailureCode(
   return {};
 }
 
-// A selection (Local checkout, folder) ends the previous workspace's safe activity like any switch.
-function purgingSelection<Request, Result>(
-  select: ((request: Request) => Result) | undefined,
-  purge: () => void,
-): ((request: Request) => Result) | undefined {
-  return select === undefined
-    ? undefined
-    : (request): Result => {
-        purge();
-        return select(request);
-      };
-}
-
-function activityAwareWorkspaceLifecycle(
-  lifecycle: WorkspaceLifecycleService | undefined,
-  projection: CodingSafeActivityProjection | undefined,
-): WorkspaceLifecycleService | undefined {
-  if (lifecycle === undefined || projection === undefined) return lifecycle;
-  const purge = (): void => {
-    projection.purgeAll("workspace-switch");
-  };
-  return {
-    list: lifecycle.list,
-    listAll: lifecycle.listAll,
-    selectable: lifecycle.selectable,
-    getActive: lifecycle.getActive,
-    activeWorkspaceId: lifecycle.activeWorkspaceId,
-    activeRepositoryRoot: lifecycle.activeRepositoryRoot,
-    selectLocal: purgingSelection(lifecycle.selectLocal, purge),
-    selectFolder: purgingSelection(lifecycle.selectFolder, purge),
-    setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> => {
-      purge();
-      return lifecycle.setActive(request);
-    },
-    clearActive: (): void => {
-      purge();
-      lifecycle.clearActive();
-    },
-    pause: (request): ReturnType<WorkspaceLifecycleService["pause"]> => {
-      purge();
-      return lifecycle.pause(request);
-    },
-    resume: (request): ReturnType<WorkspaceLifecycleService["resume"]> => {
-      purge();
-      return lifecycle.resume(request);
-    },
-    prepareHandoff: (request): ReturnType<WorkspaceLifecycleService["prepareHandoff"]> => {
-      purge();
-      return lifecycle.prepareHandoff(request);
-    },
-  };
-}
-
 interface UiHandlerRuntimeServices {
   readonly gitChangeSnapshotService: GitChangeSnapshotService;
   readonly dapRuntime: DapRuntimeReference;
@@ -5734,10 +5687,15 @@ function finishAssembledUiHandlerDeps(
   installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
   installCodingGitHubPods(deps, runtimeArgs.codingGitHubPods);
   installLauncherBrowserClose(deps);
-  return installWorkbenchSlotDeps(
-    services,
-    installConversationReadinessInitialization(installChatToolCatalogs(deps, runtimeArgs.options)),
-    prDescriptionGeneration,
+  // Every Workbench's lifecycle and repair service passes the one workspace write guard.
+  return installWorkspaceWriteGuards(
+    installWorkbenchSlotDeps(
+      services,
+      installConversationReadinessInitialization(
+        installChatToolCatalogs(deps, runtimeArgs.options),
+      ),
+      prDescriptionGeneration,
+    ),
   );
 }
 
@@ -5957,6 +5915,8 @@ function assembleUiHandlerRuntimeServices(
     workbenchLiveSchedules: new Map(),
     workbenchRunCheckouts: new Map(),
   };
+  // Git paths without a dependency view (the kernel's own branch switch) read the same roster.
+  registerWorkbenchRunCheckouts(shared.workbenchRunCheckouts);
   const primary = buildWorkbenchSlotServices(args, shared, 0);
   return {
     dapRuntime,
@@ -7684,6 +7644,9 @@ function runtimeStartConfirmationConsumer(
   return activated ? createAuthenticatedSessionStartConfirmationPlane() : undefined;
 }
 
+// The primary Workbench's slot input, shared rather than rebuilt per call.
+const PRIMARY_RUNTIME_SLOT: RuntimeSlotInput = { workbenchSlot: 0 };
+
 function productionRuntimeResolver(
   args: UiHandlerRuntimeAssemblyArgs,
   commandRunner: PeripheralManagers["commandRunner"],
@@ -7691,7 +7654,7 @@ function productionRuntimeResolver(
   editorSettingsControl: PeripheralManagers["editorSettingsControl"],
   runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">,
   deploymentCeiling: CodingWorkbenchMode,
-  slot: RuntimeSlotInput = { workbenchSlot: 0 },
+  slot: RuntimeSlotInput = PRIMARY_RUNTIME_SLOT,
 ): ProductionRuntimeComposition {
   const { workspaceLifecycle, managedTaskWorkspaceRoot } = args.bundle;
   if (workspaceLifecycle === undefined || managedTaskWorkspaceRoot === undefined) {

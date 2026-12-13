@@ -15,7 +15,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import type {
   WorkspaceCleanupMode,
-  WorkspaceInstance,
   WorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts";
 import { errorBody, type RouteContext, type RouteResult } from "../routes.js";
@@ -28,12 +27,6 @@ import {
 } from "./activity-log.js";
 import { isRegisteredLocalRoot } from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
-import {
-  logWorkbenchCheckoutRefused,
-  runUsesWorkspace,
-  sameCheckout,
-  workbenchCheckoutHeld,
-} from "../workbench-checkout.js";
 import { assertSafeFieldValue } from "./field-safety.js";
 import { IssueProvisioningError, issueProvisioningBase } from "./issueProvisioning.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
@@ -471,10 +464,6 @@ export async function handleSetActiveTaskWorkspace(
           requestedBy,
           acquireLock: body.acquireLock === true,
           correlationId: ctx.correlationId,
-          // Belt and braces: the pointer write rechecks this Workbench's run in its critical section.
-          admit: () => {
-            refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
-          },
         }),
       );
       return {
@@ -532,83 +521,6 @@ async function withAdmittedSelection<T>(
   } finally {
     release();
   }
-}
-
-/**
- * Parallel Coding Workbenches (owner decision 2026-12-12): another Workbench may work in the same
- * workspace, so a change that would take it from under that Workbench's live run (a pause, a
- * handoff, a branch switch of a shared checkout) is refused while the run executes or awaits its
- * recovery. A settled run that only holds its runtime does not refuse it.
- */
-function workbenchRunsIn(
-  deps: UiHandlerDeps,
-  holds: (instance: WorkspaceInstance) => boolean,
-  includeSelected: boolean,
-): boolean {
-  const roster = deps.workbenchSlotRoster?.() ?? [deps];
-  return roster.some((view) => {
-    const orchestrator = view.codingRuntimeOrchestrator;
-    if (orchestrator === undefined) return false;
-    if (!includeSelected && orchestrator === deps.codingRuntimeOrchestrator) return false;
-    const workspaceId = view.workspaceLifecycle?.activeWorkspaceId();
-    if (workspaceId === undefined) return false;
-    const instance = view.workspaceProvisioning?.getInstance(workspaceId);
-    if (instance === undefined || !holds(instance)) return false;
-    return runUsesWorkspace(orchestrator.workspaceSelectionBlock());
-  });
-}
-
-function refuseWhileAnotherWorkbenchRuns(
-  deps: UiHandlerDeps,
-  holds: (instance: WorkspaceInstance) => boolean,
-): void {
-  if (workbenchRunsIn(deps, holds, false)) {
-    throw new TaskWorkspaceError(
-      "RUN_ACTIVE",
-      "A coding run in another Workbench is still using this workspace.",
-    );
-  }
-}
-
-/**
- * The selected Workbench's own run, checked again in the same synchronous turn as the selection it
- * guards: `readInPlaceSelection` checks it before returning, but its caller resumes only after
- * further microtasks, in which a start in this Workbench could claim the workspace.
- */
-function refuseWhileSelectedWorkbenchRuns(
-  deps: UiHandlerDeps,
-  correlationId: string | undefined,
-): void {
-  if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(correlationId) === true) {
-    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
-  }
-}
-
-/**
- * A Local selection checks out its branch in the shared checkout (owner decision 2026-12-12), so it
- * is refused while another Workbench's run works there on another branch, or while a Git Client
- * branch switch holds the checkout. The caller runs this in the same synchronous turn as the
- * checkout it guards, after its last await, so neither side can slip in between.
- */
-function refuseSharedCheckoutSwitch(
-  deps: UiHandlerDeps,
-  selection: { readonly realRoot: string; readonly branch: string },
-  correlationId: string | undefined,
-): void {
-  const { realRoot, branch } = selection;
-  refuseWhileAnotherWorkbenchRuns(
-    deps,
-    (instance) =>
-      instance.executionLocation === "local" &&
-      sameCheckout(instance.repositoryRoot, realRoot) &&
-      instance.taskBranch !== branch,
-  );
-  if (!workbenchCheckoutHeld(realRoot)) return;
-  logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
-  throw new TaskWorkspaceError(
-    "LOCK_CONTENTION",
-    "The Git Client is switching this checkout's branch. Try again once it has finished.",
-  );
 }
 
 interface InPlaceSelection {
@@ -763,7 +675,7 @@ export async function handleSelectLocalCheckout(
       try {
         if (selection.current !== undefined)
           return { status: 200, body: redacted(deps, { active: selection.current }) };
-        const active = selectLocalCheckout(ctx, deps, selectLocal, selection);
+        const active = selectLocalCheckout(ctx, selectLocal, selection);
         return { status: 200, body: redacted(deps, { active }) };
       } finally {
         selection.release();
@@ -772,17 +684,17 @@ export async function handleSelectLocalCheckout(
   );
 }
 
-/** The synchronous Local selection itself, after the selection's last await (see the caller). */
+/**
+ * The synchronous Local selection itself, after the selection's last await. The server's write
+ * guard (`workspace-write-guard.ts`) runs inside `selectLocal`, right before the switch.
+ */
 function selectLocalCheckout(
   ctx: RouteContext,
-  deps: UiHandlerDeps,
   selectLocal: NonNullable<WorkspaceLifecycleService["selectLocal"]>,
   selection: InPlaceSelection,
 ): ActiveWorkspaceView {
   const { body, realRoot, requestedBy } = selection;
   const branch = requireSafeField(body.branch, "branch");
-  refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
-  refuseSharedCheckoutSwitch(deps, { realRoot, branch }, ctx.correlationId);
   try {
     return selectLocal({
       root: realRoot,
@@ -825,7 +737,6 @@ export async function handleSelectFolderWorkspace(
         if (selection.current !== undefined)
           return { status: 200, body: redacted(deps, { active: selection.current }) };
         const { realRoot, requestedBy } = selection;
-        refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
         const active = selectFolder({
           root: realRoot,
           requestedBy,
@@ -862,11 +773,9 @@ export function handleClearActiveTaskWorkspace(
       // is the way out of that drift. Left in place, the old binding would come back with its
       // directory (#4667).
       if (guard.activeWorkspaceId() !== undefined) {
-        // Cleared in the same synchronous turn as the Workbench's own last run check, while the
-        // reservation still refuses every start.
+        // The write guard runs right before the clear, while the reservation refuses every start.
         await withAdmittedSelection(deps, ctx.correlationId, () => {
-          refuseWhileSelectedWorkbenchRuns(deps, ctx.correlationId);
-          guard.clearActive();
+          guard.clearActive({ correlationId: ctx.correlationId });
         });
       }
       return { status: 200, body: redacted(deps, { active: null }) };
@@ -877,31 +786,6 @@ export function handleClearActiveTaskWorkspace(
 type LifecycleAction = (
   request: WorkspaceLifecycleActionRequest,
 ) => Promise<{ readonly instance: unknown; readonly binding: unknown }>;
-
-/**
- * The last check of a lifecycle action, run by the lifecycle in the same synchronous turn as its
- * write. A pause or a handoff is refused while any Workbench's run works in the workspace (checked
- * inside the workspace's critical section, so a run that starts while the transition waits for the
- * lock still refuses it). A resume moves the selected Workbench's pointer, so it rechecks that
- * Workbench's own run inside the pointer's critical section.
- */
-function lifecycleAdmission(
-  deps: UiHandlerDeps,
-  operation: "pause" | "resume" | "handoff",
-  workspaceId: string,
-  correlationId: string | undefined,
-): () => void {
-  if (operation === "resume") {
-    return () => {
-      refuseWhileSelectedWorkbenchRuns(deps, correlationId);
-    };
-  }
-  return () => {
-    if (workbenchRunsIn(deps, (instance) => instance.workspaceId === workspaceId, true)) {
-      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
-    }
-  };
-}
 
 async function runLifecycleAction(
   ctx: RouteContext,
@@ -930,8 +814,8 @@ async function runLifecycleAction(
         ? await admitWorkspaceSelection(deps, ctx.correlationId)
         : noReservation;
       try {
-        const admit = lifecycleAdmission(deps, operation, request.workspaceId, ctx.correlationId);
-        const result = await pick(guard)({ ...request, admit });
+        // The server's write guard runs inside the lifecycle, right before the transition's write.
+        const result = await pick(guard)(request);
         return {
           status: 200,
           body: redacted(deps, { instance: result.instance, binding: result.binding }),

@@ -345,12 +345,17 @@ export async function runTaskBranch(input: RuntimeGitBranchInput): Promise<Codin
   // the step has settled, so no other Workbench starts in it, selects it or switches it meanwhile.
   const claim = input.port?.claimCheckout?.(input.context.correlationId);
   if (claim === "refused") return branchResult("blocked", "preflight-block", name);
+  // The kernel's switches run under this claim, so it takes none of its own.
+  const held: RuntimeGitBranchInput =
+    claim === undefined
+      ? input
+      : { ...input, execution: { ...input.execution, checkoutClaimHeld: true } };
   try {
-    const existing = await existingBranch(input);
+    const existing = await existingBranch(held);
     if (existing === "elsewhere") return branchResult("blocked", "branch-exists", name);
-    const stepped = await createAndSwitch(input, existing);
+    const stepped = await createAndSwitch(held, existing);
     if (!stepped.done) return stepped.result;
-    return await adoptOrRestore(input);
+    return await adoptOrRestore(held);
   } finally {
     claim?.();
   }

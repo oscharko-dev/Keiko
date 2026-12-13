@@ -115,6 +115,58 @@ export function claimWorkbenchCheckout(
   return release;
 }
 
+/**
+ * Every Workbench's `workbenchRunCheckout` reader, by slot, as the server composed them. Git paths
+ * that hold no dependency view (the Git kernel's own branch switch, a Chat's pull-request switch)
+ * read which checkouts runs use through it. One server composes one roster; a later composition (a
+ * test server) replaces it, and a disposed one takes it back.
+ */
+let registeredRunCheckouts: ReadonlyMap<number, () => string | undefined> = new Map();
+
+export function registerWorkbenchRunCheckouts(
+  readers: ReadonlyMap<number, () => string | undefined>,
+): () => void {
+  registeredRunCheckouts = readers;
+  return (): void => {
+    if (registeredRunCheckouts === readers) registeredRunCheckouts = new Map();
+  };
+}
+
+/** Whether a registered Workbench's run other than `ownSlot`'s uses this checkout. */
+export function registeredRunsInCheckout(
+  repositoryRoot: string,
+  ownSlot: number | undefined,
+): boolean {
+  return [...registeredRunCheckouts].some(([slot, read]) => {
+    if (slot === ownSlot) return false;
+    const checkout = read();
+    return checkout !== undefined && sameCheckout(checkout, repositoryRoot);
+  });
+}
+
+/**
+ * Runs one branch change of a checkout under the shared-checkout claim, or answers `"refused"`
+ * without running it. For a caller that holds no claim of its own: the claim is taken and released
+ * around exactly this change.
+ */
+export async function withWorkbenchCheckoutClaim<Result>(
+  repositoryRoot: string,
+  correlationId: string | undefined,
+  change: () => Promise<Result>,
+): Promise<Result | "refused"> {
+  const claim = claimWorkbenchCheckout(
+    repositoryRoot,
+    (root) => registeredRunsInCheckout(root, undefined),
+    correlationId,
+  );
+  if (claim === "refused") return "refused";
+  try {
+    return await change();
+  } finally {
+    claim();
+  }
+}
+
 export interface TaskBranchCheckoutClaimInput {
   /** The Workbench whose run takes the claim; its own run is the one switching, never a peer. */
   readonly slot: number;

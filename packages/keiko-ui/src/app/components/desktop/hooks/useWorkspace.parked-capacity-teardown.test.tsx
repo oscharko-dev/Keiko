@@ -70,6 +70,18 @@ function Harness({
       <button type="button" onClick={() => ws.api.pasteCopiedWindows()}>
         paste
       </button>
+      <button type="button" onClick={() => ws.api.toggleTool("governedGit")}>
+        toggle tool
+      </button>
+      <button type="button" onClick={() => ws.api.setToolOpen("governedGit", true)}>
+        open tool
+      </button>
+      <button
+        type="button"
+        onClick={() => ws.api.openEditorFile({ root: "/repo", path: "src/a.ts" })}
+      >
+        open editor
+      </button>
       <output data-testid="wins">{JSON.stringify(ws.wins ?? [])}</output>
     </main>
   );
@@ -172,6 +184,66 @@ describe("parked Chats take a place of the layout's window cap", () => {
     await settle();
 
     expect(openWins()).toHaveLength(MAX_WORKSPACE_WINDOWS - 1);
+    expect(onWindowLimitReached).toHaveBeenCalledWith(MAX_WORKSPACE_WINDOWS - 1);
+    await waitFor(() =>
+      expect(storedWindows().some((stored) => stored.id === "chat-1" && stored.parked)).toBe(true),
+    );
+  });
+});
+
+// Every way a window opens is admitted against the same capacity (workspaceWindowCapacity): the
+// cap less the parked Chats. Each entry is pinned at the boundary on its own.
+describe("every way a window opens counts the parked Chats", () => {
+  function seedFullLayout(): void {
+    const fillers = Array.from({ length: MAX_WORKSPACE_WINDOWS - 2 }, (_unused, index) =>
+      files(`files-${String(index + 1)}`, index + 3),
+    );
+    seed([chat("chat-1", 1), chat("chat-2", 2), ...fillers]);
+  }
+
+  it.each(["toggle tool", "open tool", "open editor"])(
+    "refuses %s at the boundary and keeps the parked Chat",
+    async (action) => {
+      seedFullLayout();
+      const onWindowLimitReached = vi.fn();
+      render(<Harness limit={1} onWindowLimitReached={onWindowLimitReached} />);
+      await waitFor(() => expect(openWins()).toHaveLength(MAX_WORKSPACE_WINDOWS - 1));
+      mockWorkspaceRect();
+
+      fireEvent.click(screen.getByRole("button", { name: action }));
+      await settle();
+
+      expect(openWins()).toHaveLength(MAX_WORKSPACE_WINDOWS - 1);
+      expect(onWindowLimitReached).toHaveBeenCalledWith(MAX_WORKSPACE_WINDOWS - 1);
+      await waitFor(() =>
+        expect(storedWindows().some((stored) => stored.id === "chat-1" && stored.parked)).toBe(
+          true,
+        ),
+      );
+      expect(storedWindows()).toHaveLength(MAX_WORKSPACE_WINDOWS);
+    },
+  );
+
+  it("restores a cut window only into the room the parked Chats leave", async () => {
+    seedFullLayout();
+    const onWindowLimitReached = vi.fn();
+    render(<Harness limit={1} onWindowLimitReached={onWindowLimitReached} />);
+    await waitFor(() => expect(openWins()).toHaveLength(MAX_WORKSPACE_WINDOWS - 1));
+    mockWorkspaceRect();
+
+    fireEvent.click(screen.getByRole("button", { name: "select files" }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "cut" }));
+    await settle();
+    expect(openWins()).toHaveLength(MAX_WORKSPACE_WINDOWS - 2);
+    // Another window takes the freed place, so the cut window no longer fits.
+    fireEvent.click(screen.getByRole("button", { name: "add files" }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "paste" }));
+    await settle();
+
+    expect(openWins()).toHaveLength(MAX_WORKSPACE_WINDOWS - 1);
+    expect(openWins().some((open) => open.id === "files-1")).toBe(false);
     expect(onWindowLimitReached).toHaveBeenCalledWith(MAX_WORKSPACE_WINDOWS - 1);
     await waitFor(() =>
       expect(storedWindows().some((stored) => stored.id === "chat-1" && stored.parked)).toBe(true),

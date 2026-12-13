@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { request as httpRequest, type Server } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installWorkspaceWriteGuards } from "../workspace-write-guard.js";
 import type {
   WorkspaceBinding,
   WorkspaceInfo,
@@ -140,7 +141,9 @@ function baseDeps(override: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
 
 async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
   await closeServer();
-  deps = baseDeps({ codingAppSessionChannel: browser.channel, ...override });
+  deps = installWorkspaceWriteGuards(
+    baseDeps({ codingAppSessionChannel: browser.channel, ...override }),
+  );
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;
@@ -161,7 +164,7 @@ beforeEach(async () => {
   db = new DatabaseSync(":memory:");
   runMigrations(db);
   service = buildService();
-  deps = baseDeps({ codingAppSessionChannel: browser.channel });
+  deps = installWorkspaceWriteGuards(baseDeps({ codingAppSessionChannel: browser.channel }));
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;
@@ -1489,6 +1492,35 @@ describe("lifecycle actions under a live run", () => {
     }
     await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
     expect(fixture.selectLocal).toHaveBeenCalledOnce();
+  });
+
+  // Codex review of #4681: activating a stored Local checkout by id switches it in place, so it
+  // takes the same shared-checkout guard as the dedicated Local route.
+  it("refuses to activate a stored Local checkout by id while a Git Client switch holds it", async () => {
+    const { other } = await liveRunFixture();
+    execFileSync("git", ["branch", "feature"], { cwd: repoRoot });
+    const local = (await (
+      await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" })
+    ).json()) as { readonly active: { readonly instance: { readonly workspaceId: string } } };
+    const localId = local.active.instance.workspaceId;
+    expect((await activateRequest(other)).status).toBe(200);
+    const head = (): string =>
+      execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: repoRoot })
+        .toString()
+        .trim();
+    const release = holdWorkbenchCheckout(repoRoot);
+    try {
+      // The Git Client operation that holds the claim has moved HEAD and is still finishing.
+      execFileSync("git", ["checkout", "-q", "feature"], { cwd: repoRoot });
+      const refused = await activateRequest(localId);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ error: { code: "LOCK_CONTENTION" } });
+      expect(head()).toBe("feature");
+    } finally {
+      release?.();
+    }
+    expect((await activateRequest(localId)).status).toBe(200);
+    expect(head()).toBe("main");
   });
 
   // #4681: a pause or a handoff never touches a Local checkout, which other Workbenches may share

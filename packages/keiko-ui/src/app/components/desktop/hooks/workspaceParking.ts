@@ -59,6 +59,54 @@ export function splitParkedWorkspace(layout: WorkspaceLayout): {
   };
 }
 
+/** Whether a parked window shows the same Chat as an open window (it then has nothing to add). */
+function sameWindow(open: AppWindow, parked: AppWindow): boolean {
+  const identity = workspaceWindowIdentity(parked);
+  return identity !== undefined && identity === workspaceWindowIdentity(open);
+}
+
+function freeWindowId(id: string, taken: Set<string>): string {
+  let suffix = 1;
+  while (taken.has(`${id}-p${suffix.toString(36)}`)) suffix += 1;
+  const next = `${id}-p${suffix.toString(36)}`;
+  taken.add(next);
+  return next;
+}
+
+function renamedConnection(conn: Connection, renamed: ReadonlyMap<string, string>): Connection {
+  const a = renamed.get(conn.a) ?? conn.a;
+  const b = renamed.get(conn.b) ?? conn.b;
+  return a === conn.a && b === conn.b ? conn : { ...conn, id: `${a}~${b}`, a, b };
+}
+
+/**
+ * The single place where the open windows and the parked Chats meet. Window ids come from the open
+ * canvas alone, so a new window can take the id of a parked Chat; both must survive with their own
+ * connections. A parked Chat whose id an open window of ANOTHER Chat holds gets a free id (its
+ * connections follow); one that shows the same Chat as an open window stays as it is, and the
+ * persisted layout's identity rule drops it in favour of the open one.
+ */
+export function distinctParkedWorkspace(
+  openWins: readonly AppWindow[],
+  parked: ParkedWorkspace,
+): ParkedWorkspace {
+  const openById = new Map(openWins.map((win) => [win.id, win]));
+  const colliding = parked.wins.filter((win) => {
+    const open = openById.get(win.id);
+    return open !== undefined && !sameWindow(open, win);
+  });
+  if (colliding.length === 0) return parked;
+  const taken = new Set([...openById.keys(), ...parked.wins.map((win) => win.id)]);
+  const renamed = new Map(colliding.map((win) => [win.id, freeWindowId(win.id, taken)]));
+  return {
+    wins: parked.wins.map((win) => {
+      const id = renamed.get(win.id);
+      return id === undefined ? win : { ...win, id };
+    }),
+    conns: parked.conns.map((conn) => renamedConnection(conn, renamed)),
+  };
+}
+
 /** The layout as it is persisted: the open windows first, then the parked ones, marked. */
 export function mergeParkedWorkspace(
   wins: AppWindow[],
@@ -66,9 +114,10 @@ export function mergeParkedWorkspace(
   parked: ParkedWorkspace,
 ): WorkspaceLayout {
   if (parked.wins.length === 0) return { wins, conns };
+  const distinct = distinctParkedWorkspace(wins, parked);
   return {
-    wins: [...wins, ...parked.wins.map((win): AppWindow => ({ ...win, parked: true }))],
-    conns: [...conns, ...parked.conns],
+    wins: [...wins, ...distinct.wins.map((win): AppWindow => ({ ...win, parked: true }))],
+    conns: [...conns, ...distinct.conns],
   };
 }
 
@@ -104,11 +153,10 @@ export function parkOverLimit(
 }
 
 function alreadyOpen(wins: readonly AppWindow[]): (win: AppWindow) => boolean {
-  const ids = new Set(wins.map((win) => win.id));
   const identities = new Set(wins.map(workspaceWindowIdentity));
   return (win) => {
     const identity = workspaceWindowIdentity(win);
-    return ids.has(win.id) || (identity !== undefined && identities.has(identity));
+    return identity !== undefined && identities.has(identity);
   };
 }
 
@@ -119,17 +167,28 @@ function alreadyOpen(wins: readonly AppWindow[]): (win: AppWindow) => boolean {
  */
 export function reopenParked(
   wins: readonly AppWindow[],
-  parked: ParkedWorkspace,
+  current: ParkedWorkspace,
   parallelSessionLimit: number,
 ): ParkingChange | null {
-  if (parked.wins.length === 0) return null;
+  if (current.wins.length === 0) return null;
+  // A parked Chat whose id a different open window took comes back under a free id.
+  const parked = distinctParkedWorkspace(wins, current);
   const isOpen = alreadyOpen(wins);
   const candidates = parked.wins.filter((win) => !isOpen(win)).sort((a, b) => b.z - a.z);
   // A reopened Chat only moves from the parked list to the canvas, so the layout does not grow:
   // the canvas is bounded by the whole cap here, never by the parked places it is giving back.
-  const admitted = admitWorkspaceWindows(wins, candidates, parallelSessionLimit).admitted;
+  const admitted = admitWorkspaceWindows(
+    wins,
+    candidates,
+    parallelSessionLimit,
+    MAX_WORKSPACE_WINDOWS,
+  ).admitted;
   const stale = parked.wins.length - candidates.length;
-  if (admitted.length === 0 && stale === 0) return null;
+  if (admitted.length === 0 && stale === 0) {
+    return parked === current
+      ? null
+      : { parkedIds: new Set(), reopened: NO_PARKED_WORKSPACE, parked };
+  }
   const back = new Set(admitted.map((win) => win.id));
   const remaining = candidates.filter((win) => !back.has(win.id));
   const remainingIds = new Set(remaining.map((win) => win.id));
@@ -163,9 +222,10 @@ export interface WorkspaceTeardownIndex {
 export function workspaceTeardownIndex(
   winsById: ReadonlyMap<string, AppWindow>,
   connsByEndpoint: ReadonlyMap<string, readonly Connection[]>,
-  parked: ParkedWorkspace,
+  current: ParkedWorkspace,
 ): WorkspaceTeardownIndex {
-  if (parked.wins.length === 0) return { winsById, connsByEndpoint };
+  if (current.wins.length === 0) return { winsById, connsByEndpoint };
+  const parked = distinctParkedWorkspace([...winsById.values()], current);
   const allWins = new Map(winsById);
   for (const win of parked.wins) if (!allWins.has(win.id)) allWins.set(win.id, win);
   const allConns = new Map<string, Connection[]>();
@@ -196,9 +256,10 @@ export function withoutParkedConnections(
  * window it was never bound to. Each edge keeps only endpoints that are parked or open right now.
  */
 export function pruneParkedConnections(
-  parked: ParkedWorkspace,
+  current: ParkedWorkspace,
   openWins: readonly AppWindow[],
 ): ParkedWorkspace {
+  const parked = distinctParkedWorkspace(openWins, current);
   if (parked.conns.length === 0) return parked;
   const live = new Set([...openWins.map((win) => win.id), ...parked.wins.map((win) => win.id)]);
   const conns = parked.conns.filter((conn) => live.has(conn.a) && live.has(conn.b));

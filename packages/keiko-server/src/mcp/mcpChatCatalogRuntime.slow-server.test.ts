@@ -145,9 +145,9 @@ it("takes no catalog for a turn already stopped", async () => {
   const { deps } = fixture();
   const stop = new AbortController();
   stop.abort();
-  expect(await deps.mcpChatCatalog?.get("slow-mcp-prestopped", undefined, stop.signal)).toBe(
-    undefined,
-  );
+  expect(
+    await deps.mcpChatCatalog?.get("slow-mcp-prestopped", undefined, stop.signal),
+  ).toBeUndefined();
 });
 
 function chatMessage(chatId: string): ChatMessage {

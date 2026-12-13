@@ -9,7 +9,7 @@ import {
 // operation requires it), the "require manual intervention where needed" path (no mutation), and the
 // negative gates (not applicable, lock contention, unknown workspace, invalid strategy).
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rewriteGitPointerInPlace } from "../test-support/git-pointer-fixture.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -285,6 +285,35 @@ describe("recreate-worktree (AC3: retry provisioning)", () => {
     expect(existsSync(instance.managedWorktreePath)).toBe(true);
     expect(store.getById(instance.workspaceId)?.lifecycleState).toBe("active");
     expect(evidence.some((e) => e.json.includes('"operation": "repair"'))).toBe(true);
+  });
+});
+
+// Parallel Coding Workbenches (owner decision 2026-12-12): the server's write guard runs right
+// before the repair changes the workspace, so a refusal leaves the row as it was.
+describe("the workspace write guard on a repair", () => {
+  it("refuses before the repair changes the workspace and names the workspace it guards", async () => {
+    const instance = await provisionTask("t-guard");
+    rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+    const admit = vi.fn(() => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(
+      () =>
+        repairService().repair({
+          workspaceId: instance.workspaceId,
+          requestedBy: "u",
+          strategy: "recreate-worktree",
+          operatorApproved: true,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: instance.workspaceId,
+    });
+    expect(store.getById(instance.workspaceId)?.lock ?? null).toBeNull();
+    expect(existsSync(instance.managedWorktreePath)).toBe(false);
   });
 });
 

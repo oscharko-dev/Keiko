@@ -621,38 +621,23 @@ function setActiveWithLocal(
       "LOCK_CONTENTION",
       "Local checkouts do not acquire managed locks.",
     );
-  if (instance.workspaceKind === "folder") {
-    return Promise.resolve(
-      selectFolderWorkspace(
-        {
-          root: instance.repositoryRoot,
-          requestedBy: request.requestedBy,
-          expectedWorkspaceId: request.workspaceId,
-          ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
-        },
-        store,
-        instances,
-        pointerStore,
-        getActive,
-        activityLog,
-      ),
-    );
-  }
+  // The write guard's last check: nothing awaits between it and the in-place selection.
+  request.admit?.(
+    instance.workspaceKind === "folder"
+      ? { kind: "pointer" }
+      : { kind: "local-checkout", root: instance.repositoryRoot, branch: instance.taskBranch },
+  );
+  const selection = {
+    root: instance.repositoryRoot,
+    requestedBy: request.requestedBy,
+    expectedWorkspaceId: request.workspaceId,
+    ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
+  };
+  const deps = [store, instances, pointerStore, getActive, activityLog] as const;
   return Promise.resolve(
-    selectLocalCheckout(
-      {
-        root: instance.repositoryRoot,
-        branch: instance.taskBranch,
-        requestedBy: request.requestedBy,
-        expectedWorkspaceId: request.workspaceId,
-        ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
-      },
-      store,
-      instances,
-      pointerStore,
-      getActive,
-      activityLog,
-    ),
+    instance.workspaceKind === "folder"
+      ? selectFolderWorkspace(selection, ...deps)
+      : selectLocalCheckout({ ...selection, branch: instance.taskBranch }, ...deps),
   );
 }
 

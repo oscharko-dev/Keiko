@@ -37,8 +37,8 @@ export interface DuplicateWorkspaceClipboardArgs {
   readonly pasteOffsetPx: number;
   /** The live parallel-session limit; a paste never opens a limited type past it (2026-12-12). */
   readonly parallelSessionLimit?: number;
-  /** Windows the canvas may still hold: the persisted cap less the parked Chats (default: the cap). */
-  readonly windowCapacity?: number;
+  /** Windows the canvas may still hold: the persisted cap less the parked Chats (required). */
+  readonly windowCapacity: number;
 }
 
 export interface DuplicateWorkspaceClipboardResult {
@@ -256,7 +256,7 @@ export function admitWorkspaceWindows<T extends { readonly type: WindowType }>(
   wins: readonly AppWindow[],
   candidates: readonly T[],
   parallelSessionLimit: number,
-  windowCapacity: number = MAX_WORKSPACE_WINDOWS,
+  windowCapacity: number,
 ): {
   readonly admitted: readonly T[];
   readonly typeLimitReached?: WindowType;
@@ -313,7 +313,7 @@ export function duplicateWorkspaceClipboardWindows({
   nowMs,
   pasteOffsetPx,
   parallelSessionLimit = DEFAULT_PARALLEL_SESSION_LIMIT,
-  windowCapacity = MAX_WORKSPACE_WINDOWS,
+  windowCapacity,
 }: DuplicateWorkspaceClipboardArgs): DuplicateWorkspaceClipboardResult | null {
   const descriptors = parseWorkspaceClipboardPayload(payload);
   if (descriptors.length === 0 || !Number.isFinite(pasteOffsetPx)) return null;

@@ -26,6 +26,7 @@ import { UI_HOST } from "./server.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
 import { createInMemoryUiStore } from "./store/db.js";
 import { selectWorkbenchSlotDeps, workbenchRequestRunId } from "./workbench-slots.js";
+import { isWorkspaceWriteGuarded } from "./workspace-write-guard.js";
 import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
@@ -110,6 +111,14 @@ describe("parallel Coding Workbench slots", () => {
       const values = graphs.map((graph) => graph[key]);
       expect(values.every((value) => value !== undefined)).toBe(true);
       expect(new Set(values).size).toBe(graphs.length);
+    }
+  });
+
+  it("hands every Workbench a lifecycle and repair service behind the one write guard", () => {
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    for (const graph of [deps, ...(deps.workbenchSlotDeps?.values() ?? [])]) {
+      expect(isWorkspaceWriteGuarded(graph.workspaceLifecycle)).toBe(true);
+      expect(isWorkspaceWriteGuarded(graph.workspaceRepair)).toBe(true);
     }
   });
 

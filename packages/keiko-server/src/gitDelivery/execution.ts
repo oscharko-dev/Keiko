@@ -55,6 +55,7 @@ import {
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
 import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
+import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { logGitCommitRefused } from "./commitRefusalLog.js";
 import { logGitIndexCleanupIncomplete } from "./indexCleanupLog.js";
@@ -451,6 +452,10 @@ export interface GitDeliveryExecutionSeams {
   // commit execution). Absent: each governed mutation opens a scope of its own. It never outlives
   // the operation that opened it, so an earlier verdict cannot authorize a later, riskier one.
   readonly readSession?: GitReadSession | undefined;
+  // Set by a caller that already holds the shared-checkout claim for this workspace across its
+  // whole operation (the Git Client's switch, a run's governed task branch): the kernel then takes
+  // no claim of its own. Absent, every branch switch takes the claim around its own Git process.
+  readonly checkoutClaimHeld?: true | undefined;
 }
 
 // projectId IS the workspace root path (mirrors the terminal execution manager). Resolving it through
@@ -1451,14 +1456,51 @@ function guardedAdapterFor(
   snapshot: GitWorktreeSnapshot,
   root: AdmittedMutationRoot,
 ): GitLocalMutationAdapter {
-  return authorityGuardedMutationAdapter(
-    adapterFor(workspace, seams, now, correlationId, snapshot.currentBranchName, {
-      branchName: snapshot.currentBranchName,
-    }),
-    root.stillAuthorized,
-    root.refusal,
+  return checkoutClaimingAdapter(
+    authorityGuardedMutationAdapter(
+      adapterFor(workspace, seams, now, correlationId, snapshot.currentBranchName, {
+        branchName: snapshot.currentBranchName,
+      }),
+      root.stillAuthorized,
+      root.refusal,
+    ),
+    workspace.root,
+    seams,
+    correlationId,
   );
 }
+
+/**
+ * Every branch switch the kernel runs moves the HEAD of a checkout that parallel Coding Workbenches
+ * may share (owner decision 2026-12-12), so it runs under the one shared-checkout claim: refused
+ * while a Workbench's run uses that checkout or another branch change holds it, and held until the
+ * switch's Git process has ended. A caller that already holds the claim says so (`checkoutClaimHeld`).
+ * A refusal spawns nothing and fails as a conflict.
+ */
+function checkoutClaimingAdapter(
+  adapter: GitLocalMutationAdapter,
+  repositoryRoot: string,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): GitLocalMutationAdapter {
+  if (seams.checkoutClaimHeld === true) return adapter;
+  return {
+    ...adapter,
+    switchBranch: async (request): Promise<GitDeliveryExecutionResult> => {
+      const switched = await withWorkbenchCheckoutClaim(repositoryRoot, correlationId, () =>
+        adapter.switchBranch(request),
+      );
+      return switched === "refused" ? CHECKOUT_IN_USE : switched;
+    },
+  };
+}
+
+const CHECKOUT_IN_USE: GitDeliveryExecutionResult = {
+  schemaVersion: GIT_DELIVERY_SCHEMA_VERSION,
+  outcome: "failed",
+  durationMs: 0,
+  errorCode: "conflict",
+};
 
 function admitMutationRoot(
   command: GitMutationCommand,

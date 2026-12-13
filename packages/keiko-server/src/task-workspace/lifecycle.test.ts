@@ -8,7 +8,7 @@ import {
 // dangling-pointer self-heal, and list-by-repository — all over the real stores + a fake #445
 // provisioning service so the lifecycle walk delegation is exercised without real git worktrees.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -439,6 +439,75 @@ describe("setActive (atomic switch)", () => {
       "INVALID_REQUEST",
     );
     expect(pointerStore.get()).toBeUndefined();
+  });
+});
+
+// Parallel Coding Workbenches (owner decision 2026-12-12): the server's write guard runs inside the
+// lifecycle right before each write, after its last await, so a refusal changes nothing.
+describe("the workspace write guard inside the lifecycle", () => {
+  const refusing = (): never => {
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
+  };
+
+  it("refuses an activation before it walks the workspace or moves the pointer", async () => {
+    const inst = store.upsert(instance("a", { lifecycleState: "paused" }));
+    const admit = vi.fn(refusing);
+    await rejectsWithCode(
+      () =>
+        service.setActive({
+          workspaceId: inst.workspaceId,
+          requestedBy: "op",
+          acquireLock: false,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({ kind: "pointer" });
+    expect(store.getById(inst.workspaceId)?.lifecycleState).toBe("paused");
+    expect(pointerStore.get()).toBeUndefined();
+  });
+
+  it("checks again right before the pointer write, after the activation's awaits", async () => {
+    const a = store.upsert(instance("a"));
+    const b = store.upsert(instance("b"));
+    await service.setActive({ workspaceId: a.workspaceId, requestedBy: "op", acquireLock: false });
+    let calls = 0;
+    const admit = vi.fn(() => {
+      calls += 1;
+      if (calls > 1) refusing();
+    });
+    await rejectsWithCode(
+      () =>
+        service.setActive({
+          workspaceId: b.workspaceId,
+          requestedBy: "op",
+          acquireLock: false,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(pointerStore.get()?.workspaceId).toBe(a.workspaceId);
+  });
+
+  it("refuses a pause of a workspace a run uses and keeps it active and selected", async () => {
+    const inst = store.upsert(instance("a"));
+    await service.setActive({
+      workspaceId: inst.workspaceId,
+      requestedBy: "op",
+      acquireLock: false,
+    });
+    const admit = vi.fn(refusing);
+    await rejectsWithCode(
+      () => service.pause({ workspaceId: inst.workspaceId, requestedBy: "op", admit }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: inst.workspaceId,
+    });
+    expect(store.getById(inst.workspaceId)?.lifecycleState).toBe("active");
+    expect(pointerStore.get()?.workspaceId).toBe(inst.workspaceId);
   });
 });
 
