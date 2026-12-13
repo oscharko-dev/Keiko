@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b363cdbd4b4144ec0983b0267fe7d0f1c1f87e1a139090c25142364d078f19f5",
+    "catalogDigest": "b4fa90904065ab3f126829cabd564e06aee0343896b9d159f07383827e44ca63",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21139,8 +21139,8 @@
         "failureClasses": ["coding-runtime-workbench-checkout-refused"],
         "proofIds": ["coding-runtime.workbench-checkout.refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/workbench-checkout.ts:217",
-        "emitterSites": ["packages/keiko-server/src/workbench-checkout.ts:248"]
+        "registrationSite": "packages/keiko-server/src/workbench-checkout.ts:213",
+        "emitterSites": ["packages/keiko-server/src/workbench-checkout.ts:244"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144452,7 +144452,7 @@
     {
       "op": "coding-runtime.workbench-checkout.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/workbench-checkout.ts:220",
+      "site": "packages/keiko-server/src/workbench-checkout.ts:216",
       "package": "keiko-server"
     },
     {

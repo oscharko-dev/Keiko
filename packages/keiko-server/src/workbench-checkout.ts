@@ -201,11 +201,7 @@ export async function withWorkbenchCheckoutClaim<Result>(
   correlationId: string | undefined,
   change: () => Promise<Result>,
 ): Promise<Result | "refused"> {
-  const claim = claimWorkbenchCheckout(
-    repositoryRoot,
-    (root) => registeredRunsInCheckout(root, undefined),
-    correlationId,
-  );
+  const claim = claimWorkbenchCheckout(repositoryRoot, registeredRunsInCheckout, correlationId);
   if (claim === "refused") return "refused";
   try {
     return await change();

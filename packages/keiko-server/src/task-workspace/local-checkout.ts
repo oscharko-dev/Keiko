@@ -110,19 +110,23 @@ function gitOutput(
 
 // Never terminate a mutating switch because it exceeded a read command's buffer or deadline:
 // Git may have updated the index and worktree before moving HEAD. Suppress output entirely.
-function gitSwitch(root: string, target: string, detached = false): void {
+function gitSwitch(
+  root: string,
+  target: string,
+  options: { readonly detached?: boolean; readonly beforeSpawn?: () => void } = {},
+): void {
   const env = gitEnv();
-  execFileSync(
-    trustedGitExecutable(root, env),
-    trustedGitArgs(root, [
-      "switch",
-      "--quiet",
-      "--no-guess",
-      ...(detached ? ["--detach"] : []),
-      target,
-    ]),
-    { env, timeout: 0, stdio: "ignore", windowsHide: true },
-  );
+  const executable = trustedGitExecutable(root, env);
+  const args = trustedGitArgs(root, [
+    "switch",
+    "--quiet",
+    "--no-guess",
+    "--no-overwrite-ignore",
+    ...(options.detached ? ["--detach"] : []),
+    target,
+  ]);
+  options.beforeSpawn?.();
+  execFileSync(executable, args, { env, timeout: 0, stdio: "ignore", windowsHide: true });
 }
 
 function git(root: string, ...args: readonly string[]): string {
@@ -389,6 +393,7 @@ function verifyLocalSelection(
 function switchLocalBranch(
   request: LocalSelectionRequest,
   prior: ProductionWorkspaceGitState,
+  beforeSpawn: () => void,
 ): void {
   const { root, branch } = request;
   assertSwitchFiltersSafe(root, branch);
@@ -396,7 +401,7 @@ function switchLocalBranch(
   if (live?.gitDir !== prior.gitDir || live.head !== prior.head || live.branch !== prior.branch)
     throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout changed during selection.");
   try {
-    gitSwitch(root, branch);
+    gitSwitch(root, branch, { beforeSpawn });
   } catch (error) {
     throw new TaskWorkspaceError(
       "BRANCH_CONFLICT",
@@ -501,15 +506,16 @@ function activateLocalCheckout(
   const workspaceId = `${LOCAL_PREFIX}${identity}`;
   const previous = instances.getById(workspaceId);
   const rebinds = previous !== undefined && previous.taskBranch !== request.branch;
-  const effect = { switched: false };
+  const effect = { switchAttempted: false };
   try {
     return pointerStore.transaction(() => {
       instances.upsert(localInstance(request, identity, head, atIso, previous));
       pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso, rebinds });
       if (rebinds) pointerStore.clearPeerSelections?.(workspaceId);
       if (prior.branch !== branch) {
-        switchLocalBranch(request, prior);
-        effect.switched = true;
+        switchLocalBranch(request, prior, () => {
+          effect.switchAttempted = true;
+        });
       }
       const active = getActive(request.correlationId);
       if (active?.instance.lastVerifiedHead !== head)
@@ -517,7 +523,7 @@ function activateLocalCheckout(
       return active;
     });
   } catch (error) {
-    if (effect.switched) restoreLocalSelection(root, identity, branch, head, prior, error);
+    if (effect.switchAttempted) restoreLocalSelection(root, identity, branch, head, prior, error);
     throw error;
   }
 }
@@ -549,9 +555,9 @@ function restoreLocalSelection(
     const current = readProductionWorkspaceGitState(root, root);
     if (current === undefined || gitDirectoryIdentity(root, current.gitDir) !== identity)
       throw new Error("Checkout identity changed");
-    if (current.branch === prior.branch && current.head === prior.head) return;
+    // The old refs alone cannot prove that a failed switch left the index and files intact.
     if (current.branch !== branch || current.head !== head)
-      throw new Error("Checkout state changed");
+      throw new Error("Checkout state could not be verified after the switch attempt");
     restoreLocalHead(root, identity, prior);
   } catch (cause) {
     throw new TaskWorkspaceError(
@@ -571,7 +577,7 @@ function restoreLocalHead(
   if (prior.headState === "unborn") throw new Error("Original branch was unborn");
   if (prior.branch !== undefined && localBranchHead(root, prior.branch) !== prior.head)
     throw new Error("Original branch moved");
-  gitSwitch(root, prior.branch ?? prior.head, prior.branch === undefined);
+  gitSwitch(root, prior.branch ?? prior.head, { detached: prior.branch === undefined });
   if (verifiedLocalHead(root, identity) !== prior.head || currentBranch(root) !== prior.branch)
     throw new Error("Original checkout could not be verified");
 }

@@ -67,6 +67,29 @@ function git(...args: readonly string[]): string {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 }
 
+async function withFailingFeatureSwitch(
+  interrupt: (switchBranch: () => void) => never,
+  exercise: () => void,
+): Promise<void> {
+  const { execFileSync: runGit } =
+    await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  const mock = vi.mocked(execFileSync);
+  mock.mockImplementation((...args) => {
+    const [, command] = args;
+    if (Array.isArray(command) && command.includes("switch") && command.at(-1) === "feature") {
+      interrupt(() => {
+        runGit(...args);
+      });
+    }
+    return runGit(...args);
+  });
+  try {
+    exercise();
+  } finally {
+    mock.mockImplementation(runGit);
+  }
+}
+
 function fixture(
   activityLog?: ServerLogSink,
   registeredRoot = root,
@@ -669,6 +692,86 @@ describe("local checkout selection", () => {
     expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow();
     expect(git("branch", "--show-current")).toBe("main");
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe("uncommitted\n");
+  });
+
+  it("restores the checkout if Git reports a failure after switching branches", async () => {
+    git("switch", "feature");
+    writeFileSync(join(root, "README.md"), "feature content\n");
+    git("add", "README.md");
+    git("commit", "-qm", "feature content");
+    const featureHead = git("rev-parse", "HEAD");
+    git("switch", "main");
+    const originalHead = git("rev-parse", "HEAD");
+    const service = fixture();
+    const { pointer } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const original = instances.getById(pointer.workspaceId);
+    const changedHead = vi.fn();
+
+    await withFailingFeatureSwitch(
+      (switchBranch) => {
+        switchBranch();
+        changedHead(git("rev-parse", "HEAD"));
+        throw new Error("fixture switch failed after changing HEAD");
+      },
+      () => {
+        expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow(
+          expect.objectContaining({ code: "BRANCH_CONFLICT" }),
+        );
+      },
+    );
+
+    expect(changedHead).toHaveBeenCalledExactlyOnceWith(featureHead);
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(git("rev-parse", "HEAD")).toBe(originalHead);
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("fixture\n");
+    expect(instances.getById(pointer.workspaceId)).toEqual(original);
+    expect(service.getActive()?.pointer).toEqual(pointer);
+  });
+
+  it("reports checkout drift if a failed switch changes the index before HEAD", async () => {
+    const service = fixture();
+    const { pointer } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    const originalHead = git("rev-parse", "HEAD");
+    const originalChanges = "uncommitted local content\n";
+    writeFileSync(join(root, "README.md"), originalChanges);
+
+    await withFailingFeatureSwitch(
+      () => {
+        writeFileSync(join(root, "partial.txt"), "partially applied change\n");
+        git("add", "partial.txt");
+        throw new Error("fixture switch failed before changing HEAD");
+      },
+      () => {
+        expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow(
+          expect.objectContaining({ code: "POINTER_DRIFT" }),
+        );
+      },
+    );
+
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(git("rev-parse", "HEAD")).toBe(originalHead);
+    expect(git("diff", "--cached", "--name-only")).toBe("partial.txt");
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe(originalChanges);
+    expect(buildActiveWorkspacePointerStoreOverDatabase(db).get()?.workspaceId).toBe(
+      pointer.workspaceId,
+    );
+  });
+
+  it("keeps ignored local files when the selected branch tracks the same path", () => {
+    git("switch", "feature");
+    writeFileSync(join(root, "local.txt"), "tracked content\n");
+    git("add", "local.txt");
+    git("commit", "-qm", "track local path");
+    git("switch", "main");
+    writeFileSync(join(root, ".gitignore"), "local.txt\n");
+    writeFileSync(join(root, "local.txt"), "ignored local content\n");
+    const service = fixture();
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+
+    expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow();
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(readFileSync(join(root, "local.txt"), "utf8")).toBe("ignored local content\n");
   });
 
   it("refuses a partial target tree before switching or replacing the active binding", () => {
