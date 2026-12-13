@@ -48,7 +48,7 @@ import type {
   WorkspaceLifecycleService,
   WorkspaceRepairService,
 } from "./types.js";
-import { createWorkspaceMutexRegistry } from "./mutex.js";
+import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
@@ -1179,6 +1179,40 @@ describe("lifecycle actions under a live run", () => {
       const response = await act(other, action);
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+      const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${other}`);
+      expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
+        "active",
+      );
+    },
+  );
+
+  it.each(["pause", "handoff"])(
+    "refuses to %s a workspace when another Workbench's run starts while it waits for the workspace lock",
+    async (action) => {
+      const { other } = await liveRunFixture();
+      let block: { readonly cause: string; readonly runId?: string } | undefined;
+      const roster = {
+        codingRuntimeOrchestrator: { workspaceSelectionBlock: (): typeof block => block },
+        workspaceLifecycle: { activeWorkspaceId: (): string => other },
+        workspaceProvisioning: service,
+      } as unknown as UiHandlerDeps;
+      Object.assign(deps, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => [deps, roster] });
+      const lockRequests = vi.spyOn(__twMutex, "runExclusive");
+      let response: Promise<Response> | undefined;
+      await __twMutex.runExclusive([workspaceKey(other)], async () => {
+        // Nothing runs in the other Workbench yet, so a check made before the lock would pass. The
+        // transition now waits for this lock, and the other Workbench's run starts meanwhile.
+        response = act(other, action);
+        await vi.waitFor(() => {
+          expect(lockRequests).toHaveBeenCalledTimes(2);
+        });
+        block = { cause: "run-executing", runId: "run-other" };
+      });
+      lockRequests.mockRestore();
+      if (response === undefined) throw new Error("expected the transition request");
+      const answered = await response;
+      expect(answered.status).toBe(409);
+      expect(await answered.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
       const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${other}`);
       expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
         "active",

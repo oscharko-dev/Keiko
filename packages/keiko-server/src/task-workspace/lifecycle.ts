@@ -512,6 +512,9 @@ function runDirectTransition(
       validation.reasons,
     );
   }
+  // The last check before the write, with no await in between: nothing can claim the workspace
+  // after it admits the transition.
+  request.admit?.();
   const fromState = instance.lifecycleState;
   const persisted = ctx.deps.store.upsert({
     ...instance,

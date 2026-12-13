@@ -830,13 +830,16 @@ async function runLifecycleAction(
       if (operation === "resume" || guard.activeWorkspaceId() === request.workspaceId) {
         await admitWorkspaceSelection(deps, ctx.correlationId);
       }
-      if (operation !== "resume") {
+      // A pause or a handoff is refused while another Workbench's run works in this workspace. The
+      // lifecycle checks this inside the workspace's critical section, right before its write, so a
+      // run that starts while the transition waits for the workspace lock still refuses it.
+      const admit = (): void => {
         refuseWhileAnotherWorkbenchRuns(
           deps,
           (instance) => instance.workspaceId === request.workspaceId,
         );
-      }
-      const result = await pick(guard)(request);
+      };
+      const result = await pick(guard)(operation === "resume" ? request : { ...request, admit });
       return {
         status: 200,
         body: redacted(deps, { instance: result.instance, binding: result.binding }),
