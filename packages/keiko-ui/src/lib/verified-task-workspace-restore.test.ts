@@ -78,6 +78,16 @@ describe("restoreVerifiedActiveTaskWorkspace", () => {
     expect(diagnostics).toEqual([]);
   });
 
+  it("shows a view whose own health shows the problem without holding its verification", async () => {
+    api.getActive.mockResolvedValue(activeView("ws-2", "drifted"));
+    api.reconcile.mockResolvedValue({ entries: [{ workspaceId: "ws-2", status: "drifted" }] });
+
+    await expect(restoreVerifiedActiveTaskWorkspace()).resolves.toMatchObject({
+      view: { instance: { workspaceId: "ws-2", health: "drifted" } },
+      verified: false,
+    });
+  });
+
   it("returns no view and holds nothing when no workspace is active", async () => {
     api.getActive.mockResolvedValue(null);
 

@@ -84,10 +84,13 @@ export async function restoreVerifiedActiveTaskWorkspace(
   const reverified = await getActiveTaskWorkspace(slot);
   if (reverified === null) return restored(null);
   const status = restoredWorkspaceStatus(report.entries, reverified.instance.workspaceId);
-  if (status === "healthy" || reverified.instance.health !== "healthy") return restored(reverified);
-  // A live run holds the workspace: busy is its state, not a failed verification. The view is the
-  // run's binding; its verification is not held past this load.
-  if (status === "run-owned") return restored(reverified, false);
+  if (status === "healthy") return restored(reverified);
+  // A view whose own health shows the problem stays visible, and a workspace a live run holds is
+  // the run's binding (busy is its state, not a failed verification). Neither verification is held
+  // past this load: the next load verifies again.
+  if (reverified.instance.health !== "healthy" || status === "run-owned") {
+    return restored(reverified, false);
+  }
   // The verdict is a closed, content-free status (never an Error), so it is logged as itself: the
   // one fact an operator needs from this line is WHICH status refused the restored binding.
   reportClientDiagnostic(`[keiko] task workspace bind restore-verify failed: status=${status}`);

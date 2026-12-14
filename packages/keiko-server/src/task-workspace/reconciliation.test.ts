@@ -502,6 +502,42 @@ describe("restart restoration (AC1)", () => {
       });
     });
 
+    // A broken binding is never hidden behind the run that holds it: the live verdict is reported
+    // as observed, and nothing is written under the run.
+    it("reports a worktree gone under a live run as missing, not run-owned, and writes nothing", async () => {
+      const instance = await boundTask("t-gone-under-run");
+      const before = store.getById(instance.workspaceId);
+      rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0006",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "missing",
+      );
+      expect(report.activeRestoration).toEqual({
+        kind: "recovery-required",
+        workspaceId: instance.workspaceId,
+      });
+      expect(store.getById(instance.workspaceId)).toEqual(before);
+    });
+
+    it("keeps a run's own uncommitted work run-owned", async () => {
+      const instance = await boundTask("t-dirty-under-run");
+      writeFileSync(join(instance.managedWorktreePath, "run-edit.txt"), "edit\n");
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0007",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "run-owned",
+      );
+    });
+
     it("never reports run-owned from the read-only report, which runs no guard", async () => {
       const instance = await boundTask("t-read");
       await reconciliation().reconcile(
@@ -551,7 +587,6 @@ describe("external change surfaced as explicit recoverable state (AC2)", () => {
   it("reports run-owned and leaves unchanged the row of a workspace a run uses when the write guard refuses", async () => {
     const used = await provisionTask("t-used");
     const idle = await provisionTask("t-idle");
-    rmSync(used.managedWorktreePath, { recursive: true, force: true });
     rmSync(idle.managedWorktreePath, { recursive: true, force: true });
     const before = store.getById(used.workspaceId);
     const activityLog = createBufferedServerLogSink();

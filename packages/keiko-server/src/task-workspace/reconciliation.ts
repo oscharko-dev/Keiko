@@ -34,6 +34,7 @@ import type {
   WorkspaceReconciliationFacts,
   WorkspaceReconciliationOutcome,
   WorkspaceReconciliationReport,
+  WorkspaceReconciliationStatus,
 } from "@oscharko-dev/keiko-contracts";
 import {
   TASK_WORKSPACE_SCHEMA_VERSION,
@@ -839,14 +840,43 @@ async function reconcileOneOrCarryForward(
           if (gathered === undefined) return carriedForward(fresh);
           // A row a Workbench's run uses is not rewritten under it: it stays as the run admitted it
           // and the report says the run holds it. Busy is a state, not an unverifiable row.
-          if (!writeAdmitted(ctx, fresh, nowMs)) {
-            ctx.runOwned?.add(fresh.workspaceId);
-            return fresh;
-          }
+          if (!writeAdmitted(ctx, fresh, nowMs)) return runHeldRow(ctx, fresh, gathered);
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
       ),
   );
+}
+
+// What a live run's own work can do to its worktree: move HEAD, leave uncommitted changes, hold a
+// lock. A row a live run holds that the live facts classify only this way is `run-owned`.
+const RUN_OWNED_LIVE_STATUSES: ReadonlySet<WorkspaceReconciliationStatus> = new Set([
+  "healthy",
+  "drifted",
+  "locked",
+]);
+
+/**
+ * The report row of a workspace a live run holds: nothing is written under the run. A live
+ * verdict a run's work cannot explain (the worktree gone, an escaped path, a broken pointer) is
+ * reported as observed, so `run-owned` never hides a broken binding; anything else is the run's
+ * state and the row stands as the run admitted it.
+ */
+function runHeldRow(
+  ctx: ReconcileCtx,
+  fresh: WorkspaceInstance,
+  gathered: FactsAndHead,
+): WorkspaceInstance {
+  const live = classifyWorkspaceReconciliation(gathered.facts);
+  if (RUN_OWNED_LIVE_STATUSES.has(live.status)) {
+    ctx.runOwned?.add(fresh.workspaceId);
+    return fresh;
+  }
+  return {
+    ...fresh,
+    health: reconciliationHealth(live.status),
+    driftMarkers: live.driftMarkers,
+    recoveryHints: live.recoveryHints,
+  };
 }
 
 /**
