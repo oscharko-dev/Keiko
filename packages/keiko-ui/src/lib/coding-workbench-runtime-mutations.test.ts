@@ -194,6 +194,32 @@ describe("createStartMutation", () => {
     );
   });
 
+  // #4698 review: a broader mode chosen for another task never widens an old run's Retry.
+  it("never sends a Retry broader than the mode its run was started with", async () => {
+    const retryWith = async (
+      shown: CodingWorkbenchRuntimeState["requestedMode"],
+      started: CodingWorkbenchRuntimeState["requestedMode"],
+    ): Promise<unknown> => {
+      apiMocks.retryCodingWorkbenchRuntime.mockClear();
+      await createRetryMutation(
+        "task",
+        stateWithRun(snapshot({ requestedMode: started }), {
+          canRetry: true,
+          requestedMode: shown,
+        }),
+        "/repo",
+        RETRY_CONTEXT,
+      ).run(SIGNAL);
+      return apiMocks.retryCodingWorkbenchRuntime.mock.calls[0]?.[1];
+    };
+    expect(await retryWith("autonomous-delivery", "supervised-coding")).toMatchObject({
+      requestedMode: "supervised-coding",
+    });
+    expect(await retryWith("governed-assist", "supervised-coding")).toMatchObject({
+      requestedMode: "governed-assist",
+    });
+  });
+
   // #4681: two Workbenches share one Local checkout. The submission states the branch this window
   // shows, so the server refuses it once the other window switched the checkout; a window that knows
   // no branch (a folder, an unbound root) states the root alone.

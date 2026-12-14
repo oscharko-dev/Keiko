@@ -1857,6 +1857,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
   "codingWorkbench.runSelectionField.connectorScopes": "Jira administration",
   "codingWorkbench.runSelectionField.mcpServers": "MCP servers",
+  "codingWorkbench.runSelectionField.requestedMode": "Access mode",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
     "Nothing was started ({code}). Keiko can no longer read what the interrupted run was started with, so it cannot be retried. Start a new task instead.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":

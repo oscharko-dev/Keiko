@@ -6,7 +6,7 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
-  CodingWorkbenchRunSelectionField,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchRuntimeStartFailureCode,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
@@ -363,7 +363,7 @@ function failureResult(
   correlationId?: string,
   issueBindingFailure?: CodingWorkbenchIssueBindingFailure,
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
-  widenedSelectionField?: CodingWorkbenchRunSelectionField,
+  widenedSelectionField?: CodingWorkbenchRetryWidenedField,
 ): RouteResult {
   const status = failureStatus(failureCode);
   return {

@@ -7,7 +7,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
-  CodingWorkbenchRunSelectionField,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchRuntimeApprovalDecisionRequest,
   CodingWorkbenchRuntimeApprovalReviewChannelPayload,
   CodingWorkbenchRuntimeFollowUpRequest,
@@ -182,7 +182,7 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly correlationId?: string;
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
-  readonly widenedSelectionField?: CodingWorkbenchRunSelectionField;
+  readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
 }
 
 /** The closed refusal facts a refused runtime request may name; each crosses only when known. */

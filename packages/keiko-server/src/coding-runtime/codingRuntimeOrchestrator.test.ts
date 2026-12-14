@@ -6540,6 +6540,27 @@ describe("CodingRuntimeOrchestrator", () => {
       ).toEqual({ ok: false, failureCode: "invalid-intent" });
     });
 
+    // #4698 review: a broader mode chosen for another task never reaches an old run's Retry.
+    it("refuses a Retry that asks for a broader mode than its predecessor was started with", async () => {
+      const f = await acknowledgedRecovery();
+
+      expect(
+        await f.orchestrator.retry(
+          "run-1",
+          withMemoryChoice({
+            ...start,
+            requestId: "request-2",
+            requestedMode: "autonomous-delivery" as const,
+          }),
+        ),
+      ).toEqual({
+        ok: false,
+        failureCode: "retry-selection-widened",
+        widenedSelectionField: "requestedMode",
+      });
+      expect(f.rows.get("run-2")).toBeUndefined();
+    });
+
     // #4698 review: nothing to inherit is a closed, permanent refusal, and the snapshot says so
     // before anyone presses Retry, so the Workbench offers a new task instead.
     it("refuses a Retry of a predecessor whose frozen selection is unreadable", async () => {

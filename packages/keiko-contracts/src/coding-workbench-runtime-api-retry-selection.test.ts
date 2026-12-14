@@ -32,7 +32,7 @@ function retry(
     selection === undefined
       ? start
       : { ...start, selection: { ...(frozen ?? admitted()), ...selection } };
-  return resolveCodingWorkbenchRuntimeRetryRequest(body, frozen);
+  return resolveCodingWorkbenchRuntimeRetryRequest(body, frozen, "governed-assist");
 }
 
 function value(result: CodingWorkbenchRuntimeRetryResolution): CodingWorkbenchRuntimeStartRequest {
@@ -200,6 +200,7 @@ describe("a Retry resolved against its predecessor's selection", () => {
       resolveCodingWorkbenchRuntimeRetryRequest(
         { ...start, projectMemory: { enabled: false } },
         admitted(),
+        "governed-assist",
       ),
     ).toMatchObject({ ok: false, kind: "invalid" });
   });
@@ -213,7 +214,27 @@ describe("a Retry resolved against its predecessor's selection", () => {
 
   it("refuses a malformed body before it looks at the selection", () => {
     expect(
-      resolveCodingWorkbenchRuntimeRetryRequest({ ...start, taskIntent: "" }, admitted()),
+      resolveCodingWorkbenchRuntimeRetryRequest(
+        { ...start, taskIntent: "" },
+        admitted(),
+        "governed-assist",
+      ),
     ).toMatchObject({ ok: false, kind: "invalid" });
+  });
+
+  // #4698 review: a Retry keeps or narrows its predecessor's mode; a broader one is refused, named.
+  it("caps the mode at the mode the predecessor was started with", () => {
+    const body = { ...start, requestedMode: "autonomous-delivery" };
+    expect(
+      resolveCodingWorkbenchRuntimeRetryRequest(body, admitted(), "supervised-coding"),
+    ).toEqual({ ok: false, kind: "selection-widened", field: "requestedMode" });
+    expect(
+      value(resolveCodingWorkbenchRuntimeRetryRequest(body, admitted(), "autonomous-delivery"))
+        .requestedMode,
+    ).toBe("autonomous-delivery");
+    expect(
+      value(resolveCodingWorkbenchRuntimeRetryRequest(start, admitted(), "autonomous-delivery"))
+        .requestedMode,
+    ).toBe("governed-assist");
   });
 });

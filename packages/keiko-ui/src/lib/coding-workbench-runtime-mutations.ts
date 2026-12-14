@@ -199,6 +199,17 @@ export function runSelectionOf(
   };
 }
 
+/**
+ * A Retry's mode: the shown mode, never broader than the mode its run was started with (#4698
+ * review). A broader mode chosen for another task is that task's decision, not this run's.
+ */
+function retryModeOf(
+  shown: CodingWorkbenchMode,
+  started: CodingWorkbenchMode | undefined,
+): CodingWorkbenchMode {
+  return started !== undefined && isCodingWorkbenchModeWidening(started, shown) ? started : shown;
+}
+
 /** A Retry's selection: the composer's, with the predecessor's own Project Memory choice (#4698). */
 function retrySelectionOf(
   snapshot: CodingWorkbenchRuntimeSnapshot,
@@ -577,7 +588,7 @@ export function createRetryMutation(
         {
           requestId: id,
           taskIntent,
-          requestedMode: current.requestedMode,
+          requestedMode: retryModeOf(current.requestedMode, snapshot.requestedMode),
           expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
           runtimePreference: current.runtimePreference,
           // The Retry states its whole selection: the Pods and scopes as the composer shows them

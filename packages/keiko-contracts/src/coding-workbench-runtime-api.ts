@@ -2060,6 +2060,17 @@ export const CODING_WORKBENCH_RUN_SELECTION_FIELDS = [
 export type CodingWorkbenchRunSelectionField =
   (typeof CODING_WORKBENCH_RUN_SELECTION_FIELDS)[number];
 
+/**
+ * What a refused Retry can name: a selection field, or `requestedMode` when the Retry asks for a
+ * broader autonomy mode than its predecessor was started with (#4698 review).
+ */
+export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = [
+  ...CODING_WORKBENCH_RUN_SELECTION_FIELDS,
+  "requestedMode",
+] as const;
+export type CodingWorkbenchRetryWidenedField =
+  (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
+
 /** The selection an admitted start request froze; an absent start field is its stated default. */
 export function codingWorkbenchRunStartSelection(
   request: CodingWorkbenchRuntimeStartRequest,
@@ -2199,7 +2210,7 @@ export type CodingWorkbenchRuntimeRetryResolution =
   | {
       readonly ok: false;
       readonly kind: "selection-widened";
-      readonly field: CodingWorkbenchRunSelectionField;
+      readonly field: CodingWorkbenchRetryWidenedField;
     }
   | { readonly ok: false; readonly kind: "selection-unknown" };
 
@@ -2208,14 +2219,19 @@ export type CodingWorkbenchRuntimeRetryResolution =
  * inherits it whole, and a stated selection may only narrow it (memory off, a Pod removed, fewer
  * scopes or servers). A wider or different field is refused and named. A predecessor admitted
  * before selections were frozen has nothing to inherit, so its Retry must state its selection.
+ * The autonomy mode is capped the same way: a Retry may keep or narrow the mode its predecessor was
+ * started with, never broaden it; a broader mode is a new task's decision (#4698 review).
  */
 export function resolveCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
   frozen: CodingWorkbenchRunStartSelection | undefined,
+  predecessorMode: CodingWorkbenchMode,
 ): CodingWorkbenchRuntimeRetryResolution {
   const parsed = parseCodingWorkbenchRuntimeRetryRequest(value);
   if (!parsed.ok) return { ok: false, kind: "invalid", errors: parsed.errors };
   const { request, selection } = parsed.value;
+  if (isCodingWorkbenchModeWidening(predecessorMode, request.requestedMode))
+    return { ok: false, kind: "selection-widened", field: "requestedMode" };
   if (frozen === undefined) {
     return selection === undefined
       ? { ok: false, kind: "selection-unknown" }

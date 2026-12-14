@@ -2864,8 +2864,13 @@ export class CodingRuntimeOrchestrator {
       // Nothing to inherit: a closed, permanent refusal the Workbench answers with "new task".
       if (prior.startSelectionUnreadable === true)
         return { ok: false, failureCode: "retry-predecessor-unreadable" };
-      // The Retry starts from what its predecessor was admitted with; the body may only narrow it.
-      const resolved = resolveCodingWorkbenchRuntimeRetryRequest(input, prior.startSelection);
+      // The Retry starts from what its predecessor was admitted with, its mode included; the body
+      // may only narrow it.
+      const resolved = resolveCodingWorkbenchRuntimeRetryRequest(
+        input,
+        prior.startSelection,
+        prior.requestedMode,
+      );
       if (!resolved.ok) {
         return resolved.kind === "selection-widened"
           ? {

@@ -1925,6 +1925,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
   "codingWorkbench.runSelectionField.connectorScopes": "Jira-Administration",
   "codingWorkbench.runSelectionField.mcpServers": "MCP-Server",
+  "codingWorkbench.runSelectionField.requestedMode": "Zugriffsmodus",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
     "Nichts wurde gestartet ({code}). Keiko kann nicht mehr lesen, womit der unterbrochene Lauf gestartet wurde, deshalb lässt er sich nicht erneut versuchen. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
