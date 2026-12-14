@@ -5460,6 +5460,9 @@ export class CodingRuntimeOrchestrator {
         conversationId: plan.taskId,
         requestedMode: narrowerMode(plan.consentMode, prior.requestedMode),
         expectedWorkspace: { root: workspace.instance.repositoryRoot },
+        // A schedule's consent covers its mode, never project Memory: no accepted grant carries
+        // Memory to a wake, so the wake gets neither initial memory nor the recall tool (#4698).
+        projectMemory: { enabled: false },
         ...wakeModelSelection(this.deps.history?.forRun(prior.runId)?.modelId),
       },
     };

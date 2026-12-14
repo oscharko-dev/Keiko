@@ -353,23 +353,23 @@ function refused(reason: MemoryAttemptRefusal, attempt: AttemptRefresh): UiStore
 }
 
 /**
- * The turn's memory result without the memories its attempts left out or that no longer hold as
- * they were first read (#4698 review): the answer's disclosure and its use receipt follow the
- * memory text the attempts could still send, never a memory forgotten while the answer waited.
+ * The turn's memory result as its attempts actually sent it (#4698 review): without the memories
+ * an attempt left out, or that no longer held when the turn's request was protected. A memory
+ * changed after the last attempt went out was still sent, so it stays: the answer's disclosure
+ * and use receipt say what the model received, never more and never less. A result no attempt
+ * refreshed is judged as it reads now.
  */
 export function memoryResultStillHeld(
   vault: MemoryVaultStore | undefined,
   memory: ConversationMemoryResultWire,
 ): ConversationMemoryResultWire {
   if (vault === undefined) return memory;
-  const delivery = deliveries.get(memory) ?? {
-    reads: new Map(),
-    leftOut: new Set(),
-    withdrawn: false,
-  };
+  const delivery = deliveries.get(memory);
   const nowMs = Date.now();
   const holds = (memoryId: string): boolean =>
-    stillHeld(vault, delivery, memoryId as MemoryId, nowMs);
+    delivery === undefined
+      ? heldVersion(vault, memoryId as MemoryId, nowMs) !== undefined
+      : sentByAttempts(delivery, memoryId as MemoryId);
   const { context } = memory;
   const memories = context.memories.filter((entry) => holds(entry.memoryId));
   const profile = context.profile;
@@ -385,6 +385,11 @@ export function memoryResultStillHeld(
       ...(profile === undefined ? {} : { profile: { ...profile, entries: profileEntries } }),
     },
   };
+}
+
+function sentByAttempts(delivery: TurnMemoryDelivery, memoryId: MemoryId): boolean {
+  if (delivery.withdrawn || delivery.leftOut.has(memoryId)) return false;
+  return delivery.reads.get(memoryId) !== undefined;
 }
 
 // The retrieval's text with only the kept entries; no entry left leaves no text.

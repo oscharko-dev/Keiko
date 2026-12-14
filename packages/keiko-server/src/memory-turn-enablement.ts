@@ -142,8 +142,10 @@ export function memoryAsDelivered(
   deps: UiHandlerDeps,
   memory: ConversationMemoryResultWire,
 ): ConversationMemoryResultWire {
-  // An answer an attempt sent without memory shows the calm "disabled for the last request" note.
-  if (memoryWithdrawnFromTurn(memory) || memoryCaptureDisabledReason(deps) !== undefined)
+  // Only what the attempts sent decides: an attempt that went out without memory because Memory
+  // was switched off shows the calm "disabled for the last request" note. Switching it off after
+  // the last attempt went out with memory changes nothing about what this answer received.
+  if (memoryWithdrawnFromTurn(memory))
     return { ...emptyMemoryResult(false), actions: memory.actions };
   return memoryResultStillHeld(deps.memoryVault, memory);
 }
