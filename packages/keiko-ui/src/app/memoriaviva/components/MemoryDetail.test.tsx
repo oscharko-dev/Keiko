@@ -59,18 +59,22 @@ const memoryActions = vi.hoisted(() => ({
   onRecordChange: undefined as
     | ((updated: MemoryRecord | null, liveCodingSessionKeeps?: "certain" | "possible") => void)
     | undefined,
+  textHidden: undefined as boolean | undefined,
 }));
 
 vi.mock("./MemoryActions", () => ({
   MemoryActions: ({
     onRecordChange,
+    textHidden,
   }: {
+    textHidden?: boolean;
     onRecordChange: (
       updated: MemoryRecord | null,
       liveCodingSessionKeeps?: "certain" | "possible",
     ) => void;
   }) => {
     memoryActions.onRecordChange = onRecordChange;
+    memoryActions.textHidden = textHidden;
     return <div data-testid="memory-actions" />;
   },
 }));
@@ -371,8 +375,11 @@ describe("MemoryDetail — live vault state", () => {
     }
     expect(screen.queryByText(record.body)).not.toBeInTheDocument();
     expect(screen.getByText("Memory content is unavailable")).toBeInTheDocument();
+    // The actions show and edit no text the detail itself hides.
+    expect(memoryActions.textHidden).toBe(true);
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(changed.body)).toBeInTheDocument();
+    expect(memoryActions.textHidden).toBe(false);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
