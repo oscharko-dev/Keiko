@@ -856,7 +856,21 @@ describe("CodingRunMemoryLedger", () => {
     const run = ledger.run("run-1");
     expect(run?.partial).toBe(true);
     expect(run?.used.has("new-1" as MemoryId)).toBe(false);
-    expect(run?.used.get("m-5" as MemoryId)).toEqual({ via: "start", bodySha256: edited });
+    // The shown version is the edited one Recall delivered, so its label says Recall (#4698 review).
+    expect(run?.used.get("m-5" as MemoryId)).toEqual({ via: "recall", bodySha256: edited });
+  });
+
+  it("labels a memory by the path that delivered the version shown", () => {
+    const ledger = new CodingRunMemoryLedger();
+    const id = "m-1" as MemoryId;
+    ledger.record("run-1", scopes, new Map([[id, "a".repeat(64)]]), "start");
+    ledger.record("run-1", scopes, new Map([[id, "a".repeat(64)]]), "recall");
+    expect(ledger.run("run-1")?.used.get(id)?.via).toBe("start");
+    ledger.record("run-1", scopes, new Map([[id, "b".repeat(64)]]), "recall");
+    expect(ledger.run("run-1")?.used.get(id)).toEqual({
+      via: "recall",
+      bodySha256: "b".repeat(64),
+    });
   });
 
   it("keeps a run settled that ended before its first use was recorded", () => {

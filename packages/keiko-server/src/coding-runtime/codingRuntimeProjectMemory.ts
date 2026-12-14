@@ -114,6 +114,15 @@ function inheritUse(
  * of a memory names how it came: a later recall of a start-context memory stays "start". A run
  * that is still live is never dropped for a newer one: only settled runs give way.
  */
+// The label names how the shown version came (#4698 review): the same version keeps its first path,
+// an edited one the path that delivered it.
+function shownUse(
+  earlier: { readonly via: CodingWorkbenchRunMemoryVia; readonly bodySha256: string },
+  delivered: { readonly via: CodingWorkbenchRunMemoryVia; readonly bodySha256: string },
+): { readonly via: CodingWorkbenchRunMemoryVia; readonly bodySha256: string } {
+  return earlier.bodySha256 === delivered.bodySha256 ? earlier : delivered;
+}
+
 export class CodingRunMemoryLedger {
   readonly #runs = new Map<string, RunMemoryUse>();
   /** Settled run ids in the order they settled; the oldest gives way first. */
@@ -184,7 +193,7 @@ export class CodingRunMemoryLedger {
       const earlier = run.used.get(memoryId);
       if (earlier !== undefined) {
         // The run received this memory again, perhaps edited since: it holds the newer body now.
-        run.used.set(memoryId, { via: earlier.via, bodySha256 });
+        run.used.set(memoryId, shownUse(earlier, { via, bodySha256 }));
         continue;
       }
       if (run.used.size >= RUN_LEDGER_MEMORIES_MAX) {
