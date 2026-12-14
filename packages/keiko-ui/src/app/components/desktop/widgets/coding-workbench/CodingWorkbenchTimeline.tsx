@@ -270,6 +270,21 @@ const NO_TOOL_DETAILS: ToolDetailsView = {
 };
 const ToolDetailsContext = createContext<ToolDetailsView>(NO_TOOL_DETAILS);
 
+/**
+ * How many memories a recall returned, said as history: the row never promises a list that a later
+ * Forget, Memory switch or unknown use may have taken away (#4698 review).
+ */
+function MemoryRecallCount({ count }: { readonly count: number }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <p>
+      {count === 0
+        ? t("codingWorkbench.activity.memoryRecallNone")
+        : t("codingWorkbench.activity.memoryRecallCount", { count })}
+    </p>
+  );
+}
+
 function useToolDetailsView(runId: string | undefined): ToolDetailsView {
   const { details, readToolDetail, retryToolDetail } = useCodingWorkbenchToolDetails(runId);
   return useMemo(
@@ -2844,7 +2859,7 @@ function ToolPresentationDetails({
         <p>{t("codingWorkbench.activity.returnedPaths", { count: facts.returnedPathCount })}</p>
       )}
       {facts.memoryRecallCount === undefined ? null : (
-        <p>{t("codingWorkbench.activity.memoryRecallCount", { count: facts.memoryRecallCount })}</p>
+        <MemoryRecallCount count={facts.memoryRecallCount} />
       )}
       {facts.refusalReason === undefined || facts.refusalReason === "FILE_NOT_UTF8" ? null : (
         <p>{t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`)}</p>

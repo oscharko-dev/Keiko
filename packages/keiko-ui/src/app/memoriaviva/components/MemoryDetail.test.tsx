@@ -12,6 +12,7 @@ import {
   type ClientDiagnosticWriter,
 } from "@/lib/client-diagnostics";
 import { MemoryDetail } from "./MemoryDetail";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { deferred } from "./__tests__/test-support";
 import {
   correctMemory,
@@ -293,6 +294,27 @@ describe("MemoryDetail — live vault state", () => {
       else expect(status).toHaveTextContent(sentence);
     },
   );
+
+  // #4698 review: a record another tab deleted reads as removed, never as a failed load.
+  it("shows a record another tab deleted as removed after the cross-tab reload", async () => {
+    const record = makeRecord({ body: "Removed in another tab" });
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockRejectedValueOnce(new ApiError("MEMORY_NOT_FOUND", "not found", 404));
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      expect(await screen.findByText("Memory removed")).toBeInTheDocument();
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("memory-actions")).not.toBeInTheDocument();
+  });
 
   it("does not restore a confirmed deletion when a prior detail read settles", async () => {
     const original = makeRecord({ body: "Deleted live record" });

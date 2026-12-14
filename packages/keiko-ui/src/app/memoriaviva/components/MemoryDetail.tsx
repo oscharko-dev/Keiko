@@ -19,6 +19,7 @@ import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-con
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { fetchMemory, type MemoryDetailResponse } from "@/lib/memory-api";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
+import { ApiError } from "@/lib/api-shared-primitives";
 
 import { explainMemoryFailure } from "./memory-failure";
 import { MemoryEvidence } from "./MemoryEvidence";
@@ -29,6 +30,10 @@ import {
   liveCodingSessionSentenceKey,
   type LiveCodingSessionMemoryHold,
 } from "@/lib/live-coding-session";
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
 
 // ---------------------------------------------------------------------------
 // Provenance, in words
@@ -290,7 +295,13 @@ export function MemoryDetail({
           setContentPending(false);
         }
       } catch (err) {
-        if (seq === requestSeqRef.current) setError(explainMemoryFailure(err, "load", t));
+        if (seq !== requestSeqRef.current) return;
+        // A shown record that is gone when read again was removed elsewhere, not a failed load.
+        if (change !== undefined && isNotFound(err)) showRemovedRecord();
+        else {
+          setContentPending(false);
+          setError(explainMemoryFailure(err, "load", t));
+        }
       } finally {
         if (seq === requestSeqRef.current) setLoading(false);
       }
@@ -309,6 +320,11 @@ export function MemoryDetail({
   useEffect(
     () =>
       subscribeMemoryVaultViewChanges((change) => {
+        // Another tab changed something: hide the text, keep the actions and any open dialog.
+        if (change.kind === "changed-elsewhere") {
+          void load("edited");
+          return;
+        }
         if (change.kind === "cleared" || change.kind === "invalidated") {
           if (change.ids.includes(id)) showRemovedRecord();
           else void load();

@@ -1595,8 +1595,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.readBytes": "Read: {bytes} bytes",
   "codingWorkbench.activity.readFacts": "Read: {bytes} bytes · Whole file: {lines} lines",
   "codingWorkbench.activity.returnedPaths": "Returned paths: {count}",
-  "codingWorkbench.activity.memoryRecallCount":
-    "Memories returned: {count}. Their text is listed under Memories used.",
+  "codingWorkbench.activity.memoryRecallCount": "Memories returned: {count}.",
+  "codingWorkbench.activity.memoryRecallNone": "No memory was returned.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "The file was left unchanged because it is not saved as UTF-8 text.",
   "codingWorkbench.activity.editRefusal.DIRTY":

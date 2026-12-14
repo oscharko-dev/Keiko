@@ -350,11 +350,14 @@ function useJournalVaultChanges(
                 capture.memoryId === undefined || !change.ids.includes(capture.memoryId),
             ),
           }));
-        } else if (change.kind === "edited") {
+        } else if (change.kind === "edited" || change.kind === "changed-elsewhere") {
+          // Another tab names nothing: every memory excerpt waits for the reload.
+          const touched = (memoryId: string): boolean =>
+            change.kind === "changed-elsewhere" || change.ids.includes(memoryId);
           setState((current) => ({
             ...current,
             rows: current.rows.map((row) =>
-              row.capture.memoryId !== undefined && change.ids.includes(row.capture.memoryId)
+              row.capture.memoryId !== undefined && touched(row.capture.memoryId)
                 ? { ...row, capture: { ...row.capture, bodyExcerpt: contentUnavailable } }
                 : row,
             ),

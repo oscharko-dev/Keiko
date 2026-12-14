@@ -91,6 +91,29 @@ describe("MemoryJournal loading and ordering", () => {
     expect(document.activeElement).toBe(keep);
   });
 
+  // #4698 review: a change another tab announces names nothing, so every excerpt waits.
+  it("hides every excerpt when another tab announces a change, keeping rows until the reload", async () => {
+    const id = memoryId("elsewhere");
+    const capture = makeCapture(id, 100, { bodyExcerpt: "Journal excerpt" });
+    const reload = deferred<MemoryRecentCapturesResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(response([capture]))
+      .mockReturnValueOnce(reload.promise);
+    renderJournal([], { fetchRecentCapturesImpl: load });
+    expect(await screen.findByText("Journal excerpt")).toBeInTheDocument();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      expect(await screen.findByText("Memory content is unavailable")).toBeInTheDocument();
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText("Journal excerpt")).not.toBeInTheDocument();
+    await act(async () => reload.resolve(response([capture])));
+    expect(screen.getByText("Journal excerpt")).toBeInTheDocument();
+  });
+
   it("removes a forgotten excerpt while loading the body-free decision from the vault", async () => {
     const user = userEvent.setup();
     const capture = makeCapture("removed-from-detail", 100);

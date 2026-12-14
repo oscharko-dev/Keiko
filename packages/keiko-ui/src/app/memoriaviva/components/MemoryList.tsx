@@ -399,6 +399,15 @@ export interface MemoryListContentProps {
   readonly memoryControl?: ReactNode;
 }
 
+function hideAllContent(
+  setMemories: Dispatch<SetStateAction<readonly MemoryRecord[]>>,
+  setProfile: Dispatch<SetStateAction<ProfileEntries>>,
+  contentUnavailable: string,
+): void {
+  setMemories((current) => current.map((record) => ({ ...record, body: contentUnavailable })));
+  setProfile((current) => current.map((entry) => ({ ...entry, text: contentUnavailable })));
+}
+
 // What the vault says changed elsewhere (another window, a chat) shows here without a click: a
 // removed entry leaves at once, an edited one hides its stale text, then the list reloads.
 function useVaultViewSync(
@@ -413,6 +422,12 @@ function useVaultViewSync(
         if (change.kind === "cleared" || change.kind === "invalidated") {
           setMemories([]);
           setProfile([]);
+          reload();
+          return;
+        }
+        if (change.kind === "changed-elsewhere") {
+          // Nothing is known gone: rows, focus and scroll stay, their text waits for the reload.
+          hideAllContent(setMemories, setProfile, t("memoria.journal.contentUnavailable"));
           reload();
           return;
         }

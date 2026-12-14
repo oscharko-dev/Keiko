@@ -284,6 +284,32 @@ describe("MemoryListContent — loading state", () => {
     }
   });
 
+  // #4698 review: a change another tab announces names nothing, so rows, focus and scroll stay.
+  it("keeps a focused row when another tab announces a change, hiding its text until the reload", async () => {
+    const record = makeRecord({ body: "Private preference" });
+    const reload = deferred<MemoryListResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(makeListResponse([record]))
+      .mockReturnValueOnce(reload.promise);
+    renderDefaultList(load);
+    const row = await screen.findByRole("link", { name: /Private preference/u });
+    row.focus();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(row).toBeInTheDocument();
+    expect(row).toHaveFocus();
+    await act(async () => reload.resolve(makeListResponse([record])));
+    expect(row).toHaveTextContent(record.body);
+    expect(document.activeElement).toBe(row);
+  });
+
   it("reloads the open list after forgetting in another surface and discards its older response", async () => {
     const forgotten = makeRecord({ body: "Forgotten from a different surface" });
     const retained = makeRecord({ id: makeMemoryId(2), body: "Still in the vault" });
