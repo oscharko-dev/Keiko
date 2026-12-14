@@ -930,6 +930,11 @@ events. Refused prompts retain measured bounds, and generated/reused drafts shar
 records the previous and current personal settings after a successful write. Both operations carry
 only closed values. `memory.recall.withdrawn` records the deciding switch and whether the server
 removed memory during prompt assembly or refused a provider attempt carrying prepared memory.
+`memory.recall.left-out` records a Chat provider attempt (first send, outage retry, correction or
+tool round) whose memories no longer all hold as the turn read them: `outcome: "left-out"` with the
+count it left out of the memory and profile blocks before sending, or `outcome: "refused"` with a
+closed `reason` (`ambiguous-fence`, `unknown-fence`, `gone-text-remains`) when it could not leave
+them out safely and sent nothing.
 
 `memory.capture.decision` records the resulting capture or policy refusal without the wording. The
 closed refusal reasons include `operator-restriction`, `mode-restriction` and `unattested-recap`.

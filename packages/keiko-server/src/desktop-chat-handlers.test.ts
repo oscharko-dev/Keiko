@@ -2447,6 +2447,74 @@ describe("desktop chat routes", () => {
     expect(store.listMessages(chat.id).map((message) => message.id)).toContain(assistant.id);
   });
 
+  // #4698 review: a slow gateway resends a regenerated answer's prompt on every outage retry. A
+  // memory the person forgets while the answer waits leaves the next attempt.
+  it("leaves a memory forgotten while a regenerated answer waits out of the next attempt", async () => {
+    const memoryDir = join(tmp, "memory-vault-regenerate-refresh");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    const fact = "Use pnpm instead of npm for installs.";
+    const recalled = insertAcceptedMemory(
+      memoryVault,
+      fact,
+      { kind: "user", userId: makeMemoryUserId("local-operator") },
+      "semantic-fact",
+    );
+    const sent: string[] = [];
+    const answering = fakeModel("Regenerated after the wait.");
+    const model: ModelPort = {
+      call(request, signal): Promise<NormalizedResponse> {
+        // Stands in for the gateway: two attempts of one call, the person forgets in between.
+        const refresh =
+          request.refreshAttemptMessages ??
+          ((messages): GatewayCallRequest["messages"] => messages);
+        sent.push(JSON.stringify(refresh(request.messages)));
+        memoryVault.updateMemory(recalled.id, { status: "forgotten" }, Date.now());
+        const retried = refresh(request.messages);
+        sent.push(JSON.stringify(retried));
+        return answering.call({ ...request, messages: retried }, signal);
+      },
+    };
+    await restartWithDeps(deps(model, { memoryVault }));
+    const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+    const message = (role: "user" | "assistant", content: string, timestamp: number): ChatMessage =>
+      store.createMessage({
+        chatId: chat.id,
+        role,
+        content,
+        timestamp,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+    message("user", "What should I use for installs?", 1);
+    const assistant = message("assistant", "stale answer", 2);
+
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        assistantMessageId: assistant.id,
+        memory: { enabled: true, budgetTokens: 900, context: {} },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = JSON.stringify(await res.json());
+    expect(body).toContain("Regenerated after the wait.");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain(fact);
+    expect(sent[1]).not.toContain(fact);
+    // The answer's disclosure follows what the later attempt could still send.
+    expect(body).not.toContain(fact);
+    memoryVault.close();
+  });
+
   // ADR-0173 D5: the regenerate path builds a fresh model.call site distinct from the send path
   // (chat-handlers.ts persistRegeneratedChatTurn) — it must thread the request correlation id too.
   it("threads the request correlation id into the regenerate model gateway call", async () => {

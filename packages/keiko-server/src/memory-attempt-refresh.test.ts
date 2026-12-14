@@ -1,0 +1,422 @@
+// #4698 review: every provider attempt of a Chat turn re-reads the turn's memories at its
+// dispatch boundary and sends only the ones that still hold as the turn read them.
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type {
+  ConversationMemoryContextEntryWire,
+  ConversationMemoryResultWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  MemoryEdgeId,
+  MemoryId,
+  MemoryRecord,
+  UserId,
+} from "@oscharko-dev/keiko-contracts/memory";
+import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
+import { renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
+import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import {
+  composeConversationPrompt,
+  CONVERSATION_MEMORY_BLOCK_HEADER,
+  CONVERSATION_MEMORY_FENCE_START,
+  CONVERSATION_USER_BLOCK_HEADER,
+  renderStandingProfileBlock,
+} from "./conversation-prompt.js";
+import { memoryResultStillHeld, withMemoryAttemptRefresh } from "./memory-attempt-refresh.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
+
+const FIRST = "The deploy window is Tuesday morning.";
+const SECOND = "Release notes go to the platform channel.";
+const PROFILE = "Prefers answers in German.";
+const DRAFT = "When do we deploy?";
+
+let dir: string;
+let vault: MemoryVaultStore;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-attempt-refresh-"));
+  vault = createMemoryVault({ memoryDir: dir, redactString: (value) => value });
+});
+
+afterEach(() => {
+  vault.close();
+  rmSync(dir, { recursive: true, force: true });
+  resetServerLogger();
+});
+
+function accepted(id: string, body: string): MemoryRecord {
+  const now = Date.now() - 1_000;
+  return vault.insertMemory({
+    id: id as MemoryId,
+    schemaVersion: "1",
+    scope: { kind: "user", userId: "local-operator" as UserId },
+    type: "semantic-fact",
+    body,
+    provenance: {
+      sourceKind: "explicit-user-instruction",
+      capturedAt: now,
+      confidence: 1,
+      sensitivity: "public",
+    },
+    validity: { validFrom: now },
+    status: "accepted",
+    pinned: false,
+    tags: [],
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+function entry(
+  memoryId: string,
+  bodyExcerpt: string,
+  earlierValues?: readonly string[],
+): ConversationMemoryContextEntryWire {
+  return {
+    memoryId,
+    bodyExcerpt,
+    inclusionReason: "relevant",
+    sourceKind: "explicit-user-instruction",
+    sensitivity: "public",
+    confidence: 1,
+    status: "accepted",
+    capturedAt: 1,
+    ...(earlierValues === undefined ? {} : { earlierValues }),
+  };
+}
+
+function memoryResult(
+  memories: readonly ConversationMemoryContextEntryWire[],
+  profile: readonly { readonly memoryId: string; readonly text: string }[] = [],
+): ConversationMemoryResultWire {
+  return {
+    context: {
+      enabled: true,
+      text:
+        memories.length === 0
+          ? ""
+          : ["# Relevant memories", ...memories.map((item) => renderMemoryContextEntry(item))].join(
+              "\n",
+            ),
+      memories,
+      budget: { tokens: 400, used: 40 },
+      ...(profile.length === 0 ? {} : { profile: { entries: profile, tokens: 10 } }),
+    },
+    actions: [],
+  };
+}
+
+// The turn's prompt as Chat renders it: the profile in the system message, the recalled memories
+// fenced in the user message.
+function turnRequest(memory: ConversationMemoryResultWire): GatewayCallRequest {
+  const profile = renderStandingProfileBlock(
+    memory.context.profile?.entries.map((item) => item.text) ?? [],
+  );
+  return {
+    modelId: "chat-model",
+    logContext: { correlationId: "corr-attempt-refresh" },
+    messages: [
+      { role: "system", content: profile === undefined ? "System." : `System.\n\n${profile}` },
+      { role: "user", content: composeConversationPrompt(DRAFT, [], memory.context.text) },
+    ],
+  };
+}
+
+function attempt(request: GatewayCallRequest): GatewayCallRequest["messages"] {
+  const refresh = request.refreshAttemptMessages;
+  if (refresh === undefined) throw new Error("Expected a refresh on the request.");
+  return refresh(request.messages);
+}
+
+function forget(id: string): void {
+  vault.updateMemory(id as MemoryId, { status: "forgotten" }, Date.now());
+}
+
+describe("refreshing a Chat turn's memory at each provider attempt", () => {
+  it("leaves the request alone when it carries no memory or Keiko has no vault", () => {
+    const empty = turnRequest(memoryResult([]));
+    expect(withMemoryAttemptRefresh(vault, memoryResult([]), empty)).toBe(empty);
+    const carried = memoryResult([entry("mem-a", FIRST)]);
+    const request = turnRequest(carried);
+    expect(withMemoryAttemptRefresh(undefined, carried, request)).toBe(request);
+  });
+
+  it("sends the same messages while every memory still holds", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-p", PROFILE);
+    const memory = memoryResult([entry("mem-a", FIRST)], [{ memoryId: "mem-p", text: PROFILE }]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    expect(attempt(request)).toBe(request.messages);
+  });
+
+  it("leaves a memory forgotten since the first attempt out of the next one", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST, ["Monday."]), entry("mem-b", SECOND)]);
+    const original = turnRequest(memory);
+    const request = withMemoryAttemptRefresh(vault, memory, original);
+    forget("mem-a");
+    const user = attempt(request)[1]?.content ?? "";
+    expect(user).not.toContain(FIRST);
+    expect(user).not.toContain("Monday.");
+    expect(user).toBe(
+      composeConversationPrompt(DRAFT, [], memoryResult([entry("mem-b", SECOND)]).context.text),
+    );
+  });
+
+  it.each([
+    ["edited", { body: "The deploy window is Friday." }],
+    ["expired", { validity: { validFrom: 1, validUntil: 2 } }],
+  ] as const)("leaves a memory %s since it was read out of the attempt", (_case, patch) => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-b", SECOND)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    vault.updateMemory("mem-a" as MemoryId, patch, Date.now());
+    expect(attempt(request)[1]?.content).not.toContain(FIRST);
+    expect(attempt(request)[1]?.content).toContain(SECOND);
+  });
+
+  it("removes the whole memory block, and its blank line, once no memory is left", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-a");
+    // The person's message keeps its label; only the memory block and its blank line go.
+    expect(attempt(request)[1]?.content).toBe(`${CONVERSATION_USER_BLOCK_HEADER}\n${DRAFT}`);
+  });
+
+  it("leaves a forgotten profile fact out of the system message", () => {
+    accepted("mem-p", PROFILE);
+    accepted("mem-q", "Works in the Berlin office.");
+    const memory = memoryResult(
+      [],
+      [
+        { memoryId: "mem-p", text: PROFILE },
+        { memoryId: "mem-q", text: "Works in the Berlin office." },
+      ],
+    );
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-p");
+    expect(attempt(request)[0]?.content).toBe(
+      `System.\n\n${renderStandingProfileBlock(["Works in the Berlin office."]) ?? ""}`,
+    );
+    forget("mem-q");
+    expect(attempt(request)[0]?.content).toBe("System.");
+  });
+
+  it("never sends a memory that no longer held when the request was protected", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-b", SECOND)]);
+    forget("mem-a");
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    expect(attempt(request)[1]?.content).not.toContain(FIRST);
+  });
+
+  it("refreshes the text parts of a message with images", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-b", SECOND)]);
+    const base = turnRequest(memory);
+    const user = base.messages[1];
+    if (user === undefined) throw new Error("Expected a user message.");
+    const withImage: GatewayCallRequest = {
+      ...base,
+      messages: [
+        base.messages[0] ?? user,
+        {
+          ...user,
+          contentParts: [
+            { type: "text", text: user.content },
+            { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
+          ],
+        },
+      ],
+    };
+    const request = withMemoryAttemptRefresh(vault, memory, withImage);
+    forget("mem-a");
+    const parts = attempt(request)[1]?.contentParts ?? [];
+    expect(JSON.stringify(parts)).not.toContain(FIRST);
+    expect(parts[1]).toEqual({
+      type: "image_url",
+      image_url: { url: "data:image/png;base64,AA==" },
+    });
+  });
+
+  it("fails the attempt closed when the memory block cannot be told apart", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const base = turnRequest(memory);
+    const user = base.messages[1]?.content ?? "";
+    const doubled: GatewayCallRequest = {
+      ...base,
+      messages: [
+        base.messages[0] ?? { role: "system", content: "" },
+        { role: "user", content: `${user}\n\n${user}` },
+      ],
+    };
+    const request = withMemoryAttemptRefresh(vault, memory, doubled);
+    forget("mem-a");
+    expect(() => attempt(request)).toThrow(/could not leave it out safely/u);
+  });
+
+  it("fails the attempt closed when the block holds a memory this turn did not render", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const foreign = memoryResult([entry("mem-a", FIRST), entry("mem-x", "A foreign line.")]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(foreign));
+    forget("mem-a");
+    expect(() => attempt(request)).toThrow(/could not leave it out safely/u);
+  });
+
+  it("runs after a refresh the request already had", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const order: string[] = [];
+    const request = withMemoryAttemptRefresh(vault, memory, {
+      ...turnRequest(memory),
+      refreshAttemptMessages: (messages) => {
+        order.push("earlier");
+        return messages;
+      },
+    });
+    forget("mem-a");
+    expect(attempt(request)[1]?.content).not.toContain(FIRST);
+    expect(order).toEqual(["earlier"]);
+  });
+
+  it("records how many memories an attempt left out", () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-b", SECOND)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-a");
+    attempt(request);
+    const event = sink.events.find(({ op }) => op === "memory.recall.left-out");
+    expect(event?.correlationId).toBe("corr-attempt-refresh");
+    expect(
+      expectActivityLogProof(
+        "memory.recall.left-out.line",
+        formatActivityLogProofLine(event ?? {}),
+      ),
+    ).toMatchObject({ stage: "attempt", outcome: "left-out", leftOutCount: 1 });
+  });
+
+  it("records why an attempt that could not leave a memory out was not sent", () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const base = turnRequest(memory);
+    // The memory's text reached the prompt outside its fence as well (a re-rendered copy).
+    const rendered = renderMemoryContextEntry(entry("mem-a", FIRST));
+    const request = withMemoryAttemptRefresh(vault, memory, {
+      ...base,
+      messages: [...base.messages, { role: "user", content: `Quoted:\n${rendered}` }],
+    });
+    forget("mem-a");
+    expect(() => attempt(request)).toThrow(/could not leave it out safely/u);
+    const event = sink.events.find(({ op }) => op === "memory.recall.left-out");
+    expect(event?.level).toBe("warn");
+    expect(
+      expectActivityLogProof(
+        "memory.recall.left-out.line",
+        formatActivityLogProofLine(event ?? {}),
+      ),
+    ).toMatchObject({ outcome: "refused", reason: "gone-text-remains", leftOutCount: 1 });
+  });
+
+  it("tells the turn's own fence from an opening quoted in the person's message", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-b", SECOND)]);
+    const quoted = `${CONVERSATION_MEMORY_BLOCK_HEADER}\n${CONVERSATION_MEMORY_FENCE_START}\n`;
+    const draft = `Why does my note say ${quoted}here?`;
+    const request = withMemoryAttemptRefresh(vault, memory, {
+      ...turnRequest(memory),
+      messages: [
+        { role: "system", content: "System." },
+        { role: "user", content: composeConversationPrompt(draft, [], memory.context.text) },
+      ],
+    });
+    forget("mem-a");
+    expect(attempt(request)[1]?.content).toBe(
+      composeConversationPrompt(draft, [], memoryResult([entry("mem-b", SECOND)]).context.text),
+    );
+  });
+
+  it("lets the turn's Memory-off refusal win over leaving memories out", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory), () => {
+      throw new Error("Memory was switched off.");
+    });
+    forget("mem-a");
+    expect(() => attempt(request)).toThrow("Memory was switched off.");
+  });
+
+  it("leaves a memory out once a value it replaced changes", () => {
+    accepted("mem-old", "The deploy window was Monday.");
+    vault.updateMemory("mem-old" as MemoryId, { status: "superseded" }, Date.now());
+    accepted("mem-a", FIRST);
+    vault.insertEdge({
+      id: "edge-old-a" as MemoryEdgeId,
+      schemaVersion: "1",
+      fromMemoryId: "mem-old" as MemoryId,
+      toMemoryId: "mem-a" as MemoryId,
+      kind: "supersedes",
+      createdAt: Date.now(),
+    });
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([
+      entry("mem-a", FIRST, ["The deploy window was Monday."]),
+      entry("mem-b", SECOND),
+    ]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-old");
+    // The answer's disclosure follows the same rule, before and after an attempt.
+    const shown = (): readonly string[] =>
+      memoryResultStillHeld(vault, memory).context.memories.map(({ memoryId }) => memoryId);
+    expect(shown()).toEqual(["mem-b"]);
+    expect(attempt(request)[1]?.content).not.toContain(FIRST);
+    expect(shown()).toEqual(["mem-b"]);
+  });
+});
+
+describe("the turn's memory result as its answer shows it", () => {
+  it("keeps a result whose memories all hold", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    expect(memoryResultStillHeld(vault, memory)).toBe(memory);
+    expect(memoryResultStillHeld(undefined, memory)).toBe(memory);
+  });
+
+  it("drops forgotten memories and profile facts, and their text", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    accepted("mem-p", PROFILE);
+    const memory = memoryResult(
+      [entry("mem-a", FIRST), entry("mem-b", SECOND)],
+      [{ memoryId: "mem-p", text: PROFILE }],
+    );
+    forget("mem-a");
+    forget("mem-p");
+    const shown = memoryResultStillHeld(vault, memory);
+    expect(shown.context.memories.map(({ memoryId }) => memoryId)).toEqual(["mem-b"]);
+    expect(shown.context.text).toBe(memoryResult([entry("mem-b", SECOND)]).context.text);
+    expect(shown.context.profile?.entries).toEqual([]);
+    forget("mem-b");
+    expect(memoryResultStillHeld(vault, memory).context.text).toBe("");
+  });
+});

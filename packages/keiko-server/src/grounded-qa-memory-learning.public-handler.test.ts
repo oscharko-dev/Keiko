@@ -301,6 +301,45 @@ it("stops a prepared grounded memory prompt before a provider attempt after Memo
   expect(`${texts(calls, "system")}\n${texts(calls, "user")}`).not.toContain(MEMORY);
 });
 
+// #4698 review: a slow gateway resends a grounded answer's prompt on every outage retry. A memory
+// the person forgets while the answer waits leaves the next attempt, and the answer still arrives.
+it("leaves a memory forgotten while a grounded answer waits out of the next attempt", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const sent: string[] = [];
+  const result = await handleGroundedAsk(groundedRoute(root, chatId, CONTENT), {
+    ...deps,
+    modelPortFactory: (modelId) => {
+      const model = deps.modelPortFactory(modelId);
+      if (model === undefined) return undefined;
+      return {
+        call: (request, signal): Promise<NormalizedResponse> => {
+          const refresh = request.refreshAttemptMessages;
+          if (refresh !== undefined && JSON.stringify(request.messages).includes(MEMORY)) {
+            // Stands in for the gateway: two attempts, the person forgets in between.
+            sent.push(JSON.stringify(refresh(request.messages)));
+            deps.memoryVault?.updateMemory(
+              "memory-numbers" as MemoryId,
+              { status: "forgotten" },
+              Date.now(),
+            );
+            const retried = refresh(request.messages);
+            sent.push(JSON.stringify(retried));
+            return model.call({ ...request, messages: retried }, signal);
+          }
+          return model.call(request, signal);
+        },
+      };
+    },
+  });
+  expect(result.status).toBe(200);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toContain(MEMORY);
+  expect(sent[1]).not.toContain(MEMORY);
+  // The answer's disclosure follows what the later attempt could still send.
+  expect(JSON.stringify(result.body)).not.toContain(MEMORY);
+});
+
 // PR #4568 review: compaction replaces the prompt with the model's summary, which no longer starts
 // with the person's "Merke dir". The memory-off notice reads the person's own words, so a clear
 // remember request with Chat memory off is still answered as not stored.

@@ -233,6 +233,15 @@ export interface GatewayCallRequest extends GatewayRequest {
           }
         | undefined)
     | undefined;
+  /**
+   * Caller-owned refresh of the messages one provider attempt sends, asked once per attempt right
+   * before dispatch: after any admission or retry wait, for the first attempt, every outage retry
+   * and every correction alike. It lets caller-placed context that went stale while the call
+   * waited leave the attempt instead of being resent (#4698). Local; never serialized. A throw
+   * fails the attempt before dispatch.
+   */
+  readonly refreshAttemptMessages?:
+    ((messages: GatewayRequest["messages"]) => GatewayRequest["messages"]) | undefined;
   readonly logContext?: ModelGatewayLogContext | undefined;
   /**
    * A closed local profile; never serialized into a provider request body. It selects only the
@@ -2863,6 +2872,7 @@ export class Gateway {
     reservation: GatewaySpendReservation | undefined;
     dispatchObserved?: () => boolean;
   } {
+    request = refreshedAttemptRequest(request);
     if (adapter.attemptAdmissionBoundary === "transport")
       return this.transportBoundaryAttempt(request, capability, correlationId, announcement);
     const callerReservation = this.callerAttemptReservation(request, capability, announcement);
@@ -3109,4 +3119,10 @@ export class Gateway {
       })
     );
   }
+}
+
+// The messages this attempt sends, read at its dispatch boundary (`refreshAttemptMessages`).
+function refreshedAttemptRequest(request: GatewayCallRequest): GatewayCallRequest {
+  const refresh = request.refreshAttemptMessages;
+  return refresh === undefined ? request : { ...request, messages: refresh(request.messages) };
 }

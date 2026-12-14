@@ -12,7 +12,7 @@ import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { earlierValues } from "../memory-lineage.js";
+import { lineageDigest, memoryHoldsNow } from "../memory-admission.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
 import {
@@ -505,7 +505,7 @@ function stillAsRetrieved(
 ): boolean {
   const digest = retrieved.bodies.get(memoryId);
   if (digest === undefined) return false;
-  if (!memoryHoldsNow(used.input, memoryId, digest, used.scopes, nowMs)) return false;
+  if (!memoryHoldsNow(used.input.vault, memoryId, digest, used.scopes, nowMs)) return false;
   const lineage = retrieved.lineages.get(memoryId);
   return (
     lineage !== undefined && lineageDigest(used.input.vault, used.scopes, memoryId) === lineage
@@ -518,34 +518,6 @@ function lineageDigests(
   memoryIds: readonly MemoryId[],
 ): ReadonlyMap<MemoryId, string | undefined> {
   return new Map(memoryIds.map((memoryId) => [memoryId, lineageDigest(vault, scopes, memoryId)]));
-}
-
-/**
- * A digest of every value this memory replaced, as it reads now (id, status and body digest), from
- * the one supersession walk the vault's lineage owns (`earlierValues`). Undefined when that walk
- * cannot name the whole lineage, so such a memory is never admitted.
- */
-function lineageDigest(
-  vault: MemoryVaultStore,
-  scopes: readonly MemoryScope[],
-  memoryId: MemoryId,
-): string | undefined {
-  const record = vault.getMemory(memoryId, scopes);
-  if (record === undefined) return undefined;
-  const lineage = earlierValues(vault, record);
-  if (!lineage.complete) return undefined;
-  const parts = lineage.records.map(
-    (value) => `${value.id}\u0000${value.status}\u0000${sha256Hex(value.body)}`,
-  );
-  parts.sort(byCodeUnit);
-  parts.push(`cross-scope\u0000${String(lineage.crossScopeSkipped)}`);
-  return sha256Hex(parts.join("\n"));
-}
-
-// Code-unit order: the digest must not depend on a locale.
-function byCodeUnit(a: string, b: string): number {
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
 }
 
 /** The context with only the kept entries, or nothing when its text is not heading plus entries. */
@@ -639,23 +611,6 @@ function memoriesStillHold(
   if (input.isEnabled?.() === false) return false;
   const nowMs = input.now?.() ?? Date.now();
   return memories.every(({ memoryId, bodySha256 }) =>
-    memoryHoldsNow(input, memoryId as MemoryId, bodySha256, scopes, nowMs),
+    memoryHoldsNow(input.vault, memoryId as MemoryId, bodySha256, scopes, nowMs),
   );
-}
-
-/**
- * The one rule for memory text that may reach a run: the memory reads as accepted within the
- * scopes, is valid at `nowMs`, and its body is the one named by the digest.
- */
-function memoryHoldsNow(
-  input: ProjectMemoryPortInput,
-  memoryId: MemoryId,
-  bodySha256: string,
-  scopes: readonly MemoryScope[],
-  nowMs: number,
-): boolean {
-  const record = input.vault.getMemory(memoryId, scopes);
-  if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return false;
-  const { validFrom, validUntil } = record.validity;
-  return validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
 }
