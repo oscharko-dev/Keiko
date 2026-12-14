@@ -972,8 +972,6 @@ export type NoveltyInsertOutcome =
   // PARAPHRASE of it: nothing was stored and nothing was reinforced.
   | { readonly kind: "suppressed"; readonly reason: MemoryCaptureSuppressionReason }
   | { readonly kind: "disabled"; readonly reason: MemoryCaptureDisabledReason }
-  // The model called it the same fact and no duplicate confirms that: nothing was stored.
-  | { readonly kind: "unconfirmed" }
   // The fact the candidate restates is no longer the live one the turn saw: nothing was stored.
   | { readonly kind: "stale" };
 
@@ -981,8 +979,6 @@ export interface NoveltyInsertOptions {
   readonly signal?: AbortSignal;
   // The person's own statement: a forget tombstone an unattended pass left does not refuse it.
   readonly explicitStatement?: boolean;
-  // Store nothing unless a semantic duplicate confirms the candidate.
-  readonly onlyConfirm?: boolean;
   // The fact this candidate replaces: it is no duplicate of what it replaces.
   readonly replaces?: MemoryId;
   // How the record is stored. Defaults to a plain insert.
@@ -1243,7 +1239,6 @@ export async function insertSalienceMemoryWithNoveltyGate(
     logNoveltyDecision(scopeKind, embedded, { outcome: "merged", dedupThreshold, neighborCount });
     return settled;
   }
-  if (settled.kind === "none" && options.onlyConfirm === true) return { kind: "unconfirmed" };
   const inserted =
     settled.kind === "replaced" ? settled.record : storeCandidate(vault, record, options);
   logNoveltyDecision(scopeKind, embedded, {

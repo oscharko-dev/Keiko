@@ -243,8 +243,8 @@ async function storeUnlessKnownParaphrase(
       confirmed: false,
     };
   }
-  if (outcome.kind === "unconfirmed" || outcome.kind === "stale")
-    throw new Error("A statement is never held for confirmation or restated against a snapshot.");
+  if (outcome.kind === "stale")
+    throw new Error("A statement is never restated against a snapshot.");
   const existing = vault.getMemory(outcome.mergedInto);
   if (existing === undefined) throw new Error("Merged memory disappeared during capture.");
   return {

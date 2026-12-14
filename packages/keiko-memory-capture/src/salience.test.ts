@@ -953,13 +953,13 @@ describe("extractSalientMemories", () => {
       expect(learned).toEqual({ kind: "confirmation", memoryId: "old", relationLabel: "new" });
     });
 
-    it("an unconfirmed claim of sameness waits for a semantic duplicate", async () => {
+    it("keeps a claim of sameness the words do not prove as a new fact (#4698)", async () => {
       const [learned] = await learn(
         "Ich mag Tabellen.",
         [fact("Mag Tabellen", "Ich mag Tabellen", { relation: "same", related: 1 })],
         { knownFacts: known("Bevorzugt Tabellen in jedem Bericht") },
       );
-      expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "same-unconfirmed" } });
+      expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
     });
 
     it("ignores a related number that names no shown fact", async () => {
