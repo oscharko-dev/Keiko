@@ -42,6 +42,10 @@ const RUN_LEDGER_RUNS_HARD_MAX = 256;
 // run as live; this bounds how many such ids are kept.
 const RUN_LEDGER_SETTLED_MAX = 256;
 const RUN_LEDGER_MEMORIES_MAX = 200;
+// Ids of runs that began in this process, with or without memory, in the order they began: a run
+// the ledger never saw (it ran before a restart, or its id gave way) has an unknown memory use,
+// never "no memory".
+const RUN_LEDGER_BEGUN_MAX = 4096;
 // Ids of runs dropped while they held uses, so their retained session never reads as memory-free.
 const RUN_LEDGER_DROPPED_MAX = 1024;
 const RUN_MEMORY_EXCERPT_CHARS = 280;
@@ -83,12 +87,44 @@ export class CodingRunMemoryLedger {
   readonly #settled = new Set<string>();
   /** Runs dropped while they held uses: what they received can no longer be named. */
   readonly #droppedWithUse = new Set<string>();
-  /** A dropped run gave way beyond the bound: any run the ledger no longer knows is unknown. */
-  #droppedBeyondBound = false;
+  /**
+   * The latest begin order among runs whose dropped-with-use marker gave way: a run that began at
+   * or before it may have been one of them, so its use is unknown. Runs that began later are not
+   * touched by it (#4698 review).
+   */
+  #droppedHorizon = 0;
+  /** The begin order of the newest run. */
+  #began = 0;
   /** Runs dropped with uses before they settled: they may still be running with that text. */
   readonly #droppedLive = new Set<string>();
   /** A run dropped before it settled gave way beyond the bound: any live run may hold any memory. */
   #droppedLiveBeyondBound = false;
+  /** Runs that began in this process, by begin order; the oldest give way beyond the bound. */
+  readonly #begun = new Map<string, number>();
+
+  /** A run began: from now on the ledger knows its memory use, even when it receives none. */
+  begin(runId: string): void {
+    if (this.#begun.has(runId)) return;
+    this.#began += 1;
+    this.#begun.set(runId, this.#began);
+    while (this.#begun.size > RUN_LEDGER_BEGUN_MAX) {
+      const oldest = this.#begun.keys().next();
+      if (oldest.done === true) break;
+      this.#begun.delete(oldest.value);
+    }
+  }
+
+  /**
+   * Whether the ledger can say which memories the run used. A run it never saw begin, one dropped
+   * while it held uses, or one that began before such a marker gave way, is unknown: an empty list
+   * for it would claim the run used no memory (#4698 review).
+   */
+  knowsUse(runId: string): boolean {
+    if (this.#runs.has(runId)) return true;
+    if (this.#droppedWithUse.has(runId)) return false;
+    const order = this.#begun.get(runId);
+    return order !== undefined && order > this.#droppedHorizon;
+  }
 
   record(
     runId: string,
@@ -167,7 +203,7 @@ export class CodingRunMemoryLedger {
     if (this.#droppedWithUse.has(runId)) return { memories: [], complete: false };
     const run = this.#runs.get(runId);
     if (run === undefined) {
-      return this.#droppedBeyondBound ? { memories: [], complete: false } : NO_MEMORY_PROVENANCE;
+      return this.knowsUse(runId) ? NO_MEMORY_PROVENANCE : { memories: [], complete: false };
     }
     const memories = [...run.received.values()];
     return { memories, complete: !run.partial && !run.unnamed && !run.receivedCut };
@@ -207,10 +243,12 @@ export class CodingRunMemoryLedger {
   }
 
   #evict(): void {
+    // Settled markers of runs without a receipt give way on their own bound; they never push out a
+    // run's receipt, which gives way only to the receipt bounds below (#4698 review).
     while (this.#settled.size > RUN_LEDGER_SETTLED_MAX) {
-      const oldestSettled = this.#settled.values().next();
-      if (oldestSettled.done === true) break;
-      this.#forget(oldestSettled.value);
+      const emptyMarker = [...this.#settled].find((runId) => !this.#runs.has(runId));
+      if (emptyMarker === undefined) break;
+      this.#settled.delete(emptyMarker);
     }
     while (this.#runs.size > RUN_LEDGER_RUNS_MAX) {
       const oldestSettled = this.#settled.values().next();
@@ -227,9 +265,10 @@ export class CodingRunMemoryLedger {
   #forget(runId: string): void {
     const run = this.#runs.get(runId);
     if (run !== undefined && (run.received.size > 0 || run.unnamed)) {
-      // Past the bound the oldest marker gives way, so absence no longer proves "no memory".
-      if (boundedAdd(this.#droppedWithUse, runId, RUN_LEDGER_DROPPED_MAX)) {
-        this.#droppedBeyondBound = true;
+      // Past the bound the oldest marker gives way: absence no longer proves "no memory" for the
+      // runs that began up to the one that gave way.
+      for (const gone of boundedAddEvicting(this.#droppedWithUse, runId, RUN_LEDGER_DROPPED_MAX)) {
+        this.#droppedHorizon = Math.max(this.#droppedHorizon, this.#begun.get(gone) ?? this.#began);
       }
       // A run that gave way before it settled may still be running with that text.
       if (
@@ -253,6 +292,20 @@ function keepReceivedVersion(run: RunMemoryUse, memoryId: MemoryId, bodySha256: 
     return;
   }
   run.received.set(key, { memoryId, bodySha256 });
+}
+
+/** Adds the id as the newest; the oldest ids give way beyond the bound and are returned. */
+function boundedAddEvicting(ids: Set<string>, runId: string, max: number): readonly string[] {
+  ids.delete(runId);
+  ids.add(runId);
+  const evicted: string[] = [];
+  while (ids.size > max) {
+    const oldest = ids.values().next();
+    if (oldest.done === true) break;
+    ids.delete(oldest.value);
+    evicted.push(oldest.value);
+  }
+  return evicted;
 }
 
 /** Adds the id as the newest; the oldest ids give way beyond the bound. True when one gave way. */
@@ -337,20 +390,76 @@ function memoriesUsedInRun(
   ledger: CodingRunMemoryLedger,
   runId: string,
 ): CodingWorkbenchRunMemoriesUsed {
+  if (input.isEnabled?.() === false) return NO_RUN_MEMORIES;
+  if (!ledger.knowsUse(runId)) return UNAVAILABLE_RUN_MEMORIES;
   const run = ledger.run(runId);
-  if (input.isEnabled?.() === false || run === undefined) return { memories: [], partial: false };
-  const { scopes } = run;
+  if (run === undefined) return NO_RUN_MEMORIES;
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
   for (const [memoryId, { via, bodySha256 }] of run.used) {
-    // Read now, within the run's own scopes: a memory forgotten, replaced or moved since is no
-    // longer shown, so the list never brings back what the person took away. A memory edited
-    // since is not shown either: its current wording is not what the run received (#4698 review).
-    const record = input.vault.getMemory(memoryId, scopes);
-    if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) continue;
-    const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
-    entries.push({ memoryId, bodyExcerpt, via });
+    const entry = runMemoryEntry(input, run.scopes, memoryId, bodySha256, via);
+    if (entry !== undefined) entries.push(entry);
   }
-  return { memories: entries, partial: run.partial };
+  const inherited = run.partial
+    ? { entries: [], cut: false }
+    : inheritedEntries(input, run, entries.length);
+  // Text the run received that no digest names makes the list incomplete, never complete.
+  return {
+    memories: [...entries, ...inherited.entries],
+    partial: run.partial || run.unnamed || inherited.cut,
+    unavailable: false,
+  };
+}
+
+/**
+ * Memories inherited from a continued session: their text was in the run's context from its start.
+ * Only listed when the run's own list is whole (a cut list's received set could name memories the
+ * cut left out), and the whole list stays within its bound.
+ */
+function inheritedEntries(
+  input: ProjectMemoryPortInput,
+  run: RunMemoryUse,
+  listedCount: number,
+): { readonly entries: readonly CodingWorkbenchRunMemoryEntry[]; readonly cut: boolean } {
+  const listed = new Set<string>(run.used.keys());
+  const entries: CodingWorkbenchRunMemoryEntry[] = [];
+  for (const { memoryId, bodySha256 } of run.received.values()) {
+    if (listed.has(memoryId)) continue;
+    const entry = runMemoryEntry(input, run.scopes, memoryId as MemoryId, bodySha256, "start");
+    if (entry === undefined) continue;
+    if (listedCount + entries.length >= RUN_LEDGER_MEMORIES_MAX) return { entries, cut: true };
+    listed.add(memoryId);
+    entries.push(entry);
+  }
+  return { entries, cut: false };
+}
+
+const NO_RUN_MEMORIES: CodingWorkbenchRunMemoriesUsed = {
+  memories: [],
+  partial: false,
+  unavailable: false,
+};
+const UNAVAILABLE_RUN_MEMORIES: CodingWorkbenchRunMemoriesUsed = {
+  memories: [],
+  partial: false,
+  unavailable: true,
+};
+
+/**
+ * One listed memory, read now within the run's own scopes: a memory forgotten, replaced or moved
+ * since is no longer shown, so the list never brings back what the person took away. A memory
+ * edited since is not shown either: its current wording is not what the run received.
+ */
+function runMemoryEntry(
+  input: ProjectMemoryPortInput,
+  scopes: readonly MemoryScope[],
+  memoryId: MemoryId,
+  bodySha256: string,
+  via: CodingWorkbenchRunMemoryVia,
+): CodingWorkbenchRunMemoryEntry | undefined {
+  const record = input.vault.getMemory(memoryId, scopes);
+  if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return undefined;
+  const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
+  return { memoryId, bodyExcerpt, via };
 }
 
 /**
@@ -426,6 +535,9 @@ function commitUse(
   const unnamed = received.size < new Set(delivered).size;
   if (unnamed) used.ledger.record(used.runId, used.scopes, new Map(), used.via, true);
   if (received.size === 0) return;
+  // The ledger answers what the run's session holds, so it records the delivery first: a failing
+  // audit after it can never leave delivered text unrecorded (#4698 review).
+  used.ledger.record(used.runId, used.scopes, received, used.via);
   // A delivery admitted while Memory was on keeps its body-free audit even if Memory was switched
   // off before the receipt arrived (#4698 review); the disclosure stays closed then.
   audit.onMemoryUsed?.({
@@ -434,7 +546,6 @@ function commitUse(
     reason:
       used.via === "start" ? "coding-workbench-project-memory" : "coding-workbench-memory-recall",
   });
-  used.ledger.record(used.runId, used.scopes, received, used.via);
 }
 
 /**
@@ -582,6 +693,9 @@ export function createCodingRuntimeProjectMemoryPort(
         ? Promise.resolve(DISABLED_CONTEXT)
         : retrievedForRun(input, ledger, request, "recall"),
     memoriesUsedInRun: (runId) => memoriesUsedInRun(input, ledger, runId),
+    runBegan: (runId): void => {
+      ledger.begin(runId);
+    },
     runSettled: (runId): void => {
       ledger.settle(runId);
     },

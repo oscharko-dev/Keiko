@@ -8,6 +8,7 @@ const RUN_ID = "run-retained-memories";
 const USED: CodingWorkbenchRunMemoriesUsed = {
   memories: [{ memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "start" }],
   partial: true,
+  unavailable: false,
 };
 
 function retained(
@@ -34,7 +35,11 @@ describe("retainedCodingRunOperations memoriesUsed", () => {
     });
 
     expect(operations.memoriesUsed(RUN_ID)).toEqual(USED);
-    expect(operations.memoriesUsed("run-other")).toEqual({ memories: [], partial: false });
+    expect(operations.memoriesUsed("run-other")).toEqual({
+      memories: [],
+      partial: false,
+      unavailable: false,
+    });
     expect(asked).toEqual([RUN_ID]);
   });
 
@@ -42,7 +47,12 @@ describe("retainedCodingRunOperations memoriesUsed", () => {
     expect(retained(undefined, () => USED).memoriesUsed(RUN_ID)).toEqual({
       memories: [],
       partial: false,
+      unavailable: false,
     });
-    expect(retained(record).memoriesUsed(RUN_ID)).toEqual({ memories: [], partial: false });
+    expect(retained(record).memoriesUsed(RUN_ID)).toEqual({
+      memories: [],
+      partial: false,
+      unavailable: false,
+    });
   });
 });

@@ -2990,4 +2990,25 @@ describe("parseCodingWorkbenchRunMemoriesChannelPayload", () => {
     ])
       expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
   });
+
+  it("keeps an unavailable flag beside an empty list", () => {
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({
+        session: "active",
+        memories: [],
+        unavailable: true,
+      }),
+    ).toEqual({ session: "active", memories: [], unavailable: true });
+  });
+
+  it("refuses an unavailable flag that is not true, stands alone, or qualifies listed memories", () => {
+    for (const payload of [
+      { session: "active", memories: [], unavailable: false },
+      { session: "active", unavailable: true },
+      { session: "active", memories: [entry], unavailable: true },
+      { session: "active", memories: [], partial: true, unavailable: true },
+      { session: "unpaired", unavailable: true },
+    ])
+      expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
+  });
 });

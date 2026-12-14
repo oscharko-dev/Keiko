@@ -1471,6 +1471,7 @@ describe("parallel Coding Workbench slots", () => {
       const used = {
         memories: [{ memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "start" as const }],
         partial: false,
+        unavailable: false,
       };
       const listed = vi.spyOn(port, "memoriesUsedInRun").mockReturnValue(used);
       const forgotten = vi.spyOn(port, "runForgotten");
@@ -1480,6 +1481,7 @@ describe("parallel Coding Workbench slots", () => {
       expect(await resolved.host.operations.memoriesUsed("run-other")).toEqual({
         memories: [],
         partial: false,
+        unavailable: false,
       });
       expect(listed.mock.calls).toEqual([[runId]]);
       // The run ledger the orchestrator writes is the tracked one: leaving it forgets the run.

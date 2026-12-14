@@ -198,6 +198,28 @@ describe("useCodingWorkbenchRunMemories", () => {
     }
   });
 
+  // The line an unknown use shows is confirmed like a list, so it never expires from view.
+  it("keeps confirming an unknown use, so its line stays shown", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValue({ session: "active", memories: [], unavailable: true });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
+      );
+      await vi.waitFor(() => expect(result.current.unavailable).toBe(true));
+      for (let pause = 0; pause < 3; pause += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS);
+        });
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(result.current.unavailable).toBe(true);
+    } finally {
+      fetchMock.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
   // A settled run gets no further refresh signal: a failed confirmation must not end the
   // disclosure for the rest of the session once the channel recovers.
   it("tries a failed read again after a bounded pause until the server confirms the list", async () => {
@@ -411,6 +433,18 @@ describe("useCodingWorkbenchRunMemories", () => {
     const { result } = renderHook(() =>
       useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "running|" }),
     );
-    await waitFor(() => expect(result.current).toEqual({ memories: [PRETTIER], partial: true }));
+    await waitFor(() =>
+      expect(result.current).toEqual({ memories: [PRETTIER], partial: true, unavailable: false }),
+    );
+  });
+
+  it("passes on that the server no longer knows the run's memory use", async () => {
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [], unavailable: true });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({ memories: [], partial: false, unavailable: true }),
+    );
   });
 });

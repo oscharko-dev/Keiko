@@ -1,4 +1,5 @@
 import type { GatewayCallRequest } from "./gateway.js";
+import { physicalSendRequest } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
   callerAdmittedRequest,
@@ -2444,6 +2445,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     return new TransportError(`stream read failed for '${config.modelId}'`, secrets);
   }
 
+  // Every HTTP request this adapter sends is one physical send, a compatibility re-dispatch
+  // included: each passes the caller's gate and message refresh right before it goes out.
   private async dispatch(
     request: ProviderGatewayRequest,
     config: ModelProviderConfig,
@@ -2451,6 +2454,18 @@ export class OpenAiAdapter implements ProviderAdapter {
     stream = false,
     bounds?: StreamReadBounds,
     includeUsage = true,
+  ): Promise<DispatchedResponse> {
+    const sent = await physicalSendRequest(request);
+    return this.sendHttp(sent, config, secrets, stream, bounds, includeUsage);
+  }
+
+  private async sendHttp(
+    request: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+    stream: boolean,
+    bounds: StreamReadBounds | undefined,
+    includeUsage: boolean,
   ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
     const reservation = this.transportReservation(request, config);

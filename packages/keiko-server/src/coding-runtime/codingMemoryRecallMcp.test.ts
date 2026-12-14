@@ -162,6 +162,8 @@ describe("MemoriaViva recall in a native Coding run", () => {
       evidenceStore: createInMemoryEvidenceStore(),
       redactString: (value) => value,
     });
+    // The run began, as every run does at its one mint point, so its use is known.
+    port.runBegan?.(RUN);
     const lookup = port.recallForRun;
     if (lookup === undefined) throw new Error("Expected a recall path.");
     const recall = recallFor({

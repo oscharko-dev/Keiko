@@ -167,6 +167,8 @@ export interface CodingRuntimeProjectMemoryPort {
   ) => Promise<CodingRuntimeProjectMemoryContext>;
   /** The memories a run used, start context and recalls, as they read now in the run's scopes. */
   readonly memoriesUsedInRun?: (runId: string) => CodingWorkbenchRunMemoriesUsed;
+  /** A run began: its memory use is known from now on, even when it receives no memory. */
+  readonly runBegan?: (runId: string) => void;
   /** The run ended: its list may now give way to newer runs', never while it is still live. */
   readonly runSettled?: (runId: string) => void;
   /** The run left the run ledger: its list is dropped, so a purged run never lists memories. */

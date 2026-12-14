@@ -156,7 +156,11 @@ const unavailableRunMutation = (): Promise<typeof ACTOR_REQUIRED> =>
   Promise.resolve(ACTOR_REQUIRED);
 const noActorRead = (): Promise<undefined> => Promise.resolve(undefined);
 const noActorProjection = (): undefined => undefined;
-const NO_MEMORIES_USED: CodingWorkbenchRunMemoriesUsed = { memories: [], partial: false };
+const NO_MEMORIES_USED: CodingWorkbenchRunMemoriesUsed = {
+  memories: [],
+  partial: false,
+  unavailable: false,
+};
 
 const unavailableWithoutActor = {
   start: (): Promise<CodingRuntimeStartResult> =>

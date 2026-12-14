@@ -10,6 +10,7 @@ import {
 // (request id, latency, cost class) is owned by the gateway, not the provider, so
 // the audit ledger (issue #10) has a reliable typed target on every response.
 
+import { physicalSendRequest } from "./gateway-physical-send.js";
 import { randomUUID } from "node:crypto";
 import {
   activityLogEvent,
@@ -234,11 +235,18 @@ export interface GatewayCallRequest extends GatewayRequest {
         | undefined)
     | undefined;
   /**
-   * Caller-owned refresh of the messages one provider attempt sends, asked once per attempt right
-   * before dispatch: after any admission or retry wait, for the first attempt, every outage retry
-   * and every correction alike. It lets caller-placed context that went stale while the call
-   * waited leave the attempt instead of being resent (#4698). Local; never serialized. A throw
-   * fails the attempt before dispatch.
+   * Caller-owned gate awaited right before every physical provider send: the first attempt, each
+   * retry and correction, and a compatibility re-dispatch inside one attempt
+   * (`physicalSendRequest`). It may wait (a paused run holds here) and ends the send by throwing.
+   * Local; never serialized. Receives the call's cancellation signal.
+   */
+  readonly beforePhysicalSend?: ((signal: AbortSignal | undefined) => Promise<void>) | undefined;
+  /**
+   * Caller-owned refresh of the messages one physical provider send carries, asked right before
+   * that send and after `beforePhysicalSend`: after any admission, retry or pause wait, for every
+   * HTTP request alike. It lets caller-placed context that went stale while the call waited leave
+   * the send instead of being resent (#4698). Local; never serialized. A throw fails the send
+   * before dispatch.
    */
   readonly refreshAttemptMessages?:
     ((messages: GatewayRequest["messages"]) => GatewayRequest["messages"]) | undefined;
@@ -2628,6 +2636,7 @@ export class Gateway {
       request,
       streamAttemptBudgetMs(state.adapter, state.route, bounds),
     );
+    request = await adapterSendRequest(state.adapter, request);
     this.streamRepairLogger(state, request)("scheduled");
     return {
       bounds: { budgetMs: remaining, silenceMs: Math.min(bounds.silenceMs, remaining) },
@@ -2799,12 +2808,13 @@ export class Gateway {
     }
   > {
     const admitted = await this.admitBufferedPrompt(attempt, provider, bounds);
+    const request = await adapterSendRequest(attempt.adapter, attempt.state.request);
     this.logAttemptRepair(attempt, "scheduled");
     return {
       ...admitted,
       ...this.reserveAdapterAttempt(
         attempt.adapter,
-        attempt.state.request,
+        request,
         attempt.route.capability,
         attempt.correlationId,
         claimCorrectionAdmission(attempt.state),
@@ -2872,7 +2882,6 @@ export class Gateway {
     reservation: GatewaySpendReservation | undefined;
     dispatchObserved?: () => boolean;
   } {
-    request = refreshedAttemptRequest(request);
     if (adapter.attemptAdmissionBoundary === "transport")
       return this.transportBoundaryAttempt(request, capability, correlationId, announcement);
     const callerReservation = this.callerAttemptReservation(request, capability, announcement);
@@ -3121,8 +3130,12 @@ export class Gateway {
   }
 }
 
-// The messages this attempt sends, read at its dispatch boundary (`refreshAttemptMessages`).
-function refreshedAttemptRequest(request: GatewayCallRequest): GatewayCallRequest {
-  const refresh = request.refreshAttemptMessages;
-  return refresh === undefined ? request : { ...request, messages: refresh(request.messages) };
+// An adapter that owns its HTTP boundary passes every physical send through `physicalSendRequest`
+// itself (a compatibility re-dispatch is a second send inside one attempt); for any other adapter
+// one attempt is one send, so the attempt's dispatch is that boundary.
+async function adapterSendRequest(
+  adapter: ProviderAdapter,
+  request: GatewayCallRequest,
+): Promise<GatewayCallRequest> {
+  return adapter.attemptAdmissionBoundary === "transport" ? request : physicalSendRequest(request);
 }
