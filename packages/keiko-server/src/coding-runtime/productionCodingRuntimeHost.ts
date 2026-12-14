@@ -47,13 +47,32 @@ export interface CodingRuntimeRunOperation {
   readonly expectedRevision: number;
 }
 
+/**
+ * A context composed at the native send boundary, with the receipt its adapter commits once the
+ * runtime accepted the prompt that carried it (#4698 review): building the text is not delivering
+ * it, and a deferred first turn builds it only after the dispatch was accepted.
+ */
+export interface CodingRuntimePresentedContext {
+  readonly resolve: () => string | undefined;
+  readonly presented: () => void;
+}
+
 /** Composed at the native send boundary when the context depends on a live setting. */
-export type CodingRuntimeInitialContext = string | (() => string | undefined);
+export type CodingRuntimeInitialContext =
+  string | (() => string | undefined) | CodingRuntimePresentedContext;
 
 export function resolveCodingRuntimeInitialContext(
   context: CodingRuntimeInitialContext | undefined,
 ): string | undefined {
-  return typeof context === "function" ? context() : context;
+  if (typeof context === "function") return context();
+  return typeof context === "object" ? context.resolve() : context;
+}
+
+/** The runtime accepted the prompt built from `context` last: its receipt, if any, commits. */
+export function presentCodingRuntimeInitialContext(
+  context: CodingRuntimeInitialContext | undefined,
+): void {
+  if (typeof context === "object") context.presented();
 }
 
 export interface CodingRuntimeTaskDispatchRequest extends CodingRuntimeRunOperation {

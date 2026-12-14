@@ -201,6 +201,7 @@ import {
   type PromptMediaInputs,
 } from "./opencodePromptInputs.js";
 import {
+  presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
   type CodingRuntimeInitialContext,
 } from "./productionCodingRuntimeHost.js";
@@ -1910,6 +1911,7 @@ async function postTurnPrompt(
     await postOnceMore(post, diagnostics, run);
     // Either send could own the receipt after a retry. Record presentation when both carried it.
     if (attempts.contextInEveryAttempt) recordContextPresentation(activityLog, run.runId);
+    presentCodingRuntimeInitialContext(preparedContext);
     if (inputs !== undefined) acceptPromptInputs(activityLog, run, inputs);
     return run.ready;
   } catch (error) {

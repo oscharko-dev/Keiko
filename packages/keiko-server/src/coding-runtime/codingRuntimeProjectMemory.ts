@@ -10,10 +10,12 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import type {
   CodingRuntimeProjectMemoryContext,
   CodingRuntimeProjectMemoryPort,
+  CodingRuntimeProjectMemoryRequest,
 } from "./codingRuntimeOrchestratorTypes.js";
 
 export type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
@@ -31,9 +33,16 @@ const RUN_LEDGER_RUNS_HARD_MAX = 256;
 const RUN_LEDGER_MEMORIES_MAX = 200;
 const RUN_MEMORY_EXCERPT_CHARS = 280;
 
+/** How a run received one memory: the path, and the digest of the body it received. */
+interface ReceivedMemory {
+  readonly via: CodingWorkbenchRunMemoryVia;
+  /** SHA-256 of the body as the run received it; never the body itself. */
+  readonly bodySha256: string;
+}
+
 interface RunMemoryUse {
   readonly scopes: readonly MemoryScope[];
-  readonly used: Map<MemoryId, CodingWorkbenchRunMemoryVia>;
+  readonly used: Map<MemoryId, ReceivedMemory>;
   partial: boolean;
 }
 
@@ -50,20 +59,29 @@ export class CodingRunMemoryLedger {
   record(
     runId: string,
     scopes: readonly MemoryScope[],
-    memoryIds: readonly MemoryId[],
+    received: ReadonlyMap<MemoryId, string>,
     via: CodingWorkbenchRunMemoryVia,
   ): void {
-    if (memoryIds.length === 0) return;
-    const run = this.#runs.get(runId) ?? { scopes: [...scopes], used: new Map(), partial: false };
+    if (received.size === 0) return;
+    const run: RunMemoryUse = this.#runs.get(runId) ?? {
+      scopes: [...scopes],
+      used: new Map<MemoryId, ReceivedMemory>(),
+      partial: false,
+    };
     this.#runs.delete(runId);
     this.#runs.set(runId, run);
-    for (const memoryId of memoryIds) {
-      if (run.used.has(memoryId)) continue;
+    for (const [memoryId, bodySha256] of received) {
+      const earlier = run.used.get(memoryId);
+      if (earlier !== undefined) {
+        // The run received this memory again, perhaps edited since: it holds the newer body now.
+        run.used.set(memoryId, { via: earlier.via, bodySha256 });
+        continue;
+      }
       if (run.used.size >= RUN_LEDGER_MEMORIES_MAX) {
         run.partial = true;
         break;
       }
-      run.used.set(memoryId, via);
+      run.used.set(memoryId, { via, bodySha256 });
     }
     this.#evict();
   }
@@ -169,11 +187,12 @@ function memoriesUsedInRun(
   if (input.isEnabled?.() === false || run === undefined) return { memories: [], partial: false };
   const { scopes } = run;
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
-  for (const [memoryId, via] of run.used) {
+  for (const [memoryId, { via, bodySha256 }] of run.used) {
     // Read now, within the run's own scopes: a memory forgotten, replaced or moved since is no
-    // longer shown, so the list never brings back what the person took away.
+    // longer shown, so the list never brings back what the person took away. A memory edited
+    // since is not shown either: its current wording is not what the run received (#4698 review).
     const record = input.vault.getMemory(memoryId, scopes);
-    if (record?.status !== "accepted") continue;
+    if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) continue;
     const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
     entries.push({ memoryId, bodyExcerpt, via });
   }
@@ -181,34 +200,89 @@ function memoriesUsedInRun(
 }
 
 /**
+ * The digest of each included memory's body as it reads now, within the request's scopes: taken in
+ * the same turn as the retrieval, so it names the version the run receives. A memory that no longer
+ * reads as accepted is left out and is never credited.
+ */
+function receivedBodies(
+  vault: MemoryVaultStore,
+  scopes: readonly MemoryScope[],
+  memoryIds: readonly MemoryId[],
+): ReadonlyMap<MemoryId, string> {
+  const bodies = new Map<MemoryId, string>();
+  for (const memoryId of memoryIds) {
+    const record = vault.getMemory(memoryId, scopes);
+    if (record?.status === "accepted") bodies.set(memoryId, sha256Hex(record.body));
+  }
+  return bodies;
+}
+
+interface UseReceiptInput {
+  readonly vault: MemoryVaultStore;
+  readonly port: ReturnType<typeof createWorkflowMemoryPort>;
+  readonly ledger: CodingRunMemoryLedger;
+  readonly runId: string;
+  readonly scopes: readonly MemoryScope[];
+  readonly via: "start" | "recall";
+}
+
+/**
  * The context with its deferred use receipt: the memories count as used, for MemoriaViva and for
- * the run's ledger, only when the caller commits the receipt after the text reached the run.
+ * the run's ledger, only when the caller commits the receipt after the text reached the run. A
+ * caller that delivered only some of them (a byte-bounded result) names those; nothing else is
+ * credited.
  */
 function withUseReceipt(
   context: CodingRuntimeProjectMemoryContext,
-  used: {
-    readonly port: ReturnType<typeof createWorkflowMemoryPort>;
-    readonly ledger: CodingRunMemoryLedger;
-    readonly runId: string;
-    readonly scopes: readonly MemoryScope[];
-    readonly via: "start" | "recall";
-  },
+  used: UseReceiptInput,
 ): CodingRuntimeProjectMemoryContext {
   if (context.includedMemoryIds.length === 0) return context;
+  const bodies = receivedBodies(used.vault, used.scopes, context.includedMemoryIds);
   return {
     ...context,
-    recordUse: (): void => {
+    recordUse: (delivered = context.includedMemoryIds): void => {
+      const received = new Map(
+        delivered.flatMap((memoryId) => {
+          const digest = bodies.get(memoryId);
+          return digest === undefined ? [] : [[memoryId, digest] as const];
+        }),
+      );
+      if (received.size === 0) return;
       used.port.onMemoryUsed?.({
-        memoryIds: context.includedMemoryIds,
+        memoryIds: [...received.keys()],
         scopes: used.scopes,
         reason:
           used.via === "start"
             ? "coding-workbench-project-memory"
             : "coding-workbench-memory-recall",
       });
-      used.ledger.record(used.runId, used.scopes, context.includedMemoryIds, used.via);
+      used.ledger.record(used.runId, used.scopes, received, used.via);
     },
   };
+}
+
+/**
+ * One retrieval for a run, with its deferred use receipt. The start context and a recall differ
+ * only in their budget and in how the memories came; either commits the receipt only once its text
+ * was actually delivered to the run.
+ */
+async function retrievedForRun(
+  input: ProjectMemoryPortInput,
+  ledger: CodingRunMemoryLedger,
+  request: CodingRuntimeProjectMemoryRequest,
+  via: "start" | "recall",
+): Promise<CodingRuntimeProjectMemoryContext> {
+  const port = workflowPortFor(input, request.runId);
+  const context = await port.getContextForWorkflow(
+    request.scopes,
+    request.taskIntent,
+    via === "start"
+      ? CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS
+      : CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS,
+  );
+  if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
+  const { runId, scopes } = request;
+  return withUseReceipt(context, { vault: input.vault, port, ledger, runId, scopes, via });
 }
 
 export function createCodingRuntimeProjectMemoryPort(
@@ -217,31 +291,11 @@ export function createCodingRuntimeProjectMemoryPort(
   const ledger = new CodingRunMemoryLedger();
   return {
     isEnabled: input.isEnabled,
-    async getContextForRun(request): Promise<CodingRuntimeProjectMemoryContext> {
-      const port = workflowPortFor(input, request.runId);
-      const context = await port.getContextForWorkflow(
-        request.scopes,
-        request.taskIntent,
-        CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS,
-      );
-      if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
-      const { runId, scopes } = request;
-      return withUseReceipt(context, { port, ledger, runId, scopes, via: "start" });
-    },
-    async recallForRun(request): Promise<CodingRuntimeProjectMemoryContext> {
-      if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
-      const port = workflowPortFor(input, request.runId);
-      const context = await port.getContextForWorkflow(
-        request.scopes,
-        request.taskIntent,
-        CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS,
-      );
-      if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
-      // As for the start context, the recall tool commits the receipt only once its answer is
-      // actually delivered to the run.
-      const { runId, scopes } = request;
-      return withUseReceipt(context, { port, ledger, runId, scopes, via: "recall" });
-    },
+    getContextForRun: (request) => retrievedForRun(input, ledger, request, "start"),
+    recallForRun: (request): Promise<CodingRuntimeProjectMemoryContext> =>
+      input.isEnabled?.() === false
+        ? Promise.resolve(DISABLED_CONTEXT)
+        : retrievedForRun(input, ledger, request, "recall"),
     memoriesUsedInRun: (runId) => memoriesUsedInRun(input, ledger, runId),
     runSettled: (runId): void => {
       ledger.settle(runId);

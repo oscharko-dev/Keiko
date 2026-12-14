@@ -10,6 +10,7 @@ import type {
 import { MEMORY_STATUSES, isMemoryStatusRecallable } from "@oscharko-dev/keiko-contracts/memory";
 import {
   DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
+  renderMemoryContextEntry,
   retrieveMemoryContext,
 } from "@oscharko-dev/keiko-memory-retrieval";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
@@ -204,6 +205,10 @@ function createWorkflowContextGetter(
     return Promise.resolve({
       text: result.contextBlock.text,
       includedMemoryIds: result.contextBlock.memories.map((item) => item.memoryId),
+      entries: result.contextBlock.memories.map((item) => ({
+        memoryId: item.memoryId,
+        text: renderMemoryContextEntry(item),
+      })),
     });
   };
 }

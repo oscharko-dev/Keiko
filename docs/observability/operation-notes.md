@@ -1412,10 +1412,15 @@ recall names `disabled`, `unavailable` or `invalid-question`; `name-taken` means
 the run selected already holds `keiko-memory`, so recall stepped aside for that run and the person's
 server stayed. Knowledge and GitHub Pods refuse the start instead (`mcp-server-name-reserved`), before
 the one-use start confirmation is consumed. The recall answer reaches the model fenced as
-`<untrusted-memory>` text; the memories count as used only once the relay delivered the answer, and a
-delivery receipt that throws is reported as a diagnostic under the server's own operation without
-changing the delivered result. The run's "Memories used" list lives in one ledger shared by every
-Workbench; it settles when the run reaches a terminal state and is dropped when the run leaves the
+`<untrusted-memory>` text, fitted at whole entries under the serialized MCP result bound, so `count`
+names exactly the memories the answer carries; a refused recall is an MCP error (`isError`). The
+memories count as used only once the relay delivered the answer, and a delivery receipt that throws
+is reported as a diagnostic under the server's own operation without changing the delivered result.
+The start context counts as used (`coding-runtime.project-memory.context` `included`) only once the
+native adapter reports that the runtime accepted the prompt that carried it, also when a deferred
+first turn builds that prompt later. The run's "Memories used" list lives in one ledger shared by
+every Workbench and keeps only the digest of each body the run received: a memory edited since is
+not listed. It settles when the run reaches a terminal state and is dropped when the run leaves the
 run ledger.
 
 `coding-runtime.signed-runtime-admission` records whether a signed OpenCode runtime approval shipped

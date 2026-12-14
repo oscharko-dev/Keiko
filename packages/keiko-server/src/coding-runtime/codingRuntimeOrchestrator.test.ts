@@ -36,7 +36,9 @@ import {
   type CodingSafeActivityProjection,
 } from "./codingSafeActivityProjection.js";
 import {
+  presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
+  type CodingRuntimeInitialContext,
   type CodingRuntimeTaskDispatcher,
   type CodingRuntimeTaskOutcome,
   type CodingRuntimeTaskDispatchResult,
@@ -713,12 +715,16 @@ function fixtureFrom({
   const eventHub = { publish: vi.fn(() => ({ ok: true })), deleteRuns: vi.fn() };
   const evidence = { observe: vi.fn(), settle: vi.fn(() => "evidence"), deletePruned: vi.fn() };
   const approvalAuthority = { issue: manager.issueApproval };
-  const dispatch = vi.fn<CodingRuntimeTaskDispatcher["dispatch"]>(() =>
-    Promise.resolve({
+  // Like both native adapters, the dispatch resolves the prompt's context at its send boundary and
+  // reports it presented once the runtime accepted the prompt.
+  const dispatch = vi.fn<CodingRuntimeTaskDispatcher["dispatch"]>((request) => {
+    resolveCodingRuntimeInitialContext(request.initialContext);
+    presentCodingRuntimeInitialContext(request.initialContext);
+    return Promise.resolve({
       ok: true as const,
       completion: new Promise<"succeeded">(() => undefined),
-    }),
-  );
+    });
+  });
   const replace = vi.fn<NonNullable<CodingRuntimeTaskDispatcher["replace"]>>(() =>
     Promise.resolve({
       ok: true as const,
@@ -2022,7 +2028,74 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(settled).toEqual(["run-1"]);
   });
 
-  it("keeps the initial turn available when project memory use cannot be recorded", async () => {
+  // #4698 review: building the prompt's text is not delivering it. A producer that refuses the
+  // first prompt received nothing, so its memories are never recorded as used.
+  it("records no project memory use when the runtime refuses the first prompt", async () => {
+    const captured = captureActivityLog();
+    const recordUse = vi.fn();
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse,
+          }),
+      },
+    });
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      resolveCodingRuntimeInitialContext(request.initialContext);
+      return Promise.resolve({ ok: false as const });
+    });
+
+    await f.orchestrator.start(start);
+    expect(recordUse).not.toHaveBeenCalled();
+    expect(
+      captured.records.filter(
+        (record) =>
+          record.op === "coding-runtime.project-memory.context" &&
+          record.extra?.outcome === "included",
+      ),
+    ).toEqual([]);
+  });
+
+  it("records a deferred first turn's project memory only once its prompt was presented", async () => {
+    const recordUse = vi.fn();
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse,
+          }),
+      },
+    });
+    // A deferred first turn (OpenCode waiting for the run's MCP servers): accepted at once, its
+    // prompt built and posted only later.
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(recordUse).not.toHaveBeenCalled();
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(recordUse).toHaveBeenCalledOnce();
+    presentCodingRuntimeInitialContext(deferred);
+    expect(recordUse).toHaveBeenCalledOnce();
+  });
+
+  // #4698 review: the use is recorded only after the runtime accepted the prompt that carried the
+  // memory, so a receipt that fails cannot take the memory back out of a prompt already sent; the
+  // run goes on and the failure is evidence.
+  it("keeps the accepted initial turn when its project memory use cannot be recorded", async () => {
     const captured = captureActivityLog();
     const capturedDiag = captureDiagnostics();
     const f = fixtureFrom({
@@ -2041,9 +2114,9 @@ describe("CodingRuntimeOrchestrator", () => {
     });
 
     expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
-    expect(
-      firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext,
-    ).toBeUndefined();
+    expect(firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext).toContain(
+      "Prefer the blue inventory badges.",
+    );
     expectProjectMemoryLog(captured.records, { outcome: "failed", includedMemoryCount: 0 });
     expect(capturedDiag.records).toContainEqual(
       expect.objectContaining({ message: "coding-runtime-project-memory-context-failed" }),

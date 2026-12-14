@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -13,6 +14,7 @@ import {
   codingMemoryServerDefinition,
   createCodingMemoryRecall,
   fencedMemoryText,
+  fitRecall,
   type CodingMemoryRecall,
 } from "./codingMemoryRecallMcp.js";
 import {
@@ -156,15 +158,17 @@ describe("MemoriaViva recall in a native Coding run", () => {
     if (binding === undefined) throw new Error("Expected a binding.");
     const relay = recall.connections(undefined, binding, authority());
     try {
-      expect((await ask(relay, "   ")).structuredContent).toMatchObject({
+      const invalid = await ask(relay, "   ");
+      expect(invalid.structuredContent).toMatchObject({
         outcome: "failed",
         reason: "invalid-question",
       });
+      // #4698 review: a refused recall is an MCP error, never a successful call.
+      expect(invalid.isError).toBe(true);
       enabled = false;
-      expect((await ask(relay, "Prettier?")).structuredContent).toMatchObject({
-        outcome: "failed",
-        reason: "disabled",
-      });
+      const disabled = await ask(relay, "Prettier?");
+      expect(disabled.structuredContent).toMatchObject({ outcome: "failed", reason: "disabled" });
+      expect(disabled.isError).toBe(true);
     } finally {
       await recall.close();
     }
@@ -331,6 +335,45 @@ describe("MemoriaViva recall in a native Coding run", () => {
     } finally {
       await recall.close();
     }
+  });
+
+  // #4698 review: the token budget of retrieval is not the byte bound of the MCP result. Whole
+  // entries are fitted under the serialized bound, and only they are counted and credited.
+  it("fits whole entries under the serialized result bound and credits only those", () => {
+    // Windows paths: every backslash doubles when the result is serialized as JSON.
+    const windowsPaths = (id: string): string =>
+      `- (scope-match) ${id} keeps its build in ${"C:\\repo\\packages\\build\\".repeat(300)}`;
+    const ids = ["m-1", "m-2", "m-3", "m-4"] as MemoryId[];
+    const entries = ids.map((memoryId) => ({ memoryId, text: windowsPaths(memoryId) }));
+    const fitted = fitRecall({
+      text: ["# Relevant memories", ...entries.map((entry) => entry.text)].join("\n"),
+      includedMemoryIds: ids,
+      entries,
+    });
+    const serialized = Buffer.byteLength(JSON.stringify(fitted.result.data));
+    expect(serialized).toBeLessThanOrEqual(16_384 + 1024);
+    expect(fitted.memoryIds.length).toBeGreaterThan(0);
+    expect(fitted.memoryIds.length).toBeLessThan(ids.length);
+    expect(fitted.result.data.memoryCount).toBe(fitted.memoryIds.length);
+    const text = typeof fitted.result.data.text === "string" ? fitted.result.data.text : "";
+    for (const memoryId of ids) {
+      expect(text.includes(`${memoryId} keeps`)).toBe(fitted.memoryIds.includes(memoryId));
+    }
+    // No partial entry: the text ends with a whole entry inside the fence.
+    expect(
+      text.endsWith(`${entries[fitted.memoryIds.length - 1]?.text ?? ""}\n</untrusted-memory>`),
+    ).toBe(true);
+  });
+
+  it("delivers a recall without entries whole or not at all", () => {
+    const small = fitRecall({
+      text: "# Relevant memories\n- a",
+      includedMemoryIds: ["m-1" as MemoryId],
+    });
+    expect(small.memoryIds).toEqual(["m-1"]);
+    const huge = fitRecall({ text: "x".repeat(20_000), includedMemoryIds: ["m-1" as MemoryId] });
+    expect(huge.memoryIds).toEqual([]);
+    expect(huge.result.data).toMatchObject({ outcome: "succeeded", memoryCount: 0 });
   });
 
   it("fences hostile memory text so it cannot close the fence or break the byte bound", () => {

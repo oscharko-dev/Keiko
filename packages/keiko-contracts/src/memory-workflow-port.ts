@@ -21,6 +21,18 @@ import type { MemoryId, MemoryScope } from "./memory-contracts.js";
 export interface MemoryWorkflowContext {
   readonly text: string;
   readonly includedMemoryIds: readonly MemoryId[];
+  /**
+   * The rendered lines of each included memory, in `text` order. A consumer with a byte bound
+   * of its own (an MCP result) fits whole entries under it and credits exactly the memories it
+   * delivered, never a cut-off one. Optional: a port that cannot provide them omits the field.
+   */
+  readonly entries?: readonly MemoryWorkflowContextEntry[];
+}
+
+/** One included memory as the context renders it. */
+export interface MemoryWorkflowContextEntry {
+  readonly memoryId: MemoryId;
+  readonly text: string;
 }
 
 // Emitted by the port (NOT the workflow) when a context block was successfully assembled.

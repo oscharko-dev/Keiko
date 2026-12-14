@@ -18,6 +18,7 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
   CodingWorkbenchRunMemoriesUsed,
+  MemoryId,
   MemoryScope,
   MemoryWorkflowContext,
   SkillDiscoveryResultV1,
@@ -121,7 +122,11 @@ export interface CodingRuntimeProjectMemoryRequest {
 }
 
 export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext {
-  readonly recordUse?: (() => void) | undefined;
+  /**
+   * Commits the use once the text reached the run. `delivered` names the memories it actually
+   * carried when a bound cut the rest; absent, every included memory was delivered.
+   */
+  readonly recordUse?: ((delivered?: readonly MemoryId[]) => void) | undefined;
 }
 
 export interface CodingRuntimeProjectMemoryPort {

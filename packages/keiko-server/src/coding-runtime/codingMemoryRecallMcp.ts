@@ -4,7 +4,7 @@
 // run's repository scopes, only while memory is enabled, and never writes: "Merke dir" keeps its
 // own path. The memory logic stays behind the project memory port.
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
+import type { MemoryId, MemoryScope } from "@oscharko-dev/keiko-contracts";
 import { CODING_MEMORY_RECALL_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
@@ -51,6 +51,9 @@ export const CODING_MEMORY_RECALL_TOOL = "memory.recall";
 const MEMORY_RECALL_TOOL_ID = "keiko.memory.recall";
 const QUESTION_CHARS_MAX = 500;
 const RESULT_TEXT_BYTES_MAX = 16_384;
+/** The serialized result bound the descriptor declares and the managed host enforces. */
+const RESULT_BYTES_MAX = RESULT_TEXT_BYTES_MAX + 1024;
+const RECALL_HEADING = "# Relevant memories";
 const TOOLS: Readonly<Record<string, "read">> = Object.freeze({
   [CODING_MEMORY_RECALL_TOOL]: "read",
 });
@@ -172,7 +175,7 @@ function memoryRecallDescriptor(): ReturnType<typeof createToolDescriptor> {
     handlerRequirement: { id: CODING_MEMORY_RECALL_TOOL, contractVersion: 1 },
     bounds: {
       maxArgumentBytes: 2048,
-      maxResultBytes: RESULT_TEXT_BYTES_MAX + 1024,
+      maxResultBytes: RESULT_BYTES_MAX,
       maxResultCount: 1,
       maxDurationMs: 30_000,
     },
@@ -182,19 +185,71 @@ function memoryRecallDescriptor(): ReturnType<typeof createToolDescriptor> {
   return recallDescriptor;
 }
 
-function recalledResult(recalled: CodingRuntimeProjectMemoryContext): ManagedMcpToolResult {
+/** A recall answer as delivered, and exactly the memories whose text it carries. */
+export interface FittedRecall {
+  readonly result: ManagedMcpToolResult;
+  readonly memoryIds: readonly MemoryId[];
+}
+
+// The fence without the byte cut of `fencedMemoryText`: fitting must see the whole text, or a cut
+// entry would look as if it fitted.
+function recallResultFor(text: string, memoryCount: number): ManagedMcpToolResult {
   return {
     data: {
       outcome: "succeeded",
       contentTrust: "untrusted-memory-text",
-      memoryCount: recalled.includedMemoryIds.length,
-      text: fencedMemoryText(recalled.text),
+      memoryCount,
+      text: `${MEMORY_FENCE_OPEN}${withoutFenceTags(text)}${MEMORY_FENCE_CLOSE}`,
     },
   };
 }
 
+function fitsResultBounds(result: ManagedMcpToolResult): boolean {
+  const text = typeof result.data.text === "string" ? result.data.text : "";
+  return (
+    Buffer.byteLength(text) <= RESULT_TEXT_BYTES_MAX &&
+    Buffer.byteLength(JSON.stringify(result.data)) <= RESULT_BYTES_MAX
+  );
+}
+
+function recallUnits(
+  recalled: CodingRuntimeProjectMemoryContext,
+): readonly { readonly text: string; readonly memoryIds: readonly MemoryId[] }[] {
+  if (recalled.entries !== undefined) {
+    return recalled.entries.map((entry) => ({ text: entry.text, memoryIds: [entry.memoryId] }));
+  }
+  // A port without entries is one unit: delivered whole or not at all.
+  return recalled.text.length === 0
+    ? []
+    : [{ text: recalled.text, memoryIds: recalled.includedMemoryIds }];
+}
+
+/**
+ * Fits the recall at the entry boundary under the serialized result bound (#4698 review): the
+ * token budget of retrieval is not the byte bound of the MCP result, and JSON escaping (a Windows
+ * path's backslashes) grows the text. Whole entries are added in rank order while the fenced text
+ * and the whole serialized result still fit; the count and the receipt name exactly those, so the
+ * Workbench never credits a memory the run did not receive.
+ */
+export function fitRecall(recalled: CodingRuntimeProjectMemoryContext): FittedRecall {
+  const withHeading = recalled.entries !== undefined;
+  const lines: string[] = [];
+  const memoryIds: MemoryId[] = [];
+  let result = recallResultFor("", 0);
+  for (const unit of recallUnits(recalled)) {
+    const text = (withHeading ? [RECALL_HEADING, ...lines, unit.text] : [unit.text]).join("\n");
+    const candidate = recallResultFor(text, memoryIds.length + unit.memoryIds.length);
+    if (!fitsResultBounds(candidate)) break;
+    lines.push(unit.text);
+    memoryIds.push(...unit.memoryIds);
+    result = candidate;
+  }
+  return { result, memoryIds };
+}
+
 function failed(reason: RecallReason): ManagedMcpToolResult {
-  return { data: { outcome: "failed", reason } };
+  // An MCP error, so neither the run nor the Workbench's tool feed reads a refusal as an answer.
+  return { data: { outcome: "failed", reason }, isError: true };
 }
 
 const MEMORY_FENCE_OPEN = "<untrusted-memory>\n";
@@ -214,12 +269,7 @@ function withoutSplitCharacter(bytes: Buffer): string {
  * character.
  */
 export function fencedMemoryText(text: string): string {
-  // Removing one tag can join its neighbours into a new one, so strip until none is left.
-  let body = text;
-  for (let next = body.replaceAll(MEMORY_FENCE_TAG, ""); next !== body;) {
-    body = next;
-    next = body.replaceAll(MEMORY_FENCE_TAG, "");
-  }
+  const body = withoutFenceTags(text);
   const room =
     RESULT_TEXT_BYTES_MAX -
     Buffer.byteLength(MEMORY_FENCE_OPEN) -
@@ -227,6 +277,16 @@ export function fencedMemoryText(text: string): string {
   const bytes = Buffer.from(body, "utf8");
   const bounded = bytes.length <= room ? body : withoutSplitCharacter(bytes.subarray(0, room));
   return `${MEMORY_FENCE_OPEN}${bounded}${MEMORY_FENCE_CLOSE}`;
+}
+
+// Removing one tag can join its neighbours into a new one, so strip until none is left.
+function withoutFenceTags(text: string): string {
+  let body = text;
+  for (let next = body.replaceAll(MEMORY_FENCE_TAG, ""); next !== body;) {
+    body = next;
+    next = body.replaceAll(MEMORY_FENCE_TAG, "");
+  }
+  return body;
 }
 
 function questionOf(args: CatalogJsonObject): string | undefined {
@@ -247,10 +307,11 @@ function deferRecallReceipt(
   diagnostics: ServerDiagnosticSink | undefined,
   context: RecallContext,
   recalled: CodingRuntimeProjectMemoryContext,
+  delivered: readonly MemoryId[],
 ): void {
   context.delivery.defer(() => {
     try {
-      recalled.recordUse?.();
+      recalled.recordUse?.(delivered);
     } catch (error) {
       emitServerDiagnostic(
         diagnostics,
@@ -263,13 +324,7 @@ function deferRecallReceipt(
         }),
       );
     }
-    recordCodingMemoryRecall(
-      log,
-      context.runId,
-      "recall",
-      undefined,
-      recalled.includedMemoryIds.length,
-    );
+    recordCodingMemoryRecall(log, context.runId, "recall", undefined, delivered.length);
   });
 }
 
@@ -363,8 +418,9 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
         taskIntent: question,
         scopes: context.memoryScopes,
       });
-      deferRecallReceipt(this.#log, deps.diagnostics, context, recalled);
-      return recalledResult(recalled);
+      const fitted = fitRecall(recalled);
+      deferRecallReceipt(this.#log, deps.diagnostics, context, recalled, fitted.memoryIds);
+      return fitted.result;
     } catch (error) {
       emitServerDiagnostic(
         deps.diagnostics,

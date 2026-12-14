@@ -6374,8 +6374,16 @@ export class CodingRuntimeOrchestrator {
     }
     // Both native adapters can await readiness again. Decide at their prompt send boundary.
     const projectMemory = this.projectMemoryForNativePrompt(runId, memoryContext);
-    return (): string | undefined =>
-      composeCodingRuntimeInitialContext([repositoryInstructions, issue, projectMemory(), history]);
+    return {
+      resolve: (): string | undefined =>
+        composeCodingRuntimeInitialContext([
+          repositoryInstructions,
+          issue,
+          projectMemory.text(),
+          history,
+        ]),
+      presented: projectMemory.accepted,
+    };
   }
 
   private historyInitialContext(runId: string): string | undefined {
@@ -6444,32 +6452,43 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
+  /**
+   * The memory part of the first prompt, decided at the native adapter's send boundary (both can
+   * await readiness again), and its receipt. The late opt-out stays here: a retry can withdraw
+   * memory from the input, never grant it back. The memories count as used only once the native
+   * adapter reports the prompt that carried them accepted (`presented`), never when the text was
+   * merely built: a producer that refuses the prompt received nothing, and a deferred first turn
+   * builds its prompt only after the dispatch was accepted (#4698 review).
+   */
   private projectMemoryForNativePrompt(
     runId: string,
     context: PreparedProjectMemory,
-  ): () => string | undefined {
+  ): { readonly text: () => string | undefined; readonly accepted: () => void } {
     let withdrawn = false;
+    let carried = false;
     let recorded = false;
-    return (): string | undefined => {
-      // A retry can withdraw memory from this input. It cannot grant it back or audit use twice.
+    const text = (): string | undefined => {
+      carried = false;
       if (withdrawn) return undefined;
       if (this.deps.projectMemory?.isEnabled?.() === false) {
         withdrawn = true;
         recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
         return undefined;
       }
-      if (recorded) return context.text;
+      carried = true;
+      return context.text;
+    };
+    const accepted = (): void => {
+      if (recorded || !carried) return;
+      recorded = true;
       try {
         context.recordUse();
-        recorded = true;
-        return context.text;
       } catch (error) {
-        withdrawn = true;
         recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
         recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
-        return undefined;
       }
     };
+    return { text, accepted };
   }
 
   private async resolveLaunch(

@@ -42,6 +42,7 @@ import {
 import { getServerLogger } from "../observability/index.js";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import {
+  presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
   type CodingRuntimeInitialContext,
   type CodingRuntimeInboxActionRequest,
@@ -930,6 +931,7 @@ async function submitCodexTurn(
   const turn = await control.startTurn(runId, state.threadId, prompt, options);
   if (!turn.ok) return false;
   state.turnId = turn.turnId;
+  presentCodingRuntimeInitialContext(preparedContext);
   return true;
 }
 

@@ -3579,6 +3579,7 @@ export type {
   MemoryOmittedEvent,
   MemoryUsedEvent,
   MemoryWorkflowContext,
+  MemoryWorkflowContextEntry,
   MemoryWorkflowPort,
 } from "./memory-workflow-port.js";
 

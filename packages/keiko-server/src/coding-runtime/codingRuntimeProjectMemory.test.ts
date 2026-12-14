@@ -147,6 +147,36 @@ describe("memories a Coding run used", () => {
     ]);
   });
 
+  // #4698 review: the list shows what the run received. An edit in place keeps the id, so the
+  // receipt is bound to the body's digest, and a memory edited since is no longer listed.
+  it("does not show an edited memory's new wording as what an earlier run received", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const port = portFor(vault, () => true);
+    const prepared = await port.getContextForRun({
+      runId: "run-edited",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    prepared.recordUse?.();
+    expect(port.memoriesUsedInRun?.("run-edited").memories).toHaveLength(1);
+    vault.updateMemory(PROJECT_FACT_ID, { body: "Use Biome, not Prettier." }, 1_700_000_000_002);
+    expect(port.memoriesUsedInRun?.("run-edited").memories).toEqual([]);
+  });
+
+  it("credits only the memories a bounded answer delivered", async () => {
+    const port = portFor(vaultWithProjectFact("/repo"), () => true);
+    const recalled = await port.recallForRun?.({
+      runId: "run-cut",
+      taskIntent: "Which formatter does this repository use? Prettier?",
+      scopes,
+    });
+    expect(recalled?.entries?.map(({ memoryId }) => memoryId)).toEqual([PROJECT_FACT_ID]);
+    recalled?.recordUse?.([]);
+    expect(port.memoriesUsedInRun?.("run-cut").memories).toEqual([]);
+    recalled?.recordUse?.([PROJECT_FACT_ID]);
+    expect(port.memoriesUsedInRun?.("run-cut").memories).toHaveLength(1);
+  });
+
   it("recalls and lists nothing while memory is off, and drops a memory forgotten since", async () => {
     let enabled = false;
     const vault = vaultWithProjectFact("/repo");
@@ -166,8 +196,14 @@ describe("memories a Coding run used", () => {
 
 describe("CodingRunMemoryLedger", () => {
   const scopes = codingRuntimeProjectMemoryScopes("/repo");
-  const ids = (count: number, prefix = "m"): MemoryId[] =>
-    Array.from({ length: count }, (_, index) => `${prefix}-${String(index)}` as MemoryId);
+  // Each memory with the digest of the body the run received.
+  const ids = (count: number, prefix = "m"): ReadonlyMap<MemoryId, string> =>
+    new Map(
+      Array.from({ length: count }, (_, index) => [
+        `${prefix}-${String(index)}` as MemoryId,
+        "d".repeat(64),
+      ]),
+    );
 
   it("keeps the first way a memory came and at most 200 memories per run, saying when it cut", () => {
     const ledger = new CodingRunMemoryLedger();
@@ -178,14 +214,14 @@ describe("CodingRunMemoryLedger", () => {
     const run = ledger.run("run-1");
     expect(run?.used.size).toBe(200);
     expect(run?.partial).toBe(true);
-    expect(run?.used.get("m-0" as MemoryId)).toBe("start");
-    expect(run?.used.get("m-2" as MemoryId)).toBe("recall");
+    expect(run?.used.get("m-0" as MemoryId)?.via).toBe("start");
+    expect(run?.used.get("m-2" as MemoryId)?.via).toBe("recall");
     expect(run?.used.has("m-200" as MemoryId)).toBe(false);
   });
 
   it("never drops a live run for newer ones and ignores an empty use", () => {
     const ledger = new CodingRunMemoryLedger();
-    ledger.record("run-0", scopes, [], "start");
+    ledger.record("run-0", scopes, new Map(), "start");
     expect(ledger.run("run-0")).toBeUndefined();
     for (let run = 1; run <= 100; run += 1)
       ledger.record(`run-${String(run)}`, scopes, ids(1), "start");
