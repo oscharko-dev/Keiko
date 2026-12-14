@@ -2850,7 +2850,8 @@ export class CodingRuntimeOrchestrator {
       }
       if (!parseCodingWorkbenchRuntimeRetryRequest(input).ok) return this.fail("invalid-intent");
       const prior = this.deps.snapshots.get(runId);
-      if (!isAcknowledgedRecovery(prior)) return this.fail("invalid-intent");
+      if (!isAcknowledgedRecovery(prior) || prior.startSelectionUnreadable === true)
+        return this.fail("invalid-intent");
       // The Retry starts from what its predecessor was admitted with; the body may only narrow it.
       const resolved = resolveCodingWorkbenchRuntimeRetryRequest(input, prior.startSelection);
       if (!resolved.ok) return this.fail("invalid-intent");

@@ -163,6 +163,8 @@ export interface CodingRuntimeSnapshot {
    * before schema V98, whose Retry must still state its memory choice.
    */
   readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
+  /** The row holds a selection that no longer validates; a Retry of this run is refused. */
+  readonly startSelectionUnreadable?: true | undefined;
 }
 
 export interface CodingRuntimeSnapshotTransition {
@@ -813,15 +815,22 @@ function projectStoredReadiness(
     : value;
 }
 
-// A persisted selection that no longer passes the start request's own field rules fails the read
-// closed: a Retry must never inherit consent the server cannot prove it froze.
-function startSelectionFromRow(value: string | null): {
-  readonly startSelection?: CodingWorkbenchRunStartSelection;
-} {
+// A persisted selection that no longer passes the start request's own field rules keeps the row
+// readable (one bad row must not break lists or bootstrap) but marks it: a Retry never inherits
+// consent the server cannot prove it froze, so it refuses that predecessor.
+function startSelectionFromRow(
+  value: string | null,
+): Pick<CodingRuntimeSnapshot, "startSelection" | "startSelectionUnreadable"> {
   if (value === null) return {};
-  const parsed = parseCodingWorkbenchRunStartSelection(JSON.parse(value) as unknown);
-  if (!parsed.ok) throw new TypeError("invalid persisted start selection");
-  return { startSelection: parsed.value };
+  let stored: unknown;
+  try {
+    stored = JSON.parse(value);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return { startSelectionUnreadable: true };
+  }
+  const parsed = parseCodingWorkbenchRunStartSelection(stored);
+  return parsed.ok ? { startSelection: parsed.value } : { startSelectionUnreadable: true };
 }
 
 function verifiedCommitFromRow(value: string | null): {

@@ -6208,6 +6208,18 @@ describe("CodingRuntimeOrchestrator", () => {
       ).toEqual({ ok: false, failureCode: "invalid-intent" });
     });
 
+    it("refuses a Retry of a predecessor whose frozen selection is unreadable", async () => {
+      const f = await acknowledgedRecovery();
+      const prior = f.rows.get("run-1");
+      if (prior === undefined) throw new Error("expected the predecessor row");
+      const { startSelection: _dropped, ...rest } = prior;
+      f.rows.set("run-1", { ...rest, startSelectionUnreadable: true });
+
+      expect(
+        await f.orchestrator.retry("run-1", withMemoryChoice({ ...start, requestId: "request-2" })),
+      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+    });
+
     it("still requires a stated memory choice for a predecessor without a frozen selection", async () => {
       const f = await acknowledgedRecovery();
       const legacy = f.rows.get("run-1");

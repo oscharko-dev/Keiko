@@ -3836,7 +3836,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // #4698 R6: the consent a run was admitted with (Project Memory, Pods, scopes, MCP servers),
     // frozen at admission so a recovery Retry inherits it. Rows written before stay NULL.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN start_selection TEXT
-      CHECK (start_selection IS NULL OR (json_valid(start_selection) AND length(start_selection) <= 16384));`,
+      CHECK (start_selection IS NULL OR (json_valid(start_selection) AND length(start_selection) <= 65536));`,
   },
 ];
 

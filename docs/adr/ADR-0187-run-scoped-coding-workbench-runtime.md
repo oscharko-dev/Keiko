@@ -153,7 +153,9 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   when it matches the run's persisted binding digest. An unresolved historical binding cannot
   authorize a start. V97 adds closed resource failure codes while keeping the V96 bindings and
   records. V98 freezes each run's start selection (Project Memory, Pods, Knowledge and connector
-  scopes, MCP servers) at admission; a recovery Retry inherits it, and its body may only narrow it.
+  scopes, MCP servers) at admission; a recovery Retry inherits it, and its body may only narrow it (memory off, fewer scopes or
+  servers; a Pod is kept or the same, never added). A new start in place of a recovery is a new
+  admission with its own consent. A selection that no longer validates refuses the Retry.
   An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
 - Several Workbenches can use a shared checkout. Native edits claim their verified paths before
   execution and can proceed on disjoint files. A command with unknown write targets claims the

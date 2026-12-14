@@ -420,7 +420,7 @@ function tableDefinition(db: DatabaseSync): string {
       "",
     )
     .replace(
-      /, start_selection TEXT CHECK \(start_selection IS NULL OR \(json_valid\(start_selection\) AND length\(start_selection\) <= 16384\)\)/u,
+      /, start_selection TEXT CHECK \(start_selection IS NULL OR \(json_valid\(start_selection\) AND length\(start_selection\) <= 65536\)\)/u,
       "",
     );
 }
