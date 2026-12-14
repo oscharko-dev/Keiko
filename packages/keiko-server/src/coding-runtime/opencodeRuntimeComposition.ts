@@ -1926,14 +1926,8 @@ async function postTurnPrompt(
       turnPromptInputs(id, inputs, initialContext, origin),
     );
   };
-  const sending = postOnceMore(post, diagnostics, run, run.interruptSeq);
-  const inFlight = sending.then(
-    () => undefined,
-    () => undefined,
-  );
-  run.promptInFlight = inFlight;
   try {
-    await sending;
+    await publishedToStop(run, postOnceMore(post, diagnostics, run, run.interruptSeq));
     // Either send could own the receipt after a retry. Record presentation when both carried it.
     if (attempts.contextInEveryAttempt) recordContextPresentation(activityLog, run.runId);
     presentCodingRuntimeInitialContext(preparedContext);
@@ -1948,6 +1942,18 @@ async function postTurnPrompt(
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     run.runtimeAdapter.cancelTurn();
     return false;
+  }
+}
+
+// A turn prompt's send, published for a Stop to wait on until it settled.
+async function publishedToStop(run: ReadyRun, sending: Promise<void>): Promise<void> {
+  const inFlight = sending.then(
+    () => undefined,
+    () => undefined,
+  );
+  run.promptInFlight = inFlight;
+  try {
+    await sending;
   } finally {
     if (run.promptInFlight === inFlight) run.promptInFlight = undefined;
   }
