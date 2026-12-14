@@ -17,7 +17,7 @@ const COMMIT = /^[a-f0-9]{40}$/u;
  * names `shippingCommit`, the Keiko release commit whose build qualified, signed and packed it: the
  * publisher verifies it under that build's contract, not under the pin `dev` compiles by then.
  */
-export const CODING_RUNTIME_PROVENANCES = Object.freeze(["compiled", "signed"]);
+const CODING_RUNTIME_PROVENANCES = Object.freeze(["compiled", "signed"]);
 
 function hasPinnedBytes(entry) {
   return (
