@@ -173,8 +173,10 @@ describe("coding-sidecar tool facade route", () => {
     let release: () => void = () => undefined;
     const whilePaused = vi.fn(
       (_capability: string, _signal: AbortSignal) =>
-        new Promise<void>((resolve) => {
-          release = resolve;
+        new Promise<"resumed">((resolve) => {
+          release = (): void => {
+            resolve("resumed");
+          };
         }),
     );
     const deps: UiHandlerDeps = {

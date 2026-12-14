@@ -768,7 +768,7 @@ export class CodingRuntimeAuthorityService {
   // Every state change passes here, so a call held in a pause wakes on Resume, Stop or any exit.
   private set runtimeState(next: CodingWorkbenchRuntimeState) {
     this.heldRuntimeState = next;
-    for (const wake of [...this.pauseWaiters]) wake();
+    for (const wake of this.pauseWaiters) wake();
   }
 
   public constructor(
@@ -1191,22 +1191,26 @@ export class CodingRuntimeAuthorityService {
   /**
    * The ONE pause hold for a run's model and tool calls (#4698 R10). A call whose capability names
    * the active run while that run is paused waits here, booking nothing, until the run leaves the
-   * pause: Resume admits it through the ordinary admission that follows, and Stop or any other exit
-   * refuses it there. A pause is the person's choice, never a failed turn. Resolves at once for a
-   * run that is not paused, an unknown capability, or an aborted signal; the caller's own admission
-   * then decides.
+   * pause. Answers `not-held` when the run was not paused (or the capability is unknown), `resumed`
+   * when the run is running again, so the ordinary admission that follows decides, and `ended`
+   * when the pause ended any other way (Stop, a terminal state, the run released, the caller left):
+   * the caller then refuses the call without counting it as a failed turn. A pause is the
+   * person's choice, never a failure.
    */
   public async whilePaused(
     capability: string,
     signal: AbortSignal,
     nowMs = Date.now(),
-  ): Promise<void> {
+  ): Promise<"not-held" | "resumed" | "ended"> {
     const authenticated = this.capabilities.authenticate(capability, nowMs);
-    if (!authenticated.ok) return;
+    if (!authenticated.ok) return "not-held";
     const { runId } = authenticated.binding;
     const held = (): boolean =>
-      !signal.aborted && this.runtimeState.state === "paused" && this.runtimeState.runId === runId;
-    if (!held()) return;
+      !signal.aborted &&
+      this.runtimeState.state === "paused" &&
+      this.runtimeState.runId === runId &&
+      this.capabilities.authenticate(capability, nowMs).ok;
+    if (!held()) return "not-held";
     await new Promise<void>((resolve) => {
       const wake = (): void => {
         if (held()) return;
@@ -1217,6 +1221,16 @@ export class CodingRuntimeAuthorityService {
       this.pauseWaiters.add(wake);
       signal.addEventListener("abort", wake, { once: true });
     });
+    return !signal.aborted &&
+      this.runtimeState.state === "running" &&
+      this.runtimeState.runId === runId
+      ? "resumed"
+      : "ended";
+  }
+
+  /** Wakes every held call so each re-checks its run; the run was released (#4698 R10). */
+  public wakeHeldCalls(): void {
+    for (const wake of this.pauseWaiters) wake();
   }
 
   /** How many calls the pause holds now; for the Activity Log and tests. */

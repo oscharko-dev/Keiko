@@ -1091,7 +1091,8 @@ export interface UiHandlerDeps
         ) => unknown;
         // Holds a model or tool call while its run is paused, until Resume or Stop (#4698 R10).
         readonly whilePaused?:
-          ((capability: string, signal: AbortSignal) => Promise<void>) | undefined;
+          | ((capability: string, signal: AbortSignal) => Promise<"not-held" | "resumed" | "ended">)
+          | undefined;
         // Admits one model call of the run before provider dispatch; books no tokens (#4346).
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;

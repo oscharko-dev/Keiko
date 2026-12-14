@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a53c78fd70d5835c27f80165358f524d131ea42840a90ef9d723304333b02a03",
+    "catalogDigest": "0a460c5c5bacd072899c1b4802f0467fe08119165db0eab840e5f3289cd3ea53",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -11866,7 +11866,7 @@
         "proofIds": ["coding-runtime.authority.revalidation-refused.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:343",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1553"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1567"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -21910,7 +21910,7 @@
         "proofIds": ["coding-sidecar.gateway.readiness-insufficient.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:482",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:5788"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:5790"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22169,7 +22169,7 @@
         "proofIds": ["coding-sidecar.gateway.request-validated.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:407",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6531"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6533"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22310,7 +22310,7 @@
         "proofIds": ["coding-sidecar.gateway.skill-attached.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:457",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6464"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6466"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22609,7 +22609,7 @@
         "proofIds": ["coding-sidecar.gateway.usage-settled.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:877",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:5139"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:5141"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142957,21 +142957,21 @@
     {
       "op": "POST /api/coding-sidecar/gateway/chat/completions",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:3416",
+      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:3418",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/coding-sidecar/gateway/chat/completions",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:3482",
+      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:3484",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/coding-sidecar/gateway/chat/completions",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:3663",
+      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:3665",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144111,7 +144111,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7937",
+      "site": "packages/keiko-server/src/deps.ts:7938",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145024,7 +145024,7 @@
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:594",
+      "site": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:596",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145740,7 +145740,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2036",
+      "site": "packages/keiko-server/src/deps.ts:2037",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145753,7 +145753,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8583",
+      "site": "packages/keiko-server/src/deps.ts:8584",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145779,7 +145779,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1864",
+      "site": "packages/keiko-server/src/deps.ts:1865",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145847,14 +145847,14 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:5890",
+      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:5892",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1935",
+      "site": "packages/keiko-server/src/deps.ts:1936",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147100,7 +147100,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2986",
+      "site": "packages/keiko-server/src/deps.ts:2987",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147744,7 +147744,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5348",
+      "site": "packages/keiko-server/src/deps.ts:5349",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147935,7 +147935,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3859",
+      "site": "packages/keiko-server/src/deps.ts:3860",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

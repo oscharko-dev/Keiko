@@ -50,10 +50,15 @@ export class RuntimeRunAuthorities {
   }
 
   /** Holds a call of a paused run until it leaves the pause (`CodingRuntimeAuthorityService`). */
-  public async whilePaused(capability: string, signal: AbortSignal): Promise<void> {
+  public async whilePaused(
+    capability: string,
+    signal: AbortSignal,
+  ): Promise<"not-held" | "resumed" | "ended"> {
     const result = this.capabilities.authenticate(capability, Date.now());
-    if (!result.ok) return;
-    await this.active.get(result.binding.runId)?.whilePaused(capability, signal);
+    if (!result.ok) return "not-held";
+    return (
+      (await this.active.get(result.binding.runId)?.whilePaused(capability, signal)) ?? "not-held"
+    );
   }
 
   public soleRun(): string | undefined {
@@ -65,6 +70,8 @@ export class RuntimeRunAuthorities {
     if (authority === undefined) return;
     this.active.delete(runId);
     this.capabilities.forgetRun(runId);
+    // A call held in this run's pause no longer authenticates: it wakes and ends (#4698 R10).
+    authority.wakeHeldCalls();
     this.recent.set(runId, authority);
     const oldest = this.recent.keys().next().value;
     if (this.recent.size > MAX_RECENT_SETTLEMENTS && oldest !== undefined)

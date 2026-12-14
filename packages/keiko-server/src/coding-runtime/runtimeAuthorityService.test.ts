@@ -571,7 +571,9 @@ describe("CodingRuntimeAuthorityService", () => {
     expect(authority.transition("run-1", "ready", NOW)).toBe(true);
     expect(authority.transition("run-1", "running", NOW)).toBe(true);
     // Running: nothing to hold.
-    await authority.whilePaused(capability, new AbortController().signal, AT);
+    await expect(authority.whilePaused(capability, new AbortController().signal, AT)).resolves.toBe(
+      "not-held",
+    );
     expect(authority.heldByPause()).toBe(0);
 
     // Paused, then resumed: the held call is admitted by the ordinary admission.
@@ -579,12 +581,15 @@ describe("CodingRuntimeAuthorityService", () => {
     let released = false;
     const resumed = authority
       .whilePaused(capability, new AbortController().signal, AT)
-      .then(() => (released = true));
+      .then((outcome) => {
+        released = true;
+        return outcome;
+      });
     await Promise.resolve();
     expect(released).toBe(false);
     expect(authority.heldByPause()).toBe(1);
     expect(authority.resume("run-1", "supervised-coding", NOW)).toMatchObject({ ok: true });
-    await resumed;
+    await expect(resumed).resolves.toBe("resumed");
     expect(authority.heldByPause()).toBe(0);
     expect(authority.admitModelCall(capability, Date.parse(NOW))).toEqual({
       ok: true,
@@ -596,16 +601,42 @@ describe("CodingRuntimeAuthorityService", () => {
     const leaving = new AbortController();
     const left = authority.whilePaused(capability, leaving.signal, AT);
     leaving.abort();
-    await left;
+    await expect(left).resolves.toBe("ended");
     expect(authority.heldByPause()).toBe(0);
 
     // Stop while held: released, and the admission that follows refuses it.
     const stopped = authority.whilePaused(capability, new AbortController().signal, AT);
     expect(authority.heldByPause()).toBe(1);
     expect(authority.transition("run-1", "stopping", NOW)).toBe(true);
-    await stopped;
+    await expect(stopped).resolves.toBe("ended");
     expect(authority.heldByPause()).toBe(0);
     expect(authority.admitModelCall(capability, Date.parse(NOW)).ok).toBe(false);
+  });
+
+  it("ends a held call when its paused run is released", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const held = authority.whilePaused(
+      minted.modelGatewayCapability,
+      new AbortController().signal,
+      Date.parse(NOW),
+    );
+    expect(authority.heldByPause()).toBe(1);
+    capabilities.forgetRun("run-1");
+    authority.wakeHeldCalls();
+    await expect(held).resolves.toBe("ended");
+    expect(authority.heldByPause()).toBe(0);
   });
 
   it('admits a model call issued from inside the managed runtime\'s own start() -- while runtimeState is still "starting", ahead of any "ready"/"running" transition (#3390 real window), while a paused run or a mismatched run id are still refused', () => {

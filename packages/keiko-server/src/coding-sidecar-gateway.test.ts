@@ -1325,8 +1325,10 @@ describe("coding-sidecar gateway", () => {
     let resume: () => void = () => undefined;
     const whilePaused = vi.fn(
       () =>
-        new Promise<void>((resolve) => {
-          resume = resolve;
+        new Promise<"resumed">((resolve) => {
+          resume = (): void => {
+            resolve("resumed");
+          };
         }),
     );
     const base = runtimeGatewayDeps(
@@ -1361,6 +1363,38 @@ describe("coding-sidecar gateway", () => {
     await expect(pending).resolves.toMatchObject({ status: 200 });
     expect(admitModelCall).toHaveBeenCalledOnce();
     expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it("ends a model call held in a pause that ended without Resume, without admitting it", async () => {
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-stopped", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const admitModelCall = vi.fn(() => ({ ok: true, runId: "run-stopped" }));
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        whilePaused: () => Promise.resolve("ended"),
+        admitModelCall,
+      },
+    } as unknown as UiHandlerDeps;
+
+    await expect(
+      handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [{ role: "user", content: "stopped while held" }],
+          tools: modelVisibleTools(),
+        }),
+        deps,
+      ),
+    ).resolves.toMatchObject({ status: 403 });
+    expect(admitModelCall).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
   });
 
   it.each(["coding", "coding-safe-openai-compatible"])(

@@ -359,11 +359,12 @@ async function holdWhilePaused(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<"not-held" | "resumed" | "ended"> {
   const header = ctx.req.headers.authorization;
   const hold = deps.runtimeCapabilityAuthenticator?.whilePaused;
-  if (hold === undefined || typeof header !== "string" || !header.startsWith("Bearer ")) return;
-  await hold(header.slice(7), signal);
+  if (hold === undefined || typeof header !== "string" || !header.startsWith("Bearer "))
+    return "not-held";
+  return hold(header.slice(7), signal);
 }
 
 function toolRunId(result: unknown): string | undefined {
@@ -432,7 +433,8 @@ async function dispatchRunToolCall(
   try {
     // A tool call of a paused run waits for Resume or Stop, never failing the turn (#4698 R10);
     // its deadline starts once it may run.
-    await holdWhilePaused(ctx, deps, disconnect.signal);
+    if ((await holdWhilePaused(ctx, deps, disconnect.signal)) === "ended")
+      return toolFacadeRouteResult(ctx, { status: 409, body: "" }, runId);
     const deadlineAtMs = Date.now() + bridge.requestDeadlineMs;
     const result = await bridge.handle({
       method: "POST",
