@@ -9,6 +9,7 @@ import {
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
+  CodingRuntimeMcpServerUnavailableError,
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
@@ -175,7 +176,11 @@ import {
   type CodingRuntimeContextUsageRegistry,
   type CodingRuntimeConversation,
 } from "./codingRuntimeContextUsage.js";
-import { admittedRunMcpServers } from "./codingJiraPodBinding.js";
+import {
+  admittedRunMcpServerIdentities,
+  admittedRunMcpServers,
+  unavailableRunMcpServers,
+} from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
   createCodingRuntimeRunEffortRegistry,
@@ -853,7 +858,7 @@ function launchResolver(
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
     const bound = withBoundPods(input, unadmitted(requested), context, shared.toolProfile);
-    const request = input.backend.admitMcpServers?.(bound) ?? bound;
+    const request = admittedMcpServerRequest(input.backend, bound);
     const nowIso = runtimeNow(input).toISOString();
     const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
     const authority = authorities.begin(request.runId);
@@ -2430,22 +2435,45 @@ function validateBackendLaunch(launch: LaunchMaterial, context: CodingRuntimeTru
   }
 }
 
+/**
+ * A configured server chosen by name that the run cannot admit as chosen refuses the start before
+ * the one-use confirmation is consumed (#4698 review): a run never starts silently without it, and
+ * a Retry never binds a server changed under the same name. A runtime with no MCP surface reads no
+ * registry, so it admits no configured server and has nothing to refuse.
+ */
+function admittedMcpServerRequest(
+  backend: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
+  bound: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  const request = backend.admitMcpServers?.(bound) ?? bound;
+  refuseUnavailableMcpServers(request);
+  return request;
+}
+
+function refuseUnavailableMcpServers(request: ProductionRuntimeBackendInput["request"]): void {
+  const definitions = request.mcpServerDefinitions;
+  if (definitions === undefined) return;
+  const unavailable = unavailableRunMcpServers(
+    definitions,
+    request.mcpServers,
+    request.retryMcpServerIdentities,
+  );
+  if (unavailable.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
+}
+
 function launchRequest(
   record: ResolverRunRecord,
   context: CodingRuntimeTrustedContext,
   minted: MintedRuntime,
   request: ProductionRuntimeBackendInput["request"],
 ): ReturnType<QualifiedProductionCodingRuntime["mintLaunch"]["resolve"]> {
-  const definitions = request.mcpServerDefinitions;
+  // A runtime with no MCP surface admits no configured server: its record says so explicitly, so a
+  // Retry inherits none rather than the request's names (#4698 review).
+  const admitted = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
   return {
     ...record.launch,
-    ...(definitions === undefined
-      ? {}
-      : {
-          admittedMcpServers: admittedRunMcpServers(definitions, request.mcpServers).map(
-            ({ name }) => name,
-          ),
-        }),
+    admittedMcpServers: admitted.map(({ name }) => name),
+    admittedMcpServerIdentities: admittedRunMcpServerIdentities(admitted),
     effectiveMode: minted.effectiveMode,
     taskRef: context.taskId,
     treeBindingId: minted.treeBindingId,

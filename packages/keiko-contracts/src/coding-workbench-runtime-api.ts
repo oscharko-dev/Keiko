@@ -1702,7 +1702,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly retryUnavailable?: CodingWorkbenchRetryUnavailableReason | undefined;
   /**
    * The mode this run was last allowed (a Resume may have narrowed it): the most a Retry may ask
-   * for (#4698 lab audit). Absent from older servers; then `requestedMode` is the bound.
+   * for (#4698 lab audit). The server states it for every run, `governed-assist` for a run recorded
+   * before the mode was (`lastAllowedCodingRunMode`).
    */
   readonly allowedMode?: CodingWorkbenchMode | undefined;
 }
@@ -1711,21 +1712,16 @@ export type CodingWorkbenchRuntimeStatus = CodingWorkbenchRuntimeSnapshot;
 
 /**
  * The ONE answer to "which mode was this run last allowed" (#4698 lab audit): the mode its launch
- * granted, narrowed by any accepted Resume; a row or server older than that record falls back to
- * the requested mode. The Retry cap, the scheduled wake, the readiness answer for a live run and
- * the Workbench Retry all read it, so none reports or starts broader than the run held.
+ * granted, narrowed by any accepted Resume. A run recorded before that record existed proves no
+ * granted mode, and its stored request cannot establish one once the ceiling may have changed, so
+ * it is capped at the narrowest mode, `governed-assist` (#4698 review). The Retry cap, the scheduled
+ * wake, a Resume, the readiness answer for a live run and the Workbench Retry all read it, so none
+ * reports or starts broader than the run held.
  */
-export function lastAllowedCodingRunMode(snapshot: {
-  readonly allowedMode?: CodingWorkbenchMode | undefined;
-  readonly requestedMode: CodingWorkbenchMode;
-}): CodingWorkbenchMode;
 export function lastAllowedCodingRunMode(
-  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode" | "requestedMode">,
-): CodingWorkbenchMode | undefined;
-export function lastAllowedCodingRunMode(
-  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode" | "requestedMode">,
-): CodingWorkbenchMode | undefined {
-  return snapshot.allowedMode ?? snapshot.requestedMode;
+  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode">,
+): CodingWorkbenchMode {
+  return snapshot.allowedMode ?? "governed-assist";
 }
 
 export type CodingWorkbenchRuntimeSseEventKind = "status" | "runtime-event";

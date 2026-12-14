@@ -177,6 +177,9 @@ export type CodingWorkbenchRuntimeFailureCode =
  * cannot say otherwise, so the server's refusal is what names it (#4698).
  * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
  * Keiko's own managed servers: it is refused, never hidden behind the managed one.
+ * `mcp-server-unavailable` names a configured MCP server the start selected by name that the run
+ * cannot admit as chosen: it is missing or disabled now, or, for a Retry, its definition changed
+ * since the interrupted run admitted it. The start is refused rather than run without it (#4698).
  * `retry-selection-widened` refuses a recovery Retry whose stated selection reaches more than its
  * predecessor was admitted with; the refusal names the field (#4698).
  * `retry-predecessor-unreadable` refuses a Retry of a run whose stored start selection cannot be
@@ -192,6 +195,7 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "jira-pod-unavailable"
   | "github-pod-unavailable"
   | "mcp-server-name-reserved"
+  | "mcp-server-unavailable"
   | "retry-selection-widened"
   | "retry-predecessor-unreadable";
 

@@ -18,6 +18,7 @@ import {
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
   type CodingWorkbenchVerificationGapDetail,
   CODING_WORKBENCH_VERIFICATION_GAPS,
+  lastAllowedCodingRunMode,
   parseCodingWorkbenchRunStartSelection,
   type CodingWorkbenchRunStartSelection,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -25,7 +26,10 @@ import {
   CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
   validateCodingWorkbenchIssueBinding,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { CODING_WORKBENCH_OPERATOR_DECISIONS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import {
+  CODING_WORKBENCH_OPERATOR_DECISIONS,
+  isCodingWorkbenchModeWidening,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
   isVerifiedCommitResult,
   type VerifiedCommitResult,
@@ -33,6 +37,7 @@ import {
 import type { DraftDeliveryRecord } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
 import type { ReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { isMcpServerName } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   ciReadinessFromRow,
   readinessMatchesDraft,
@@ -171,6 +176,12 @@ export interface CodingRuntimeSnapshot {
    * written before V99.
    */
   readonly allowedMode?: CodingWorkbenchMode | undefined;
+  /**
+   * The configured MCP servers the launch admitted, by name and definition digest (schema V100,
+   * server-private): a Retry refuses a chosen server whose definition differs now. Absent on rows
+   * written before V100.
+   */
+  readonly admittedMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface CodingRuntimeSnapshotTransition {
@@ -362,6 +373,7 @@ interface Row {
   readonly workspace_id: string | null;
   readonly start_selection: string | null;
   readonly allowed_mode: CodingWorkbenchMode | null;
+  readonly admitted_mcp_servers: string | null;
   readonly workspace_digest: string;
   readonly operator_digest: string;
   readonly authority_digest: string;
@@ -419,7 +431,7 @@ export function createCodingRuntimeRunStore(
   db: DatabaseSync,
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
 ): CodingRuntimeRunStore {
-  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode`;
+  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode, admitted_mcp_servers`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
   const listActive = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
@@ -448,11 +460,11 @@ export function createCodingRuntimeRunStore(
     ORDER BY updated_at DESC, run_id LIMIT $limit
   `);
   const insert = db.prepare(
-    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id, start_selection, allowed_mode) VALUES (${COLUMNS.split(
+    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id, start_selection, allowed_mode, admitted_mcp_servers) VALUES (${COLUMNS.split(
       ", ",
     )
       .map(() => "?")
-      .join(", ")}, ?, ?, ?, ?)`,
+      .join(", ")}, ?, ?, ?, ?, ?)`,
   );
   const update = db.prepare(
     `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=?, allowed_mode=? WHERE run_id=?`,
@@ -522,6 +534,9 @@ export function createCodingRuntimeRunStore(
       snapshot.workspaceId ?? null,
       snapshot.startSelection === undefined ? null : JSON.stringify(snapshot.startSelection),
       snapshot.allowedMode ?? null,
+      snapshot.admittedMcpServerIdentities === undefined
+        ? null
+        : JSON.stringify(snapshot.admittedMcpServerIdentities),
     ];
     if (predecessorRunId === undefined && releases === undefined && taskId === undefined) {
       insert.run(...argumentsForInsert);
@@ -591,7 +606,7 @@ export function createCodingRuntimeRunStore(
         modelRequestCount: transition.modelRequestCount ?? current.modelRequestCount,
         recoveryHandle: transition.recoveryHandle ?? current.recoveryHandle,
         result: transition.result ?? current.result,
-        allowedMode: transition.allowedMode ?? current.allowedMode,
+        allowedMode: monotonicAllowedMode(current.allowedMode, transition.allowedMode),
       };
       assertSnapshot(next);
       update.run(
@@ -807,18 +822,70 @@ function map(row: Row | undefined): CodingRuntimeSnapshot | undefined {
   return projectStoredReadiness(value, row.ci_readiness_record);
 }
 
+/**
+ * A run's allowed mode only ever narrows (#4698 review): a transition that states a broader mode
+ * than the row holds is a defect upstream, and the write fails closed rather than widening it.
+ */
+function monotonicAllowedMode(
+  stored: CodingWorkbenchMode | undefined,
+  stated: CodingWorkbenchMode | undefined,
+): CodingWorkbenchMode | undefined {
+  if (stated === undefined) return stored;
+  if (isCodingWorkbenchModeWidening(lastAllowedCodingRunMode({ allowedMode: stored }), stated))
+    throw new TypeError("coding run allowed mode can only narrow");
+  return stated;
+}
+
 // What the run was admitted with and allowed since: workspace, selection and narrowed mode.
 function admissionFromRow(
-  row: Pick<Row, "workspace_id" | "start_selection" | "allowed_mode">,
+  row: Pick<Row, "workspace_id" | "start_selection" | "allowed_mode" | "admitted_mcp_servers">,
 ): Pick<
   CodingRuntimeSnapshot,
-  "workspaceId" | "startSelection" | "startSelectionUnreadable" | "allowedMode"
+  | "workspaceId"
+  | "startSelection"
+  | "startSelectionUnreadable"
+  | "allowedMode"
+  | "admittedMcpServerIdentities"
 > {
+  const selection = startSelectionFromRow(row.start_selection);
+  const identities = admittedMcpServersFromRow(row.admitted_mcp_servers);
   return {
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
-    ...startSelectionFromRow(row.start_selection),
+    ...selection,
     ...(row.allowed_mode === null ? {} : { allowedMode: row.allowed_mode }),
+    ...admittedMcpServersFields(identities),
   };
+}
+
+// A record that no longer reads leaves a Retry nothing it could check, so it is refused.
+function admittedMcpServersFields(
+  identities: Readonly<Record<string, string>> | "unreadable" | undefined,
+): Pick<CodingRuntimeSnapshot, "startSelectionUnreadable" | "admittedMcpServerIdentities"> {
+  if (identities === "unreadable") return { startSelectionUnreadable: true };
+  return identities === undefined ? {} : { admittedMcpServerIdentities: identities };
+}
+
+const MCP_SERVER_IDENTITY = /^[0-9a-f]{64}$/u;
+
+function admittedMcpServersFromRow(
+  value: string | null,
+): Readonly<Record<string, string>> | "unreadable" | undefined {
+  if (value === null) return undefined;
+  let stored: unknown;
+  try {
+    stored = JSON.parse(value);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return "unreadable";
+  }
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return "unreadable";
+  const entries = Object.entries(stored);
+  return entries.every(
+    ([name, digest]) =>
+      isMcpServerName(name) && typeof digest === "string" && MCP_SERVER_IDENTITY.test(digest),
+  )
+    ? Object.freeze(Object.fromEntries(entries) as Record<string, string>)
+    : "unreadable";
 }
 
 // The result columns of one transition, in the UPDATE statement's order.

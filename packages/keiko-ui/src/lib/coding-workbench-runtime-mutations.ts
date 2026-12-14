@@ -202,7 +202,8 @@ export function runSelectionOf(
 
 /**
  * A Retry's mode: the shown mode, never broader than the mode its run was last allowed (#4698
- * review): the server's `allowedMode` (a Resume may have narrowed it), else the started mode. A
+ * review): the server's `allowedMode` as `lastAllowedCodingRunMode` reads it (a Resume may have
+ * narrowed it; a run recorded before it reads as the narrowest mode). A
  * broader mode chosen for another task is that task's decision, not this run's.
  */
 function retryModeOf(

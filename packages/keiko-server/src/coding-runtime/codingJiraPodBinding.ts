@@ -1,6 +1,8 @@
 import { jiraToolLogFields } from "../atlassian/jiraOperationLogFields.js";
 import { recordJiraOperationActivity } from "../atlassian/jiraOperationActivity.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   JIRA_MANAGED_READ_TOOLS,
   JIRA_MUTATION_OPERATIONS,
@@ -188,6 +190,49 @@ export function admittedRunMcpServers(
   return definitions.filter(
     (server) => server.enabled && (chosen === undefined || chosen.has(server.name)),
   );
+}
+
+/**
+ * The content-free identity of one configured server's definition as a run admitted it (#4698
+ * review): a digest of the whole definition, so a server changed under the same name (endpoint,
+ * command, headers, tool scope) no longer counts as the one admitted.
+ */
+export function mcpServerDefinitionSha256(definition: McpServerDefinition): string {
+  return sha256Hex(canonicalise({ schema: "coding-runtime-mcp-server-v1", server: definition }));
+}
+
+/** Each admitted configured server's identity by name: what a run records and a Retry checks. */
+export function admittedRunMcpServerIdentities(
+  admitted: readonly McpServerDefinition[],
+): Readonly<Record<string, string>> {
+  return Object.fromEntries(
+    admitted.map((server) => [server.name, mcpServerDefinitionSha256(server)] as const),
+  );
+}
+
+/**
+ * The ONE refusal rule for a start's configured MCP servers (#4698 review). A server chosen by
+ * name must be admitted as chosen: present and enabled now and, when the start retries a run whose
+ * admitted identities are known, unchanged since that run admitted it. `selection` absent offers
+ * every enabled server, so nothing was chosen by name; `[]` chooses none. Answers the names the
+ * start cannot keep, sorted; empty, it can.
+ */
+export function unavailableRunMcpServers(
+  definitions: readonly McpServerDefinition[],
+  selection: readonly string[] | undefined,
+  predecessor: Readonly<Record<string, string>> | undefined,
+): readonly string[] {
+  if (selection === undefined) return [];
+  const admitted = new Map(
+    admittedRunMcpServers(definitions, selection).map((server) => [server.name, server] as const),
+  );
+  const unavailable = selection.filter((name) => {
+    const server = admitted.get(name);
+    if (server === undefined) return true;
+    if (predecessor === undefined) return false;
+    return predecessor[name] !== mcpServerDefinitionSha256(server);
+  });
+  return [...new Set(unavailable)].sort(compareStrings);
 }
 
 /**

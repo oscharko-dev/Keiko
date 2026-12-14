@@ -489,12 +489,13 @@ describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
     expect(s.get("run-1")).not.toHaveProperty("startSelectionUnreadable");
   });
 
-  // #4698 lab audit: the mode a Resume allowed survives the store, later transitions keep it, and
-  // `lastAllowedCodingRunMode` falls back to the started mode for a run never narrowed.
-  it("keeps the mode a run was last allowed through later transitions", () => {
+  // #4698 lab audit + review: the launch's granted mode and a Resume's narrowing survive the store,
+  // later transitions keep it, a widening write fails closed, and a row recorded before the mode
+  // was gets the narrowest mode.
+  it("keeps the mode a run was last allowed, narrowing only", () => {
     const s = store();
-    s.create(snapshot());
-    expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe(snapshot().requestedMode);
+    s.create({ ...snapshot(), allowedMode: "supervised-coding" });
+    expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe("supervised-coding");
     s.transition("run-1", {
       state: "running",
       revision: 2,
@@ -503,7 +504,44 @@ describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
     });
     s.transition("run-1", { state: "paused", revision: 3, updatedAt: at });
     expect(s.get("run-1")?.allowedMode).toBe("governed-assist");
+    expect(() =>
+      s.transition("run-1", {
+        state: "running",
+        revision: 4,
+        updatedAt: at,
+        allowedMode: "autonomous-delivery",
+      }),
+    ).toThrow("coding run allowed mode can only narrow");
+    expect(s.get("run-1")).toMatchObject({ allowedMode: "governed-assist", revision: 3 });
+  });
+
+  it("caps a run recorded before its allowed mode at the narrowest mode", () => {
+    const s = store();
+    s.create({ ...snapshot(), requestedMode: "autonomous-delivery" });
+    expect(s.get("run-1")).not.toHaveProperty("allowedMode");
     expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe("governed-assist");
+  });
+
+  // #4698 review: the configured MCP servers a run admitted are kept by name and digest, and a
+  // record that no longer reads refuses the Retry instead of checking nothing.
+  it("keeps the admitted MCP server identities and marks an unreadable record", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const s = createCodingRuntimeSnapshotStore(db);
+    const identities = { docs: "a".repeat(64) };
+    s.create({ ...snapshot(), admittedMcpServerIdentities: identities });
+    expect(s.get("run-1")?.admittedMcpServerIdentities).toEqual(identities);
+    for (const stored of [
+      '{"docs":"short"}',
+      '["docs"]',
+      '{"bad name!":"' + "a".repeat(64) + '"}',
+    ]) {
+      db.prepare(
+        "UPDATE coding_runtime_snapshots SET admitted_mcp_servers = ? WHERE run_id = ?",
+      ).run(stored, "run-1");
+      expect(s.get("run-1")).toMatchObject({ startSelectionUnreadable: true });
+      expect(s.get("run-1")).not.toHaveProperty("admittedMcpServerIdentities");
+    }
   });
 
   it("keeps a row with an unreadable selection readable, marked so its Retry is refused", () => {

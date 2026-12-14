@@ -169,10 +169,15 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   Retry. The autonomy mode is capped the same way: a Retry keeps or narrows the mode its predecessor
   was last allowed, and a broader one is refused with `retry-selection-widened` naming
   `requestedMode`. The run row records the mode the launch granted (V99 `allowed_mode`), and a
-  Resume that narrows the run rewrites it in the same step. The contracts' `lastAllowedCodingRunMode`
-  (that mode, else the requested one on older rows) is the one reader: it bounds the Retry, a
-  scheduled wake, the readiness answer for a live run and the snapshot's `allowedMode`, after a
-  restart too; the Workbench sends the narrower of the shown mode and `allowedMode`. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
+  Resume that narrows the run rewrites it in the same step; a Resume that would widen it is refused
+  before anything is stored, and the store refuses a widening write. The contracts'
+  `lastAllowedCodingRunMode` is the one reader (a row recorded before V99 proves no granted mode and
+  reads as `governed-assist`): it bounds the Retry, a scheduled wake, a Resume, the readiness answer
+  for a live run and the snapshot's `allowedMode`, after a restart too; the Workbench sends the
+  narrower of the shown mode and `allowedMode`. The configured MCP servers a run admitted are kept by
+  name and definition digest (V100 `admitted_mcp_servers`); a server chosen by name that is disabled
+  or gone, or for a Retry changed since its predecessor admitted it, refuses the start with
+  `mcp-server-unavailable`, and a runtime with no MCP surface records that it admitted none. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
   read without failure that no longer names a Pod drops it. While a list loads, after a failed
   read or while a Pod is not ready, the pick stays chosen and shown as unavailable, and the start
   admission refuses it with `jira-pod-unavailable`, `github-pod-unavailable` or

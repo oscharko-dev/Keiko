@@ -221,6 +221,7 @@ it("upgrades an existing v40 run and admits only the closed verification settlem
     workspace_id: null,
     start_selection: null,
     allowed_mode: null,
+    admitted_mcp_servers: null,
   });
   settle("verification-not-evidenced");
   expect(
@@ -319,6 +320,7 @@ describe("v40 migration — edit refusal causes (F5, #3873)", () => {
       workspace_id: null,
       start_selection: null,
       allowed_mode: null,
+      admitted_mcp_servers: null,
     });
     const indexes = db
       .prepare(
@@ -678,6 +680,7 @@ describe("v40 migration — terminal run causes (F9, #3873)", () => {
       workspace_id: null,
       start_selection: null,
       allowed_mode: null,
+      admitted_mcp_servers: null,
     });
     const indexes = db
       .prepare(

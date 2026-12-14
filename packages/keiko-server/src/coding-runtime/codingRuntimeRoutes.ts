@@ -141,6 +141,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "jira-pod-unavailable",
   "github-pod-unavailable",
   "mcp-server-name-reserved",
+  "mcp-server-unavailable",
   "retry-selection-widened",
   "retry-predecessor-unreadable",
   "start-abandoned",
@@ -218,6 +219,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "jira-pod-unavailable": "unavailable",
   "github-pod-unavailable": "unavailable",
   "mcp-server-name-reserved": "conflict",
+  "mcp-server-unavailable": "unavailable",
   "retry-selection-widened": "conflict",
   "retry-predecessor-unreadable": "conflict",
   "active-run-conflict": "conflict",
@@ -350,6 +352,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "jira-pod-unavailable",
   "github-pod-unavailable",
   "mcp-server-name-reserved",
+  "mcp-server-unavailable",
   "retry-selection-widened",
   "retry-predecessor-unreadable",
 ]);

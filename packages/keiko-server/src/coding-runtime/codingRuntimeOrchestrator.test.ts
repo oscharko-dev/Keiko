@@ -180,6 +180,7 @@ function settledRow(runId: string, updatedAt: string, revision: number): CodingR
     state: "succeeded",
     revision,
     requestedMode: "supervised-coding",
+    allowedMode: "supervised-coding",
     runtimeSource: "keiko-sidecar",
     modelSource: "keiko-model-gateway",
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -7943,6 +7944,52 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     });
   });
 
+  // #4698 review: a Resume never widens the mode the run was last allowed. It is refused before
+  // the row is written or a snapshot published, so no reader ever sees the broader mode.
+  it("refuses a widening Resume before anything is stored or published", async () => {
+    const f = await runningFixture();
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const before = f.rows.get("run-1");
+    const published = f.orchestrator.status();
+    expect(
+      await f.orchestrator.resume("run-1", {
+        requestId: "run-1",
+        requestedMode: "autonomous-delivery",
+      }),
+    ).toMatchObject({ ok: false, failureCode: "invalid-intent" });
+    expect(f.manager.resume).not.toHaveBeenCalled();
+    expect(f.rows.get("run-1")).toEqual(before);
+    expect(f.orchestrator.status()).toEqual(published);
+  });
+
+  // #4698 review: a run recorded before its granted mode was proves none, so a Retry of it may
+  // ask only for the narrowest mode.
+  it("caps a Retry of a run recorded before its allowed mode at the narrowest mode", async () => {
+    const f = await runningFixture();
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const row = f.rows.get("run-1");
+    if (row === undefined) throw new Error("expected the run");
+    const { allowedMode: _recorded, ...legacy } = row;
+    const restarted = fixture(undefined, undefined, [legacy]);
+    await restarted.orchestrator.startupReconcile();
+    await restarted.orchestrator.acknowledgeRecovery("run-1", {
+      requestId: "run-1",
+      acknowledged: true,
+    });
+    expect(restarted.orchestrator.status()).toMatchObject({ allowedMode: "governed-assist" });
+    expect(
+      await restarted.orchestrator.retry("run-1", {
+        ...start,
+        requestId: "request-2",
+        selection: RETRY_SELECTION,
+      }),
+    ).toEqual({
+      ok: false,
+      failureCode: "retry-selection-widened",
+      widenedSelectionField: "requestedMode",
+    });
+  });
+
   // #4698 lab audit: the launch may clamp the request; the run row records the granted mode, so a
   // Retry after a restart cannot regain the broader mode the launch never granted.
   it("records the launch's clamped mode as the mode the run was allowed", async () => {
@@ -13652,6 +13699,26 @@ describe("native session continuity requested by a start", () => {
         w.f.orchestrator.scheduledWakeHost().start(plan("autonomous-delivery")),
       ).resolves.toMatchObject({ ok: true, mode: "governed-assist" });
       expect(w.f.orchestrator.getSnapshot("run-2")?.requestedMode).toBe("governed-assist");
+    });
+
+    // #4698 review: a latest run recorded before its granted mode was proves none; its stored
+    // request cannot establish the cap, so the wake takes the narrowest mode.
+    it("wakes a run recorded before its allowed mode in the narrowest mode", async () => {
+      const w = world();
+      const prior = w.f.rows.get("run-prior");
+      if (prior === undefined) throw new Error("expected the prior run");
+      const { allowedMode: _recorded, ...legacy } = prior;
+      w.f.rows.set("run-prior", legacy);
+      const resolve = w.f.launchResolver.resolve.getMockImplementation();
+      if (resolve === undefined) throw new Error("expected a launch resolver");
+      w.f.launchResolver.resolve.mockImplementation((input) => ({
+        ...resolve(input),
+        effectiveMode: input.requestedMode,
+      }));
+
+      await expect(
+        w.f.orchestrator.scheduledWakeHost().start(plan("autonomous-delivery")),
+      ).resolves.toMatchObject({ ok: true, mode: "governed-assist" });
     });
 
     it("keeps a narrower consent than the latest run's mode", async () => {

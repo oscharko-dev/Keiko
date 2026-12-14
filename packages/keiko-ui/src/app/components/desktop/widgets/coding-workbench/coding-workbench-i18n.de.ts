@@ -1929,6 +1929,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runSelectionField.requestedMode": "Zugriffsmodus",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
     "Nichts wurde gestartet ({code}). Keiko kann nicht mehr lesen, womit der unterbrochene Lauf gestartet wurde, deshalb lässt er sich nicht erneut versuchen. Starte stattdessen eine neue Aufgabe.",
+  "codingWorkbench.alert.startRefusedMcpServerUnavailable":
+    "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server ist nicht mehr so verfügbar, wie er gewählt wurde: Er wurde in den Einstellungen ausgeschaltet, entfernt oder geändert. Öffne Connectors, entferne ihn oder wähle ihn erneut und starte dann noch einmal.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server trägt einen Namen, den Keiko für eigene Werkzeuge nutzt (keiko-memory, keiko-knowledge, keiko-github). Benenne diesen Server in den Einstellungen um und starte dann erneut.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":

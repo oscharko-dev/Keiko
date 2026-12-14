@@ -122,6 +122,9 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "start_selection",
   // V99: the mode a run was last allowed (a closed mode name, #4698). No content.
   "allowed_mode",
+  // V100: the configured MCP servers a run admitted, as server name and a SHA-256 of the definition
+  // (#4698). Names and digests only, never an endpoint, header or credential.
+  "admitted_mcp_servers",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

@@ -17,6 +17,7 @@ import {
   refusedLaunch,
   CodingRuntimeKnowledgePodRefusedError,
   CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
 } from "./launchFailure.js";
 
 it.each([
@@ -121,6 +122,9 @@ describe("classifyLaunchRejection", () => {
     const reserved = new CodingRuntimeMcpServerNameReservedError();
     expect(refusedLaunch(reserved)).toEqual({ ok: false, failureCode: "mcp-server-name-reserved" });
     expect(launchRejectionDiagnosticReason(reserved)).toBe("mcp-server-name-reserved");
+    const gone = new CodingRuntimeMcpServerUnavailableError();
+    expect(refusedLaunch(gone)).toEqual({ ok: false, failureCode: "mcp-server-unavailable" });
+    expect(launchRejectionDiagnosticReason(gone)).toBe("mcp-server-unavailable");
   });
 
   it("maps an adapter profile mismatch to the source-drift code the contract already defines", () => {

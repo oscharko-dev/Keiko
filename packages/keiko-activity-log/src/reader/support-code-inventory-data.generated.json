@@ -4151,6 +4151,7 @@
     "CodingRuntimeLaunchRejectedError",
     "CodingRuntimeLaunchResolutionError",
     "CodingRuntimeMcpServerNameReservedError",
+    "CodingRuntimeMcpServerUnavailableError",
     "CodingRuntimeQuestionAnswerRejectedError",
     "CodingRuntimeRetryConflict",
     "CodingRuntimeStartScopeUnresolved",

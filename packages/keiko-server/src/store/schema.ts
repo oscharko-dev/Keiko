@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 99;
+export const SCHEMA_VERSION = 100;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3845,6 +3845,13 @@ export const MIGRATIONS: readonly Migration[] = [
     // NULL and fall back to requested_mode.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN allowed_mode TEXT
       CHECK (allowed_mode IS NULL OR allowed_mode IN ('governed-assist', 'supervised-coding', 'autonomous-delivery'));`,
+  },
+  {
+    version: 100,
+    // #4698 review: the configured MCP servers a run admitted, as name and definition digest, so a
+    // Retry refuses a server changed under the same name. Rows written before stay NULL.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN admitted_mcp_servers TEXT
+      CHECK (admitted_mcp_servers IS NULL OR (json_valid(admitted_mcp_servers) AND length(admitted_mcp_servers) <= 65536));`,
   },
 ];
 

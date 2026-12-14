@@ -39,7 +39,10 @@ import {
   CODING_WORKBENCH_TASK_INTENT_MAX_CHARS,
   isLegalCodingWorkbenchRuntimeTransition,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { isNativeActionPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import {
+  isCodingWorkbenchModeWidening,
+  isNativeActionPermissionRequest,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { repositoryRootsAreSameFolder } from "./repositoryRootIdentity.js";
 import {
@@ -5456,8 +5459,7 @@ export class CodingRuntimeOrchestrator {
           return {
             ok: true,
             runId: result.snapshot.runId ?? "",
-            // The published snapshot always states the mode; the request only satisfies the type.
-            mode: lastAllowedCodingRunMode(result.snapshot) ?? request.requestedMode,
+            mode: lastAllowedCodingRunMode(result.snapshot),
           };
         return {
           ok: false,
@@ -5617,7 +5619,10 @@ export class CodingRuntimeOrchestrator {
       runId,
       issue.binding,
       correlationId,
-      signal,
+      {
+        preparationSignal: signal,
+        retryMcpServerIdentities: this.retryMcpServerIdentities(recovery),
+      },
     );
     if (!resolved.ok) return { ...resolved, runId };
     const { launch } = resolved;
@@ -6616,6 +6621,14 @@ export class CodingRuntimeOrchestrator {
     recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "possibly-included");
   }
 
+  /** The configured servers the run a Retry continues admitted; a new start has none to keep. */
+  private retryMcpServerIdentities(
+    recovery: ReleasedRecovery,
+  ): Readonly<Record<string, string>> | undefined {
+    if (recovery.continuation !== "retry") return undefined;
+    return this.deps.snapshots.get(recovery.runId)?.admittedMcpServerIdentities;
+  }
+
   private async resolveLaunch(
     request: CodingWorkbenchRuntimeStartRequest,
     active: BoundWorkspaceView,
@@ -6623,7 +6636,10 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     issueBinding?: CodingWorkbenchIssueBinding,
     correlationId?: string,
-    preparationSignal = this.startAbandoned,
+    options: {
+      readonly preparationSignal?: AbortSignal | undefined;
+      readonly retryMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
+    } = {},
   ): Promise<
     | { readonly ok: true; readonly launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]> }
     | {
@@ -6641,7 +6657,10 @@ export class CodingRuntimeOrchestrator {
         runId,
         issueBinding,
         correlationId,
-        preparationSignal,
+        {
+          abandoned: options.preparationSignal,
+          retryMcpServerIdentities: options.retryMcpServerIdentities,
+        },
       );
       await this.deps.launchResolver.prepare?.(input);
       // Nothing is minted yet and no snapshot exists: a start the client gave up on ends here. Once
@@ -6687,7 +6706,13 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     issueBinding: CodingWorkbenchIssueBinding | undefined,
     correlationId: string | undefined,
-    abandoned: AbortSignal | undefined,
+    {
+      abandoned,
+      retryMcpServerIdentities,
+    }: {
+      readonly abandoned: AbortSignal | undefined;
+      readonly retryMcpServerIdentities: Readonly<Record<string, string>> | undefined;
+    },
   ): Parameters<CodingRuntimeLaunchResolver["resolve"]>[0] {
     return {
       runId,
@@ -6711,7 +6736,8 @@ export class CodingRuntimeOrchestrator {
       serverPrincipal: principal,
       ...(correlationId === undefined ? {} : { correlationId }),
       ...(issueBinding === undefined ? {} : { issueBinding }),
-      ...(abandoned === undefined ? {} : { abandoned }),
+      ...abandonedField(abandoned ?? this.startAbandoned),
+      ...retryMcpServerIdentitiesField(retryMcpServerIdentities),
     };
   }
 
@@ -6756,6 +6782,9 @@ export class CodingRuntimeOrchestrator {
       patchByteCount: 0,
       modelRequestCount: 0,
       startSelection: admittedStartSelection(request, launch.admittedMcpServers),
+      ...(launch.admittedMcpServerIdentities === undefined
+        ? {}
+        : { admittedMcpServerIdentities: launch.admittedMcpServerIdentities }),
       ...(issue.issueBinding === undefined ? {} : { issueBinding: issue.issueBinding }),
       ...(issue.issueContextBinding === undefined
         ? {}
@@ -7704,10 +7733,12 @@ function resumeAdmission(
   // tool still waits, and the operator's real action — making the decision — would then arrive at a
   // run no longer recorded as waiting for it. The decision resumes the run; Resume does not.
   if (current.pauseReason !== undefined) return undefined;
-  return {
-    current,
-    requestedMode: parsed.value.requestedMode ?? lastAllowedCodingRunMode(current),
-  };
+  // A Resume keeps or narrows the mode the run was last allowed. A broader one is refused here,
+  // before anything is persisted or published, never only later by the runtime authority.
+  const allowed = lastAllowedCodingRunMode(current);
+  const requestedMode = parsed.value.requestedMode ?? allowed;
+  if (isCodingWorkbenchModeWidening(allowed, requestedMode)) return undefined;
+  return { current, requestedMode };
 }
 
 export function createCodingRuntimeOrchestrator(
@@ -7747,6 +7778,16 @@ function statesNoExpectedWorkspace(input: unknown): boolean {
  * frozen as the servers the launch actually admitted, so a Retry that inherits or narrows it can never
  * reach a server enabled or added later.
  */
+function abandonedField(abandoned: AbortSignal | undefined): { readonly abandoned?: AbortSignal } {
+  return abandoned === undefined ? {} : { abandoned };
+}
+
+function retryMcpServerIdentitiesField(identities: Readonly<Record<string, string>> | undefined): {
+  readonly retryMcpServerIdentities?: Readonly<Record<string, string>>;
+} {
+  return identities === undefined ? {} : { retryMcpServerIdentities: identities };
+}
+
 function admittedStartSelection(
   request: CodingWorkbenchRuntimeStartRequest,
   admittedMcpServers: readonly string[] | undefined,

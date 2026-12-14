@@ -134,6 +134,17 @@ export class CodingRuntimeMcpServerNameReservedError extends Error {
   }
 }
 
+/**
+ * A configured MCP server the start chose by name cannot be admitted as chosen: it is missing or
+ * disabled now, or its definition changed since the predecessor a Retry continues admitted it.
+ */
+export class CodingRuntimeMcpServerUnavailableError extends Error {
+  public constructor() {
+    super("mcp-server-unavailable");
+    this.name = "CodingRuntimeMcpServerUnavailableError";
+  }
+}
+
 export class CodingRuntimeGitHubPodRefusedError extends Error {
   public constructor(readonly reason: "unavailable" | "unsupported-runtime") {
     super(`github-pod:${reason}`);
@@ -150,15 +161,20 @@ export function launchRejectionDiagnosticReason(error: unknown): string | undefi
     return error.reason === undefined ? error.failureCode : `${error.failureCode}:${error.reason}`;
   }
   if (error instanceof CodingRuntimeLaunchResolutionError) return error.reason;
-  if (error instanceof CodingRuntimeAgentUnsupportedError) return "agent-unsupported";
-  if (error instanceof CodingRuntimeInputsUnsupportedError) return "inputs-unsupported";
   if (error instanceof CodingRuntimeJiraPodRefusedError) return `jira-pod:${error.reason}`;
   if (error instanceof CodingRuntimeGitHubPodRefusedError) return `github-pod:${error.reason}`;
   if (error instanceof CodingRuntimeKnowledgePodRefusedError)
     return `knowledge-pod:${error.reason}`;
-  if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
-  return undefined;
+  return CLOSED_LAUNCH_REJECTIONS.find(([kind]) => error instanceof kind)?.[1];
 }
+
+// Launch rejections whose closed diagnostic reason is fixed by their kind alone.
+const CLOSED_LAUNCH_REJECTIONS: readonly (readonly [abstract new (...args: never[]) => Error, string])[] = [
+  [CodingRuntimeAgentUnsupportedError, "agent-unsupported"],
+  [CodingRuntimeInputsUnsupportedError, "inputs-unsupported"],
+  [CodingRuntimeMcpServerNameReservedError, "mcp-server-name-reserved"],
+  [CodingRuntimeMcpServerUnavailableError, "mcp-server-unavailable"],
+];
 
 // A backend rejects on runtimeSource/modelSource, which is precisely what `source-drift` already
 // names everywhere else in this contract (see agentAuthorityRegistry's drift classification) — so
@@ -210,6 +226,7 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
   const pod = podRefusalCode(error);
   if (pod !== undefined) return pod;
   if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
+  if (error instanceof CodingRuntimeMcpServerUnavailableError) return "mcp-server-unavailable";
   if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
   return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";
 }

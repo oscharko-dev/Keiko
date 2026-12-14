@@ -15059,6 +15059,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "jira-pod-unavailable",
           "github-pod-unavailable",
           "mcp-server-name-reserved",
+          "mcp-server-unavailable",
           "retry-selection-widened",
           "retry-predecessor-unreadable",
           "start-abandoned",

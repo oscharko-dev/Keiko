@@ -60,6 +60,8 @@ function snapshot(
     revision: 4,
     updatedAt: UPDATED_AT,
     runId: "run-1",
+    // The server states every run's allowed mode (#4698); the broadest leaves the composer's own.
+    allowedMode: "autonomous-delivery",
     ...overrides,
   } as CodingWorkbenchRuntimeSnapshot;
 }
@@ -203,7 +205,7 @@ describe("createStartMutation", () => {
       apiMocks.retryCodingWorkbenchRuntime.mockClear();
       await createRetryMutation(
         "task",
-        stateWithRun(snapshot({ requestedMode: started }), {
+        stateWithRun(snapshot({ requestedMode: started, allowedMode: started }), {
           canRetry: true,
           requestedMode: shown,
         }),

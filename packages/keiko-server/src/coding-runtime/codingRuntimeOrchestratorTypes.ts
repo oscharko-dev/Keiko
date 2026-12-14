@@ -116,6 +116,12 @@ export interface CodingRuntimeLaunchResolver {
      * read this one immutable snapshot. The backend sets it, the orchestrator never.
      */
     readonly mcpServerDefinitions?: readonly McpServerDefinition[] | undefined;
+    /**
+     * When this start retries a run: the configured servers that run admitted, as name and
+     * definition digest (#4698 review). A chosen server whose definition differs now is refused
+     * (`mcp-server-unavailable`); absent for a new start and for a predecessor that recorded none.
+     */
+    readonly retryMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
     readonly workspaceId: string;
     readonly workspaceRoot: string;
     readonly serverPrincipal: string;
@@ -129,6 +135,8 @@ export interface CodingRuntimeLaunchResolver {
      * states exactly these, so a Retry never widens to a server enabled later.
      */
     readonly admittedMcpServers?: readonly string[] | undefined;
+    /** The admitted servers' definition digests by name, recorded with the run for a Retry. */
+    readonly admittedMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
   };
 }
 

@@ -37,6 +37,7 @@ import {
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
 } from "./launchFailure.js";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import { createCodingKnowledgePods } from "./codingKnowledgePodMcp.js";
@@ -49,7 +50,11 @@ import { closeMemoryFixtures, vaultWithProjectFact } from "./test-support/projec
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { podFixture, specification } from "../_requirementSupport.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
-import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJiraPodBinding.js";
+import {
+  mcpServerDefinitionSha256,
+  type CodingJiraPodBinding,
+  type CodingJiraPodResolution,
+} from "./codingJiraPodBinding.js";
 import { createExplicitSkillInvocationTracker } from "./explicitSkillInvocation.js";
 import { createServerApprovedSkillCatalog } from "./skillCatalog.js";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -1025,47 +1030,75 @@ describe("production coding runtime resolver", () => {
       expect(createRun.mock.calls[0]?.[0].request.mcpServerDefinitions).toEqual([]);
     });
 
+    const SEARCH_IDENTITY = mcpServerDefinitionSha256({
+      name: "search",
+      description: undefined,
+      enabled: true,
+      transport: { kind: "remote", url: "https://search.example.test/mcp" },
+      tools: {},
+    });
+
     // #4698 review: the launch names the configured servers it admitted, so the run's frozen start
     // selection states them and a Retry can never widen to a server enabled later.
+    // A server chosen by name that is disabled or gone refuses the start instead of running without
+    // it, and a Retry refuses a server whose definition changed since its predecessor admitted it.
     it.each([
-      [undefined, ["docs", "search"]],
-      [["search", "off"], ["search"]],
-    ] as const)("names the admitted MCP servers for the selection %j", (selection, admitted) => {
-      const fixture = workspaceFixture();
-      const confirmations = confirmationFixture();
-      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
-        backendRun(input.request.runId),
-      );
-      const server = (name: string, enabled = true): McpServerDefinition => ({
-        name,
-        description: undefined,
-        enabled,
-        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
-        tools: {},
-      });
-      const admitMcpServers = (
-        request: ProductionRuntimeBackendInput["request"],
-      ): ProductionRuntimeBackendInput["request"] => ({
-        ...request,
-        mcpServerDefinitions: [server("docs"), server("off", false), server("search")],
-      });
-      const host = createProductionCodingRuntimeHost(
-        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
-          backend: { createRun, toolProfile: "native", admitMcpServers },
-        }),
-      );
-      if (host === undefined) throw new Error("expected qualified host");
-      const request = {
-        ...launchRequest(fixture.workspace),
-        ...(selection === undefined ? {} : { mcpServers: [...selection] }),
-      };
-      confirmations.issue(
-        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
-          admitMcpServers,
-        }),
-      );
-      expect(host.launchResolver.resolve(request).admittedMcpServers).toEqual(admitted);
-    });
+      [undefined, undefined, ["docs", "search"]],
+      [["search"], undefined, ["search"]],
+      [[], undefined, []],
+      [["search", "off"], undefined, "refused"],
+      [["search", "gone"], undefined, "refused"],
+      [["search"], { search: SEARCH_IDENTITY }, ["search"]],
+      [["search"], { search: "0".repeat(64) }, "refused"],
+    ] as const)(
+      "admits the MCP servers %j (predecessor %j) as %j",
+      (selection, predecessor, admitted) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+          backendRun(input.request.runId),
+        );
+        const server = (name: string, enabled = true): McpServerDefinition => ({
+          name,
+          description: undefined,
+          enabled,
+          transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+          tools: {},
+        });
+        const admitMcpServers = (
+          request: ProductionRuntimeBackendInput["request"],
+        ): ProductionRuntimeBackendInput["request"] => ({
+          ...request,
+          mcpServerDefinitions: [server("docs"), server("off", false), server("search")],
+        });
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile: "native", admitMcpServers },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = {
+          ...launchRequest(fixture.workspace),
+          ...(selection === undefined ? {} : { mcpServers: [...selection] }),
+          ...(predecessor === undefined ? {} : { retryMcpServerIdentities: predecessor }),
+        };
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+            admitMcpServers,
+          }),
+        );
+        if (admitted === "refused") {
+          expect(() => host.launchResolver.resolve(request)).toThrow(
+            CodingRuntimeMcpServerUnavailableError,
+          );
+          expect(createRun).not.toHaveBeenCalled();
+          return;
+        }
+        const launch = host.launchResolver.resolve(request);
+        expect(launch.admittedMcpServers).toEqual(admitted);
+        expect(Object.keys(launch.admittedMcpServerIdentities ?? {})).toEqual(admitted);
+      },
+    );
 
     // #4698 review: the start confirmation binds the configured servers the run admits, so a
     // registry change between confirmation and launch is another claim, and the start is refused.

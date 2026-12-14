@@ -1031,6 +1031,7 @@ type StartRefusedAlert =
   | "JiraPodUnavailable"
   | "GitHubPodUnavailable"
   | "McpServerNameReserved"
+  | "McpServerUnavailable"
   | "RetryPredecessorUnreadable";
 
 const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> = {
@@ -1051,6 +1052,7 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   JIRA_POD_UNAVAILABLE: "JiraPodUnavailable",
   GITHUB_POD_UNAVAILABLE: "GitHubPodUnavailable",
   MCP_SERVER_NAME_RESERVED: "McpServerNameReserved",
+  MCP_SERVER_UNAVAILABLE: "McpServerUnavailable",
   RETRY_PREDECESSOR_UNREADABLE: "RetryPredecessorUnreadable",
 };
 
