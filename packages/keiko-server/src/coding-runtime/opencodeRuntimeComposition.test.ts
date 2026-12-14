@@ -631,8 +631,10 @@ function storedTurnPrompt(
     (held) => receipt.id !== undefined && promptReceipt(path, held).id === receipt.id,
   );
   if (!stored) runControl.promptBodies.push(body);
-  if (acknowledgement === "lose") return Promise.reject(new TypeError("fetch failed"));
-  return Promise.resolve(v2Envelope(receipt));
+  const held = runControl.holdPromptAnswer?.() ?? Promise.resolve();
+  if (acknowledgement === "lose")
+    return held.then(() => Promise.reject(new TypeError("fetch failed")));
+  return held.then(() => v2Envelope(receipt));
 }
 
 /**
@@ -872,6 +874,8 @@ interface StartBridgeControl {
     readonly promptAcknowledgement?: (
       body: string,
     ) => "deliver" | "lose" | "refuse" | "unavailable";
+    /** Holds the producer's answer to a turn prompt until it resolves (after storing it). */
+    readonly holdPromptAnswer?: () => Promise<void>;
     /** Each `POST /api/session/{id}/agent`, with how many prompts had been posted before it. */
     readonly agentRequests?: {
       readonly path: string;
@@ -10375,6 +10379,46 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
       ).resolves.toBe(false);
       expect(presented).not.toHaveBeenCalled();
       expect(uncertain).toHaveBeenCalledTimes(uncertainCalls);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698 review: a Stop that began while the first send was unanswered owns the run. The resend
+  // must not start a turn after Stop's interrupt, and Stop waits for the send before interrupting.
+  it("never resends a prompt once a Stop began, and Stop waits for the send first", async () => {
+    const { control, posts } = acknowledgementControl(["lose"]);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const runControl = control.runControl;
+    if (runControl === undefined) throw new Error("run control missing");
+    const abortSessions: string[] = [];
+    const abortsAtAnswer: number[] = [];
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      ...control,
+      runControl: {
+        ...runControl,
+        abortSessions,
+        statusResponses: [{}, {}, {}, {}],
+        holdPromptAnswer: () => answered.then(() => void abortsAtAnswer.push(abortSessions.length)),
+      },
+    });
+    try {
+      const submitted = fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task");
+      await vi.waitFor(() => {
+        expect(posts()).toBe(1);
+      });
+      const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      answer();
+      await expect(submitted).resolves.toBe(false);
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+      expect(posts()).toBe(1);
+      // The send was answered before Stop interrupted the session.
+      expect(abortsAtAnswer).toEqual([0]);
+      expect(abortSessions.length).toBeGreaterThan(0);
     } finally {
       await fixture.stop();
     }

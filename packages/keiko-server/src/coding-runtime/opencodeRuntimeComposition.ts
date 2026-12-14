@@ -1109,6 +1109,11 @@ interface PreparedRun {
   revertReady: boolean;
   /** Advances when an interrupt of the run's session begins and ends (`OpenCodeRevertRun`). */
   interruptSeq: number;
+  /**
+   * The turn prompt being sent, settled either way. A Stop waits for it, within its bound, before
+   * its interrupt, so a prompt the runtime may still store cannot start a turn after the interrupt.
+   */
+  promptInFlight?: Promise<void> | undefined;
 }
 
 interface ReadyRun extends PreparedRun {
@@ -1921,8 +1926,14 @@ async function postTurnPrompt(
       turnPromptInputs(id, inputs, initialContext, origin),
     );
   };
+  const sending = postOnceMore(post, diagnostics, run, run.interruptSeq);
+  const inFlight = sending.then(
+    () => undefined,
+    () => undefined,
+  );
+  run.promptInFlight = inFlight;
   try {
-    await postOnceMore(post, diagnostics, run);
+    await sending;
     // Either send could own the receipt after a retry. Record presentation when both carried it.
     if (attempts.contextInEveryAttempt) recordContextPresentation(activityLog, run.runId);
     presentCodingRuntimeInitialContext(preparedContext);
@@ -1937,6 +1948,8 @@ async function postTurnPrompt(
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     run.runtimeAdapter.cancelTurn();
     return false;
+  } finally {
+    if (run.promptInFlight === inFlight) run.promptInFlight = undefined;
   }
 }
 
@@ -1946,12 +1959,15 @@ const mintTurnMessageId = createOpenCodeNativeMessageIdMinter();
 /**
  * Posts a turn's prompt; a failure after which the runtime may hold the input is resent once with
  * the same id, which the runtime answers with the receipt it holds. A receipt under another id
- * means the input is held under that one: the turn runs. A definite refusal fails the turn.
+ * means the input is held under that one: the turn runs. A definite refusal fails the turn. A Stop
+ * that began since `stopEpoch` owns the run: nothing is resent then, and the first send's uncertain
+ * failure stands (#4698).
  */
 async function postOnceMore(
   post: () => Promise<void>,
   diagnostics: ServerDiagnosticSink | undefined,
   run: ReadyRun,
+  stopEpoch: number,
 ): Promise<void> {
   try {
     await post();
@@ -1960,6 +1976,7 @@ async function postOnceMore(
     const failure = classifyOpenCodeV2PromptFailure(error);
     if (failure === "not-submitted") throw error;
     if (failure === "receipt-mismatch") return;
+    if (stopSince(run, stopEpoch)) throw error;
     recordOpenCodeTurnFailure(diagnostics, run, "submit-resent", error);
   }
   try {
@@ -2379,9 +2396,12 @@ async function quiesceStoppingRun(
 ): Promise<void> {
   if (run === undefined || !hasRunClient(run)) return;
   run.interruptSeq += 1;
+  const signal = AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS);
   try {
+    // A prompt still in flight may start a turn when it lands: it settles first, within the bound.
+    await promptSettledOrAborted(run.promptInFlight, signal);
     await interruptNativeTree(run.client, nativeSessionTree(run, run.sessionId), {
-      signal: AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS),
+      signal,
       pause: readinessPollDelay,
       runId: run.runId,
       activityLog,
@@ -2389,6 +2409,21 @@ async function quiesceStoppingRun(
   } finally {
     run.interruptSeq += 1;
   }
+}
+
+function promptSettledOrAborted(
+  prompt: Promise<void> | undefined,
+  signal: AbortSignal,
+): Promise<void> {
+  if (prompt === undefined || signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void prompt.then(done);
+  });
 }
 
 /**
