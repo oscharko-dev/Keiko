@@ -884,6 +884,32 @@ describe("CodingRuntimeAuthorityService", () => {
     expect(authority.heldByPause()).toBe(1);
   });
 
+  // #4698 review: revoking a run's authority changes no state, yet a call the pause holds must end
+  // with it rather than keep its connection until the run's deadline.
+  it("ends a call the pause holds when the run's authority is revoked", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const held = whilePaused(
+      authority,
+      minted.modelGatewayCapability,
+      new AbortController().signal,
+      () => Date.parse(NOW),
+    );
+    expect(authority.revokeBeforeTerminate("run-1")).toBe(true);
+    await expect(held).resolves.toBe("ended");
+  });
+
   it("queues a paused run's call beyond the gate's bound instead of refusing it", () => {
     const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
     const authority = new CodingRuntimeAuthorityService(

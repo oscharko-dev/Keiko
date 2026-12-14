@@ -1669,6 +1669,9 @@ export class CodingRuntimeAuthorityService {
     this.capabilities.revokeRun(runId);
     this.approvals.invalidateRun(runId);
     this.reapPending = { runId, treeBindingId: this.activeTreeBindingId };
+    // Revocation changes no state, so the calls the pause holds are woken here: each re-checks its
+    // run, finds the capability revoked and ends (#4698 review).
+    this.wakeHeldCalls();
     return true;
   }
 
