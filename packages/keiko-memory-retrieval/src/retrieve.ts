@@ -44,6 +44,7 @@ import {
   DEFAULT_RANKING_WEIGHTS,
   DEFAULT_SEMANTIC_MIN_SCORE,
   DEFAULT_STALE_CONFIDENCE_THRESHOLD,
+  type EarlierMemoryValue,
   type IncludedMemory,
   type ListByScopeOptions,
   type MemoryQueryPort,
@@ -495,11 +496,14 @@ interface EarlierValueSource {
  * then theirs. The list read leaves history out, so each one is fetched by edge; a seen-set ends
  * cycles and the walk stops once it holds EARLIER_VALUES_MAX values.
  */
-function earlierValuesOf(source: EarlierValueSource, record: MemoryRecord): readonly string[] {
+function earlierValuesOf(
+  source: EarlierValueSource,
+  record: MemoryRecord,
+): readonly EarlierMemoryValue[] {
   const { port, request } = source;
   const home = scopeCoordinateKey(record.scope);
   const seen = new Set<MemoryId>([record.id]);
-  const values: string[] = [];
+  const values: EarlierMemoryValue[] = [];
   let edges = source.candidateEdges;
   let frontier: readonly MemoryRecord[] = [record];
   while (edges !== undefined && frontier.length > 0 && values.length < EARLIER_VALUES_MAX) {
@@ -512,7 +516,11 @@ function earlierValuesOf(source: EarlierValueSource, record: MemoryRecord): read
       .map((id) => port.getMemory?.(id))
       .filter((candidate) => isEarlierValue(candidate, home, request))
       .sort(newestFirst);
-    values.push(...next.slice(0, EARLIER_VALUES_MAX - values.length).map((value) => value.body));
+    values.push(
+      ...next
+        .slice(0, EARLIER_VALUES_MAX - values.length)
+        .map((value) => ({ memoryId: value.id, body: value.body })),
+    );
     frontier = next;
     edges =
       next.length === 0 || values.length >= EARLIER_VALUES_MAX
@@ -527,7 +535,9 @@ function earlierValueOption(
   source: EarlierValueSource,
 ): Pick<AssembleContextOptions, "earlierValuesOf"> {
   if (!asksAboutEarlierValues(source.request.queryText)) return {};
-  return { earlierValuesOf: (record): readonly string[] => earlierValuesOf(source, record) };
+  return {
+    earlierValuesOf: (record): readonly EarlierMemoryValue[] => earlierValuesOf(source, record),
+  };
 }
 
 interface StrictFloorInput {

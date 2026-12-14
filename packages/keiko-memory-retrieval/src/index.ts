@@ -27,6 +27,7 @@ export {
   type MemoryBudget,
   type MemoryContextBlock,
   type MemoryContextBlockEntry,
+  type MemoryValueVersion,
   type MemoryQueryPort,
   type MemoryRetrievalRequest,
   type MemoryRetrievalResult,

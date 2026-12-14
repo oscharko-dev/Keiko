@@ -1,6 +1,6 @@
 // #4214: the coding run's project memory port honours the memory switches, asked at every run start.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { auditRunIdFor } from "../memory-audit-handler.js";
 import {
@@ -406,37 +406,19 @@ describe("admitting memory text at the send boundary", () => {
     },
   );
 
-  // An entry renders the values its memory replaced as history: one of those forgotten since the
-  // retrieval leaves the whole entry out, though the memory itself still holds.
-  it("leaves out a memory whose replaced value was forgotten since retrieval", async () => {
-    const { vault, port } = setup();
-    const OLD_ID = "mem-coding-old" as MemoryId;
-    addProjectFact(vault, "/repo", OLD_ID, "This repository formatted with ESLint.");
-    vault.updateMemory(OLD_ID, { status: "superseded" }, NOW);
-    vault.insertEdge({
-      id: "edge-coding-old" as MemoryEdgeId,
-      schemaVersion: "1",
-      fromMemoryId: OLD_ID,
-      toMemoryId: PROJECT_FACT_ID,
-      kind: "supersedes",
-      createdAt: NOW,
-    });
-    const retrieved = await port.getContextForRun(request);
-    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual(
-      retrieved.includedMemoryIds,
-    );
-    vault.updateMemory(OLD_ID, { status: "forgotten" }, NOW);
-    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual([SECOND_ID]);
-  });
-
-  // The lineage walk is the vault's own (`earlierValues`): a lineage it cannot name in full is no
-  // lineage the run may receive as history, so that memory is never admitted.
-  it("leaves out a memory whose replaced values exceed the lineage walk's bound", async () => {
-    const { vault, port } = setup();
-    for (let index = 0; index <= 256; index += 1) {
+  // An entry renders the values its memory replaced as history only for a question about what held
+  // before. Admission checks exactly what was rendered (#4698 review): a rendered earlier value
+  // forgotten or changed since leaves the whole entry out; a replaced value never rendered does not.
+  function supersede(vault: ReturnType<typeof vaultWithProjectFact>, count: number): MemoryId[] {
+    return Array.from({ length: count }, (_, index) => {
       const oldId = `mem-coding-old-${String(index)}` as MemoryId;
-      addProjectFact(vault, "/repo", oldId, `Earlier formatter choice ${String(index)}.`);
-      vault.updateMemory(oldId, { status: "superseded" }, NOW);
+      addProjectFact(
+        vault,
+        "/repo",
+        oldId,
+        `This repository formatted with tool ${String(index)}.`,
+      );
+      vault.updateMemory(oldId, { status: "superseded" }, NOW - count + index);
       vault.insertEdge({
         id: `edge-coding-old-${String(index)}` as MemoryEdgeId,
         schemaVersion: "1",
@@ -445,10 +427,70 @@ describe("admitting memory text at the send boundary", () => {
         kind: "supersedes",
         createdAt: NOW,
       });
-    }
+      return oldId;
+    });
+  }
+  const askingBefore = { ...request, taskIntent: "which formatter did we use before Prettier" };
+
+  it.each([
+    ["forgotten", { status: "forgotten" }],
+    ["edited", { body: "This repository formatted with something else." }],
+  ] as const)(
+    "leaves out a memory whose rendered earlier value was %s since retrieval",
+    async (_case, patch) => {
+      const { vault, port } = setup();
+      const [oldId] = supersede(vault, 1);
+      if (oldId === undefined) throw new Error("Expected a replaced value.");
+      const retrieved = await port.getContextForRun(askingBefore);
+      expect(retrieved.text).toContain("formatted with tool 0");
+      expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual(
+        retrieved.includedMemoryIds,
+      );
+      vault.updateMemory(oldId, patch, NOW);
+      const admitted = admittedProjectMemoryContext(retrieved);
+      expect(admitted.includedMemoryIds).not.toContain(PROJECT_FACT_ID);
+      expect(admitted.text).not.toContain("formatted with tool 0");
+    },
+  );
+
+  it("admits a memory whose replaced value it never rendered, whatever became of that value", async () => {
+    const { vault, port } = setup();
+    const [oldId] = supersede(vault, 1);
+    if (oldId === undefined) throw new Error("Expected a replaced value.");
     const retrieved = await port.getContextForRun(request);
-    expect(retrieved.includedMemoryIds).toContain(PROJECT_FACT_ID);
-    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual([SECOND_ID]);
+    expect(retrieved.text).not.toContain("formatted with tool 0");
+    vault.updateMemory(oldId, { status: "forgotten" }, NOW);
+    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual(
+      retrieved.includedMemoryIds,
+    );
+  });
+
+  // The check reads one record per rendered value, never the lineage: a memory with more replaced
+  // values than an entry renders is decided on the ones it rendered.
+  it("decides a long lineage only on the earlier values its entry rendered", async () => {
+    const { vault, port } = setup();
+    const oldIds = supersede(vault, 257);
+    const retrieved = await port.getContextForRun(askingBefore);
+    const rendered = oldIds.filter((oldId) =>
+      retrieved.text.includes(`formatted with tool ${oldId.slice("mem-coding-old-".length)}.`),
+    );
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(rendered.length).toBeLessThan(oldIds.length);
+    const getMemory = vi.spyOn(vault, "getMemory");
+    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toContain(PROJECT_FACT_ID);
+    // One read for each included memory and each value its entry rendered, nothing more.
+    expect(getMemory.mock.calls).toHaveLength(retrieved.includedMemoryIds.length + rendered.length);
+    getMemory.mockRestore();
+    const unrendered = oldIds.find((oldId) => !rendered.includes(oldId));
+    if (unrendered === undefined) throw new Error("Expected an unrendered value.");
+    vault.updateMemory(unrendered, { status: "forgotten" }, NOW);
+    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toContain(PROJECT_FACT_ID);
+    const [renderedId] = rendered;
+    if (renderedId === undefined) throw new Error("Expected a rendered value.");
+    vault.updateMemory(renderedId, { status: "forgotten" }, NOW);
+    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).not.toContain(
+      PROJECT_FACT_ID,
+    );
   });
 
   it("admits nothing once Memory is off or no memory holds", async () => {
@@ -604,25 +646,55 @@ describe("whether a retained session's memory text still holds", () => {
     ]);
   });
 
-  it("cannot name a run's memory text when a delivered memory has no digest", async () => {
-    const vault = vaultWithProjectFact("/repo");
-    const unreadable = new Proxy(vault, {
-      get: (target, key, receiver): unknown =>
-        key === "getMemory" ? (): undefined => undefined : Reflect.get(target, key, receiver),
-    });
-    const port = portFor(unreadable);
+  // A receipt credits only memories the retrieval rendered with a version: text it names beyond
+  // those reached the run unnamed, so the run's provenance is incomplete (#4698 review).
+  it("cannot name a run's memory text when a receipt names a memory it did not render", async () => {
+    const port = portFor(vaultWithProjectFact("/repo"));
     const prepared = await port.getContextForRun({
       runId: "run-unnamed",
       taskIntent: "format the repository with Prettier",
       scopes,
     });
     expect(prepared.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
-    prepared.recordUse?.();
+    prepared.recordUse?.([PROJECT_FACT_ID, "mem-never-rendered" as MemoryId]);
     expect(port.sessionContinuity?.provenanceOf("run-unnamed")).toEqual({
-      memories: [],
+      memories: [{ memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(PROJECT_FACT_BODY) }],
       complete: false,
     });
-    expect(port.memoriesUsedInRun?.("run-unnamed").memories).toEqual([]);
+  });
+
+  it("cannot name a run's memory text when an admitted receipt names a memory it did not render", async () => {
+    const port = portFor(vaultWithProjectFact("/repo"));
+    const prepared = await port.getContextForRun({
+      runId: "run-unnamed-admitted",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    const admitted = admittedProjectMemoryContext(prepared);
+    expect(admitted.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+    admitted.recordUse?.([PROJECT_FACT_ID, "mem-never-rendered" as MemoryId]);
+    expect(port.sessionContinuity?.provenanceOf("run-unnamed-admitted")).toEqual({
+      memories: [{ memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(PROJECT_FACT_BODY) }],
+      complete: false,
+    });
+  });
+
+  // The receipt's version is the one rendered, not a second read: a memory edited between the
+  // retrieval and the receipt is credited with the body the run received.
+  it("credits the rendered version even when the memory changed before the receipt", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const port = portFor(vault);
+    const prepared = await port.getContextForRun({
+      runId: "run-rendered",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    vault.updateMemory(PROJECT_FACT_ID, { body: "Use Biome, not Prettier." }, Date.now());
+    prepared.recordUse?.();
+    expect(port.sessionContinuity?.provenanceOf("run-rendered")).toEqual({
+      memories: [{ memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(PROJECT_FACT_BODY) }],
+      complete: true,
+    });
   });
 });
 

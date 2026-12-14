@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 import { assembleContextBlock, clipToTokenBudget, estimateTokens } from "./context.js";
 import type { IncludedMemory } from "./types.js";
@@ -319,8 +321,12 @@ describe("earlier values in the assembled block (#4223)", () => {
     }),
   ];
   const ranked = records.map((record) => ({ ...included(record.id), inclusionReason: "match" }));
-  const earlierValuesOf = (record: { readonly id: string }): readonly string[] =>
-    record.id === "first" ? ["one two three four"] : [];
+  const earlierValuesOf = (record: {
+    readonly id: string;
+  }): readonly { readonly memoryId: MemoryId; readonly body: string }[] =>
+    record.id === "first"
+      ? [{ memoryId: memoryId("first-before"), body: "one two three four" }]
+      : [];
 
   it("never shortens or drops an excerpt to make room for history, at any budget", () => {
     let withHistoryCount = 0;
@@ -353,7 +359,7 @@ describe("an earlier value longer than the room left (#4223)", () => {
       {
         budgetTokens: 40,
         maxIncluded: 1,
-        earlierValuesOf: () => [long],
+        earlierValuesOf: () => [{ memoryId: memoryId("now-before"), body: long }],
       },
     );
     const [entry] = result.contextBlock.memories;
@@ -363,5 +369,10 @@ describe("an earlier value longer than the room left (#4223)", () => {
       true,
     );
     expect(result.budget.used).toBeLessThanOrEqual(40);
+    // The rendered version names the whole records, never the clipped excerpts (#4698 review).
+    expect(entry?.bodySha256).toBe(sha256Hex("current"));
+    expect(entry?.earlierValueVersions).toEqual([
+      { memoryId: "now-before", bodySha256: sha256Hex(long) },
+    ]);
   });
 });
