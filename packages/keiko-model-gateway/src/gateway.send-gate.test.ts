@@ -336,4 +336,48 @@ describe("a caller's send gate held for hours", () => {
     expect(asked).toBe(1);
     expect(bodies).toEqual([]);
   });
+
+  // The retry's announcement belongs to the send that is reserved with it: a hold after the attempt
+  // was prepared and before its send keeps it for the same attempt admitted again.
+  it.each([
+    ["buffered", false],
+    ["streamed", true],
+  ])("keeps a %s retry's announcement across a hold before its send", async (_case, stream) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { gateway } = gatewayAnswering((_body, sent) =>
+      sent === 1 ? overloaded() : stream ? streamedAnswer() : bufferedAnswer(),
+    );
+    const announced: (boolean | undefined)[] = [];
+    // Read before each admission and before each send: the retry's send (fourth read) is held.
+    let reads = 0;
+    let held = false;
+    const gate: GatewaySendGate = {
+      held: (): boolean => {
+        reads += 1;
+        if (reads === 4) held = true;
+        return held;
+      },
+      released: (): Promise<void> =>
+        new Promise<void>((resolve) => {
+          setTimeout(() => {
+            held = false;
+            resolve();
+          }, TWO_HOURS_MS);
+        }),
+    };
+    const call: GatewayCallRequest = {
+      ...request(stream, gate),
+      outagePolicy: "outage-window",
+      attemptAdmission: (input) => {
+        announced.push(input.retriesFailedAttempt);
+        return { settle: (): void => undefined };
+      },
+    };
+    const work = stream
+      ? readAll(gateway.chatStream(call))
+      : gateway.chat(call).then((response) => response.content);
+    await expect(settleWhileTimePasses(work, 60_000)).resolves.toBe("Answered.");
+    expect(reads).toBeGreaterThan(4);
+    expect(announced).toEqual([undefined, true]);
+  });
 });

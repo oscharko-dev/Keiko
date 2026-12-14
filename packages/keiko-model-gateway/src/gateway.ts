@@ -1127,8 +1127,9 @@ interface SteeredRepair {
 
 // Whether the attempt about to dispatch corrects an unusable one (a steered repair or a schema
 // correction) or retries one that failed retryably before content. Set when the retry loop prepares
-// that attempt; the first admission claims it, so a compatibility re-dispatch of the same attempt
-// is not announced twice.
+// that attempt; the first send actually reserved claims it, so a compatibility re-dispatch of the
+// same attempt is not announced twice, and a send its caller held before any reservation (#4698
+// review) leaves the mark for the same attempt when it is admitted again.
 type AttemptAnnouncement = "corrects-unusable" | "retries-failed" | undefined;
 
 interface CorrectionAdmission {
@@ -1136,16 +1137,28 @@ interface CorrectionAdmission {
   retryPending?: boolean;
 }
 
-function claimCorrectionAdmission(state: CorrectionAdmission): AttemptAnnouncement {
-  if (state.correctionPending === true) {
-    state.correctionPending = false;
-    return "corrects-unusable";
-  }
-  if (state.retryPending === true) {
-    state.retryPending = false;
-    return "retries-failed";
-  }
-  return undefined;
+// The attempt's announcement, and the claim that clears its mark once a send is reserved with it.
+interface PendingAnnouncement {
+  readonly announcement: AttemptAnnouncement;
+  readonly claim: () => void;
+}
+
+function pendingCorrectionAdmission(state: CorrectionAdmission): PendingAnnouncement {
+  if (state.correctionPending === true)
+    return {
+      announcement: "corrects-unusable",
+      claim: (): void => {
+        state.correctionPending = false;
+      },
+    };
+  if (state.retryPending === true)
+    return {
+      announcement: "retries-failed",
+      claim: (): void => {
+        state.retryPending = false;
+      },
+    };
+  return { announcement: undefined, claim: (): void => undefined };
 }
 
 // A retry of an attempt that failed retryably before content (never a correction, which the
@@ -2687,7 +2700,7 @@ export class Gateway {
         request,
         state.route.capability,
         state.ids.correlationId,
-        claimCorrectionAdmission(state.attempts),
+        pendingCorrectionAdmission(state.attempts),
       ),
     };
   }
@@ -2914,7 +2927,7 @@ export class Gateway {
         request,
         attempt.route.capability,
         attempt.correlationId,
-        claimCorrectionAdmission(attempt.state),
+        pendingCorrectionAdmission(attempt.state),
       ),
     };
   }
@@ -2972,7 +2985,7 @@ export class Gateway {
     request: GatewayCallRequest,
     capability: ModelCapability,
     correlationId: string,
-    announcement?: AttemptAnnouncement,
+    pending: PendingAnnouncement,
   ): {
     request: GatewayCallRequest;
     callerReservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
@@ -2980,8 +2993,14 @@ export class Gateway {
     dispatchObserved?: () => boolean;
   } {
     if (adapter.attemptAdmissionBoundary === "transport")
-      return this.transportBoundaryAttempt(request, capability, correlationId, announcement);
-    const callerReservation = this.callerAttemptReservation(request, capability, announcement);
+      return this.transportBoundaryAttempt(request, capability, correlationId, pending);
+    // The send's gate was already passed (`adapterSendRequest`): this reservation is the send's.
+    const callerReservation = this.callerAttemptReservation(
+      request,
+      capability,
+      pending.announcement,
+    );
+    pending.claim();
     try {
       request = callerAdmittedRequest(request, callerReservation);
       return {
@@ -3008,10 +3027,10 @@ export class Gateway {
     request: GatewayCallRequest,
     capability: ModelCapability,
     correlationId: string,
-    announcement: AttemptAnnouncement,
+    claimed: PendingAnnouncement,
   ): ReturnType<Gateway["reserveAdapterAttempt"]> {
     let dispatched = false;
-    let pending = announcement;
+    let pending = claimed.announcement;
     let redispatch: AttemptAnnouncement;
     const redispatchAnnouncement: AttemptAnnouncement =
       this.outageWindowMs(request) > 0 ? "retries-failed" : undefined;
@@ -3022,6 +3041,8 @@ export class Gateway {
           input,
         ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> => {
           const announced = pending ?? redispatch;
+          // The adapter asks only after its send's gate passed: the mark is spent on this send.
+          if (pending !== undefined) claimed.claim();
           pending = undefined;
           redispatch = redispatchAnnouncement;
           return this.reserveTransportAttempt(
