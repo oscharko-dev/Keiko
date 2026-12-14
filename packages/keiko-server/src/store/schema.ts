@@ -3842,7 +3842,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 99,
     // #4698 lab audit: the mode a run was last allowed (a Resume may narrow it), durable so a
     // Retry and a scheduled wake after a restart never start broader. Rows written before stay
-    // NULL and fall back to requested_mode.
+    // NULL; they prove no granted mode, so `lastAllowedCodingRunMode` caps them at governed-assist.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN allowed_mode TEXT
       CHECK (allowed_mode IS NULL OR allowed_mode IN ('governed-assist', 'supervised-coding', 'autonomous-delivery'));`,
   },
@@ -3850,8 +3850,8 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 100,
     // #4698 review: the configured MCP servers a run admitted, as name and definition digest, so a
     // Retry refuses a server changed under the same name. Rows written before stay NULL.
-    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN admitted_mcp_servers TEXT
-      CHECK (admitted_mcp_servers IS NULL OR (json_valid(admitted_mcp_servers) AND length(admitted_mcp_servers) <= 65536));`,
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN admitted_identities TEXT
+      CHECK (admitted_identities IS NULL OR (json_valid(admitted_identities) AND length(admitted_identities) <= 65536));`,
   },
 ];
 

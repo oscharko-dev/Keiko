@@ -1,7 +1,7 @@
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
-import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
+import type { CodingJiraPodBinding, CodingRunAdmittedIdentities } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type {
   CodingSessionContinuity,
@@ -117,11 +117,12 @@ export interface CodingRuntimeLaunchResolver {
      */
     readonly mcpServerDefinitions?: readonly McpServerDefinition[] | undefined;
     /**
-     * When this start retries a run: the configured servers that run admitted, as name and
-     * definition digest (#4698 review). A chosen server whose definition differs now is refused
-     * (`mcp-server-unavailable`); absent for a new start and for a predecessor that recorded none.
+     * When this start retries a run: what that run was admitted with (#4698 review). A chosen MCP
+     * server whose definition differs now is refused (`mcp-server-unavailable`), and a Jira
+     * administration grant for another credential identity is refused (`jira-pod-unavailable`).
+     * Absent for a new start and for a predecessor that recorded none.
      */
-    readonly retryMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
+    readonly retryPredecessorIdentities?: CodingRunAdmittedIdentities | undefined;
     readonly workspaceId: string;
     readonly workspaceRoot: string;
     readonly serverPrincipal: string;
@@ -135,8 +136,8 @@ export interface CodingRuntimeLaunchResolver {
      * states exactly these, so a Retry never widens to a server enabled later.
      */
     readonly admittedMcpServers?: readonly string[] | undefined;
-    /** The admitted servers' definition digests by name, recorded with the run for a Retry. */
-    readonly admittedMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
+    /** What the launch admitted, content-free, recorded with the run for a Retry. */
+    readonly admittedIdentities?: CodingRunAdmittedIdentities | undefined;
   };
 }
 

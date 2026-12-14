@@ -109,6 +109,7 @@ import {
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
+import type { CodingRunAdmittedIdentities } from "./codingJiraPodBinding.js";
 import {
   DRAFT_DELIVERY_RECOVERY_MAX_PREDECESSORS,
   draftDeliveryLineageRecord,
@@ -5621,7 +5622,7 @@ export class CodingRuntimeOrchestrator {
       correlationId,
       {
         preparationSignal: signal,
-        retryMcpServerIdentities: this.retryMcpServerIdentities(recovery),
+        retryPredecessorIdentities: this.retryPredecessorIdentities(recovery),
       },
     );
     if (!resolved.ok) return { ...resolved, runId };
@@ -6656,11 +6657,11 @@ export class CodingRuntimeOrchestrator {
   }
 
   /** The configured servers the run a Retry continues admitted; a new start has none to keep. */
-  private retryMcpServerIdentities(
+  private retryPredecessorIdentities(
     recovery: ReleasedRecovery,
-  ): Readonly<Record<string, string>> | undefined {
+  ): CodingRunAdmittedIdentities | undefined {
     if (recovery.continuation !== "retry") return undefined;
-    return this.deps.snapshots.get(recovery.runId)?.admittedMcpServerIdentities;
+    return this.deps.snapshots.get(recovery.runId)?.admittedIdentities;
   }
 
   private async resolveLaunch(
@@ -6672,7 +6673,7 @@ export class CodingRuntimeOrchestrator {
     correlationId?: string,
     options: {
       readonly preparationSignal?: AbortSignal | undefined;
-      readonly retryMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
+      readonly retryPredecessorIdentities?: CodingRunAdmittedIdentities | undefined;
     } = {},
   ): Promise<
     | { readonly ok: true; readonly launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]> }
@@ -6693,7 +6694,7 @@ export class CodingRuntimeOrchestrator {
         correlationId,
         {
           abandoned: options.preparationSignal,
-          retryMcpServerIdentities: options.retryMcpServerIdentities,
+          retryPredecessorIdentities: options.retryPredecessorIdentities,
         },
       );
       await this.deps.launchResolver.prepare?.(input);
@@ -6742,10 +6743,10 @@ export class CodingRuntimeOrchestrator {
     correlationId: string | undefined,
     {
       abandoned,
-      retryMcpServerIdentities,
+      retryPredecessorIdentities,
     }: {
       readonly abandoned: AbortSignal | undefined;
-      readonly retryMcpServerIdentities: Readonly<Record<string, string>> | undefined;
+      readonly retryPredecessorIdentities: CodingRunAdmittedIdentities | undefined;
     },
   ): Parameters<CodingRuntimeLaunchResolver["resolve"]>[0] {
     return {
@@ -6771,7 +6772,7 @@ export class CodingRuntimeOrchestrator {
       ...(correlationId === undefined ? {} : { correlationId }),
       ...(issueBinding === undefined ? {} : { issueBinding }),
       ...abandonedField(abandoned ?? this.startAbandoned),
-      ...retryMcpServerIdentitiesField(retryMcpServerIdentities),
+      ...retryPredecessorIdentitiesField(retryPredecessorIdentities),
     };
   }
 
@@ -6816,9 +6817,9 @@ export class CodingRuntimeOrchestrator {
       patchByteCount: 0,
       modelRequestCount: 0,
       startSelection: admittedStartSelection(request, launch.admittedMcpServers),
-      ...(launch.admittedMcpServerIdentities === undefined
+      ...(launch.admittedIdentities === undefined
         ? {}
-        : { admittedMcpServerIdentities: launch.admittedMcpServerIdentities }),
+        : { admittedIdentities: launch.admittedIdentities }),
       ...(issue.issueBinding === undefined ? {} : { issueBinding: issue.issueBinding }),
       ...(issue.issueContextBinding === undefined
         ? {}
@@ -7816,10 +7817,10 @@ function abandonedField(abandoned: AbortSignal | undefined): { readonly abandone
   return abandoned === undefined ? {} : { abandoned };
 }
 
-function retryMcpServerIdentitiesField(identities: Readonly<Record<string, string>> | undefined): {
-  readonly retryMcpServerIdentities?: Readonly<Record<string, string>>;
+function retryPredecessorIdentitiesField(identities: CodingRunAdmittedIdentities | undefined): {
+  readonly retryPredecessorIdentities?: CodingRunAdmittedIdentities;
 } {
-  return identities === undefined ? {} : { retryMcpServerIdentities: identities };
+  return identities === undefined ? {} : { retryPredecessorIdentities: identities };
 }
 
 function admittedStartSelection(

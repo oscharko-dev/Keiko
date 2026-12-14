@@ -51,6 +51,7 @@ import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { podFixture, specification } from "../_requirementSupport.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
 import {
+  codingJiraPodBindingSha256,
   mcpServerDefinitionSha256,
   type CodingJiraPodBinding,
   type CodingJiraPodResolution,
@@ -1048,8 +1049,8 @@ describe("production coding runtime resolver", () => {
       [[], undefined, []],
       [["search", "off"], undefined, "refused"],
       [["search", "gone"], undefined, "refused"],
-      [["search"], { search: SEARCH_IDENTITY }, ["search"]],
-      [["search"], { search: "0".repeat(64) }, "refused"],
+      [["search"], { mcpServers: { search: SEARCH_IDENTITY } }, ["search"]],
+      [["search"], { mcpServers: { search: "0".repeat(64) } }, "refused"],
     ] as const)(
       "admits the MCP servers %j (predecessor %j) as %j",
       (selection, predecessor, admitted) => {
@@ -1080,7 +1081,7 @@ describe("production coding runtime resolver", () => {
         const request = {
           ...launchRequest(fixture.workspace),
           ...(selection === undefined ? {} : { mcpServers: [...selection] }),
-          ...(predecessor === undefined ? {} : { retryMcpServerIdentities: predecessor }),
+          ...(predecessor === undefined ? {} : { retryPredecessorIdentities: predecessor }),
         };
         confirmations.issue(
           resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
@@ -1096,7 +1097,7 @@ describe("production coding runtime resolver", () => {
         }
         const launch = host.launchResolver.resolve(request);
         expect(launch.admittedMcpServers).toEqual(admitted);
-        expect(Object.keys(launch.admittedMcpServerIdentities ?? {})).toEqual(admitted);
+        expect(Object.keys(launch.admittedIdentities?.mcpServers ?? {})).toEqual(admitted);
       },
     );
 
@@ -1465,6 +1466,71 @@ describe("production coding runtime resolver", () => {
       expect(launched?.jiraAuthority?.currentScopes("discovery")).toContain("issue-tracker.admin");
       expect(launched?.jiraAuthority?.currentScopes("effect")).toBeUndefined();
     });
+    // #4698 review: a Retry that keeps the Jira administration grant binds only the credential
+    // identity its predecessor was admitted with; another token, another account or a predecessor
+    // that recorded none refuses the start before the confirmation is consumed or a run exists.
+    it.each([
+      ["the same identity", { mcpServers: {}, jiraPod: codingJiraPodBindingSha256(BOUND) }, true],
+      [
+        "a replaced token",
+        {
+          mcpServers: {},
+          jiraPod: codingJiraPodBindingSha256({ ...BOUND, authenticationGeneration: 2 }),
+        },
+        false,
+      ],
+      ["no recorded identity", { mcpServers: {} }, false],
+    ] as const)(
+      "lets an administrative Retry keep its grant only for %s",
+      (_label, predecessor, admitted) => {
+        const { host, createRun, pods, confirmations, fixture, request } = jiraHost();
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, {
+            ...request,
+            jiraPod: BOUND,
+            connectorScopes: ["issue-tracker.admin"],
+          }),
+        );
+        const retry = {
+          ...request,
+          jiraPodId: POD,
+          connectorScopes: ["issue-tracker.admin"],
+          retryPredecessorIdentities: predecessor,
+        } as const;
+        if (admitted) {
+          const launch = host.launchResolver.resolve(retry);
+          expect(launch.admittedIdentities?.jiraPod).toBe(codingJiraPodBindingSha256(BOUND));
+          expect(createRun).toHaveBeenCalledOnce();
+          return;
+        }
+        expect(() => host.launchResolver.resolve(retry)).toThrow(
+          expect.objectContaining({ reason: "pod-changed" }),
+        );
+        expect(pods.recordBind).toHaveBeenCalledWith(
+          "run-1",
+          { outcome: "refused", reason: "pod-changed" },
+          expect.arrayContaining(["issue-tracker.admin"]),
+        );
+        expect(createRun).not.toHaveBeenCalled();
+      },
+    );
+
+    it("keeps a reading Retry on the live Pod identity", () => {
+      const { host, createRun, confirmations, fixture, request } = jiraHost();
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, {
+          ...request,
+          jiraPod: BOUND,
+        }),
+      );
+      host.launchResolver.resolve({
+        ...request,
+        jiraPodId: POD,
+        retryPredecessorIdentities: { mcpServers: {} },
+      });
+      expect(createRun.mock.calls[0]?.[0].request.jiraPod).toEqual(BOUND);
+    });
+
     it("binds Jira private cleanup to the existing run controller through normal manager stop", async () => {
       const { host, createRun, confirmations, fixture, request, pods } = jiraHost();
       vi.useFakeTimers({ toFake: ["Date"] });

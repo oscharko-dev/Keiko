@@ -179,7 +179,10 @@ import {
 import {
   admittedRunMcpServerIdentities,
   admittedRunMcpServers,
+  codingJiraPodBindingSha256,
+  retryKeepsJiraAdministration,
   unavailableRunMcpServers,
+  type CodingJiraPodResolution,
 } from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
@@ -945,11 +948,13 @@ function withBoundJiraPod(
   toolProfile: OpenCodeToolProfile,
 ): ProductionRuntimeBackendInput["request"] {
   if (request.jiraPodId === undefined) return request;
-  const resolution =
+  const resolution = retryHeldJiraResolution(
+    request,
     context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native"
       ? ({ ok: false, reason: "unsupported-runtime" } as const)
       : (input.jiraPods?.resolve(request.jiraPodId) ??
-        ({ ok: false, reason: "unavailable" } as const));
+          ({ ok: false, reason: "unavailable" } as const)),
+  );
   input.jiraPods?.recordBind(
     request.runId,
     resolution.ok ? { outcome: "bound" } : { outcome: "refused", reason: resolution.reason },
@@ -957,6 +962,24 @@ function withBoundJiraPod(
   );
   if (!resolution.ok) throw new CodingRuntimeJiraPodRefusedError(resolution.reason);
   return { ...request, jiraPod: resolution.binding };
+}
+
+/**
+ * A Retry that keeps its predecessor's Jira administration grant binds only the credential identity
+ * that predecessor was admitted with (#4698 review); another account, a replaced token or a
+ * predecessor that recorded no identity refuses the start as `pod-changed`, so the person chooses
+ * again. Reads keep their ordinary live identity check.
+ */
+function retryHeldJiraResolution(
+  request: ProductionRuntimeBackendInput["request"],
+  resolution: CodingJiraPodResolution,
+): CodingJiraPodResolution {
+  const predecessor = request.retryPredecessorIdentities;
+  if (!resolution.ok || predecessor === undefined) return resolution;
+  if (request.connectorScopes?.includes("issue-tracker.admin") !== true) return resolution;
+  return retryKeepsJiraAdministration(predecessor, resolution.binding)
+    ? resolution
+    : { ok: false, reason: "pod-changed" };
 }
 
 function withBoundGitHubPod(
@@ -2456,7 +2479,7 @@ function refuseUnavailableMcpServers(request: ProductionRuntimeBackendInput["req
   const unavailable = unavailableRunMcpServers(
     definitions,
     request.mcpServers,
-    request.retryMcpServerIdentities,
+    request.retryPredecessorIdentities?.mcpServers,
   );
   if (unavailable.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
 }
@@ -2473,7 +2496,12 @@ function launchRequest(
   return {
     ...record.launch,
     admittedMcpServers: admitted.map(({ name }) => name),
-    admittedMcpServerIdentities: admittedRunMcpServerIdentities(admitted),
+    admittedIdentities: {
+      mcpServers: admittedRunMcpServerIdentities(admitted),
+      ...(request.jiraPod === undefined
+        ? {}
+        : { jiraPod: codingJiraPodBindingSha256(request.jiraPod) }),
+    },
     effectiveMode: minted.effectiveMode,
     taskRef: context.taskId,
     treeBindingId: minted.treeBindingId,

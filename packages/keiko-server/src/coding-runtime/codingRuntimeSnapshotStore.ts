@@ -38,6 +38,7 @@ import type { DraftDeliveryRecord } from "@oscharko-dev/keiko-contracts/runtime/
 import type { ReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { activityLogEvent } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { isMcpServerName } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type { CodingRunAdmittedIdentities } from "./codingJiraPodBinding.js";
 import {
   ciReadinessFromRow,
   readinessMatchesDraft,
@@ -177,11 +178,12 @@ export interface CodingRuntimeSnapshot {
    */
   readonly allowedMode?: CodingWorkbenchMode | undefined;
   /**
-   * The configured MCP servers the launch admitted, by name and definition digest (schema V100,
-   * server-private): a Retry refuses a chosen server whose definition differs now. Absent on rows
-   * written before V100.
+   * What the launch admitted (schema V100, server-private): the configured MCP servers by name and
+   * definition digest, and the bound Jira Pod's credential identity digest. A Retry refuses a chosen
+   * server whose definition differs now, and an administration grant whose Jira credential identity
+   * differs or was never recorded. Absent on rows written before V100.
    */
-  readonly admittedMcpServerIdentities?: Readonly<Record<string, string>> | undefined;
+  readonly admittedIdentities?: CodingRunAdmittedIdentities | undefined;
 }
 
 export interface CodingRuntimeSnapshotTransition {
@@ -373,7 +375,7 @@ interface Row {
   readonly workspace_id: string | null;
   readonly start_selection: string | null;
   readonly allowed_mode: CodingWorkbenchMode | null;
-  readonly admitted_mcp_servers: string | null;
+  readonly admitted_identities: string | null;
   readonly workspace_digest: string;
   readonly operator_digest: string;
   readonly authority_digest: string;
@@ -431,7 +433,7 @@ export function createCodingRuntimeRunStore(
   db: DatabaseSync,
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
 ): CodingRuntimeRunStore {
-  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode, admitted_mcp_servers`;
+  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode, admitted_identities`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
   const listActive = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
@@ -460,7 +462,7 @@ export function createCodingRuntimeRunStore(
     ORDER BY updated_at DESC, run_id LIMIT $limit
   `);
   const insert = db.prepare(
-    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id, start_selection, allowed_mode, admitted_mcp_servers) VALUES (${COLUMNS.split(
+    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id, start_selection, allowed_mode, admitted_identities) VALUES (${COLUMNS.split(
       ", ",
     )
       .map(() => "?")
@@ -534,9 +536,9 @@ export function createCodingRuntimeRunStore(
       snapshot.workspaceId ?? null,
       snapshot.startSelection === undefined ? null : JSON.stringify(snapshot.startSelection),
       snapshot.allowedMode ?? null,
-      snapshot.admittedMcpServerIdentities === undefined
+      snapshot.admittedIdentities === undefined
         ? null
-        : JSON.stringify(snapshot.admittedMcpServerIdentities),
+        : JSON.stringify(snapshot.admittedIdentities),
     ];
     if (predecessorRunId === undefined && releases === undefined && taskId === undefined) {
       insert.run(...argumentsForInsert);
@@ -838,38 +840,38 @@ function monotonicAllowedMode(
 
 // What the run was admitted with and allowed since: workspace, selection and narrowed mode.
 function admissionFromRow(
-  row: Pick<Row, "workspace_id" | "start_selection" | "allowed_mode" | "admitted_mcp_servers">,
+  row: Pick<Row, "workspace_id" | "start_selection" | "allowed_mode" | "admitted_identities">,
 ): Pick<
   CodingRuntimeSnapshot,
   | "workspaceId"
   | "startSelection"
   | "startSelectionUnreadable"
   | "allowedMode"
-  | "admittedMcpServerIdentities"
+  | "admittedIdentities"
 > {
   const selection = startSelectionFromRow(row.start_selection);
-  const identities = admittedMcpServersFromRow(row.admitted_mcp_servers);
+  const identities = admittedIdentitiesFromRow(row.admitted_identities);
   return {
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
     ...selection,
     ...(row.allowed_mode === null ? {} : { allowedMode: row.allowed_mode }),
-    ...admittedMcpServersFields(identities),
+    ...admittedIdentitiesFields(identities),
   };
 }
 
 // A record that no longer reads leaves a Retry nothing it could check, so it is refused.
-function admittedMcpServersFields(
-  identities: Readonly<Record<string, string>> | "unreadable" | undefined,
-): Pick<CodingRuntimeSnapshot, "startSelectionUnreadable" | "admittedMcpServerIdentities"> {
+function admittedIdentitiesFields(
+  identities: CodingRunAdmittedIdentities | "unreadable" | undefined,
+): Pick<CodingRuntimeSnapshot, "startSelectionUnreadable" | "admittedIdentities"> {
   if (identities === "unreadable") return { startSelectionUnreadable: true };
-  return identities === undefined ? {} : { admittedMcpServerIdentities: identities };
+  return identities === undefined ? {} : { admittedIdentities: identities };
 }
 
-const MCP_SERVER_IDENTITY = /^[0-9a-f]{64}$/u;
+const IDENTITY_DIGEST = /^[0-9a-f]{64}$/u;
 
-function admittedMcpServersFromRow(
+function admittedIdentitiesFromRow(
   value: string | null,
-): Readonly<Record<string, string>> | "unreadable" | undefined {
+): CodingRunAdmittedIdentities | "unreadable" | undefined {
   if (value === null) return undefined;
   let stored: unknown;
   try {
@@ -878,14 +880,31 @@ function admittedMcpServersFromRow(
     if (!(error instanceof SyntaxError)) throw error;
     return "unreadable";
   }
-  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return "unreadable";
-  const entries = Object.entries(stored);
-  return entries.every(
-    ([name, digest]) =>
-      isMcpServerName(name) && typeof digest === "string" && MCP_SERVER_IDENTITY.test(digest),
-  )
-    ? Object.freeze(Object.fromEntries(entries) as Record<string, string>)
-    : "unreadable";
+  return parseAdmittedIdentities(stored) ?? "unreadable";
+}
+
+function parseAdmittedIdentities(stored: unknown): CodingRunAdmittedIdentities | undefined {
+  if (!isPlainRecord(stored) || !isPlainRecord(stored.mcpServers)) return undefined;
+  if (Object.keys(stored).some((key) => key !== "mcpServers" && key !== "jiraPod"))
+    return undefined;
+  const { mcpServers, jiraPod } = stored;
+  const servers = Object.entries(mcpServers);
+  const serversRead = servers.every(
+    ([name, digest]) => isMcpServerName(name) && isIdentityDigest(digest),
+  );
+  if (!serversRead || (jiraPod !== undefined && !isIdentityDigest(jiraPod))) return undefined;
+  return Object.freeze({
+    mcpServers: Object.freeze(Object.fromEntries(servers) as Record<string, string>),
+    ...(jiraPod === undefined ? {} : { jiraPod }),
+  });
+}
+
+function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isIdentityDigest(value: unknown): value is string {
+  return typeof value === "string" && IDENTITY_DIGEST.test(value);
 }
 
 // The result columns of one transition, in the UPDATE statement's order.

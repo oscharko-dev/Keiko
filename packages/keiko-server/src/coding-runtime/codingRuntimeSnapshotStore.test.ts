@@ -522,25 +522,36 @@ describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
     expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe("governed-assist");
   });
 
-  // #4698 review: the configured MCP servers a run admitted are kept by name and digest, and a
-  // record that no longer reads refuses the Retry instead of checking nothing.
-  it("keeps the admitted MCP server identities and marks an unreadable record", () => {
+  // #4698 review: the configured MCP servers a run admitted (by name and digest) and the Jira Pod
+  // credential identity it bound are kept, and a record that no longer reads refuses the Retry
+  // instead of checking nothing.
+  it("keeps the admitted identities and marks an unreadable record", () => {
     const db = new DatabaseSync(":memory:");
     runMigrations(db);
     const s = createCodingRuntimeSnapshotStore(db);
-    const identities = { docs: "a".repeat(64) };
-    s.create({ ...snapshot(), admittedMcpServerIdentities: identities });
-    expect(s.get("run-1")?.admittedMcpServerIdentities).toEqual(identities);
+    const identities = { mcpServers: { docs: "a".repeat(64) }, jiraPod: "b".repeat(64) };
+    s.create({ ...snapshot(), admittedIdentities: identities });
+    expect(s.get("run-1")?.admittedIdentities).toEqual(identities);
+    db.prepare("UPDATE coding_runtime_snapshots SET admitted_identities = ? WHERE run_id = ?").run(
+      '{"mcpServers":{}}',
+      "run-1",
+    );
+    expect(s.get("run-1")?.admittedIdentities).toEqual({ mcpServers: {} });
+    const digest = "a".repeat(64);
     for (const stored of [
-      '{"docs":"short"}',
-      '["docs"]',
-      '{"bad name!":"' + "a".repeat(64) + '"}',
+      '{"docs":"' + digest + '"}',
+      '{"mcpServers":{"docs":"short"}}',
+      '{"mcpServers":["docs"]}',
+      '{"mcpServers":{"bad name!":"' + digest + '"}}',
+      '{"mcpServers":{},"jiraPod":"short"}',
+      '{"mcpServers":{},"jiraPod":null}',
+      '{"mcpServers":{},"extra":"' + digest + '"}',
     ]) {
       db.prepare(
-        "UPDATE coding_runtime_snapshots SET admitted_mcp_servers = ? WHERE run_id = ?",
+        "UPDATE coding_runtime_snapshots SET admitted_identities = ? WHERE run_id = ?",
       ).run(stored, "run-1");
       expect(s.get("run-1")).toMatchObject({ startSelectionUnreadable: true });
-      expect(s.get("run-1")).not.toHaveProperty("admittedMcpServerIdentities");
+      expect(s.get("run-1")).not.toHaveProperty("admittedIdentities");
     }
   });
 

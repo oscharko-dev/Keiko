@@ -37,7 +37,7 @@ interface VersionRollback {
 const ROLLBACKS: readonly VersionRollback[] = [
   {
     version: 100,
-    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN admitted_mcp_servers;",
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN admitted_identities;",
   },
   {
     version: 99,

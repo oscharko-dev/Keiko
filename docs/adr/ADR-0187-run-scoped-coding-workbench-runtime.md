@@ -175,9 +175,9 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   reads as `governed-assist`): it bounds the Retry, a scheduled wake, a Resume, the readiness answer
   for a live run and the snapshot's `allowedMode`, after a restart too; the Workbench sends the
   narrower of the shown mode and `allowedMode`. The configured MCP servers a run admitted are kept by
-  name and definition digest (V100 `admitted_mcp_servers`); a server chosen by name that is disabled
+  name and definition digest (V100 `admitted_identities`); a server chosen by name that is disabled
   or gone, or for a Retry changed since its predecessor admitted it, refuses the start with
-  `mcp-server-unavailable`, and a runtime with no MCP surface records that it admitted none. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
+  `mcp-server-unavailable`, and a runtime with no MCP surface records that it admitted none. The same record keeps a digest of the bound Jira Pod's credential identity (Pod, authentication generation, verification revision); a Retry that keeps the Jira administration grant binds only that identity, so another account, a replaced token or a predecessor that recorded none refuses the start as `pod-changed`. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
   read without failure that no longer names a Pod drops it. While a list loads, after a failed
   read or while a Pod is not ready, the pick stays chosen and shown as unavailable, and the start
   admission refuses it with `jira-pod-unavailable`, `github-pod-unavailable` or

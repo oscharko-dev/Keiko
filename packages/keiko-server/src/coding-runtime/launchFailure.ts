@@ -169,7 +169,10 @@ export function launchRejectionDiagnosticReason(error: unknown): string | undefi
 }
 
 // Launch rejections whose closed diagnostic reason is fixed by their kind alone.
-const CLOSED_LAUNCH_REJECTIONS: readonly (readonly [abstract new (...args: never[]) => Error, string])[] = [
+const CLOSED_LAUNCH_REJECTIONS: readonly (readonly [
+  abstract new (...args: never[]) => Error,
+  string,
+])[] = [
   [CodingRuntimeAgentUnsupportedError, "agent-unsupported"],
   [CodingRuntimeInputsUnsupportedError, "inputs-unsupported"],
   [CodingRuntimeMcpServerNameReservedError, "mcp-server-name-reserved"],

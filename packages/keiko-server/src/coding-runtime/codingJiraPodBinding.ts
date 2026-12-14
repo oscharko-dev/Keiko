@@ -201,6 +201,41 @@ export function mcpServerDefinitionSha256(definition: McpServerDefinition): stri
   return sha256Hex(canonicalise({ schema: "coding-runtime-mcp-server-v1", server: definition }));
 }
 
+/**
+ * What a run was admitted with beyond its selection's names, content-free (#4698 review): each
+ * configured MCP server's definition digest and, for a bound Jira Pod, its credential identity
+ * digest. A Retry checks the predecessor's against the current ones, so it never binds a server or
+ * an account the predecessor's consent did not cover.
+ */
+export interface CodingRunAdmittedIdentities {
+  readonly mcpServers: Readonly<Record<string, string>>;
+  readonly jiraPod?: string | undefined;
+}
+
+/** The content-free identity of a bound Jira Pod credential (Pod, generation, verification). */
+export function codingJiraPodBindingSha256(binding: CodingJiraPodBinding): string {
+  return sha256Hex(
+    canonicalise({
+      schema: "coding-runtime-jira-pod-v1",
+      podId: binding.podId,
+      authenticationGeneration: binding.authenticationGeneration,
+      verificationRevision: binding.verificationRevision,
+    }),
+  );
+}
+
+/**
+ * A Retry may inherit a Jira administration grant only for the very credential identity its
+ * predecessor was admitted with (#4698 review): a Pod whose token was replaced or re-verified for
+ * another account needs a fresh selection. A predecessor that recorded no identity proves none.
+ */
+export function retryKeepsJiraAdministration(
+  predecessor: CodingRunAdmittedIdentities,
+  binding: CodingJiraPodBinding,
+): boolean {
+  return predecessor.jiraPod === codingJiraPodBindingSha256(binding);
+}
+
 /** Each admitted configured server's identity by name: what a run records and a Retry checks. */
 export function admittedRunMcpServerIdentities(
   admitted: readonly McpServerDefinition[],
