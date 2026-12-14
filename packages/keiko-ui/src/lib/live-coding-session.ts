@@ -2,7 +2,7 @@ import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/
 
 export type { LiveCodingSessionMemoryHold };
 
-type LiveCodingSessionSentenceKey =
+export type LiveCodingSessionSentenceKey =
   | "memory.liveCodingSessionKeeps"
   | "memory.liveCodingSessionKeepsMany"
   | "memory.liveCodingSessionMayKeep"

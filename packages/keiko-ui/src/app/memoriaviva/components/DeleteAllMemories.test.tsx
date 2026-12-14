@@ -11,11 +11,8 @@ afterEach(() => {
 // says so when the server reports such a task, and promises nothing more.
 describe("DeleteAllMemories", () => {
   it.each([
-    ["certain", "A coding task that is running keeps what it already received from these memories"],
-    [
-      "possible",
-      "A coding task that is running may keep what it already received from these memories",
-    ],
+    ["certain", "A running coding task already received some of these memories."],
+    ["possible", "A running coding task may have received some of these memories."],
     [undefined, undefined],
   ] as const)(
     "says after clearing whether a running Coding task keeps the memories (held: %s)",
@@ -36,16 +33,18 @@ describe("DeleteAllMemories", () => {
       );
       const user = userEvent.setup();
       render(<DeleteAllMemories />);
+      // Mounted before the deletion, so its outcome is announced (#4698 review).
+      const region = screen.getByRole("status");
+      expect(region).toHaveTextContent("");
 
       await user.click(screen.getByRole("button", { name: "Delete everything" }));
       const confirmation = await screen.findByRole("alertdialog");
       await user.click(within(confirmation).getByRole("button", { name: "Delete everything" }));
 
-      const status = await screen.findByText(
-        /The memories and unused proposals have been deleted\./u,
-      );
-      if (sentence === undefined) expect(status).not.toHaveTextContent(/coding task/u);
-      else expect(status).toHaveTextContent(sentence);
+      await screen.findByText(/The memories and unused proposals have been deleted\./u);
+      expect(screen.getByRole("status")).toBe(region);
+      if (sentence === undefined) expect(region).not.toHaveTextContent(/coding task/u);
+      else expect(within(region).getByText(new RegExp(`^${sentence}`, "u")).tagName).toBe("P");
     },
   );
 });

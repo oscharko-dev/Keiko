@@ -1,6 +1,10 @@
 "use client";
 
 import { isToolCallingVerificationFresh } from "@oscharko-dev/keiko-contracts/runtime/gateway";
+import {
+  LIVE_CODING_SESSION_WARNING_CLASS,
+  LiveCodingSessionWarning,
+} from "./LiveCodingSessionWarning";
 import { ChatConnectorsControl } from "./ChatConnectorsControl";
 import {
   ConnectorWindowsProvider,
@@ -5204,8 +5208,7 @@ function LiveCodingSessionSentence({
   readonly hold: LiveCodingSessionMemoryHold | undefined;
 }): ReactNode {
   const t = useTranslate();
-  const sentence = liveCodingSessionSentenceKey(hold);
-  return sentence === undefined ? null : <p>{t(sentence)}</p>;
+  return <LiveCodingSessionWarning hold={hold} translate={t} />;
 }
 
 // Extracted from MemoryActionCard (SonarCloud S3776) — the "update" kind's card.
@@ -5467,7 +5470,15 @@ function MemoryStatementResults({
   return (
     <section className="chat-memory-panel" aria-label={t("chat.memory.panel")}>
       {keys.map((key) => (
-        <p key={key} className="chat-memory-summary">
+        <p
+          key={key}
+          className={
+            // The live-task warning reads as body text that follows the reader's size.
+            key.startsWith("memory.liveCodingSession")
+              ? `chat-memory-summary ${LIVE_CODING_SESSION_WARNING_CLASS}`
+              : "chat-memory-summary"
+          }
+        >
           <output>{t(key)}</output>
         </p>
       ))}

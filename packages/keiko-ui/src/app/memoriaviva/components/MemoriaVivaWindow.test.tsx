@@ -192,7 +192,9 @@ it("shows the server profile and records requesting, cancelling and confirming a
     const profile = await screen.findByRole("region", { name: "What Keiko knows about you" });
     expect(await within(profile).findByText("A clipped profile fact")).toBeVisible();
     expect(screen.queryByTestId("memory-empty-state")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("1 memory found");
+    expect(
+      screen.getAllByRole("status").filter((node) => node.textContent === "1 memory found"),
+    ).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Delete everything" }));
     const dialog = await screen.findByRole("alertdialog");
     await waitFor(() =>

@@ -5620,15 +5620,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.loadingMemory": "Loading memory...",
   "memoria.retry": "Retry",
   "memoria.removedTitle": "Memory removed",
-  "memoria.removedBody": "The memory is deleted and Keiko will not use it again.",
+  "memoria.removedBody": "The memory is deleted. No new chat or task will use it.",
   "memory.liveCodingSessionKeeps":
-    "A coding task that is running keeps what it already received from this memory until its run ends. Its next continuation starts with a fresh session.",
+    "A running coding task already received this memory. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
   "memory.liveCodingSessionKeepsMany":
-    "A coding task that is running keeps what it already received from these memories until its run ends. Its next continuation starts with a fresh session.",
+    "A running coding task already received some of these memories. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
   "memory.liveCodingSessionMayKeep":
-    "A coding task that is running may keep what it already received from this memory until its run ends. Its next continuation starts with a fresh session.",
+    "A running coding task may have received this memory. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
   "memory.liveCodingSessionMayKeepMany":
-    "A coding task that is running may keep what it already received from these memories until its run ends. Its next continuation starts with a fresh session.",
+    "A running coding task may have received some of these memories. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
   "memoria.notFoundTitle": "Memory not found",
   "memoria.notFoundBody": "This memory may have been deleted. Open a memory from the list instead.",
   "memoria.articleLabel": "Memory record: {preview}",

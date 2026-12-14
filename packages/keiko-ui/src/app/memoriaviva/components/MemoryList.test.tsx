@@ -948,7 +948,9 @@ describe("MemoryListContent — more than one page", () => {
       expect(screen.getByRole("link", { name: /^Entry 51/ })).toHaveFocus();
     });
     expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("51 memories found");
+    expect(
+      screen.getAllByRole("status").filter((node) => node.textContent === "51 memories found"),
+    ).toHaveLength(1);
   });
 
   it("offers no Show more for a single page", async () => {
