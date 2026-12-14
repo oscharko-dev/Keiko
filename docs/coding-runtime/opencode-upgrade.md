@@ -42,8 +42,10 @@ step 1. The first run after the pin caught up closes it, and an issue closed ear
 again on the next run. Every write goes through one lookup
 (`scripts/opencode-release-watch-issue.mjs`): only an open issue the workflow opened itself, whose
 body starts with the marker, is edited or closed; more than one such issue fails the run without
-writing. Only a run on the default branch writes the issue; a run dispatched on another ref only
-reports in its summary. The lane never bumps anything itself: the fixtures need the real binary.
+writing. The comparison runs in a read-only job that needs no install or build; only a newer
+release builds the packages for its report. A separate job, the only one holding `issues: write`,
+runs only on the default branch and consumes the report as data; a run dispatched on another ref
+only reports in its summary. The lane never bumps anything itself: the fixtures need the real binary.
 
 ### Signed runtime update without a Keiko release
 

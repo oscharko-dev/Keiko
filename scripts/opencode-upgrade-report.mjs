@@ -2,18 +2,24 @@
 // schemas, source trees and release notes, reuses the server's own projection and inventory diffs,
 // and prints the facts the upgrade runbook asks for, including the ready-to-paste pin entry.
 // It writes nothing and needs a prior `npm run build:packages`. With `--watch` it only answers
-// whether upstream published a release newer than the current pin (the weekly OpenCode watch lane).
+// whether upstream published a release newer than the current pin (the weekly OpenCode watch lane);
+// that answer needs neither an install nor a build.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
-import { projectOpenCodeV2ProtocolSurface } from "../packages/keiko-server/dist/coding-runtime/opencodeProtocolSurface.js";
-import {
-  diffOpenCodeConfigurationPaths,
-  diffOpenCodeServiceOperations,
-  extractOpenCodeConfigurationPaths,
-  extractOpenCodeServiceOperations,
-} from "../packages/keiko-server/dist/coding-runtime/opencodeServiceInventory.js";
+/**
+ * The server's own protocol projection and inventory diffs, loaded only for a detailed report: the
+ * watch answer needs only the pin file and the upstream release list, so it runs without an
+ * install or a build (#4698 review).
+ */
+async function serverModules() {
+  const [surface, inventory] = await Promise.all([
+    import("../packages/keiko-server/dist/coding-runtime/opencodeProtocolSurface.js"),
+    import("../packages/keiko-server/dist/coding-runtime/opencodeServiceInventory.js"),
+  ]);
+  return { ...surface, ...inventory };
+}
 
 const PINS = JSON.parse(
   readFileSync(
@@ -264,7 +270,7 @@ async function fetched(deps, url) {
 const fetchJson = async (deps, url) => (await fetched(deps, url)).json();
 const fetchText = async (deps, url) => (await fetched(deps, url)).text();
 
-async function tagFacts(deps, version) {
+async function tagFacts(deps, version, server) {
   const tag = `v${version}`;
   const [schemaText, commit, tree] = await Promise.all([
     fetchText(deps, `${RAW_BASE}/${tag}/${PINS.upstream.schemaPath}`),
@@ -279,7 +285,7 @@ async function tagFacts(deps, version) {
     commit: commit.sha,
     rawSchemaSha256: createHash("sha256").update(schemaText).digest("hex"),
     document,
-    projection: projectOpenCodeV2ProtocolSurface(document),
+    projection: server.projectOpenCodeV2ProtocolSurface(document),
     files: tree.tree.filter((entry) => entry.type === "blob"),
   };
 }
@@ -305,9 +311,10 @@ export async function buildUpgradeReport(to, deps) {
     to,
   );
   if (!versions.includes(to)) throw new Error(`${to} is not a release after ${from}`);
+  const server = await serverModules();
   const [previous, next, notes] = await Promise.all([
-    tagFacts(deps, from),
-    tagFacts(deps, to),
+    tagFacts(deps, from, server),
+    tagFacts(deps, to, server),
     Promise.all(versions.map((version) => releaseNotes(deps, version))),
   ]);
   return renderUpgradeReport({
@@ -321,13 +328,13 @@ export async function buildUpgradeReport(to, deps) {
       rawSchemaSha256: next.rawSchemaSha256,
       protocolSurfaceSha256: next.projection.digest,
     },
-    operations: diffOpenCodeServiceOperations(
-      extractOpenCodeServiceOperations(previous.document),
-      extractOpenCodeServiceOperations(next.document),
+    operations: server.diffOpenCodeServiceOperations(
+      server.extractOpenCodeServiceOperations(previous.document),
+      server.extractOpenCodeServiceOperations(next.document),
     ),
-    configuration: diffOpenCodeConfigurationPaths(
-      extractOpenCodeConfigurationPaths(previous.document),
-      extractOpenCodeConfigurationPaths(next.document),
+    configuration: server.diffOpenCodeConfigurationPaths(
+      server.extractOpenCodeConfigurationPaths(previous.document),
+      server.extractOpenCodeConfigurationPaths(next.document),
     ),
     admitted: admittedSurfaceDiff(previous.projection, next.projection),
     tree: {

@@ -222,8 +222,9 @@ describe("workflow Node toolchain parity", () => {
     // standard-account-forms in npm-folder-qualify.yml) adds one. The patched step Node.js (#4492,
     // windows-step-node.yml) adds two: its build and its verify job. The whole-tree SonarJS check
     // after a rule engine change (#4667, sonar-rules-engine in ci.yml) adds one. The weekly OpenCode
-    // release watch (#4679, opencode-release-watch.yml) adds one.
-    expect(withSetupNode).toHaveLength(53);
+    // release watch (#4679, opencode-release-watch.yml) adds two: its read-only report job and its
+    // default-branch publish job, the only one that holds issues: write.
+    expect(withSetupNode).toHaveLength(54);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {
