@@ -611,6 +611,26 @@ function turnPrompt(fields: Readonly<Record<string, unknown>>): Record<string, u
   return { ...fields, id: expect.stringMatching(NATIVE_MESSAGE_ID) as unknown };
 }
 
+/** A producer answer held until `answer()`, noting how many interrupts had gone out by then. */
+function heldAnswer(abortSessions: readonly string[]): {
+  readonly hold: () => Promise<void>;
+  readonly answer: () => void;
+  readonly abortsAtAnswer: number[];
+} {
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const abortsAtAnswer: number[] = [];
+  return {
+    hold: (): Promise<void> => answered.then(() => void abortsAtAnswer.push(abortSessions.length)),
+    answer: (): void => {
+      answer();
+    },
+    abortsAtAnswer,
+  };
+}
+
 function parsedBodies(bodies: readonly string[]): unknown[] {
   return bodies.map((body) => JSON.parse(body) as unknown);
 }
@@ -874,8 +894,10 @@ interface StartBridgeControl {
     readonly promptAcknowledgement?: (
       body: string,
     ) => "deliver" | "lose" | "refuse" | "unavailable";
+    /** For each interrupt the run sent, whether its request signal had already ended. */
+    readonly interruptsAborted?: boolean[];
     /** Holds the producer's answer to a turn prompt until it resolves (after storing it). */
-    readonly holdPromptAnswer?: () => Promise<void>;
+    holdPromptAnswer?: (() => Promise<void>) | undefined;
     /** Each `POST /api/session/{id}/agent`, with how many prompts had been posted before it. */
     readonly agentRequests?: {
       readonly path: string;
@@ -904,6 +926,8 @@ interface StartBridgeControl {
       listingResponse?: (() => Response) | undefined;
       /** What `POST .../command` answers; the runtime's 204 by default. */
       commandResponse?: (() => Response) | undefined;
+      /** Holds the answer to `POST .../command` until it resolves. */
+      holdCommandAnswer?: (() => Promise<void>) | undefined;
     };
     /** The session inbox routes of a native run (S07): listing, withdrawal and delivery change. */
     readonly inbox?: {
@@ -1618,10 +1642,12 @@ async function startBridgeFixture(
         path,
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
       });
-      return Promise.resolve(
-        path === "/api/command"
-          ? (commands?.listingResponse?.() ?? v2Envelope(commands?.listing ?? []))
-          : (commands?.commandResponse?.() ?? new Response(null, { status: 204 })),
+      if (path === "/api/command")
+        return Promise.resolve(
+          commands?.listingResponse?.() ?? v2Envelope(commands?.listing ?? []),
+        );
+      return (commands?.holdCommandAnswer?.() ?? Promise.resolve()).then(
+        () => commands?.commandResponse?.() ?? new Response(null, { status: 204 }),
       );
     }
     if (path.endsWith("/prompt")) {
@@ -1656,7 +1682,10 @@ async function startBridgeFixture(
     if (path.endsWith("/interrupt")) {
       const readiness = readinessChallengePhase === "prompt-pending";
       if (readiness) readinessChallengePhase = "aborted";
-      else control?.runControl?.abortSessions.push(path.split("/")[3] ?? "");
+      else {
+        control?.runControl?.abortSessions.push(path.split("/")[3] ?? "");
+        control?.runControl?.interruptsAborted?.push(init?.signal?.aborted === true);
+      }
       if (!readiness && control?.runControl?.interruptFailureStatus !== undefined) {
         return Promise.resolve(
           new Response("SENTINEL_INTERRUPT_BODY", {
@@ -10424,6 +10453,40 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
     }
   });
 
+  // #4698 lab audit: a send that never answers must not take the interrupt's time: the wait for it
+  // has its own bound, and the interrupt still goes out.
+  it("still interrupts when a prompt's answer never comes", async () => {
+    const { control, posts } = acknowledgementControl(["deliver"]);
+    const runControl = control.runControl;
+    if (runControl === undefined) throw new Error("run control missing");
+    const abortSessions: string[] = [];
+    const interruptsAborted: boolean[] = [];
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      ...control,
+      runControl: {
+        ...runControl,
+        abortSessions,
+        interruptsAborted,
+        statusResponses: [{}, {}, {}, {}],
+        holdPromptAnswer: () => new Promise<void>(() => undefined),
+      },
+    });
+    try {
+      void fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "never answered");
+      await vi.waitFor(() => {
+        expect(posts()).toBe(1);
+      });
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(abortSessions).toContain("ses_tool");
+      // The interrupt kept its own time: it went out on a live request.
+      expect(interruptsAborted[0]).toBe(false);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("never resends a prompt the runtime refused", async () => {
     const { control, promptBodies, diagnostics, posts } = acknowledgementControl(["refuse"]);
     const fixture = await startBridgeFixture(promptFacade, undefined, control);
@@ -11052,6 +11115,35 @@ describe("pending messages on the run port (S07)", () => {
         return extra;
       });
 
+  // #4698 lab audit: a delivery can start a turn when the turn it joins just ended, so Stop waits
+  // for it like for a prompt.
+  it("lets Stop wait for a delivery still being sent before it interrupts", async () => {
+    const { fixture, port, runControl } = await inboxFixture();
+    const gate = heldAnswer(runControl.abortSessions);
+    try {
+      await expect(port.submitTask(FIXTURE_RUN_ID, "first task")).resolves.toBe(true);
+      runControl.holdPromptAnswer = gate.hold;
+      const admittedDelivery = port.admitPromptInputs?.(FIXTURE_RUN_ID, {
+        delivery: "queue",
+        requestId: "req-held",
+      });
+      if (admittedDelivery?.ok !== true) throw new Error("expected the delivery to be admitted");
+      const delivered = port.deliverPrompt?.(FIXTURE_RUN_ID, "later", admittedDelivery.inputs);
+      await vi.waitFor(() => {
+        expect(runControl.promptBodies).toHaveLength(2);
+      });
+      const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      gate.answer();
+      await delivered;
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+      expect(gate.abortsAtAnswer).toEqual([0]);
+      expect(runControl.abortSessions.length).toBeGreaterThan(0);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("lists the delivered messages with the operator's own preview, steered before queued", async () => {
     const { fixture, port, promptBodies, inbox, activityLog } = await inboxFixture();
     try {
@@ -11469,8 +11561,10 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
       readonly commands: NonNullable<NonNullable<StartBridgeControl["runControl"]>["commands"]>;
       readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
       readonly diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][];
+      readonly abortSessions: string[];
     }> {
       const workspace = realpathSync(tempDir("keiko-commands-workspace-"));
+      const abortSessions: string[] = [];
       writeFileSync(join(workspace, "notes.md"), "NOTES-CANARY\n");
       const promptBodies: string[] = [];
       const diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][] = [];
@@ -11481,7 +11575,7 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
         workspaceRoot: workspace,
         readToolProfile: () => profile,
         diagnostics: { record: (record): void => void diagnostics.push(record) },
-        runControl: { promptBodies, abortSessions: [], statusResponses: [{}], commands },
+        runControl: { promptBodies, abortSessions, statusResponses: [{}], commands },
       });
       return {
         fixture,
@@ -11491,6 +11585,7 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
         commands,
         activityLog,
         diagnostics,
+        abortSessions,
       };
     }
 
@@ -11578,6 +11673,34 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
           },
         ]);
         expect(JSON.stringify(activityLog.events)).not.toContain("main");
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    // #4698 lab audit: a slash command starts a turn like a prompt, so Stop waits for it too.
+    it("lets Stop wait for a command still being sent before it interrupts", async () => {
+      const { fixture, port, commands, abortSessions } = await commandsFixture();
+      const gate = heldAnswer(abortSessions);
+      commands.holdCommandAnswer = gate.hold;
+      try {
+        const submitted = port.submitTask(
+          FIXTURE_RUN_ID,
+          "main",
+          undefined,
+          undefined,
+          admitted(port),
+        );
+        await vi.waitFor(() => {
+          expect(commands.requests.some(({ method }) => method === "POST")).toBe(true);
+        });
+        const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        gate.answer();
+        await submitted;
+        await expect(stopping).resolves.toMatchObject({ ok: true });
+        expect(gate.abortsAtAnswer).toEqual([0]);
+        expect(abortSessions.length).toBeGreaterThan(0);
       } finally {
         await fixture.stop();
       }

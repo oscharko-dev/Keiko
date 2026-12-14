@@ -3393,9 +3393,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     stopped runs in the Activity Log of 2026-12-12. An incomplete revocation, a timeout or an error never delays the reap
     further. A message still queued in the inbox keeps refusing retention. Stop first ends the run's
     relay bindings (MCP and repository), so no relayed exchange goes on or begins during that wait,
-    and a failed preparation ends them too. A turn prompt still being sent is waited for, within the
-    same 3 s, before the interrupt, and a prompt whose answer was lost is never resent once Stop
-    began. The tree's background jobs belong to the run when their session descends from its
+    and a failed preparation ends them too. Every send that can start a turn (a prompt, a slash
+    command, an in-turn delivery) is recorded in one place (`opencodeTurnSends.ts`); Stop waits for
+    those still in flight for at most 1 s before the interrupt, which then keeps its own 3 s, and a
+    prompt whose answer was lost is never resent once Stop began. The tree's background jobs belong to the run when their session descends from its
     primary, proven by ancestry; the child cache only spares that read.
   - **Not done.** The mapped (non-native) profile retains nothing; `session.update` (rename) stays
     refused; a fork inside the run the timeline shows is offered only as a whole-task fork.

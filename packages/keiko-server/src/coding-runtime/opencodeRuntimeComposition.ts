@@ -314,6 +314,7 @@ import {
   type NativeSessionTreeRun,
   type NativeTreeStatusDeps,
 } from "./opencodeNativeSessionTree.js";
+import { turnSendsSettled, turnStartingSend } from "./opencodeTurnSends.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
 import {
   OPENCODE_NATIVE_FORMATTER_DISPOSITIONS,
@@ -1109,11 +1110,8 @@ interface PreparedRun {
   revertReady: boolean;
   /** Advances when an interrupt of the run's session begins and ends (`OpenCodeRevertRun`). */
   interruptSeq: number;
-  /**
-   * The turn prompt being sent, settled either way. A Stop waits for it, within its bound, before
-   * its interrupt, so a prompt the runtime may still store cannot start a turn after the interrupt.
-   */
-  promptInFlight?: Promise<void> | undefined;
+  /** The turn-starting sends in flight (`opencodeTurnSends.ts`); a Stop waits for them first. */
+  turnSendsInFlight?: Set<Promise<void>> | undefined;
 }
 
 interface ReadyRun extends PreparedRun {
@@ -1800,7 +1798,10 @@ async function postTurnCommand(
   if (!reserveTurnInputs(run, inputs, activityLog)) return false;
   run.commandPresentation.arm(commandDisplayText(name, text));
   try {
-    await run.client.command(run.sessionId, name, text, undefined, runtimePromptInputs(inputs));
+    await turnStartingSend(
+      run,
+      run.client.command(run.sessionId, name, text, undefined, runtimePromptInputs(inputs)),
+    );
     acceptPromptInputs(activityLog, run, inputs);
     return run.ready;
   } catch (error) {
@@ -1927,7 +1928,7 @@ async function postTurnPrompt(
     );
   };
   try {
-    await publishedToStop(run, postOnceMore(post, diagnostics, run, run.interruptSeq));
+    await turnStartingSend(run, postOnceMore(post, diagnostics, run, run.interruptSeq));
     // Either send could own the receipt after a retry. Record presentation when both carried it.
     if (attempts.contextInEveryAttempt) recordContextPresentation(activityLog, run.runId);
     presentCodingRuntimeInitialContext(preparedContext);
@@ -1942,20 +1943,6 @@ async function postTurnPrompt(
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     run.runtimeAdapter.cancelTurn();
     return false;
-  }
-}
-
-// A turn prompt's send, published for a Stop to wait on until it settled.
-async function publishedToStop(run: ReadyRun, sending: Promise<void>): Promise<void> {
-  const inFlight = sending.then(
-    () => undefined,
-    () => undefined,
-  );
-  run.promptInFlight = inFlight;
-  try {
-    await sending;
-  } finally {
-    if (run.promptInFlight === inFlight) run.promptInFlight = undefined;
   }
 }
 
@@ -2402,12 +2389,12 @@ async function quiesceStoppingRun(
 ): Promise<void> {
   if (run === undefined || !hasRunClient(run)) return;
   run.interruptSeq += 1;
-  const signal = AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS);
   try {
-    // A prompt still in flight may start a turn when it lands: it settles first, within the bound.
-    await promptSettledOrAborted(run.promptInFlight, signal);
+    // A send still in flight may start a turn when it lands: it settles first, within its own
+    // bound, and the interrupt then keeps its whole time (#4698 lab audit).
+    await turnSendsSettled(run);
     await interruptNativeTree(run.client, nativeSessionTree(run, run.sessionId), {
-      signal,
+      signal: AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS),
       pause: readinessPollDelay,
       runId: run.runId,
       activityLog,
@@ -2415,21 +2402,6 @@ async function quiesceStoppingRun(
   } finally {
     run.interruptSeq += 1;
   }
-}
-
-function promptSettledOrAborted(
-  prompt: Promise<void> | undefined,
-  signal: AbortSignal,
-): Promise<void> {
-  if (prompt === undefined || signal.aborted) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const done = (): void => {
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    signal.addEventListener("abort", done, { once: true });
-    void prompt.then(done);
-  });
 }
 
 /**
