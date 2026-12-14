@@ -38,21 +38,31 @@ export type CodingRunLivenessWatch = (runId: string) => CodingRunLiveness | unde
 /**
  * The watches of one run authority. The authority calls `check` on every state change and when a
  * run is released, so a watch's signal aborts at the change that ends the run's authority; a timer
- * ends it at the run's own time limit, which passes without a state change.
+ * ends it at the run's own time limit, which passes without a state change, re-armed while the
+ * limit has not passed on the run's clock.
  */
 export class CodingRunLivenessWatches {
   readonly #checks = new Set<() => void>();
 
   public watch(state: CodingRunLivenessState): CodingRunLiveness {
     const ended = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const check = (): void => {
       if (!state.holds()) end();
     };
-    const timer =
-      state.deadlineMs === undefined
-        ? undefined
-        : setTimeout(check, Math.max(0, state.deadlineMs - state.now()));
-    timer?.unref();
+    // A timer may fire a little early (#4698 lab audit): until the limit has passed on the run's
+    // own clock it is armed again for the rest, so the work always ends at the limit.
+    const atDeadline = (deadlineMs: number): void => {
+      const remainingMs = deadlineMs - state.now();
+      if (remainingMs > 0) {
+        timer = setTimeout(() => {
+          atDeadline(deadlineMs);
+        }, remainingMs);
+        timer.unref();
+        return;
+      }
+      end();
+    };
     const release = (): void => {
       this.#checks.delete(check);
       if (timer !== undefined) clearTimeout(timer);
@@ -63,6 +73,7 @@ export class CodingRunLivenessWatches {
     };
     this.#checks.add(check);
     check();
+    if (!ended.signal.aborted && state.deadlineMs !== undefined) atDeadline(state.deadlineMs);
     return {
       admits: () => !ended.signal.aborted && state.admits(),
       signal: ended.signal,
