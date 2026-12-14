@@ -42,7 +42,6 @@ export {
   FACT_CHANGE_BASES,
   FACT_RELATION_LABELS,
   factReplacedByStatement,
-  statesChangedFact,
   statesSameFact,
   type FactChangeBasis,
   type FactRelationLabel,

@@ -5,7 +5,6 @@ import {
   compareFacts,
   decideFactRelation,
   mostSimilarFacts,
-  statesChangedFact,
   statesSameFact,
   type FactRelationLabel,
 } from "./fact-relation.js";
@@ -49,10 +48,8 @@ describe("compareFacts", () => {
       ["PostgreSQL 14", "PostgreSQL 16"],
     ] as const) {
       expect(statesSameFact(a, b)).toBe(false);
-      expect(statesChangedFact(a, b)).toBe(true);
     }
-    expect(statesChangedFact("Bevorzugt Tabellen", "Bevorzugt Tabellen.")).toBe(false);
-    expect(statesChangedFact("Wohnt in Bonn", "Bevorzugt Tabellen")).toBe(false);
+    expect(statesSameFact("Bevorzugt Tabellen", "Bevorzugt Tabellen.")).toBe(true);
   });
 });
 
@@ -497,7 +494,6 @@ describe("mostSimilarFacts", () => {
   ])("never reads a reassigned clause as the same fact: %s / %s (#4212)", (a, b) => {
     expect(compareFacts(a, b)).toBe("reassigned");
     expect(statesSameFact(a, b)).toBe(false);
-    expect(statesChangedFact(a, b)).toBe(true);
     expect(decide(a, a, "same", b)).not.toMatchObject({ kind: "confirm" });
   });
 
@@ -510,8 +506,8 @@ describe("mostSimilarFacts", () => {
   });
 
   it("does not let a semantic duplicate swallow another kind of predicate (#4212)", () => {
-    expect(statesChangedFact("I use Python", "I like Python")).toBe(true);
-    expect(statesChangedFact("I like Python", "I love Python")).toBe(false);
+    expect(statesSameFact("I use Python", "I like Python")).toBe(false);
+    expect(statesSameFact("I like Python", "I use Python")).toBe(false);
   });
 
   it("stays linear on one long word", () => {
