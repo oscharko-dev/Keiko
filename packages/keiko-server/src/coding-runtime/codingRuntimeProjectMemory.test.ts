@@ -293,6 +293,28 @@ describe("admitting memory text at the send boundary", () => {
     expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual([SECOND_ID]);
   });
 
+  // The lineage walk is the vault's own (`earlierValues`): a lineage it cannot name in full is no
+  // lineage the run may receive as history, so that memory is never admitted.
+  it("leaves out a memory whose replaced values exceed the lineage walk's bound", async () => {
+    const { vault, port } = setup();
+    for (let index = 0; index <= 256; index += 1) {
+      const oldId = `mem-coding-old-${String(index)}` as MemoryId;
+      addProjectFact(vault, "/repo", oldId, `Earlier formatter choice ${String(index)}.`);
+      vault.updateMemory(oldId, { status: "superseded" }, NOW);
+      vault.insertEdge({
+        id: `edge-coding-old-${String(index)}` as MemoryEdgeId,
+        schemaVersion: "1",
+        fromMemoryId: oldId,
+        toMemoryId: PROJECT_FACT_ID,
+        kind: "supersedes",
+        createdAt: NOW,
+      });
+    }
+    const retrieved = await port.getContextForRun(request);
+    expect(retrieved.includedMemoryIds).toContain(PROJECT_FACT_ID);
+    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual([SECOND_ID]);
+  });
+
   it("admits nothing once Memory is off or no memory holds", async () => {
     let enabled = true;
     const { vault, port } = setup(() => enabled);

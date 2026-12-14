@@ -12,6 +12,7 @@ import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { earlierValues } from "../memory-lineage.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
 import {
@@ -489,7 +490,7 @@ function admitted(
 /** What retrieval read of each included memory: its body, and its replaced values' lineage. */
 interface RetrievedVersions {
   readonly bodies: ReadonlyMap<MemoryId, string>;
-  readonly lineages: ReadonlyMap<MemoryId, string>;
+  readonly lineages: ReadonlyMap<MemoryId, string | undefined>;
 }
 
 /**
@@ -505,44 +506,39 @@ function stillAsRetrieved(
   const digest = retrieved.bodies.get(memoryId);
   if (digest === undefined) return false;
   if (!memoryHoldsNow(used.input, memoryId, digest, used.scopes, nowMs)) return false;
+  const lineage = retrieved.lineages.get(memoryId);
   return (
-    lineageDigest(used.input.vault, used.scopes, memoryId) === retrieved.lineages.get(memoryId)
+    lineage !== undefined && lineageDigest(used.input.vault, used.scopes, memoryId) === lineage
   );
 }
-
-// Retrieval shows a few replaced values per memory; this bound covers them with room to spare.
-const LINEAGE_MEMORIES_MAX = 32;
 
 function lineageDigests(
   vault: MemoryVaultStore,
   scopes: readonly MemoryScope[],
   memoryIds: readonly MemoryId[],
-): ReadonlyMap<MemoryId, string> {
+): ReadonlyMap<MemoryId, string | undefined> {
   return new Map(memoryIds.map((memoryId) => [memoryId, lineageDigest(vault, scopes, memoryId)]));
 }
 
 /**
- * A digest of every memory this one replaced, directly or through others, as it reads now within
- * the scopes (id, status and body digest): the same supersession edges retrieval follows for an
- * entry's earlier values. Bounded; the bound applies the same way at retrieval and at admission.
+ * A digest of every value this memory replaced, as it reads now (id, status and body digest), from
+ * the one supersession walk the vault's lineage owns (`earlierValues`). Undefined when that walk
+ * cannot name the whole lineage, so such a memory is never admitted.
  */
 function lineageDigest(
   vault: MemoryVaultStore,
   scopes: readonly MemoryScope[],
   memoryId: MemoryId,
-): string {
-  const seen = new Set<MemoryId>([memoryId]);
-  const parts: string[] = [];
-  let frontier: readonly MemoryId[] = [memoryId];
-  while (frontier.length > 0 && seen.size <= LINEAGE_MEMORIES_MAX) {
-    const next = frontier.flatMap((current) => replacedBy(vault, current, seen));
-    for (const id of next) {
-      const record = vault.getMemory(id, scopes);
-      parts.push(`${id}\u0000${record?.status ?? "absent"}\u0000${sha256Hex(record?.body ?? "")}`);
-    }
-    frontier = next;
-  }
+): string | undefined {
+  const record = vault.getMemory(memoryId, scopes);
+  if (record === undefined) return undefined;
+  const lineage = earlierValues(vault, record);
+  if (!lineage.complete) return undefined;
+  const parts = lineage.records.map(
+    (value) => `${value.id}\u0000${value.status}\u0000${sha256Hex(value.body)}`,
+  );
   parts.sort(byCodeUnit);
+  parts.push(`cross-scope\u0000${String(lineage.crossScopeSkipped)}`);
   return sha256Hex(parts.join("\n"));
 }
 
@@ -550,17 +546,6 @@ function lineageDigest(
 function byCodeUnit(a: string, b: string): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
-}
-
-function replacedBy(vault: MemoryVaultStore, memoryId: MemoryId, seen: Set<MemoryId>): MemoryId[] {
-  const ids: MemoryId[] = [];
-  for (const edge of vault.listIncomingEdges(memoryId)) {
-    if (edge.kind !== "supersedes" || edge.toMemoryId !== memoryId) continue;
-    if (seen.has(edge.fromMemoryId)) continue;
-    seen.add(edge.fromMemoryId);
-    ids.push(edge.fromMemoryId);
-  }
-  return ids;
 }
 
 /** The context with only the kept entries, or nothing when its text is not heading plus entries. */
