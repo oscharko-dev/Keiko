@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -811,5 +811,44 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     await user.click(within(section).getByRole("button", { name: "Clear unavailable choices" }));
     expect(onToggle).toHaveBeenCalledWith("capsule:gone-one", false);
     expect(onToggle).toHaveBeenCalledWith("capsule:gone-two", false);
+  });
+  it("moves focus off a row that a failed read leaves disabled, and never moves a focus the row did not hold", async () => {
+    const user = userEvent.setup();
+    let selected = ["capsule:specs"];
+    const pods = [
+      { id: "capsule:specs", name: "Product specs", ready: true },
+      { id: "capsule:notes", name: "Notes", ready: true },
+    ];
+    const onToggle = vi.fn((key: string, on: boolean) => {
+      selected = on ? [...selected, key] : selected.filter((entry) => entry !== key);
+    });
+    const view = (): ReactNode => (
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          knowledge: knowledgeMenu({ pods, selected, failed: true, onToggle, onRetry: vi.fn() }),
+        })}
+      />
+    );
+    const { rerender } = render(view());
+    const panel = await openMenu(user);
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    const specs = within(section).getByRole("switch", { name: /Product specs/ });
+    specs.focus();
+    await user.keyboard(" ");
+    rerender(view());
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(specs).toBeDisabled();
+    expect(document.activeElement).not.toBe(specs);
+    expect(section.contains(document.activeElement)).toBe(true);
+    // A pointer that never focused the row: focus stays where it was.
+    selected = ["capsule:specs"];
+    rerender(view());
+    const outside = screen.getByRole("button", { name: /Connectors/ });
+    outside.focus();
+    fireEvent.click(within(section).getByRole("switch", { name: /Product specs/ }));
+    rerender(view());
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(outside).toHaveFocus();
   });
 });

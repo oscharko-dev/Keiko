@@ -583,10 +583,12 @@ function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   const helpId = useId();
   if (props.boundPodId === undefined || props.onJiraAdministrationChange === undefined) return null;
   const ready = props.pods.some((pod) => pod.id === props.boundPodId && pod.ready);
-  // A grant held while the list is still loading is shown as it goes with the next start and can be
-  // switched off (#4698 review); a read list that shows the Pod not ready proves the grant unusable.
-  // Switching it on needs a read list that shows the Pod ready.
-  const granted = props.jiraAdministrationEnabled === true && (ready || props.loading);
+  // A held grant is shown as it goes with the next start and can be switched off while the list
+  // loads or after a failed read, which prove nothing about the Pod (#4698 review); only a read list
+  // that shows the Pod not ready proves the grant unusable. Switching it on needs a read list
+  // without failure that shows the Pod ready.
+  const granted =
+    props.jiraAdministrationEnabled === true && (ready || props.loading || props.failed);
   return (
     <>
       <SwitchRow

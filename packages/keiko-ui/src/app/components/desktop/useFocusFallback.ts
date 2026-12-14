@@ -15,12 +15,15 @@ export function useFocusFallback(): {
     leaving: (from): void => {
       const root = ref.current;
       if (root === null) return;
+      // Only a row that held focus hands it on: a pointer click that never focused it moves nothing.
+      if (document.activeElement !== from) return;
       const index = enabledControls(root).indexOf(from as HTMLElement);
       if (index === -1) return;
-      // After the change has rendered: only a focus the change took away is moved.
+      // After the change has rendered: only a focus the change took away, or left on a control
+      // that is now disabled, is moved.
       requestAnimationFrame(() => {
-        if (root.contains(document.activeElement)) return;
         const controls = enabledControls(root);
+        if (controls.includes(document.activeElement as HTMLElement)) return;
         controls[Math.min(index, controls.length - 1)]?.focus();
       });
     },

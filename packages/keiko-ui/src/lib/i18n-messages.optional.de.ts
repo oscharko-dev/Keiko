@@ -2776,7 +2776,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.knowledgeUnavailable": "Knowledge Pod nicht verfügbar",
   "chat.connectors.knowledgeNotReady": "Noch nicht bereit",
   "chat.connectors.knowledgeHelp": "Die Aufgabe liest nur die hier eingeschalteten Pods.",
-  "chat.connectors.jiraLoadFailed": "Jira-Pods konnten nicht geladen werden.",
+  "chat.connectors.jiraLoadFailed": "Jira Pods konnten nicht geladen werden.",
   "chat.connectors.reloadList": "Erneut laden",
   "chat.connectors.checking": "Wird geprüft …",
   "chat.connectors.clearUnavailable": "Nicht verfügbare Auswahl entfernen",

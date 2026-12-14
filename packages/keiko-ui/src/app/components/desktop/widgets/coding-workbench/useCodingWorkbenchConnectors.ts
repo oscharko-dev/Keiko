@@ -14,6 +14,7 @@ import { gitHubPodChoices, useGitHubPodsCatalog } from "../../useGitHubPodChoice
 import { type PodChoice, usePodChoices } from "../../useJiraPodChoices";
 import { useMcpServerChoices } from "../../useMcpServerChoices";
 import { useCodingWorkbenchKnowledgePods } from "./useCodingWorkbenchKnowledgePods";
+import { admitsNewPick } from "../../podPickAdmission";
 
 /**
  * One rule for every Pod pick (#4698): the request carries the person's pick, and only a list read
@@ -31,15 +32,6 @@ interface PodList {
   readonly loading: boolean;
   readonly failed: boolean;
   readonly pods: readonly PodChoice[];
-}
-
-/**
- * A new pick needs a list read without failure that offers the Pod as ready: rows a failed refresh
- * kept on screen are not proof (#4698 review). Clearing is always allowed.
- */
-function admitsNewPick(list: PodList, podId: string | null): boolean {
-  if (podId === null) return true;
-  return !list.failed && list.pods.some((pod) => pod.id === podId && pod.ready);
 }
 
 /**

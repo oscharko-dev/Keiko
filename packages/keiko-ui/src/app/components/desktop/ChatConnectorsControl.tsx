@@ -21,6 +21,7 @@ import { usePodChoices } from "./useJiraPodChoices";
 import { jiraConnectorFailureCode, jiraFailureCode } from "./jiraFailureText";
 import { useMcpServerChoices } from "./useMcpServerChoices";
 import { beginChatConnectorEvidence } from "./chat-connector-evidence";
+import { admitsNewPick } from "./podPickAdmission";
 
 export interface ChatConnectorsControlProps {
   readonly chat: Chat;
@@ -192,12 +193,15 @@ function gitHubMenu(
   boundPodId: string | undefined,
   submit: (patch: UpdateChatInput) => void,
 ): GitHubPodSelectionMenu {
+  const pods = gitHubPodChoices(catalog.pods);
   return {
-    pods: gitHubPodChoices(catalog.pods),
+    pods,
     boundPodId,
     loading: catalog.loading,
     failed: catalog.failed,
-    onChange: (githubPodId) => submit({ githubPodId }),
+    onChange: (githubPodId): void => {
+      if (admitsNewPick({ failed: catalog.failed, pods }, githubPodId)) submit({ githubPodId });
+    },
     onRetry: catalog.reload,
   };
 }
@@ -224,7 +228,7 @@ export function ChatConnectorsControl({
       pods={pods.pods}
       boundPodId={chat.jiraPodBinding?.podId}
       github={gitHubMenu(github, chat.githubPodBinding?.podId, patch.submit)}
-      jiraAdministrationEnabled={!pods.failed && chat.jiraAdministrationEnabled === true}
+      jiraAdministrationEnabled={chat.jiraAdministrationEnabled === true}
       onJiraAdministrationChange={(jiraAdministrationEnabled) =>
         patch.submit({ jiraAdministrationEnabled })
       }
@@ -237,7 +241,10 @@ export function ChatConnectorsControl({
         onChange: (toolMode) => patch.submit({ toolMode }),
       }}
       onServersChange={(mcpServers) => patch.submit({ mcpServers })}
-      onPodChange={(jiraPodId) => patch.submit({ jiraPodId, jiraAdministrationEnabled: false })}
+      onPodChange={(jiraPodId) => {
+        if (admitsNewPick(pods, jiraPodId))
+          patch.submit({ jiraPodId, jiraAdministrationEnabled: false });
+      }}
       onOpen={() => {
         servers.reload();
         pods.reload();

@@ -333,6 +333,34 @@ describe("ChatConnectorsControl", () => {
     expect(persist).not.toHaveBeenCalled();
   });
 
+  it("shows a saved administration grant after a failed read and lets it be switched off", async () => {
+    const user = userEvent.setup();
+    const persist = vi.fn<typeof updateGroundingScopes>().mockResolvedValue(CHAT);
+    render(
+      <ChatConnectorsControl
+        chat={{ ...CHAT, jiraPodBinding: binding("pod-one"), jiraAdministrationEnabled: true }}
+        onChatChanged={vi.fn()}
+        list={() => Promise.reject(new Error("offline"))}
+        persist={persist}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Connectors/ }));
+    const panel = screen.getByRole("region", { name: "Connectors" });
+    const toggle = await within(panel).findByRole("switch", {
+      name: "Administer the Jira instance",
+    });
+    await waitFor(() => {
+      expect(toggle).toBeChecked();
+    });
+    expect(toggle).toBeEnabled();
+    await user.click(toggle);
+    expect(persist).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      { jiraAdministrationEnabled: false },
+      expect.any(Function),
+    );
+  });
+
   it("PATCHes the chosen access mode, defaulting the shown mode to Full access", async () => {
     const user = userEvent.setup();
     const persist = vi.fn<typeof updateGroundingScopes>().mockResolvedValue(CHAT);

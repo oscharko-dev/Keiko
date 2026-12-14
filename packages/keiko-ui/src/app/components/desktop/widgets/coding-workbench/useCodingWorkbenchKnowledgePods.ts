@@ -13,6 +13,7 @@ import {
   useKnowledgeCatalog,
 } from "../../knowledge-catalog";
 import type { KnowledgePodChoice, KnowledgePodSelectionMenu } from "../../ConnectorsMenu";
+import { admitsNewPick } from "../../podPickAdmission";
 
 const NO_BOUND_SCOPES: readonly [] = [];
 const CAPSULE = "capsule:";
@@ -116,6 +117,7 @@ export function useCodingWorkbenchKnowledgePods(): {
       failed,
       limit: CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
       onToggle: (podId, on): void => {
+        if (on && !admitsNewPick({ failed, pods }, podId)) return;
         setPicked((current) => {
           const others = current.filter(
             (key) => key !== podId && (!read || pods.some((pod) => pod.id === key)),

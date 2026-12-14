@@ -83,11 +83,24 @@ describe("Knowledge Pods for the next Coding run", () => {
   it("starts with none and sends every Pod shown switched on, ready or not", () => {
     const { result, rerender } = renderHook(() => useCodingWorkbenchKnowledgePods());
     expect(result.current.knowledgeScopes).toBeUndefined();
+    // A new pick needs the Pod listed ready (admitsNewPick): an indexing Pod is refused.
+    act(() => {
+      result.current.menu.onToggle("capsule:fresh", true);
+    });
+    expect(result.current.knowledgeScopes).toBeUndefined();
+    mocks.catalog = { ...mocks.catalog, capsules: [capsule("specs"), capsule("fresh")] };
+    rerender();
     act(() => {
       result.current.menu.onToggle("capsule:specs", true);
       result.current.menu.onToggle("capsule-set:all", true);
       result.current.menu.onToggle("capsule:fresh", true);
     });
+    // Picked while ready, it stops being ready: it stays switched on and goes to the server.
+    mocks.catalog = {
+      ...mocks.catalog,
+      capsules: [capsule("specs"), capsule("fresh", "indexing")],
+    };
+    rerender();
     expect(result.current.menu.selected).toEqual(["capsule:specs", "capsule-set:all"]);
     expect(result.current.menu.held).toEqual(["capsule:fresh"]);
     // The held Pod goes to the server too, which refuses the start while it is unavailable.
