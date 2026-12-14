@@ -17,6 +17,7 @@ import {
   interruptNativeTree,
   nativeSessionDescendsFromRun,
   nativeTreeActivity,
+  nativeTreeInactive,
   silentNativeChildren,
   type NativeSessionTreeClient,
   type NativeSessionTreeRun,
@@ -302,6 +303,28 @@ describe("the run's background shell jobs", () => {
     await expect(nativeTreeActivity(runtime.client, tree(), undefined)).resolves.toMatchObject({
       activeShells: [],
     });
+  });
+
+  // #4698: the admission cache is an optimization, never the authority for a job's owner. A job of
+  // a descendant the full cache does not hold kept the tree terminal after that session went idle.
+  it("holds the run for a job of an idle descendant the full cache does not hold", async () => {
+    const proven = Array.from({ length: NATIVE_CHILD_SESSION_MAX }, (_, i) => `ses_c${String(i)}`);
+    const runtime = fakeRuntime(
+      [...proven, "ses_late"].map((id) => session(id, PRIMARY)).concat(session("ses_other")),
+      [],
+    );
+    runtime.shells = [
+      { id: "sh_late", sessionId: "ses_late" },
+      { id: "sh_other", sessionId: "ses_other" },
+    ];
+    const run = tree(proven);
+
+    const activity = await nativeTreeActivity(runtime.client, run, undefined);
+
+    expect(activity.activeShells).toEqual([{ id: "sh_late", directory: WORKSPACE }]);
+    expect(nativeTreeInactive(activity)).toBe(false);
+    // One ancestry read serves the active sessions and the jobs together.
+    expect(runtime.sessionReads).toBe(1);
   });
 
   it("stops the run's jobs when the turn is interrupted, once each, and records them", async () => {

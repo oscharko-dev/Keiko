@@ -220,8 +220,12 @@ export async function classifyNativeSession(
 }
 
 /**
- * The sessions the runtime reports active, split into the run's primary and its owned children. An
- * active session that is not the run's is ignored: it cannot extend the run. A failed read throws.
+ * The sessions the runtime reports active, split into the run's primary and its owned children, and
+ * the run's background shell jobs. An active session that is not the run's is ignored: it cannot
+ * extend the run. A job's session is proven by the same ancestry proof as an active one, read once
+ * for both: the admission cache only spares that read, it never decides ownership, so a job of a
+ * descendant the full cache does not hold stays the run's after its session went idle (#4698). A
+ * failed read throws.
  */
 export async function nativeTreeActivity(
   client: Pick<NativeSessionTreeClient, "active" | "sessions" | "shells">,
@@ -229,42 +233,57 @@ export async function nativeTreeActivity(
   signal: AbortSignal | undefined,
 ): Promise<NativeTreeActivity> {
   const active = await client.active(signal);
+  const listed = await listTreeShells(client, run, signal);
   const others = Object.keys(active).filter((id) => id !== run.sessionId && SESSION_ID.test(id));
-  const activeChildren = await admitNativeChildren(client, run, others, signal);
+  const jobSessions = listed.flatMap(({ shells }) =>
+    shells.flatMap((shell) => (shell.sessionId === undefined ? [] : [shell.sessionId])),
+  );
+  const owned = new Set(
+    await admitNativeChildren(client, run, [...new Set([...others, ...jobSessions])], signal),
+  );
   return {
     primaryActive: Object.hasOwn(active, run.sessionId),
-    activeChildren,
-    activeShells: await treeShells(client, run, signal),
+    activeChildren: others.filter((id) => owned.has(id)),
+    activeShells: ownedTreeShells(run, listed, owned),
     ownedChildCount: run.children.size,
   };
 }
 
-// The run's jobs in every directory its sessions are located at, each job once. The run's runtime
-// hosts this run alone; a job a session of another tree started is not the run's, and a job the
-// runtime names no session for is held as the run's.
-async function treeShells(
+type ListedTreeShells = readonly {
+  readonly directory: string;
+  readonly shells: Awaited<ReturnType<NativeSessionTreeClient["shells"]>>;
+}[];
+
+// The jobs listed in every directory the run's sessions are located at.
+function listTreeShells(
   client: Pick<NativeSessionTreeClient, "shells">,
   run: NativeSessionTreeRun,
   signal: AbortSignal | undefined,
-): Promise<readonly NativeShellJob[]> {
-  const listed = await Promise.all(
+): Promise<ListedTreeShells> {
+  return Promise.all(
     treeLocations(run).map(async (directory) => ({
       directory,
       shells: await client.shells(directory, signal),
     })),
   );
+}
+
+// The run's jobs, each once. The run's runtime hosts this run alone; a job a session of another tree
+// started is not the run's, and a job the runtime names no session for is held as the run's.
+function ownedTreeShells(
+  run: NativeSessionTreeRun,
+  listed: ListedTreeShells,
+  owned: ReadonlySet<string>,
+): readonly NativeShellJob[] {
   const jobs = new Map<string, NativeShellJob>();
   for (const { directory, shells } of listed) {
     for (const shell of shells) {
-      const owned = shell.sessionId === undefined || ownedSession(run, shell.sessionId);
-      if (owned && !jobs.has(shell.id)) jobs.set(shell.id, { id: shell.id, directory });
+      const session = shell.sessionId;
+      const mine = session === undefined || session === run.sessionId || owned.has(session);
+      if (mine && !jobs.has(shell.id)) jobs.set(shell.id, { id: shell.id, directory });
     }
   }
   return [...jobs.values()];
-}
-
-function ownedSession(run: NativeSessionTreeRun, sessionId: string): boolean {
-  return sessionId === run.sessionId || run.children.has(sessionId);
 }
 
 /** A run's tree is terminal only when its primary, every owned child and every job are inactive. */
