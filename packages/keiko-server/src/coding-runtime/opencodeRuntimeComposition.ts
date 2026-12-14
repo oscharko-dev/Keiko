@@ -6012,7 +6012,8 @@ export function askRebasedForPause(
   if (heldMs <= 0) return value;
   const properties = v2Record(value.properties);
   const metadata = v2Record(properties?.metadata);
-  const stamp = typeof metadata?.expiresAt === "string" ? Date.parse(metadata.expiresAt) : Number.NaN;
+  const stamp =
+    typeof metadata?.expiresAt === "string" ? Date.parse(metadata.expiresAt) : Number.NaN;
   if (properties === undefined || metadata === undefined || !Number.isFinite(stamp)) return value;
   return {
     ...value,
