@@ -1514,6 +1514,58 @@ describe("coding-sidecar gateway", () => {
     expect(sends).toEqual(["held", "sent"]);
   });
 
+  it("gives the gateway slot back while a paused run holds its in-flight calls (#4698 lab audit)", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "2");
+    const paused = controllablePauseGate();
+    paused.resume();
+    const running = controllablePauseGate();
+    running.resume();
+    const heldSends: Promise<void>[] = [];
+    const chat = vi.fn(async (request: GatewayCallRequest) => {
+      if (request.messages.at(-1)?.content === "held in flight") {
+        paused.pause();
+        const released = request.sendGate?.released(request.cancellationSignal);
+        if (released !== undefined) heldSends.push(released);
+        await released;
+      }
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    // Both slots go to the paused run's in-flight calls, which its pause then holds.
+    const held = [
+      handleCodingSidecarGatewayChatCompletions(ask("held in flight"), deps),
+      handleCodingSidecarGatewayChatCompletions(ask("held in flight"), deps),
+    ];
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(2);
+    });
+    // Another run still gets a slot.
+    enterPause.mockImplementation(running.enterPause);
+    await expect(
+      handleCodingSidecarGatewayChatCompletions(ask("another run"), deps),
+    ).resolves.toMatchObject({ status: 200 });
+    paused.resume();
+    await expect(Promise.all(held)).resolves.toEqual([
+      expect.objectContaining({ status: 200 }),
+      expect.objectContaining({ status: 200 }),
+    ]);
+    expect(heldSends).toHaveLength(2);
+  });
+
   it("ends an in-flight call as the run stopping when its pause ends without Resume (#4698 lab audit)", async () => {
     const run = controllablePauseGate();
     run.resume();

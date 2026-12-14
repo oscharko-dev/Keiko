@@ -914,6 +914,24 @@ describe("the run's pause gate at the relay", () => {
     expect(paused.gate.places).toBe(0);
   });
 
+  it("relays a cancel at once while the paused run's gate is full (#4698 lab audit)", async () => {
+    const paused = pausable();
+    const { upstream, post } = await relayedWith(paused.enterPause);
+    const calls = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () => post(TOOL_CALL));
+    await expect.poll(() => paused.gate.held).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    const cancel = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: 7, reason: "stopped" },
+    });
+    expect((await post(cancel)).status).toBe(200);
+    expect(upstream.seen.map(({ body }) => body)).toEqual([cancel]);
+    expect(paused.gate.lifecyclePlaces).toBe(0);
+    paused.set("running");
+    for (const answered of await Promise.all(calls)) expect(answered.status).toBe(200);
+    expect(paused.gate.places).toBe(0);
+  });
+
   it("fails closed for a tool invocation of a run without a live authority", async () => {
     const { upstream, post } = await relayedWith(() => undefined);
     expect((await post(INITIALIZE)).status).toBe(200);

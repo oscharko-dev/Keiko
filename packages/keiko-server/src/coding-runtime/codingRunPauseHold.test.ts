@@ -9,7 +9,10 @@ import {
 import {
   CODING_RUN_PAUSE_ENDED_SETTLE_MS,
   CODING_RUN_PAUSE_GATE_MAX_CALLS,
+  CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES,
+  CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS,
   CodingRunPauseGate,
+  declaredBodyBytes,
   pauseEndedSettled,
   requestDisconnect,
   type CodingRunPauseState,
@@ -235,6 +238,119 @@ describe("CodingRunPauseGate", () => {
     await expect(ready).resolves.toBe(true);
     await expect(pass.wait(new AbortController().signal)).resolves.toBe("resumed");
     expect(pass.heldMs()).toBe(2 * 60 * 60_000);
+  });
+
+  // #4698 lab audit: a release that lands between a place's hand-over and the waiting call's
+  // continuation gives the handed place back instead of leaking it.
+  it("gives a handed place back when its call is released before it goes on", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const full = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const waiting = gate.enter("run-00001", run.state, CALL);
+    const ready = waiting.ready(new AbortController().signal);
+    full[0]?.release();
+    waiting.release();
+    await expect(ready).resolves.toBe(false);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS - 1);
+    for (const pass of full) pass.release();
+    expect(gate.places).toBe(0);
+  });
+
+  it("lets a settling message pass a full paused gate at once, in a bounded lane", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const full = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const cancel = gate.enter("run-00001", run.state, CALL);
+    const settles = {
+      declaredBytes: 120,
+      settlesOnly: (): Promise<boolean> => Promise.resolve(true),
+    };
+    await expect(cancel.ready(new AbortController().signal, settles)).resolves.toBe(true);
+    expect(gate.lifecyclePlaces).toBe(1);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    cancel.release();
+    expect(gate.lifecyclePlaces).toBe(0);
+    // The lane is bounded: while its places are all reading, one more small message waits for one.
+    const reads: (() => void)[] = [];
+    const slow = {
+      declaredBytes: 120,
+      settlesOnly: (): Promise<boolean> =>
+        new Promise<boolean>((resolve) => {
+          reads.push(() => {
+            resolve(true);
+          });
+        }),
+    };
+    const lane = Array.from({ length: CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS + 1 }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const ready = lane.map((pass) => pass.ready(new AbortController().signal, slow));
+    await vi.waitFor(() => {
+      expect(reads).toHaveLength(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+    });
+    expect(gate.lifecyclePlaces).toBe(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+    for (const read of reads.splice(0)) read();
+    await Promise.all(ready.slice(0, CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS));
+    lane[0]?.release();
+    await vi.waitFor(() => {
+      expect(reads).toHaveLength(1);
+    });
+    reads[0]?.();
+    await expect(ready.at(-1)).resolves.toBe(true);
+    for (const pass of [...lane, ...full]) pass.release();
+    expect(gate.lifecyclePlaces).toBe(0);
+    expect(gate.places).toBe(0);
+  });
+
+  it("sends a small message that starts work back to wait for a main place, and never reads a large one in the lane", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const full = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const work = gate.enter("run-00001", run.state, CALL);
+    const startsWork = vi.fn(() => Promise.resolve(false));
+    const waitsForPlace = work.ready(new AbortController().signal, {
+      declaredBytes: 120,
+      settlesOnly: startsWork,
+    });
+    await vi.waitFor(() => {
+      expect(gate.held).toBe(1);
+    });
+    const large = gate.enter("run-00001", run.state, CALL);
+    const neverRead = vi.fn(() => Promise.resolve(true));
+    const largeWaits = large.ready(new AbortController().signal, {
+      declaredBytes: CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES + 1,
+      settlesOnly: neverRead,
+    });
+    await vi.waitFor(() => {
+      expect(gate.held).toBe(2);
+    });
+    expect(startsWork).toHaveBeenCalledOnce();
+    expect(neverRead).not.toHaveBeenCalled();
+    expect(gate.lifecyclePlaces).toBe(0);
+    full[0]?.release();
+    await expect(waitsForPlace).resolves.toBe(true);
+    full[1]?.release();
+    await expect(largeWaits).resolves.toBe(true);
+    for (const pass of [...full, work, large]) pass.release();
+    expect(gate.places).toBe(0);
+  });
+
+  it("reads only a declared, unchunked length as a body size", () => {
+    const request = (headers: Record<string, string>): IncomingMessage =>
+      ({ headers }) as unknown as IncomingMessage;
+    expect(declaredBodyBytes(request({ "content-length": "120" }))).toBe(120);
+    expect(declaredBodyBytes(request({}))).toBeUndefined();
+    expect(declaredBodyBytes(request({ "content-length": "-1" }))).toBeUndefined();
+    expect(declaredBodyBytes(request({ "content-length": "1e3" }))).toBeUndefined();
+    expect(
+      declaredBodyBytes(request({ "content-length": "12", "transfer-encoding": "chunked" })),
+    ).toBeUndefined();
   });
 
   it("ends a hold at the run's deadline", async () => {

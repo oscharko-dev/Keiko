@@ -1,6 +1,9 @@
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import { CancelledError } from "@oscharko-dev/keiko-security/errors/gateway";
-import type { CodingRunPausePass } from "./coding-runtime/codingRunPauseHold.js";
+import type {
+  CodingRunPauseOutcome,
+  CodingRunPausePass,
+} from "./coding-runtime/codingRunPauseHold.js";
 
 type GatewaySendGate = NonNullable<GatewayCallRequest["sendGate"]>;
 
@@ -65,30 +68,53 @@ export function pausableRouteDeadline(
 }
 
 /**
+ * What a call gives back while its run's pause holds its next provider send, and takes again after
+ * (#4698 lab audit). `hold` gives them back; the returned function takes them again (`goingOn`) or
+ * only settles them when the call ends. A rejection ends the call.
+ */
+export interface HeldSendResources {
+  readonly hold: () => (goingOn: boolean, signal: AbortSignal) => Promise<void>;
+}
+
+/** Resources made only of the route's backstop deadline (it stands still while held). */
+export function heldDeadline(deadline: Pick<PausableRouteDeadline, "hold">): HeldSendResources {
+  return {
+    hold: () => {
+      const resume = deadline.hold();
+      return (): Promise<void> => {
+        resume();
+        return Promise.resolve();
+      };
+    },
+  };
+}
+
+/**
  * The gateway's send gate for one model call of a run, read from the run's pause gate (#4698 lab
  * audit): a pause that begins after the call passed the route's own pause wait (a provider 503
- * retry, a wait for provider admission) holds every later physical send until Resume. The route's
- * backstop deadline stands still meanwhile. A pause that ends without Resume ends the call through
- * `end` (the request's cancellation, read as the run stopping, never a failed turn) and sends
- * nothing.
+ * retry, a wait for provider admission) holds every later physical send until Resume, the call's
+ * resources given back meanwhile. A pause that ends without Resume ends the call through `end` (the
+ * request's cancellation, read as the run stopping, never a failed turn) and sends nothing.
  */
 export function runPauseSendGate(
   pass: CodingRunPausePass,
-  deadline: Pick<PausableRouteDeadline, "hold">,
+  resources: HeldSendResources,
   end: () => void,
 ): GatewaySendGate {
   return {
     held: (): boolean => pass.holdsNow(),
     released: async (signal): Promise<void> => {
-      const resume = deadline.hold();
+      const own = signal ?? new AbortController().signal;
+      const resume = resources.hold();
+      let outcome: CodingRunPauseOutcome = "ended";
       try {
-        const outcome = await pass.waitSend(signal ?? new AbortController().signal);
-        if (outcome === "ended") {
-          end();
-          throw new CancelledError("The run's pause ended without Resume; nothing was sent.");
-        }
+        outcome = await pass.waitSend(own);
       } finally {
-        resume();
+        await resume(outcome !== "ended", own);
+      }
+      if (outcome === "ended") {
+        end();
+        throw new CancelledError("The run's pause ended without Resume; nothing was sent.");
       }
     },
   };

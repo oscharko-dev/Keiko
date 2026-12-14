@@ -512,13 +512,22 @@ while the run is paused at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls hold a p
 more waits for a place with its body unread. The gate never answers busy, so no model or policy
 reads its bound as a denial; the generated plugin clients read any other busy answer (429) through
 one shared reader that waits its `Retry-After` and asks again.
-A held model call gives its gateway slot back while it waits, takes a new one when it may go on,
-and passes the whole admission again (run, live gateway profile, continuation route). Only new
-work waits: once read, a native read's later packets and every MCP message other than
-`tools/call` pass at once, so settlement and cancellation keep flowing. Only while the paused run's
-gate is full does a request of any kind wait, unread, for a place; bounded memory comes first, and
-Resume, Stop or a freed place lets it on. A freed place goes to exactly one waiting call, the
-longest waiting first, and the time a call waited for its place counts as held time. A pause that ends without Resume first lets the
+A held model call gives its gateway slot back while it waits, takes one again when it may go on
+(in arrival order as slots free, never answered busy), and passes the whole admission again (run,
+live gateway profile, continuation route). A pause that begins while a model call is already in
+flight (a provider retry, a wait for provider admission) holds each later physical provider send
+through the gateway's `sendGate`, read from the same pass: the route's backstop deadline stands
+still and the gateway slot goes to other runs' calls while the send is held. Only new work waits:
+once read, a native read's later packets and every MCP message other than `tools/call` pass at
+once, so settlement and cancellation keep flowing. While the paused run's main places are all
+taken, a request that declares a body of at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in
+a separate lane of `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS` places and classified there: one that only
+settles earlier work (an MCP cancel, a native read packet) goes on at once and never waits for
+Resume; one that starts work gives its lane place back and waits for a main place. Any other
+request waits, unread, for a main place, so the bodies a paused run buffers stay bounded. A freed
+place goes to exactly one waiting call, the longest waiting first, in the same step that records it
+on that call, so a release racing the hand-over gives the place back; the time a call waited for its
+place counts as held time. A pause that ends without Resume first lets the
 stopping runtime's own abort end the call, then answers it with the closed code
 `CODING_RUN_PAUSE_ENDED`, which the plugin clients read as an interruption. Time the gate held a
 call travels with it: a governed ask's runtime stamp and a Web Search grant are moved on by exactly

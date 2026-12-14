@@ -7,6 +7,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 
+import { PausePlacePool, type PlaceTicket } from "./codingRunPausePlaces.js";
+
 /**
  * The longest a pause can hold one of a run's model or tool calls (#4698 R10): the hold ends when
  * the run's own time limit runs out, and no run is admitted with a limit above this ceiling. A pause
@@ -21,6 +23,18 @@ export const CODING_RUN_PAUSE_HOLD_MAX_MS = MAX_RUNTIME_MAX_DURATION_MINUTES * 6
  * refused (#4698 lab audit), so no model or policy ever reads the bound as a denial.
  */
 export const CODING_RUN_PAUSE_GATE_MAX_CALLS = 32;
+
+/**
+ * The lane of a paused run's gate for messages that only settle work already admitted (an MCP
+ * cancel, a native read's later packets) (#4698 lab audit): such a message must never wait for
+ * Resume. While the main places are all taken, a call whose declared body is at most
+ * `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in one of these places and classified; a settling
+ * message goes on at once, a message that starts work gives the lane place back and waits for a
+ * main place in arrival order. The lane is bounded too, so the bodies a paused run buffers stay
+ * bounded: at most 32 large plus 8 small ones.
+ */
+export const CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS = 8;
+export const CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES = 4096;
 
 /**
  * How long a call whose pause ended without Resume (Stop, the run gone) waits for its caller to
@@ -59,6 +73,14 @@ export interface CodingRunPauseState {
   readonly now: () => number;
 }
 
+/** How a call that may only settle earlier work is recognized before it takes a main place. */
+export interface CodingRunPauseLifecycleProbe {
+  /** The body length the request declares; `undefined` when it declares none (never small). */
+  readonly declaredBytes: number | undefined;
+  /** Reads the small body and tells whether it only settles work already admitted. */
+  readonly settlesOnly: () => Promise<boolean>;
+}
+
 /** One call standing at a run's pause gate, from before its body is read until it may go on. */
 export interface CodingRunPausePass {
   /**
@@ -67,7 +89,7 @@ export interface CodingRunPausePass {
    * or the run no longer holds. `false` when the caller left first. Never a refusal: a busy gate
    * reaches neither the model nor a policy decision (#4698 lab audit).
    */
-  readonly ready: (signal: AbortSignal) => Promise<boolean>;
+  readonly ready: (signal: AbortSignal, probe?: CodingRunPauseLifecycleProbe) => Promise<boolean>;
   /** Whether the call still waits for its place, so `ready` would hold it. */
   readonly queued: () => boolean;
   /**
@@ -148,22 +170,10 @@ const CODING_RUNTIME_PAUSE_HOLD_OPERATION = defineActivityLogOperation({
  * here, booking nothing; Resume lets it go on through its ordinary admission, and any other exit
  * ends it. The run authority owns one gate and wakes it on every state change.
  */
-// A call waiting for a place at a full gate, in arrival order.
-interface QueuedCall {
-  readonly holds: () => boolean;
-  readonly settle: (granted: boolean) => void;
-}
-
-interface PassPlace {
-  taken: boolean;
-  released: boolean;
-  waiting?: QueuedCall | undefined;
-}
-
 export class CodingRunPauseGate {
   readonly #waiters = new Set<() => void>();
-  readonly #queue: QueuedCall[] = [];
-  #places = 0;
+  readonly #main = new PausePlacePool(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+  readonly #lifecycle = new PausePlacePool(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
   #entries = 0;
   #supersededBelow = 0;
 
@@ -214,24 +224,24 @@ export class CodingRunPauseGate {
     // held time runs from its entry, a wait for a place included, until it may go on.
     const held = { ms: 0, queuedMs: 0, observed: false };
     const enteredMs = state.now();
-    const place: PassPlace = { taken: this.takePlace(state), released: false };
+    const main: PlaceTicket = { held: false, released: false };
+    const lane: PlaceTicket = { held: false, released: false };
+    this.#main.tryTake(main, !state.holds());
     const release = (): void => {
-      if (place.released) return;
-      place.released = true;
-      if (place.waiting !== undefined) this.leaveQueue(place.waiting, false);
-      else if (place.taken) this.freePlace();
+      this.#main.release(main);
+      this.#lifecycle.release(lane);
     };
     return {
       release,
-      queued: () => !place.taken && !place.released,
-      ready: async (signal): Promise<boolean> => {
-        if (place.released) return false;
-        if (place.taken) return true;
+      queued: () => !main.held && !lane.held && !main.released,
+      ready: async (signal, probe): Promise<boolean> => {
+        if (main.released) return false;
+        if (main.held || lane.held) return true;
         held.observed = true;
-        place.taken = await this.placeFor(state, signal, place);
+        const placed = await this.placeFor(state, signal, { main, lane }, probe);
         held.queuedMs = Math.max(0, state.now() - enteredMs);
         this.record(runId, call, "queued", held.queuedMs);
-        return place.taken;
+        return placed;
       },
       holdsNow: (): boolean => {
         const holds = state.holds();
@@ -250,83 +260,52 @@ export class CodingRunPauseGate {
     };
   }
 
-  // While the run holds, a call takes a place only when one is free and nobody waits before it.
-  private takePlace(state: CodingRunPauseState): boolean {
-    if (
-      state.holds() &&
-      (this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS || this.#queue.length > 0)
-    )
-      return false;
-    this.#places += 1;
-    return true;
-  }
-
-  // A freed place goes to exactly one waiting call, the longest waiting first; the count of places
-  // never grows past the bound while the run holds.
-  private freePlace(): void {
-    const next = this.#queue.shift();
-    if (next === undefined) this.#places -= 1;
-    else next.settle(true);
-  }
-
-  private leaveQueue(waiter: QueuedCall, granted: boolean): void {
-    const index = this.#queue.indexOf(waiter);
-    if (index !== -1) this.#queue.splice(index, 1);
-    if (granted) this.#places += 1;
-    waiter.settle(granted);
-  }
-
-  // A call beyond the bound waits here, its body unread, until a freed place is handed to it or the
-  // run no longer holds (then it takes a place like any running run's call). A caller that leaves,
-  // or the run's own deadline, ends the wait without a place.
-  private placeFor(
+  // A call beyond the bound: a small message is first read in the lifecycle lane and goes on at once
+  // when it only settles earlier work; any other call waits, unread, for a main place handed to it
+  // in arrival order, or until its run no longer holds. A caller that leaves, or the run's own
+  // deadline, ends the wait without a place.
+  private async placeFor(
     state: CodingRunPauseState,
     signal: AbortSignal,
-    place: PassPlace,
+    tickets: { readonly main: PlaceTicket; readonly lane: PlaceTicket },
+    probe: CodingRunPauseLifecycleProbe | undefined,
   ): Promise<boolean> {
-    if (signal.aborted) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
-      const endsAtMs = state.deadlineMs ?? state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
-      const timer = setTimeout(
-        () => {
-          this.leaveQueue(waiter, false);
-        },
-        Math.max(0, endsAtMs - state.now()),
-      );
-      timer.unref();
-      const left = (): void => {
-        this.leaveQueue(waiter, false);
-      };
-      const waiter: QueuedCall = {
-        holds: state.holds,
-        settle: (granted): void => {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", left);
-          place.waiting = undefined;
-          resolve(granted);
-        },
-      };
-      place.waiting = waiter;
-      signal.addEventListener("abort", left, { once: true });
-      this.#queue.push(waiter);
-    });
+    const { main, lane } = tickets;
+    const endsInMs = (): number =>
+      (state.deadlineMs ?? state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS) - state.now();
+    const unbounded = (): boolean => !state.holds();
+    if (probe !== undefined && lifecycleSized(probe.declaredBytes)) {
+      if (!this.#lifecycle.tryTake(lane, false))
+        await this.#lifecycle.wait(lane, signal, endsInMs(), () => false);
+      if (!lane.held) return false;
+      if (await probe.settlesOnly()) return lane.held;
+      this.#lifecycle.giveBack(lane);
+      if (main.released) return false;
+      if (this.#main.tryTake(main, unbounded())) return true;
+    }
+    await this.#main.wait(main, signal, endsInMs(), unbounded);
+    return main.held;
   }
 
   /** Wakes every held call so each re-checks its run; a waiting call whose run no longer holds goes on. */
   public wake(): void {
-    for (const waiter of this.#queue.filter((queued) => !queued.holds()))
-      this.leaveQueue(waiter, true);
+    this.#main.wakeUnbounded();
     for (const wake of this.#waiters) wake();
   }
 
   /** How many calls stand at the gate now, read or held; for tests. */
   public get places(): number {
-    return this.#places;
+    return this.#main.places;
+  }
+
+  /** How many calls hold a place of the lifecycle lane now; for tests. */
+  public get lifecyclePlaces(): number {
+    return this.#lifecycle.places;
   }
 
   /** How many calls the pause holds now. */
   public get held(): number {
-    return this.#waiters.size + this.#queue.length;
+    return this.#waiters.size + this.#main.queued;
   }
 
   // One hold of a provider send of a call already in flight; it holds no place at the gate.
@@ -411,7 +390,7 @@ export class CodingRunPauseGate {
           callKind: call.kind,
           outcome,
           heldMs,
-          parkedCalls: this.#places,
+          parkedCalls: this.#main.places + this.#lifecycle.places,
           completeness: "complete",
           loss: "none",
         },
@@ -467,4 +446,20 @@ export function pauseEndedSettled(
     timer.unref();
     signal.addEventListener("abort", done, { once: true });
   });
+}
+
+function lifecycleSized(declaredBytes: number | undefined): boolean {
+  return declaredBytes !== undefined && declaredBytes <= CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES;
+}
+
+/**
+ * The body length a request declares, for the lifecycle lane (#4698 lab audit); `undefined` for a
+ * chunked or undeclared body. Node's HTTP parser ends the body at the declared length, so a small
+ * declaration bounds what the lane reads.
+ */
+export function declaredBodyBytes(request: IncomingMessage): number | undefined {
+  if (request.headers["transfer-encoding"] !== undefined) return undefined;
+  const declared = request.headers["content-length"];
+  if (declared === undefined || !/^\d{1,9}$/.test(declared)) return undefined;
+  return Number(declared);
 }

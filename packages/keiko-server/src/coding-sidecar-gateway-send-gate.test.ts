@@ -10,7 +10,11 @@ import {
 import { CancelledError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { CodingRunPauseGate } from "./coding-runtime/codingRunPauseHold.js";
-import { pausableRouteDeadline, runPauseSendGate } from "./coding-sidecar-gateway-send-gate.js";
+import {
+  heldDeadline,
+  pausableRouteDeadline,
+  runPauseSendGate,
+} from "./coding-sidecar-gateway-send-gate.js";
 
 const MODEL = "send-gate-model";
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
@@ -108,7 +112,7 @@ describe("the send gate a paused run sets on its model calls (#4698 lab audit)",
   it("lets a send go at once while the run runs", async () => {
     const run = controllableRun();
     const end = vi.fn();
-    const gate = runPauseSendGate(run.pass(), pausableRouteDeadline(60_000), end);
+    const gate = runPauseSendGate(run.pass(), heldDeadline(pausableRouteDeadline(60_000)), end);
     expect(gate.held()).toBe(false);
     await expect(gate.released(undefined)).resolves.toBeUndefined();
     expect(end).not.toHaveBeenCalled();
@@ -120,7 +124,7 @@ describe("the send gate a paused run sets on its model calls (#4698 lab audit)",
     const pass = run.pass();
     const deadline = pausableRouteDeadline(1_000);
     const end = vi.fn();
-    const gate = runPauseSendGate(pass, deadline, end);
+    const gate = runPauseSendGate(pass, heldDeadline(deadline), end);
     run.pause();
     expect(gate.held()).toBe(true);
     const released = gate.released(new AbortController().signal);
@@ -137,7 +141,7 @@ describe("the send gate a paused run sets on its model calls (#4698 lab audit)",
   it("ends the call without a send when the pause ends without Resume", async () => {
     const run = controllableRun();
     const end = vi.fn();
-    const gate = runPauseSendGate(run.pass(), pausableRouteDeadline(60_000), end);
+    const gate = runPauseSendGate(run.pass(), heldDeadline(pausableRouteDeadline(60_000)), end);
     run.pause();
     const released = gate.released(new AbortController().signal);
     run.stop();
@@ -191,7 +195,7 @@ describe("the send gate a paused run sets on its model calls (#4698 lab audit)",
       stream: false,
       maxOutputTokens: 256,
       messages: [{ role: "user", content: "Question" }],
-      sendGate: runPauseSendGate(run.pass(), deadline, () => undefined),
+      sendGate: runPauseSendGate(run.pass(), heldDeadline(deadline), () => undefined),
     });
     await vi.advanceTimersByTimeAsync(TWO_HOURS_MS);
     expect(sent).toBe(1);

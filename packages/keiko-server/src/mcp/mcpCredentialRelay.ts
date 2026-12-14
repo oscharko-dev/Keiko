@@ -22,6 +22,7 @@ import {
 } from "../activity-line-fields.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
 import {
+  declaredBodyBytes,
   pauseEndedSettled,
   type CodingRunPauseCall,
   type CodingRunPausePass,
@@ -370,13 +371,19 @@ async function requestBody(request: IncomingMessage): Promise<Uint8Array<ArrayBu
   return Buffer.concat(chunks);
 }
 
+// The body is read at most once, whether the gate's lifecycle lane or the exchange reads it first.
+function onceRequestBody(request: IncomingMessage): () => Promise<Uint8Array<ArrayBuffer>> {
+  let body: Promise<Uint8Array<ArrayBuffer>> | undefined;
+  return () => (body ??= requestBody(request));
+}
+
 /**
  * Reads a POST's body behind the run's pause gate (#4698 review). The place is taken before the
  * body is read, so a paused run never buffers more than the gate's bound of bodies; a new tool
  * invocation then waits for Resume, while the handshake, listings, cancellations and other
- * notifications pass at once once read. Only while the paused run's gate is full does any message,
- * still unread, wait for a place (bounded memory comes first); Resume, Stop or a freed place lets
- * it on. A tool invocation of a run without a live
+ * notifications pass at once once read. While the paused run's gate is full, a small message is
+ * read in the gate's bounded lifecycle lane, so a cancel never waits for Resume; any other message
+ * waits, unread, for a place (bounded memory comes first). A tool invocation of a run without a live
  * authority is refused, and one whose pause ended any other way first lets the stopping runtime's
  * own abort end the exchange.
  */
@@ -388,10 +395,17 @@ async function pausedRequestBody(
 ): Promise<Uint8Array<ArrayBuffer>> {
   const runId = admission.target.runId;
   const pass = options.enterPause(runId, { kind: "relay", correlationId: runId });
+  const read = onceRequestBody(request);
   try {
-    // Beyond the paused run's bound the exchange waits here, its body unread.
-    if (pass !== undefined && !(await pass.ready(signal))) throw new RelayRefusal(409, "cancelled");
-    const body = await requestBody(request);
+    // Beyond the paused run's bound the exchange waits here, its body unread; a small message is
+    // read in the gate's lifecycle lane, and one that starts no tool call (a cancel) goes on at once.
+    const probe = {
+      declaredBytes: declaredBodyBytes(request),
+      settlesOnly: async (): Promise<boolean> => !startsToolCall(await read()),
+    };
+    if (pass !== undefined && !(await pass.ready(signal, probe)))
+      throw new RelayRefusal(409, "cancelled");
+    const body = await read();
     if (!startsToolCall(body)) return body;
     if (pass === undefined) throw new RelayRefusal(401, "binding-revoked");
     if ((await pass.wait(signal)) !== "ended") return body;

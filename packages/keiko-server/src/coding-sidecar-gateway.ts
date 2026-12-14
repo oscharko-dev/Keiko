@@ -54,7 +54,12 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelTokenAccounting } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { gatewayRouteDeadlineMs } from "./gateway-route-deadline.js";
-import { pausableRouteDeadline, runPauseSendGate } from "./coding-sidecar-gateway-send-gate.js";
+import {
+  pausableRouteDeadline,
+  runPauseSendGate,
+  type HeldSendResources,
+  type PausableRouteDeadline,
+} from "./coding-sidecar-gateway-send-gate.js";
 import {
   estimateRoutePrompt,
   recordRoutePromptUsage,
@@ -183,6 +188,9 @@ export const MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV = "KEIKO_CODING_SIDECAR_MAX_
 const DEFAULT_MAX_ACTIVE_CODING_GATEWAY_REQUESTS = 16;
 const HARD_MAX_ACTIVE_CODING_GATEWAY_REQUESTS = 64;
 let activeCodingGatewayRequests = 0;
+// Calls that gave their slot back while their run was paused and wait to take one again, in arrival
+// order; a freed slot is handed to the first of them in the same step (#4698 lab audit).
+const gatewaySlotWaiters: (() => void)[] = [];
 
 function maxActiveCodingGatewayRequests(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env[MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV];
@@ -197,6 +205,7 @@ function maxActiveCodingGatewayRequests(env: NodeJS.ProcessEnv = process.env): n
 // module instance, so a reset keeps cases order-independent.
 export function _resetActiveCodingGatewayRequestsForTests(): void {
   activeCodingGatewayRequests = 0;
+  gatewaySlotWaiters.length = 0;
 }
 
 /**
@@ -3807,7 +3816,7 @@ function gatewayRequestCancellation(
   modelId: string,
   runId: string,
   maxOutputTokens: number,
-  pause: CodingRunPausePass | undefined,
+  pause: GatewayCallPause | undefined,
 ): GatewayRequestCancellation {
   const client = new AbortController();
   // A pause that ends without Resume ends the call as the run stopping, never a failed turn.
@@ -3838,7 +3847,7 @@ function gatewayRequestCancellation(
     sendGate:
       pause === undefined
         ? undefined
-        : runPauseSendGate(pause, routeDeadline, () => {
+        : runPauseSendGate(pause.pass, heldCallResources(routeDeadline, pause.slot), () => {
             pauseEnded.abort();
           }),
     cause: (): CodingSidecarGatewayCancellationCause | undefined =>
@@ -3865,8 +3874,9 @@ interface GatewayChatDelivery {
   readonly offerLifetimeMs: number;
   // Narrows every physical attempt, a retry included, to the run's bound skill (#4025 AC5).
   readonly protectRequest?: ((request: GatewayCallRequest) => GatewayCallRequest) | undefined;
-  // The call's place at its run's pause gate; it holds every physical send while the run is paused.
-  readonly pause?: CodingRunPausePass | undefined;
+  // The call's place at its run's pause gate and its gateway slot; while the run is paused every
+  // physical send waits, the slot given back.
+  readonly pause?: GatewayCallPause | undefined;
 }
 
 interface PinnedGatewayBinding {
@@ -6043,7 +6053,7 @@ export async function handleCodingSidecarGatewayChatCompletions(
       deps,
       admitted,
       intake.body,
-      pass,
+      pass === undefined ? undefined : { pass, slot },
     );
   } finally {
     pass?.release();
@@ -6061,14 +6071,81 @@ interface GatewaySlot {
   release: (() => void) | undefined;
 }
 
+interface GatewayCallPause {
+  readonly pass: CodingRunPausePass;
+  readonly slot: GatewaySlot;
+}
+
 function acquireGatewaySlot(): (() => void) | undefined {
-  if (activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()) return undefined;
+  if (
+    gatewaySlotWaiters.length > 0 ||
+    activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()
+  )
+    return undefined;
   activeCodingGatewayRequests += 1;
+  return gatewaySlotRelease();
+}
+
+// A freed slot goes to exactly one call waiting to take one again, the longest waiting first.
+function gatewaySlotRelease(): () => void {
   let held = true;
   return (): void => {
     if (!held) return;
     held = false;
-    activeCodingGatewayRequests -= 1;
+    const next = gatewaySlotWaiters.shift();
+    if (next === undefined) activeCodingGatewayRequests -= 1;
+    else next();
+  };
+}
+
+/**
+ * Takes the slot again for a call its paused run held without one (#4698 lab audit): at once when
+ * one is free, otherwise in arrival order as slots free, never refused, so a held call never
+ * starves another run's calls and is never answered busy after Resume. `false` when the caller left.
+ */
+function retakeGatewaySlot(slot: GatewaySlot, signal: AbortSignal): Promise<boolean> {
+  if (slot.release !== undefined) return Promise.resolve(true);
+  slot.release = acquireGatewaySlot();
+  if (slot.release !== undefined) return Promise.resolve(true);
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const receive = (): void => {
+      signal.removeEventListener("abort", left);
+      slot.release = gatewaySlotRelease();
+      resolve(true);
+    };
+    const left = (): void => {
+      const index = gatewaySlotWaiters.indexOf(receive);
+      if (index !== -1) gatewaySlotWaiters.splice(index, 1);
+      resolve(false);
+    };
+    gatewaySlotWaiters.push(receive);
+    signal.addEventListener("abort", left, { once: true });
+  });
+}
+
+/** Gives the slot back while the call's run holds it; `retakeGatewaySlot` takes it again. */
+function leaveGatewaySlot(slot: GatewaySlot): void {
+  slot.release?.();
+  slot.release = undefined;
+}
+
+// What a held provider send gives back while it waits, in one place: the route's backstop deadline
+// stands still and the gateway slot goes to other calls; going on, the slot is taken again first.
+function heldCallResources(deadline: PausableRouteDeadline, slot: GatewaySlot): HeldSendResources {
+  return {
+    hold: () => {
+      const resumeDeadline = deadline.hold();
+      leaveGatewaySlot(slot);
+      return async (goingOn, signal): Promise<void> => {
+        try {
+          if (goingOn && !(await retakeGatewaySlot(slot, signal)))
+            throw new CancelledError("The call's caller left while it waited for a gateway slot.");
+        } finally {
+          resumeDeadline();
+        }
+      };
+    },
   };
 }
 
@@ -6148,11 +6225,9 @@ async function placedAtGate(
   runId: string,
 ): Promise<RouteResult | undefined> {
   if (pass?.queued() !== true) return undefined;
-  slot.release?.();
-  slot.release = undefined;
+  leaveGatewaySlot(slot);
   if (!(await pass.ready(signal))) return pauseRefusal(ctx, runId);
-  slot.release = acquireGatewaySlot();
-  return slot.release === undefined ? tooManyGatewayRequests(ctx) : undefined;
+  return (await retakeGatewaySlot(slot, signal)) ? undefined : pauseRefusal(ctx, runId);
 }
 
 /**
@@ -6169,15 +6244,12 @@ async function passGatewayPause(
 ): Promise<RouteResult | "not-held" | "resumed"> {
   const { pass } = intake;
   if (pass?.holdsNow() !== true) return "not-held";
-  slot.release?.();
-  slot.release = undefined;
+  leaveGatewaySlot(slot);
   const outcome = await pass.wait(signal);
-  if (outcome === "ended") {
+  if (outcome === "ended" || !(await retakeGatewaySlot(slot, signal))) {
     await pauseEndedSettled(signal);
     return pauseRefusal(ctx, intake.authentication.runId);
   }
-  slot.release = acquireGatewaySlot();
-  if (slot.release === undefined) return tooManyGatewayRequests(ctx);
   // The call met the pause, so it is admitted again whatever Resume raced it (#4698 review).
   return "resumed";
 }
@@ -6378,7 +6450,7 @@ async function runHandleCodingSidecarGatewayChatCompletions(
   deps: UiHandlerDeps,
   admitted: GatewayRouteAdmission,
   body: Record<string, unknown> | RouteResult,
-  pause: CodingRunPausePass | undefined,
+  pause: GatewayCallPause | undefined,
 ): Promise<RouteResult | typeof STREAMING> {
   const { authentication } = admitted;
   const validated = validatedChatRequest(ctx, deps, admitted, body);
@@ -6766,7 +6838,7 @@ function executeBudgetedGatewayChat(
     readonly maxOutputTokens: number;
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];
-    readonly pause?: CodingRunPausePass | undefined;
+    readonly pause?: GatewayCallPause | undefined;
   },
 ): Promise<RouteResult | typeof STREAMING> {
   const promptTokenReservation = admitGatewayModelCall(

@@ -25,6 +25,7 @@ import {
 import { CODING_TOOL_MAX_REQUEST_BODY_BYTES } from "./coding-runtime/codingToolIpc.js";
 import type { CodingRuntimeToolFacadeBridge } from "./coding-runtime/codingRuntimeControlPlane.js";
 import {
+  declaredBodyBytes,
   pauseEndedSettled,
   requestDisconnect,
   type CodingRunPausePass,
@@ -354,9 +355,9 @@ function enterToolPause(ctx: RouteContext, deps: UiHandlerDeps): CodingRunPauseP
 
 // Only a call that starts new work waits in a pause. A native read's later packets (its byte, stat
 // and list requests and its close) settle an invocation already admitted, so once read they pass at
-// once and meet their own invocation-specific validation (#4698 review). Only while the paused
-// run's gate is full does such a packet, still unread, wait for a place like any request (bounded
-// memory comes first); Resume, Stop or a freed place lets it on.
+// once and meet their own invocation-specific validation (#4698 review). While the paused run's gate
+// is full such a packet is read in the gate's bounded lifecycle lane and still never waits for
+// Resume (#4698 lab audit).
 function startsNewWork(parsed: Record<string, unknown>): boolean {
   return parsed.action !== "native-read-invocation" || parsed.phase === "begin";
 }
@@ -435,26 +436,47 @@ export async function handleCodingSidecarToolFacade(
   }
   const entered = enterToolPause(ctx, deps);
   const disconnect = requestDisconnect(ctx.req, ctx.res);
+  const read = onceToolFacadeBody(ctx, bridge.requestDeadlineMs);
   try {
     // Beyond the paused run's bound the call waits here, its body unread; only a caller that left
-    // ends it.
-    if (entered !== undefined && !(await entered.ready(disconnect.signal)))
+    // ends it. A small packet is read in the gate's lifecycle lane, and one that only settles an
+    // admitted native read (or that no call can be made of) goes on at once.
+    const probe = {
+      declaredBytes: declaredBodyBytes(ctx.req),
+      settlesOnly: async (): Promise<boolean> => {
+        const parsed = await read();
+        return isRouteResult(parsed) || !startsNewWork(parsed);
+      },
+    };
+    if (entered !== undefined && !(await entered.ready(disconnect.signal, probe)))
       return pauseEndedAnswer(ctx, runId);
-    return await readAndDispatchToolCall(ctx, bridge, entered, disconnect.signal, runId);
+    return await readAndDispatchToolCall(ctx, read, entered, { bridge, runId }, disconnect.signal);
   } finally {
     entered?.release();
     disconnect.detach();
   }
 }
 
+// The body is read at most once, whether the gate's lifecycle lane or the dispatch reads it first.
+function onceToolFacadeBody(
+  ctx: RouteContext,
+  deadlineMs: number,
+): () => Promise<Record<string, unknown> | RouteResult> {
+  let parsed: Promise<Record<string, unknown> | RouteResult> | undefined;
+  return () => (parsed ??= readToolFacadeBody(ctx, deadlineMs));
+}
+
 async function readAndDispatchToolCall(
   ctx: RouteContext,
-  bridge: CodingRuntimeToolFacadeBridge,
+  read: () => Promise<Record<string, unknown> | RouteResult>,
   pass: CodingRunPausePass | undefined,
+  {
+    bridge,
+    runId,
+  }: { readonly bridge: CodingRuntimeToolFacadeBridge; readonly runId: string | undefined },
   signal: AbortSignal,
-  runId: string | undefined,
 ): Promise<HandlerOutcome> {
-  const parsed = await readToolFacadeBody(ctx, bridge.requestDeadlineMs);
+  const parsed = await read();
   if (isRouteResult(parsed)) {
     logToolFacadeRejection(
       ctx,
