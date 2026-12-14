@@ -296,6 +296,33 @@ describe("whether a retained session's memory text still holds", () => {
     expect(port.sessionContinuity?.holds(held, scopes)).toBe(false);
   });
 
+  // Architecture audit: a memory received again after an edit leaves both texts in the session.
+  it("names every version a run received, so an edit between two recalls never continues", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const port = portFor(vault);
+    const request = {
+      runId: "run-twice",
+      taskIntent: "Which formatter does this repository use? Prettier?",
+      scopes,
+    };
+    (await port.recallForRun?.(request))?.recordUse?.();
+    const edited = "This repository formats with Prettier and a 100 column width.";
+    vault.updateMemory(PROJECT_FACT_ID, { body: edited }, NOW);
+    (await port.recallForRun?.(request))?.recordUse?.();
+
+    const provenance = port.sessionContinuity?.provenanceOf("run-twice");
+    expect(provenance).toEqual({
+      memories: [...held, { memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(edited) }],
+      complete: true,
+    });
+    // The old text is still in the session: it does not hold, so a follow-up starts fresh.
+    expect(port.sessionContinuity?.holds(provenance?.memories ?? [], scopes)).toBe(false);
+    // The person's list shows the version the run holds now.
+    expect(port.memoriesUsedInRun?.("run-twice").memories).toMatchObject([
+      { memoryId: PROJECT_FACT_ID, bodyExcerpt: edited },
+    ]);
+  });
+
   it("cannot name a run's memory text when a delivered memory has no digest", async () => {
     const vault = vaultWithProjectFact("/repo");
     const unreadable = new Proxy(vault, {
@@ -440,7 +467,7 @@ describe("CodingRunMemoryLedger", () => {
     const ledger = new CodingRunMemoryLedger();
     ledger.record("cut", scopes, ids(250), "recall");
     expect(ledger.provenance("cut")).toMatchObject({ complete: false });
-    expect(ledger.provenance("cut").memories).toHaveLength(200);
+    expect(ledger.provenance("cut").memories).toHaveLength(128);
 
     ledger.record("dropped", scopes, ids(1), "start");
     ledger.forget("dropped");
@@ -475,6 +502,15 @@ describe("CodingRunMemoryLedger", () => {
     expect(ledger.liveRunHolds(["settled-0"])).toBe(false);
     expect(ledger.liveRunHolds(["unknown"])).toBe(false);
     expect(ledger.liveRunHolds([])).toBe(false);
+  });
+
+  it("cannot name a run's memory text once more versions reached it than provenance keeps", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("versions", scopes, ids(128), "recall");
+    expect(ledger.provenance("versions")).toMatchObject({ complete: true });
+    ledger.record("versions", scopes, new Map([["m-0" as MemoryId, "e".repeat(64)]]), "recall");
+    expect(ledger.provenance("versions")).toMatchObject({ complete: false });
+    expect(ledger.provenance("versions").memories).toHaveLength(128);
   });
 
   it("drops the least recently used run only past the hard ceiling of 256", () => {
