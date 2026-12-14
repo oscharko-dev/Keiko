@@ -48925,6 +48925,30 @@
               "type": "integer",
               "dataClass": "count",
               "required": false
+            },
+            {
+              "name": "subjectOtherCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "subjectSelfCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "subjectTeamCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "subjectUnclearCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],

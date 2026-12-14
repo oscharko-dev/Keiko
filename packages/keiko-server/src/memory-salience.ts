@@ -407,6 +407,10 @@ function logExtractionSummary(
       schemaPath: turn.schemaPath,
       decisionCandidateCount: diagnostic.decisionCount ?? 0,
       reasonCandidateCount: diagnostic.reasonAddedCount ?? 0,
+      subjectSelfCount: diagnostic.subjectLabels.self,
+      subjectTeamCount: diagnostic.subjectLabels.team,
+      subjectOtherCount: diagnostic.subjectLabels.other,
+      subjectUnclearCount: diagnostic.subjectLabels.unclear,
       ...(diagnostic.statedPreferenceCount === undefined
         ? {}
         : { statedPreferenceCount: diagnostic.statedPreferenceCount }),

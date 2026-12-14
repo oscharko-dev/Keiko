@@ -163,6 +163,9 @@ export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
   return {
     listByScope: (scope, options): readonly MemoryRecord[] =>
       vault.listMemoriesByScope(scope, vaultListOptions(options)),
+    // Expired rows are only omitted: read as fields, their bodies are never opened (#4698 review).
+    listExpiredByScope: (scope, options) =>
+      vault.listMemoryMetadataByScope(scope, vaultListOptions(options)),
     getMemory: (memoryId) => vault.getMemory(memoryId),
     listOutgoingEdges: (memoryId) => vault.listOutgoingEdges(memoryId),
     listIncomingEdges: (memoryId) => vault.listIncomingEdges(memoryId),

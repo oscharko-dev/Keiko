@@ -203,7 +203,19 @@ export type SalienceDiagnostic =
       /** Decisions learned and reasons added to learned decisions (#4697). */
       readonly decisionCount?: number;
       readonly reasonAddedCount?: number;
+      /**
+       * How many of the model's items carried each subject label, before any check: the label is
+       * a hint the person's words decide on, so its use stays visible (#4698 lab finding).
+       */
+      readonly subjectLabels: SalienceSubjectLabelCounts;
     };
+
+export interface SalienceSubjectLabelCounts {
+  readonly self: number;
+  readonly team: number;
+  readonly other: number;
+  readonly unclear: number;
+}
 
 export type SalienceModelMessageRole = "system" | "user" | "assistant";
 

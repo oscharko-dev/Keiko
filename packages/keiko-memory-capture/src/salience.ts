@@ -13,7 +13,12 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
-import { admitProposedFact, isMarkedAsQuoted, mayResolvePreviousTurn } from "./fact-admission.js";
+import {
+  admitProposedFact,
+  isMarkedAsQuoted,
+  mayResolvePreviousTurn,
+  speaksAsSelf,
+} from "./fact-admission.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -50,6 +55,7 @@ import type {
   SalienceInput,
   SalienceModelMessage,
   SalienceOutcome,
+  SalienceSubjectLabelCounts,
 } from "./types.js";
 import {
   STANDING_FACT_RETENTION_POLICY_KEY,
@@ -843,8 +849,10 @@ function reasonForKnownDecision(
   return reasonedDecision({ item, index, known, reason: check.reason }, turn);
 }
 
-// The learned decision Keiko may change that a decision item names by number as one it updates,
-// with the same option. Another option is a changed decision, which the ordinary path judges.
+// The learned decision Keiko may change that a decision item names by number as one it updates or
+// restates, with the same option. Another option is a changed decision, which the ordinary path
+// judges. Whose words these are is decided on the sentence that holds the reason, never by the
+// model's subject label alone (#4698 lab finding): see `reasonDrop`.
 function knownDecisionNamed(
   item: RawSalienceItem,
   turn: LearningTurn,
@@ -853,8 +861,7 @@ function knownDecisionNamed(
   const { decision } = item;
   if (decision === null || decision === "invalid" || known === undefined) return undefined;
   const named =
-    item.relation === "update" &&
-    item.about === "self" &&
+    (item.relation === "update" || item.relation === "same") &&
     mapType(item.type) === "decision" &&
     isChangeableOwnDecision(known) &&
     isQuotedFrom(decision.option, [known.body]);
@@ -980,6 +987,10 @@ function reasonDrop(
   const { evidence } = item;
   const sentence = turn.sentences.find((candidate) => isQuotedFrom(evidence, [candidate]));
   if (sentence === undefined || !isQuotedFrom(reason, [evidence])) return "decision-unanchored";
+  // The model's subject label is a hint, never decisive alone (#4698 lab finding): a reason it
+  // labels as not the person's own still counts when its sentence is the person's own first-person
+  // statement, naming no one else.
+  if (item.about !== "self" && !speaksAsSelf(sentence)) return "decision-reason-disowned";
   // What punctuation alone shows the model may not overrule: copied material and a question.
   const marked = markedSpanDrop(turn.input.userText, evidence, sentence);
   if (marked !== null) return marked;
@@ -1577,6 +1588,17 @@ function statedPreferenceOutcomes(turn: LearningTurn): readonly SalienceOutcome[
   return collectOutcomes(items, { ...turn, drop: () => undefined, plan: fallbackPlan });
 }
 
+// How the model labelled each item's subject, as closed counts: any label other than self, team
+// or other counts as unclear, so the log never carries the model's free text.
+function subjectLabelCounts(items: readonly RawSalienceItem[]): SalienceSubjectLabelCounts {
+  const labels = items.map((item) => item.about.trim().toLowerCase());
+  const count = (label: string): number => labels.filter((value) => value === label).length;
+  const self = count("self");
+  const team = count("team");
+  const other = count("other");
+  return { self, team, other, unclear: labels.length - self - team - other };
+}
+
 // How many decisions the turn learned and how many reasons it added to learned ones.
 function decisionCounts(outcomes: readonly SalienceOutcome[]): {
   readonly decisionCount?: number;
@@ -1630,6 +1652,7 @@ export async function extractSalientMemories(
     knownFactCount: input.knownFacts.length,
     ...(stated.length === 0 ? {} : { statedPreferenceCount: stated.length }),
     ...decisionCounts(outcomes),
+    subjectLabels: subjectLabelCounts(items),
   });
   return outcomes.length === 0 ? stated : outcomes;
 }

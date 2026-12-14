@@ -929,6 +929,29 @@ describe("coding runtime routes", () => {
     }
   });
 
+  // ADR-0141 D2, #4698 review: the memory disclosure polls on its own, so its read never renews the
+  // browser session; a session nobody acts in still reaches its idle deadline.
+  it("reads a run's memories without renewing the browser session", async () => {
+    let now = 0;
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry({ now: () => now, idleTtlMs: 100 }),
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const paired = channel.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new Error("test pairing failed");
+    const cookie = `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`;
+    const deps = runtime({ codingAppSessionChannel: channel });
+    const read = (): Promise<RouteResult> =>
+      handleCodingRuntimeMemories(
+        context("", { runId: "run-1" }, "/api/coding-workbench/runtime/runs", cookie),
+        deps,
+      );
+    now = 60;
+    expect(await read()).toEqual({ status: 200, body: { session: "active", memories: [] } });
+    now = 120;
+    expect(await read()).toEqual({ status: 200, body: { session: "unpaired" } });
+  });
+
   // MemoriaViva in the Workbench: memory text is the person's own content, so the list rides only
   // the paired app-session channel and an unpaired caller gets the constant payload first.
   it("lists a paired run's memories, refuses an unknown run and answers unpaired callers alike", async () => {

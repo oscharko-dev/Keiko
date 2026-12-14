@@ -1593,3 +1593,71 @@ describe("third review round on #4699: strict rules, not single cases", () => {
     expect(await learn(text, items)).toEqual([]);
   });
 });
+
+// ─── The lab's two-memories conversations (English), with the model's subject label varied ─────
+// #4698 lab finding: Gemma labelled the person's own choice about a project, or a later reason
+// restating it, with a subject other than "self", and the label alone dropped it. The person's
+// words decide; a real statement about someone else is still refused.
+describe("two-memories lab conversations, whatever the subject label", () => {
+  const labels = ["self", "team", "other", "unclear"] as const;
+
+  it.each(labels)("L01 learns each project's storage choice labelled %s", async (about) => {
+    for (const [text, option] of [
+      ["I chose CockroachDB for the storage of project Atlas.", "CockroachDB"],
+      ["I chose ArangoDB for the storage of project Borealis.", "ArangoDB"],
+    ] as const) {
+      const evidence = text.slice(0, -1);
+      const out = await learn(text, [
+        fact(evidence, evidence, { about, type: "decision", ...chose(option) }),
+      ]);
+      expect(decisions(out).map((c) => c.proposal.body)).toEqual([evidence]);
+    }
+  });
+
+  it.each(labels)("L02 adds the batch window's later reason labelled %s", async (about) => {
+    const window = "I decided to set the batch window to 02:20";
+    const known = [dec("d-1", window, { latestInConversation: true })];
+    const text = "I keep the batch window because the nightly settlement feed finishes by 01:30.";
+    const reason = "the nightly settlement feed finishes by 01:30";
+    const related = await numberOf(text, known, window);
+    for (const relation of ["same", "update"] as const) {
+      const out = await learn(
+        text,
+        [
+          fact(window, text.slice(0, -1), {
+            about,
+            type: "decision",
+            relation,
+            related,
+            ...chose("batch window", reason),
+          }),
+          // The model's second item: the feed's own timing, a fact about no person.
+          fact(reason, reason, { about: "other", type: "fact" }),
+        ],
+        { knownFacts: known },
+      );
+      expect(supersedes(out)).toEqual([
+        expect.objectContaining({ memoryId: "d-1", basis: "details-added", reason }),
+      ]);
+      expect(candidates(out)).toEqual([]);
+    }
+  });
+
+  it.each([
+    [
+      "a colleague's choice",
+      "My colleague Anna chose CockroachDB for project Atlas.",
+      "CockroachDB",
+    ],
+    ["another team's choice", "The platform team chose ArangoDB for project Borealis.", "ArangoDB"],
+    ["a shared choice", "Anna and I chose ArangoDB for project Borealis.", "ArangoDB"],
+  ])("L03 still refuses %s under any label", async (_case, text, option) => {
+    const evidence = text.slice(0, -1);
+    for (const about of labels) {
+      const out = await learn(text, [
+        fact(evidence, evidence, { about, type: "decision", ...chose(option) }),
+      ]);
+      expect(decisions(out)).toEqual([]);
+    }
+  });
+});
