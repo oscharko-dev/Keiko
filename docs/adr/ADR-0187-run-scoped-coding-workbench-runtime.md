@@ -159,7 +159,10 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   recovery Retry either states the whole selection, which may only narrow the frozen one (memory
   off, a Pod removed, fewer scopes or servers, a list instead of every enabled server), or states
   none of it and inherits it whole; a Retry never carries a separate selection field. A wider
-  field is refused with `retry-selection-widened`, which names the field. A new start in place of a
+  field is refused with `retry-selection-widened`, which names the field. A frozen `"all-enabled"` admits any
+  listed server, because it also reaches servers enabled after the run started; the start admission
+  still checks every listed name against the registry. The V98 selection shape was introduced and
+  made explicit within one unreleased change, so no stored row uses another shape. A new start in place of a
   recovery is a new admission with its own consent. A selection that no longer validates refuses
   the Retry.
   An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.

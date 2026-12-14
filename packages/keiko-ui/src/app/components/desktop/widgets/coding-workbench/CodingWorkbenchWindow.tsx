@@ -274,6 +274,7 @@ import { useTaskComposerActions } from "./useCodingWorkbenchTaskActions";
 import { useSelectionMismatchRecovery } from "./useSelectionMismatchRecovery";
 import { useRefreshOnWindowReturn } from "../cards/git-client/useRepositoryStatusRefresh";
 import { useCodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
+import { useProjectMemoryChoice } from "./useProjectMemoryChoice";
 import { CodingWorkbenchIssueIntake } from "./CodingWorkbenchIssueIntake";
 import { CodingWorkbenchJiraIssueHint } from "./CodingWorkbenchJiraIssueHint";
 import {
@@ -2334,7 +2335,7 @@ function WorkbenchColumns(
   const composerHandle = useRef<ComposerHandle | null>(null);
   const addLineReference = useAddLineReference(taskIntent, onTaskIntentChange, composerHandle);
   const draftSettlement = useDraftSettlement(state.mutation);
-  const [projectMemoryEnabled, setProjectMemoryEnabled] = useState(true);
+  const [projectMemoryEnabled, setProjectMemoryEnabled] = useProjectMemoryChoice(repositoryRoot);
   const connectors = useCodingWorkbenchConnectors();
   const issueIntake = useCodingWorkbenchIssueIntake(
     repositoryRoot ?? "",
@@ -2453,10 +2454,6 @@ function WorkbenchColumns(
     pausedRun?.effectiveMode,
   );
   const resumeModes = pausedRun?.effectiveMode ? resumableModes(pausedRun.effectiveMode) : [];
-  // Project memory follows the Workbench's own repository selection.
-  useEffect(() => {
-    setProjectMemoryEnabled(true);
-  }, [repositoryRoot]);
   useComposerFilledFromRecovery(state.run.value, (selection) => {
     setProjectMemoryEnabled(selection.projectMemory.enabled);
     connectors.seed(selection);
