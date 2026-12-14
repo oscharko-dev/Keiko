@@ -6245,6 +6245,41 @@ describe("CodingRuntimeOrchestrator", () => {
       expect(f.orchestrator.snapshot().workspaceId).toBe(workspaceId);
     });
 
+    // #4698 review: an implicit "every enabled server" is frozen as what the launch admitted, so a
+    // Retry never reaches a server enabled or added after the original run.
+    it("freezes an implicit MCP choice as the servers the launch admitted", async () => {
+      const f = fixture();
+      const resolve = f.launchResolver.resolve.getMockImplementation();
+      if (resolve === undefined) throw new Error("expected a launch resolver");
+      f.launchResolver.resolve.mockImplementation((input) => ({
+        ...resolve(input),
+        admittedMcpServers: ["docs"],
+      }));
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      expect(f.rows.get("run-1")?.startSelection).toMatchObject({ mcpServers: ["docs"] });
+
+      expect(
+        await f.orchestrator.retry(
+          "run-1",
+          withMemoryChoice(
+            { ...start, requestId: "request-2" },
+            { mcpServers: "all-enabled" as const },
+          ),
+        ),
+      ).toEqual({
+        ok: false,
+        failureCode: "retry-selection-widened",
+        widenedSelectionField: "mcpServers",
+      });
+
+      await f.orchestrator.retry("run-1", { ...start, requestId: "request-3" });
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mcpServers: ["docs"] }),
+      );
+    });
+
     it("inherits the predecessor's whole selection when the body states none", async () => {
       const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
 
@@ -13347,6 +13382,8 @@ describe("native session continuity requested by a start", () => {
           conversationId: "task-prior",
           // No accepted grant carries project Memory to a wake (#4698 review).
           projectMemory: { enabled: false },
+          // Nor any MCP server: an omitted list would offer every enabled one (#4698 review).
+          mcpServers: [],
         }),
         expect.anything(),
         "run-2",

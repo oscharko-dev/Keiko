@@ -63,6 +63,7 @@ import {
   parseCodingWorkbenchRuntimeStopRequest,
   parseCodingWorkbenchRuntimeTakeoverRequest,
   type CodingWorkbenchCommand,
+  type CodingWorkbenchRunStartSelection,
   type CodingWorkbenchTurnFailureCode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
@@ -5463,6 +5464,9 @@ export class CodingRuntimeOrchestrator {
         // A schedule's consent covers its mode, never project Memory: no accepted grant carries
         // Memory to a wake, so the wake gets neither initial memory nor the recall tool (#4698).
         projectMemory: { enabled: false },
+        // Nor any MCP server: an omitted list would offer every enabled server, so the wake states
+        // none explicitly (#4698 review).
+        mcpServers: [],
         ...wakeModelSelection(this.deps.history?.forRun(prior.runId)?.modelId),
       },
     };
@@ -6677,7 +6681,7 @@ export class CodingRuntimeOrchestrator {
       provenanceDigest: DIGEST(`${launch.adapterKind}:${launch.executablePath}`),
       patchByteCount: 0,
       modelRequestCount: 0,
-      startSelection: codingWorkbenchRunStartSelection(request),
+      startSelection: admittedStartSelection(request, launch.admittedMcpServers),
       ...(issue.issueBinding === undefined ? {} : { issueBinding: issue.issueBinding }),
       ...(issue.issueContextBinding === undefined
         ? {}
@@ -7644,4 +7648,19 @@ function statesNoExpectedWorkspace(input: unknown): boolean {
     !Array.isArray(input) &&
     !("expectedWorkspace" in input)
   );
+}
+
+/**
+ * The selection a run was admitted with (#4698 review): an implicit "every enabled MCP server" is
+ * frozen as the servers the launch actually admitted, so a Retry that inherits or narrows it can never
+ * reach a server enabled or added later.
+ */
+function admittedStartSelection(
+  request: CodingWorkbenchRuntimeStartRequest,
+  admittedMcpServers: readonly string[] | undefined,
+): CodingWorkbenchRunStartSelection {
+  const selection = codingWorkbenchRunStartSelection(request);
+  return admittedMcpServers === undefined
+    ? selection
+    : { ...selection, mcpServers: [...admittedMcpServers] };
 }

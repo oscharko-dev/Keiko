@@ -174,6 +174,7 @@ import {
   type CodingRuntimeContextUsageRegistry,
   type CodingRuntimeConversation,
 } from "./codingRuntimeContextUsage.js";
+import { admittedRunMcpServers } from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
   createCodingRuntimeRunEffortRegistry,
@@ -870,7 +871,7 @@ function launchResolver(
         notifyVerifiedHeadAdvanced,
       });
       runs.set(request.runId, record);
-      return launchRequest(record, context, minted);
+      return launchRequest(record, context, minted, request);
     } catch (error) {
       authority.abandonUnlaunched(request.runId, runtimeNow(input).toISOString());
       releaseResolvedRuntime(authorities, shared, request.runId);
@@ -2393,9 +2394,18 @@ function launchRequest(
   record: ResolverRunRecord,
   context: CodingRuntimeTrustedContext,
   minted: MintedRuntime,
+  request: ProductionRuntimeBackendInput["request"],
 ): ReturnType<QualifiedProductionCodingRuntime["mintLaunch"]["resolve"]> {
+  const definitions = request.mcpServerDefinitions;
   return {
     ...record.launch,
+    ...(definitions === undefined
+      ? {}
+      : {
+          admittedMcpServers: admittedRunMcpServers(definitions, request.mcpServers).map(
+            ({ name }) => name,
+          ),
+        }),
     effectiveMode: minted.effectiveMode,
     taskRef: context.taskId,
     treeBindingId: minted.treeBindingId,

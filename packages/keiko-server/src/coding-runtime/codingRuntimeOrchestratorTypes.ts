@@ -123,6 +123,12 @@ export interface CodingRuntimeLaunchResolver {
     readonly issueBinding?: CodingWorkbenchIssueBinding | undefined;
   }): Omit<CodingRuntimeLaunchRequest, "runId" | "taskRef" | "workspaceRoot" | "requestedMode"> & {
     readonly taskRef: string;
+    /**
+     * The configured MCP servers the launch admitted, by name, from the run's one registry snapshot
+     * (#4698 review); absent when the runtime has no MCP surface. The run's frozen start selection
+     * states exactly these, so a Retry never widens to a server enabled later.
+     */
+    readonly admittedMcpServers?: readonly string[] | undefined;
   };
 }
 

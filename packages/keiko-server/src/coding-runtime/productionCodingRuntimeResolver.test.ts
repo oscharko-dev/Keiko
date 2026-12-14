@@ -1,4 +1,5 @@
 import type { ProductionManagedWorktreeToolInput } from "./productionManagedWorktreeTools.js";
+import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   jiraPrivateSessionReference,
   jiraSessionBindingForInput,
@@ -1019,6 +1020,46 @@ describe("production coding runtime resolver", () => {
       expect(admitMcpServers).toHaveBeenCalledTimes(2);
       // The admitted snapshot is what the run is launched with (#4698).
       expect(createRun.mock.calls[0]?.[0].request.mcpServerDefinitions).toEqual([]);
+    });
+
+    // #4698 review: the launch names the configured servers it admitted, so the run's frozen start
+    // selection states them and a Retry can never widen to a server enabled later.
+    it.each([
+      [undefined, ["docs", "search"]],
+      [["search", "off"], ["search"]],
+    ] as const)("names the admitted MCP servers for the selection %j", (selection, admitted) => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const server = (name: string, enabled = true): McpServerDefinition => ({
+        name,
+        description: undefined,
+        enabled,
+        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+        tools: {},
+      });
+      const admitMcpServers = (
+        request: ProductionRuntimeBackendInput["request"],
+      ): ProductionRuntimeBackendInput["request"] => ({
+        ...request,
+        mcpServerDefinitions: [server("docs"), server("off", false), server("search")],
+      });
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", admitMcpServers },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = {
+        ...launchRequest(fixture.workspace),
+        ...(selection === undefined ? {} : { mcpServers: [...selection] }),
+      };
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+      expect(host.launchResolver.resolve(request).admittedMcpServers).toEqual(admitted);
     });
 
     it.each(["native", "direct", "code-mode"] as const)(
