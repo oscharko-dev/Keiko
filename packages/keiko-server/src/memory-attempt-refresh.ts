@@ -23,6 +23,7 @@ import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import {
+  isMemoryContextContinuationLine,
   renderMemoryContextEntry,
   standingProfileIneligibility,
 } from "@oscharko-dev/keiko-memory-retrieval";
@@ -182,7 +183,7 @@ function memoryFences(
   const recalled = memory.context.memories.map((entry) =>
     carriedAs(vault, delivery, "recall", entry, renderedEntry(entry)),
   );
-  const heading = groupedLines(memory.context.text, isEarlierValueLine).header;
+  const heading = groupedLines(memory.context.text, isMemoryContextContinuationLine).header;
   if (recalled.length > 0) fences.push(recalledFence(recalled, heading));
   const profile = (memory.context.profile?.entries ?? []).flatMap((entry) => {
     const line = standingProfileLine(entry.text);
@@ -260,13 +261,8 @@ function recalledFence(
     closing: `\n${CONVERSATION_MEMORY_FENCE_END}`,
     carried: carriedMemories,
     header: new Set(heading.map((line) => escapeConversationMemoryFenceMarkers(line))),
-    split: (inner) => groupedLines(inner, isEarlierValueLine),
+    split: (inner) => groupedLines(inner, isMemoryContextContinuationLine),
   };
-}
-
-// An entry is its `- (reason) excerpt` line and the indented lines of the values it replaced.
-function isEarlierValueLine(line: string): boolean {
-  return line.startsWith("  - ");
 }
 
 function profileFence(carriedMemories: readonly CarriedMemory[]): MemoryFence {
@@ -512,7 +508,7 @@ function contextTextOf(
   memories: readonly ConversationMemoryContextEntryWire[],
 ): string {
   const kept = new Set(memories.map((entry) => renderMemoryContextEntry(entry)));
-  const parts = groupedLines(text, isEarlierValueLine);
+  const parts = groupedLines(text, isMemoryContextContinuationLine);
   const items = parts.items.filter((item) => kept.has(item));
   return items.length === 0 ? "" : [...parts.header, ...items].join("\n");
 }

@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
-import { assembleContextBlock, clipToTokenBudget, estimateTokens } from "./context.js";
+import {
+  assembleContextBlock,
+  clipToTokenBudget,
+  estimateTokens,
+  isMemoryContextContinuationLine,
+  renderMemoryContextEntry,
+} from "./context.js";
 import type { IncludedMemory } from "./types.js";
 import { buildRecord, memoryId } from "./_support.js";
 
@@ -391,5 +397,20 @@ describe("an earlier value longer than the room left (#4223)", () => {
     expect(entry?.earlierValueVersions).toEqual([
       { memoryId: "now-before", bodySha256: sha256Hex(long) },
     ]);
+  });
+});
+
+describe("renderMemoryContextEntry", () => {
+  it("indents every line after an entry's first, so a block splits into its entries (#4698)", () => {
+    const rendered = renderMemoryContextEntry({
+      inclusionReason: "relevant",
+      bodyExcerpt: "Deploy steps:\n- build\r\n\n- test",
+      earlierValues: ["Old steps:\n- build"],
+    });
+    const [first, ...rest] = rendered.split("\n");
+    expect(first).toBe("- (relevant) Deploy steps:");
+    expect(rest).toHaveLength(5);
+    expect(rest.every((line) => isMemoryContextContinuationLine(line))).toBe(true);
+    expect(isMemoryContextContinuationLine("- (relevant) Another memory")).toBe(false);
   });
 });
