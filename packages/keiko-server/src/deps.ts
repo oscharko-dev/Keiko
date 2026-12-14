@@ -459,6 +459,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   resolveGroundingLimits,
   type GroundingLimits,
+  type LiveCodingSessionMemoryHold,
   type MemoryOperatorSwitchState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EditorLanguageRouteOptions } from "./editor/languageRoutes.js";
@@ -991,10 +992,12 @@ interface CodingWorkbenchRunDependencies {
   readonly codingHistoryCompletionBlocked?: ((taskId: string) => boolean) | undefined;
   readonly hasLiveCodingRun?: (() => boolean) | undefined;
   /**
-   * Whether a Coding run that is still live received one of these memories: its running session
-   * keeps that text until it ends, so a Forget says so instead of promising more (#4698 review).
+   * Whether a Coding run that is still live holds, or may hold, one of these memories: its running
+   * session keeps that text until it ends, so a Forget says so instead of promising more (#4698
+   * review).
    */
-  readonly memoryHeldByLiveCodingRun?: ((memoryIds: readonly string[]) => boolean) | undefined;
+  readonly memoryHeldByLiveCodingRun?:
+    ((memoryIds: readonly string[]) => LiveCodingSessionMemoryHold | undefined) | undefined;
   readonly removeCodingRepository?: CodingWorkbenchRuntimeControl["removeRepository"] | undefined;
   readonly codingRuntimeOrchestrator?: CodingWorkbenchRuntimeControl | undefined;
   readonly codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore | undefined;
@@ -7119,7 +7122,7 @@ function buildRuntimeUiHandlerDeps(
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
     memoryHeldByLiveCodingRun: (memoryIds) =>
-      args.codingSessionContinuity.memory()?.heldByLiveRun(memoryIds) === true,
+      args.codingSessionContinuity.memory()?.heldByLiveRun(memoryIds),
     removeCodingRepository: codingRepositoryRemoval(services),
     launcherBrowser:
       args.options.launcherBrowser ??

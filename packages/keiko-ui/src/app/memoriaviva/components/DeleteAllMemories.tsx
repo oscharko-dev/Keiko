@@ -9,7 +9,14 @@ import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTra
 import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
 import { deleteAllWindowMemories, fetchMemoryClearPreview } from "@/lib/memory-api";
 import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
-import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+} from "@/lib/optional-widget-i18n";
+import {
+  liveCodingSessionSentenceKey,
+  type LiveCodingSessionMemoryHold,
+} from "@/lib/live-coding-session";
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 
 interface ConfirmDeleteAllProps {
@@ -67,7 +74,23 @@ function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps)
   );
 }
 
-type ClearState = "idle" | "loading" | "deleting" | "deleted" | "deleted-held" | "empty";
+type ClearState =
+  "idle" | "loading" | "deleting" | "deleted" | "deleted-held" | "deleted-maybe-held" | "empty";
+
+const DELETED_STATES: Readonly<Record<LiveCodingSessionMemoryHold, ClearState>> = {
+  certain: "deleted-held",
+  possible: "deleted-maybe-held",
+};
+
+/** A running Coding task holds, or may hold, what it already received: the confirmation says so. */
+function deletedState(hold: LiveCodingSessionMemoryHold | undefined): ClearState {
+  return hold === undefined ? "deleted" : DELETED_STATES[hold];
+}
+
+function liveSessionHoldOf(state: ClearState): LiveCodingSessionMemoryHold | undefined {
+  if (state === "deleted-held") return "certain";
+  return state === "deleted-maybe-held" ? "possible" : undefined;
+}
 
 interface ClearControls {
   readonly state: ClearState;
@@ -107,8 +130,7 @@ function useClearMemoryWindow(t: ReturnType<typeof useOptionalWidgetTranslate>):
     setError(null);
     try {
       const cleared = await deleteAllWindowMemories(revision);
-      // A running Coding task keeps what it already received: the confirmation says so.
-      setState(cleared.liveCodingSessionKeeps === true ? "deleted-held" : "deleted");
+      setState(deletedState(cleared.liveCodingSessionKeeps));
     } catch (cause) {
       setError(explainMemoryFailure(cause, "delete", t));
       setState("idle");
@@ -157,13 +179,26 @@ export function DeleteAllMemories(): ReactNode {
           {error}
         </p>
       )}
-      {(state === "deleted" || state === "deleted-held") && (
-        <output>
-          {t("memoria.deletedAll")}
-          {state === "deleted-held" ? ` ${t("memory.liveCodingSessionKeepsMany")}` : null}
-        </output>
+      {(state === "deleted" || liveSessionHoldOf(state) !== undefined) && (
+        <DeletedAllOutput hold={liveSessionHoldOf(state)} t={t} />
       )}
       {state === "empty" && <output>{t("memoria.nothingToDelete")}</output>}
     </div>
+  );
+}
+
+function DeletedAllOutput({
+  hold,
+  t,
+}: {
+  readonly hold: LiveCodingSessionMemoryHold | undefined;
+  readonly t: OptionalWidgetTranslate;
+}): ReactNode {
+  const sentence = liveCodingSessionSentenceKey(hold, true);
+  return (
+    <output>
+      {t("memoria.deletedAll")}
+      {sentence === undefined ? null : ` ${t(sentence)}`}
+    </output>
   );
 }

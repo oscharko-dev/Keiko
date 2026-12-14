@@ -42,11 +42,13 @@ import {
   type CodingSessionContinuity,
 } from "./codingSessionContinuity.js";
 import { retainedSessionKey, type RetainedSessionStore } from "./opencodeSessionRetention.js";
+import { CodingRunMemoryLedger } from "./codingRuntimeProjectMemory.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import { createInMemoryRuntimeCapabilityStore } from "./runtimeCapabilityStore.js";
 import type {
   CodingWorkbenchRuntimeEvent,
   McpServerDefinition,
+  MemoryId,
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
@@ -13556,6 +13558,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     function memoryWorld(holds: boolean): {
       readonly world: ReturnType<typeof continuedWorld>;
       readonly asked: (readonly MemoryScope[])[];
+      readonly ledger: CodingRunMemoryLedger;
     } {
       const asked: (readonly MemoryScope[])[] = [];
       const world = continuedWorld({
@@ -13569,24 +13572,37 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
           memoryProvenance: { memories: [held], complete: true },
         },
       });
+      // The real ledger: the run's own provenance is what it inherited and what it received.
+      const ledger = new CodingRunMemoryLedger();
       world.continuity.service.useMemory({
-        heldByLiveRun: (): boolean => false,
-        provenanceOf: () => ({ memories: [received], complete: true }),
+        heldByLiveRun: (memoryIds) => ledger.liveRunHolds(memoryIds),
+        provenanceOf: (runId) => ledger.provenance(runId),
+        inherit: (runId, scopes, provenance): void => {
+          ledger.inherit(runId, scopes, provenance);
+        },
         holds: (_memories, scopes): boolean => {
           asked.push(scopes);
           return holds;
         },
       });
       world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
-      return { world, asked };
+      return { world, asked, ledger };
     }
 
     it("continues while it holds and retains it together with what the run received", async () => {
-      const { world, asked } = memoryWorld(true);
+      const { world, asked, ledger } = memoryWorld(true);
       const fixture = await startBridgeFixture(facade(), undefined, {
         ...tools,
         continuity: { ...world.continuity, memoryScopes: [scope] },
       });
+      // The continued session holds the retained text from the start: a Forget now says so.
+      expect(ledger.liveRunHolds([held.memoryId])).toBe("certain");
+      ledger.record(
+        FIXTURE_RUN_ID,
+        [scope],
+        new Map([[received.memoryId as MemoryId, received.bodySha256]]),
+        "recall",
+      );
 
       await fixture.runtime.manager.stop(FIXTURE_RUN_ID, "succeeded");
 

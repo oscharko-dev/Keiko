@@ -198,7 +198,6 @@ describe("seeding a run's database from a task's retained entry", () => {
       databaseBytes: 2048,
       messageCount: 9,
       ageMs: 4000,
-      memoryProvenance: { memories: [], complete: true },
     });
     expect(h.calls.checkouts).toEqual([
       {
@@ -400,6 +399,7 @@ const WORKSPACE_SCOPE: MemoryScope = { kind: "workspace", workspaceId: "workspac
 interface MemoryFake {
   readonly memory: SessionMemoryContinuity;
   readonly asked: { memories: readonly RetainedMemoryUse[]; scopes: readonly MemoryScope[] }[];
+  readonly inherited: { runId: string; provenance: RetainedMemoryProvenance }[];
 }
 
 function memoryFake(
@@ -407,11 +407,16 @@ function memoryFake(
   provenance: RetainedMemoryProvenance = { memories: [], complete: true },
 ): MemoryFake {
   const asked: MemoryFake["asked"] = [];
+  const inherited: MemoryFake["inherited"] = [];
   return {
     asked,
+    inherited,
     memory: {
-      heldByLiveRun: (): boolean => false,
+      heldByLiveRun: (): undefined => undefined,
       provenanceOf: () => provenance,
+      inherit: (runId, _scopes, held): void => {
+        inherited.push({ runId, provenance: held });
+      },
       holds: (memories, scopes): boolean => {
         asked.push({ memories, scopes });
         return holds;
@@ -425,6 +430,7 @@ function memoryResume(
   provenance: RetainedMemoryProvenance | undefined,
   fake: MemoryFake | undefined,
   scopes: readonly MemoryScope[],
+  intent: ContinuityIntent = RESUME,
 ): { h: Harness; runRoot: string; result: ReturnType<typeof seedContinuation> } {
   const h = harness({
     results: {
@@ -439,7 +445,7 @@ function memoryResume(
     },
   });
   if (fake !== undefined) h.service.useMemory(fake.memory);
-  h.service.declare(RUN, RESUME);
+  h.service.declare(RUN, intent);
   const runRoot = tempRoot();
   mkdirSync(join(runRoot, "state"), { recursive: true });
   realisticDatabase(join(runRoot, "state", "opencode.db"));
@@ -450,15 +456,23 @@ function memoryResume(
 describe("continuing a retained session only while its memory text still holds", () => {
   const holding = { memories: [USED], complete: true };
 
-  it("continues when every memory the session holds still reads unchanged in this run's scopes", () => {
-    const fake = memoryFake(true);
-    const { h, runRoot, result } = memoryResume(holding, fake, [WORKSPACE_SCOPE]);
+  it.each([
+    ["resume", RESUME],
+    ["fork", { kind: "fork", sourceTaskId: "source-task", boundary: { kind: "end" } }],
+  ] as const)(
+    "a %s continues while every memory the session holds still reads unchanged in this run's scopes",
+    (_case, intent) => {
+      const fake = memoryFake(true);
+      const { h, runRoot, result } = memoryResume(holding, fake, [WORKSPACE_SCOPE], intent);
 
-    expect(result).toMatchObject({ sessionId: SESSION, memoryProvenance: holding });
-    expect(fake.asked).toEqual([{ memories: [USED], scopes: [WORKSPACE_SCOPE] }]);
-    expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(true);
-    expect(lines(h)).toEqual([]);
-  });
+      expect(result).toMatchObject({ sessionId: SESSION });
+      expect(fake.asked).toEqual([{ memories: [USED], scopes: [WORKSPACE_SCOPE] }]);
+      // The continued session holds that text from the run's start: Memory names it as the run's own.
+      expect(fake.inherited).toEqual([{ runId: location().runId, provenance: holding }]);
+      expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(true);
+      expect(lines(h)).toEqual([]);
+    },
+  );
 
   it("continues a session that never held memory text, even with Memory off for this run", () => {
     const fake = memoryFake(false);
@@ -478,6 +492,7 @@ describe("continuing a retained session only while its memory text still holds",
 
     expect(result).toBeUndefined();
     expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
+    expect(fake?.inherited ?? []).toEqual([]);
     expect(h.outcomes).toEqual([{ kind: "fresh", reason: "memory-withdrawn" }]);
     expect(lines(h)).toMatchObject([
       { action: "resume", outcome: "fresh", reason: "memory-withdrawn" },
@@ -498,20 +513,14 @@ describe("continuing a retained session only while its memory text still holds",
     expect(h.outcomes).toEqual([{ kind: "fresh", reason: "memory-provenance-unknown" }]);
   });
 
-  it("retains what the seeded session held together with what this run received", () => {
+  it("retains the memory text Memory names for the run, inherited and received alike", () => {
     const received: RetainedMemoryUse = { memoryId: "mem-2", bodySha256: "b".repeat(64) };
     const h = harness();
-    h.service.useMemory(memoryFake(true, { memories: [received, USED], complete: true }).memory);
+    h.service.useMemory(memoryFake(true, { memories: [USED, received], complete: true }).memory);
 
     retainSettledRun(
       h.context,
-      {
-        runId: RUN,
-        runRoot: "/run/root",
-        workspaceRoot: WORKSPACE,
-        sessionId: SESSION,
-        inheritedMemoryProvenance: holding,
-      },
+      { runId: RUN, runRoot: "/run/root", workspaceRoot: WORKSPACE, sessionId: SESSION },
       "succeeded",
     );
 
@@ -679,7 +688,6 @@ function continuation(intent: RunContinuation["intent"]): RunContinuation {
     databaseBytes: 1,
     messageCount: 1,
     ageMs: 0,
-    memoryProvenance: { memories: [], complete: true },
   };
 }
 

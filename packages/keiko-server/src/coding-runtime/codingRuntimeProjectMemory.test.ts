@@ -501,11 +501,89 @@ describe("CodingRunMemoryLedger", () => {
     ledger.record("settled", scopes, ids(1, "settled"), "start");
     ledger.settle("settled");
 
-    expect(ledger.liveRunHolds(["live-0"])).toBe(true);
-    expect(ledger.liveRunHolds(["other", "live-0"])).toBe(true);
-    expect(ledger.liveRunHolds(["settled-0"])).toBe(false);
-    expect(ledger.liveRunHolds(["unknown"])).toBe(false);
-    expect(ledger.liveRunHolds([])).toBe(false);
+    expect(ledger.liveRunHolds(["live-0"])).toBe("certain");
+    expect(ledger.liveRunHolds(["other", "live-0"])).toBe("certain");
+    expect(ledger.liveRunHolds(["settled-0"])).toBeUndefined();
+    expect(ledger.liveRunHolds(["unknown"])).toBeUndefined();
+    expect(ledger.liveRunHolds([])).toBeUndefined();
+  });
+
+  it("a live run that continued a retained session holds what that session held", () => {
+    const ledger = new CodingRunMemoryLedger();
+    const inherited = { memoryId: "m-old", bodySha256: "f".repeat(64) };
+    // Run 2 continues run 1's retained session and has not received the memory again itself.
+    ledger.inherit("run-2", scopes, { memories: [inherited], complete: true });
+
+    expect(ledger.liveRunHolds(["m-old"])).toBe("certain");
+    expect(ledger.provenance("run-2")).toEqual({ memories: [inherited], complete: true });
+    ledger.settle("run-2");
+    expect(ledger.liveRunHolds(["m-old"])).toBeUndefined();
+  });
+
+  it("names inherited and received text together as the run's provenance", () => {
+    const ledger = new CodingRunMemoryLedger();
+    const inherited = { memoryId: "m-old", bodySha256: "f".repeat(64) };
+    ledger.inherit("run-2", scopes, { memories: [inherited], complete: true });
+    ledger.record("run-2", scopes, ids(1), "recall");
+
+    expect(ledger.provenance("run-2")).toEqual({
+      memories: [inherited, { memoryId: "m-0", bodySha256: "d".repeat(64) }],
+      complete: true,
+    });
+    // Inherited text alone is not a use the person's run list shows.
+    expect([...(ledger.run("run-2")?.used.keys() ?? [])]).toEqual(["m-0"]);
+  });
+
+  it("an incomplete inherited provenance makes the run's own incomplete", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.inherit("run-2", scopes, { memories: [], complete: false });
+    expect(ledger.provenance("run-2")).toEqual({ memories: [], complete: false });
+    ledger.inherit("run-3", scopes, { memories: [], complete: true });
+    expect(ledger.run("run-3")).toBeUndefined();
+  });
+
+  it("an inherited provenance past the bound is cut, so the run cannot name all of it", () => {
+    const ledger = new CodingRunMemoryLedger();
+    const memories = [...ids(129).entries()].map(([memoryId, bodySha256]) => ({
+      memoryId,
+      bodySha256,
+    }));
+    ledger.inherit("run-2", scopes, { memories, complete: true });
+    expect(ledger.provenance("run-2")).toMatchObject({ complete: false });
+  });
+
+  it("says a live run may hold a memory when its provenance cannot name all its text", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("live", scopes, new Map(), "recall", true);
+
+    expect(ledger.liveRunHolds(["m-unnamed"])).toBe("possible");
+    ledger.record("named", scopes, new Map([["m-unnamed" as MemoryId, "a".repeat(64)]]), "start");
+    expect(ledger.liveRunHolds(["m-unnamed"])).toBe("certain");
+    ledger.settle("live");
+    ledger.settle("named");
+    expect(ledger.liveRunHolds(["m-unnamed"])).toBeUndefined();
+  });
+
+  it("says a live run may hold a memory once more versions reached it than it can name", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("cut", scopes, ids(128), "recall");
+    expect(ledger.liveRunHolds(["elsewhere"])).toBeUndefined();
+    ledger.record("cut", scopes, new Map([["m-0" as MemoryId, "e".repeat(64)]]), "recall");
+    expect(ledger.liveRunHolds(["elsewhere"])).toBe("possible");
+  });
+
+  it("says a live run may hold a memory when it gave way before it settled", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("crashed", scopes, ids(1, "crashed"), "start");
+    for (let run = 0; run < 256; run += 1) {
+      ledger.record(`live-${String(run)}`, scopes, ids(1, `live-${String(run)}`), "start");
+    }
+    expect(ledger.run("crashed")).toBeUndefined();
+
+    expect(ledger.liveRunHolds(["crashed-0"])).toBe("possible");
+    ledger.settle("crashed");
+    for (let run = 0; run < 256; run += 1) ledger.settle(`live-${String(run)}`);
+    expect(ledger.liveRunHolds(["crashed-0"])).toBeUndefined();
   });
 
   it("cannot name a run's memory text once more versions reached it than provenance keeps", () => {

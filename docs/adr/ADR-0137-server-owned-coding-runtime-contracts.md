@@ -3630,8 +3630,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 - **A retained session continues only while its memory text still holds.** OpenCode replays a
   session's earlier tool results and context, and its history cannot be scrubbed through public
   surfaces. So the retained entry's manifest records the memory text the session holds, by memory
-  id and body digest (at most 128, merged across continuations; a cut run list or a run dropped
-  from the ledger makes it incomplete). A resume or fork, a scheduled wake included, continues only
+  id and body digest (at most 128; a cut run list or a run dropped from the ledger makes it
+  incomplete). The run-memory ledger is the one answer to what a run's session holds: a continued
+  run inherits its seeded session's provenance at seeding, and its own provenance is that plus what
+  it received since; retention reads only that. A resume or fork, a scheduled wake included, continues only
   when that provenance is complete and every named memory is still accepted, valid now, unchanged
   and readable in the scopes the run's start chose, with Memory on. Otherwise the copy is removed
   and the run starts a fresh session with the task's history context (`memory-withdrawn`,
@@ -3639,8 +3641,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
   `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
   context notice. A follow-up inside a session that is still running is not re-seeded; the check
-  applies where a session is continued. So a Forget never promises more than holds: when a run that
-  has not ended received a forgotten memory (the run-memory ledger's `liveRunHolds`), every Forget
-  response (Memory window delete, forget, delete everything, the chat's "Vergiss das") carries
-  `liveCodingSessionKeeps`, and the person reads that the running task keeps what it already
-  received until its run ends and that its next continuation starts fresh.
+  applies where a session is continued. So a Forget never promises more than holds: the
+  run-memory ledger's `liveRunHolds` reads the provenance of every run that has not ended, and
+  every Forget response (Memory window delete, forget, delete everything, the chat's "Vergiss das")
+  carries `liveCodingSessionKeeps`: `certain` when a live run's provenance names a forgotten
+  memory, `possible` when a live run's provenance is incomplete or a run gave way before it
+  settled. The person reads that the running task keeps (or may keep) what it already received
+  until its run ends and that its next continuation starts fresh.

@@ -1,6 +1,7 @@
 "use client";
 
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
+import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
   applyChatReadConsent,
   applyChatToolExchange,
@@ -1741,7 +1742,9 @@ export interface UseChatSessionResult {
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly clearLatestMemory: () => void;
   /** True when a running Coding task keeps what it already received from the memory. */
-  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
 }
 
 function acknowledgedGroundedRefreshChat(
@@ -3910,20 +3913,23 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [memoryBudgetTokens, memoryEnabled, memoryMode],
   );
 
-  const forgetMemoryAction = useCallback(async (memoryId: string): Promise<boolean> => {
-    const forgotten = await forgetMemory(memoryId as MemoryId);
-    setLatestMemory((previous) =>
-      previous === undefined
-        ? previous
-        : {
-            ...previous,
-            actions: previous.actions.filter(
-              (action) => !(action.kind === "forget" && action.memoryId === memoryId),
-            ),
-          },
-    );
-    return forgotten.liveCodingSessionKeeps === true;
-  }, []);
+  const forgetMemoryAction = useCallback(
+    async (memoryId: string): Promise<LiveCodingSessionMemoryHold | undefined> => {
+      const forgotten = await forgetMemory(memoryId as MemoryId);
+      setLatestMemory((previous) =>
+        previous === undefined
+          ? previous
+          : {
+              ...previous,
+              actions: previous.actions.filter(
+                (action) => !(action.kind === "forget" && action.memoryId === memoryId),
+              ),
+            },
+      );
+      return forgotten.liveCodingSessionKeeps;
+    },
+    [],
+  );
 
   // Single update site so the ref + state never drift. The ref is the source
   // for concurrent-call gating; the state is the source for renders.

@@ -8,6 +8,7 @@ import type {
   MemoryWorkflowContext,
   MemoryWorkspaceId,
 } from "@oscharko-dev/keiko-contracts";
+import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
@@ -67,6 +68,9 @@ interface RunMemoryUse {
   receivedCut: boolean;
 }
 
+/** How surely a run that has not settled still holds a memory's text. */
+export type LiveRunMemoryHold = LiveCodingSessionMemoryHold;
+
 /**
  * Which memories each recent run used and how, with the scopes the run read them in. The first use
  * of a memory names how it came: a later recall of a start-context memory stays "start". A run
@@ -80,6 +84,10 @@ export class CodingRunMemoryLedger {
   readonly #droppedWithUse = new Set<string>();
   /** A dropped run gave way beyond the bound: any run the ledger no longer knows is unknown. */
   #droppedBeyondBound = false;
+  /** Runs dropped with uses before they settled: they may still be running with that text. */
+  readonly #droppedLive = new Set<string>();
+  /** A run dropped before it settled gave way beyond the bound: any live run may hold any memory. */
+  #droppedLiveBeyondBound = false;
 
   record(
     runId: string,
@@ -89,17 +97,8 @@ export class CodingRunMemoryLedger {
     unnamed = false,
   ): void {
     if (received.size === 0 && !unnamed) return;
-    const run: RunMemoryUse = this.#runs.get(runId) ?? {
-      scopes: [...scopes],
-      used: new Map<MemoryId, ReceivedMemory>(),
-      partial: false,
-      unnamed: false,
-      received: new Map<string, RetainedMemoryUse>(),
-      receivedCut: false,
-    };
+    const run = this.#touch(runId, scopes);
     if (unnamed) run.unnamed = true;
-    this.#runs.delete(runId);
-    this.#runs.set(runId, run);
     for (const [memoryId, bodySha256] of received) {
       keepReceivedVersion(run, memoryId, bodySha256);
       const earlier = run.used.get(memoryId);
@@ -120,11 +119,31 @@ export class CodingRunMemoryLedger {
   }
 
   /**
+   * The run continues a retained session: that session's memory text is in the run's context before
+   * the run receives anything itself, so the run holds it from its start (#4698 review). An
+   * incomplete provenance makes the run's own incomplete.
+   */
+  inherit(
+    runId: string,
+    scopes: readonly MemoryScope[],
+    provenance: RetainedMemoryProvenance,
+  ): void {
+    if (provenance.complete && provenance.memories.length === 0) return;
+    const run = this.#touch(runId, scopes);
+    if (!provenance.complete) run.unnamed = true;
+    for (const { memoryId, bodySha256 } of provenance.memories) {
+      keepReceivedVersion(run, memoryId as MemoryId, bodySha256);
+    }
+    this.#evict();
+  }
+
+  /**
    * The run ended: from now on its list may give way to newer runs'. A run may end before any use
    * of it is recorded (a receipt committed late, or none at all): it is still settled, so a use
    * recorded afterwards never makes it count as live. Settled ids are bounded like the runs.
    */
   settle(runId: string): void {
+    this.#droppedLive.delete(runId);
     this.#settled.delete(runId);
     this.#settled.add(runId);
     this.#evict();
@@ -153,13 +172,37 @@ export class CodingRunMemoryLedger {
     return { memories, complete: !run.partial && !run.unnamed && !run.receivedCut };
   }
 
-  /** Whether a run that has not settled received one of these memories. */
-  liveRunHolds(memoryIds: readonly string[]): boolean {
-    for (const [runId, run] of this.#runs) {
+  /**
+   * Whether a run that has not settled holds one of these memories, read from the same provenance
+   * continuation reads: "certain" when one names it, "possible" when a live run's provenance cannot
+   * name all its memory text, or a run gave way before it settled (#4698 review).
+   */
+  liveRunHolds(memoryIds: readonly string[]): LiveRunMemoryHold | undefined {
+    if (memoryIds.length === 0) return undefined;
+    const wanted = new Set(memoryIds);
+    let hold: LiveRunMemoryHold | undefined =
+      this.#droppedLive.size > 0 || this.#droppedLiveBeyondBound ? "possible" : undefined;
+    for (const runId of this.#runs.keys()) {
       if (this.#settled.has(runId)) continue;
-      if (memoryIds.some((memoryId) => run.used.has(memoryId as MemoryId))) return true;
+      const { memories, complete } = this.provenance(runId);
+      if (memories.some(({ memoryId }) => wanted.has(memoryId))) return "certain";
+      if (!complete) hold = "possible";
     }
-    return false;
+    return hold;
+  }
+
+  #touch(runId: string, scopes: readonly MemoryScope[]): RunMemoryUse {
+    const run: RunMemoryUse = this.#runs.get(runId) ?? {
+      scopes: [...scopes],
+      used: new Map<MemoryId, ReceivedMemory>(),
+      partial: false,
+      unnamed: false,
+      received: new Map<string, RetainedMemoryUse>(),
+      receivedCut: false,
+    };
+    this.#runs.delete(runId);
+    this.#runs.set(runId, run);
+    return run;
   }
 
   #evict(): void {
@@ -182,10 +225,17 @@ export class CodingRunMemoryLedger {
 
   #forget(runId: string): void {
     const run = this.#runs.get(runId);
-    if (run !== undefined && (run.used.size > 0 || run.unnamed)) {
+    if (run !== undefined && (run.received.size > 0 || run.unnamed)) {
       // Past the bound the oldest marker gives way, so absence no longer proves "no memory".
       if (boundedAdd(this.#droppedWithUse, runId, RUN_LEDGER_DROPPED_MAX)) {
         this.#droppedBeyondBound = true;
+      }
+      // A run that gave way before it settled may still be running with that text.
+      if (
+        !this.#settled.has(runId) &&
+        boundedAdd(this.#droppedLive, runId, RUN_LEDGER_DROPPED_MAX)
+      ) {
+        this.#droppedLiveBeyondBound = true;
       }
     }
     this.#runs.delete(runId);
@@ -408,6 +458,9 @@ export function createCodingRuntimeProjectMemoryPort(
     },
     sessionContinuity: {
       provenanceOf: (runId) => ledger.provenance(runId),
+      inherit: (runId, scopes, provenance): void => {
+        ledger.inherit(runId, scopes, provenance);
+      },
       heldByLiveRun: (memoryIds) => ledger.liveRunHolds(memoryIds),
       holds: (memories, scopes) => memoriesStillHold(input, memories, scopes),
     },

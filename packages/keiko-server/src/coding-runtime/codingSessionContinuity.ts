@@ -9,12 +9,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import type { CodingWorkbenchFreshSessionReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   createRetainedSessionStore,
-  RETAINED_MEMORY_PROVENANCE_MAX,
   retainedSessionKey,
   type RetainedMemoryProvenance,
   type RetainedMemoryUse,
@@ -98,36 +98,26 @@ export const NO_MEMORY_PROVENANCE: RetainedMemoryProvenance = Object.freeze({
   complete: true,
 });
 
-const UNKNOWN_MEMORY_PROVENANCE: RetainedMemoryProvenance = Object.freeze({
-  memories: [],
-  complete: false,
-});
-
 /** What Memory tells continuity: what a run received, and whether that text may continue. */
 export interface SessionMemoryContinuity {
-  /** The memory text a run received, as far as Keiko can name it. */
+  /**
+   * The memory text a run's session holds, as far as Keiko can name it: what a continued session
+   * held at the run's start and what the run received since.
+   */
   readonly provenanceOf: (runId: string) => RetainedMemoryProvenance;
-  /** Whether a run that has not ended received one of these memories. */
-  readonly heldByLiveRun: (memoryIds: readonly string[]) => boolean;
+  /** The run continues a retained session that holds this memory text. */
+  readonly inherit: (
+    runId: string,
+    scopes: readonly MemoryScope[],
+    provenance: RetainedMemoryProvenance,
+  ) => void;
+  /** Whether a run that has not ended holds one of these memories, surely or possibly. */
+  readonly heldByLiveRun: (memoryIds: readonly string[]) => LiveCodingSessionMemoryHold | undefined;
   /** Every memory still reads, unchanged and valid, within these scopes, with Memory switched on. */
   readonly holds: (
     memories: readonly RetainedMemoryUse[],
     scopes: readonly MemoryScope[],
   ) => boolean;
-}
-
-/** Both sessions' memories; an incomplete side, or more than the bound, makes the whole unknown. */
-export function mergedMemoryProvenance(
-  first: RetainedMemoryProvenance,
-  second: RetainedMemoryProvenance,
-): RetainedMemoryProvenance {
-  if (!first.complete || !second.complete) return UNKNOWN_MEMORY_PROVENANCE;
-  const byUse = new Map<string, RetainedMemoryUse>();
-  for (const use of [...first.memories, ...second.memories]) {
-    byUse.set(`${use.memoryId}\u0000${use.bodySha256}`, use);
-  }
-  if (byUse.size > RETAINED_MEMORY_PROVENANCE_MAX) return UNKNOWN_MEMORY_PROVENANCE;
-  return { memories: [...byUse.values()], complete: true };
 }
 
 /**

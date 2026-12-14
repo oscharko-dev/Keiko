@@ -2,6 +2,7 @@
 // loads its list and editing routes lazily to keep them out of the initial desktop bundle.
 
 import { bffFetchJson } from "./http";
+import type { LiveCodingSessionMemoryHold } from "./live-coding-session";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
 import type {
   CodingWorkbenchMode,
@@ -14,8 +15,8 @@ export interface MemoryForgetResponse {
   readonly memoryId?: string;
   readonly memoryIds: readonly string[];
   readonly count: number;
-  /** A Coding run that is still live received a forgotten memory and keeps it until it ends. */
-  readonly liveCodingSessionKeeps?: true;
+  /** A Coding run that is still live holds, or may hold, a forgotten memory until it ends. */
+  readonly liveCodingSessionKeeps?: LiveCodingSessionMemoryHold;
 }
 
 // Thin delegation to the shared BFF scaffold, kept as a named private generic so the

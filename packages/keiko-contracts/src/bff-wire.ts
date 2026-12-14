@@ -1392,6 +1392,12 @@ export interface ConversationMemoryContextWire {
   readonly profileRetrievedCount?: number;
 }
 
+/**
+ * Whether a Coding run that is still live holds a forgotten memory's text: `certain` when its
+ * provenance names the memory, `possible` when that provenance cannot name all its memory text.
+ */
+export type LiveCodingSessionMemoryHold = "certain" | "possible";
+
 export type ConversationMemoryActionWire =
   | {
       readonly kind: "candidate";
@@ -1416,9 +1422,9 @@ export type ConversationMemoryActionWire =
       readonly requiresConfirmation: boolean;
       // True when the server has already forgotten the memory, so nothing is left to confirm.
       readonly forgotten?: boolean;
-      // True when a Coding run that is still live received the memory: its running session keeps
-      // that text until it ends, and the task's next continuation starts fresh (#4698 review).
-      readonly liveCodingSessionKeeps?: true;
+      // Set when a Coding run that is still live holds, or may hold, the memory: its running session
+      // keeps that text until it ends, and the task's next continuation starts fresh (#4698 review).
+      readonly liveCodingSessionKeeps?: LiveCodingSessionMemoryHold;
     }
   | {
       readonly kind: "rejected";

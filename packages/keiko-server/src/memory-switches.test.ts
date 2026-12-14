@@ -243,7 +243,7 @@ describe("chat memory switches", () => {
   });
 
   // #4698 review: the chat's Forget says so when a running Coding task received the memory.
-  it.each([true, false])(
+  it.each(["certain", "possible", undefined] as const)(
     "tells the person in chat whether a running Coding task keeps the memory (held: %s)",
     async (held) => {
       const { deps, vault, context } = fixture();
@@ -281,7 +281,7 @@ describe("chat memory switches", () => {
           memoryId: MEMORY_ID,
           requiresConfirmation: false,
           forgotten: true,
-          ...(held ? { liveCodingSessionKeeps: true } : {}),
+          ...(held === undefined ? {} : { liveCodingSessionKeeps: held }),
         },
       ]);
     },
