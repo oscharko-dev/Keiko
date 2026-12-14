@@ -20,10 +20,68 @@ const MEMORY_OFF = {
   memoryVault: undefined,
 } as unknown as UiHandlerDeps;
 
+const RENDERED_VERSION = {
+  bodySha256: "a".repeat(64),
+  earlier: [{ memoryId: "mem-earlier", bodySha256: "b".repeat(64) }],
+};
+
+// A result as retrieval stamps it: every rendered entry and profile line carries its version.
+const VERSIONED: ConversationMemoryResultWire = {
+  ...SENT,
+  context: {
+    ...SENT.context,
+    memories: [
+      {
+        memoryId: "mem-1",
+        bodyExcerpt: "The deploy window is Tuesday.",
+        inclusionReason: "relevant",
+        sourceKind: "explicit-user-instruction",
+        sensitivity: "public",
+        confidence: 0.9,
+        status: "accepted",
+        capturedAt: 1,
+        version: RENDERED_VERSION,
+      },
+    ],
+    profile: {
+      tokens: 4,
+      entries: [{ memoryId: "mem-2", text: "Prefers pnpm.", version: RENDERED_VERSION }],
+    },
+  },
+};
+
+// Memory on; no vault to re-read, so a precomputed result passes through unfiltered.
+const MEMORY_ON = {
+  memoryVault: undefined,
+  store: { readMemoryPersonSetting: () => undefined },
+} as unknown as UiHandlerDeps;
+
+function carriesVersion(memory: ConversationMemoryResultWire): boolean {
+  return (
+    memory.context.memories.some((entry) => "version" in entry) ||
+    (memory.context.profile?.entries.some((entry) => "version" in entry) ?? false)
+  );
+}
+
+type Recall = () => Promise<ConversationMemoryResultWire>;
+const recallNothing: Recall = () => Promise.resolve(emptyMemoryResult(true));
+const recallVersioned: Recall = () => Promise.resolve(VERSIONED);
+
 describe("answerMemoryResult", () => {
+  it.each([
+    ["a precomputed result", VERSIONED, recallNothing],
+    ["a fresh recall", undefined, recallVersioned],
+  ])("never hands %s to the browser with its rendered versions", async (_name, sent, recall) => {
+    expect(carriesVersion(VERSIONED)).toBe(true);
+    const shown = await answerMemoryResult(MEMORY_ON, { enabled: true }, sent, recall);
+    expect(shown.context.memories.map((entry) => entry.memoryId)).toEqual(["mem-1"]);
+    expect(shown.context.profile?.entries).toEqual([{ memoryId: "mem-2", text: "Prefers pnpm." }]);
+    expect(carriesVersion(shown)).toBe(false);
+  });
+
   it("keeps a precomputed result the attempts sent after Memory was switched off", async () => {
     const recall = vi.fn(() => Promise.resolve(emptyMemoryResult(true)));
-    await expect(answerMemoryResult(MEMORY_OFF, { enabled: true }, SENT, recall)).resolves.toBe(
+    await expect(answerMemoryResult(MEMORY_OFF, { enabled: true }, SENT, recall)).resolves.toEqual(
       SENT,
     );
     expect(recall).not.toHaveBeenCalled();

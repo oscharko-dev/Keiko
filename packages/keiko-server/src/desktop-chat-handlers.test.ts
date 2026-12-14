@@ -2581,6 +2581,7 @@ describe("desktop chat routes", () => {
     expect(sent[0]).not.toContain("the long install checklist the long");
     expect(body).toContain(kept.id);
     expect(body).not.toContain(dropped.id);
+    expect(body).not.toContain("bodySha256");
     memoryVault.close();
   });
 
@@ -3481,6 +3482,10 @@ describe("desktop chat routes", () => {
 
     expect(sendRes.status).toBe(200);
     expect(seenRequests[0]?.messages.at(-1)?.content).toContain("All projects use pnpm");
+    // The answer names the memory without the version it was rendered from (#4698 review).
+    const sent = (await sendRes.json()) as { memory: { context: { memories: object[] } } };
+    expect(sent.memory.context.memories).toHaveLength(1);
+    expect(sent.memory.context.memories[0]).not.toHaveProperty("version");
     memoryVault.close();
   });
 
