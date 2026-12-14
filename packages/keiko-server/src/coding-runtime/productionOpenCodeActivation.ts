@@ -162,6 +162,7 @@ const CODING_RUNTIME_DEV_LANE_REFUSED_OPERATION = defineActivityLogOperation({
         "native-helper-directory-untrusted",
         "secure-read-helper-missing",
         "secure-read-helper-stale",
+        "payload-not-executable",
       ],
     },
   },
@@ -708,6 +709,8 @@ const DEV_LANE_REFUSAL_REASONS: Readonly<
   // #4359: an earlier OpenCode's package is refused, and the person is told to update Keiko.
   "payload-outdated": "runtime-outdated",
   "native-helper-directory-untrusted": "payload-tampered",
+  // The bytes are the approved ones but cannot start: not a release mismatch, a damaged install.
+  "payload-not-executable": "payload-tampered",
 });
 
 function devLaneRefusalReason(

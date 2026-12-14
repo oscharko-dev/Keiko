@@ -7,7 +7,16 @@ import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
 import type { OpenCodeRuntimeApprovalTrustedKey } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
@@ -41,7 +50,9 @@ import {
   NPM_LANE_RUNTIME_APPROVALS,
   type NpmLaneRuntimeApproval,
   type NpmLaneRuntimeSupervisorApproval,
+  type NpmLaneStepNodeApproval,
 } from "./npmLaneRuntimeApprovals.js";
+import { isRealDirectory, resolveStepNode } from "../editor/windowsStepNode.js";
 import { ripgrepBinaryName, ripgrepTargetKeyForPortableTarget } from "./ripgrepRuntime.js";
 import { SECURE_WORKSPACE_TEXT_READ_MAX_BYTES } from "./secureWorkspaceTextReadProtocol.js";
 import { OPEN_CODE_V2_PROTOCOL_SURFACE_ALGORITHM } from "./opencodeProtocolSurface.js";
@@ -78,7 +89,9 @@ export type DevLaneOpenCodeRefusalReason =
   | "payload-outdated"
   | "native-helper-directory-untrusted"
   | "secure-read-helper-missing"
-  | "secure-read-helper-stale";
+  | "secure-read-helper-stale"
+  // An npm copy whose OpenCode or secure-read helper lacks its execute permission (macOS, Linux).
+  | "payload-not-executable";
 
 /** Which digest-verified, unsigned lane activated the runtime: a checkout, or an npm runtime package. */
 export type DevLaneName = "dev-checkout" | "npm-runtime-package";
@@ -219,7 +232,7 @@ export function discoverNpmLaneOpenCode(
   if (approval === undefined) return { outcome: "inactive" };
   const log = input.activityLog ?? processServerLogSink();
   try {
-    const packageRoots = npmLaneRuntimePackageRoots(input.env, approval.packageName);
+    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
     const judged = packageRoots.map((packageRoot) =>
       judgeNpmLaneRuntimePackage({
         runtimeRoot: join(packageRoot, NPM_LANE_RUNTIME_DIR),
@@ -288,25 +301,54 @@ function admittedSupervisorPath(
 }
 
 /**
- * The first copy's supervisor that is admitted. A copy whose check cannot read (a permission
- * error, a file removed while it was judged) is not a match: it is reported body-free and the next
- * copy is judged; with none left the discovery refuses.
+ * Every copy's supervisor that is admitted, nearest first. A copy whose check cannot read (a
+ * permission error, a file removed while it was judged) is not a match: it is reported body-free
+ * and the next copy is judged.
  */
-function firstMatchingSupervisor(
+function matchingSupervisors(
   input: DevLaneOpenCodeDiscoveryInput,
   packageRoots: readonly string[],
   target: DevLaneOpenCodeTarget,
   pin: NpmLaneRuntimeSupervisorApproval,
-): string | undefined {
+): readonly string[] {
+  const admitted: string[] = [];
   for (const packageRoot of packageRoots) {
     try {
       const path = admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin);
-      if (path !== undefined) return path;
+      if (path !== undefined) admitted.push(path);
     } catch (error) {
       reportDiscoveryFailure(input, error);
     }
   }
-  return undefined;
+  return admitted;
+}
+
+/**
+ * The supervisor that serves: when the approval pins a step Node.js and more than one copy's
+ * supervisor is admitted, the nearest copy whose step Node.js also passes the same attestation the
+ * step path makes ({@link resolveStepNode}), so a copy with an incomplete `step-node/` never masks
+ * one that carries both pinned binaries (#4698 review). Without such a copy the nearest admitted
+ * supervisor serves, and steps run as they did without the patched Node.js. The probe hashes each
+ * candidate's step Node.js because only the digest proves the pinned build, and it runs only when
+ * there is a choice to make; a step Node.js that cannot be read is reported, which is true evidence
+ * whichever copy serves.
+ */
+function preferredSupervisor(
+  input: DevLaneOpenCodeDiscoveryInput,
+  admitted: readonly string[],
+  stepNodePin: NpmLaneStepNodeApproval | undefined,
+): string | undefined {
+  if (stepNodePin === undefined || admitted.length < 2) return admitted[0];
+  const complete = admitted.find(
+    (supervisorPath) =>
+      resolveStepNode({
+        supervisorPath,
+        pin: stepNodePin,
+        isDirectory: isRealDirectory,
+        correlationId: input.correlationId,
+      }).outcome === "patched",
+  );
+  return complete ?? admitted[0];
 }
 
 function reportDiscoveryFailure(input: DevLaneOpenCodeDiscoveryInput, error: unknown): void {
@@ -330,14 +372,15 @@ export function discoverNpmLaneRuntimeSupervisor(
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
   try {
-    const packageRoots = npmLaneRuntimePackageRoots(input.env, approval.packageName);
+    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
     if (packageRoots.length === 0) return { outcome: "inactive" };
     const pin = approval.runtimeSupervisor;
     if (pin === undefined) return { outcome: "refused" };
-    // Every installed copy is judged against the same compiled supervisor pin, layout and bytes, so
-    // the first copy whose supervisor matches serves; a damaged or unreadable nearest copy never
-    // hides a later one that matches. The step attests the bytes it executes again (time of use).
-    const path = firstMatchingSupervisor(input, packageRoots, target, pin);
+    // Every installed copy is judged against the same compiled supervisor pin, layout and bytes; a
+    // damaged or unreadable nearest copy never hides a later one that matches. The step attests the
+    // bytes it executes again (time of use).
+    const admitted = matchingSupervisors(input, packageRoots, target, pin);
+    const path = preferredSupervisor(input, admitted, approval.stepNode);
     return path === undefined
       ? { outcome: "refused" }
       : { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes };
@@ -371,17 +414,45 @@ export function npmLaneRuntimePackageExpected(
  * beside Keiko; both are found, and each is judged on its own (#4698 review).
  */
 function npmLaneRuntimePackageRoots(
-  env: NodeJS.ProcessEnv,
+  input: DevLaneOpenCodeDiscoveryInput,
   packageName: string,
 ): readonly string[] {
-  const keikoRoot = productionUpdateFacts(env).packageRoot;
+  const keikoRoot = productionUpdateFacts(input.env).packageRoot;
   if (keikoRoot === undefined) return [];
   const lookup = createRequire(join(keikoRoot, "package.json")).resolve.paths(packageName) ?? [];
-  const roots = lookup
-    .map((directory) => join(directory, packageName, "package.json"))
-    .filter((candidate) => existsSync(candidate))
-    .map((manifest) => realpathSync(dirname(manifest)));
-  return [...new Set(roots)];
+  const roots: string[] = [];
+  for (const directory of lookup) {
+    const root = installedPackageRoot(input, join(directory, packageName));
+    if (root !== undefined && !roots.includes(root)) roots.push(root);
+  }
+  return roots;
+}
+
+/**
+ * One lookup candidate's real package root, or none. Existence and the real path are two reads, so
+ * npm may remove or replace a copy between them: a copy that vanished is simply not installed, and
+ * any other failure is reported body-free while the remaining copies are still judged (#4698
+ * review).
+ */
+function installedPackageRoot(
+  input: DevLaneOpenCodeDiscoveryInput,
+  candidate: string,
+): string | undefined {
+  try {
+    if (!existsSync(join(candidate, "package.json"))) return undefined;
+    return realpathSync(candidate);
+  } catch (error) {
+    if (!isNotFoundError(error)) reportDiscoveryFailure(input, error);
+    return undefined;
+  }
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ENOTDIR")
+  );
 }
 
 /** How one installed runtime package was judged, and the signed pin its approval carried. */
@@ -605,9 +676,42 @@ function selectNpmLanePackage(
   const helperMatches =
     sha256FileSync(helperPath) === approval.helperSha256 &&
     statSync(helperPath).size === approval.helperSizeBytes;
-  return helperMatches
+  if (!helperMatches) return { ok: false, refusal: "secure-read-helper-stale" };
+  const launched = [join(runtimeRoot, SIDECAR_NAME, payload.sidecar.executablePath), helperPath];
+  const refusal = launchRefusal(target, launched);
+  return refusal === undefined
     ? { ok: true, payload, helper: approval, helperPath }
-    : { ok: false, refusal: "secure-read-helper-stale" };
+    : { ok: false, refusal };
+}
+
+/**
+ * Whether the files an npm copy runs in place can start: `undefined` when they can, else the
+ * refusal. A digest says nothing about the mode: a copy restored with normalized modes keeps its
+ * bytes but cannot start, so it must never win the selection over a copy that runs (#4698 review);
+ * a `noexec` mount answers the same, rightly. A file removed after its digest was taken is missing,
+ * never tampered. The packer already requires these bits (scripts/build-coding-runtime-npm-package.mjs);
+ * Windows records none, so its rules are unchanged. The pinned ripgrep is judged at launch and
+ * degrades search instead of refusing the lane, so it is not checked here.
+ */
+function launchRefusal(
+  target: DevLaneOpenCodeTarget,
+  paths: readonly string[],
+): DevLaneOpenCodeRefusalReason | undefined {
+  if (target === "windows-x64") return undefined;
+  for (const path of paths) {
+    try {
+      accessSync(path, constants.X_OK);
+    } catch (error) {
+      if (isPermissionDenied(error)) return "payload-not-executable";
+      if (isNotFoundError(error)) return "payload-missing";
+      throw error;
+    }
+  }
+  return undefined;
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "EACCES";
 }
 
 function targetFromDiscoveryInput(

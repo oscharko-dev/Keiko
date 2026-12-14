@@ -11998,6 +11998,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "native-helper-directory-untrusted",
           "secure-read-helper-missing",
           "secure-read-helper-stale",
+          "payload-not-executable",
         ],
       },
     },

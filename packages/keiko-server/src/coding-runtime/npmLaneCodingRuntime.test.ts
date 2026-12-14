@@ -38,6 +38,22 @@ import {
   type NpmLaneRuntimeApproval,
 } from "./npmLaneRuntimeApprovals.js";
 
+// A listed package root vanishes (or fails) between its existence check and its real path, the way
+// npm removes or replaces a copy while discovery enumerates the installed copies.
+const realpathFailures = vi.hoisted(() => new Map<string, string>());
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const realpathSync = Object.assign(
+    (path: Parameters<typeof actual.realpathSync>[0], options?: unknown): string => {
+      const code = typeof path === "string" ? realpathFailures.get(path) : undefined;
+      if (code !== undefined) throw Object.assign(new Error(`${code}: lookup failed`), { code });
+      return actual.realpathSync(path, options as never);
+    },
+    { native: actual.realpathSync.native },
+  );
+  return { ...actual, realpathSync, default: { ...actual, realpathSync } };
+});
+
 // A listed path reads as an I/O failure while its digest is taken (a permission error or a file
 // removed while it was judged); every other path is hashed for real.
 const unreadablePaths = vi.hoisted(() => new Set<string>());
@@ -140,6 +156,7 @@ function discover(
 }
 
 afterEach(() => {
+  realpathFailures.clear();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -467,6 +484,107 @@ describe("npm-lane OpenCode discovery", () => {
     },
   );
 
+  /** A second darwin copy that npm keeps inside Keiko's own `node_modules`, nearest in lookup order. */
+  function nestedDarwinCopy(install: GlobalInstall, executableMode = 0o755): string {
+    const keikoRoot = dirname(dirname(dirname(install.env.KEIKO_CLI_BIN_PATH ?? "")));
+    const nested = join(
+      keikoRoot,
+      "node_modules",
+      "@oscharko-dev",
+      "keiko-coding-runtime-darwin-arm64",
+    );
+    write(join(nested, "package.json"), JSON.stringify({ name: PACKAGE_NAME }));
+    const payload = join(nested, "runtime", "opencode-compatible", "payload");
+    write(join(payload, "bin", "opencode"), EXECUTABLE, executableMode);
+    write(join(payload, "evidence", "LICENSE"), LICENSE);
+    write(join(payload, "evidence", "sbom.cdx.json"), SBOM);
+    write(join(nested, "runtime", "native", "keiko-secure-workspace-read"), HELPER, 0o755);
+    return nested;
+  }
+
+  // #4698 review: existence and real path are two reads; a copy npm removes between them is not
+  // installed, and the remaining copies are still judged.
+  it("judges the remaining copies when the nearest copy vanishes during enumeration", () => {
+    const install = globalInstall();
+    const nested = nestedDarwinCopy(install);
+    realpathFailures.set(nested, "ENOENT");
+    const records: ServerDiagnosticRecord[] = [];
+    try {
+      const discovery = discoverNpmLaneOpenCode({
+        env: install.env,
+        platform: "darwin",
+        arch: "arm64",
+        npmLaneApprovals: { "macos-arm64": install.approval },
+        diagnostics: { record: (record) => records.push(record) },
+      });
+      expect(discovery).toMatchObject({
+        outcome: "activated",
+        runtime: { installRoot: join(install.runtimeRoot, "opencode-compatible") },
+      });
+      // A vanished copy is the ordinary "not installed", not a failure to diagnose.
+      expect(records).toEqual([]);
+    } finally {
+      realpathFailures.clear();
+    }
+  });
+
+  it("reports a copy whose lookup fails otherwise and still judges the remaining copies", () => {
+    const install = globalInstall();
+    const nested = nestedDarwinCopy(install);
+    realpathFailures.set(nested, "EACCES");
+    const records: ServerDiagnosticRecord[] = [];
+    try {
+      const discovery = discoverNpmLaneOpenCode({
+        env: install.env,
+        platform: "darwin",
+        arch: "arm64",
+        npmLaneApprovals: { "macos-arm64": install.approval },
+        diagnostics: { record: (record) => records.push(record) },
+        correlationId: "lookup-4698",
+      });
+      expect(discovery).toMatchObject({ outcome: "activated" });
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        operation: "coding.runtime.discover",
+        correlationId: "lookup-4698",
+      });
+    } finally {
+      realpathFailures.clear();
+    }
+  });
+
+  // #4698 review: a digest says nothing about the mode; a copy that cannot start never runs.
+  it.skipIf(process.platform === "win32")(
+    "refuses a copy whose OpenCode or secure-read helper is not executable",
+    () => {
+      const install = globalInstall();
+      const opencode = join(
+        install.runtimeRoot,
+        "opencode-compatible",
+        "payload",
+        "bin",
+        "opencode",
+      );
+      chmodSync(opencode, 0o644);
+      expect(discover(install)).toEqual({ outcome: "refused", reason: "payload-not-executable" });
+      chmodSync(opencode, 0o755);
+      chmodSync(join(install.runtimeRoot, "native", "keiko-secure-workspace-read"), 0o644);
+      expect(discover(install)).toEqual({ outcome: "refused", reason: "payload-not-executable" });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "skips a non-executable nearest copy for a later copy that runs",
+    () => {
+      const install = globalInstall();
+      nestedDarwinCopy(install, 0o644);
+      expect(discover(install)).toMatchObject({
+        outcome: "activated",
+        runtime: { installRoot: join(install.runtimeRoot, "opencode-compatible") },
+      });
+    },
+  );
+
   it("never trusts a digest the runtime package supplies about itself", () => {
     const install = globalInstall();
     write(
@@ -676,6 +794,73 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       } finally {
         unreadablePaths.clear();
       }
+    });
+
+    // #4698 review: a nearest copy with a valid supervisor but an incomplete step Node.js must not
+    // mask a later copy that carries both pinned binaries.
+    describe("with a pinned step Node.js", () => {
+      const STEP_NODE = "patched-node-binary";
+      function withStepNode(approval: NpmLaneRuntimeApproval): NpmLaneRuntimeApproval {
+        return {
+          ...approval,
+          stepNode: {
+            sha256: sha256(STEP_NODE),
+            sizeBytes: STEP_NODE.length,
+            sourceSha256: "e".repeat(64),
+            patchSha256s: [],
+          },
+        };
+      }
+      function nestedCopy(install: GlobalInstall): string {
+        const keikoRoot = dirname(dirname(dirname(install.env.KEIKO_CLI_BIN_PATH ?? "")));
+        const nested = join(
+          keikoRoot,
+          "node_modules",
+          "@oscharko-dev",
+          "keiko-coding-runtime-win32-x64",
+        );
+        write(join(nested, "package.json"), JSON.stringify({ name: WINDOWS_PACKAGE }));
+        write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
+        write(join(nested, "runtime", "native", "keiko-runtime-supervisor.exe"), SUPERVISOR, 0o755);
+        return nested;
+      }
+
+      it("prefers a later copy whose supervisor and step Node.js both verify", () => {
+        const install = windowsInstall();
+        nestedCopy(install);
+        write(join(install.runtimeRoot, "step-node", "node.exe"), STEP_NODE, 0o755);
+        expect(locate(install, withStepNode(install.approval))).toMatchObject({
+          outcome: "found",
+          supervisorPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+        });
+      });
+
+      it("prefers the later complete copy over a nearest copy whose step Node.js mismatches", () => {
+        const install = windowsInstall();
+        const nested = nestedCopy(install);
+        write(join(nested, "runtime", "step-node", "node.exe"), "patched-node-bin4ry", 0o755);
+        write(join(install.runtimeRoot, "step-node", "node.exe"), STEP_NODE, 0o755);
+        expect(locate(install, withStepNode(install.approval))).toMatchObject({
+          outcome: "found",
+          supervisorPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+        });
+      });
+
+      it("keeps the nearest copy when it is complete or no copy is", () => {
+        const install = windowsInstall();
+        const nested = nestedCopy(install);
+        const nearest = join(nested, "runtime", "native", "keiko-runtime-supervisor.exe");
+        expect(locate(install, withStepNode(install.approval))).toMatchObject({
+          outcome: "found",
+          supervisorPath: nearest,
+        });
+        write(join(nested, "runtime", "step-node", "node.exe"), STEP_NODE, 0o755);
+        write(join(install.runtimeRoot, "step-node", "node.exe"), STEP_NODE, 0o755);
+        expect(locate(install, withStepNode(install.approval))).toMatchObject({
+          outcome: "found",
+          supervisorPath: nearest,
+        });
+      });
     });
 
     it("is inactive when no runtime package is installed or the host is not Windows", () => {

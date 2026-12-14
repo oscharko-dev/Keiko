@@ -6,7 +6,7 @@
 // verified one a step runs exactly as it did before, and the log says so. Closed values only: never
 // a path.
 
-import { lstatSync, readdirSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -85,6 +85,16 @@ export type StepNodeResolution =
  */
 export type StepNodeMismatch =
   "not-real-folder" | "extra-entries" | "not-ordinary-file" | "size" | "hash" | "unreadable";
+
+/**
+ * Whether a path is a real directory: not a file, not a link or junction, and reached through no
+ * linked parent, so the grant names the folder it reads.
+ */
+export function isRealDirectory(path: string): boolean {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry === undefined || !entry.isDirectory() || entry.isSymbolicLink()) return false;
+  return realpathSync.native(path).toLowerCase() === path.toLowerCase();
+}
 
 /** The pin this server carries for the Windows step Node.js. */
 export function windowsStepNodePin(): NpmLaneStepNodeApproval | undefined {

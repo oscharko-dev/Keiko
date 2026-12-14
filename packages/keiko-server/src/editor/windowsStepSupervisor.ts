@@ -5,7 +5,7 @@
 // runtime's patched Node.js (#4492) is verified here too; without a verified one the steps run as
 // they did before and the log names it, so a project that needs no Node.js is unaffected.
 
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { win32 } from "node:path";
 import {
   activityLogEvent,
@@ -45,11 +45,14 @@ import {
   type WindowsStepDriveScope,
 } from "./windowsStepDrives.js";
 import {
+  isRealDirectory,
   resolveStepNode,
   resolveStepNodeAsync,
   windowsStepNodeFor,
   windowsStepNodePin,
 } from "./windowsStepNode.js";
+
+export { isRealDirectory } from "./windowsStepNode.js";
 
 const WINDOWS_STEP_SUPERVISOR_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -344,16 +347,6 @@ export function windowsStepReadRoots(
     if (refusal !== undefined) refused[refusal] += 1;
   }
   return { roots: Object.freeze(roots), profile, refused: Object.freeze(refused) };
-}
-
-/**
- * Whether a path is a real directory: not a file, not a link or junction, and reached through no
- * linked parent, so the grant names the folder it reads.
- */
-export function isRealDirectory(path: string): boolean {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (entry === undefined || !entry.isDirectory() || entry.isSymbolicLink()) return false;
-  return realpathSync.native(path).toLowerCase() === path.toLowerCase();
 }
 
 /**
