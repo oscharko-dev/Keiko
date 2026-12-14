@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "878d219761d7c88198b43f75d121f7aeea4d95507be2e9c9da2d1074891e3d8f"
+    "catalogDigest": "b83634c25922321d29424124eafe855f701e784d7bd9a643e02c0627565efc81"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 833,
-    "proofCount": 859,
-    "resolvedProofCount": 859,
-    "failureClassCount": 448,
+    "operationCount": 834,
+    "proofCount": 860,
+    "resolvedProofCount": 860,
+    "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -524,6 +524,7 @@
         "coding-runtime.operation.refused",
         "coding-runtime.operator-decision",
         "coding-runtime.operator-plugins.admitted",
+        "coding-runtime.pause-hold",
         "coding-runtime.project-memory.context",
         "coding-runtime.prompt-inputs.settled",
         "coding-runtime.provider-policy.bound",
@@ -1066,6 +1067,7 @@
     "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
     "coding-runtime-knowledge-pod": ["tools-workflows.dependency-failure"],
+    "coding-runtime-pause-hold": ["tools-workflows.dependency-failure"],
     "coding-runtime-memory-recall": ["tools-workflows.dependency-failure"],
     "coding-runtime-signed-admission": ["tools-workflows.dependency-failure"],
     "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
@@ -2156,6 +2158,9 @@
     ],
     "coding-runtime.operator-plugins.admitted.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeOperatorPlugins.test.ts"
+    ],
+    "coding-runtime.pause-hold.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRunPauseHold.test.ts"
     ],
     "coding-runtime.project-memory.context.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"

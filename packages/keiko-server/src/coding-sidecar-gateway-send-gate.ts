@@ -23,16 +23,21 @@ export function pausableRouteDeadline(
 ): PausableRouteDeadline {
   const controller = new AbortController();
   const state = { remainingMs: deadlineMs, armedAtMs: now(), holds: 0, disposed: false };
-  let timer: NodeJS.Timeout | undefined;
+  // Each running stretch is one `AbortSignal.timeout`, the platform's own deadline primitive; a
+  // hold detaches the current stretch and a release arms a new one for the time that was left.
+  let stretch: { readonly signal: AbortSignal; readonly fire: () => void } | undefined;
+  const detach = (): void => {
+    stretch?.signal.removeEventListener("abort", stretch.fire);
+    stretch = undefined;
+  };
   const arm = (): void => {
     state.armedAtMs = now();
-    timer = setTimeout(
-      () => {
-        controller.abort(new DOMException("The route deadline elapsed.", "TimeoutError"));
-      },
-      Math.max(0, state.remainingMs),
-    );
-    timer.unref();
+    const signal = AbortSignal.timeout(Math.max(0, state.remainingMs));
+    const fire = (): void => {
+      controller.abort(signal.reason);
+    };
+    signal.addEventListener("abort", fire, { once: true });
+    stretch = { signal, fire };
   };
   const running = (): boolean => !state.disposed && !controller.signal.aborted;
   arm();
@@ -40,7 +45,7 @@ export function pausableRouteDeadline(
     signal: controller.signal,
     hold: (): (() => void) => {
       if (state.holds === 0 && running()) {
-        clearTimeout(timer);
+        detach();
         state.remainingMs -= now() - state.armedAtMs;
       }
       state.holds += 1;
@@ -54,7 +59,7 @@ export function pausableRouteDeadline(
     },
     dispose: (): void => {
       state.disposed = true;
-      clearTimeout(timer);
+      detach();
     },
   };
 }

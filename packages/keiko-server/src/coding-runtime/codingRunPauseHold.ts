@@ -239,16 +239,7 @@ export class CodingRunPauseGate {
         return holds || superseded();
       },
       heldMs: () => held.ms + held.queuedMs,
-      waitSend: async (signal): Promise<CodingRunPauseOutcome> => {
-        const startedMs = state.now();
-        const holds = (): boolean => !signal.aborted && state.holds();
-        if (holds()) await this.heldUntilWoken(holds, signal, state);
-        const outcome = !signal.aborted && state.resumed() ? "resumed" : "ended";
-        const ms = Math.max(0, state.now() - startedMs);
-        held.ms += ms;
-        this.record(runId, call, outcome, ms);
-        return outcome;
-      },
+      waitSend: (signal) => this.sendHold(runId, state, signal, call, held),
       wait: async (signal): Promise<CodingRunPauseOutcome> => {
         try {
           return await this.waitFor(runId, state, signal, call, held, superseded);
@@ -335,6 +326,24 @@ export class CodingRunPauseGate {
   /** How many calls the pause holds now. */
   public get held(): number {
     return this.#waiters.size + this.#queue.length;
+  }
+
+  // One hold of a provider send of a call already in flight; it holds no place at the gate.
+  private async sendHold(
+    runId: string,
+    state: CodingRunPauseState,
+    signal: AbortSignal,
+    call: CodingRunPauseCall,
+    held: { ms: number },
+  ): Promise<CodingRunPauseOutcome> {
+    const startedMs = state.now();
+    const holds = (): boolean => !signal.aborted && state.holds();
+    if (holds()) await this.heldUntilWoken(holds, signal, state);
+    const outcome = !signal.aborted && state.resumed() ? "resumed" : "ended";
+    const ms = Math.max(0, state.now() - startedMs);
+    held.ms += ms;
+    this.record(runId, call, outcome, ms);
+    return outcome;
   }
 
   private async waitFor(

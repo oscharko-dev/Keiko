@@ -4810,24 +4810,45 @@ function nativeToolAbortResult(
   return { ok: false, reason: "timeout" };
 }
 
+interface DirectToolRequestContext {
+  readonly approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>;
+  readonly runs: ReadonlyMap<string, PreparedRun>;
+  readonly nativeRead: CodingToolNativeReadInvocations | undefined;
+}
+
 function handleDirectToolRequest(
   active: boolean,
   deps: ToolBridgeExecutionDeps,
   gate: ToolBridgeAdmissionGate,
   input: Parameters<OpenCodeToolBridge["handle"]>[0],
-  context: {
-    readonly approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>;
-    readonly runs: ReadonlyMap<string, PreparedRun>;
-    readonly nativeRead: CodingToolNativeReadInvocations | undefined;
-  },
+  context: DirectToolRequestContext,
 ): Promise<OpenCodeToolBridgeResponse> {
-  const { approvals, runs, nativeRead } = context;
   const preflight = preflightToolRequest(active, deps.capability, input.headers, input.body);
   if (preflight.outcome === "rejected") {
     return Promise.resolve({ status: preflight.status, body: preflight.body });
   }
   // The body is parsed once; every transport recognizer below reads that one value.
   const body = parsedToolBody(input.body, deps.diagnostics);
+  const native = nativeTransportAnswer(body, input, deps, context);
+  if (native !== undefined) return native;
+  const admission = gate.admit(
+    toolBridgeRequestDeadlineMs(gate.limits.requestDeadlineMs, input.body),
+  );
+  if (admission === undefined) return Promise.resolve({ status: 429, body: "" });
+  const detachExternalAbort = bindExternalAbort(input.signal, admission);
+  return executeToolRequest(deps, input.headers, input.body, body !== undefined, admission).finally(
+    detachExternalAbort,
+  );
+}
+
+// The native runtime's own transports (a read, a permission ask, a policy hook, a web search),
+// answered without a tool-bridge admission; undefined for an ordinary tool request.
+function nativeTransportAnswer(
+  body: ParsedToolBody | undefined,
+  input: Parameters<OpenCodeToolBridge["handle"]>[0],
+  deps: ToolBridgeExecutionDeps,
+  { approvals, runs, nativeRead }: DirectToolRequestContext,
+): Promise<OpenCodeToolBridgeResponse> | undefined {
   const read = nativeReadTransportValue(body);
   if (read !== undefined)
     return handleNativeReadTransport(read, input.signal, deps, runs, nativeRead);
@@ -4846,23 +4867,14 @@ function handleDirectToolRequest(
     return handleNativePolicyRequest(nativePolicy, input.signal, deps, approvals, runs);
   }
   const webSearch = nativeWebSearchTransportValue(body);
-  if (webSearch !== undefined) {
-    const run = runs.get(webSearch.runId);
-    return answerNativeWebSearch(
-      deps.nativeWebSearch,
-      webSearch,
-      run?.ready === true && run.mode === "autonomous-delivery",
-      input.signal,
-      input.heldMs ?? 0,
-    );
-  }
-  const admission = gate.admit(
-    toolBridgeRequestDeadlineMs(gate.limits.requestDeadlineMs, input.body),
-  );
-  if (admission === undefined) return Promise.resolve({ status: 429, body: "" });
-  const detachExternalAbort = bindExternalAbort(input.signal, admission);
-  return executeToolRequest(deps, input.headers, input.body, body !== undefined, admission).finally(
-    detachExternalAbort,
+  if (webSearch === undefined) return undefined;
+  const run = runs.get(webSearch.runId);
+  return answerNativeWebSearch(
+    deps.nativeWebSearch,
+    webSearch,
+    run?.ready === true && run.mode === "autonomous-delivery",
+    input.signal,
+    input.heldMs ?? 0,
   );
 }
 

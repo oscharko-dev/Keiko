@@ -17,7 +17,20 @@ const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
+
+// `AbortSignal.timeout` runs on the platform's own timer, which fake timers do not reach; the
+// deadline tests read it through the faked `setTimeout` instead.
+function fakeTimeoutSignals(): void {
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => {
+      controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    }, ms);
+    return controller.signal;
+  });
+}
 
 // A real pause gate over one run whose state the test controls; it starts running.
 function controllableRun(): {
@@ -60,6 +73,7 @@ function controllableRun(): {
 describe("the route deadline while a run's pause holds the call (#4698 lab audit)", () => {
   it("stands still while held and keeps only the time that was left", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    fakeTimeoutSignals();
     const deadline = pausableRouteDeadline(1_000);
     await vi.advanceTimersByTimeAsync(400);
     const release = deadline.hold();
@@ -80,6 +94,7 @@ describe("the route deadline while a run's pause holds the call (#4698 lab audit
 
   it("never fires after it was disposed", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    fakeTimeoutSignals();
     const deadline = pausableRouteDeadline(1_000);
     const release = deadline.hold();
     deadline.dispose();
