@@ -71,11 +71,13 @@ export interface MemoryOmittedEvent {
   readonly reason: string;
 }
 
-// How a workflow asks for its context. An on-demand question asks for the strict relevance floor:
-// only memories the question is about, with no exemption for pinned or corrected ones, which a
-// run's standing context already carries (#4228, #4698 review).
+// How a workflow asks for its context. An on-demand question (a recall a model may repeat) takes
+// the strict relevance floor: only memories the question is about, with no exemption for pinned or
+// corrected ones, which a run's standing context already carries (#4228). Its audit stays bounded
+// per question: what it retrieved, and how many memories it left out per reason; the per-memory
+// omission inventory is recorded by the run's standing context (#4698 review).
 export interface MemoryWorkflowContextOptions {
-  readonly strictRelevanceFloor?: boolean;
+  readonly onDemand?: boolean;
 }
 
 export interface MemoryWorkflowPort {

@@ -3,7 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
 import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contracts";
-import { RunMemoriesView, runMemoriesRefreshSignal } from "./CodingWorkbenchRunMemories";
+import {
+  RunMemoriesView,
+  runMemoriesRefreshSignal,
+  runMemoriesSignalIsLive,
+} from "./CodingWorkbenchRunMemories";
 
 const MEMORIES: readonly CodingWorkbenchRunMemoryEntry[] = [
   { memoryId: "mem-1", bodyExcerpt: "This repository formats with Prettier.", via: "start" },
@@ -13,7 +17,8 @@ const MEMORIES: readonly CodingWorkbenchRunMemoryEntry[] = [
 describe("CodingWorkbenchRunMemories (MemoriaViva in the Workbench)", () => {
   it("shows nothing while the run used no memory or memory is off", () => {
     const { container } = render(<RunMemoriesView memories={[]} />);
-    expect(container).toBeEmptyDOMElement();
+    expect(container).toHaveTextContent("");
+    expect(container.querySelector("details, output, p")).toBeNull();
   });
 
   it("lists each memory the run used and how it came, behind an accessible disclosure", async () => {
@@ -46,6 +51,44 @@ describe("CodingWorkbenchRunMemories (MemoriaViva in the Workbench)", () => {
   it("says when the run used memories the list cannot show", () => {
     render(<RunMemoriesView memories={[]} partial />);
     expect(screen.getByText("This run used memories that this list cannot show.")).toBeVisible();
+  });
+});
+
+// #4698 review (threads 4909220098, 4909966208).
+describe("the Memory disclosure while it is confirmed again", () => {
+  it("keeps an open section and its focus, and hides the excerpts until the server answers", async () => {
+    const { rerender, container } = render(<RunMemoriesView memories={MEMORIES} />);
+    const summary = screen.getByText("Memories used (2)");
+    await userEvent.click(summary);
+    const details = container.querySelector("details");
+    expect(details?.open).toBe(true);
+    rerender(<RunMemoriesView memories={[]} checking />);
+    expect(container.querySelector("details")).toBe(details);
+    expect(details?.open).toBe(true);
+    expect(document.activeElement).toBe(screen.getByText("Memories used"));
+    expect(screen.queryByText("This repository formats with Prettier.")).toBeNull();
+    expect(screen.getByText("Checking which memories this run used…")).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
+    rerender(<RunMemoriesView memories={MEMORIES.slice(1)} />);
+    expect(container.querySelector("details")).toBe(details);
+    expect(screen.getByText("Releases are cut on Fridays.")).toBeVisible();
+  });
+
+  it("confirms a withdrawal with one calm notice, also once nothing is left to list", async () => {
+    const { container } = render(<RunMemoriesView memories={[]} withdrawn />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "A memory this run used is no longer listed. It was forgotten or changed, or Memory was switched off.",
+    );
+    expect(container.querySelector("details")).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("treats only states that can still receive memory as live", () => {
+    expect(runMemoriesSignalIsLive("running|call-1")).toBe(true);
+    expect(runMemoriesSignalIsLive("awaiting-approval|")).toBe(true);
+    expect(runMemoriesSignalIsLive("succeeded|call-1")).toBe(false);
+    expect(runMemoriesSignalIsLive("-|")).toBe(false);
+    expect(runMemoriesSignalIsLive(undefined)).toBe(false);
   });
 });
 

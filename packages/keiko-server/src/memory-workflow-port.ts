@@ -94,28 +94,62 @@ function recordWorkflowOmittedAudit(
   );
 }
 
+interface OmittedMemory {
+  readonly memoryId: MemoryId;
+  readonly reason: string;
+}
+
+/**
+ * The omission audit of one retrieval. The standing context names each memory it left out and
+ * why. An on-demand question a model may repeat records one event with a count per reason, so its
+ * audit work and the daily manifest it appends to stay bounded per question (#4698 review).
+ */
+function buildOmissionAudits(
+  options: WorkflowMemoryPortOptions,
+  occurredAt: number,
+  scopes: readonly MemoryScope[],
+  omitted: readonly OmittedMemory[],
+  onDemand: boolean,
+): readonly MemoryAuditEvent[] {
+  if (!onDemand) {
+    return omitted.map(({ memoryId, reason }) =>
+      buildWorkflowOmittedAudit(options, occurredAt, { memoryId, reason, scopes }),
+    );
+  }
+  if (omitted.length === 0) return [];
+  const counts = new Map<string, number>();
+  for (const { reason } of omitted) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  return [
+    {
+      schemaVersion: "1",
+      kind: "memory:workflow-omitted-count",
+      eventId: randomUUID(),
+      occurredAt,
+      initiatorSurface: "workflow",
+      summary:
+        omitted.length === 1
+          ? "Workflow question left out 1 memory."
+          : `Workflow question left out ${String(omitted.length)} memories.`,
+      workflowRunId: options.runId,
+      scopes,
+      omittedCounts: [...counts].map(([reason, count]) => ({ reason, count })),
+    },
+  ];
+}
+
 function recordWorkflowRetrievalAudits(
   options: WorkflowMemoryPortOptions,
   now: () => number,
   scopes: readonly MemoryScope[],
   matchedMemoryIds: readonly MemoryId[],
-  omittedMemories: readonly { readonly memoryId: MemoryId; readonly reason: string }[],
+  omitted: { readonly memories: readonly OmittedMemory[]; readonly onDemand: boolean },
 ): void {
   const occurredAt = now();
-  const events: MemoryAuditEvent[] = [];
   const retrievedEvent = buildRetrievedAudit(occurredAt, scopes, matchedMemoryIds);
-  if (retrievedEvent !== undefined) {
-    events.push(retrievedEvent);
-  }
-  for (const omitted of omittedMemories) {
-    events.push(
-      buildWorkflowOmittedAudit(options, occurredAt, {
-        memoryId: omitted.memoryId,
-        reason: omitted.reason,
-        scopes,
-      }),
-    );
-  }
+  const events: MemoryAuditEvent[] = retrievedEvent === undefined ? [] : [retrievedEvent];
+  events.push(
+    ...buildOmissionAudits(options, occurredAt, scopes, omitted.memories, omitted.onDemand),
+  );
   recordMemoryAudits(
     {
       evidenceStore: options.evidenceStore,
@@ -189,13 +223,14 @@ function createWorkflowContextGetter(
     if (options.isEnabled?.() === false) {
       return Promise.resolve({ text: "", includedMemoryIds: [] });
     }
+    const onDemand = contextOptions?.onDemand === true;
     const result = retrieveMemoryContext(
       {
         scopes,
         nowMs: now(),
         ...(queryText === undefined ? {} : { queryText }),
         ...(budgetTokens === undefined ? {} : { budgetTokens }),
-        ...(contextOptions?.strictRelevanceFloor === true ? { strictRelevanceFloor: true } : {}),
+        ...(onDemand ? { strictRelevanceFloor: true } : {}),
       },
       queryPort,
     );
@@ -204,7 +239,14 @@ function createWorkflowContextGetter(
       now,
       scopes,
       result.included.map((item) => item.memoryId),
-      [...result.omitted, ...listRetiredOmissions(options.vault, scopes)],
+      {
+        // The retired inventory is the same for every question of a run: only the standing context
+        // reads and names it.
+        memories: onDemand
+          ? result.omitted
+          : [...result.omitted, ...listRetiredOmissions(options.vault, scopes)],
+        onDemand,
+      },
     );
     return Promise.resolve({
       text: result.contextBlock.text,

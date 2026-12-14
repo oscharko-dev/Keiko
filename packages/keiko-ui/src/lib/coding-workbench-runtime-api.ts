@@ -37,6 +37,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
   parseCodingWorkbenchRunMemoriesChannelPayload,
+  unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
@@ -700,6 +701,8 @@ export function fetchCodingWorkbenchRunMemories(
     {
       validator: (path, value) =>
         parsedOrRefused(path, parseCodingWorkbenchRunMemoriesChannelPayload(value)),
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRunMemoriesChannelPayload()),
     },
   );
 }

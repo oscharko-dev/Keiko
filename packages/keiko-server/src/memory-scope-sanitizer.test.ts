@@ -297,6 +297,29 @@ describe("sanitizeAuditEvent", () => {
     }
   });
 
+  it("sanitizes memory:workflow-omitted-count scopes and reasons, keeping the counts", () => {
+    const projectId = "project-count-coordinate";
+    const reasonSecret = ["sk-", "proj", "_", "countedsecret123456789"].join("");
+    const redact = createAuditRedactor({ additionalSecrets: [reasonSecret] }, {});
+    const event: MemoryAuditEvent = {
+      ...ENVELOPE,
+      kind: "memory:workflow-omitted-count",
+      workflowRunId: "run-counted",
+      scopes: [{ kind: "project", projectId: brandProjectId(projectId) }],
+      omittedCounts: [{ reason: `below ${reasonSecret}`, count: 7 }],
+    };
+
+    const result = sanitizeAuditEvent(event, redact);
+
+    const json = JSON.stringify(result);
+    expect(json).not.toContain(projectId);
+    expect(json).not.toContain(reasonSecret);
+    if (result.kind !== "memory:workflow-omitted-count") throw new Error("kind changed");
+    expect(result.omittedCounts[0]?.count).toBe(7);
+    expect(result.omittedCounts[0]?.reason).toContain("[REDACTED]");
+    expect(auditEventTouchesScope(result, new Set<string>(["user:u-unrelated"]))).toBe(false);
+  });
+
   it("sanitizes the scope coordinate in memory:workflow-write-candidate", () => {
     const projectId = "project-write-candidate";
     const event: MemoryAuditEvent = {

@@ -7,6 +7,7 @@ import { useCodingWorkbenchRunMemories } from "@/lib/useCodingWorkbenchRunMemori
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { CodingRunContextNotice } from "./CodingRunContextNotice";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 
@@ -34,6 +35,22 @@ export function runMemoriesRefreshSignal(
   return `${state ?? "-"}|${recalls.toSorted((a, b) => a.localeCompare(b)).join("\u001F")}`;
 }
 
+/** Run states in which a run can still receive memory text, so its list can still grow. */
+const LIVE_RUN_STATES: ReadonlySet<string> = new Set([
+  "starting",
+  "ready",
+  "running",
+  "paused",
+  "awaiting-approval",
+  "stopping",
+]);
+
+/** Whether the run state the refresh signal starts with can still receive memories. */
+export function runMemoriesSignalIsLive(refresh: string | undefined): boolean {
+  const state = refresh?.split("|", 1)[0];
+  return state !== undefined && LIVE_RUN_STATES.has(state);
+}
+
 /**
  * MemoriaViva in the Workbench: the memories this run used, so the person can see what the run
  * knew about them and the repository. Nothing shows while memory is off or the run used none; a
@@ -47,33 +64,93 @@ export function CodingWorkbenchRunMemories({
   readonly runId: string | undefined;
   readonly refresh: string | undefined;
 }): ReactNode {
-  const { memories, partial, unavailable } = useCodingWorkbenchRunMemories({ runId, refresh });
-  return <RunMemoriesView memories={memories} partial={partial} unavailable={unavailable} />;
+  const view = useCodingWorkbenchRunMemories({
+    runId,
+    refresh,
+    live: runMemoriesSignalIsLive(refresh),
+  });
+  return <RunMemoriesView {...view} />;
 }
 
-export function RunMemoriesView({
-  memories,
-  partial = false,
-  unavailable = false,
-}: {
+interface RunMemoriesViewProps {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial?: boolean;
   readonly unavailable?: boolean;
+  /** The shown list is being confirmed again: the section stays, its excerpts are hidden. */
+  readonly checking?: boolean;
+  /** The server confirmed that a memory this run's list showed is no longer listed. */
+  readonly withdrawn?: boolean;
+}
+
+export function RunMemoriesView(props: RunMemoriesViewProps): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const { memories, partial = false, unavailable = false, checking = false } = props;
+  // The notice and the disclosure keep their places, so an open section and its focus survive a
+  // revalidation: only the excerpts leave while the server is asked again.
+  // The polite region is mounted before the notice appears, so its arrival is announced.
+  const notice = (
+    <div aria-live="polite">
+      <CodingRunContextNotice
+        text={props.withdrawn === true ? t("codingWorkbench.memories.withdrawn") : undefined}
+      />
+    </div>
+  );
+  return (
+    <>
+      {notice}
+      {memories.length === 0 && !checking ? (
+        <UnlistedRunMemories partial={partial} unavailable={unavailable} />
+      ) : (
+        <RunMemoriesDisclosure memories={memories} partial={partial} checking={checking} />
+      )}
+    </>
+  );
+}
+
+function RunMemoriesDisclosure({
+  memories,
+  partial,
+  checking,
+}: {
+  readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
+  readonly partial: boolean;
+  readonly checking: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // One id per Workbench: parallel Workbenches render this disclosure side by side.
   const labelId = useWorkbenchDomId()(MEMORIES_LABEL_ID);
-  if (memories.length === 0)
-    return <UnlistedRunMemories partial={partial} unavailable={unavailable} />;
+  const summaryKey = partial
+    ? "codingWorkbench.memories.summaryPartial"
+    : "codingWorkbench.memories.summary";
   return (
     <details className={styles["cmp-skills-disclosure"]}>
       <summary className={styles["cmp-skills-summary"]} id={labelId}>
-        {t(
-          partial ? "codingWorkbench.memories.summaryPartial" : "codingWorkbench.memories.summary",
-          { count: memories.length },
-        )}
+        {checking
+          ? t("codingWorkbench.memories.summaryChecking")
+          : t(summaryKey, { count: memories.length })}
         <DisclosureChevron />
       </summary>
+      {checking ? (
+        <p className={styles["cmp-skills-unavailable"]}>{t("codingWorkbench.memories.checking")}</p>
+      ) : (
+        <RunMemoriesList memories={memories} partial={partial} labelId={labelId} />
+      )}
+    </details>
+  );
+}
+
+function RunMemoriesList({
+  memories,
+  partial,
+  labelId,
+}: {
+  readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
+  readonly partial: boolean;
+  readonly labelId: string;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <>
       <p className={styles["cmp-skills-unavailable"]}>{t("codingWorkbench.memories.help")}</p>
       {partial ? (
         <p className={styles["cmp-skills-unavailable"]}>
@@ -94,7 +171,7 @@ export function RunMemoriesView({
           </li>
         ))}
       </ul>
-    </details>
+    </>
   );
 }
 

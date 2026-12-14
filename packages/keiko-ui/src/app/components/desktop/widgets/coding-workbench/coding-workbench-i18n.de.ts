@@ -1856,6 +1856,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keiko kann die Erinnerungen, die dieser Lauf genutzt hat, nicht mehr auflisten.",
   "codingWorkbench.memories.unlisted":
     "Dieser Lauf hat Erinnerungen genutzt, die diese Liste nicht zeigen kann.",
+  "codingWorkbench.memories.summaryChecking": "Genutzte Erinnerungen",
+  "codingWorkbench.memories.checking": "Keiko prüft, welche Erinnerungen dieser Lauf genutzt hat …",
+  "codingWorkbench.memories.withdrawn":
+    "Eine Erinnerung, die dieser Lauf genutzt hat, wird nicht mehr aufgeführt. Sie wurde vergessen oder geändert, oder Memory wurde ausgeschaltet.",
   "codingWorkbench.memories.viaStart": "Zum Start",
   "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
   "codingWorkbench.mcp.status.connected": "Verbunden",
