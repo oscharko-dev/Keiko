@@ -5913,6 +5913,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Eine laufende Coding-Aufgabe behält, was sie aus dieser Erinnerung schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
   "memory.liveCodingSessionKeepsMany":
     "Eine laufende Coding-Aufgabe behält, was sie aus diesen Erinnerungen schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
+  "memory.liveCodingSessionMayKeep":
+    "Eine laufende Coding-Aufgabe behält möglicherweise, was sie aus dieser Erinnerung schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
+  "memory.liveCodingSessionMayKeepMany":
+    "Eine laufende Coding-Aufgabe behält möglicherweise, was sie aus diesen Erinnerungen schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",

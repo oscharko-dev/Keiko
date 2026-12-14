@@ -6,6 +6,7 @@
 import { measureMemoryWindowAction } from "./memory-window-diagnostics";
 import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
+import type { LiveCodingSessionMemoryHold } from "./live-coding-session";
 import type {
   MemoryEnablementWire,
   MemoryJournalForgetterSurfaceWire,
@@ -64,8 +65,8 @@ export interface MemoryDeleteResponse {
   readonly memoryId: string;
   readonly memoryIds: readonly string[];
   readonly count: number;
-  /** A Coding run that is still live received this memory and keeps it until it ends. */
-  readonly liveCodingSessionKeeps?: true;
+  /** A Coding run that is still live holds, or may hold, this memory until it ends. */
+  readonly liveCodingSessionKeeps?: LiveCodingSessionMemoryHold;
 }
 
 export interface MemoryListFilters {

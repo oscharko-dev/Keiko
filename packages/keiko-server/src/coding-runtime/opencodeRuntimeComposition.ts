@@ -2454,9 +2454,6 @@ function retainOnDispose(
       workspaceRoot: run.workspaceRoot,
       sessionId: run.sessionId,
       mode: run.mode,
-      ...(run.continuation === undefined
-        ? {}
-        : { inheritedMemoryProvenance: run.continuation.memoryProvenance }),
     },
     settlement?.terminalStatus,
   );

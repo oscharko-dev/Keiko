@@ -10,9 +10,16 @@ afterEach(() => {
 // #4698 review: a running Coding task keeps what it already received, so clearing the window
 // says so when the server reports such a task, and promises nothing more.
 describe("DeleteAllMemories", () => {
-  it.each([true, false])(
+  it.each([
+    ["certain", "A coding task that is running keeps what it already received from these memories"],
+    [
+      "possible",
+      "A coding task that is running may keep what it already received from these memories",
+    ],
+    [undefined, undefined],
+  ] as const)(
     "says after clearing whether a running Coding task keeps the memories (held: %s)",
-    async (held) => {
+    async (held, sentence) => {
       vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) =>
         Promise.resolve(
           Response.json(
@@ -21,7 +28,7 @@ describe("DeleteAllMemories", () => {
                   forgotten: true,
                   memoryIds: ["m1", "m2"],
                   count: 2,
-                  ...(held ? { liveCodingSessionKeeps: true } : {}),
+                  ...(held === undefined ? {} : { liveCodingSessionKeeps: held }),
                 }
               : { count: 2, revision: "a".repeat(64) },
           ),
@@ -37,10 +44,8 @@ describe("DeleteAllMemories", () => {
       const status = await screen.findByText(
         /The memories and unused proposals have been deleted\./u,
       );
-      const sentence =
-        "A coding task that is running keeps what it already received from these memories";
-      if (held) expect(status).toHaveTextContent(sentence);
-      else expect(status).not.toHaveTextContent(sentence);
+      if (sentence === undefined) expect(status).not.toHaveTextContent(/coding task/u);
+      else expect(status).toHaveTextContent(sentence);
     },
   );
 });

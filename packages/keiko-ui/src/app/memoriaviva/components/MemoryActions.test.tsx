@@ -61,22 +61,25 @@ describe("MemoryActions", () => {
     expect(screen.queryByRole("button", { name: /approve|accept|correct|pin/i })).toBeNull();
   });
 
-  it("passes on that a running Coding task keeps the deleted memory", async () => {
-    const deleteImpl = vi.fn().mockResolvedValue({ deleted: true, liveCodingSessionKeeps: true });
-    const onRecordChange = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <MemoryActions
-        record={makeRecord()}
-        onRecordChange={onRecordChange}
-        deleteImpl={deleteImpl}
-      />,
-    );
+  it.each(["certain", "possible"] as const)(
+    "passes on that a running Coding task keeps the deleted memory (%s)",
+    async (held) => {
+      const deleteImpl = vi.fn().mockResolvedValue({ deleted: true, liveCodingSessionKeeps: held });
+      const onRecordChange = vi.fn();
+      const user = userEvent.setup();
+      render(
+        <MemoryActions
+          record={makeRecord()}
+          onRecordChange={onRecordChange}
+          deleteImpl={deleteImpl}
+        />,
+      );
 
-    await user.click(screen.getByRole("button", { name: "Delete this memory" }));
+      await user.click(screen.getByRole("button", { name: "Delete this memory" }));
 
-    await waitFor(() => expect(onRecordChange).toHaveBeenCalledWith(null, true));
-  });
+      await waitFor(() => expect(onRecordChange).toHaveBeenCalledWith(null, held));
+    },
+  );
 
   it("deletes at once with no confirmation and reports the record as gone", async () => {
     const deleteImpl = vi.fn().mockResolvedValue({ deleted: true });
@@ -95,7 +98,7 @@ describe("MemoryActions", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1", undefined, makeRecord().updatedAt);
-      expect(onRecordChange).toHaveBeenCalledWith(null, false);
+      expect(onRecordChange).toHaveBeenCalledWith(null, undefined);
     });
   });
 
@@ -184,7 +187,7 @@ describe("MemoryActions", () => {
     await user.click(screen.getByRole("button", { name: "Delete this memory" }));
     await waitFor(() => {
       expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1", undefined, makeRecord().updatedAt);
-      expect(onRecordChange).toHaveBeenCalledWith(null, false);
+      expect(onRecordChange).toHaveBeenCalledWith(null, undefined);
     });
   });
 

@@ -7,7 +7,6 @@ import { isCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/cod
 
 import {
   memoryContinuationRefusal,
-  mergedMemoryProvenance,
   NO_MEMORY_PROVENANCE,
   recordSessionContinuity,
   type CodingSessionContinuity,
@@ -83,8 +82,6 @@ export interface RunContinuation {
   baselineIds?: ReadonlySet<string> | undefined;
   /** The fork source's location, where the retained session still is until it is moved. */
   readonly sourceDirectory?: string | undefined;
-  /** The memory text the seeded database holds, admitted for this run; carried into its retain. */
-  readonly memoryProvenance: RetainedMemoryProvenance;
 }
 
 const BENIGN_REASONS: ReadonlySet<ContinuityReason> = new Set([
@@ -179,16 +176,7 @@ export function seedContinuation(
     recordFallBack(context, location, intent, checkout.reason);
     return undefined;
   }
-  const memoryProvenance = continuableMemory(context, location, intent, checkout.memoryProvenance);
-  if (memoryProvenance === undefined) return undefined;
-  try {
-    holdRetainedSchedules(runtimeDatabasePath(location.runRoot), intent);
-  } catch (error) {
-    // A copy whose schedules Keiko cannot hold could fire one at the runtime's boot: it never runs.
-    rmSync(runtimeDatabasePath(location.runRoot), { force: true });
-    recordFallBack(context, location, intent, "copy-failed", error);
-    return undefined;
-  }
+  if (!admitSeededCopy(context, location, intent, checkout.memoryProvenance)) return undefined;
   const { sessionId, databaseBytes, messageCount, ageMs, sourceDirectory } = checkout;
   return {
     intent,
@@ -198,8 +186,32 @@ export function seedContinuation(
     messageCount,
     ageMs,
     ...(sourceDirectory === undefined ? {} : { sourceDirectory }),
-    memoryProvenance,
   };
+}
+
+/**
+ * Whether the seeded copy may open: its memory text still holds and its schedules are held. From
+ * then on the run's session holds that memory text, so Memory names it as the run's own (#4698
+ * review). A refused copy is removed with its recorded reason.
+ */
+function admitSeededCopy(
+  context: SessionContinuationContext,
+  location: ContinuedRunLocation,
+  intent: ContinuityIntent,
+  provenance: RetainedMemoryProvenance | undefined,
+): boolean {
+  const memoryProvenance = continuableMemory(context, location, intent, provenance);
+  if (memoryProvenance === undefined) return false;
+  try {
+    holdRetainedSchedules(runtimeDatabasePath(location.runRoot), intent);
+  } catch (error) {
+    // A copy whose schedules Keiko cannot hold could fire one at the runtime's boot: it never runs.
+    rmSync(runtimeDatabasePath(location.runRoot), { force: true });
+    recordFallBack(context, location, intent, "copy-failed", error);
+    return false;
+  }
+  context.service.memory()?.inherit(location.runId, context.memoryScopes ?? [], memoryProvenance);
+  return true;
 }
 
 /**
@@ -569,8 +581,6 @@ export interface SettledContinuedRun {
   readonly sessionId: string | undefined;
   /** The run's effective mode when it settled: the consent its new schedules are recorded with. */
   readonly mode?: string | undefined;
-  /** The memory text the run's seeded database held; absent when the run started fresh. */
-  readonly inheritedMemoryProvenance?: RetainedMemoryProvenance | undefined;
 }
 
 /**
@@ -607,15 +617,15 @@ export function retainSettledRun(
 }
 
 /**
- * The memory text the retained session may hold: what its seeded database held and what this run
- * received. Without a memory vault no memory text can have reached the run.
+ * The memory text the retained session may hold, as Memory names it for the run: what its seeded
+ * database held and what the run received since. Without a memory vault no memory text can have
+ * reached the run.
  */
 function retainedMemoryProvenance(
   context: SessionContinuationContext,
   run: SettledContinuedRun,
 ): RetainedMemoryProvenance {
-  const received = context.service.memory()?.provenanceOf(run.runId) ?? NO_MEMORY_PROVENANCE;
-  return mergedMemoryProvenance(run.inheritedMemoryProvenance ?? NO_MEMORY_PROVENANCE, received);
+  return context.service.memory()?.provenanceOf(run.runId) ?? NO_MEMORY_PROVENANCE;
 }
 
 /** Removes a task's entry; a removal that fails is one `failed` line, never a failed disposal. */

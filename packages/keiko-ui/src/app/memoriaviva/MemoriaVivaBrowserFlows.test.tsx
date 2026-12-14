@@ -143,7 +143,7 @@ describe("MemoriaViva browser-tier flows", () => {
         undefined,
         successor.updatedAt,
       );
-      expect(onRecordChange).toHaveBeenCalledWith(null, false);
+      expect(onRecordChange).toHaveBeenCalledWith(null, undefined);
     });
   });
 

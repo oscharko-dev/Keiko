@@ -220,6 +220,10 @@ import {
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
 import { sourceKindLabel } from "@/lib/memory-source-label";
+import {
+  liveCodingSessionSentenceKey,
+  type LiveCodingSessionMemoryHold,
+} from "@/lib/live-coding-session";
 import { formatUserError } from "./format-error";
 import type {
   CapsuleListEntry,
@@ -5193,6 +5197,17 @@ function MemoryActionCandidateCard({
   );
 }
 
+/** The sentence a Forget adds when a running Coding task holds, or may hold, the memory. */
+function LiveCodingSessionSentence({
+  hold,
+}: {
+  readonly hold: LiveCodingSessionMemoryHold | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  const sentence = liveCodingSessionSentenceKey(hold);
+  return sentence === undefined ? null : <p>{t(sentence)}</p>;
+}
+
 // Extracted from MemoryActionCard (SonarCloud S3776) — the "update" kind's card.
 function MemoryActionUpdateCard({
   action,
@@ -5310,7 +5325,9 @@ function MemoryActionForgetCard({
   readonly busy: boolean;
   readonly error: string | undefined;
   readonly runAction: MemoryActionRunner;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly clearError: () => void;
 }): ReactNode {
   const t = useTranslate();
@@ -5321,10 +5338,11 @@ function MemoryActionForgetCard({
     if (action.requiresConfirmation && forgetConfirmText !== "FORGET") return;
     runAction(
       () =>
-        forgetMemoryAction(action.memoryId).then((liveCodingSessionKeeps) => {
+        forgetMemoryAction(action.memoryId).then((hold) => {
           setConfirmForget(false);
           setForgetConfirmText("");
-          return liveCodingSessionKeeps === true ? t("memory.liveCodingSessionKeeps") : undefined;
+          const sentence = liveCodingSessionSentenceKey(hold);
+          return sentence === undefined ? undefined : t(sentence);
         }),
       t("chat.memory.forgetCompleted"),
       t("chat.memory.forgetError"),
@@ -5422,9 +5440,10 @@ function memoryStatementSentenceKeys(
 ): readonly MemoryRefusalSentenceKey[] {
   if (action.kind === "forget" && action.forgotten === true) {
     // A running Coding task keeps what it already received: the Forget never promises more.
-    return action.liveCodingSessionKeeps === true
-      ? ["chat.memory.forgottenStatement", "memory.liveCodingSessionKeeps"]
-      : ["chat.memory.forgottenStatement"];
+    const sentence = liveCodingSessionSentenceKey(action.liveCodingSessionKeeps);
+    return sentence === undefined
+      ? ["chat.memory.forgottenStatement"]
+      : ["chat.memory.forgottenStatement", sentence];
   }
   if (action.kind === "rejected" && action.explicitStatement === true) {
     return [memoryRefusalSentenceKey(action.reason)];
@@ -5462,7 +5481,9 @@ function MemoryActionCard({
   onActionSettled,
 }: {
   readonly action: ConversationMemoryActionWire;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly onActionSettled: (message: string) => void;
 }): ReactNode {
   const t = useTranslate();
@@ -5497,9 +5518,7 @@ function MemoryActionCard({
     return (
       <article className="chat-memory-action">
         <p>{t("chat.memory.forgottenStatement")}</p>
-        {action.liveCodingSessionKeeps === true ? (
-          <p>{t("memory.liveCodingSessionKeeps")}</p>
-        ) : null}
+        <LiveCodingSessionSentence hold={action.liveCodingSessionKeeps} />
       </article>
     );
   }
@@ -5869,7 +5888,9 @@ function MemoryPanelImpl({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly disclosure: MemoryDisclosureState;
 }): ReactNode {
   const t = useTranslate();
@@ -6001,7 +6022,9 @@ function ChatWindowStatusHeader({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly memoryDisclosure: MemoryDisclosureState;
   readonly noEligibleModels: boolean;
   readonly loading: boolean;

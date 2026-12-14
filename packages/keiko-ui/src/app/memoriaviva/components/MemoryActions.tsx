@@ -18,6 +18,7 @@ import type { ReactNode } from "react";
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
 import { deleteMemory, pinMemory, unpinMemory } from "@/lib/memory-api";
 import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
+import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 import { EditMemoryDialog } from "./EditMemoryDialog";
@@ -27,8 +28,11 @@ type BusyAction = "pin" | "unpin" | "delete" | "refresh" | null;
 interface MemoryActionsProps {
   readonly contentPending?: boolean;
   readonly record: MemoryRecord;
-  /** `liveCodingSessionKeeps`: a running Coding task keeps a deleted memory's text until it ends. */
-  readonly onRecordChange: (updated: MemoryRecord | null, liveCodingSessionKeeps?: boolean) => void;
+  /** `liveCodingSessionKeeps`: a running Coding task holds, or may hold, a deleted memory's text. */
+  readonly onRecordChange: (
+    updated: MemoryRecord | null,
+    liveCodingSessionKeeps?: LiveCodingSessionMemoryHold,
+  ) => void;
   readonly pinImpl?: typeof pinMemory;
   readonly unpinImpl?: typeof unpinMemory;
   readonly deleteImpl?: typeof deleteMemory;
@@ -118,7 +122,7 @@ export function MemoryActions({
   const handleDelete = useCallback((): void => {
     run("delete", async () => {
       const deleted = await deleteImpl(id, undefined, record.updatedAt);
-      onRecordChange(null, deleted?.liveCodingSessionKeeps === true);
+      onRecordChange(null, deleted?.liveCodingSessionKeeps);
     });
   }, [deleteImpl, id, onRecordChange, record.updatedAt, run]);
   const handlePin = useCallback((): void => {

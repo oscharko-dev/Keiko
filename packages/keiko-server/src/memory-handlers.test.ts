@@ -1562,10 +1562,12 @@ describe("memory handlers", () => {
   // #4698 review: a running Coding session keeps the memory text it already received, so a Forget
   // says so when a live run received the memory, and promises nothing more.
   it.each([
-    ["forget", true],
-    ["forget", false],
-    ["delete", true],
-    ["delete", false],
+    ["forget", "certain"],
+    ["forget", "possible"],
+    ["forget", undefined],
+    ["delete", "certain"],
+    ["delete", "possible"],
+    ["delete", undefined],
   ] as const)(
     "says on %s whether a running Coding task keeps the memory (held: %s)",
     async (route, held) => {
@@ -1595,7 +1597,7 @@ describe("memory handlers", () => {
 
       expect(result.status).toBe(200);
       expect(asked).toEqual([["memory-held-1"]]);
-      if (held) expect(result.body).toMatchObject({ liveCodingSessionKeeps: true });
+      if (held !== undefined) expect(result.body).toMatchObject({ liveCodingSessionKeeps: held });
       else expect(result.body).not.toHaveProperty("liveCodingSessionKeeps");
     },
   );
