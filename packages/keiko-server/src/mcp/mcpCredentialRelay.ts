@@ -291,6 +291,11 @@ export interface McpUpstreamRequest {
   readonly signal: AbortSignal;
   /** The run the exchange belongs to. */
   readonly correlationId: string;
+  /**
+   * Registers a listener told once whether the relayed response finished sending to the native
+   * client: what the upstream returned was delivered only then.
+   */
+  readonly onResponseSettled?: ((listener: (sent: boolean) => void) => void) | undefined;
 }
 
 export type McpRelayUpstream = (url: string, request: McpUpstreamRequest) => Promise<Response>;
@@ -483,6 +488,58 @@ function admittedExchange(
   throw new RelayRefusal(401, revoked === true ? "binding-revoked" : "capability-invalid");
 }
 
+/**
+ * Whether the relayed response finished sending to the native client, told once to every listener:
+ * `true` only after the response ended and its last byte was handed to the socket, `false` when the
+ * exchange failed or the connection closed first. A listener registered after that is told at once.
+ */
+interface ResponseSettlement {
+  readonly register: (listener: (sent: boolean) => void) => void;
+  readonly settle: (sent: boolean) => void;
+}
+
+function responseSettlement(): ResponseSettlement {
+  const listeners: ((sent: boolean) => void)[] = [];
+  let outcome: boolean | undefined;
+  return {
+    register: (listener): void => {
+      if (outcome === undefined) listeners.push(listener);
+      else listener(outcome);
+    },
+    settle: (sent): void => {
+      if (outcome !== undefined) return;
+      outcome = sent;
+      for (const listener of listeners.splice(0)) listener(sent);
+    },
+  };
+}
+
+/**
+ * Settles once the ended response's last byte left, or unfinished when it closes first. A client
+ * that left while the response was still being copied ended the exchange (`left`): a later end of
+ * the response writes to nobody, so it never counts as sent.
+ */
+function settleWhenFinished(
+  response: ServerResponse,
+  settlement: ResponseSettlement,
+  left: AbortSignal | undefined,
+): void {
+  if (left?.aborted === true || (response.destroyed && !response.writableFinished)) {
+    settlement.settle(false);
+    return;
+  }
+  if (response.writableFinished) {
+    settlement.settle(true);
+    return;
+  }
+  response.once("finish", () => {
+    settlement.settle(true);
+  });
+  response.once("close", () => {
+    settlement.settle(response.writableFinished);
+  });
+}
+
 interface ExchangeState {
   correlationId: string;
   requestBytes: number;
@@ -490,6 +547,7 @@ interface ExchangeState {
   redactedCount: number;
   status?: number;
   signal?: AbortSignal;
+  readonly settlement: ResponseSettlement;
 }
 
 function admittedUpstream(
@@ -522,6 +580,7 @@ async function exchange(
     ...(body === undefined ? {} : { body }),
     signal,
     correlationId: admission.target.runId,
+    onResponseSettled: state.settlement.register,
   });
   if (upstream.status >= 300 && upstream.status < 400) {
     await upstream.body?.cancel();
@@ -590,6 +649,7 @@ export async function serveMcpRelayRequest(
     requestBytes: 0,
     responseBytes: 0,
     redactedCount: 0,
+    settlement: responseSettlement(),
   };
   const recordSettled = (settled: Pick<McpRelayLine, "outcome" | "reason" | "error">): void => {
     recordMcpRelay(options.activityLog, state.correlationId, {
@@ -613,6 +673,7 @@ export async function serveMcpRelayRequest(
     await exchange(request, response, admission, input.method, options, state);
     recordSettled({ outcome: "relayed" });
   } catch (error) {
+    state.settlement.settle(false);
     // A refusal answers its own status; a failure answers 502, or is cut off once bytes were sent.
     const settled = settledLine(error, state, response.headersSent);
     refuse(
@@ -624,4 +685,7 @@ export async function serveMcpRelayRequest(
   } finally {
     detach();
   }
+  // Outside the exchange: a relayed response's delivery is settled after its line, so a listener
+  // can never turn a relayed exchange into a failed one. A failed exchange settled unsent above.
+  settleWhenFinished(response, state.settlement, state.signal);
 }

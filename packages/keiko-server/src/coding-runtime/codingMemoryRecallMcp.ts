@@ -29,6 +29,7 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
+import { admittedProjectMemoryContext } from "./codingRuntimeProjectMemory.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import type {
   CodingRuntimeProjectMemoryContext,
@@ -420,11 +421,15 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
       return failed("unavailable");
     }
     try {
-      const recalled = await port.recallForRun({
+      const retrieved = await port.recallForRun({
         runId: context.runId,
         taskIntent: question,
         scopes: context.memoryScopes,
       });
+      // The last point where this answer's memory text is decided: every memory is checked again,
+      // so one forgotten, edited or expired since the retrieval is not published (#4698 review).
+      // Its use is recorded only once the native response carrying it finished sending.
+      const recalled = admittedProjectMemoryContext(retrieved);
       const fitted = fitRecall(recalled);
       deferRecallReceipt(this.#log, deps.diagnostics, context, recalled, fitted.memoryIds);
       return fitted.result;

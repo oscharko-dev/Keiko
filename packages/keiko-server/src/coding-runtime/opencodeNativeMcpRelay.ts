@@ -123,7 +123,12 @@ function bindManaged(
             ...(request.body === undefined ? {} : { body: request.body }),
             signal,
           }),
-          managedInvocationContext(runId, server, signal, onUncertainMutation, mutation),
+          {
+            ...managedInvocationContext(runId, server, signal, onUncertainMutation, mutation),
+            ...(request.onResponseSettled === undefined
+              ? {}
+              : { onResponseSettled: request.onResponseSettled }),
+          },
         );
       },
     });

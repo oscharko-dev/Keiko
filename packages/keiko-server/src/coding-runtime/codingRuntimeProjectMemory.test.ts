@@ -4,14 +4,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { auditRunIdFor } from "../memory-audit-handler.js";
 import {
+  addProjectFact,
   closeMemoryFixtures,
   PROJECT_FACT_BODY,
   PROJECT_FACT_ID,
   vaultWithProjectFact,
 } from "./test-support/projectMemory.js";
-import type { MemoryId } from "@oscharko-dev/keiko-contracts";
+import type { MemoryEdgeId, MemoryId } from "@oscharko-dev/keiko-contracts";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
+  admittedProjectMemoryContext,
   CodingRunMemoryLedger,
   codingRuntimeProjectMemoryScopes,
   createCodingRuntimeProjectMemoryPort,
@@ -20,7 +22,7 @@ import {
 afterEach(closeMemoryFixtures);
 
 describe("createCodingRuntimeProjectMemoryPort", () => {
-  it("records project memory use only when the enabled initial prompt takes it", async () => {
+  it("records project memory use only for a delivery admitted while Memory was on", async () => {
     const now = 1_700_000_000_000;
     const evidenceStore = createInMemoryEvidenceStore();
     let enabled = true;
@@ -40,12 +42,23 @@ describe("createCodingRuntimeProjectMemoryPort", () => {
     expect(evidence()).toContain("memory:retrieved");
     expect(evidence()).not.toContain("memory:workflow-used");
 
+    // With Memory off, nothing is admitted at the send boundary, so no receipt can follow; a
+    // receipt nothing admitted stays gated by the current switch.
     enabled = false;
     prepared.recordUse?.();
     expect(evidence()).not.toContain("memory:workflow-used");
+    const refused = prepared.admit?.();
+    expect(refused).toMatchObject({ text: "", includedMemoryIds: [] });
+    refused?.recordUse?.();
+    expect(evidence()).not.toContain("memory:workflow-used");
 
+    // A delivery admitted while Memory was on keeps its audit even if Memory is switched off
+    // before the receipt arrives (#4698 review).
     enabled = true;
-    prepared.recordUse?.();
+    const admitted = prepared.admit?.();
+    expect(admitted?.includedMemoryIds).toEqual(["mem-coding-1"]);
+    enabled = false;
+    admitted?.recordUse?.();
     expect(evidence()).toContain("memory:workflow-used");
   });
 
@@ -192,6 +205,110 @@ describe("memories a Coding run used", () => {
     enabled = true;
     vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, 1_700_000_000_001);
     expect(port.memoriesUsedInRun?.("run-off").memories).toEqual([]);
+  });
+});
+
+// #4698 review: memory text is decided again at the send boundary (the deferred first prompt, the
+// recall's final response), with the rule a continued session's text is checked with.
+describe("admitting memory text at the send boundary", () => {
+  const scopes = codingRuntimeProjectMemoryScopes("/repo");
+  const NOW = 1_700_000_000_500;
+  const SECOND_ID = "mem-coding-2" as MemoryId;
+  const SECOND_BODY = "Prettier runs with a print width of 100 in this repository.";
+  const request = { runId: "run-admit", taskIntent: "format with Prettier", scopes };
+
+  function setup(enabled: () => boolean = () => true): {
+    vault: ReturnType<typeof vaultWithProjectFact>;
+    port: ReturnType<typeof createCodingRuntimeProjectMemoryPort>;
+  } {
+    const vault = vaultWithProjectFact("/repo");
+    addProjectFact(vault, "/repo", SECOND_ID, SECOND_BODY);
+    const port = createCodingRuntimeProjectMemoryPort({
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+      isEnabled: enabled,
+      now: () => NOW,
+    });
+    return { vault, port };
+  }
+
+  it("admits the context unchanged while every memory still holds", async () => {
+    const { port } = setup();
+    const retrieved = await port.getContextForRun(request);
+    expect([...retrieved.includedMemoryIds].sort()).toEqual([PROJECT_FACT_ID, SECOND_ID]);
+    const admitted = retrieved.admit?.();
+    expect(admitted?.text).toBe(retrieved.text);
+    expect(admitted?.includedMemoryIds).toEqual(retrieved.includedMemoryIds);
+  });
+
+  it.each([
+    ["forgotten", { status: "forgotten" }],
+    ["edited", { body: "Use Biome, not Prettier." }],
+    ["expired", { validity: { validFrom: 1_700_000_000_000, validUntil: NOW } }],
+  ] as const)(
+    "leaves out a memory %s since retrieval, from text and receipt",
+    async (_case, patch) => {
+      const { vault, port } = setup();
+      const retrieved = await port.recallForRun?.({ ...request, runId: "run-recall" });
+      if (retrieved === undefined) throw new Error("Expected a recall path.");
+      vault.updateMemory(PROJECT_FACT_ID, patch, NOW);
+
+      const admitted = admittedProjectMemoryContext(retrieved);
+      expect(admitted.includedMemoryIds).toEqual([SECOND_ID]);
+      expect((admitted.entries ?? []).map(({ memoryId }) => memoryId)).toEqual([SECOND_ID]);
+      expect(admitted.text).toContain(SECOND_BODY);
+      expect(admitted.text).not.toContain(PROJECT_FACT_BODY);
+      expect(admitted.text.split("\n")[0]).toBe(retrieved.text.split("\n")[0]);
+      // A receipt that names the left-out memory still credits only what was admitted.
+      const recordUse = admitted.recordUse ?? ((): void => undefined);
+      recordUse([PROJECT_FACT_ID, SECOND_ID]);
+      expect(port.sessionContinuity?.provenanceOf("run-recall")).toEqual({
+        memories: [{ memoryId: SECOND_ID, bodySha256: sha256Hex(SECOND_BODY) }],
+        complete: true,
+      });
+    },
+  );
+
+  // An entry renders the values its memory replaced as history: one of those forgotten since the
+  // retrieval leaves the whole entry out, though the memory itself still holds.
+  it("leaves out a memory whose replaced value was forgotten since retrieval", async () => {
+    const { vault, port } = setup();
+    const OLD_ID = "mem-coding-old" as MemoryId;
+    addProjectFact(vault, "/repo", OLD_ID, "This repository formatted with ESLint.");
+    vault.updateMemory(OLD_ID, { status: "superseded" }, NOW);
+    vault.insertEdge({
+      id: "edge-coding-old" as MemoryEdgeId,
+      schemaVersion: "1",
+      fromMemoryId: OLD_ID,
+      toMemoryId: PROJECT_FACT_ID,
+      kind: "supersedes",
+      createdAt: NOW,
+    });
+    const retrieved = await port.getContextForRun(request);
+    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual(
+      retrieved.includedMemoryIds,
+    );
+    vault.updateMemory(OLD_ID, { status: "forgotten" }, NOW);
+    expect(admittedProjectMemoryContext(retrieved).includedMemoryIds).toEqual([SECOND_ID]);
+  });
+
+  it("admits nothing once Memory is off or no memory holds", async () => {
+    let enabled = true;
+    const { vault, port } = setup(() => enabled);
+    const retrieved = await port.getContextForRun(request);
+    enabled = false;
+    expect(retrieved.admit?.()).toMatchObject({ text: "", includedMemoryIds: [] });
+    enabled = true;
+    vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, NOW);
+    vault.updateMemory(SECOND_ID, { status: "forgotten" }, NOW);
+    const admitted = retrieved.admit?.();
+    expect(admitted).toMatchObject({ text: "", includedMemoryIds: [] });
+    admitted?.recordUse?.();
+    expect(port.sessionContinuity?.provenanceOf("run-admit")).toEqual({
+      memories: [],
+      complete: true,
+    });
   });
 });
 

@@ -23,13 +23,24 @@ export function vaultWithProjectFact(repositoryRoot: string): MemoryVaultStore {
   directories.push(directory);
   const vault = createMemoryVault({ memoryDir: directory, redactString: (value) => value });
   vaults.push(vault);
+  addProjectFact(vault, repositoryRoot, PROJECT_FACT_ID, PROJECT_FACT_BODY);
+  return vault;
+}
+
+/** Adds one more accepted project fact, captured at the fixture's time. */
+export function addProjectFact(
+  vault: MemoryVaultStore,
+  repositoryRoot: string,
+  id: MemoryId,
+  body: string,
+): void {
   const now = 1_700_000_000_000;
   vault.insertMemory({
-    id: PROJECT_FACT_ID,
+    id,
     schemaVersion: "1",
     scope: { kind: "project", projectId: repositoryRoot as MemoryProjectId },
     type: "preference",
-    body: PROJECT_FACT_BODY,
+    body,
     provenance: {
       sourceKind: "explicit-user-instruction",
       capturedAt: now,
@@ -43,5 +54,4 @@ export function vaultWithProjectFact(repositoryRoot: string): MemoryVaultStore {
     createdAt: now,
     updatedAt: now,
   });
-  return vault;
 }

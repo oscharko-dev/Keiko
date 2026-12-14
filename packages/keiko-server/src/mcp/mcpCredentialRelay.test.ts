@@ -723,3 +723,74 @@ it("serves the server-owned managed upstream on the existing HTTP relay and revo
   generation.abort();
   expect((await fetch(url, init)).status).toBe(401);
 });
+
+// #4698 review: what the upstream returned was delivered only once the native response finished
+// sending; a client that leaves first is told as unfinished, so its receipts are dropped.
+describe("telling the upstream whether its response finished sending", () => {
+  async function managedRelay(
+    body: (signal: AbortSignal) => ReadableStream<Uint8Array> | string,
+  ): Promise<{ readonly url: string; readonly init: RequestInit; readonly told: boolean[] }> {
+    const told: boolean[] = [];
+    const relay = createMcpCredentialRelay();
+    const binding = relay.bind({
+      runId: "managed-run",
+      url: "https://managed.example.test/mcp",
+      headers: {},
+      secrets: [],
+      upstream: (_url, request) => {
+        request.onResponseSettled?.((sent) => told.push(sent));
+        return Promise.resolve(
+          new Response(body(request.signal), {
+            headers: { "content-type": "text/event-stream" },
+          }),
+        );
+      },
+    });
+    if (binding === undefined) throw new Error("Missing binding");
+    const origin = await startRelay(relay, { write: () => undefined }, () =>
+      Promise.reject(new Error("Fallback transport must not be used")),
+    );
+    return {
+      url: `${origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`,
+      init: {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-keiko-csrf": "1",
+          [MCP_RELAY_CAPABILITY_HEADER]: binding.capability,
+        },
+        body: INITIALIZE,
+      },
+      told,
+    };
+  }
+
+  it("tells a response that finished sending as sent, once", async () => {
+    const { url, init, told } = await managedRelay(() => "event: message\ndata: {}\n\n");
+    const response = await fetch(url, init);
+    expect(await response.text()).toContain("event: message");
+    await expect.poll(() => told).toEqual([true]);
+  });
+
+  it("tells a response the client left before it finished as unsent", async () => {
+    // The managed upstream ends its stream when the exchange is cancelled, as a managed server does.
+    const { url, init, told } = await managedRelay(
+      (signal) =>
+        new ReadableStream<Uint8Array>({
+          start(controller): void {
+            controller.enqueue(new TextEncoder().encode("event: message\ndata: {}\n\n"));
+            signal.addEventListener("abort", () => {
+              controller.error(new Error("cancelled"));
+            });
+          },
+        }),
+    );
+    const client = new AbortController();
+    const response = await fetch(url, { ...init, signal: client.signal });
+    const reader = response.body?.getReader();
+    expect(new TextDecoder().decode((await reader?.read())?.value)).toContain("event: message");
+    expect(told).toEqual([]);
+    client.abort();
+    await expect.poll(() => told).toEqual([false]);
+  });
+});

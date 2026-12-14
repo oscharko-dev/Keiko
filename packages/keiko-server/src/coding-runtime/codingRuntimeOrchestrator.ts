@@ -157,6 +157,7 @@ import type {
   CodingRuntimeLaunchResolver,
   CodingRuntimeOrchestratorDeps,
   CodingRuntimeOrchestratorResult,
+  CodingRuntimeProjectMemoryContext,
   CodingRuntimeQuestionOperationResult,
   CodingRuntimeSettledFacts,
   CodingRuntimeStartResult,
@@ -179,6 +180,7 @@ import { renderInitialTurnContext } from "./productionCodingRuntimePorts.js";
 import {
   codingRuntimeProjectMemoryScopes,
   composeCodingRuntimeInitialContext,
+  admittedProjectMemoryContext,
   renderCodingRuntimeProjectMemoryContext,
 } from "./codingRuntimeProjectMemory.js";
 import {
@@ -1862,8 +1864,10 @@ function recordRuntimeRunStarted(
 type ProjectMemoryContextOutcome = "disabled" | "empty" | "failed" | "included" | "unavailable";
 
 interface PreparedProjectMemory {
+  /** The text as retrieved: it sizes the other parts of the first prompt. */
   readonly text: string;
-  readonly recordUse: () => void;
+  /** The text and its receipt as they may reach the run now, decided at the send boundary. */
+  readonly admit: () => { readonly text: string; readonly recordUse: () => void } | undefined;
 }
 
 function recordRuntimeProjectMemoryContext(
@@ -2913,6 +2917,9 @@ export class CodingRuntimeOrchestrator {
     for (const runId of [releasedRecoveryRunId, releasedSlotRecoveryRunId]) {
       if (runId === undefined) continue;
       this.deps.safeActivityProjection?.purge(runId, "stop");
+      // The durable start ended the acknowledged run without a state transition: it passes the
+      // one terminal hook here, so its memory list no longer counts as live (#4698 review).
+      this.forgetTerminalRunState(runId);
       // The durable start retired the acknowledged row. The host still checks the exact process.
       this.deps.retireRunControl?.(runId);
     }
@@ -6435,21 +6442,39 @@ export class CodingRuntimeOrchestrator {
       }
       return {
         text: withoutRepositoryInstructionsTags(rendered),
-        recordUse: (): void => {
-          context.recordUse?.();
-          recordRuntimeProjectMemoryContext(
-            this.deps.activityLog,
-            runId,
-            "included",
-            context.includedMemoryIds.length,
-          );
-        },
+        admit: () => this.admittedProjectMemory(runId, context),
       };
     } catch (error) {
       recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
       recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
       return undefined;
     }
+  }
+
+  /**
+   * The memory part of the first prompt as it may reach the run now (#4698 review): the port
+   * rechecks every memory at this boundary, so a memory forgotten, edited or expired while the
+   * first prompt waited is not sent. A port without that check delivers the context as retrieved.
+   */
+  private admittedProjectMemory(
+    runId: string,
+    retrieved: CodingRuntimeProjectMemoryContext,
+  ): { readonly text: string; readonly recordUse: () => void } | undefined {
+    const context = admittedProjectMemoryContext(retrieved);
+    const rendered = renderCodingRuntimeProjectMemoryContext(context);
+    if (rendered === undefined) return undefined;
+    return {
+      text: withoutRepositoryInstructionsTags(rendered),
+      recordUse: (): void => {
+        context.recordUse?.();
+        recordRuntimeProjectMemoryContext(
+          this.deps.activityLog,
+          runId,
+          "included",
+          context.includedMemoryIds.length,
+        );
+      },
+    };
   }
 
   /**
@@ -6465,24 +6490,27 @@ export class CodingRuntimeOrchestrator {
     context: PreparedProjectMemory,
   ): { readonly text: () => string | undefined; readonly accepted: () => void } {
     let withdrawn = false;
-    let carried = false;
+    let carried: { readonly text: string; readonly recordUse: () => void } | undefined;
     let recorded = false;
     const text = (): string | undefined => {
-      carried = false;
+      carried = undefined;
       if (withdrawn) return undefined;
       if (this.deps.projectMemory?.isEnabled?.() === false) {
         withdrawn = true;
         recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
         return undefined;
       }
-      carried = true;
-      return context.text;
+      carried = context.admit();
+      if (carried === undefined) {
+        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "empty");
+      }
+      return carried?.text;
     };
     const accepted = (): void => {
-      if (recorded || !carried) return;
+      if (recorded || carried === undefined) return;
       recorded = true;
       try {
-        context.recordUse();
+        carried.recordUse();
       } catch (error) {
         recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
         recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");

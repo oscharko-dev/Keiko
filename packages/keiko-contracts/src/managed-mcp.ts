@@ -75,6 +75,13 @@ export interface ManagedMcpInvocationContext {
    * result it records was already delivered.
    */
   readonly onDelivered?: ((receipt: () => void) => void) | undefined;
+  /**
+   * Registers a listener told once whether the response that carries this call's result finished
+   * sending to the native client (`true`) or ended without finishing (`false`). The relay then
+   * settles the call's receipts only for a response that finished, and drops them otherwise. Absent
+   * where no transport stands between the result and its client: receipts settle at hand-back.
+   */
+  readonly onResponseSettled?: ((listener: (sent: boolean) => void) => void) | undefined;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly signal: AbortSignal;
