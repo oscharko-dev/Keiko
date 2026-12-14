@@ -209,8 +209,8 @@
       "locale": "en",
       "width": 960,
       "height": 640,
-      "bytes": 57187,
-      "sha256": "2ee566fe6d8ebc853a7ccb416c0d4fd5716c05bb81ff7b0ebc7609984f31ffc0"
+      "bytes": 57817,
+      "sha256": "930c3a61b5b4e1763ccbd054a833c5297763964169a66d126f076938a08f92e0"
     },
     {
       "path": "help/de/governedGit-step2.png",
@@ -219,8 +219,8 @@
       "locale": "de",
       "width": 960,
       "height": 640,
-      "bytes": 63574,
-      "sha256": "45f1167a25b94575af4ee8d46ae98e9ed381156a3e1f001718df35d9dd7cbe2a"
+      "bytes": 64418,
+      "sha256": "3fea0cbaf1872975cd02bc0ddeedc84e39c4e1fa6cdefeceaceb3a31b6d3f861"
     },
     {
       "path": "help/en/editor-step2.png",
@@ -306,15 +306,15 @@
   "windows": {
     "chat": {
       "sourceCount": 448,
-      "sourcesSha256": "c5aac706af2a66c23db91adb76ff411646f5abc605aa6ef568243be66b6f3397",
+      "sourcesSha256": "51c638bd4fdf9412fc1e991b603ddb83be9eeb1336044704a2007f47e5cd90fb",
       "messagesSha256": {
-        "en": "a31b22855097c0161ed33e6907038d457d6ee6f14b6cabd8ddc6f107eb846433",
-        "de": "ebb1cde4fabe2e6767233bdc0d7c21685052ac63875c8b6f8348000242a2f6ef"
+        "en": "f6870b4f3dd378384f45d3870476a34bfa992ee9a08dfea4df3f407df6f8002c",
+        "de": "a95600dd7edc38f63eabf9d293a0cd6ce5bef3ef483eb84288d4201a94c1eca2"
       }
     },
     "files": {
       "sourceCount": 108,
-      "sourcesSha256": "9fc8887438e34b70a4134cefd763d378303c18cf07ca0c6c0ed2f284f775200b",
+      "sourcesSha256": "ee89b1d387c792ddbdc751a1fc4f5f19266368e4bf84dc7bf460437fa158b2b9",
       "messagesSha256": {
         "en": "74c698c316126efae708a30e00a57e1763d6617e2bf1e80c3232f0e886e1fe21",
         "de": "e6060e85ee8be80ba66d99f0679235f4751ff82f532e4254282f7cd5cc805f31"
@@ -322,7 +322,7 @@
     },
     "chatHistory": {
       "sourceCount": 115,
-      "sourcesSha256": "5ff1abade9228f71e0c5d3d87ae25d56dc581ceac554a68c153045657cb6575e",
+      "sourcesSha256": "447aa5404e0d87b0b6862eb1d33c470ffe93e603815fcca4c0f4dffbd0c39eb7",
       "messagesSha256": {
         "en": "d0391860a853b97da897cbfaf415a408c974b71782318450e428f053686dcc2e",
         "de": "a41d035192c533e87747f3daf4bef50d7d6fab3c8e3f59dbb4e8f1debb6cd58a"
@@ -330,7 +330,7 @@
     },
     "codingHistory": {
       "sourceCount": 149,
-      "sourcesSha256": "a217eb3c836d81ffe21aba67a0cc7becd5efe166df7fdcf26027ba454d96d30e",
+      "sourcesSha256": "d0a0822632e42f02ef1752836e744fc536ffa6a545700a60c257921a1134c102",
       "messagesSha256": {
         "en": "50cf95b0532bce707901a701d03ef6f41991e6e5b994c65cfeb1d0567e2a68f1",
         "de": "a3968b34271b9cce0305196ec3f02143b25e60dc0e142aed165e1dab9ccdbaa9"
@@ -338,7 +338,7 @@
     },
     "memoria": {
       "sourceCount": 95,
-      "sourcesSha256": "d2be35b587ac7d89378a51f2078f02dcdebce28508752cf84d2e7f6ef5d31a8c",
+      "sourcesSha256": "5ad31f03063a52286471e9d849107d42dd3d7d13b243378ab1d20adf92c8099d",
       "messagesSha256": {
         "en": "63d9e5c2532eb8373d3e2421ca2416ea1d0b1ee09eed0397d29ad5cc98b14f57",
         "de": "26d69ebb98549537aada802da329c0afe7c479a80703d1b5263e680611f7968f"
@@ -346,7 +346,7 @@
     },
     "quality": {
       "sourceCount": 93,
-      "sourcesSha256": "567ce14e974b378a03bba9f5c687abcee01e0a005e263cd04c227c3b75595e96",
+      "sourcesSha256": "b3cfc1e7bd099b24cf8ccb2ed389e4473dd744f0ed4bdf93ea84ac7a205bc9f8",
       "messagesSha256": {
         "en": "6381c612b5c58274afd37b40292cae2d8fcb7e9d9c47957ce7f2e7b2ec7bdd38",
         "de": "2b8cb0d6356be48744c6e0c61e3557326e623c2f36eacbee98424c6e7d2759d3"
@@ -354,7 +354,7 @@
     },
     "promptEnhancer": {
       "sourceCount": 92,
-      "sourcesSha256": "cc743333b9382bb02fca1bd1868b20e69eb2524a314724d0aafad0567695b92b",
+      "sourcesSha256": "fd312c2bd99ca556a354b671069270a1177a3864748ba96c09c3f32353dd3a81",
       "messagesSha256": {
         "en": "79e0108e8021abcb510ffb37517893e755ad1dddeb36907c3fdc3256dc0b942a",
         "de": "32b320b89014ee0d259bae22bbf0e13636764bfdc76fb959d23f4a8d12c57327"
@@ -362,23 +362,23 @@
     },
     "coding": {
       "sourceCount": 446,
-      "sourcesSha256": "27891d0a92f15db0734eb3e4d4f3f4632a78683efd547956b8d43b3d54e53b12",
+      "sourcesSha256": "6f6f5bd169cb8f5af81794f060adb31461371eba1dd0d5df515610159d08ba4a",
       "messagesSha256": {
-        "en": "f4f9927f7a5b304550696a86f1710d28dc7b389dd0888dbd592aca20c3d4166e",
-        "de": "b452f5696280845a1f1a2f8414f393d9ff071bbea7c9bfa667b415a344de8122"
+        "en": "d3fa4eccab28d8cae7732c52f484e008e158331e087924ae8edf9043d8fd5724",
+        "de": "46c0bcf78c3333ceed10c45bbb6982c938201be0b049647128e65452099fed3f"
       }
     },
     "governedGit": {
       "sourceCount": 160,
-      "sourcesSha256": "e0ad0863296c94da2ef8f1ba6dc0ac0b26424e7bbb1e9b7cc2867f2d3881c3b8",
+      "sourcesSha256": "05cfea34519808b87e47902520a82501fc7e6b223f7e6d67c7213818a7fff7fe",
       "messagesSha256": {
-        "en": "7247c4809b87c44530d67f13c267c9e2a8615cd1cdba2ba7ad290c0eab2eec1e",
-        "de": "3e6817dc0492ae303a86b64872f79f1a0457dfe97a8fa81c8ca572176a58c7ef"
+        "en": "4d258a48e0d82d1b22bd63d6e6f49ef9128b4448b9167f4927b1b183b16a4878",
+        "de": "8138e3c6a617ce1d4588b415e42b50179aed62fafeef332edb22b39e88941a20"
       }
     },
     "editor": {
       "sourceCount": 255,
-      "sourcesSha256": "f6c844eb045a104406c8c231855c2c57c8def8e8f6951376e04814b189d5e6ad",
+      "sourcesSha256": "7d987e1f11f3dc50aef2a9dc59e294b918a5ffc62aa2a69fc91d98f63e85b868",
       "messagesSha256": {
         "en": "3cd52ab811a474b3428b2bc26ccfd81375ad5f1ca998458b4f0ca3734107d87e",
         "de": "69bdaa0b5e17934c263b2885a4de111de87eb7519f339d7a43a82d8057e401ba"
@@ -386,7 +386,7 @@
     },
     "localKnowledge": {
       "sourceCount": 135,
-      "sourcesSha256": "bbf886df9712c585fdccc15f3ffce8277f80c66f82f03b8d6344269e75308759",
+      "sourcesSha256": "6e3fb2c2aebd1095cfc8514aaacef29ecab9bf9714e466663a6c1d1a508bfa04",
       "messagesSha256": {
         "en": "4074c80309ffe1240e2889aff9fae19730717395f1eb88a7ef2fe263050fe89b",
         "de": "53cd09bb16a57a86e9da04a168eee1b4a48359125b5746bfb38000188d677887"
@@ -394,7 +394,7 @@
     },
     "figma": {
       "sourceCount": 77,
-      "sourcesSha256": "4ed2ed137242086914be17ddb4f3552fb696af361dffc861c832950e816b593e",
+      "sourcesSha256": "c3143878c93a6e2f47d8212e76b42a706d4ed10cd8e3273c4fa87c7dca0d8211",
       "messagesSha256": {
         "en": "b2bc909247b65317d2fefee814587434eecfb2e8f7e14f89137a2288be699ed8",
         "de": "a7193f7c83971ca05d9d24da7914cca91c9de5c55773b5cbb1d16b23edf7eb20"
@@ -402,7 +402,7 @@
     },
     "settings": {
       "sourceCount": 152,
-      "sourcesSha256": "7d57cce04b29d3e61f690edd1ec69b15f6507f596501f76fbc599248e941d529",
+      "sourcesSha256": "20b4d94767a35f550fbd9e53bcc1553c3acd923045f3dd90d69b9ed455a472f6",
       "messagesSha256": {
         "en": "a2e8b063d8540ae1ee04a17080875ada97a29cb34af23bf071b5596010d08400",
         "de": "4d21f0b7b371da719ff2afe36ded3d73cc6803283bc35e30d6d13584141847d6"
@@ -589,7 +589,7 @@
     "packages/keiko-ui/src/app/components/desktop/composer/composerFiles.ts": "827f23fc299e3f806a7fe8b9fc63673587309d5814eec9c7cfad05ac975566d8",
     "packages/keiko-ui/src/app/components/desktop/composer/svgAttachment.ts": "69a4abb229f568c8fa903de8b71a0ed80cb3ecab7b95edb79851beece5834f1f",
     "packages/keiko-ui/src/app/components/desktop/connected-folder-tool-presentation.ts": "bcc79ccc84a0cb0fea99de5880d5c374fc08bd584011b1d16d525feb50a692f8",
-    "packages/keiko-ui/src/app/components/desktop/connected-git-tool-presentation.ts": "f5c728a12f9c493b033b3ceebc420ba9487dc399b10fdf383e263b8562346688",
+    "packages/keiko-ui/src/app/components/desktop/connected-git-tool-presentation.ts": "4b0ab807387e5a4896dabf1b1cbe746c1235796854a8b14d4bfa4f450b9ffcce",
     "packages/keiko-ui/src/app/components/desktop/connectedEvidencePresentation.ts": "cbf7cea803471920f42417119a172b6d4c1de5896b4fd771e8777dbdbf50e33f",
     "packages/keiko-ui/src/app/components/desktop/connectedScopePresentation.ts": "af4ee90546c56a60d4100ab7a5b319f9f510347d48a45671f779f4359daab255",
     "packages/keiko-ui/src/app/components/desktop/connector-windows-context.tsx": "b307b660e7c10319879119587add2c48181b72888af7ce8c995dd97b6b47f250",
@@ -860,27 +860,27 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/editorTabViewport.ts": "37ad3b3218f39a5674b1f8296cb7358685d537cf63a10ca49ddbbd4c3558f794",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/files-widget-i18n.ts": "af9b222cb7f3995c6823c7fbd315dee31cce85317723e8b6a4cc35da3d860ce6",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/AddRepositoryDialog.tsx": "2fd68d2bb96d41eb84169a92be55f0ec2a253437a25aedd23e36c736fc15f474",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/BranchSelector.tsx": "a4e95a47acf13cbee9e037bd4789b5e1276f48c510f792643e63962c3ef6ee2e",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/BranchSelector.tsx": "f2bd3c63e5e57d528cbbefad3225ecab70cfa69b0a9aa363d04f26c14f800f9b",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ChangesPane.tsx": "cfbd70151c894ee3c97f7a6acab7ca2794fcbabaf95573c024a02aafe7c0d3b9",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/CommitComposer.tsx": "241e7656bbb87ae06c56d14becfeb6bbee56171232ec1f89895ab08333ea9969",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConfirmDialog.tsx": "6fe300ec3e2193f2f9580615c475392caa07c01b6bd5d65d4f4fc06872e9cd69",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConnectPanel.tsx": "110dff1acaae7a0b2753dc19fda2c6e818395fb00c21ab1930d362238601dd84",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConnectToChatDialog.tsx": "60c48f20b8f3dc7205d6c350da6f95bbf79c6c15741f5d46fcbf64698404b58d",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/DiffPane.tsx": "aa772cb832b4077bf7b4c84d5637c209fcef533a7c450572dc5afcfec242e17a",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx": "b0bcdf67f7bf39310cb5e4c52b95b15262c7292452072fac20daa75bf6df95a5",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx": "86737d6f1c9de4fc17472fe4a5c639de5ab7c245442f11e8abfc1014270b0bbc",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/HistoryPane.tsx": "3680612e7cf87b709b0f729a3c978309aaf3885b79a83771a805107a42d3c77f",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/NewBranchDialog.tsx": "59bd9df398f2f2afc9b3a5e4f19ea8b9af6404e6777d5f0ea19fecd4dd5900f0",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/RepositoryToolbar.tsx": "be7095caae8d16977ba36208984cd3eb5c11bc6a9828e97e49923a25a11df18d",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/SyncControl.tsx": "0e4af333354a0f0b35d2cd4723713312207787c4785439f1ab3aa564d4c2a782",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/WorktreeMutationConfirmDialog.tsx": "fe5f3b1e652f6de6ad35c0953b471120685f38808f7568246d32a60c0bebb5f5",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/WorktreeMutationConfirmDialog.tsx": "64841524db2d8448b6b34f11a899211329a644a20dc051f033c98e8c2ce630eb",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/commitDraftRevision.ts": "837690b7887540fd491c3e4580581057212b96a2d4364126b5fe24b9522deb2c",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-operation-diagnostics.ts": "f45ddc7250b3b3c079d27598a96913949b3de2886db4dbefe33c0a42b2f851ee",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-seam.ts": "266767f494ac4505a0fe25502cfd8198a0389933eebbe9e9155ef1b0453d3b35",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-styles.ts": "4862f519ecec03f040ef088d037df41f09573d344a60eb31a3d1442040b3102f",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-ui.tsx": "35b9996807bd279f48f12816dd60f52a57a70242847617714d601e4469fc75c8",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-ui.tsx": "bb11041965c1f75e15824abb2a0e2138939115eaf16a1b747f6f621358609bac",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/repository-add-refusal.ts": "fc987948deebef753860682a27af2e767f2d0c3bdf1eae85ff3aed9b8c222e1c",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/repositorySelection.ts": "6b8d2b6feddac4608d9fb372b4040ba3acf04df5efbda2970c21f8add47d6cdc",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/sync-outcome.ts": "cc24f6c0b5bf9944fca8da95b8f313aab0ae11144a34acb6cd0391bffdebde93",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/sync-outcome.ts": "c32241aef510336166efa1f31371883c7734a2edd36f098ab90b806ae33da542",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/useHandedOffRepositoryConnection.ts": "ffc172eb1fa9308cad487a0f9fe037ba061ec3ce167c1d75b67516c96dc8a08d",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/useRepositoryStatusRefresh.ts": "8dcad643594e9167c69405619344a621f44a693f5593105c97a188321efd5df8",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-repository-state-events.ts": "cd6cca6b8a9f22f0e1e8346a54858714ddf51f111048279b30a32fd6da3783ef",
@@ -944,8 +944,8 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchPromptInputs.module.css": "f225449e1117d7ef6200525c5f61c61a281a7a72fee97e00bbfdcd0341b7a8c7",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchQuestions.tsx": "a60d876690f5f2d036385a9c1fd8a904239be9251a655ed286a5b121662a18ea",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryAdd.tsx": "6bb396b90c729402da7103e9c1c9008aec16c3507a7e60f33994ada99b5e21bc",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryRemove.tsx": "c4b107bb2a008dfebd164cafb45156d0a44a2cb81893fe5044db0723410067b7",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositorySelector.tsx": "6d0b3f142f9449d45e17de1973f0a35afc1c76f67914db925abe5630c4bd02e5",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryRemove.tsx": "91566a65d83d7b2bfd92cca454d37e46d391596571c56da518b71f9b41563dfe",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositorySelector.tsx": "f3d584ce3a05a4937e33dfd560fa5948084af1f37054d949c9083eb8229b527d",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchResearchGrant.tsx": "a83f2f317252ffce6a5822f902aed725ad011e6474fd2e9d42450057baf235ff",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRevert.module.css": "e1375b7ba960fd80d74c5d3f8dd9ba14829b04609563c8d06cfafb633c220302",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRevert.tsx": "3cbf5c87eff399ab07f93341d4885958b5bc7362642d35cf39f3eef0e763fa36",
@@ -962,16 +962,16 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchToolDetail.tsx": "84a239d59e61cc8de6deb1e97a5a5ebe91e5a18f54ba2328318584ff35e91c74",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTrustAffordance.tsx": "23517b5c9cabfb3d8f3a57b730eb0e829d612ac3b8467c3ff358becf09faac0e",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchVerificationPreview.tsx": "cd7e1c7b4d096844db68e0e92037259300e6a71bbc30dc6f0a7cd8a709fc537d",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css": "9d4ddf122b567f00c778cc6d224763a737f3fbdd385f8d674acaf9c8f50d841e",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.tsx": "00d05bd71b01cb5d9fb72b387da6269779efb3ffbfe43abcdc41c2f809a2c77a",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css": "8a52d44a707417528db0c2fa6fbc92967bed62b40714e1c2c5f252bacdcca441",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.tsx": "b6152dc05acf4586fba455d5b64f801dad7647f0d1f33686dbbf728c9777a4f1",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowHost.tsx": "810cbe17fc5f2dd501e0b77a91475e14201d1c7dae643669e2760673c1d8cfe8",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowedDiff.tsx": "04747dc35ee9bc8faabf07bc86469f447fd00881b67c35fc50228751006373a0",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/_JourneyDetails.tsx": "79849a8ebd1af96be6ed02a7d11239896f3c0c309740f899e5739d51c090b89b",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/_journeyPresentation.ts": "ced9b63e46b0bfe45cb418074d67671b75f68de7abf1521fc11947dba6893fdc",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/_useJourneyActions.ts": "22e859b10929ca08d80dcdc4abb74d7739d49a84c141774423ffa1b988f183d3",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/_useJourneyClock.ts": "230837376157006433aabb9a063199dfd864d8dec46e6019dc27a31a188f3357",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.de.ts": "bc35a235873585101e0570b43312de2a6c61b530ac7421ca21c3813a88935bfa",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.en.ts": "3302f65e2492c1db7636b42f46991d9bee77248997994e15b862805b9b57cc08",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.de.ts": "101af064cff45f4cfe1225c202a4098fc06c84fc43926d479772dbf8ef17bd84",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.en.ts": "16908a2310ed6537abe7d91643430fef2126a08c2e13a880f854094ae8e22592",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.ts": "30499ee77cb527b7242656aab483804fef5e6865473c82a7f8f1c7417b673cc3",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingModelPreference.ts": "5453d512a27ccb0e58c5fda9b8cb1ddb4427025fd32690376164354186f9420b",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchAgent.ts": "06eb89aec5dfd12b4a352a7eceb78eb33eb5a70b0695275d518f7c1c88d355f8",
@@ -979,7 +979,7 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchComposerListbox.ts": "d98dd6bfa67a45ba6a72a1baeb0ad54c6cc8f13fe282ae1d77f7cacaed256527",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchDiagram.ts": "1e0bcad92a91b796aee199de98c28ee4927ed63a272d4ba276c76bfcfd4b0df5",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchInboxSignal.ts": "ed39872da09850ef1b3fefa52a83c94f167f1196d1a452687b5bf43f9a24333d",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchLabels.ts": "765346ccf2b5731cdc15bdbf9b773170441e0cee3a95c4cc5afc7a789f555fdd",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchLabels.ts": "4bebd309f006dcc1c7afe03fcdb689793c14d3f5b24d981eb4af775f01967555",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchMath.ts": "4bc3f3f66a26c6ec539554bad25ff4ac1d22e6c799bfa98254e7f3a7689ade35",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchModelReadiness.ts": "e715f13b449625ae5a4e7d21ba49074871bfa75a034fd8721c888db4a1befd61",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchPairingHold.tsx": "d4756b874bac3d1e220dab1fe0412a306949f73ad3033432a9873409231a05b2",
@@ -1007,7 +1007,7 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useCodingWorkbenchVersionFacts.ts": "8b3fa5c069408bc3aaaaf0d04415bf09d8cc0e954e4e556b1abd8a05047ff256",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useComposerMentions.ts": "fa68734a3120a1d2b50457d91cfff9074cb1f286ccfd687099ae7398ade3f46d",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/usePromptDeliveryNotice.ts": "87ab975ed5a5b51725389046b078c663de00767e6ccebc5b48742400e8e6315b",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useRepositoryReconnect.ts": "4e27a049709490bd7ae7c1901498c0b1fc00620ae13eccfe4098fbd6b8dd3bd5",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useRepositoryReconnect.ts": "949037a178cf5f5eea4c99777aac976d6963d554ecd2ffac906fca554a780eb0",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useSecondClock.ts": "dd318f30e57c8914d12a16f94ca67a4ea65a0e441f1f5e79ee0d9c80bd6387d0",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useSelectionMismatchRecovery.ts": "7d1702996d8fd733b07af68a310df67c3ea1841f7b6b6888b1ae9c32c5bdd66a",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/useWorkbenchExecutionLocation.ts": "5d5a0d0fe8a98d98ca99cd4d57ed9f8464bd7cec573b39420a0a87460722b09c",
@@ -1142,7 +1142,7 @@
     "packages/keiko-ui/src/app/memoriaviva/components/memory-failure.ts": "86197862a3cb8e727607bff4ff5ea4e39e8e70cdb4fe66405868a03a9ecae91c",
     "packages/keiko-ui/src/app/memoriaviva/components/use-memory-row-focus.ts": "d3c235d047e87567fa8def0320fac0a156d33dad62038c9533c23c5dc88395ba",
     "packages/keiko-ui/src/lib/api-shared-primitives.ts": "97f58f3c196ce4e38aaae94128d112d2b06a29cdec03ce0a630595ebccc9d980",
-    "packages/keiko-ui/src/lib/api.ts": "73e00d2738f414147a9429c666005b2725e0e367c0612badb796d68049d58fb4",
+    "packages/keiko-ui/src/lib/api.ts": "184c8b0c130a92c73e63f57964031d8c8b61b4702859183ad9089b366a1835c5",
     "packages/keiko-ui/src/lib/atlassian-connectors-api.ts": "02b841dfa0be5b24cadc9faf1df114f83c155af224e9ab75785f7b7898ff919e",
     "packages/keiko-ui/src/lib/autonomy-mode-labels.ts": "ee97008c79e9184017bc239efffa89389f7961b688a4b7679d761124be1f3f36",
     "packages/keiko-ui/src/lib/bff-correlation.ts": "d6353f4b4e7a79546fcf067cc4e1d76d60f2d4e80f14f4efc5202f257da81774",
@@ -1176,14 +1176,14 @@
     "packages/keiko-ui/src/lib/coding-workbench-event-retention.ts": "e7d6e927cb93f654145ed882ca0c7dd70cd36f32e58235e52d98d4bdd67bf7b8",
     "packages/keiko-ui/src/lib/coding-workbench-interaction.ts": "e8ac84db612d0e919d52b0959e3df30f384372c8600046f23547b1b987402a21",
     "packages/keiko-ui/src/lib/coding-workbench-issue-errors.ts": "0e51d0b88c07d1c628735313c05d5344df2ef330e3afff134edcf1177980549f",
-    "packages/keiko-ui/src/lib/coding-workbench-lazy-fetchers.ts": "160a252096d819828315ee72513c9d327e5b0b4cd117e6f9ea9e49c38ea932e3",
-    "packages/keiko-ui/src/lib/coding-workbench-live-state.ts": "69604df446be169b8fd9f1552c22b4a8c8c0a7acc8ad4e3e224a9dd17c2f51ef",
+    "packages/keiko-ui/src/lib/coding-workbench-lazy-fetchers.ts": "fb6b073e30bf01309fead715606fedfb296296ed05e22d9708d4b41368fafe1e",
+    "packages/keiko-ui/src/lib/coding-workbench-live-state.ts": "e5bc0d49c671d542a8598c8f5fc1f42dac1c9996fd4c42d33af7aac5f0611b12",
     "packages/keiko-ui/src/lib/coding-workbench-provider-api.ts": "f1eb2ca76ed6e6139147cfc509c503d70b07cc69b0de67849c20567b9be95ba7",
     "packages/keiko-ui/src/lib/coding-workbench-request-timeout.ts": "b0ad4a0c2b0e58c8bb7979e8857ed0f7f61ee7b01f0541bfb5ed2b6c5ff78db9",
     "packages/keiko-ui/src/lib/coding-workbench-runtime-actions.ts": "3f1bcc861341d6746365b5041b99915c1c9abc22ca5e0bb3194377668640664c",
-    "packages/keiko-ui/src/lib/coding-workbench-runtime-api.ts": "126835b34050a6c47e531c0d79f26887dd5e0b3f971a9c443cdb515bf175a0c5",
-    "packages/keiko-ui/src/lib/coding-workbench-runtime-effects.ts": "46b903a517e38ff994f47e15a6e7440ec9a0e453cccbebcafb3930bed4efafa2",
-    "packages/keiko-ui/src/lib/coding-workbench-runtime-hooks.ts": "6ee92e33193afe9c8e76ea426726549d69df77658a6a9f7bab61f7caaf6048ed",
+    "packages/keiko-ui/src/lib/coding-workbench-runtime-api.ts": "c602be7eb2476f5532e25a17e9156eb6a57bed10b4daec580ac4b6241ceb8a74",
+    "packages/keiko-ui/src/lib/coding-workbench-runtime-effects.ts": "d353d97872ca6fe991d7434a9e2ca4183cceaeeab6ef5915971be43e3a0686ec",
+    "packages/keiko-ui/src/lib/coding-workbench-runtime-hooks.ts": "a3c8577e2e96373ae2716a97ec33f954baf93b421ab1ba9b46c0d074c098fb7c",
     "packages/keiko-ui/src/lib/coding-workbench-runtime-mutations.ts": "ea6bbf4bb398995317806f6d98a711e6fad2cc27ba9c029c03c338402d486521",
     "packages/keiko-ui/src/lib/codingWorkbenchModelTextReader.ts": "ee0748cc713106c5b92de000fbcc349c6d4b930adf3c920e0784b69d5820f2a0",
     "packages/keiko-ui/src/lib/codingWorkbenchToolDetailReader.ts": "b9d106f1e117c4b93d15b8bcff114829170ba8d87a27114f29a5f55166bf0cf1",
