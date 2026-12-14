@@ -59,6 +59,13 @@ export interface ListByScopeOptions {
    * live record is never pushed out of a bounded read by replaced ones.
    */
   readonly includeSuperseded?: boolean;
+  /**
+   * Only records whose validity ended at `nowMs`. Retrieval reads them in their own bounded window
+   * so they never take a place in the window of valid records.
+   */
+  readonly expiredOnly?: boolean;
+  /** The instant validity is judged at; the retrieval request's `nowMs`. */
+  readonly nowMs?: number;
   readonly maxResults?: number;
 }
 

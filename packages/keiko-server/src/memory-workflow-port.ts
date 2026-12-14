@@ -5,6 +5,7 @@ import type {
   MemoryScope,
   MemoryStatus,
   MemoryWorkflowContext,
+  MemoryWorkflowContextOptions,
   MemoryWorkflowPort,
 } from "@oscharko-dev/keiko-contracts";
 import { MEMORY_STATUSES, isMemoryStatusRecallable } from "@oscharko-dev/keiko-contracts/memory";
@@ -182,6 +183,7 @@ function createWorkflowContextGetter(
     scopes: readonly MemoryScope[],
     queryText?: string,
     budgetTokens?: number,
+    contextOptions?: MemoryWorkflowContextOptions,
   ): Promise<MemoryWorkflowContext> => {
     if (options.isEnabled?.() === false) {
       return Promise.resolve({ text: "", includedMemoryIds: [] });
@@ -192,6 +194,7 @@ function createWorkflowContextGetter(
         nowMs: now(),
         ...(queryText === undefined ? {} : { queryText }),
         ...(budgetTokens === undefined ? {} : { budgetTokens }),
+        ...(contextOptions?.strictRelevanceFloor === true ? { strictRelevanceFloor: true } : {}),
       },
       queryPort,
     );

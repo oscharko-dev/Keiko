@@ -3580,6 +3580,7 @@ export type {
   MemoryUsedEvent,
   MemoryWorkflowContext,
   MemoryWorkflowContextEntry,
+  MemoryWorkflowContextOptions,
   MemoryWorkflowPort,
 } from "./memory-workflow-port.js";
 

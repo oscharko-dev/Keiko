@@ -406,7 +406,7 @@ describe("retrieveMemoryContext — AC4 stale suppression", () => {
     });
   });
 
-  it("requests archived, forgotten, and expired rows from the port for explainable omissions", () => {
+  it("reads expired rows in their own window for explainable omissions", () => {
     const optionsSeen: unknown[] = [];
     const expired = buildRecord({ id: "exp", validFrom: 0, validUntil: now - 1 });
     const port: MemoryQueryPort = {
@@ -416,14 +416,18 @@ describe("retrieveMemoryContext — AC4 stale suppression", () => {
       },
     };
     const result = retrieveMemoryContext(baseRequest({ budgetTokens: 500 }), port);
+    // Validity is decided before the bound: one window of records valid at the request's clock,
+    // and one of expired records read only to omit them with their reason (#4698 review).
+    const shared = {
+      includeForgotten: true,
+      includeArchived: true,
+      includeSuperseded: false,
+      nowMs: now,
+      maxResults: 500,
+    };
     expect(optionsSeen).toEqual([
-      {
-        includeForgotten: true,
-        includeArchived: true,
-        includeExpired: true,
-        includeSuperseded: false,
-        maxResults: 500,
-      },
+      { ...shared, includeExpired: false },
+      { ...shared, expiredOnly: true },
     ]);
     expect(result.included).toEqual([]);
     expect(result.omitted).toContainEqual({
@@ -484,8 +488,9 @@ describe("retrieveMemoryContext — AC6 cross-scope isolation", () => {
       "project:p1": [projectRecord],
     });
     const result = retrieveMemoryContext({ scopes: [userScope()], nowMs: now }, port);
-    expect(calledScopes).toHaveLength(1);
-    expect(calledScopes[0]?.kind).toBe("user");
+    // Each scope is read in two windows (valid, expired); every read stays on the authorised scope.
+    expect(calledScopes).toHaveLength(2);
+    expect(calledScopes.every((scope) => scopeKey(scope) === "user:u1")).toBe(true);
     expect(result.included.map((i) => i.memoryId)).toEqual([memoryId("u")]);
     expect(result.included.map((i) => i.memoryId)).not.toContain(memoryId("p"));
   });

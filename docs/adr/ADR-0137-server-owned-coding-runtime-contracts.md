@@ -3611,6 +3611,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
   repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
   is an offer the person did not pick per run.
+- A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
+  pinned or corrected memory the question is not about stays out, while the start context keeps the
+  standing policy. Retrieval decides validity before its bounded read (one window of records valid
+  at its clock, one of expired records read only to omit them), and the answer is fitted whole entry
+  by whole entry in rank order, skipping an entry that does not fit instead of stopping there.
 - Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded
   only after the relay delivered the answer, and the relay guards every delivery receipt so a failed
   receipt is reported and never changes the delivered result.

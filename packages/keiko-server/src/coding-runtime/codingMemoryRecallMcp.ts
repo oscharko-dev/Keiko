@@ -227,9 +227,10 @@ function recallUnits(
 /**
  * Fits the recall at the entry boundary under the serialized result bound (#4698 review): the
  * token budget of retrieval is not the byte bound of the MCP result, and JSON escaping (a Windows
- * path's backslashes) grows the text. Whole entries are added in rank order while the fenced text
- * and the whole serialized result still fit; the count and the receipt name exactly those, so the
- * Workbench never credits a memory the run did not receive.
+ * path's backslashes) grows the text. Whole entries are added in rank order when the fenced text
+ * and the whole serialized result still fit with them; an entry that does not fit is skipped.
+ * The count and the receipt name exactly the admitted entries, so the Workbench never credits a
+ * memory the run did not receive.
  */
 export function fitRecall(recalled: CodingRuntimeProjectMemoryContext): FittedRecall {
   const withHeading = recalled.entries !== undefined;
@@ -239,7 +240,9 @@ export function fitRecall(recalled: CodingRuntimeProjectMemoryContext): FittedRe
   for (const unit of recallUnits(recalled)) {
     const text = (withHeading ? [RECALL_HEADING, ...lines, unit.text] : [unit.text]).join("\n");
     const candidate = recallResultFor(text, memoryIds.length + unit.memoryIds.length);
-    if (!fitsResultBounds(candidate)) break;
+    // An entry that does not fit is skipped, never the end of the fit: a short later entry that
+    // still fits is delivered, in rank order (#4698 review).
+    if (!fitsResultBounds(candidate)) continue;
     lines.push(unit.text);
     memoryIds.push(...unit.memoryIds);
     result = candidate;

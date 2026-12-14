@@ -142499,7 +142499,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRunToolRelay.ts:325",
+      "site": "packages/keiko-server/src/coding-runtime/codingRunToolRelay.ts:330",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144351,14 +144351,14 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:320",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:323",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:429",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:436",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

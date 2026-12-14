@@ -364,6 +364,29 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ).toBe(true);
   });
 
+  // #4698 review: one oversized entry ranked first must not hide a short later entry that fits.
+  it("skips an entry that does not fit and keeps later entries that do, in rank order", () => {
+    const big = (id: string): string => `- (scope-match) ${id} ${"long convention ".repeat(560)}`;
+    const entries = [
+      { memoryId: "m-1" as MemoryId, text: big("m-1") },
+      { memoryId: "m-2" as MemoryId, text: big("m-2") },
+      { memoryId: "m-3" as MemoryId, text: "- (scope-match) m-3 uses tabs" },
+    ];
+    const fitted = fitRecall({
+      text: ["# Relevant memories", ...entries.map((entry) => entry.text)].join("\n"),
+      includedMemoryIds: entries.map((entry) => entry.memoryId),
+      entries,
+    });
+    expect(fitted.memoryIds).toEqual(["m-1", "m-3"]);
+    expect(fitted.result.data.memoryCount).toBe(2);
+    const text = typeof fitted.result.data.text === "string" ? fitted.result.data.text : "";
+    expect(text.indexOf("m-1 long")).toBeLessThan(text.indexOf("m-3 uses tabs"));
+    expect(text).not.toContain("m-2 long");
+    expect(Buffer.byteLength(JSON.stringify(fitted.result.data))).toBeLessThanOrEqual(
+      16_384 + 1024,
+    );
+  });
+
   it("delivers a recall without entries whole or not at all", () => {
     const small = fitRecall({
       text: "# Relevant memories\n- a",

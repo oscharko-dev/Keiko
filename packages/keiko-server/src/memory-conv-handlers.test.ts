@@ -468,6 +468,30 @@ describe("handleMemoryRetrieveContext", () => {
     expect(port.getMemory?.(brandedMemoryId("history-0"))?.status).toBe("superseded");
   });
 
+  // #4698 review: validity is judged before the bound, at the caller's clock; expired rows come
+  // only from their own window, so they never crowd a valid fact out of the live one.
+  it("reads valid and expired rows in separate windows at the caller's clock", () => {
+    const vault = makeVault();
+    const scope: MemoryRecord["scope"] = {
+      kind: "user",
+      userId: brandedMemoryUserId("local-operator"),
+    };
+    const base = insertAcceptedMemory(vault, { body: "The one live fact.", scope });
+    const end = base.validity.validFrom + 5_000;
+    const ended = { ...base.validity, validUntil: end };
+    vault.insertMemory({ ...base, id: brandedMemoryId("ended"), validity: ended });
+    const port = vaultAsQueryPort(vault);
+
+    const ids = (options: Parameters<typeof port.listByScope>[1]): readonly string[] =>
+      port.listByScope(scope, options).map((record) => record.id);
+    expect([...ids({ nowMs: end - 1 })].sort()).toEqual([base.id, "ended"].sort());
+    expect(ids({ nowMs: end })).toEqual([base.id]);
+    expect(ids({ nowMs: end, expiredOnly: true })).toEqual(["ended"]);
+    expect([...ids({ nowMs: end, includeExpired: true })].sort()).toEqual(
+      [base.id, "ended"].sort(),
+    );
+  });
+
   // Every status recall can never supply stays out of the window, not only history (#4223, lab
   // scale-archiviert-de and scale-vorschlaege-en: 550 archived rows or 560 proposals hid an
   // older accepted fact).
