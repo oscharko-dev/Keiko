@@ -141,6 +141,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "github-pod-unavailable",
   "mcp-server-name-reserved",
   "retry-selection-widened",
+  "retry-predecessor-unreadable",
   "start-abandoned",
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
@@ -217,6 +218,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "github-pod-unavailable": "unavailable",
   "mcp-server-name-reserved": "conflict",
   "retry-selection-widened": "conflict",
+  "retry-predecessor-unreadable": "conflict",
   "active-run-conflict": "conflict",
   "recovery-required": "conflict",
   "task-drift": "conflict",
@@ -348,6 +350,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "github-pod-unavailable",
   "mcp-server-name-reserved",
   "retry-selection-widened",
+  "retry-predecessor-unreadable",
 ]);
 
 function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): number {

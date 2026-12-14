@@ -1431,6 +1431,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.cancelRetry": "Wiederholung abbrechen",
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
+  "codingWorkbench.recovery.retryUnavailable":
+    "Dieser Lauf lässt sich nicht erneut versuchen: Keiko kann nicht mehr lesen, womit er gestartet wurde. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.recovery.retryHint":
     "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Oder starte eine neue Aufgabe.",
   "codingWorkbench.header.notReady": "Nicht startbereit",
@@ -1923,6 +1925,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
   "codingWorkbench.runSelectionField.connectorScopes": "Jira-Administration",
   "codingWorkbench.runSelectionField.mcpServers": "MCP-Server",
+  "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
+    "Nichts wurde gestartet ({code}). Keiko kann nicht mehr lesen, womit der unterbrochene Lauf gestartet wurde, deshalb lässt er sich nicht erneut versuchen. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server trägt einen Namen, den Keiko für eigene Werkzeuge nutzt (keiko-memory, keiko-knowledge, keiko-github). Benenne diesen Server in den Einstellungen um und starte dann erneut.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":

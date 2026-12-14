@@ -198,12 +198,16 @@ export function codingRuntimeIdleSnapshot(now: Date): PublicSnapshot {
   };
 }
 
-/** What the run was admitted with that its Workbench reads back (#4698): workspace and selection. */
+/** What the run was admitted with that its Workbench reads back (#4698): workspace, selection, Retry. */
 function admissionFacts(
   snapshot: CodingRuntimeSnapshot,
-): Pick<PublicSnapshot, "workspaceId" | "startSelection"> {
+): Pick<PublicSnapshot, "workspaceId" | "startSelection" | "retryUnavailable"> {
   return {
     ...(snapshot.workspaceId === undefined ? {} : { workspaceId: snapshot.workspaceId }),
     ...(snapshot.startSelection === undefined ? {} : { startSelection: snapshot.startSelection }),
+    // The same fact `retry` refuses on, so the Workbench never offers a Retry that must fail.
+    ...(snapshot.startSelectionUnreadable === true
+      ? { retryUnavailable: "start-selection-unreadable" as const }
+      : {}),
   };
 }

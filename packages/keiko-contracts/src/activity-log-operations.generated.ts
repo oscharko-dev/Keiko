@@ -15060,6 +15060,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "github-pod-unavailable",
           "mcp-server-name-reserved",
           "retry-selection-widened",
+          "retry-predecessor-unreadable",
           "start-abandoned",
           "prompt-allowance-exhausted",
           "envelope-duration-exhausted",

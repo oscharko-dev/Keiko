@@ -6540,6 +6540,8 @@ describe("CodingRuntimeOrchestrator", () => {
       ).toEqual({ ok: false, failureCode: "invalid-intent" });
     });
 
+    // #4698 review: nothing to inherit is a closed, permanent refusal, and the snapshot says so
+    // before anyone presses Retry, so the Workbench offers a new task instead.
     it("refuses a Retry of a predecessor whose frozen selection is unreadable", async () => {
       const f = await acknowledgedRecovery();
       const prior = f.rows.get("run-1");
@@ -6547,9 +6549,14 @@ describe("CodingRuntimeOrchestrator", () => {
       const { startSelection: _dropped, ...rest } = prior;
       f.rows.set("run-1", { ...rest, startSelectionUnreadable: true });
 
+      expect(f.orchestrator.status()).toMatchObject({
+        runId: "run-1",
+        retryUnavailable: "start-selection-unreadable",
+      });
+      expect(f.orchestrator.status()).not.toHaveProperty("startSelection");
       expect(
         await f.orchestrator.retry("run-1", withMemoryChoice({ ...start, requestId: "request-2" })),
-      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+      ).toEqual({ ok: false, failureCode: "retry-predecessor-unreadable" });
     });
 
     it("requires a stated selection for a predecessor without a frozen one", async () => {

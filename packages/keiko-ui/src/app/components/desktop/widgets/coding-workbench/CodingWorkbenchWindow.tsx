@@ -4060,12 +4060,25 @@ function RecoveryPanel({
         retryPending={retryPending}
         memoryWait={snapshot.startupMemoryWait}
       />
-      {acknowledged && intentEmpty ? (
-        <p className={styles.summary}>{t("codingWorkbench.recovery.retryHint")}</p>
-      ) : null}
+      <RecoveryRetryNote snapshot={snapshot} hint={acknowledged && intentEmpty} />
       <RecoverySupportReport runId={snapshot.runId} />
     </section>
   );
+}
+
+// A run with nothing to inherit says so and points at "Start a new task"; otherwise an empty
+// composer gets the hint how to retry (#4698 review).
+function RecoveryRetryNote({
+  snapshot,
+  hint,
+}: {
+  readonly snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "retryUnavailable">;
+  readonly hint: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (snapshot.retryUnavailable !== undefined)
+    return <p className={styles.summary}>{t("codingWorkbench.recovery.retryUnavailable")}</p>;
+  return hint ? <p className={styles.summary}>{t("codingWorkbench.recovery.retryHint")}</p> : null;
 }
 
 function useRecoveryRetryControls(

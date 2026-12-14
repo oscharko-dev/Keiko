@@ -598,6 +598,8 @@ function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRu
       authorityReady &&
       pairingReady &&
       isAcknowledgedRecoveryRequired(state) &&
+      // A run whose start selection cannot be read has nothing to inherit (#4698 review).
+      state.run.value?.retryUnavailable === undefined &&
       mutationIdle,
   };
 }

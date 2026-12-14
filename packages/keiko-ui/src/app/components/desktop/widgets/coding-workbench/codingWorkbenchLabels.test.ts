@@ -975,6 +975,31 @@ describe("visibleAlert for a widened Retry selection", () => {
   });
 });
 
+// #4698 review: a Retry with nothing to inherit points at a new task, in both languages.
+describe("visibleAlert for an unreadable Retry predecessor", () => {
+  it("points at a new task", () => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      mutation: {
+        status: "error",
+        kind: "retry",
+        requestId: "request-1",
+        error: {
+          code: "CODING_RUNTIME_RETRY_PREDECESSOR_UNREADABLE",
+          message: "Runtime request was rejected.",
+          retryable: false,
+        },
+      },
+    };
+    const en: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("en", key, values);
+    const de: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("de", key, values);
+    expect(visibleAlert(state, en, false)).toContain("Start a new task instead.");
+    expect(visibleAlert(state, de, false)).toContain("Starte stattdessen eine neue Aufgabe.");
+  });
+});
+
 describe("visibleAlert mutation failures (F-09a)", () => {
   // Values-aware echo translator: pins that the alert carries the machine facts (code,
   // correlation id) through the catalog placeholders without re-stating locale text.

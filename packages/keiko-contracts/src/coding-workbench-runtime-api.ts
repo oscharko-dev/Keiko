@@ -1600,6 +1600,15 @@ export type CodingWorkbenchFreshSessionReason =
   (typeof CODING_WORKBENCH_FRESH_SESSION_REASONS)[number];
 
 /**
+ * Why a recovered run offers no Retry (#4698 review): `start-selection-unreadable` says the stored
+ * selection it was admitted with cannot be read, so a Retry has nothing to inherit and could only
+ * guess; the Workbench offers a new task instead. Closed and content-free.
+ */
+export const CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS = ["start-selection-unreadable"] as const;
+export type CodingWorkbenchRetryUnavailableReason =
+  (typeof CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)[number];
+
+/**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
  */
@@ -1689,6 +1698,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
    * composer from it (#4698). Absent for a run admitted before selections were frozen.
    */
   readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
+  /** Present when this run cannot be retried; the Workbench offers a new task instead. */
+  readonly retryUnavailable?: CodingWorkbenchRetryUnavailableReason | undefined;
 }
 
 export type CodingWorkbenchRuntimeStatus = CodingWorkbenchRuntimeSnapshot;
@@ -2424,6 +2435,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "conversationId",
   "workspaceId",
   "startSelection",
+  "retryUnavailable",
 ] as const;
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
@@ -2439,6 +2451,12 @@ function validateSnapshotReasons(value: Record<string, unknown>, errors: string[
     !isOneOf(value.freshSessionReason, CODING_WORKBENCH_FRESH_SESSION_REASONS)
   ) {
     errors.push("freshSessionReason is invalid");
+  }
+  if (
+    value.retryUnavailable !== undefined &&
+    !isOneOf(value.retryUnavailable, CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)
+  ) {
+    errors.push("retryUnavailable is invalid");
   }
 }
 

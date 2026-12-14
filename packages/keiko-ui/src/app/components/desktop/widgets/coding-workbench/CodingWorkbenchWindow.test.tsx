@@ -4953,6 +4953,29 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).not.toHaveBeenCalled();
     });
 
+    // #4698 review: a run with nothing to inherit offers no Retry and points at a new task.
+    it("offers a new task instead of a Retry when the run's start selection is unreadable", async () => {
+      const user = userEvent.setup();
+      const newTask = vi.fn(() => Promise.resolve());
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      const liveActions = renderWorkbench({
+        ...state,
+        canRetry: false,
+        run: {
+          ...state.run,
+          value: { ...state.run.value, retryUnavailable: "start-selection-unreadable" },
+        },
+      });
+      expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
+      expect(screen.getByText(/This run cannot be retried/)).toBeVisible();
+      expect(screen.queryByText(/describe it in the box below/)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Start a new task" }));
+      expect(newTask).toHaveBeenCalledOnce();
+      expect(liveActions.retry).not.toHaveBeenCalled();
+    });
+
     function deferredRetry(): {
       readonly response: Promise<CodingWorkbenchRuntimeSnapshot>;
       readonly resolve: (value: CodingWorkbenchRuntimeSnapshot) => void;

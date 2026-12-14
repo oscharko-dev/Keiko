@@ -179,6 +179,8 @@ export type CodingWorkbenchRuntimeFailureCode =
  * Keiko's own managed servers: it is refused, never hidden behind the managed one.
  * `retry-selection-widened` refuses a recovery Retry whose stated selection reaches more than its
  * predecessor was admitted with; the refusal names the field (#4698).
+ * `retry-predecessor-unreadable` refuses a Retry of a run whose stored start selection cannot be
+ * read: it has nothing to inherit, so the person starts a new task (#4698 review).
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
   | "workspace-location-unsupported"
@@ -190,7 +192,8 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "jira-pod-unavailable"
   | "github-pod-unavailable"
   | "mcp-server-name-reserved"
-  | "retry-selection-widened";
+  | "retry-selection-widened"
+  | "retry-predecessor-unreadable";
 
 /** What a refused start answers with: a run failure code, or a start-only refusal (#4068). */
 export type CodingWorkbenchRuntimeStartFailureCode =

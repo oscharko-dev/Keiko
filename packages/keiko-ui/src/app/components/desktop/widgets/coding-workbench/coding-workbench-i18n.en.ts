@@ -1383,6 +1383,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.cancelRetry": "Cancel retry",
   "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
+  "codingWorkbench.recovery.retryUnavailable":
+    "This run cannot be retried: Keiko can no longer read what it was started with. Start a new task instead.",
   "codingWorkbench.recovery.retryHint":
     "To try the task again as a fresh run, describe it in the box below. Or start a new task.",
   "codingWorkbench.header.notReady": "Not ready to start",
@@ -1855,6 +1857,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
   "codingWorkbench.runSelectionField.connectorScopes": "Jira administration",
   "codingWorkbench.runSelectionField.mcpServers": "MCP servers",
+  "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
+    "Nothing was started ({code}). Keiko can no longer read what the interrupted run was started with, so it cannot be retried. Start a new task instead.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Nothing was started ({code}). An MCP server selected for this task uses a name Keiko keeps for its own tools (keiko-memory, keiko-knowledge, keiko-github). Rename that server in Settings, then start again.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":
