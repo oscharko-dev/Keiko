@@ -1386,6 +1386,36 @@ describe("list filters", () => {
     v.close();
   });
 
+  // Architecture audit: one "valid at nowMs" rule. A memory that starts later is neither current
+  // nor expired, so it takes a place in neither bounded window; the full list still shows it.
+  it("keeps a memory that starts later out of the current and the expired window", () => {
+    const dir = freshDir();
+    const v = openVault(dir);
+    v.insertMemory(makeMemory({ id: "now" as MemoryId, validity: { validFrom: 0 } }));
+    v.insertMemory(makeMemory({ id: "later" as MemoryId, validity: { validFrom: 7 } }));
+    v.insertMemory(
+      makeMemory({ id: "later-bounded" as MemoryId, validity: { validFrom: 7, validUntil: 9 } }),
+    );
+    const userScope = { kind: "user" as const, userId: "u-1" as UserId };
+    const ids = (options: Parameters<typeof v.listMemoriesByScope>[1]): readonly string[] =>
+      v
+        .listMemoriesByScope(userScope, options)
+        .map((m) => m.id)
+        .sort();
+    const metadataIds = (options: Parameters<typeof v.listMemoryMetadataByScope>[1]): string[] =>
+      v
+        .listMemoryMetadataByScope(userScope, options)
+        .map((m) => m.id)
+        .sort();
+    expect(ids({ nowMs: 5 })).toEqual(["now"]);
+    expect(metadataIds({ nowMs: 5 })).toEqual(["now"]);
+    expect(ids({ nowMs: 5, expiredOnly: true })).toEqual([]);
+    expect(ids({ nowMs: 7 })).toEqual(["later", "later-bounded", "now"]);
+    expect(ids({ nowMs: 9, expiredOnly: true })).toEqual(["later-bounded"]);
+    expect(ids({ nowMs: 5, includeExpired: true })).toEqual(["later", "later-bounded", "now"]);
+    v.close();
+  });
+
   it("lists scope metadata with the same filters without returning memory content", () => {
     const dir = freshDir();
     const v = openVault(dir);

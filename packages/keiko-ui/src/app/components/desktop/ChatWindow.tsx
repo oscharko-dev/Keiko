@@ -5163,8 +5163,9 @@ function GroundedAnswerPanelImpl({
 }
 
 // Shared shape of MemoryActionCard's async action runner, threaded into each per-kind card below.
+// A callback may resolve to a sentence that the settled message adds to its success message.
 type MemoryActionRunner = (
-  actionCallback: () => Promise<void>,
+  actionCallback: () => Promise<string | undefined | void>,
   successMessage: string,
   errorMessage: string,
 ) => void;
@@ -5309,7 +5310,7 @@ function MemoryActionForgetCard({
   readonly busy: boolean;
   readonly error: string | undefined;
   readonly runAction: MemoryActionRunner;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
   readonly clearError: () => void;
 }): ReactNode {
   const t = useTranslate();
@@ -5320,9 +5321,10 @@ function MemoryActionForgetCard({
     if (action.requiresConfirmation && forgetConfirmText !== "FORGET") return;
     runAction(
       () =>
-        forgetMemoryAction(action.memoryId).then(() => {
+        forgetMemoryAction(action.memoryId).then((liveCodingSessionKeeps) => {
           setConfirmForget(false);
           setForgetConfirmText("");
+          return liveCodingSessionKeeps === true ? t("memory.liveCodingSessionKeeps") : undefined;
         }),
       t("chat.memory.forgetCompleted"),
       t("chat.memory.forgetError"),
@@ -5415,19 +5417,22 @@ function memoryRefusalSentenceKey(reason: string): MemoryRefusalSentenceKey {
   return MEMORY_REFUSAL_SENTENCE_KEYS[reason] ?? "chat.memory.refusal.notSaved";
 }
 
-function memoryStatementSentenceKey(
+function memoryStatementSentenceKeys(
   action: ConversationMemoryActionWire,
-): MemoryRefusalSentenceKey | undefined {
+): readonly MemoryRefusalSentenceKey[] {
   if (action.kind === "forget" && action.forgotten === true) {
-    return "chat.memory.forgottenStatement";
+    // A running Coding task keeps what it already received: the Forget never promises more.
+    return action.liveCodingSessionKeeps === true
+      ? ["chat.memory.forgottenStatement", "memory.liveCodingSessionKeeps"]
+      : ["chat.memory.forgottenStatement"];
   }
   if (action.kind === "rejected" && action.explicitStatement === true) {
-    return memoryRefusalSentenceKey(action.reason);
+    return [memoryRefusalSentenceKey(action.reason)];
   }
   if (action.kind === "candidate" && action.status === "accepted" && action.explicitStatement) {
-    return "chat.memory.rememberedStatement";
+    return ["chat.memory.rememberedStatement"];
   }
-  return undefined;
+  return [];
 }
 
 // What a clear "Merke dir" or "Vergiss das" did. The person said it in the chat, so the answer is
@@ -5438,9 +5443,7 @@ function MemoryStatementResults({
   readonly actions: readonly ConversationMemoryActionWire[];
 }): ReactNode {
   const t = useTranslate();
-  const keys = [...new Set(actions.map((action) => memoryStatementSentenceKey(action)))].filter(
-    (key) => key !== undefined,
-  );
+  const keys = [...new Set(actions.flatMap((action) => memoryStatementSentenceKeys(action)))];
   if (keys.length === 0) return null;
   return (
     <section className="chat-memory-panel" aria-label={t("chat.memory.panel")}>
@@ -5459,7 +5462,7 @@ function MemoryActionCard({
   onActionSettled,
 }: {
   readonly action: ConversationMemoryActionWire;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
   readonly onActionSettled: (message: string) => void;
 }): ReactNode {
   const t = useTranslate();
@@ -5472,8 +5475,10 @@ function MemoryActionCard({
       setBusy(true);
       setError(undefined);
       actionCallback()
-        .then(() => {
-          onActionSettled(successMessage);
+        .then((addition) => {
+          onActionSettled(
+            typeof addition === "string" ? `${successMessage} ${addition}` : successMessage,
+          );
         })
         .catch((error) => {
           setError(error instanceof Error ? error.message : errorMessage);
@@ -5492,6 +5497,9 @@ function MemoryActionCard({
     return (
       <article className="chat-memory-action">
         <p>{t("chat.memory.forgottenStatement")}</p>
+        {action.liveCodingSessionKeeps === true ? (
+          <p>{t("memory.liveCodingSessionKeeps")}</p>
+        ) : null}
       </article>
     );
   }
@@ -5861,7 +5869,7 @@ function MemoryPanelImpl({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
   readonly disclosure: MemoryDisclosureState;
 }): ReactNode {
   const t = useTranslate();
@@ -5993,7 +6001,7 @@ function ChatWindowStatusHeader({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean | void>;
   readonly memoryDisclosure: MemoryDisclosureState;
   readonly noEligibleModels: boolean;
   readonly loading: boolean;

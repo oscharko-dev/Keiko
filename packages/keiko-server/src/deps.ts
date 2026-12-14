@@ -990,6 +990,11 @@ interface CodingWorkbenchRunDependencies {
   readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
   readonly codingHistoryCompletionBlocked?: ((taskId: string) => boolean) | undefined;
   readonly hasLiveCodingRun?: (() => boolean) | undefined;
+  /**
+   * Whether a Coding run that is still live received one of these memories: its running session
+   * keeps that text until it ends, so a Forget says so instead of promising more (#4698 review).
+   */
+  readonly memoryHeldByLiveCodingRun?: ((memoryIds: readonly string[]) => boolean) | undefined;
   readonly removeCodingRepository?: CodingWorkbenchRuntimeControl["removeRepository"] | undefined;
   readonly codingRuntimeOrchestrator?: CodingWorkbenchRuntimeControl | undefined;
   readonly codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore | undefined;
@@ -7086,6 +7091,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     | "resolveCodingRun"
     | "codingHistory"
     | "hasLiveCodingRun"
+    | "memoryHeldByLiveCodingRun"
     | "removeCodingRepository"
     | "launcherBrowser"
     | "operatorCapability"
@@ -7112,6 +7118,8 @@ function buildRuntimeUiHandlerDeps(
     resolveCodingRun: services.resolveCodingRun,
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
+    memoryHeldByLiveCodingRun: (memoryIds) =>
+      args.codingSessionContinuity.memory()?.heldByLiveRun(memoryIds) === true,
     removeCodingRepository: codingRepositoryRemoval(services),
     launcherBrowser:
       args.options.launcherBrowser ??

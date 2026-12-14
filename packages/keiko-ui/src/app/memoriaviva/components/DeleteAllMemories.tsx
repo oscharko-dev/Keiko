@@ -67,7 +67,7 @@ function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps)
   );
 }
 
-type ClearState = "idle" | "loading" | "deleting" | "deleted" | "empty";
+type ClearState = "idle" | "loading" | "deleting" | "deleted" | "deleted-held" | "empty";
 
 interface ClearControls {
   readonly state: ClearState;
@@ -106,8 +106,9 @@ function useClearMemoryWindow(t: ReturnType<typeof useOptionalWidgetTranslate>):
     setState("deleting");
     setError(null);
     try {
-      await deleteAllWindowMemories(revision);
-      setState("deleted");
+      const cleared = await deleteAllWindowMemories(revision);
+      // A running Coding task keeps what it already received: the confirmation says so.
+      setState(cleared.liveCodingSessionKeeps === true ? "deleted-held" : "deleted");
     } catch (cause) {
       setError(explainMemoryFailure(cause, "delete", t));
       setState("idle");
@@ -156,7 +157,12 @@ export function DeleteAllMemories(): ReactNode {
           {error}
         </p>
       )}
-      {state === "deleted" && <output>{t("memoria.deletedAll")}</output>}
+      {(state === "deleted" || state === "deleted-held") && (
+        <output>
+          {t("memoria.deletedAll")}
+          {state === "deleted-held" ? ` ${t("memory.liveCodingSessionKeepsMany")}` : null}
+        </output>
+      )}
       {state === "empty" && <output>{t("memoria.nothingToDelete")}</output>}
     </div>
   );

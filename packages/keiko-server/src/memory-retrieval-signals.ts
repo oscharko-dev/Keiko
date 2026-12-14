@@ -228,9 +228,11 @@ function gatherCandidateMetadata(
   for (const scope of scopes) {
     throwIfAborted(signal);
     for (const record of vault.listMemoryMetadataByScope(scope, {
-      includeExpired: true,
-      // Only an accepted record is a candidate (see below); asking for it at the query keeps
-      // history from taking a place in the bounded read window.
+      // Only an accepted record valid at `nowMs` is a candidate (see below); asking for it at the
+      // query keeps history, expired and not-yet-valid rows from taking a place in the bounded
+      // read window.
+      includeExpired: false,
+      nowMs,
       status: ["accepted"],
       limit: DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
     })) {

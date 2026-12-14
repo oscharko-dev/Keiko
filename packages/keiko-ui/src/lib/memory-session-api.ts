@@ -14,6 +14,8 @@ export interface MemoryForgetResponse {
   readonly memoryId?: string;
   readonly memoryIds: readonly string[];
   readonly count: number;
+  /** A Coding run that is still live received a forgotten memory and keeps it until it ends. */
+  readonly liveCodingSessionKeeps?: true;
 }
 
 // Thin delegation to the shared BFF scaffold, kept as a named private generic so the

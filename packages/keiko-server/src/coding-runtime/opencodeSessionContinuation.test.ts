@@ -410,6 +410,7 @@ function memoryFake(
   return {
     asked,
     memory: {
+      heldByLiveRun: (): boolean => false,
       provenanceOf: () => provenance,
       holds: (memories, scopes): boolean => {
         asked.push({ memories, scopes });

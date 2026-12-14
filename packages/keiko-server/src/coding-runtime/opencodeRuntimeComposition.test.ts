@@ -13570,6 +13570,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         },
       });
       world.continuity.service.useMemory({
+        heldByLiveRun: (): boolean => false,
         provenanceOf: () => ({ memories: [received], complete: true }),
         holds: (_memories, scopes): boolean => {
           asked.push(scopes);

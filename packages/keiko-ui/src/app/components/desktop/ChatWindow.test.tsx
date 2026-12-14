@@ -4036,6 +4036,37 @@ describe("ChatWindow memory controls", () => {
     expect(screen.getByText("Suggested update: Test runner is vitest.")).toBeInTheDocument();
   });
 
+  // #4698 review: a confirmed Forget says when a running Coding task keeps the memory.
+  it("announces after a confirmed forget that a running Coding task keeps the memory", async () => {
+    const forgetMemoryAction = vi.fn().mockResolvedValue(true);
+    const user = userEvent.setup();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        latestMemory: {
+          context: {
+            enabled: true,
+            text: "- pref: strict TypeScript",
+            memories: [],
+            budget: { tokens: 1200, used: 180 },
+          },
+          actions: [{ kind: "forget", memoryId: "mem-forget-held", requiresConfirmation: true }],
+        },
+        forgetMemoryAction,
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: /no memories included/i }));
+    await user.click(screen.getByRole("button", { name: /review forget/i }));
+    await user.type(screen.getByLabelText(/type forget/i), "FORGET");
+    await user.click(screen.getByRole("button", { name: /forget permanently/i }));
+    expect(
+      await screen.findByText(
+        "MemoriaViva forget action completed. A coding task that is running keeps what it already received from this memory until its run ends. Its next continuation starts with a fresh session.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("requires inline confirmation before executing a forget action", async () => {
     const forgetMemoryAction = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -4110,10 +4141,10 @@ describe("ChatWindow memory controls", () => {
   // `busy` directly, so a duplicate invocation from any path is a no-op.
   it("disables the confirm button and ignores a duplicate click while a forget action is in flight", async () => {
     const user = userEvent.setup();
-    let resolveForget: (() => void) | undefined;
+    let resolveForget: ((liveCodingSessionKeeps: boolean) => void) | undefined;
     const forgetMemoryAction = vi.fn(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           resolveForget = resolve;
         }),
     );
@@ -4150,7 +4181,7 @@ describe("ChatWindow memory controls", () => {
     await user.click(confirmButton);
     expect(forgetMemoryAction).toHaveBeenCalledTimes(1);
 
-    resolveForget?.();
+    resolveForget?.(false);
     // A successful forget resets confirmForget, which swaps the confirm/cancel pair back out
     // for the plain "review forget" button — confirming the guarded action actually completed
     // rather than merely remaining disabled. Queried fresh by role/name (not the captured
@@ -6447,6 +6478,16 @@ describe("ChatWindow MemoryActionCard rejected kind (#28)", () => {
     [
       { kind: "forget", memoryId: "m1", requiresConfirmation: false, forgotten: true },
       "Forgotten.",
+    ],
+    [
+      {
+        kind: "forget",
+        memoryId: "m1",
+        requiresConfirmation: false,
+        forgotten: true,
+        liveCodingSessionKeeps: true,
+      },
+      "A coding task that is running keeps what it already received from this memory until its run ends. Its next continuation starts with a fresh session.",
     ],
     [
       { kind: "rejected", reason: "ambiguous-forget", explicitStatement: true },

@@ -64,6 +64,8 @@ export interface MemoryDeleteResponse {
   readonly memoryId: string;
   readonly memoryIds: readonly string[];
   readonly count: number;
+  /** A Coding run that is still live received this memory and keeps it until it ends. */
+  readonly liveCodingSessionKeeps?: true;
 }
 
 export interface MemoryListFilters {

@@ -1416,6 +1416,9 @@ export type ConversationMemoryActionWire =
       readonly requiresConfirmation: boolean;
       // True when the server has already forgotten the memory, so nothing is left to confirm.
       readonly forgotten?: boolean;
+      // True when a Coding run that is still live received the memory: its running session keeps
+      // that text until it ends, and the task's next continuation starts fresh (#4698 review).
+      readonly liveCodingSessionKeeps?: true;
     }
   | {
       readonly kind: "rejected";

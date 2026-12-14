@@ -12,6 +12,7 @@ import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
+import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
 import {
   NO_MEMORY_PROVENANCE,
   type RetainedMemoryProvenance,
@@ -56,6 +57,14 @@ interface RunMemoryUse {
   partial: boolean;
   /** Memory text reached the run that could not be named by its digest (#4698 review). */
   unnamed: boolean;
+  /**
+   * Every version the run received, by memory id and body digest: grow-only, so a memory received
+   * again after an edit names both texts its session holds (#4698 review). `used` keeps the latest
+   * for the person's list; continuation reads only this set.
+   */
+  readonly received: Map<string, RetainedMemoryUse>;
+  /** More versions reached the run than the retained provenance may name. */
+  receivedCut: boolean;
 }
 
 /**
@@ -85,11 +94,14 @@ export class CodingRunMemoryLedger {
       used: new Map<MemoryId, ReceivedMemory>(),
       partial: false,
       unnamed: false,
+      received: new Map<string, RetainedMemoryUse>(),
+      receivedCut: false,
     };
     if (unnamed) run.unnamed = true;
     this.#runs.delete(runId);
     this.#runs.set(runId, run);
     for (const [memoryId, bodySha256] of received) {
+      keepReceivedVersion(run, memoryId, bodySha256);
       const earlier = run.used.get(memoryId);
       if (earlier !== undefined) {
         // The run received this memory again, perhaps edited since: it holds the newer body now.
@@ -137,8 +149,17 @@ export class CodingRunMemoryLedger {
     if (run === undefined) {
       return this.#droppedBeyondBound ? { memories: [], complete: false } : NO_MEMORY_PROVENANCE;
     }
-    const memories = [...run.used].map(([memoryId, { bodySha256 }]) => ({ memoryId, bodySha256 }));
-    return { memories, complete: !run.partial && !run.unnamed };
+    const memories = [...run.received.values()];
+    return { memories, complete: !run.partial && !run.unnamed && !run.receivedCut };
+  }
+
+  /** Whether a run that has not settled received one of these memories. */
+  liveRunHolds(memoryIds: readonly string[]): boolean {
+    for (const [runId, run] of this.#runs) {
+      if (this.#settled.has(runId)) continue;
+      if (memoryIds.some((memoryId) => run.used.has(memoryId as MemoryId))) return true;
+    }
+    return false;
   }
 
   #evict(): void {
@@ -170,6 +191,17 @@ export class CodingRunMemoryLedger {
     this.#runs.delete(runId);
     this.#settled.delete(runId);
   }
+}
+
+/** Adds a received version to the run's grow-only set; past the bound the set is cut. */
+function keepReceivedVersion(run: RunMemoryUse, memoryId: MemoryId, bodySha256: string): void {
+  const key = `${memoryId}\u0000${bodySha256}`;
+  if (run.received.has(key)) return;
+  if (run.received.size >= RETAINED_MEMORY_PROVENANCE_MAX) {
+    run.receivedCut = true;
+    return;
+  }
+  run.received.set(key, { memoryId, bodySha256 });
 }
 
 /** Adds the id as the newest; the oldest ids give way beyond the bound. True when one gave way. */
@@ -376,6 +408,7 @@ export function createCodingRuntimeProjectMemoryPort(
     },
     sessionContinuity: {
       provenanceOf: (runId) => ledger.provenance(runId),
+      heldByLiveRun: (memoryIds) => ledger.liveRunHolds(memoryIds),
       holds: (memories, scopes) => memoriesStillHold(input, memories, scopes),
     },
   };

@@ -3614,7 +3614,9 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Retrieval decides validity before its bounded read (one window of records valid
-  at its clock, one of expired records read only to omit them), and the answer is fitted whole entry
+  at its clock, one of expired records read only to omit them), and semantic recall reads only the
+  valid window. "Valid at" is one vault condition, started and not ended, so a memory that starts
+  later or has ended never takes a place in a bounded window. The answer is fitted whole entry
   by whole entry in rank order, skipping an entry that does not fit instead of stopping there.
 - Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded
   only after the relay delivered the answer, and the relay guards every delivery receipt so a failed
@@ -3637,4 +3639,8 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
   `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
   context notice. A follow-up inside a session that is still running is not re-seeded; the check
-  applies where a session is continued.
+  applies where a session is continued. So a Forget never promises more than holds: when a run that
+  has not ended received a forgotten memory (the run-memory ledger's `liveRunHolds`), every Forget
+  response (Memory window delete, forget, delete everything, the chat's "Vergiss das") carries
+  `liveCodingSessionKeeps`, and the person reads that the running task keeps what it already
+  received until its run ends and that its next continuation starts fresh.
