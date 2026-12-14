@@ -1174,6 +1174,27 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
+  // #4698 review: a profile without a native MCP surface never reads the operator's registry,
+  // neither at admission nor when a run is created without an admitted snapshot.
+  it("reads no MCP registry for a profile that composes no native MCP servers", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-direct-")));
+    try {
+      const input = runInput(root);
+      const registry = vi.fn((): readonly McpServerDefinition[] => []);
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
+        mcpServers: registry,
+      });
+      expect(backend.admitMcpServers?.(input.request)).toBe(input.request);
+      const run = backend.createRun(input);
+      expect(registry).not.toHaveBeenCalled();
+      await run.dispose?.();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("composes Jira selection with this run's observed context and live prompt budget", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-jira-model-budget-")));
     try {

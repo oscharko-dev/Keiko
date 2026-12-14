@@ -140,8 +140,21 @@ const CODING_RUNTIME_PAUSE_HOLD_OPERATION = defineActivityLogOperation({
  * here, booking nothing; Resume lets it go on through its ordinary admission, and any other exit
  * ends it. The run authority owns one gate and wakes it on every state change.
  */
+// A call waiting for a place at a full gate, in arrival order.
+interface QueuedCall {
+  readonly holds: () => boolean;
+  readonly settle: (granted: boolean) => void;
+}
+
+interface PassPlace {
+  taken: boolean;
+  released: boolean;
+  waiting?: QueuedCall | undefined;
+}
+
 export class CodingRunPauseGate {
   readonly #waiters = new Set<() => void>();
+  readonly #queue: QueuedCall[] = [];
   #places = 0;
   #entries = 0;
   #supersededBelow = 0;
@@ -189,16 +202,16 @@ export class CodingRunPauseGate {
     superseded: () => boolean,
   ): CodingRunPausePass {
     // Once the caller saw the hold, the call met the pause even if Resume came before `wait`: it
-    // then goes through its ordinary admission again, never on what it read before the pause.
-    const held = { ms: 0, observed: false };
-    const place = { taken: this.takePlace(state), released: false };
-    const released = (): boolean => place.released;
+    // then goes through its ordinary admission again, never on what it read before the pause. Its
+    // held time runs from its entry, a wait for a place included, until it may go on.
+    const held = { ms: 0, queuedMs: 0, observed: false };
+    const enteredMs = state.now();
+    const place: PassPlace = { taken: this.takePlace(state), released: false };
     const release = (): void => {
       if (place.released) return;
       place.released = true;
-      if (!place.taken) return;
-      this.#places -= 1;
-      this.wake();
+      if (place.waiting !== undefined) this.leaveQueue(place.waiting, false);
+      else if (place.taken) this.freePlace();
     };
     return {
       release,
@@ -207,18 +220,17 @@ export class CodingRunPauseGate {
         if (place.released) return false;
         if (place.taken) return true;
         held.observed = true;
-        place.taken = await this.roomFor(runId, state, signal, call);
-        // The caller may have released the pass while it waited; a place it took then goes back.
-        if (!released()) return place.taken;
-        if (place.taken) this.#places -= 1;
-        return false;
+        place.taken = await this.placeFor(state, signal, place);
+        held.queuedMs = Math.max(0, state.now() - enteredMs);
+        this.record(runId, call, "queued", held.queuedMs);
+        return place.taken;
       },
       holdsNow: (): boolean => {
         const holds = state.holds();
         if (holds) held.observed = true;
         return holds || superseded();
       },
-      heldMs: () => held.ms,
+      heldMs: () => held.ms + held.queuedMs,
       wait: async (signal): Promise<CodingRunPauseOutcome> => {
         try {
           return await this.waitFor(runId, state, signal, call, held, superseded);
@@ -229,34 +241,71 @@ export class CodingRunPauseGate {
     };
   }
 
+  // While the run holds, a call takes a place only when one is free and nobody waits before it.
   private takePlace(state: CodingRunPauseState): boolean {
-    if (state.holds() && this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS) return false;
+    if (
+      state.holds() &&
+      (this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS || this.#queue.length > 0)
+    )
+      return false;
     this.#places += 1;
     return true;
   }
 
-  // A call beyond the bound waits here, its body unread, until a place frees or the run no longer
-  // holds; then it takes its place and goes on like any other.
-  private async roomFor(
-    runId: string,
+  // A freed place goes to exactly one waiting call, the longest waiting first; the count of places
+  // never grows past the bound while the run holds.
+  private freePlace(): void {
+    const next = this.#queue.shift();
+    if (next === undefined) this.#places -= 1;
+    else next.settle(true);
+  }
+
+  private leaveQueue(waiter: QueuedCall, granted: boolean): void {
+    const index = this.#queue.indexOf(waiter);
+    if (index !== -1) this.#queue.splice(index, 1);
+    if (granted) this.#places += 1;
+    waiter.settle(granted);
+  }
+
+  // A call beyond the bound waits here, its body unread, until a freed place is handed to it or the
+  // run no longer holds (then it takes a place like any running run's call). A caller that leaves,
+  // or the run's own deadline, ends the wait without a place.
+  private placeFor(
     state: CodingRunPauseState,
     signal: AbortSignal,
-    call: CodingRunPauseCall,
+    place: PassPlace,
   ): Promise<boolean> {
-    const startedMs = state.now();
-    const queued = (): boolean =>
-      !signal.aborted && state.holds() && this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS;
-    // Woken only once a place frees, the run no longer holds, the caller left or the run's own
-    // deadline passed; after the deadline the run's admission refuses the call anyway.
-    if (queued()) await this.heldUntilWoken(queued, signal, state);
-    this.record(runId, call, "queued", Math.max(0, state.now() - startedMs));
-    if (signal.aborted) return false;
-    this.#places += 1;
-    return true;
+    if (signal.aborted) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const endsAtMs = state.deadlineMs ?? state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
+      const timer = setTimeout(
+        () => {
+          this.leaveQueue(waiter, false);
+        },
+        Math.max(0, endsAtMs - state.now()),
+      );
+      timer.unref();
+      const left = (): void => {
+        this.leaveQueue(waiter, false);
+      };
+      const waiter: QueuedCall = {
+        holds: state.holds,
+        settle: (granted): void => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", left);
+          place.waiting = undefined;
+          resolve(granted);
+        },
+      };
+      place.waiting = waiter;
+      signal.addEventListener("abort", left, { once: true });
+      this.#queue.push(waiter);
+    });
   }
 
-  /** Wakes every held call so each re-checks its run. */
+  /** Wakes every held call so each re-checks its run; a waiting call whose run no longer holds goes on. */
   public wake(): void {
+    for (const waiter of [...this.#queue]) if (!waiter.holds()) this.leaveQueue(waiter, true);
     for (const wake of this.#waiters) wake();
   }
 
@@ -267,7 +316,7 @@ export class CodingRunPauseGate {
 
   /** How many calls the pause holds now. */
   public get held(): number {
-    return this.#waiters.size;
+    return this.#waiters.size + this.#queue.length;
   }
 
   private async waitFor(
@@ -275,7 +324,7 @@ export class CodingRunPauseGate {
     state: CodingRunPauseState,
     signal: AbortSignal,
     call: CodingRunPauseCall,
-    held: { ms: number; observed: boolean },
+    held: { ms: number; queuedMs: number; observed: boolean },
     superseded: () => boolean,
   ): Promise<CodingRunPauseOutcome> {
     const holds = (): boolean => !signal.aborted && state.holds();
@@ -284,7 +333,7 @@ export class CodingRunPauseGate {
     else if (!held.observed && !signal.aborted && !superseded()) return "not-held";
     const outcome = !signal.aborted && state.resumed() ? "resumed" : "ended";
     held.ms = Math.max(0, state.now() - startedMs);
-    this.record(runId, call, outcome, held.ms);
+    this.record(runId, call, outcome, held.queuedMs + held.ms);
     return outcome;
   }
 

@@ -177,6 +177,66 @@ describe("CodingRunPauseGate", () => {
     expect(gate.enter("run-00001", run.state, CALL).queued()).toBe(false);
   });
 
+  // #4698 lab audit: one freed place admits exactly one waiting call, the longest waiting first,
+  // so the gate never holds more than its bound while the run is paused.
+  it("hands a freed place to exactly one waiting call, first come first served", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const held = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const order: number[] = [];
+    const waiting = Array.from({ length: 50 }, (_, index) => {
+      const pass = gate.enter("run-00001", run.state, CALL);
+      void pass.ready(new AbortController().signal).then((placed) => {
+        if (placed) order.push(index);
+      });
+      return pass;
+    });
+    expect(waiting.every((pass) => pass.queued())).toBe(true);
+    held[0]?.release();
+    await vi.waitFor(() => {
+      expect(order).toEqual([0]);
+    });
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    held[1]?.release();
+    await vi.waitFor(() => {
+      expect(order).toEqual([0, 1]);
+    });
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    // A waiting call that leaves gives up its turn; the next one in line is served.
+    waiting[2]?.release();
+    held[2]?.release();
+    await vi.waitFor(() => {
+      expect(order).toEqual([0, 1, 3]);
+    });
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    // Resume lets every remaining waiting call go on.
+    run.set("running");
+    gate.wake();
+    await vi.waitFor(() => {
+      expect(order).toHaveLength(49);
+    });
+  });
+
+  // #4698 lab audit: the time a call waited for a place counts as held time, so a governed ask's
+  // stamp and a Web Search grant move on by the whole wait.
+  it("counts a wait for a place into the call's held time", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    for (let place = 0; place < CODING_RUN_PAUSE_GATE_MAX_CALLS; place += 1)
+      gate.enter("run-00001", run.state, CALL);
+    const pass = gate.enter("run-00001", run.state, CALL);
+    const ready = pass.ready(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    run.set("running");
+    gate.wake();
+    await expect(ready).resolves.toBe(true);
+    await expect(pass.wait(new AbortController().signal)).resolves.toBe("resumed");
+    expect(pass.heldMs()).toBe(2 * 60 * 60_000);
+  });
+
   it("ends a hold at the run's deadline", async () => {
     vi.useFakeTimers({ now: 0 });
     const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());

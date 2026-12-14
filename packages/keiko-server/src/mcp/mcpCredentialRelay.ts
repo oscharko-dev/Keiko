@@ -374,7 +374,9 @@ async function requestBody(request: IncomingMessage): Promise<Uint8Array<ArrayBu
  * Reads a POST's body behind the run's pause gate (#4698 review). The place is taken before the
  * body is read, so a paused run never buffers more than the gate's bound of bodies; a new tool
  * invocation then waits for Resume, while the handshake, listings, cancellations and other
- * notifications pass at once so cleanup keeps flowing. A tool invocation of a run without a live
+ * notifications pass at once once read. Only while the paused run's gate is full does any message,
+ * still unread, wait for a place (bounded memory comes first); Resume, Stop or a freed place lets
+ * it on. A tool invocation of a run without a live
  * authority is refused, and one whose pause ended any other way first lets the stopping runtime's
  * own abort end the exchange.
  */

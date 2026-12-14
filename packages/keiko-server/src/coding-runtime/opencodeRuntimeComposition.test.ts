@@ -5399,6 +5399,40 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
     },
   );
 
+  // #4698 review: when the host runs the MCP servers behind its relay, it owns their OAuth and
+  // checks each connection live there; the sidecar's issuer checks never delay the launch.
+  it("skips the sidecar's issuer validation when the host manages the run's MCP servers", async () => {
+    const calls: unknown[][] = [];
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      readToolProfile: () => "native",
+      mcpServers: () => [OAUTH_SERVER],
+      mcpOAuthIssuer: (...call) => {
+        calls.push(call.slice(0, 3));
+        return Promise.resolve({ ok: false, reason: "issuer-mismatch" });
+      },
+      mcpRelay: {
+        relay: createMcpCredentialRelay(),
+        origin: "http://127.0.0.1:1983",
+        secrets: {},
+        managed: {
+          generation: (): AbortSignal => new AbortController().signal,
+          serve: (): Promise<Response> => Promise.resolve(new Response(null, { status: 403 })),
+        },
+      },
+    });
+    try {
+      expect(calls).toEqual([]);
+      const binding = JSON.parse(fixture.preparation.env.OPENCODE_CONFIG_CONTENT ?? "null") as {
+        readonly mcp?: { readonly servers?: Readonly<Record<string, Record<string, unknown>>> };
+      };
+      // The host-run server is reached through the relay, never with the sidecar's OAuth.
+      expect(binding.mcp?.servers?.issues?.oauth).toBe(false);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // Owner decision 2026-10-30: the Jira Pod the human chose for the run is a managed MCP server of
   // that run only, reached through the relay, and the choice grants its read tools in every mode.
   it("binds the run's Jira Pod as a relayed server and allows its reads without asking", async () => {

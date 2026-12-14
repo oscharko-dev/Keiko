@@ -514,8 +514,11 @@ reads its bound as a denial; the generated plugin clients read any other busy an
 one shared reader that waits its `Retry-After` and asks again.
 A held model call gives its gateway slot back while it waits, takes a new one when it may go on,
 and passes the whole admission again (run, live gateway profile, continuation route). Only new
-work waits: a native read's later packets and every MCP message other than `tools/call` pass at
-once, so settlement and cancellation keep flowing. A pause that ends without Resume first lets the
+work waits: once read, a native read's later packets and every MCP message other than
+`tools/call` pass at once, so settlement and cancellation keep flowing. Only while the paused run's
+gate is full does a request of any kind wait, unread, for a place; bounded memory comes first, and
+Resume, Stop or a freed place lets it on. A freed place goes to exactly one waiting call, the
+longest waiting first, and the time a call waited for its place counts as held time. A pause that ends without Resume first lets the
 stopping runtime's own abort end the call, then answers it with the closed code
 `CODING_RUN_PAUSE_ENDED`, which the plugin clients read as an interruption. Time the gate held a
 call travels with it: a governed ask's runtime stamp and a Web Search grant are moved on by exactly

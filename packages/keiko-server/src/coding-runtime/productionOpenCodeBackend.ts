@@ -1,5 +1,6 @@
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
+import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import { codingRunMcpServers, selectedRunMcpServers } from "./codingJiraPodBinding.js";
 import {
@@ -340,16 +341,15 @@ export function createProductionOpenCodeBackend(
       // A run the resolver admitted carries its snapshot; any other is read once here, never again.
       createOpenCodeRun(
         input,
-        { ...run, request: withMcpServerSnapshot(input, run.request) },
+        { ...run, request: withMcpServerSnapshot(input, toolProfile, run.request) },
         safeActivityProjection,
         toolProfile,
       ),
     admitMcpServers: (
       request: ProductionRuntimeBackendInput["request"],
     ): ProductionRuntimeBackendInput["request"] => {
-      // Only a native run composes MCP servers; another profile reads no registry at all.
-      if (toolProfile !== "native") return request;
-      const admitted = withMcpServerSnapshot(input, request);
+      const admitted = withMcpServerSnapshot(input, toolProfile, request);
+      if (admitted === request) return request;
       refuseReservedPodServerNames(admitted);
       return admitted;
     },
@@ -633,6 +633,14 @@ function composeOpenCodeRun(
 }
 
 /**
+ * Whether the host runs the run's configured MCP servers itself, through the connector manager
+ * behind Keiko's relay (#4698 review): then none of their processes runs inside the sidecar.
+ */
+function hostRunsConfiguredMcp(input: Pick<LaunchInput, "mcpRelay" | "mcpConnections">): boolean {
+  return input.mcpRelay !== undefined && input.mcpConnections !== undefined;
+}
+
+/**
  * The directories of the admitted local MCP servers' executables join the toolchain `PATH` the
  * kernel reads from (#3903): an MCP server is a process of the run, and it runs only where its
  * install prefix is readable, under the same rules as every toolchain (a home directory or anything
@@ -643,9 +651,7 @@ function withMcpExecutableDirectories(
   servers: readonly McpServerDefinition[],
 ): string | undefined {
   const directories = servers.flatMap((server) =>
-    server.enabled && server.transport.kind === "local"
-      ? [dirname(server.transport.command[0])]
-      : [],
+    server.transport.kind === "local" ? [dirname(server.transport.command[0])] : [],
   );
   if (directories.length === 0) return path;
   return [...(path === undefined ? [] : [path]), ...directories].join(delimiter);
@@ -810,8 +816,11 @@ interface BoundMemory {
  */
 function withMcpServerSnapshot(
   input: Pick<ProductionOpenCodeBackendInput, "mcpServers">,
+  toolProfile: OpenCodeToolProfile,
   request: ProductionRuntimeBackendInput["request"],
 ): ProductionRuntimeBackendInput["request"] {
+  // Only a native run composes MCP servers; another profile reads no registry at all.
+  if (toolProfile !== "native") return request;
   if (request.mcpServerDefinitions !== undefined || input.mcpServers === undefined) return request;
   return { ...request, mcpServerDefinitions: Object.freeze([...input.mcpServers(request.runId)]) };
 }
@@ -2028,11 +2037,14 @@ function nativeSupportReadRoots(
   run: ProductionRuntimeBackendInput,
 ): readonly string[] {
   const path = ripgrepNativePath(process.env.PATH, input.ripgrep) ?? process.env.PATH;
-  const mcpServers =
-    selectedRunMcpServers(
-      runMcpRegistry(run.request),
-      run.request.mcpServers,
-    )?.(run.minted.authorityRef.runId) ?? [];
+  const mcpServers = sidecarExecutedMcpServers({
+    hostManaged: hostRunsConfiguredMcp(input),
+    servers:
+      selectedRunMcpServers(
+        runMcpRegistry(run.request),
+        run.request.mcpServers,
+      )?.(run.minted.authorityRef.runId) ?? [],
+  });
   return [
     ...nativeToolchainReadRoots(withMcpExecutableDirectories(path, mcpServers), homedir()),
     ...nativeOpenSslReadRoots(input.processEnv ?? process.env, homedir()),

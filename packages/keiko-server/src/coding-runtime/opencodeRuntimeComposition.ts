@@ -2701,6 +2701,11 @@ interface NativeMcpChecks {
   readonly relays: ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint>;
 }
 
+/** Whether the host runs the run's MCP servers behind Keiko's relay (the managed connections). */
+function hostManagesMcp(input: Pick<OpenCodeRuntimeCompositionInput, "mcpRelay">): boolean {
+  return input.mcpRelay?.managed !== undefined;
+}
+
 /** A native run's MCP servers from the operator's registry; none for a mapped profile. */
 function nativeMcpAdmission(
   input: OpenCodeRuntimeCompositionInput,
@@ -2715,7 +2720,7 @@ function nativeMcpAdmission(
     home: join(runRoot, "home"),
     validations: checks.validations,
     relays: checks.relays,
-    managed: input.mcpRelay?.managed !== undefined,
+    managed: hostManagesMcp(input),
     grantedServers: input.mcpGrantedServers,
     platform: input.mcpPlatform,
   });
@@ -2781,7 +2786,10 @@ async function mcpIssuerValidations(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
 ): Promise<ReadonlyMap<string, McpOAuthIssuerValidation>> {
-  if (input.toolProfile !== "native" || input.mcpServers === undefined) return new Map();
+  // The host owns OAuth for servers it runs behind the relay, and checks each connection live
+  // there; the sidecar's issuer checks are only for servers that use its own OAuth path (#4698).
+  if (input.toolProfile !== "native" || input.mcpServers === undefined || hostManagesMcp(input))
+    return new Map();
   const validate = input.mcpOAuthIssuer;
   const servers = mcpServersNeedingIssuerValidation(
     input.mcpServers(request.runId),

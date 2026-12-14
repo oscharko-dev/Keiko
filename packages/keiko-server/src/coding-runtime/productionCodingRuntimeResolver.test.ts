@@ -1002,8 +1002,11 @@ describe("production coding runtime resolver", () => {
       );
       if (host === undefined) throw new Error("expected qualified host");
       const request = launchRequest(fixture.workspace);
+      // The person confirmed the start the renamed registry admits: no configured server.
       confirmations.issue(
-        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+          admitMcpServers: (admitted) => ({ ...admitted, mcpServerDefinitions: [] }),
+        }),
       );
 
       // A caller can never supply the snapshot: admission always takes its own (#4698).
@@ -1057,9 +1060,53 @@ describe("production coding runtime resolver", () => {
         ...(selection === undefined ? {} : { mcpServers: [...selection] }),
       };
       confirmations.issue(
-        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+          admitMcpServers,
+        }),
       );
       expect(host.launchResolver.resolve(request).admittedMcpServers).toEqual(admitted);
+    });
+
+    // #4698 review: the start confirmation binds the configured servers the run admits, so a
+    // registry change between confirmation and launch is another claim, and the start is refused.
+    it("refuses a start whose admitted MCP servers changed after its confirmation", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      let url = "https://docs.example.test/mcp";
+      const admitMcpServers = (
+        request: ProductionRuntimeBackendInput["request"],
+      ): ProductionRuntimeBackendInput["request"] => ({
+        ...request,
+        mcpServerDefinitions: [
+          {
+            name: "docs",
+            description: undefined,
+            enabled: true,
+            transport: { kind: "remote", url },
+            tools: {},
+          },
+        ],
+      });
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", admitMcpServers },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      const claim = resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+        admitMcpServers,
+      });
+      expect(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request).bindingDigest,
+      ).not.toBe(claim.bindingDigest);
+      confirmations.issue(claim);
+      url = "https://elsewhere.example.test/mcp";
+      expect(() => host.launchResolver.resolve(request)).toThrow("runtime-start-unconfirmed");
+      expect(createRun).not.toHaveBeenCalled();
     });
 
     it.each(["native", "direct", "code-mode"] as const)(

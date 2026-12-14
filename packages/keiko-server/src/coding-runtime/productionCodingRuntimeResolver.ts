@@ -14,7 +14,8 @@ import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
-import { sha256Hex } from "@oscharko-dev/keiko-security";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import { openCodeVisibleToolNames, type OpenCodeToolProfile } from "./opencodeToolSchemas.js";
@@ -388,11 +389,17 @@ export function createProductionCodingRuntimeResolver(
   };
 }
 
-/** Builds the exact server-private claim #2377 must issue through the central confirmation plane. */
+/**
+ * Builds the exact server-private claim #2377 must issue through the central confirmation plane.
+ * A native backend's MCP admission is applied as the launch applies it, so the claim binds the
+ * same configured servers the run will admit (#4698 review).
+ */
 export function resolveProductionRuntimeStartConfirmationClaim(
   workspaceAuthority: ProductionWorkspaceAuthorityInput,
-  request: ProductionRuntimeBackendInput["request"],
+  requested: ProductionRuntimeBackendInput["request"],
+  backend?: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
 ): ReturnType<typeof codingRuntimeStartConfirmationClaim> {
+  const request = backend?.admitMcpServers?.(requested) ?? requested;
   const context = resolveProductionRuntimeContext(workspaceAuthority, request);
   const now = workspaceAuthority.now?.() ?? new Date();
   return codingRuntimeStartConfirmationClaim(confirmationFacts(request, context), now.getTime());
@@ -1062,13 +1069,45 @@ function confirmationFacts(
     ...(context.issueBinding === undefined
       ? {}
       : { issueBindingDigest: context.issueBinding.bindingDigest }),
+    ...boundToolFacts(request),
+    connectorScopes: context.connectorScopes,
+  };
+}
+
+// The tool surfaces the run was bound to at start: its Pods and its configured MCP servers.
+function boundToolFacts(
+  request: ProductionRuntimeBackendInput["request"],
+): Pick<
+  Parameters<typeof codingRuntimeStartConfirmationClaim>[0],
+  "jiraPod" | "githubPod" | "knowledgePodDigest" | "mcpServersDigest"
+> {
+  return {
     ...(request.jiraPod === undefined ? {} : { jiraPod: request.jiraPod }),
     ...(request.githubPod === undefined ? {} : { githubPod: request.githubPod }),
     ...(request.knowledgePod === undefined
       ? {}
       : { knowledgePodDigest: request.knowledgePod.digest }),
-    connectorScopes: context.connectorScopes,
+    ...(request.mcpServerDefinitions === undefined
+      ? {}
+      : { mcpServersDigest: admittedMcpServersDigest(request) }),
   };
+}
+
+/**
+ * The one identity of the configured MCP servers a run admits, bound into its start confirmation
+ * (#4698 review): the definitions the run's selection admits from its frozen snapshot, by name. It
+ * is a digest only; no definition or credential reference leaves in the claim.
+ */
+function admittedMcpServersDigest(
+  request: Pick<ProductionRuntimeBackendInput["request"], "mcpServerDefinitions" | "mcpServers">,
+): string {
+  const admitted = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
+  return sha256Hex(
+    canonicalise({
+      schema: "coding-runtime-mcp-servers-v1",
+      servers: [...admitted].sort((left, right) => compareStrings(left.name, right.name)),
+    }),
+  );
 }
 
 // The per-run governed tool surface: the invocation registry every tool call is recorded against,

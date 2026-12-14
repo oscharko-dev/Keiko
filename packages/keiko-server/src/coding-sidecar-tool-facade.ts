@@ -353,8 +353,10 @@ function enterToolPause(ctx: RouteContext, deps: UiHandlerDeps): CodingRunPauseP
 }
 
 // Only a call that starts new work waits in a pause. A native read's later packets (its byte, stat
-// and list requests and its close) settle an invocation already admitted, so they pass at once and
-// meet their own invocation-specific validation (#4698 review).
+// and list requests and its close) settle an invocation already admitted, so once read they pass at
+// once and meet their own invocation-specific validation (#4698 review). Only while the paused
+// run's gate is full does such a packet, still unread, wait for a place like any request (bounded
+// memory comes first); Resume, Stop or a freed place lets it on.
 function startsNewWork(parsed: Record<string, unknown>): boolean {
   return parsed.action !== "native-read-invocation" || parsed.phase === "begin";
 }
