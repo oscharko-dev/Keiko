@@ -2538,12 +2538,17 @@ function recordPrepareFailure(
 }
 
 async function disposeFailedPrepare(
+  input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
   runRoot: string,
   runId: string,
   diagnostics: ServerDiagnosticSink | undefined,
   signal: AbortSignal,
 ): Promise<void> {
+  // The relays and the gateway readiness were registered before the step that failed; they end
+  // with the failed start whatever the bridge close below does, like a disposed run's (#4698).
+  input.gatewayReadiness.clear(runId);
+  releaseRunRelays(input, runId);
   try {
     if (!(await bridge.close(signal))) {
       recordCompositionDisposalFailure(diagnostics, runId, "prepare-bridge-close", signal.reason);
@@ -3165,6 +3170,7 @@ async function prepare(
     if (request.signal?.aborted !== true)
       recordPrepareFailure(input.diagnostics, request.runId, error);
     await disposeFailedPrepare(
+      input,
       bridge,
       runRoot,
       request.runId,

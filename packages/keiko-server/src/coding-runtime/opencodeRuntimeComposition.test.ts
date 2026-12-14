@@ -7135,6 +7135,33 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
+  // #4698: a preparation that failed after the relays were bound bypassed the run's disposal, so
+  // repeated failed starts kept their bindings until the shared binding store was full.
+  it("releases the run's relay bindings when its preparation fails", async () => {
+    const relay = createMcpCredentialRelay();
+    const released: string[] = [];
+    const releaseRun = relay.releaseRun.bind(relay);
+    relay.releaseRun = (runId: string): void => {
+      released.push(runId);
+      releaseRun(runId);
+    };
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        readToolProfile: () => "native",
+        configDocuments: () => Promise.reject(new Error("prepare-failed")),
+        mcpRelay: { relay, origin: "http://127.0.0.1:1983", secrets: {} },
+        expectedStart: expect.objectContaining({ ok: false }) as Readonly<Record<string, unknown>>,
+      },
+    );
+    try {
+      expect(released).toContain(FIXTURE_RUN_ID);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("records no preparation failure for a start its caller abandoned", async () => {
     const diagnostics = persistedDiagnostics();
     const controller = new AbortController();
