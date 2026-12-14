@@ -6587,9 +6587,13 @@ export class CodingRuntimeOrchestrator {
       replaced.length = 0;
       built = false;
       if (recorded || settled === undefined) return;
+      // A possible receipt never blocks a later certain one for the same text.
+      if (!certain) {
+        this.markPossiblyDelivered(runId, settled);
+        return;
+      }
       recorded = true;
-      if (certain) this.recordCarried(runId, settled);
-      else this.markPossiblyDelivered(runId, settled);
+      this.recordCarried(runId, settled);
     };
     // The acknowledgement names the input, not which of its sends the runtime stored: the memory
     // counts as delivered only when every send it may have stored carried the same text.
