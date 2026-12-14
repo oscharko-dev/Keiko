@@ -986,4 +986,30 @@ describe("delivery receipts", () => {
     expect(result.result?.isError).toBe(true);
     expect(receipt).not.toHaveBeenCalled();
   });
+
+  // #4698 review: behind a transport, the result counts as delivered only once the response that
+  // carries it finished sending to the native client; one that ends unfinished drops the receipt.
+  it.each([
+    [true, 1],
+    [false, 0],
+  ] as const)(
+    "settles behind a transport only once the response finished sending (sent: %s)",
+    async (sent, calls) => {
+      const f = fixture();
+      const receipt = vi.fn();
+      const listeners: ((sent: boolean) => void)[] = [];
+      receiving(f, receipt);
+      const result = await legacy(
+        f,
+        "tools/call",
+        { name: "echo", arguments: { text: "hi" } },
+        { ...f.context, onResponseSettled: (listener) => listeners.push(listener) },
+      );
+      expect(result.result?.content?.[0]?.text).toBe("hi");
+      expect(receipt).not.toHaveBeenCalled();
+      expect(listeners).toHaveLength(1);
+      for (const listener of listeners) listener(sent);
+      expect(receipt).toHaveBeenCalledTimes(calls);
+    },
+  );
 });

@@ -305,11 +305,11 @@ interface ProjectMemoryPortInput {
   readonly isEnabled?: (() => boolean) | undefined;
 }
 
-function workflowPortFor(
+function workflowPortOptions(
   input: ProjectMemoryPortInput,
   runId: string,
-): ReturnType<typeof createWorkflowMemoryPort> {
-  return createWorkflowMemoryPort({
+): Parameters<typeof createWorkflowMemoryPort>[0] {
+  return {
     vault: input.vault,
     evidenceStore: input.evidenceStore,
     runId,
@@ -319,7 +319,14 @@ function workflowPortFor(
       ? {}
       : { customerIdentifierMatchers: input.customerIdentifierMatchers }),
     ...(input.now === undefined ? {} : { now: input.now }),
-  });
+  };
+}
+
+function workflowPortFor(
+  input: ProjectMemoryPortInput,
+  runId: string,
+): ReturnType<typeof createWorkflowMemoryPort> {
+  return createWorkflowMemoryPort(workflowPortOptions(input, runId));
 }
 
 const DISABLED_CONTEXT: CodingRuntimeProjectMemoryContext = { text: "", includedMemoryIds: [] };
@@ -364,8 +371,11 @@ function receivedBodies(
 }
 
 interface UseReceiptInput {
-  readonly vault: MemoryVaultStore;
+  readonly input: ProjectMemoryPortInput;
+  /** Records the use audit while Memory is on: a receipt nothing admitted is gated now. */
   readonly port: ReturnType<typeof createWorkflowMemoryPort>;
+  /** Records the use audit of a delivery the send boundary already admitted with Memory on. */
+  readonly audit: ReturnType<typeof createWorkflowMemoryPort>;
   readonly ledger: CodingRunMemoryLedger;
   readonly runId: string;
   readonly scopes: readonly MemoryScope[];
@@ -376,38 +386,198 @@ interface UseReceiptInput {
  * The context with its deferred use receipt: the memories count as used, for MemoriaViva and for
  * the run's ledger, only when the caller commits the receipt after the text reached the run. A
  * caller that delivered only some of them (a byte-bounded result) names those; nothing else is
- * credited.
+ * credited. `admit` decides at the send boundary which of them may still reach the run.
  */
 function withUseReceipt(
   context: CodingRuntimeProjectMemoryContext,
   used: UseReceiptInput,
 ): CodingRuntimeProjectMemoryContext {
   if (context.includedMemoryIds.length === 0) return context;
-  const bodies = receivedBodies(used.vault, used.scopes, context.includedMemoryIds);
+  const bodies = receivedBodies(used.input.vault, used.scopes, context.includedMemoryIds);
+  const lineages = lineageDigests(used.input.vault, used.scopes, context.includedMemoryIds);
+  const recordUse = (delivered: readonly MemoryId[]): void => {
+    commitUse(used, bodies, delivered, used.audit);
+  };
   return {
     ...context,
     recordUse: (delivered = context.includedMemoryIds): void => {
-      const received = new Map(
-        delivered.flatMap((memoryId) => {
-          const digest = bodies.get(memoryId);
-          return digest === undefined ? [] : [[memoryId, digest] as const];
-        }),
-      );
-      // Text that reached the run without a digest (gone between retrieval and digest) is never
-      // credited, but the run's provenance can no longer name all its memory text.
-      const unnamed = received.size < new Set(delivered).size;
-      if (unnamed) used.ledger.record(used.runId, used.scopes, new Map(), used.via, true);
-      if (received.size === 0) return;
-      used.port.onMemoryUsed?.({
-        memoryIds: [...received.keys()],
-        scopes: used.scopes,
-        reason:
-          used.via === "start"
-            ? "coding-workbench-project-memory"
-            : "coding-workbench-memory-recall",
-      });
-      used.ledger.record(used.runId, used.scopes, received, used.via);
+      commitUse(used, bodies, delivered, used.port);
     },
+    admit: (): CodingRuntimeProjectMemoryContext =>
+      admitted(context, { bodies, lineages }, used, recordUse),
+  };
+}
+
+function commitUse(
+  used: UseReceiptInput,
+  bodies: ReadonlyMap<MemoryId, string>,
+  delivered: readonly MemoryId[],
+  audit: UseReceiptInput["audit"],
+): void {
+  const received = new Map(
+    delivered.flatMap((memoryId) => {
+      const digest = bodies.get(memoryId);
+      return digest === undefined ? [] : [[memoryId, digest] as const];
+    }),
+  );
+  // Text that reached the run without a digest (gone between retrieval and digest) is never
+  // credited, but the run's provenance can no longer name all its memory text.
+  const unnamed = received.size < new Set(delivered).size;
+  if (unnamed) used.ledger.record(used.runId, used.scopes, new Map(), used.via, true);
+  if (received.size === 0) return;
+  // A delivery admitted while Memory was on keeps its body-free audit even if Memory was switched
+  // off before the receipt arrived (#4698 review); the disclosure stays closed then.
+  audit.onMemoryUsed?.({
+    memoryIds: [...received.keys()],
+    scopes: used.scopes,
+    reason:
+      used.via === "start" ? "coding-workbench-project-memory" : "coding-workbench-memory-recall",
+  });
+  used.ledger.record(used.runId, used.scopes, received, used.via);
+}
+
+/**
+ * The context as it may reach the run now, read at a send boundary: the port's own check where it
+ * has one, otherwise the context as retrieved (#4698 review).
+ */
+export function admittedProjectMemoryContext(
+  retrieved: CodingRuntimeProjectMemoryContext,
+): CodingRuntimeProjectMemoryContext {
+  return retrieved.admit === undefined ? retrieved : retrieved.admit();
+}
+
+const NOTHING_ADMITTED: CodingRuntimeProjectMemoryContext = Object.freeze({
+  text: "",
+  includedMemoryIds: [],
+  entries: [],
+});
+
+/**
+ * The context as it may reach the run now (#4698 review). Every memory is checked with the rule a
+ * continued session's memory text is checked with (`memoryHoldsNow`), against the digest taken at
+ * retrieval. A memory that no longer holds leaves the text and the receipt; the text is rebuilt
+ * from the remaining entries only when the retrieval's text is exactly its heading and entries,
+ * otherwise nothing is delivered.
+ */
+function admitted(
+  context: CodingRuntimeProjectMemoryContext,
+  retrieved: RetrievedVersions,
+  used: UseReceiptInput,
+  recordUse: (delivered: readonly MemoryId[]) => void,
+): CodingRuntimeProjectMemoryContext {
+  if (used.input.isEnabled?.() === false) return NOTHING_ADMITTED;
+  const nowMs = used.input.now?.() ?? Date.now();
+  const kept = new Set(
+    context.includedMemoryIds.filter((memoryId) =>
+      stillAsRetrieved(used, retrieved, memoryId, nowMs),
+    ),
+  );
+  if (kept.size === 0) return NOTHING_ADMITTED;
+  const rebuilt =
+    kept.size === new Set(context.includedMemoryIds).size
+      ? context
+      : withoutEntriesOutside(context, kept);
+  if (rebuilt === undefined) return NOTHING_ADMITTED;
+  return {
+    ...rebuilt,
+    recordUse: (delivered = rebuilt.includedMemoryIds): void => {
+      recordUse(delivered.filter((memoryId) => kept.has(memoryId)));
+    },
+  };
+}
+
+/** What retrieval read of each included memory: its body, and its replaced values' lineage. */
+interface RetrievedVersions {
+  readonly bodies: ReadonlyMap<MemoryId, string>;
+  readonly lineages: ReadonlyMap<MemoryId, string>;
+}
+
+/**
+ * The memory holds now and the values it replaced read as they did: an entry renders those values
+ * as its history, so one forgotten or changed since leaves the whole entry out (#4698 review).
+ */
+function stillAsRetrieved(
+  used: UseReceiptInput,
+  retrieved: RetrievedVersions,
+  memoryId: MemoryId,
+  nowMs: number,
+): boolean {
+  const digest = retrieved.bodies.get(memoryId);
+  if (digest === undefined) return false;
+  if (!memoryHoldsNow(used.input, memoryId, digest, used.scopes, nowMs)) return false;
+  return (
+    lineageDigest(used.input.vault, used.scopes, memoryId) === retrieved.lineages.get(memoryId)
+  );
+}
+
+// Retrieval shows a few replaced values per memory; this bound covers them with room to spare.
+const LINEAGE_MEMORIES_MAX = 32;
+
+function lineageDigests(
+  vault: MemoryVaultStore,
+  scopes: readonly MemoryScope[],
+  memoryIds: readonly MemoryId[],
+): ReadonlyMap<MemoryId, string> {
+  return new Map(memoryIds.map((memoryId) => [memoryId, lineageDigest(vault, scopes, memoryId)]));
+}
+
+/**
+ * A digest of every memory this one replaced, directly or through others, as it reads now within
+ * the scopes (id, status and body digest): the same supersession edges retrieval follows for an
+ * entry's earlier values. Bounded; the bound applies the same way at retrieval and at admission.
+ */
+function lineageDigest(
+  vault: MemoryVaultStore,
+  scopes: readonly MemoryScope[],
+  memoryId: MemoryId,
+): string {
+  const seen = new Set<MemoryId>([memoryId]);
+  const parts: string[] = [];
+  let frontier: readonly MemoryId[] = [memoryId];
+  while (frontier.length > 0 && seen.size <= LINEAGE_MEMORIES_MAX) {
+    const next = frontier.flatMap((current) => replacedBy(vault, current, seen));
+    for (const id of next) {
+      const record = vault.getMemory(id, scopes);
+      parts.push(`${id}\u0000${record?.status ?? "absent"}\u0000${sha256Hex(record?.body ?? "")}`);
+    }
+    frontier = next;
+  }
+  parts.sort(byCodeUnit);
+  return sha256Hex(parts.join("\n"));
+}
+
+// Code-unit order: the digest must not depend on a locale.
+function byCodeUnit(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function replacedBy(vault: MemoryVaultStore, memoryId: MemoryId, seen: Set<MemoryId>): MemoryId[] {
+  const ids: MemoryId[] = [];
+  for (const edge of vault.listIncomingEdges(memoryId)) {
+    if (edge.kind !== "supersedes" || edge.toMemoryId !== memoryId) continue;
+    if (seen.has(edge.fromMemoryId)) continue;
+    seen.add(edge.fromMemoryId);
+    ids.push(edge.fromMemoryId);
+  }
+  return ids;
+}
+
+/** The context with only the kept entries, or nothing when its text is not heading plus entries. */
+function withoutEntriesOutside(
+  context: CodingRuntimeProjectMemoryContext,
+  kept: ReadonlySet<MemoryId>,
+): CodingRuntimeProjectMemoryContext | undefined {
+  const { entries } = context;
+  if (entries === undefined) return undefined;
+  const body = entries.map((entry) => entry.text).join("\n");
+  const heading = context.text.slice(0, context.text.length - body.length);
+  if (!context.text.endsWith(body) || !heading.endsWith("\n")) return undefined;
+  const keptEntries = entries.filter((entry) => kept.has(entry.memoryId));
+  return {
+    text: [heading.slice(0, -1), ...keptEntries.map((entry) => entry.text)].join("\n"),
+    includedMemoryIds: context.includedMemoryIds.filter((memoryId) => kept.has(memoryId)),
+    entries: keptEntries,
   };
 }
 
@@ -435,7 +605,12 @@ async function retrievedForRun(
   );
   if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
   const { runId, scopes } = request;
-  return withUseReceipt(context, { vault: input.vault, port, ledger, runId, scopes, via });
+  // The receipt's audit belongs to a delivery the send boundary admitted with Memory on.
+  const audit = createWorkflowMemoryPort({
+    ...workflowPortOptions(input, runId),
+    isEnabled: undefined,
+  });
+  return withUseReceipt(context, { input, port, audit, ledger, runId, scopes, via });
 }
 
 export function createCodingRuntimeProjectMemoryPort(
@@ -478,10 +653,24 @@ function memoriesStillHold(
 ): boolean {
   if (input.isEnabled?.() === false) return false;
   const nowMs = input.now?.() ?? Date.now();
-  return memories.every(({ memoryId, bodySha256 }) => {
-    const record = input.vault.getMemory(memoryId as MemoryId, scopes);
-    if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return false;
-    const { validFrom, validUntil } = record.validity;
-    return validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
-  });
+  return memories.every(({ memoryId, bodySha256 }) =>
+    memoryHoldsNow(input, memoryId as MemoryId, bodySha256, scopes, nowMs),
+  );
+}
+
+/**
+ * The one rule for memory text that may reach a run: the memory reads as accepted within the
+ * scopes, is valid at `nowMs`, and its body is the one named by the digest.
+ */
+function memoryHoldsNow(
+  input: ProjectMemoryPortInput,
+  memoryId: MemoryId,
+  bodySha256: string,
+  scopes: readonly MemoryScope[],
+  nowMs: number,
+): boolean {
+  const record = input.vault.getMemory(memoryId, scopes);
+  if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return false;
+  const { validFrom, validUntil } = record.validity;
+  return validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
 }

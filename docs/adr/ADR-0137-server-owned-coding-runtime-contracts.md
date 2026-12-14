@@ -3619,8 +3619,18 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   later or has ended never takes a place in a bounded window. The answer is fitted whole entry
   by whole entry in rank order, skipping an entry that does not fit instead of stopping there.
 - Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded
-  only after the relay delivered the answer, and the relay guards every delivery receipt so a failed
-  receipt is reported and never changes the delivered result.
+  only once the native response that carries the answer finished sending (the credential relay
+  tells the managed endpoint through `onResponseSettled`; a response that ends unfinished drops the
+  receipts), and the relay guards every delivery receipt so a failed receipt is reported and never
+  changes the delivered result.
+- Memory text is decided again at each send boundary, the deferred first prompt and the recall's
+  final answer: the port's `admit` checks every memory with the rule continuation uses (Memory on,
+  accepted, valid now, unchanged since retrieval, in the run's scopes), takes one that no longer
+  holds out of the text and the receipt, and delivers nothing when the text cannot be rebuilt
+  without it. A delivery admitted with Memory on keeps its body-free use audit even when Memory is
+  switched off before the receipt arrives; the disclosure stays closed then. A recovery predecessor
+  that a successor's durable start releases passes the same terminal hook, so its memory list no
+  longer counts as live.
 - The run-memory ledger settles at the orchestrator's terminal transition and forgets a run that
   leaves the run ledger. Memory text rides only the authenticated `GET /runs/:runId/memories`
   channel (ADR-0141), never the snapshot, the SSE projection or the Activity Log. A recall's tool

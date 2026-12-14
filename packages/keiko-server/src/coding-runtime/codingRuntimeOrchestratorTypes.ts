@@ -131,6 +131,13 @@ export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext
    * carried when a bound cut the rest; absent, every included memory was delivered.
    */
   readonly recordUse?: ((delivered?: readonly MemoryId[]) => void) | undefined;
+  /**
+   * The context as it may reach the run now, decided at the send boundary (#4698 review): Memory is
+   * on, and each memory still reads accepted, valid now and unchanged since retrieval within the
+   * run's scopes. A memory that no longer holds is taken out of the text and the receipt; when the
+   * text cannot be rebuilt without it, nothing is delivered. Absent, nothing could be checked.
+   */
+  readonly admit?: (() => CodingRuntimeProjectMemoryContext) | undefined;
 }
 
 export interface CodingRuntimeProjectMemoryPort {

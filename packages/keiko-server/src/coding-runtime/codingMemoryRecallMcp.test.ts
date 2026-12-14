@@ -20,7 +20,10 @@ import {
   codingRuntimeProjectMemoryScopes,
   createCodingRuntimeProjectMemoryPort,
 } from "./codingRuntimeProjectMemory.js";
-import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeProjectMemoryContext,
+  CodingRuntimeProjectMemoryPort,
+} from "./codingRuntimeOrchestratorTypes.js";
 import type { CodingRunToolAuthority, CodingRunToolRelayDeps } from "./codingRunToolRelay.js";
 import {
   closeMemoryFixtures,
@@ -150,6 +153,38 @@ describe("MemoriaViva recall in a native Coding run", () => {
     }
   });
 
+  // #4698 review: the recall's answer is decided again at its final boundary, so a memory forgotten
+  // while the retrieval was awaited is neither published nor credited.
+  it("publishes no memory forgotten between retrieval and the answer", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const port = createCodingRuntimeProjectMemoryPort({
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+    });
+    const lookup = port.recallForRun;
+    if (lookup === undefined) throw new Error("Expected a recall path.");
+    const recall = recallFor({
+      ...port,
+      recallForRun: async (request) => {
+        const recalled = await lookup(request);
+        vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, 1_700_000_000_001);
+        return recalled;
+      },
+    });
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = recall.connections(undefined, binding, authority());
+    try {
+      const answer = await ask(relay, "Which formatter does this repository use? Prettier?");
+      expect(answer.structuredContent).toMatchObject({ outcome: "succeeded", memoryCount: 0 });
+      expect(JSON.stringify(answer)).not.toContain("formats with Prettier");
+      expect(port.sessionContinuity?.provenanceOf(RUN)).toEqual({ memories: [], complete: true });
+    } finally {
+      await recall.close();
+    }
+  });
+
   it("refuses a recall once memory is switched off mid-run, and an empty question", async () => {
     let enabled = true;
     const recall = recallFor(projectMemory(() => enabled));
@@ -275,12 +310,19 @@ describe("MemoriaViva recall in a native Coding run", () => {
     });
     recall.useProjectMemory({
       ...port,
-      recallForRun: async (request) => ({
-        ...(await lookup(request)),
-        recordUse: (): void => {
-          throw new Error("memory store unavailable");
-        },
-      }),
+      recallForRun: async (request) => {
+        const recalled = await lookup(request);
+        const admitted = recalled.admit?.() ?? recalled;
+        return {
+          ...recalled,
+          admit: (): CodingRuntimeProjectMemoryContext => ({
+            ...admitted,
+            recordUse: (): void => {
+              throw new Error("memory store unavailable");
+            },
+          }),
+        };
+      },
     });
     const binding = recall.resolve(SCOPES);
     if (binding === undefined) throw new Error("Expected a binding.");

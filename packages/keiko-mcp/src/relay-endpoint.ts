@@ -303,13 +303,28 @@ function relayInvocationContext(
 }
 
 /**
- * The result goes to the client now: only from here, and only for a successful result, may its use
- * be recorded. A structured error result (a managed host's refusal) drops the call's receipts.
+ * The result goes to the client now: only a successful result may have its use recorded, and only
+ * once the response that carries it finished sending to the native client where a transport tells
+ * (`onResponseSettled`); a response that ends unfinished drops them. A structured error result (a
+ * managed host's refusal) drops the call's receipts at once.
  */
-function settleReceipts(receipts: (() => void)[], result: CallToolResult): void {
+function settleReceipts(
+  receipts: (() => void)[],
+  result: CallToolResult,
+  context: ManagedMcpInvocationContext,
+): void {
   const delivered = receipts.splice(0);
-  if (result.isError === true) return;
-  for (const receipt of delivered) receipt();
+  if (result.isError === true || delivered.length === 0) return;
+  const commit = (): void => {
+    for (const receipt of delivered) receipt();
+  };
+  if (context.onResponseSettled === undefined) {
+    commit();
+    return;
+  }
+  context.onResponseSettled((sent) => {
+    if (sent) commit();
+  });
 }
 
 async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
@@ -341,7 +356,7 @@ async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
     }
     permit?.acknowledge();
     assertCurrent(context, input.active, invocation.signal);
-    settleReceipts(receipts, result);
+    settleReceipts(receipts, result, context);
     return result;
   } catch (error) {
     const { reason, effect } = failureOf(error);

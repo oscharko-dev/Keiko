@@ -2107,6 +2107,51 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(recordUse).toHaveBeenCalledOnce();
   });
 
+  // #4698 review: a deferred first prompt is built later; the port decides at that send boundary
+  // which memories may still go, and only those are carried and credited.
+  it("asks the port again at the deferred first prompt's send boundary", async () => {
+    const retrievedUse = vi.fn();
+    const admittedUse = vi.fn();
+    let forgotten = false;
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse: retrievedUse,
+            admit: () =>
+              forgotten
+                ? { text: "", includedMemoryIds: [] }
+                : {
+                    text: "Prefer the blue inventory badges.",
+                    includedMemoryIds: ["memory-1" as MemoryId],
+                    recordUse: admittedUse,
+                  },
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    forgotten = true;
+    expect(resolveCodingRuntimeInitialContext(deferred) ?? "").not.toContain("blue inventory");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(admittedUse).not.toHaveBeenCalled();
+    forgotten = false;
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(admittedUse).toHaveBeenCalledOnce();
+    expect(retrievedUse).not.toHaveBeenCalled();
+  });
+
   // #4698 review: the use is recorded only after the runtime accepted the prompt that carried the
   // memory, so a receipt that fails cannot take the memory back out of a prompt already sent; the
   // run goes on and the failure is evidence.
@@ -6149,6 +6194,26 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
       expect.objectContaining({ runtimePreference: "codex-subscription" }),
     );
+  });
+
+  // #4698 review: the retry's durable start ends the acknowledged predecessor without a state
+  // transition, so it passes the one terminal hook there and its memory list stops counting as live.
+  it("settles a released recovery predecessor's memory list once its successor started", async () => {
+    const settled: string[] = [];
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () => Promise.resolve({ text: "", includedMemoryIds: [] }),
+        runSettled: (runId) => settled.push(runId),
+      },
+    });
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    expect(settled).not.toContain("run-1");
+    await f.orchestrator.retry("run-1", withMemoryChoice({ ...start, requestId: "request-2" }));
+    expect(f.rows.get("run-2")?.predecessorRunId).toBe("run-1");
+    expect(settled).toContain("run-1");
+    expect(settled).not.toContain("run-2");
   });
 
   // A retry starts a fresh run; without the person's stated memory choice it would read as enabled.

@@ -337,3 +337,48 @@ describe("pre-warming the shared connection at bind (finding 12)", () => {
     expect(JSON.stringify(records)).not.toContain("synthetic spawn failure");
   });
 });
+
+// #4698 review: a managed server's receipts commit only once the native response finished sending,
+// so the relay hands that signal through to the managed call's context.
+it("hands the response-sent signal of a relayed request to the managed call", async () => {
+  const relay = createMcpCredentialRelay();
+  const generation = new AbortController();
+  let seen: ((listener: (sent: boolean) => void) => void) | undefined;
+  const bindings = bindNativeMcpRelays({
+    servers: [credentialed("synthetic", "KEIKO_MCP_SECRET_SYNTHETIC")],
+    mode: "autonomous-delivery",
+    runId: "settle-run",
+    activityLog: sink().sink,
+    relay: {
+      relay,
+      origin: ORIGIN,
+      secrets: {},
+      managed: {
+        generation: () => generation.signal,
+        serve: (_name, _request, context): Promise<Response> => {
+          seen = context.onResponseSettled;
+          return Promise.resolve(new Response("{}"));
+        },
+      },
+    },
+  });
+  const endpoint = bindings.get("synthetic");
+  if (endpoint === undefined) throw new TypeError("missing synthetic binding");
+  const id = new URL(endpoint.url).pathname.split("/").at(-1) ?? "";
+  const bound = relay.authenticate(id, endpoint.capability);
+  const told: boolean[] = [];
+  const onResponseSettled = (listener: (sent: boolean) => void): void => {
+    listener(true);
+  };
+  await bound?.target.upstream?.(bound.target.url, {
+    method: "POST",
+    headers: {},
+    body: new TextEncoder().encode("{}"),
+    signal: new AbortController().signal,
+    correlationId: "settle-run",
+    onResponseSettled,
+  });
+  expect(seen).toBe(onResponseSettled);
+  seen?.((sent) => told.push(sent));
+  expect(told).toEqual([true]);
+});
