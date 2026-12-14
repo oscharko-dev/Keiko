@@ -2361,7 +2361,7 @@ function buildRegenerateGatewayAssembly(
   modelId: string,
   historyBeforeAssistant: readonly ChatMessage[],
   correlationId: string | undefined,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
   const user = [...historyBeforeAssistant].reverse().find((message) => message.role === "user");
   if (user === undefined)
     throw new UiStoreError("INTERNAL", "Regeneration user turn is missing.", 500);
@@ -4873,11 +4873,12 @@ async function buildRegenerateContext(
     correlationId,
     { operation: "chat.regeneration.rejected", userMessageId: turn.user.id },
   );
-  const admittedMemory = memoryForPromptAssembly(deps, memory, correlationId);
+  // The assembly admits the memory and narrows it to what the prompt carries: the answer's memory
+  // comes only from it (#4698 review).
   const assembly = buildRegenerateGatewayAssembly(
     deps,
     executionRequest,
-    admittedMemory,
+    memory,
     modelId,
     turn.beforeAssistant,
     correlationId,
@@ -4885,7 +4886,7 @@ async function buildRegenerateContext(
   return {
     messages: assembly.messages,
     ...gatewayAssemblyOutputAllocation(assembly),
-    memory: admittedMemory,
+    memory: assembly.memory,
   };
 }
 

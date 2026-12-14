@@ -185,6 +185,9 @@ function scriptedOliverProfileMemoryModel(): ModelPort {
   };
 }
 
+// A prompt window that holds the turn and a short memory, not a long one (#4698 review).
+const TIGHT_PROMPT_TOKENS = 450;
+
 // #4213: learning runs in a pass after a pause; these journeys learn right after the turn.
 const LEARN_AFTER_EACH_TURN = { KEIKO_MEMORY_LEARNING_IDLE_MS: "0" } as const;
 
@@ -2512,6 +2515,69 @@ describe("desktop chat routes", () => {
     expect(sent[1]).not.toContain(fact);
     // The answer's disclosure follows what the later attempt could still send.
     expect(body).not.toContain(fact);
+    memoryVault.close();
+  });
+
+  // #4698 review: on a tight prompt the allocator leaves memories out; a regenerated answer names
+  // and credits only the memories its prompt carried.
+  it("names only the memories a regenerated answer's tight prompt carried", async () => {
+    const memoryDir = join(tmp, "memory-vault-regenerate-tight");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    const short = "Use pnpm for installs in this repository.";
+    const long = `Installs in this repository follow ${"the long install checklist ".repeat(60)}`;
+    const kept = insertAcceptedMemory(memoryVault, short);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const dropped = insertAcceptedMemory(memoryVault, long);
+    const sent: string[] = [];
+    const answering = fakeModel("Regenerated on a tight prompt.");
+    const model: ModelPort = {
+      call(request, signal): Promise<NormalizedResponse> {
+        sent.push(JSON.stringify(request.messages));
+        return answering.call(request, signal);
+      },
+    };
+    const tight = deriveContextProfile({
+      maxInputTokens: TIGHT_PROMPT_TOKENS,
+      reservedOutputTokens: 0,
+      safetyMarginTokens: 0,
+    });
+    await restartWithDeps(deps(model, { memoryVault, contextProfile: tight }));
+    const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+    const message = (role: "user" | "assistant", content: string, timestamp: number): ChatMessage =>
+      store.createMessage({
+        chatId: chat.id,
+        role,
+        content,
+        timestamp,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+    message("user", "What should I use for installs in this repository?", 1);
+    const assistant = message("assistant", "stale answer", 2);
+
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        assistantMessageId: assistant.id,
+        memory: { enabled: true, budgetTokens: 4000, context: {} },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = JSON.stringify(await res.json());
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(short);
+    expect(sent[0]).not.toContain("the long install checklist the long");
+    expect(body).toContain(kept.id);
+    expect(body).not.toContain(dropped.id);
     memoryVault.close();
   });
 
