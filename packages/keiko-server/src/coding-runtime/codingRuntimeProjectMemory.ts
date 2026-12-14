@@ -11,8 +11,9 @@ import type {
 import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { lineageDigest, memoryHoldsNow } from "../memory-admission.js";
+import { memoryHoldsNow, renderedMemoryHolds } from "../memory-admission.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
 import {
@@ -81,6 +82,22 @@ interface RunMemoryUse {
 
 /** How surely a run that has not settled still holds a memory's text. */
 export type LiveRunMemoryHold = LiveCodingSessionMemoryHold;
+
+// One inherited memory version: what the source only possibly held, the run only possibly holds
+// too, whatever the intent; a certain inherit of a version the run held makes it certain.
+function inheritUse(
+  run: RunMemoryUse,
+  use: RetainedMemoryProvenance["memories"][number],
+  certainty: MemoryHoldCertainty,
+): void {
+  const key = receivedKey(use.memoryId, use.bodySha256);
+  const held = run.received.has(key) && !run.possible.has(key);
+  keepReceivedVersion(run, use.memoryId as MemoryId, use.bodySha256);
+  if (!run.received.has(key)) return;
+  const possible = certainty === "possible" || use.possible === true;
+  if (possible && !held) run.possible.add(key);
+  else run.possible.delete(key);
+}
 
 /**
  * Which memories each recent run used and how, with the scopes the run read them in. The first use
@@ -177,16 +194,7 @@ export class CodingRunMemoryLedger {
     if (provenance.complete && provenance.memories.length === 0) return;
     const run = this.#touch(runId, scopes);
     if (!provenance.complete) run.unnamed = true;
-    for (const use of provenance.memories) {
-      const key = receivedKey(use.memoryId, use.bodySha256);
-      const held = run.received.has(key) && !run.possible.has(key);
-      keepReceivedVersion(run, use.memoryId as MemoryId, use.bodySha256);
-      if (!run.received.has(key)) continue;
-      // What the source only possibly held, this run only possibly holds too, whatever the intent.
-      const possible = certainty === "possible" || use.possible === true;
-      if (possible && !held) run.possible.add(key);
-      else run.possible.delete(key);
-    }
+    for (const use of provenance.memories) inheritUse(run, use, certainty);
     this.#evict();
   }
 
@@ -505,21 +513,21 @@ function runMemoryEntry(
 }
 
 /**
- * The digest of each included memory's body as it reads now, within the request's scopes: taken in
- * the same turn as the retrieval, so it names the version the run receives. A memory that no longer
- * reads as accepted is left out and is never credited.
+ * The version each included memory was rendered from, as the retrieval names it (#4698 review): the
+ * body digest of the record and of every earlier value the entry shows. Only an included memory
+ * with exactly one rendered entry has one; any other is never admitted and never credited.
  */
-function receivedBodies(
-  vault: MemoryVaultStore,
-  scopes: readonly MemoryScope[],
-  memoryIds: readonly MemoryId[],
-): ReadonlyMap<MemoryId, string> {
-  const bodies = new Map<MemoryId, string>();
-  for (const memoryId of memoryIds) {
-    const record = vault.getMemory(memoryId, scopes);
-    if (record?.status === "accepted") bodies.set(memoryId, sha256Hex(record.body));
-  }
-  return bodies;
+function renderedVersions(
+  context: CodingRuntimeProjectMemoryContext,
+): ReadonlyMap<MemoryId, MemoryRenderedVersion> {
+  const counts = new Map<MemoryId, number>();
+  for (const entry of context.entries ?? [])
+    counts.set(entry.memoryId, (counts.get(entry.memoryId) ?? 0) + 1);
+  const versions = new Map<MemoryId, MemoryRenderedVersion>();
+  for (const entry of context.entries ?? [])
+    if (entry.version !== undefined && counts.get(entry.memoryId) === 1)
+      versions.set(entry.memoryId, entry.version);
+  return versions;
 }
 
 interface UseReceiptInput {
@@ -545,8 +553,10 @@ function withUseReceipt(
   used: UseReceiptInput,
 ): CodingRuntimeProjectMemoryContext {
   if (context.includedMemoryIds.length === 0) return context;
-  const bodies = receivedBodies(used.input.vault, used.scopes, context.includedMemoryIds);
-  const lineages = lineageDigests(used.input.vault, used.scopes, context.includedMemoryIds);
+  const versions = renderedVersions(context);
+  const bodies = new Map(
+    [...versions].map(([memoryId, version]) => [memoryId, version.bodySha256]),
+  );
   const recordUse = (delivered: readonly MemoryId[]): void => {
     commitUse(used, bodies, delivered, used.audit);
   };
@@ -560,7 +570,7 @@ function withUseReceipt(
     },
     recordPossibleUse,
     admit: (): CodingRuntimeProjectMemoryContext => ({
-      ...admitted(context, { bodies, lineages }, used, recordUse),
+      ...admitted(context, versions, used, recordUse),
       recordPossibleUse,
     }),
   };
@@ -613,15 +623,14 @@ const NOTHING_ADMITTED: CodingRuntimeProjectMemoryContext = Object.freeze({
 });
 
 /**
- * The context as it may reach the run now (#4698 review). Every memory is checked with the rule a
- * continued session's memory text is checked with (`memoryHoldsNow`), against the digest taken at
- * retrieval. A memory that no longer holds leaves the text and the receipt; the text is rebuilt
- * from the remaining entries only when the retrieval's text is exactly its heading and entries,
- * otherwise nothing is delivered.
+ * The context as it may reach the run now (#4698 review). Every memory is checked against the
+ * version it was rendered from (`renderedMemoryHolds`). A memory that no longer holds leaves the
+ * text and the receipt; the text is rebuilt from the remaining entries only when the retrieval's
+ * text is exactly its heading and entries, otherwise nothing is delivered.
  */
 function admitted(
   context: CodingRuntimeProjectMemoryContext,
-  retrieved: RetrievedVersions,
+  retrieved: ReadonlyMap<MemoryId, MemoryRenderedVersion>,
   used: UseReceiptInput,
   recordUse: (delivered: readonly MemoryId[]) => void,
 ): CodingRuntimeProjectMemoryContext {
@@ -641,42 +650,26 @@ function admitted(
   return {
     ...rebuilt,
     recordUse: (delivered = rebuilt.includedMemoryIds): void => {
-      recordUse(delivered.filter((memoryId) => kept.has(memoryId)));
+      // A rendered memory left out here was not sent and is not credited; a name the retrieval never
+      // rendered reaches the receipt, which counts it as text it cannot name.
+      recordUse(delivered.filter((memoryId) => kept.has(memoryId) || !retrieved.has(memoryId)));
     },
   };
 }
 
-/** What retrieval read of each included memory: its body, and its replaced values' lineage. */
-interface RetrievedVersions {
-  readonly bodies: ReadonlyMap<MemoryId, string>;
-  readonly lineages: ReadonlyMap<MemoryId, string | undefined>;
-}
-
 /**
- * The memory holds now and the values it replaced read as they did: an entry renders those values
- * as its history, so one forgotten or changed since leaves the whole entry out (#4698 review).
+ * The memory holds now as it was rendered: its body and every earlier value its entry shows, one
+ * record each (#4698 review). One of them forgotten or changed since leaves the whole entry out.
  */
 function stillAsRetrieved(
   used: UseReceiptInput,
-  retrieved: RetrievedVersions,
+  retrieved: ReadonlyMap<MemoryId, MemoryRenderedVersion>,
   memoryId: MemoryId,
   nowMs: number,
 ): boolean {
-  const digest = retrieved.bodies.get(memoryId);
-  if (digest === undefined) return false;
-  if (!memoryHoldsNow(used.input.vault, memoryId, digest, used.scopes, nowMs)) return false;
-  const lineage = retrieved.lineages.get(memoryId);
-  return (
-    lineage !== undefined && lineageDigest(used.input.vault, used.scopes, memoryId) === lineage
-  );
-}
-
-function lineageDigests(
-  vault: MemoryVaultStore,
-  scopes: readonly MemoryScope[],
-  memoryIds: readonly MemoryId[],
-): ReadonlyMap<MemoryId, string | undefined> {
-  return new Map(memoryIds.map((memoryId) => [memoryId, lineageDigest(vault, scopes, memoryId)]));
+  const version = retrieved.get(memoryId);
+  if (version === undefined) return false;
+  return renderedMemoryHolds(used.input.vault, used.scopes, memoryId, version, nowMs);
 }
 
 /** The context with only the kept entries, or nothing when its text is not heading plus entries. */

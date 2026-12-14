@@ -17,11 +17,14 @@
 // surface in the absence of memory.
 
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 import type {
   AssembledContext,
+  EarlierMemoryValue,
   IncludedMemory,
   MemoryContextBlockEntry,
+  MemoryValueVersion,
   OmittedMemory,
 } from "./types.js";
 
@@ -86,7 +89,7 @@ export interface AssembleContextOptions {
   readonly budgetTokens: number;
   readonly maxIncluded: number;
   /** The superseded values a record replaced, nearest first; asked only for records considered. */
-  readonly earlierValuesOf?: (record: MemoryRecord) => readonly string[];
+  readonly earlierValuesOf?: (record: MemoryRecord) => readonly EarlierMemoryValue[];
 }
 
 // One earlier value is a past statement of the same fact, so a short excerpt carries it.
@@ -209,6 +212,7 @@ function entryForRank(
     confidence: record.provenance.confidence,
     status: record.status,
     capturedAt: record.provenance.capturedAt,
+    bodySha256: sha256Hex(record.body),
   };
 }
 
@@ -271,11 +275,15 @@ interface HistorySlot {
 // The entries with `values` as the earlier values of the slot's entry, when that still fits.
 function fittingHistory(
   slot: HistorySlot,
-  values: readonly string[],
+  values: readonly RenderedEarlierValue[],
 ): readonly MemoryContextBlockEntry[] | undefined {
   const entry = slot.entries[slot.index];
   if (entry === undefined) return undefined;
-  const changed = { ...entry, earlierValues: values };
+  const changed = {
+    ...entry,
+    earlierValues: values.map((value) => value.excerpt),
+    earlierValueVersions: values.map((value) => value.version),
+  };
   const candidate = slot.entries.map((other, position) =>
     position === slot.index ? changed : other,
   );
@@ -283,23 +291,36 @@ function fittingHistory(
   return cost > slot.budgetTokens || cost - slot.others > slot.allowance ? undefined : candidate;
 }
 
+// An earlier value as one entry renders it: its excerpt and the record it was rendered from.
+interface RenderedEarlierValue {
+  readonly excerpt: string;
+  readonly version: MemoryValueVersion;
+}
+
 // The longest excerpt of `value`, at most EARLIER_VALUE_TOKENS, that still fits after `kept`.
 function longestFittingValue(
   slot: HistorySlot,
-  kept: readonly string[],
-  value: string,
-): { readonly excerpt: string; readonly entries: readonly MemoryContextBlockEntry[] } | undefined {
-  let best: { excerpt: string; entries: readonly MemoryContextBlockEntry[] } | undefined;
+  kept: readonly RenderedEarlierValue[],
+  value: EarlierMemoryValue,
+):
+  | {
+      readonly rendered: RenderedEarlierValue;
+      readonly entries: readonly MemoryContextBlockEntry[];
+    }
+  | undefined {
+  const version = { memoryId: value.memoryId, bodySha256: sha256Hex(value.body) };
+  let best:
+    { rendered: RenderedEarlierValue; entries: readonly MemoryContextBlockEntry[] } | undefined;
   let lo = 1;
   let hi = EARLIER_VALUE_TOKENS;
   while (lo <= hi) {
     const mid = Math.floor((lo + hi) / 2);
-    const excerpt = clipToTokenBudget(value, mid);
-    const entries = excerpt === "" ? undefined : fittingHistory(slot, [...kept, excerpt]);
+    const rendered = { excerpt: clipToTokenBudget(value.body, mid), version };
+    const entries = rendered.excerpt === "" ? undefined : fittingHistory(slot, [...kept, rendered]);
     if (entries === undefined) {
       hi = mid - 1;
     } else {
-      best = { excerpt, entries };
+      best = { rendered, entries };
       lo = mid + 1;
     }
   }
@@ -313,17 +334,17 @@ function longestFittingValue(
 function withEarlierValues(
   entries: readonly MemoryContextBlockEntry[],
   index: number,
-  earlier: readonly string[],
+  earlier: readonly EarlierMemoryValue[],
   limits: { readonly allowance: number; readonly budgetTokens: number },
 ): readonly MemoryContextBlockEntry[] {
   const others = renderedCost(entries.filter((_, position) => position !== index));
   const slot: HistorySlot = { entries, index, others, ...limits };
   let best = entries;
-  const kept: string[] = [];
+  const kept: RenderedEarlierValue[] = [];
   for (const value of earlier) {
     const fitted = longestFittingValue(slot, kept, value);
     if (fitted === undefined) break;
-    kept.push(fitted.excerpt);
+    kept.push(fitted.rendered);
     best = fitted.entries;
   }
   return best;
@@ -332,7 +353,10 @@ function withEarlierValues(
 // The fitted entries with each one's earlier values added in rank order from the remaining budget.
 function withHistory(
   entries: readonly MemoryContextBlockEntry[],
-  history: readonly { readonly earlier: readonly string[]; readonly allowance: number }[],
+  history: readonly {
+    readonly earlier: readonly EarlierMemoryValue[];
+    readonly allowance: number;
+  }[],
   budgetTokens: number,
 ): readonly MemoryContextBlockEntry[] {
   let out = entries;
@@ -358,7 +382,8 @@ function greedyAssemble(
   const included: IncludedMemory[] = [];
   const entries: MemoryContextBlockEntry[] = [];
   const omitted: OmittedMemory[] = [];
-  const history: { readonly earlier: readonly string[]; readonly allowance: number }[] = [];
+  const history: { readonly earlier: readonly EarlierMemoryValue[]; readonly allowance: number }[] =
+    [];
   let used = 0;
   // Per-entry token allowance: divide the budget across however many candidates can actually be
   // considered, bounded by the cap — not the configured ceiling alone. A per-entry clip still

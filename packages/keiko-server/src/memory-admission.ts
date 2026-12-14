@@ -5,6 +5,7 @@
 // the values it replaced still read as they did?
 
 import type { MemoryId, MemoryScope } from "@oscharko-dev/keiko-contracts/memory";
+import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { earlierValues } from "./memory-lineage.js";
@@ -24,6 +25,26 @@ export function memoryHoldsNow(
   if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return false;
   const { validFrom, validUntil } = record.validity;
   return validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
+}
+
+/**
+ * The memory still holds as it was rendered (#4698 review): the record holds now with the body it
+ * was rendered from, and each earlier value the entry rendered still reads as that superseded
+ * record. Only what was rendered is read, one record each, so the check is bounded by the entry
+ * itself and never walks a lineage.
+ */
+export function renderedMemoryHolds(
+  vault: MemoryVaultStore,
+  scopes: readonly MemoryScope[] | undefined,
+  memoryId: MemoryId,
+  version: MemoryRenderedVersion,
+  nowMs: number,
+): boolean {
+  if (!memoryHoldsNow(vault, memoryId, version.bodySha256, scopes, nowMs)) return false;
+  return version.earlier.every((value) => {
+    const record = vault.getMemory(value.memoryId, scopes);
+    return record?.status === "superseded" && sha256Hex(record.body) === value.bodySha256;
+  });
 }
 
 /**

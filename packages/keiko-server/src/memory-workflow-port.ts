@@ -211,6 +211,7 @@ function createWorkflowContextGetter(
       entries: result.contextBlock.memories.map((item) => ({
         memoryId: item.memoryId,
         text: renderMemoryContextEntry(item),
+        version: { bodySha256: item.bodySha256, earlier: item.earlierValueVersions ?? [] },
       })),
     });
   };

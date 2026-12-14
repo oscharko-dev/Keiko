@@ -33,6 +33,23 @@ export interface MemoryWorkflowContext {
 export interface MemoryWorkflowContextEntry {
   readonly memoryId: MemoryId;
   readonly text: string;
+  /**
+   * The records this entry was rendered from (#4698 review). A send boundary checks exactly these
+   * against the vault: absent, nothing can be checked and the entry is never sent later.
+   */
+  readonly version?: MemoryRenderedVersion;
+}
+
+/** A rendered memory: its body digest and the earlier values it rendered, in render order. */
+export interface MemoryRenderedVersion {
+  readonly bodySha256: string;
+  readonly earlier: readonly MemoryRenderedValue[];
+}
+
+/** One record as it was rendered: its id and the SHA-256 of its body. */
+export interface MemoryRenderedValue {
+  readonly memoryId: MemoryId;
+  readonly bodySha256: string;
 }
 
 // Emitted by the port (NOT the workflow) when a context block was successfully assembled.

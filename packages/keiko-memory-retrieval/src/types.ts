@@ -205,11 +205,33 @@ export interface MemoryContextBlockEntry {
   readonly status: MemoryStatus;
   readonly capturedAt: number;
   /**
+   * SHA-256 of the body of the very record this entry was rendered from (#4698 review): a send
+   * boundary checks the memory against this version, never against a later read.
+   */
+  readonly bodySha256: string;
+  /**
    * Excerpts of the values this memory replaced, nearest first (#4223): a corrected fact keeps its
    * superseded values as history, and only they answer what held before. Present only when the
    * memory has superseded predecessors in its own scope and the entry's share of the budget held them.
    */
   readonly earlierValues?: readonly string[];
+  /**
+   * The record each of `earlierValues` was rendered from, in the same order (#4698 review): only
+   * these values reach a model, so only they are checked again at a send boundary.
+   */
+  readonly earlierValueVersions?: readonly MemoryValueVersion[];
+}
+
+/** One memory record as it was rendered: its id and the SHA-256 of its body. */
+export interface MemoryValueVersion {
+  readonly memoryId: MemoryId;
+  readonly bodySha256: string;
+}
+
+/** A value a memory replaced, as the assembler may render it. */
+export interface EarlierMemoryValue {
+  readonly memoryId: MemoryId;
+  readonly body: string;
 }
 
 export interface MemoryContextBlock {
