@@ -237,6 +237,14 @@ export interface MemoryVaultStore {
   readonly updateMemories: (updates: readonly MemoryBatchUpdate[]) => readonly MemoryRecord[];
   readonly applyGraphMutation: (mutation: MemoryGraphMutation) => MemoryGraphMutationResult;
   readonly getMemory: (id: MemoryId, scopes?: readonly MemoryScope[]) => MemoryRecord | undefined;
+  /**
+   * The accepted records among `ids` within `scopes`, read in one batch. Scopes are mandatory: an
+   * empty list reads nothing. The result is in no particular order.
+   */
+  readonly getAcceptedMemoriesByIds: (
+    ids: readonly MemoryId[],
+    scopes: readonly MemoryScope[],
+  ) => readonly MemoryRecord[];
   readonly deleteMemory: (id: MemoryId, options: DeleteMemoryOptions) => void;
   readonly deleteMemories: (
     deletes: readonly MemoryBatchDelete[],

@@ -196,6 +196,28 @@ export function getMemoryRowsByIds(
   return rows.map((row) => decodeMemoryRow(row, cipher));
 }
 
+/**
+ * The accepted records among `ids` within `scopes`, in one statement (#4698 review): the scope
+ * clause and the status filter are part of the read, so a caller never decodes a record outside
+ * them. No scope reads nothing. The order is the store's; callers order by their own list.
+ */
+export function getAcceptedMemoryRowsByIds(
+  db: DatabaseSync,
+  ids: readonly MemoryId[],
+  scopes: readonly MemoryScope[],
+  cipher: MemoryContentCipher,
+): readonly MemoryRecord[] {
+  if (ids.length === 0) return [];
+  const query = buildScopesClause(scopes);
+  if (query === undefined) return [];
+  const sql = `SELECT * FROM memories WHERE id IN (SELECT value FROM json_each(?)) AND status = 'accepted' AND ${query.clauses.join(" AND ")}`;
+  const rows = cachedPrepare(db, sql).all(
+    JSON.stringify(ids),
+    ...query.params,
+  ) as unknown as readonly MemoryRow[];
+  return rows.map((row) => decodeMemoryRow(row, cipher));
+}
+
 export function updateMemoryRow(
   db: DatabaseSync,
   record: MemoryRecord,

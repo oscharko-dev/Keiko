@@ -1851,6 +1851,29 @@ describe("project scope round-trips through list", () => {
   });
 });
 
+describe("getAcceptedMemoriesByIds reads one scoped batch", () => {
+  const project = { kind: "project", projectId: "p-1" as ProjectId } as const;
+  const other = { kind: "project", projectId: "p-2" as ProjectId } as const;
+
+  it("returns only accepted records inside the given scopes, and nothing without a scope", () => {
+    const v = openVault(freshDir());
+    v.insertMemory(makeMemory({ id: "in" as MemoryId, scope: project }));
+    v.insertMemory(makeMemory({ id: "elsewhere" as MemoryId, scope: other }));
+    v.insertMemory(makeMemory({ id: "proposed" as MemoryId, scope: project, status: "proposed" }));
+    const ids = ["in", "elsewhere", "proposed", "missing"] as MemoryId[];
+    expect(v.getAcceptedMemoriesByIds(ids, [project]).map((m) => m.id)).toEqual(["in"]);
+    expect(
+      v
+        .getAcceptedMemoriesByIds(ids, [project, other])
+        .map((m) => m.id)
+        .sort(),
+    ).toEqual(["elsewhere", "in"]);
+    expect(v.getAcceptedMemoriesByIds(ids, [])).toEqual([]);
+    expect(v.getAcceptedMemoriesByIds([], [project])).toEqual([]);
+    v.close();
+  });
+});
+
 // PR-review follow-up (Codex threads 3769711634 + 3769903807 + 3770110875 + 3770211415):
 // exhaustive coverage for the --force reembed atomic swap's precondition checks. Each pin
 // exercises one drift mode (insert / update / delete / memory-body mutation) against the
