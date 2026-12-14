@@ -306,7 +306,7 @@ describe("CodingRunPauseGate", () => {
     expect(gate.places).toBe(0);
   });
 
-  it("keeps a small message that starts work in its lane place until a main place is its, and never reads a large one in the lane", async () => {
+  it("sends a small message that starts work back to wait for a main place, and never reads a large one in the lane", async () => {
     const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
     const run = pausedRun();
     const full = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
@@ -332,43 +332,44 @@ describe("CodingRunPauseGate", () => {
     });
     expect(startsWork).toHaveBeenCalledOnce();
     expect(neverRead).not.toHaveBeenCalled();
-    expect(gate.lifecyclePlaces).toBe(1);
+    expect(gate.lifecyclePlaces).toBe(0);
     full[0]?.release();
     await expect(waitsForPlace).resolves.toBe(true);
-    expect(gate.lifecyclePlaces).toBe(0);
     full[1]?.release();
     await expect(largeWaits).resolves.toBe(true);
     for (const pass of [...full, work, large]) pass.release();
     expect(gate.places).toBe(0);
   });
 
-  it("never reads more small bodies than the lane has places while they wait for main places", async () => {
+  it("lets a cancel go on at once while small work messages wait for main places", async () => {
     const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
     const run = pausedRun();
     const full = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
       gate.enter("run-00001", run.state, CALL),
     );
-    let read = 0;
     const startsWork = {
       declaredBytes: 120,
-      settlesOnly: (): Promise<boolean> => {
-        read += 1;
-        return Promise.resolve(false);
-      },
+      settlesOnly: (): Promise<boolean> => Promise.resolve(false),
     };
-    const small = Array.from({ length: CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS + 4 }, () =>
+    const work = Array.from({ length: CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS }, () =>
       gate.enter("run-00001", run.state, CALL),
     );
-    const ready = small.map((pass) => pass.ready(new AbortController().signal, startsWork));
+    const waiting = work.map((pass) => pass.ready(new AbortController().signal, startsWork));
     await vi.waitFor(() => {
-      expect(read).toBe(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+      expect(gate.held).toBe(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
     });
-    expect(gate.lifecyclePlaces).toBe(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+    expect(gate.lifecyclePlaces).toBe(0);
+    const cancel = gate.enter("run-00001", run.state, CALL);
+    const settles = {
+      declaredBytes: 90,
+      settlesOnly: (): Promise<boolean> => Promise.resolve(true),
+    };
+    await expect(cancel.ready(new AbortController().signal, settles)).resolves.toBe(true);
+    cancel.release();
     run.set("running");
     gate.wake();
-    await expect(Promise.all(ready)).resolves.toEqual(small.map(() => true));
-    expect(read).toBe(small.length);
-    for (const pass of [...full, ...small]) pass.release();
+    await expect(Promise.all(waiting)).resolves.toEqual(work.map(() => true));
+    for (const pass of [...full, ...work]) pass.release();
     expect(gate.places).toBe(0);
     expect(gate.lifecyclePlaces).toBe(0);
   });

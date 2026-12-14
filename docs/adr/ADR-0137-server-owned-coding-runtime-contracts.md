@@ -522,11 +522,11 @@ once read, a native read's later packets and every MCP message other than `tools
 once, so settlement and cancellation keep flowing. While the paused run's main places are all
 taken, a request that declares a body of at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in
 a separate lane of `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS` places and classified there: one that only
-settles earlier work (an MCP cancel, a native read packet) goes on at once; one that starts work
-keeps its lane place until a main place is handed to it. Any other request waits, unread, for a main
-place, so a paused run buffers at most the main bound of bodies plus the lane's small ones. A
-settling message waits only while every lane place is taken, and waits for Resume only when all of
-them hold small work messages that wait for a main place themselves. A freed
+settles earlier work (an MCP cancel, a native read packet) goes on at once and never waits for
+Resume; one that starts work gives its lane place back and waits for a main place with its small
+body read. Any other request waits, unread, for a main place. A paused run therefore buffers at
+most the main bound of bodies, the lane's bodies being read, and at most
+`CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` for each small work message waiting for a main place. A freed
 place goes to exactly one waiting call, the longest waiting first, in the same step that records it
 on that call, so a release racing the hand-over gives the place back; the time a call waited for its
 place counts as held time. A pause that ends without Resume first lets the

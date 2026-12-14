@@ -26,14 +26,14 @@ export const CODING_RUN_PAUSE_GATE_MAX_CALLS = 32;
 
 /**
  * The lane of a paused run's gate for messages that only settle work already admitted (an MCP
- * cancel, a native read's later packets) (#4698 lab audit): such a message must not wait for
- * Resume. While the main places are all taken, a call whose declared body is at most
+ * cancel, a native read's later packets) (#4698 lab audit): such a message never waits for Resume.
+ * While the main places are all taken, a call whose declared body is at most
  * `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in one of these places and classified; a settling
- * message goes on at once, and a message that starts work keeps its lane place until a main place
- * is handed to it. So a paused run buffers at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` bodies in main
- * places plus `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS` small ones in the lane. A settling message waits
- * only while every lane place is taken; it waits for Resume only when all of them hold small
- * work messages that wait for a main place themselves.
+ * message goes on at once, and a message that starts work gives its lane place back and waits for a
+ * main place with its small body read. A paused run therefore buffers at most
+ * `CODING_RUN_PAUSE_GATE_MAX_CALLS` bodies in main places, `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS`
+ * bodies being read in the lane, and at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` for each small
+ * work message waiting for a main place.
  */
 export const CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS = 8;
 export const CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES = 4096;
@@ -281,12 +281,12 @@ export class CodingRunPauseGate {
         await this.#lifecycle.wait(lane, signal, endsInMs(), () => false);
       if (!lane.held) return false;
       if (await probe.settlesOnly()) return lane.held;
-      // A read message that starts work keeps its lane place until a main place is handed to it,
-      // so the bodies read in the lane never outnumber the lane's places.
+      // A read message that starts work gives its lane place back at once, so the lane stays free
+      // for settling messages; it waits for a main place with its small body read.
+      this.#lifecycle.giveBack(lane);
     }
     if (!main.released && !this.#main.tryTake(main, unbounded()))
       await this.#main.wait(main, signal, endsInMs(), unbounded);
-    if (main.held) this.#lifecycle.giveBack(lane);
     return main.held;
   }
 
