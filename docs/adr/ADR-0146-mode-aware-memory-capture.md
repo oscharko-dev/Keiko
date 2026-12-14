@@ -326,7 +326,8 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     shows a decision with its reason, inside the entry's own token budget.
   - _A later reason._ It is learned only for a decision Keiko learned in the person's own scope
     from this conversation, so forgetting the conversation's messages always finds the decision,
-    when the model names that decision by its number with relation `update` and `about: "self"`,
+    when the model names that decision by its number with relation `update` or `same` (a restatement
+    with a reason) and `about: "self"`,
     quotes the option from it and the reason inside words that stand in one sentence of this
     message, and marks the reason `self`, `stated` and `affirmed` (any other mark drops it as
     `decision-reason-disowned`). A question (a sentence whose first stop after the words is a
@@ -382,8 +383,15 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     item, which clause of one sentence a reason belongs to, or that the sentence also names a choice
     the model left out, passes only the ordinary admission checks; telling clauses apart would need
     a word list. The lab corpus measures this. The extraction prompt grew from about 990 to about 1735
-    characters for this classification and stays under 1800; its effect on small models is
-    measured in the lab.
+    characters for this classification, and to about 1931 for the subject instruction below; it
+    stays under 2000, and its effect on small models is measured in the lab.
+  - _The subject._ `about` names whose words the item is, not its topic: the prompt gives the
+    person's own choice for a project ("I chose X for project Y") as `self` and what the person
+    heard, read or saw of others as `other`. The code honours only `self` (and `team` under the team
+    check); any other label is refused and never re-read from the person's grammar, so a mislabel is
+    fixed in the extraction contract, not by widening the parser (#4698 lab). The extraction line
+    counts the labels (`subjectSelfCount`, `subjectTeamCount`, `subjectOtherCount`,
+    `subjectUnclearCount`) so a lab sees a mislabel.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
   A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
   for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,

@@ -122,10 +122,20 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
     // A deliberate design change (#4697, ADR-0146): the decision classification, with the model's
     // marks for whose reason it is and how it is said, grew the prompt from about 990 to 1735
-    // characters; the bound keeps a small margin above that.
-    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1800);
+    // characters; the subject instruction (#4698 lab) grew it to 1931. The bound keeps a small
+    // margin above that.
+    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(2000);
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"by":"self"|"other"');
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"polarity":"affirmed"|"negated"');
+  });
+
+  // #4698 lab: Gemma labelled "I chose CockroachDB for the storage of project Atlas" by its topic,
+  // not as the person's own words, and the strict check dropped it. The subject instruction names
+  // whose words they are, with that shape as the example and perceived statements as "other".
+  it("defines the subject as whose words these are, with the person's own project choice", () => {
+    expect(SALIENCE_SYSTEM_PROMPT).toContain("whose words these are, not their topic");
+    expect(SALIENCE_SYSTEM_PROMPT).toContain('"I chose X for project Y"');
+    expect(SALIENCE_SYSTEM_PROMPT).toContain("heard, read or saw of others");
   });
 
   it("offers the labels that mark a fact standing, so the model can emit them (#4228)", () => {

@@ -1358,6 +1358,8 @@ describe("third review round on #4699: strict rules, not single cases", () => {
       { knownFacts: known },
     );
     expect(supersedes(out)).toEqual([]);
+    expect(out.filter((outcome) => outcome.kind === "details-added")).toEqual([]);
+    expect(decisions(out)).toEqual([]);
   });
 
   it("G19 a named decision gains only a reason from the clause that names it", async () => {
@@ -1594,38 +1596,51 @@ describe("third review round on #4699: strict rules, not single cases", () => {
   });
 });
 
-// ─── The lab's two-memories conversations (English), with the model's subject label varied ─────
-// #4698 lab finding: Gemma labelled the person's own choice about a project, or a later reason
-// restating it, with a subject other than "self", and the label alone dropped it. The person's
-// words decide; a real statement about someone else is still refused.
-describe("two-memories lab conversations, whatever the subject label", () => {
-  const labels = ["self", "team", "other", "unclear"] as const;
+// ─── The lab's two-memories conversations (English) ───────────────────────────────────────────
+// #4698 lab finding: Gemma labelled the person's own choice about a project with a subject other
+// than "self", and a later reason restating a known decision with relation "same". The cause is
+// fixed in the extraction contract (the prompt says the subject is whose words these are, with the
+// person's own project choice as the example); the code still trusts no non-self label (fail
+// closed) and accepts "same" as well as "update" for a later reason.
+describe("two-memories lab conversations under the extraction contract", () => {
+  const notSelf = ["team", "other", "unclear"] as const;
+  const choices = [
+    ["I chose CockroachDB for the storage of project Atlas.", "CockroachDB"],
+    ["I chose ArangoDB for the storage of project Borealis.", "ArangoDB"],
+  ] as const;
 
-  it.each(labels)("L01 learns each project's storage choice labelled %s", async (about) => {
-    for (const [text, option] of [
-      ["I chose CockroachDB for the storage of project Atlas.", "CockroachDB"],
-      ["I chose ArangoDB for the storage of project Borealis.", "ArangoDB"],
-    ] as const) {
+  it("L01 learns each project's storage choice the model labels self", async () => {
+    for (const [text, option] of choices) {
       const evidence = text.slice(0, -1);
       const out = await learn(text, [
-        fact(evidence, evidence, { about, type: "decision", ...chose(option) }),
+        fact(evidence, evidence, { about: "self", type: "decision", ...chose(option) }),
       ]);
       expect(decisions(out).map((c) => c.proposal.body)).toEqual([evidence]);
     }
   });
 
-  it.each(labels)("L02 adds the batch window's later reason labelled %s", async (about) => {
-    const window = "I decided to set the batch window to 02:20";
-    const known = [dec("d-1", window, { latestInConversation: true })];
-    const text = "I keep the batch window because the nightly settlement feed finishes by 01:30.";
-    const reason = "the nightly settlement feed finishes by 01:30";
-    const related = await numberOf(text, known, window);
-    for (const relation of ["same", "update"] as const) {
+  it.each(notSelf)("L01 learns nothing when the model labels the choice %s", async (about) => {
+    for (const [text, option] of choices) {
+      const evidence = text.slice(0, -1);
+      const out = await learn(text, [
+        fact(evidence, evidence, { about, type: "decision", ...chose(option) }),
+      ]);
+      expect(decisions(out)).toEqual([]);
+    }
+  });
+
+  it.each(["same", "update"] as const)(
+    "L02 adds the batch window's later reason related as %s",
+    async (relation) => {
+      const window = "I decided to set the batch window to 02:20";
+      const known = [dec("d-1", window, { latestInConversation: true })];
+      const text = "I keep the batch window because the nightly settlement feed finishes by 01:30.";
+      const reason = "the nightly settlement feed finishes by 01:30";
+      const related = await numberOf(text, known, window);
       const out = await learn(
         text,
         [
           fact(window, text.slice(0, -1), {
-            about,
             type: "decision",
             relation,
             related,
@@ -1640,7 +1655,31 @@ describe("two-memories lab conversations, whatever the subject label", () => {
         expect.objectContaining({ memoryId: "d-1", basis: "details-added", reason }),
       ]);
       expect(candidates(out)).toEqual([]);
-    }
+    },
+  );
+
+  it.each(notSelf)("L02 adds no later reason the model labels %s", async (about) => {
+    const window = "I decided to set the batch window to 02:20";
+    const known = [dec("d-1", window, { latestInConversation: true })];
+    const text = "I keep the batch window because the nightly settlement feed finishes by 01:30.";
+    const reason = "the nightly settlement feed finishes by 01:30";
+    const related = await numberOf(text, known, window);
+    const out = await learn(
+      text,
+      [
+        fact(window, text.slice(0, -1), {
+          about,
+          type: "decision",
+          relation: "same",
+          related,
+          ...chose("batch window", reason),
+        }),
+      ],
+      { knownFacts: known },
+    );
+    expect(supersedes(out)).toEqual([]);
+    expect(out.filter((outcome) => outcome.kind === "details-added")).toEqual([]);
+    expect(decisions(out)).toEqual([]);
   });
 
   it.each([
@@ -1651,9 +1690,23 @@ describe("two-memories lab conversations, whatever the subject label", () => {
     ],
     ["another team's choice", "The platform team chose ArangoDB for project Borealis.", "ArangoDB"],
     ["a shared choice", "Anna and I chose ArangoDB for project Borealis.", "ArangoDB"],
-  ])("L03 still refuses %s under any label", async (_case, text, option) => {
+  ])("L03 refuses %s under any label", async (_case, text, option) => {
     const evidence = text.slice(0, -1);
-    for (const about of labels) {
+    for (const about of ["self", ...notSelf]) {
+      const out = await learn(text, [
+        fact(evidence, evidence, { about, type: "decision", ...chose(option) }),
+      ]);
+      expect(decisions(out)).toEqual([]);
+    }
+  });
+
+  // What the person heard or saw of others is "other" under the contract; the code refuses it there.
+  it.each([
+    ["I heard the team chose CockroachDB.", "CockroachDB"],
+    ["I saw Tom choose CockroachDB.", "CockroachDB"],
+  ])("L03 refuses the perceived choice %s under every non-self label", async (text, option) => {
+    const evidence = text.slice(0, -1);
+    for (const about of notSelf) {
       const out = await learn(text, [
         fact(evidence, evidence, { about, type: "decision", ...chose(option) }),
       ]);
