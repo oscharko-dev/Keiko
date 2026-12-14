@@ -475,6 +475,7 @@ export function MemoryDetail({
             record={record}
             onRecordChange={handleRecordChange}
             contentPending={readingContent}
+            textHidden={textHidden}
           />
         </section>
       </article>

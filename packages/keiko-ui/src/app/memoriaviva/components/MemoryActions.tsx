@@ -27,6 +27,8 @@ type BusyAction = "pin" | "unpin" | "delete" | "refresh" | null;
 
 interface MemoryActionsProps {
   readonly contentPending?: boolean;
+  /** The shown text is not vouched for (changed elsewhere, not read again yet): no control shows or edits it. */
+  readonly textHidden?: boolean;
   readonly record: MemoryRecord;
   /** `liveCodingSessionKeeps`: a running Coding task holds, or may hold, a deleted memory's text. */
   readonly onRecordChange: (
@@ -39,13 +41,15 @@ interface MemoryActionsProps {
 }
 
 function PinToggleButton({
-  preview,
+  body,
+  textHidden,
   pinned,
   busy,
   onPin,
   onUnpin,
 }: {
-  readonly preview: string;
+  readonly body: string;
+  readonly textHidden: boolean;
   readonly pinned: boolean;
   readonly busy: BusyAction;
   readonly onPin: () => void;
@@ -53,6 +57,9 @@ function PinToggleButton({
 }): ReactNode {
   const t = useTranslate();
   const current = pinned ? "unpin" : "pin";
+  const entryLabel = pinned ? "memoria.actions.unpinEntry" : "memoria.actions.pinEntry";
+  // Hidden text is named by no label either; the visible "Pin"/"Unpin" names the button then.
+  const label = textHidden ? undefined : t(entryLabel, { entry: body.slice(0, 60) });
   return (
     <button
       type="button"
@@ -60,9 +67,7 @@ function PinToggleButton({
       aria-disabled={busy !== null}
       aria-busy={busy === current}
       onClick={pinned ? onUnpin : onPin}
-      aria-label={t(pinned ? "memoria.actions.unpinEntry" : "memoria.actions.pinEntry", {
-        entry: preview,
-      })}
+      aria-label={label}
     >
       {t(pinned ? "memoria.actions.unpin" : "memoria.actions.pin")}
     </button>
@@ -105,6 +110,7 @@ function useMemoryActionRunner(
 export function MemoryActions({
   record,
   contentPending = false,
+  textHidden = false,
   onRecordChange,
   pinImpl = pinMemory,
   unpinImpl = unpinMemory,
@@ -116,9 +122,10 @@ export function MemoryActions({
   const id = record.id as MemoryId;
   const unused = record.status !== "accepted";
 
+  const correctBlocked = busy !== null || textHidden;
   const handleOpenCorrect = useCallback((): void => {
-    if (busy === null) setShowCorrect(true);
-  }, [busy]);
+    if (!correctBlocked) setShowCorrect(true);
+  }, [correctBlocked]);
   const handleDelete = useCallback((): void => {
     run("delete", async () => {
       const deleted = await deleteImpl(id, undefined, record.updatedAt);
@@ -147,14 +154,15 @@ export function MemoryActions({
           <button
             type="button"
             className="lk-btn lk-btn-ghost"
-            aria-disabled={busy !== null}
+            aria-disabled={correctBlocked}
             onClick={handleOpenCorrect}
             aria-label={t("memoria.actions.correctLabel")}
           >
             {t("memoria.actions.correct")}
           </button>
           <PinToggleButton
-            preview={record.body.slice(0, 60)}
+            body={record.body}
+            textHidden={textHidden}
             pinned={record.pinned}
             busy={busy}
             onPin={handlePin}
