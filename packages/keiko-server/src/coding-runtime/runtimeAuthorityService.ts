@@ -752,12 +752,24 @@ export class CodingRuntimeAuthorityService {
   // `expiresAt`, or its `maxRuntimeMs` after minting, whichever comes first.
   private mintedRuntimeDeadline:
     { readonly runId: string; readonly deadlineMs: number } | undefined;
-  private runtimeState: CodingWorkbenchRuntimeState = {
+  private heldRuntimeState: CodingWorkbenchRuntimeState = {
     schemaVersion: "1",
     state: "idle",
     revision: 0,
     updatedAt: "1970-01-01T00:00:00.000Z",
   };
+  /** Calls held while their run is paused, woken by every state change (`whilePaused`). */
+  private readonly pauseWaiters = new Set<() => void>();
+
+  private get runtimeState(): CodingWorkbenchRuntimeState {
+    return this.heldRuntimeState;
+  }
+
+  // Every state change passes here, so a call held in a pause wakes on Resume, Stop or any exit.
+  private set runtimeState(next: CodingWorkbenchRuntimeState) {
+    this.heldRuntimeState = next;
+    for (const wake of [...this.pauseWaiters]) wake();
+  }
 
   public constructor(
     private readonly registry: EditorAgentAuthorityRegistry,
@@ -1174,6 +1186,42 @@ export class CodingRuntimeAuthorityService {
     const admitted = this.registry.admitRuntimeModelCall(reference, new Date(nowMs).toISOString());
     this.recordModelCallAdmission(reference.runId, "none");
     return admitted.ok ? { ok: true, runId: reference.runId } : admitted;
+  }
+
+  /**
+   * The ONE pause hold for a run's model and tool calls (#4698 R10). A call whose capability names
+   * the active run while that run is paused waits here, booking nothing, until the run leaves the
+   * pause: Resume admits it through the ordinary admission that follows, and Stop or any other exit
+   * refuses it there. A pause is the person's choice, never a failed turn. Resolves at once for a
+   * run that is not paused, an unknown capability, or an aborted signal; the caller's own admission
+   * then decides.
+   */
+  public async whilePaused(
+    capability: string,
+    signal: AbortSignal,
+    nowMs = Date.now(),
+  ): Promise<void> {
+    const authenticated = this.capabilities.authenticate(capability, nowMs);
+    if (!authenticated.ok) return;
+    const { runId } = authenticated.binding;
+    const held = (): boolean =>
+      !signal.aborted && this.runtimeState.state === "paused" && this.runtimeState.runId === runId;
+    if (!held()) return;
+    await new Promise<void>((resolve) => {
+      const wake = (): void => {
+        if (held()) return;
+        this.pauseWaiters.delete(wake);
+        signal.removeEventListener("abort", wake);
+        resolve();
+      };
+      this.pauseWaiters.add(wake);
+      signal.addEventListener("abort", wake, { once: true });
+    });
+  }
+
+  /** How many calls the pause holds now; for the Activity Log and tests. */
+  public heldByPause(): number {
+    return this.pauseWaiters.size;
   }
 
   /** Server-private lifetime boundary already accepted at minting; never a new grant or TTL. */

@@ -167,6 +167,40 @@ describe("coding-sidecar tool facade route", () => {
     expect(log.lines().join("\n")).not.toContain("tool-bound-to-this-run");
   });
 
+  // #4698 R10: a tool call that reaches a paused run waits for Resume or Stop, never failing.
+  it("holds a tool call of a paused run until the run leaves the pause, then dispatches it", async () => {
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    let release: () => void = () => undefined;
+    const whilePaused = vi.fn(
+      (_capability: string, _signal: AbortSignal) =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const deps: UiHandlerDeps = {
+      ...depsWith(bridge(handle)),
+      runtimeCapabilityAuthenticator: {
+        authenticate: (capability, audience) =>
+          capability === "tool-of-paused-run" && audience === "tool-facade"
+            ? { ok: true, binding: { runId: "run-paused" } }
+            : { ok: false },
+        whilePaused,
+      },
+    };
+    const pending = handleCodingSidecarToolFacade(
+      toolFacadeContext({ bearer: "tool-of-paused-run" }),
+      deps,
+    );
+    await vi.waitFor(() => {
+      expect(whilePaused).toHaveBeenCalledOnce();
+    });
+    expect(whilePaused.mock.calls[0]?.[0]).toBe("tool-of-paused-run");
+    expect(handle).not.toHaveBeenCalled();
+    release();
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+    expect(handle).toHaveBeenCalledOnce();
+  });
+
   it("rejects a browser-origin request with 403 before reaching the bridge, and logs one body-free rejected line", async () => {
     const log = captureServerLog();
     const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));

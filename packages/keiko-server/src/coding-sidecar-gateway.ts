@@ -3221,6 +3221,8 @@ function emitGatewayStreamFailureDiagnostic(
 
 interface RuntimeCapabilityAuthenticator {
   readonly authenticate: (capability: string, audience: "model-gateway" | "tool-facade") => unknown;
+  /** Holds a model call while its run is paused, until Resume or Stop (#4698 R10). */
+  readonly whilePaused?: ((capability: string, signal: AbortSignal) => Promise<void>) | undefined;
   /** Admits one model call of the run (liveness and limits other than tokens); books nothing. */
   readonly admitModelCall?:
     ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
@@ -6587,6 +6589,64 @@ function executeBudgetedGatewayChat(
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];
   },
+): Promise<RouteResult | typeof STREAMING> {
+  return heldWhilePaused(ctx, deps, authentication.capability).then((held) =>
+    held === "client-gone"
+      ? clientGoneWhilePaused(ctx, authentication.runId)
+      : admitAndExecuteGatewayChat(
+          ctx,
+          deps,
+          binding,
+          parsed,
+          authentication,
+          estimatedPromptTokens,
+          profile,
+        ),
+  );
+}
+
+/**
+ * A model call that reaches a paused run waits for the run to leave the pause, booking nothing
+ * (#4698 R10): Resume admits it through the ordinary admission, Stop or any other exit refuses it
+ * there. Only the sidecar dropping the request ends the wait early.
+ */
+async function heldWhilePaused(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  capability: string,
+): Promise<"admissible" | "client-gone"> {
+  const hold = runtimeCapabilityAuthenticator(deps)?.whilePaused;
+  if (hold === undefined) return "admissible";
+  const client = new AbortController();
+  const abort = (): void => {
+    client.abort();
+  };
+  ctx.req.once("aborted", abort);
+  ctx.res.once("close", abort);
+  try {
+    await hold(capability, client.signal);
+  } finally {
+    ctx.req.off("aborted", abort);
+    ctx.res.off("close", abort);
+  }
+  return client.signal.aborted ? "client-gone" : "admissible";
+}
+
+// The sidecar dropped a call held in a pause: nothing was admitted or booked, and no turn failed.
+function clientGoneWhilePaused(ctx: RouteContext, runId: string): RouteResult {
+  const answer = forbiddenGatewayRequest();
+  logGatewayRejection(ctx, runId, answer.status, "runtime-model-call-denied");
+  return answer;
+}
+
+function admitAndExecuteGatewayChat(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  binding: PinnedGatewayBinding,
+  parsed: CodingSidecarGatewayChatCompletionRequest,
+  authentication: { readonly capability: string; readonly runId: string },
+  estimatedPromptTokens: number,
+  profile: Parameters<typeof executeBudgetedGatewayChat>[6],
 ): Promise<RouteResult | typeof STREAMING> {
   const promptTokenReservation = admitGatewayModelCall(
     deps,

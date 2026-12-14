@@ -355,6 +355,17 @@ function authenticatedToolRunId(ctx: RouteContext, deps: UiHandlerDeps): string 
   );
 }
 
+async function holdWhilePaused(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  signal: AbortSignal,
+): Promise<void> {
+  const header = ctx.req.headers.authorization;
+  const hold = deps.runtimeCapabilityAuthenticator?.whilePaused;
+  if (hold === undefined || typeof header !== "string" || !header.startsWith("Bearer ")) return;
+  await hold(header.slice(7), signal);
+}
+
 function toolRunId(result: unknown): string | undefined {
   if (typeof result !== "object" || result === null || !("ok" in result) || result.ok !== true)
     return undefined;
@@ -407,18 +418,22 @@ export async function handleCodingSidecarToolFacade(
     );
     return parsed;
   }
-  return dispatchRunToolCall(ctx, bridge, parsed, runId);
+  return dispatchRunToolCall(ctx, deps, bridge, parsed, runId);
 }
 
 async function dispatchRunToolCall(
   ctx: RouteContext,
+  deps: UiHandlerDeps,
   bridge: CodingRuntimeToolFacadeBridge,
   parsed: Record<string, unknown>,
   runId: string | undefined,
 ): Promise<HandlerOutcome> {
   const disconnect = bindRouteDisconnect(ctx);
-  const deadlineAtMs = Date.now() + bridge.requestDeadlineMs;
   try {
+    // A tool call of a paused run waits for Resume or Stop, never failing the turn (#4698 R10);
+    // its deadline starts once it may run.
+    await holdWhilePaused(ctx, deps, disconnect.signal);
+    const deadlineAtMs = Date.now() + bridge.requestDeadlineMs;
     const result = await bridge.handle({
       method: "POST",
       headers: incomingHeaders(ctx.req.headers),

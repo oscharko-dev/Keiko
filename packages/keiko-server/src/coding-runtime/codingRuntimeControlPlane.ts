@@ -129,6 +129,9 @@ export interface CodingRuntimeHost {
         ) => unknown;
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
+        /** Holds a model or tool call while its run is paused, until Resume or Stop (#4698 R10). */
+        readonly whilePaused?:
+          ((capability: string, signal: AbortSignal) => Promise<void>) | undefined;
         readonly unavailableOptionalTools?:
           ((runId: string) => ReadonlySet<OpenCodeOptionalToolName> | undefined) | undefined;
       }

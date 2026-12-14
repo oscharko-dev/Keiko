@@ -702,6 +702,7 @@ function runtimeCapabilityAuthenticatorFor(
 ): ResolverCapabilityAuthenticator {
   return {
     authenticate: (capability, audience) => authorities.authenticate(capability, audience),
+    whilePaused: (capability, signal) => authorities.whilePaused(capability, signal),
     admitModelCall: (capability, estimatedPromptTokens): ModelCallAdmission => {
       const admitted = admitRunModelCall(authorities, runs, capability);
       if (!admitted.ok) return admitted;

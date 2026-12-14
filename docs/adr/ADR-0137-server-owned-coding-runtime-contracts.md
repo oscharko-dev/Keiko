@@ -494,6 +494,12 @@ failed turn, its runtime stopped and its changes kept in the task workspace, and
 `refusalReasonCode`. The bounds are fixed: every refused attempt resends the run's growing context,
 so a loop spends tokens and time on nothing.
 
+**A pause holds a run's calls; it never fails them** (#4698 R10). A model call or a governed tool
+call that reaches a paused run waits at one place, the run authority's pause hold, and books
+nothing while it waits. Resume lets it through the ordinary admission; Stop or any other exit from
+the pause makes that admission refuse it; a caller that leaves ends its wait. A pause is the
+person's choice, so it is never counted as a failed turn.
+
 **A paused run says what it is waiting for.** `paused` covers two different situations and the
 operator has to be able to tell them apart, so the snapshot carries an optional `pauseReason` from a
 closed vocabulary. Absent means an operator paused the run from the Workbench, which is what

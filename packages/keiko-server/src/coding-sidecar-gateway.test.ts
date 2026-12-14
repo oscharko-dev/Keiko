@@ -1316,6 +1316,53 @@ describe("coding-sidecar gateway", () => {
     });
   });
 
+  // #4698 R10: a model call that reaches a paused run waits for Resume and is then served; the
+  // hold books nothing, so admission runs only after the run left the pause.
+  it("holds a model call of a paused run until Resume, then serves it", async () => {
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    let resume: () => void = () => undefined;
+    const whilePaused = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resume = resolve;
+        }),
+    );
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-paused", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const admitModelCall = vi.fn(() => ({ ok: true, runId: "run-paused" }));
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        whilePaused,
+        admitModelCall,
+      },
+    } as unknown as UiHandlerDeps;
+
+    const pending = handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "wait for resume" }],
+        tools: modelVisibleTools(),
+      }),
+      deps,
+    );
+    await vi.waitFor(() => {
+      expect(whilePaused).toHaveBeenCalledOnce();
+    });
+    expect(admitModelCall).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    resume();
+
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+    expect(admitModelCall).toHaveBeenCalledOnce();
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
   it.each(["coding", "coding-safe-openai-compatible"])(
     "treats %s as a runtime transport model id",
     async (modelProfileId) => {

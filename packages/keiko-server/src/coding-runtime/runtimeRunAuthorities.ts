@@ -49,6 +49,13 @@ export class RuntimeRunAuthorities {
       : { ok: false, reason: "invalid" };
   }
 
+  /** Holds a call of a paused run until it leaves the pause (`CodingRuntimeAuthorityService`). */
+  public async whilePaused(capability: string, signal: AbortSignal): Promise<void> {
+    const result = this.capabilities.authenticate(capability, Date.now());
+    if (!result.ok) return;
+    await this.active.get(result.binding.runId)?.whilePaused(capability, signal);
+  }
+
   public soleRun(): string | undefined {
     return this.active.size === 1 ? this.active.keys().next().value : undefined;
   }
