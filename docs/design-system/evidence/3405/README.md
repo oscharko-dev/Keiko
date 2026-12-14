@@ -1404,3 +1404,10 @@ The window help branch was merged with `dev` after #4681; the suite now uses the
 configuration of #4681. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
 The three records were renewed from a clean clone of `ed064b61c`. A pixel comparison of the 14
 captures with the committed ones showed no visible change, so the committed ones were kept.
+
+## Window help merged with the run-scoped host — 2026-12-14 (#4656)
+
+The window help branch was merged with `dev` after #4688. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The three records were renewed from a clean clone of `ed13e8015`. A
+pixel comparison of the 14 captures with the committed ones showed no visible change, so the
+committed ones were kept.

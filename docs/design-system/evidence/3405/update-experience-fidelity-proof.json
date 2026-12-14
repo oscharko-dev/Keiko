@@ -2,7 +2,7 @@
   "issue": 3405,
   "epic": 3403,
   "verdict": "PASS",
-  "cssSha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17",
+  "cssSha256": "c84ccd34629dc5856ee36d2d7670c86b0b7815e530134bf80bb0d2c91f88f50f",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -83,27 +83,27 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17"
+      "sha256": "c84ccd34629dc5856ee36d2d7670c86b0b7815e530134bf80bb0d2c91f88f50f"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
-      "sha256": "dd4cf16ce1ef2a3ab9603cbb42f80c59f5b9159424240c629bd49299aadc5cb0"
+      "sha256": "184c8b0c130a92c73e63f57964031d8c8b61b4702859183ad9089b366a1835c5"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
-      "sha256": "72d232fc524d23a8b82da013e56f424338273699bcfac479f7a062a7585087cc"
+      "sha256": "b8e5f6aaf68374880838c3ed0a2492eabfbcdc5ec3100ce636f214b9ff9ad19f"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.en.ts",
-      "sha256": "ec118b87c369f0dbb87eecca54eb85f324ace600944e36442f60bcdec5d60c70"
+      "sha256": "55261d0c78802a09b990f484d8a99326112ee5d63768d13a3d3522f702067a1a"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "1e092a0168e76bc817d4dd8435d1a13512c9a7ad63550fe34d1f817318e90cf1"
+      "sha256": "755698f50dd8de9595dfee78dbc95f3a85dedf62f6707693baf239588f527856"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "a7103838c13c055f5cba10ac908c6d2d3b6dfe08fe24c1ae808dc64d6647deb4"
+      "sha256": "90402971968a68773d2f596608b7895f60b889d1f5832a3e77aa52dcdb16fa75"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-13T20:06:20.406Z",
+  "generatedAt": "2026-12-14T10:39:40.092Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {

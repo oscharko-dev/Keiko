@@ -876,3 +876,9 @@ The window help branch was merged with `dev` after #4681, so `globals.css` and `
 carry the changes of both. All four original producers passed in the Linux gates image (Node 26.13.1)
 on a clean checkout of the signed head the records name. No fixture or producer changed. The
 checked-in PNGs are those of #4681 and predate the help button.
+
+## Window help merged with the run-scoped host — 2026-12-14 (#4656)
+
+After the merge with #4688 all four original producers passed again in the Linux gates image (Node
+26.13.1) on a clean checkout of the signed head the records name. No stylesheet, fixture or producer
+changed. The checked-in PNGs retain their original capture provenance.
