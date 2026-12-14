@@ -76,6 +76,9 @@ interface ReconcileCtx {
   readonly parentCorrelationId?: string | undefined;
   // The server's write guard (parallel Workbenches, 2026-12-12), when the pass runs on request.
   readonly admit?: WorkspaceWriteAdmission | undefined;
+  // The rows of THIS live pass a running Coding run holds: left as the run admitted them and
+  // reported `run-owned`, never carried forward as unverifiable.
+  readonly runOwned?: Set<string>;
 }
 
 // The result of reconciling a single instance: the freshly persisted record plus the pure outcome.
@@ -535,8 +538,12 @@ async function consultRepository(
   }
 }
 
-function entryFromInstance(instance: WorkspaceInstance): WorkspaceReconciliationEntry {
+function entryFromInstance(
+  instance: WorkspaceInstance,
+  runOwned = false,
+): WorkspaceReconciliationEntry {
   return deriveReconciliationEntry({
+    ...(runOwned ? { runOwned } : {}),
     workspaceId: instance.workspaceId,
     taskId: instance.taskId,
     lifecycleState: instance.lifecycleState,
@@ -581,7 +588,9 @@ function buildReport(
   nowMs: number,
   clearDangling: boolean,
 ): WorkspaceReconciliationReport {
-  const entries = instances.map(entryFromInstance);
+  const entries = instances.map((instance) =>
+    entryFromInstance(instance, ctx.runOwned?.has(instance.workspaceId) === true),
+  );
   const pointer = ctx.deps.activePointerStore.get();
   const restoration = resolveActiveRestoration(
     pointer?.workspaceId,
@@ -614,10 +623,11 @@ function instancesFor(
 // worktree list is NOT fetched here — see the per-instance comment below for why it moved inside the
 // lock.
 async function reconcileImpl(
-  ctx: ReconcileCtx,
+  operationCtx: ReconcileCtx,
   repositoryRoot: string | undefined,
   correlationId: string | undefined,
 ): Promise<WorkspaceReconciliationReport> {
+  const ctx = { ...operationCtx, runOwned: new Set<string>() };
   const instances = instancesFor(ctx.deps, repositoryRoot);
   const byRepo = new Map<string, WorkspaceInstance[]>();
   for (const instance of instances) {
@@ -827,8 +837,12 @@ async function reconcileOneOrCarryForward(
           // honestly: the carried entry reports health `unknown` — this pass could not verify the
           // row — without persisting a drift that was not observed (#3376 review).
           if (gathered === undefined) return carriedForward(fresh);
-          // A row a Workbench's run uses is not rewritten under it: it is carried forward unchanged.
-          if (!writeAdmitted(ctx, fresh, nowMs)) return carriedForward(fresh);
+          // A row a Workbench's run uses is not rewritten under it: it stays as the run admitted it
+          // and the report says the run holds it. Busy is a state, not an unverifiable row.
+          if (!writeAdmitted(ctx, fresh, nowMs)) {
+            ctx.runOwned?.add(fresh.workspaceId);
+            return fresh;
+          }
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
       ),

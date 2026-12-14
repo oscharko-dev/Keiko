@@ -130,22 +130,23 @@ authority package to be tested without IO and to give future slices (#448–#450
 a single import point (AC4, AC5). The additive extension to `task-workspace.ts`
 introduces six pure exports:
 
-**`WorkspaceReconciliationStatus` — 8-member closed union.**
+**`WorkspaceReconciliationStatus` — 9-member closed union.**
 
 ```
-healthy | missing | drifted | locked | partially-created
+healthy | run-owned | missing | drifted | locked | partially-created
 | stale-pointer | unmanaged-path | recovery-required
 ```
 
 `WORKSPACE_RECONCILIATION_STATUSES` is a frozen array;
 `isWorkspaceReconciliationStatus(x)` is the runtime guard.
 
-The eight states are the complete vocabulary for Issue #447 acceptance criteria.
+The nine states are the complete vocabulary for Issue #447 acceptance criteria.
 Each maps to an unambiguous action:
 
 | Status | Meaning | Immediate action |
 |---|---|---|
 | `healthy` | Worktree present, contained, gitdir matches, HEAD matches stored `lastVerifiedHead`, branch exists, no stale lock | Restore if pointer target; record `lastVerifiedHead` |
+| `run-owned` | A live pass found the row held by a running Coding run: the server's write guard refused the write with `RUN_ACTIVE` (parallel Workbenches, 2026-12-12). Only a live pass reports it; the persisted row and the read-only report never carry it, and an `unmanaged-path` row keeps that status | Leave the row as the run admitted it; restore if pointer target; not repairable, no operator action; the next pass after the run ends verifies it again (2026-12-14 lab: a reload during a run had shown two false errors) |
 | `missing` | Worktree path does not exist (external deletion) on an operational instance | Mark `recovery-required`, flag `worktree-missing` |
 | `drifted` | Worktree present **and usable** but HEAD moved, branch deleted, uncommitted work, or a stale lock | Keep lifecycle, set health `drifted`, flag the marker + recovery hint (surface, do not force recovery) |
 | `locked` | A live lock is held by another actor | Defer — leave the instance unchanged (no flag) |

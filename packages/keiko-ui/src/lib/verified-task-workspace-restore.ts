@@ -21,6 +21,20 @@ export interface RestoreVerifiedActiveTaskWorkspaceOptions extends WorkbenchSlot
   readonly verifiedWorkspaceId?: string | null;
 }
 
+/**
+ * The restored view, and whether the caller may hold its verification. A workspace a live Coding run
+ * holds (`run-owned`) is shown as the run's binding, but its verification is not held: once the run
+ * ends, the next load verifies it again.
+ */
+export interface RestoredActiveTaskWorkspace {
+  readonly view: ActiveWorkspaceView | null;
+  readonly verified: boolean;
+}
+
+function restored(view: ActiveWorkspaceView | null, verified = true): RestoredActiveTaskWorkspace {
+  return { view, verified: verified && view !== null };
+}
+
 function restoredWorkspaceStatus(
   entries: Awaited<ReturnType<typeof reconcileTaskWorkspaces>>["entries"],
   workspaceId: string,
@@ -53,14 +67,14 @@ function restoredWorkspaceStatus(
  */
 export async function restoreVerifiedActiveTaskWorkspace(
   options: RestoreVerifiedActiveTaskWorkspaceOptions = {},
-): Promise<ActiveWorkspaceView | null> {
+): Promise<RestoredActiveTaskWorkspace> {
   const slot = options.workbenchSlot;
   const active = await getActiveTaskWorkspace(slot);
-  if (active === null) return null;
+  if (active === null) return restored(null);
   // Local bindings are re-proved by the server on every active read. The managed-worktree
   // reconciliation report intentionally has no entry for the selected checkout.
-  if (active.instance.executionLocation === "local") return active;
-  if (active.instance.workspaceId === options.verifiedWorkspaceId) return active;
+  if (active.instance.executionLocation === "local") return restored(active);
+  if (active.instance.workspaceId === options.verifiedWorkspaceId) return restored(active);
   const report = await reconcileTaskWorkspaces({
     root: active.instance.repositoryRoot,
     workbenchSlot: slot,
@@ -68,9 +82,12 @@ export async function restoreVerifiedActiveTaskWorkspace(
   // Re-read after the pass: reconciliation is the repair authority, so the settled view must be
   // the post-verification truth (fresh health, verified-head stamp, or a self-healed pointer).
   const reverified = await getActiveTaskWorkspace(slot);
-  if (reverified === null) return null;
+  if (reverified === null) return restored(null);
   const status = restoredWorkspaceStatus(report.entries, reverified.instance.workspaceId);
-  if (status === "healthy" || reverified.instance.health !== "healthy") return reverified;
+  if (status === "healthy" || reverified.instance.health !== "healthy") return restored(reverified);
+  // A live run holds the workspace: busy is its state, not a failed verification. The view is the
+  // run's binding; its verification is not held past this load.
+  if (status === "run-owned") return restored(reverified, false);
   // The verdict is a closed, content-free status (never an Error), so it is logged as itself: the
   // one fact an operator needs from this line is WHICH status refused the restored binding.
   reportClientDiagnostic(`[keiko] task workspace bind restore-verify failed: status=${status}`);
