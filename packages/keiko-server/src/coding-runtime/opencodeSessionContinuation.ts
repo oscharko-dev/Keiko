@@ -210,7 +210,16 @@ function admitSeededCopy(
     recordFallBack(context, location, intent, "copy-failed", error);
     return false;
   }
-  context.service.memory()?.inherit(location.runId, context.memoryScopes ?? [], memoryProvenance);
+  // A fork copies its source's whole provenance before the runtime chooses the fork's boundary:
+  // the whole source decides whether the copy may open, but the run only possibly holds it.
+  context.service
+    .memory()
+    ?.inherit(
+      location.runId,
+      context.memoryScopes ?? [],
+      memoryProvenance,
+      intent.kind === "fork" ? "possible" : "certain",
+    );
   return true;
 }
 

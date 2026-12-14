@@ -433,7 +433,7 @@ const CODING_RUNTIME_PROJECT_MEMORY_CONTEXT_OPERATION = defineActivityLogOperati
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["disabled", "empty", "failed", "included", "unavailable"],
+      values: ["disabled", "empty", "failed", "included", "possibly-included", "unavailable"],
     },
     includedMemoryCount: { type: "integer", dataClass: "count", required: true },
     scopeKindCount: { type: "integer", dataClass: "count", required: true },
@@ -1862,13 +1862,21 @@ function recordRuntimeRunStarted(
   );
 }
 
-type ProjectMemoryContextOutcome = "disabled" | "empty" | "failed" | "included" | "unavailable";
+type ProjectMemoryContextOutcome =
+  "disabled" | "empty" | "failed" | "included" | "possibly-included" | "unavailable";
 
 interface PreparedProjectMemory {
   /** The text as retrieved: it sizes the other parts of the first prompt. */
   readonly text: string;
   /** The text and its receipt as they may reach the run now, decided at the send boundary. */
-  readonly admit: () => { readonly text: string; readonly recordUse: () => void } | undefined;
+  readonly admit: () => CarriedProjectMemory | undefined;
+}
+
+/** The first prompt's memory as one send carries it, with its receipt and its possible-use mark. */
+interface CarriedProjectMemory {
+  readonly text: string;
+  readonly recordUse: () => void;
+  readonly recordPossibleUse: () => void;
 }
 
 function recordRuntimeProjectMemoryContext(
@@ -6488,12 +6496,15 @@ export class CodingRuntimeOrchestrator {
   private admittedProjectMemory(
     runId: string,
     retrieved: CodingRuntimeProjectMemoryContext,
-  ): { readonly text: string; readonly recordUse: () => void } | undefined {
+  ): CarriedProjectMemory | undefined {
     const context = admittedProjectMemoryContext(retrieved);
     const rendered = renderCodingRuntimeProjectMemoryContext(context);
     if (rendered === undefined) return undefined;
     return {
       text: withoutRepositoryInstructionsTags(rendered),
+      recordPossibleUse: (): void => {
+        context.recordPossibleUse?.();
+      },
       recordUse: (): void => {
         context.recordUse?.();
         recordRuntimeProjectMemoryContext(
@@ -6519,9 +6530,12 @@ export class CodingRuntimeOrchestrator {
     context: PreparedProjectMemory,
   ): { readonly text: () => string | undefined; readonly accepted: () => void } {
     let withdrawn = false;
-    let carried: { readonly text: string; readonly recordUse: () => void } | undefined;
+    let carried: CarriedProjectMemory | undefined;
     let recorded = false;
     const text = (): string | undefined => {
+      // A send that carried memory is being replaced by a retry: its acknowledgement may still be
+      // the one the runtime accepts, so the run possibly holds that text (#4698 review).
+      if (!recorded) this.markPossiblyDelivered(runId, carried);
       carried = undefined;
       if (withdrawn) return undefined;
       if (this.deps.projectMemory?.isEnabled?.() === false) {
@@ -6553,8 +6567,8 @@ export class CodingRuntimeOrchestrator {
   private admittedOrNone(
     runId: string,
     context: PreparedProjectMemory,
-  ): { readonly text: string; readonly recordUse: () => void } | undefined {
-    let carried: { readonly text: string; readonly recordUse: () => void } | undefined;
+  ): CarriedProjectMemory | undefined {
+    let carried: CarriedProjectMemory | undefined;
     try {
       carried = context.admit();
     } catch (error) {
@@ -6566,6 +6580,18 @@ export class CodingRuntimeOrchestrator {
       recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "empty");
     }
     return carried;
+  }
+
+  private markPossiblyDelivered(runId: string, carried: CarriedProjectMemory | undefined): void {
+    if (carried === undefined) return;
+    try {
+      carried.recordPossibleUse();
+    } catch (error) {
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+      return;
+    }
+    recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "possibly-included");
   }
 
   private async resolveLaunch(

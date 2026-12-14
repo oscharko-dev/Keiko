@@ -15,12 +15,21 @@ export async function invokeRunTool(
   method: string,
   params: unknown,
   correlationId: string,
+  responseSent?: boolean,
 ): Promise<RpcResult> {
+  // `responseSent` stands for a transport that tells whether the response finished sending.
   const context: ManagedMcpInvocationContext = {
     correlationId,
     invocationId: "native-run-tool-call",
     signal: new AbortController().signal,
     beforeEffect: () => true,
+    ...(responseSent === undefined
+      ? {}
+      : {
+          onResponseSettled: (listener: (sent: boolean) => void): void => {
+            listener(responseSent);
+          },
+        }),
   };
   const response = await native.serve(
     serverName,

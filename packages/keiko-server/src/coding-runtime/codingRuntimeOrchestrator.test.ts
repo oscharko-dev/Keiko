@@ -2211,6 +2211,52 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(JSON.stringify(capturedDiag.records)).not.toContain("Unavailable memory audit");
   });
 
+  // #4698 review: a retried first prompt keeps its message id, so the runtime's acknowledgement may
+  // name an earlier send; memory an earlier send carried is recorded as possibly delivered.
+  it("records memory an earlier send of the first prompt carried as possibly delivered", async () => {
+    const captured = captureActivityLog();
+    const possible = vi.fn();
+    const recordUse = vi.fn();
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            admit: () => ({
+              text: "Prefer the blue inventory badges.",
+              includedMemoryIds: ["memory-1" as MemoryId],
+              recordUse,
+              recordPossibleUse: possible,
+            }),
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    expect(possible).not.toHaveBeenCalled();
+    // The send is retried before any acknowledgement: the first send possibly delivered.
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    expect(possible).toHaveBeenCalledOnce();
+    const lines = captured.records.filter(
+      (record) => record.op === "coding-runtime.project-memory.context",
+    );
+    expect(lines.map((line) => line.extra?.outcome)).toContain("possibly-included");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(recordUse).toHaveBeenCalledOnce();
+    expect(possible).toHaveBeenCalledOnce();
+  });
+
   // #4698 review: memory is optional context; a late check that fails sends the person's task
   // without it, reported body-free like the first lookup's failure, and credits nothing.
   it("sends the task without memory when the send boundary's memory check fails", async () => {

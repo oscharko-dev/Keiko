@@ -38,7 +38,11 @@ export type CodingRunToolAuthority = Pick<
  * Each call gets its own; the relay settles it after its final admission check.
  */
 export interface CodingRunToolDelivery {
-  defer(commit: () => void): void;
+  /**
+   * `possible` runs instead of `commit` when the response carrying the result ended unfinished
+   * after the result may have left: delivery is then neither confirmed nor ruled out.
+   */
+  defer(commit: () => void, possible?: () => void): void;
 }
 
 // Outside a relay call nothing is ever handed to a run, so nothing deferred is ever recorded.
@@ -140,6 +144,23 @@ function structured(
   };
 }
 
+/** One call's delivery: its receipts go to the relay's queue for that call, through the guard. */
+function callDelivery(
+  context: ManagedMcpInvocationContext,
+  guard: ReceiptGuard,
+): CodingRunToolDelivery {
+  const onDelivered = context.onDelivered;
+  if (onDelivered === undefined) return UNDELIVERED;
+  return {
+    defer: (receipt, possible): void => {
+      onDelivered(
+        guard(receipt, context.correlationId),
+        possible === undefined ? undefined : guard(possible, context.correlationId),
+      );
+    },
+  };
+}
+
 function nativeConnection<Context extends CodingRunToolInvocationContext>(
   host: Host<Context>,
   current: (context: ManagedMcpInvocationContext) => boolean,
@@ -160,15 +181,7 @@ function nativeConnection<Context extends CodingRunToolInvocationContext>(
       if (!current(context)) throw noEffectError("not-admitted");
       try {
         // This call's own receipt queue, settled by the relay after its last check.
-        const onDelivered = context.onDelivered;
-        const delivery: CodingRunToolDelivery =
-          onDelivered === undefined
-            ? UNDELIVERED
-            : {
-                defer: (receipt): void => {
-                  onDelivered(guard(receipt, context.correlationId));
-                },
-              };
+        const delivery = callDelivery(context, guard);
         const invocation = { ...(context as Context), delivery };
         const result = await host.call(name, args, invocation);
         if (!current(context)) throw denied();

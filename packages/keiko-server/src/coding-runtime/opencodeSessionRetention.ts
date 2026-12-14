@@ -171,10 +171,15 @@ export interface RetainedSessionBinding {
  */
 export type RetainedScheduleModes = Readonly<Record<string, CodingWorkbenchMode>>;
 
-/** One memory whose text a retained session may hold: its id and the digest of the body it got. */
+/**
+ * One memory whose text a retained session may hold: its id and the digest of the body it got.
+ * `possible` marks text the session may hold without Keiko knowing it reached the model (a fork cut
+ * before the session read it): a session continued from it holds that text only possibly as well.
+ */
 export interface RetainedMemoryUse {
   readonly memoryId: string;
   readonly bodySha256: string;
+  readonly possible?: true;
 }
 
 /**
@@ -899,7 +904,10 @@ function validOptionalFields(candidate: RetainedSessionManifest): boolean {
   );
 }
 
-/** Exactly `{ complete, memories }`, each use exactly `{ bodySha256, memoryId }`, within the bound. */
+/**
+ * Exactly `{ complete, memories }`, each use exactly `{ bodySha256, memoryId }` plus an optional
+ * `possible: true`, within the bound.
+ */
 function validMemoryProvenance(value: unknown): boolean {
   if (value === undefined) return true;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -918,7 +926,7 @@ function validMemoryUse(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const use = value as Record<string, unknown>;
   return (
-    Object.keys(use).length === 2 &&
+    Object.keys(use).length === (use.possible === true ? 3 : 2) &&
     typeof use.memoryId === "string" &&
     use.memoryId.length > 0 &&
     use.memoryId.length <= MEMORY_ID_MAX_CHARS &&

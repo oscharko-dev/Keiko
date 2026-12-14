@@ -1012,4 +1012,53 @@ describe("delivery receipts", () => {
       expect(receipt).toHaveBeenCalledTimes(calls);
     },
   );
+
+  // #4698 review: a streamed client may already hold the result when the response ends unfinished,
+  // so such a call records a possible delivery instead of a use; a finished one records the use.
+  it.each([
+    [true, 1, 0],
+    [false, 0, 1],
+  ] as const)(
+    "records a possible delivery when the response ends unfinished (sent: %s)",
+    async (sent, receipts, possibles) => {
+      const f = fixture();
+      const receipt = vi.fn();
+      const possible = vi.fn();
+      const listeners: ((sent: boolean) => void)[] = [];
+      f.call.mockImplementationOnce((_name, _args, invocation) => {
+        invocation.onDelivered?.(receipt, possible);
+        return Promise.resolve({ content: [{ type: "text", text: "hi" }] });
+      });
+      await legacy(
+        f,
+        "tools/call",
+        { name: "echo", arguments: { text: "hi" } },
+        { ...f.context, onResponseSettled: (listener) => listeners.push(listener) },
+      );
+      expect(possible).not.toHaveBeenCalled();
+      for (const listener of listeners) listener(sent);
+      expect(receipt).toHaveBeenCalledTimes(receipts);
+      expect(possible).toHaveBeenCalledTimes(possibles);
+    },
+  );
+
+  it("records no possible delivery for a structured error result", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    const possible = vi.fn();
+    const listeners: ((sent: boolean) => void)[] = [];
+    f.call.mockImplementationOnce((_name, _args, invocation) => {
+      invocation.onDelivered?.(receipt, possible);
+      return Promise.resolve({ isError: true, content: [{ type: "text", text: "refused" }] });
+    });
+    await legacy(
+      f,
+      "tools/call",
+      { name: "echo", arguments: { text: "hi" } },
+      { ...f.context, onResponseSettled: (listener) => listeners.push(listener) },
+    );
+    for (const listener of listeners) listener(false);
+    expect(receipt).not.toHaveBeenCalled();
+    expect(possible).not.toHaveBeenCalled();
+  });
 });

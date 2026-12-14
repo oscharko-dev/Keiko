@@ -132,6 +132,12 @@ export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext
    */
   readonly recordUse?: ((delivered?: readonly MemoryId[]) => void) | undefined;
   /**
+   * The text may have reached the run, but that cannot be established (a response that ended
+   * unfinished after its result left, a send whose acknowledgement is ambiguous): the run's
+   * provenance can no longer name all its memory text. Credits and discloses nothing.
+   */
+  readonly recordPossibleUse?: (() => void) | undefined;
+  /**
    * The context as it may reach the run now, decided at the send boundary (#4698 review): Memory is
    * on, and each memory still reads accepted, valid now and unchanged since retrieval within the
    * run's scopes. A memory that no longer holds is taken out of the text and the receipt; when the

@@ -72,9 +72,11 @@ export interface ManagedMcpInvocationContext {
    * keeps one queue per call; a refused or failed call, or one that answers with a structured error
    * result, drops its receipts. Absent outside a relay: nothing is recorded.
    * A receipt must not throw: it settles its own failures (with their evidence), because the
-   * result it records was already delivered.
+   * result it records was already delivered. `possible` runs instead when the response that carries
+   * the result ended unfinished after the result may have left the relay: delivery can then be
+   * neither confirmed nor ruled out, so the caller records it as possible, never as a use.
    */
-  readonly onDelivered?: ((receipt: () => void) => void) | undefined;
+  readonly onDelivered?: ((receipt: () => void, possible?: () => void) => void) | undefined;
   /**
    * Registers a listener told once whether the response that carries this call's result finished
    * sending to the native client (`true`) or ended without finishing (`false`). The relay then
