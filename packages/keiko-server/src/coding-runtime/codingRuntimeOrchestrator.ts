@@ -101,6 +101,7 @@ import type {
 import {
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
+  lastAllowedCodingRunMode,
   type CodingRuntimeRecoveryReleases,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
@@ -2869,7 +2870,7 @@ export class CodingRuntimeOrchestrator {
       const resolved = resolveCodingWorkbenchRuntimeRetryRequest(
         input,
         prior.startSelection,
-        prior.requestedMode,
+        lastAllowedCodingRunMode(prior),
       );
       if (!resolved.ok) {
         return resolved.kind === "selection-widened"
@@ -3440,7 +3441,9 @@ export class CodingRuntimeOrchestrator {
     const effectiveMode = admitted.requestedMode;
     this.activeEffectiveMode = effectiveMode;
     const nextState = approval === undefined ? "running" : "awaiting-approval";
-    const transitioned = this.transition(admitted.current, nextState);
+    // The mode the run is allowed from now on is durable in the same step that accepts the Resume,
+    // so a Retry or scheduled wake after a restart never starts broader (#4698 lab audit).
+    const transitioned = this.transitionAllowing(admitted.current, nextState, effectiveMode);
     if (!transitioned.ok || transitioned.snapshot.state !== nextState) {
       await this.containPausedRuntime(runId);
       return transitioned;
@@ -5487,7 +5490,7 @@ export class CodingRuntimeOrchestrator {
         requestId: `scheduled-wake-${randomUUID()}`,
         taskIntent: intent,
         conversationId: plan.taskId,
-        requestedMode: narrowerMode(plan.consentMode, prior.requestedMode),
+        requestedMode: narrowerMode(plan.consentMode, lastAllowedCodingRunMode(prior)),
         expectedWorkspace: { root: workspace.instance.repositoryRoot },
         // A schedule's consent covers its mode, never project Memory: no accepted grant carries
         // Memory to a wake, so the wake gets neither initial memory nor the recall tool (#4698).
@@ -7039,44 +7042,63 @@ export class CodingRuntimeOrchestrator {
     verificationGap?: CodingWorkbenchVerificationGap,
     verificationGapDetail?: CodingWorkbenchVerificationGapDetail,
   ): CodingRuntimeOrchestratorResult {
-    if (!isLegalCodingWorkbenchRuntimeTransition(current.state, state)) {
-      return this.fail("invalid-intent");
-    }
-    if (this.isSuperseded(current)) return this.fail("invalid-intent");
-    const next = this.createTransitionSnapshot(
-      current,
-      state,
+    const facts: TransitionFacts = {
       failureCode,
       pauseReason,
       verificationGap,
       verificationGapDetail,
-    );
+      allowedMode: undefined,
+    };
+    return this.transitionWith(current, state, facts, cause);
+  }
+
+  private transitionWith(
+    current: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    facts: TransitionFacts,
+    cause?: RunSettlementCause,
+  ): CodingRuntimeOrchestratorResult {
+    if (!isLegalCodingWorkbenchRuntimeTransition(current.state, state)) {
+      return this.fail("invalid-intent");
+    }
+    if (this.isSuperseded(current)) return this.fail("invalid-intent");
+    const next = this.createTransitionSnapshot(current, state, facts);
     const published = this.publishTransition(next);
-    this.recordTransitionEvidence(next, state, failureCode);
+    this.recordTransitionEvidence(next, state, facts.failureCode);
     if (this.shouldTransitionToRecoveryRequired(published, state)) {
       return this.transition(next, "recovery-required", "recovery-required");
     }
-    this.finalizeTransitionIfTerminal(next, state, failureCode, cause);
+    this.finalizeTransitionIfTerminal(next, state, facts.failureCode, cause);
     return { ok: true, snapshot: this.publicSnapshotWithDescription(next) };
+  }
+
+  /** A transition that states the mode the run is allowed from now on (a Resume). */
+  private transitionAllowing(
+    current: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    allowedMode: CodingWorkbenchMode,
+  ): CodingRuntimeOrchestratorResult {
+    const facts: TransitionFacts = {
+      failureCode: undefined,
+      pauseReason: undefined,
+      verificationGap: undefined,
+      verificationGapDetail: undefined,
+      allowedMode,
+    };
+    return this.transitionWith(current, state, facts);
   }
 
   private createTransitionSnapshot(
     current: CodingRuntimeSnapshot,
     state: CodingWorkbenchRuntimeStateName,
-    failureCode?: CodingWorkbenchRuntimeFailureCode,
-    pauseReason?: CodingWorkbenchOperatorDecision,
-    verificationGap?: CodingWorkbenchVerificationGap,
-    verificationGapDetail?: CodingWorkbenchVerificationGapDetail,
+    facts: TransitionFacts,
   ): CodingRuntimeSnapshot {
     const result = TERMINAL_STATES.has(state) ? this.deps.manager.result(current.runId) : undefined;
     return this.deps.snapshots.transition(current.runId, {
       state,
       revision: current.revision + 1,
       updatedAt: this.now().toISOString(),
-      ...(failureCode ? { failureCode } : {}),
-      ...(pauseReason === undefined ? {} : { pauseReason }),
-      ...(verificationGap === undefined ? {} : { verificationGap }),
-      ...(verificationGapDetail === undefined ? {} : { verificationGapDetail }),
+      ...definedTransitionFacts(facts),
       ...this.stopCauseFor(current.runId, state),
       ...(result === undefined
         ? {}
@@ -7731,4 +7753,25 @@ function admittedStartSelection(
   return admittedMcpServers === undefined
     ? selection
     : { ...selection, mcpServers: [...admittedMcpServers] };
+}
+
+/** What one transition states besides its state; an absent fact is not written. */
+interface TransitionFacts {
+  readonly failureCode: CodingWorkbenchRuntimeFailureCode | undefined;
+  readonly pauseReason: CodingWorkbenchOperatorDecision | undefined;
+  readonly verificationGap: CodingWorkbenchVerificationGap | undefined;
+  readonly verificationGapDetail: CodingWorkbenchVerificationGapDetail | undefined;
+  /** Stated by a Resume: the mode the run is allowed from now on (`lastAllowedCodingRunMode`). */
+  readonly allowedMode: CodingWorkbenchMode | undefined;
+}
+
+function definedTransitionFacts(facts: TransitionFacts): Partial<TransitionFacts> {
+  const { failureCode, pauseReason, verificationGap, verificationGapDetail, allowedMode } = facts;
+  return {
+    ...(failureCode ? { failureCode } : {}),
+    ...(pauseReason === undefined ? {} : { pauseReason }),
+    ...(verificationGap === undefined ? {} : { verificationGap }),
+    ...(verificationGapDetail === undefined ? {} : { verificationGapDetail }),
+    ...(allowedMode === undefined ? {} : { allowedMode }),
+  };
 }

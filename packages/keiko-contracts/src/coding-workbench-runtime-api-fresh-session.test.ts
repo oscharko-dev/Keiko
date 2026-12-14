@@ -53,3 +53,15 @@ describe("runtime snapshot retry-unavailable reason", () => {
     );
   });
 });
+
+// #4698 lab audit: the mode a run was last allowed is one of the three modes.
+describe("runtime snapshot allowed mode", () => {
+  it("accepts a mode and refuses anything else", () => {
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot(snapshot({ allowedMode: "governed-assist" })).ok,
+    ).toBe(true);
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot({ allowedMode: "root" })).ok).toBe(
+      false,
+    );
+  });
+});

@@ -165,6 +165,22 @@ export interface CodingRuntimeSnapshot {
   readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
   /** The row holds a selection that no longer validates; a Retry of this run is refused. */
   readonly startSelectionUnreadable?: true | undefined;
+  /**
+   * The mode this run was last allowed when a Resume narrowed it (schema V99). Read only through
+   * `lastAllowedCodingRunMode`; absent on a run never resumed narrower and on older rows.
+   */
+  readonly allowedMode?: CodingWorkbenchMode | undefined;
+}
+
+/**
+ * The ONE answer to "which mode was this run last allowed" (#4698 lab audit): the mode a Resume
+ * narrowed it to, else the mode it was started with. A Retry cap, a scheduled wake and the public
+ * snapshot the Workbench Retry reads all use it, so none starts broader after a restart.
+ */
+export function lastAllowedCodingRunMode(
+  snapshot: Pick<CodingRuntimeSnapshot, "allowedMode" | "requestedMode">,
+): CodingWorkbenchMode {
+  return snapshot.allowedMode ?? snapshot.requestedMode;
 }
 
 export interface CodingRuntimeSnapshotTransition {
@@ -185,6 +201,8 @@ export interface CodingRuntimeSnapshotTransition {
   readonly modelRequestCount?: number | undefined;
   readonly recoveryHandle?: string | undefined;
   readonly result?: CodingWorkbenchRuntimeResult | undefined;
+  /** Kept when absent: only a Resume states the mode it allowed the run from now on. */
+  readonly allowedMode?: CodingWorkbenchMode | undefined;
 }
 
 /** A continuation can also replace a separate acknowledged recovery in its chosen Workbench. */
@@ -353,6 +371,7 @@ interface Row {
   readonly task_digest: string;
   readonly workspace_id: string | null;
   readonly start_selection: string | null;
+  readonly allowed_mode: CodingWorkbenchMode | null;
   readonly workspace_digest: string;
   readonly operator_digest: string;
   readonly authority_digest: string;
@@ -410,7 +429,7 @@ export function createCodingRuntimeRunStore(
   db: DatabaseSync,
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
 ): CodingRuntimeRunStore {
-  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection`;
+  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
   const listActive = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
@@ -446,7 +465,7 @@ export function createCodingRuntimeRunStore(
       .join(", ")}, ?, ?, ?)`,
   );
   const update = db.prepare(
-    `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=? WHERE run_id=?`,
+    `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=?, allowed_mode=? WHERE run_id=?`,
   );
   // Acknowledgement is itself an observable lifecycle event on the row (the operator's attestation
   // that ADR-0137 D5 reconciliation may treat the predecessor as reaped), so it advances `revision`
@@ -581,6 +600,7 @@ export function createCodingRuntimeRunStore(
         modelRequestCount: transition.modelRequestCount ?? current.modelRequestCount,
         recoveryHandle: transition.recoveryHandle ?? current.recoveryHandle,
         result: transition.result ?? current.result,
+        allowedMode: transition.allowedMode ?? current.allowedMode,
       };
       assertSnapshot(next);
       update.run(
@@ -594,16 +614,8 @@ export function createCodingRuntimeRunStore(
         next.patchByteCount,
         next.modelRequestCount,
         next.recoveryHandle ?? null,
-        next.result?.status ?? null,
-        next.result?.exitCode ?? null,
-        next.result?.output.byteCount ?? null,
-        next.result?.output.lineCount ?? null,
-        next.result?.output.sha256 ?? null,
-        next.result === undefined ? null : Number(next.result.output.truncated),
-        next.result?.error.byteCount ?? null,
-        next.result?.error.lineCount ?? null,
-        next.result?.error.sha256 ?? null,
-        next.result === undefined ? null : Number(next.result.error.truncated),
+        ...resultValues(next.result),
+        next.allowedMode ?? null,
         runId,
       );
       return next;
@@ -777,8 +789,7 @@ function map(row: Row | undefined): CodingRuntimeSnapshot | undefined {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     taskDigest: row.task_digest,
-    ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
-    ...startSelectionFromRow(row.start_selection),
+    ...admissionFromRow(row),
     workspaceDigest: row.workspace_digest,
     operatorDigest: row.operator_digest,
     authorityDigest: row.authority_digest,
@@ -803,6 +814,39 @@ function map(row: Row | undefined): CodingRuntimeSnapshot | undefined {
   assertSnapshot(value);
   draftDeliverySourceFromRow(value, row.draft_delivery_source_receipt);
   return projectStoredReadiness(value, row.ci_readiness_record);
+}
+
+// What the run was admitted with and allowed since: workspace, selection and narrowed mode.
+function admissionFromRow(
+  row: Pick<Row, "workspace_id" | "start_selection" | "allowed_mode">,
+): Pick<
+  CodingRuntimeSnapshot,
+  "workspaceId" | "startSelection" | "startSelectionUnreadable" | "allowedMode"
+> {
+  return {
+    ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
+    ...startSelectionFromRow(row.start_selection),
+    ...(row.allowed_mode === null ? {} : { allowedMode: row.allowed_mode }),
+  };
+}
+
+// The result columns of one transition, in the UPDATE statement's order.
+function resultValues(
+  result: CodingWorkbenchRuntimeResult | undefined,
+): readonly (string | number | null)[] {
+  if (result === undefined) return [null, null, null, null, null, null, null, null, null, null];
+  return [
+    result.status,
+    result.exitCode ?? null,
+    result.output.byteCount,
+    result.output.lineCount,
+    result.output.sha256,
+    Number(result.output.truncated),
+    result.error.byteCount,
+    result.error.lineCount,
+    result.error.sha256,
+    Number(result.error.truncated),
+  ];
 }
 
 function projectStoredReadiness(

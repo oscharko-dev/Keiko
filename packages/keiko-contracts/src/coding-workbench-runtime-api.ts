@@ -1700,6 +1700,11 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
   /** Present when this run cannot be retried; the Workbench offers a new task instead. */
   readonly retryUnavailable?: CodingWorkbenchRetryUnavailableReason | undefined;
+  /**
+   * The mode this run was last allowed (a Resume may have narrowed it): the most a Retry may ask
+   * for (#4698 lab audit). Absent from older servers; then `requestedMode` is the bound.
+   */
+  readonly allowedMode?: CodingWorkbenchMode | undefined;
 }
 
 export type CodingWorkbenchRuntimeStatus = CodingWorkbenchRuntimeSnapshot;
@@ -2452,6 +2457,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "workspaceId",
   "startSelection",
   "retryUnavailable",
+  "allowedMode",
 ] as const;
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
@@ -2473,6 +2479,9 @@ function validateSnapshotReasons(value: Record<string, unknown>, errors: string[
     !isOneOf(value.retryUnavailable, CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)
   ) {
     errors.push("retryUnavailable is invalid");
+  }
+  if (value.allowedMode !== undefined && !isOneOf(value.allowedMode, CODING_WORKBENCH_MODES)) {
+    errors.push("allowedMode is invalid");
   }
 }
 

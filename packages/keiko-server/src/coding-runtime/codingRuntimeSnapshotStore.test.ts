@@ -15,6 +15,7 @@ import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "../store/schema.js";
 import {
   createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
+  lastAllowedCodingRunMode,
   type CodingRuntimeSnapshot,
 } from "./codingRuntimeSnapshotStore.js";
 
@@ -486,6 +487,23 @@ describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
 
     expect(s.get("run-1")?.startSelection).toEqual(startSelection);
     expect(s.get("run-1")).not.toHaveProperty("startSelectionUnreadable");
+  });
+
+  // #4698 lab audit: the mode a Resume allowed survives the store, later transitions keep it, and
+  // `lastAllowedCodingRunMode` falls back to the started mode for a run never narrowed.
+  it("keeps the mode a run was last allowed through later transitions", () => {
+    const s = store();
+    s.create(snapshot());
+    expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe(snapshot().requestedMode);
+    s.transition("run-1", {
+      state: "running",
+      revision: 2,
+      updatedAt: at,
+      allowedMode: "governed-assist",
+    });
+    s.transition("run-1", { state: "paused", revision: 3, updatedAt: at });
+    expect(s.get("run-1")?.allowedMode).toBe("governed-assist");
+    expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe("governed-assist");
   });
 
   it("keeps a row with an unreadable selection readable, marked so its Retry is refused", () => {

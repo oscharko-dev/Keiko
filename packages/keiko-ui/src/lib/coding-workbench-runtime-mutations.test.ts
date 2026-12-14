@@ -218,6 +218,23 @@ describe("createStartMutation", () => {
     expect(await retryWith("governed-assist", "supervised-coding")).toMatchObject({
       requestedMode: "governed-assist",
     });
+    // A Resume narrowed the run (#4698 lab audit): the server's allowedMode is the bound.
+    apiMocks.retryCodingWorkbenchRuntime.mockClear();
+    await createRetryMutation(
+      "task",
+      stateWithRun(
+        snapshot({ requestedMode: "autonomous-delivery", allowedMode: "governed-assist" }),
+        {
+          canRetry: true,
+          requestedMode: "autonomous-delivery",
+        },
+      ),
+      "/repo",
+      RETRY_CONTEXT,
+    ).run(SIGNAL);
+    expect(apiMocks.retryCodingWorkbenchRuntime.mock.calls[0]?.[1]).toMatchObject({
+      requestedMode: "governed-assist",
+    });
   });
 
   // #4681: two Workbenches share one Local checkout. The submission states the branch this window

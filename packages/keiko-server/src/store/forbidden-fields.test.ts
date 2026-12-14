@@ -120,6 +120,8 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   // V98: the selection a run was admitted with: Pod ids, Knowledge scope ids, MCP server names and
   // the Project Memory switch (#4698). Identifiers only, never a prompt, body or credential.
   "start_selection",
+  // V99: the mode a run was last allowed (a closed mode name, #4698). No content.
+  "allowed_mode",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

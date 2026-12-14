@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 98;
+export const SCHEMA_VERSION = 99;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3837,6 +3837,14 @@ export const MIGRATIONS: readonly Migration[] = [
     // frozen at admission so a recovery Retry inherits it. Rows written before stay NULL.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN start_selection TEXT
       CHECK (start_selection IS NULL OR (json_valid(start_selection) AND length(start_selection) <= 65536));`,
+  },
+  {
+    version: 99,
+    // #4698 lab audit: the mode a run was last allowed (a Resume may narrow it), durable so a
+    // Retry and a scheduled wake after a restart never start broader. Rows written before stay
+    // NULL and fall back to requested_mode.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN allowed_mode TEXT
+      CHECK (allowed_mode IS NULL OR allowed_mode IN ('governed-assist', 'supervised-coding', 'autonomous-delivery'));`,
   },
 ];
 

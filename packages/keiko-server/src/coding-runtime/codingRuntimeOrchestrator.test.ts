@@ -3937,6 +3937,8 @@ describe("CodingRuntimeOrchestrator", () => {
       updatedAt: "2026-01-01T00:03:00.000Z",
       runId: "run-newest",
       requestedMode: "supervised-coding",
+      // Never narrowed by a Resume: the bound a Retry reads is the started mode (#4698).
+      allowedMode: "supervised-coding",
       runtimeSource: "keiko-sidecar",
       modelSource: "keiko-model-gateway",
       result: {
@@ -7902,6 +7904,42 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     expect(successfulSnapshot(resumedAgain)).toMatchObject({
       requestedMode: "supervised-coding",
       effectiveMode: "governed-assist",
+    });
+  });
+
+  // #4698 lab audit: the narrower mode a Resume allowed is durable, so after a restart a Retry
+  // can neither start broader nor be offered broader.
+  it("keeps a Resume's narrower mode across a restart for the Retry cap and the snapshot", async () => {
+    const f = await runningFixture();
+    f.manager.resume.mockImplementation((_runId, requestedMode) => ({
+      ok: true,
+      paused: false,
+      ...(requestedMode === undefined ? {} : { effectiveMode: requestedMode }),
+    }));
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    await f.orchestrator.resume("run-1", { requestId: "run-1", requestedMode: "governed-assist" });
+    expect(f.rows.get("run-1")?.allowedMode).toBe("governed-assist");
+
+    const restarted = fixture(undefined, undefined, [...f.rows.values()]);
+    await restarted.orchestrator.startupReconcile();
+    await restarted.orchestrator.acknowledgeRecovery("run-1", {
+      requestId: "run-1",
+      acknowledged: true,
+    });
+    expect(restarted.orchestrator.status()).toMatchObject({
+      requestedMode: "supervised-coding",
+      allowedMode: "governed-assist",
+    });
+    expect(
+      await restarted.orchestrator.retry("run-1", {
+        ...start,
+        requestId: "request-2",
+        selection: RETRY_SELECTION,
+      }),
+    ).toEqual({
+      ok: false,
+      failureCode: "retry-selection-widened",
+      widenedSelectionField: "requestedMode",
     });
   });
 
@@ -13583,6 +13621,25 @@ describe("native session continuity requested by a start", () => {
       expect(dispatched).toMatchObject({ origin: "schedule-wake" });
       expect(dispatched.initialContext).toBeUndefined();
       expect(w.spies.initialContext).not.toHaveBeenCalled();
+    });
+
+    // #4698 lab audit: a Resume that narrowed the latest run bounds its wake after a restart.
+    it("never wakes broader than the mode the latest run was last allowed", async () => {
+      const w = world();
+      const prior = w.f.rows.get("run-prior");
+      if (prior === undefined) throw new Error("expected the prior run");
+      w.f.rows.set("run-prior", { ...prior, allowedMode: "governed-assist" });
+      const resolve = w.f.launchResolver.resolve.getMockImplementation();
+      if (resolve === undefined) throw new Error("expected a launch resolver");
+      w.f.launchResolver.resolve.mockImplementation((input) => ({
+        ...resolve(input),
+        effectiveMode: input.requestedMode,
+      }));
+
+      await expect(
+        w.f.orchestrator.scheduledWakeHost().start(plan("autonomous-delivery")),
+      ).resolves.toMatchObject({ ok: true, mode: "governed-assist" });
+      expect(w.f.orchestrator.getSnapshot("run-2")?.requestedMode).toBe("governed-assist");
     });
 
     it("keeps a narrower consent than the latest run's mode", async () => {
