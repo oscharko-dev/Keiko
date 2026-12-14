@@ -4,6 +4,7 @@ import type {
   CodingWorkbenchRunMemoryVia,
   MemoryId,
   MemoryProjectId,
+  MemoryRecord,
   MemoryScope,
   MemoryWorkflowContext,
   MemoryWorkspaceId,
@@ -12,7 +13,7 @@ import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
-import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { memorySourceSha256 } from "@oscharko-dev/keiko-memory-retrieval";
 import { memoryHoldsNow, renderedMemoryHolds } from "../memory-admission.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
@@ -443,14 +444,15 @@ function memoriesUsedInRun(
   if (!ledger.knowsUse(runId)) return UNAVAILABLE_RUN_MEMORIES;
   const run = ledger.run(runId);
   if (run === undefined) return NO_RUN_MEMORIES;
+  const records = listedRecords(input, run);
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
   for (const [memoryId, { via, bodySha256 }] of run.used) {
-    const entry = runMemoryEntry(input, run.scopes, memoryId, bodySha256, via);
+    const entry = runMemoryEntry(input, records, memoryId, bodySha256, via);
     if (entry !== undefined) entries.push(entry);
   }
   const inherited = run.partial
     ? { entries: [], cut: false }
-    : inheritedEntries(input, run, entries.length);
+    : inheritedEntries(input, records, run, entries.length);
   // Text the run received that no digest names makes the list incomplete, never complete.
   return {
     memories: [...entries, ...inherited.entries],
@@ -466,6 +468,7 @@ function memoriesUsedInRun(
  */
 function inheritedEntries(
   input: ProjectMemoryPortInput,
+  records: ListedRecords,
   run: RunMemoryUse,
   listedCount: number,
 ): { readonly entries: readonly CodingWorkbenchRunMemoryEntry[]; readonly cut: boolean } {
@@ -474,7 +477,7 @@ function inheritedEntries(
   for (const { memoryId, bodySha256 } of run.received.values()) {
     // A fork only possibly holds what it copied: the list shows only what the run surely holds.
     if (listed.has(memoryId) || run.possible.has(receivedKey(memoryId, bodySha256))) continue;
-    const entry = runMemoryEntry(input, run.scopes, memoryId as MemoryId, bodySha256, "start");
+    const entry = runMemoryEntry(input, records, memoryId as MemoryId, bodySha256, "start");
     if (entry === undefined) continue;
     if (listedCount + entries.length >= RUN_LEDGER_MEMORIES_MAX) return { entries, cut: true };
     listed.add(memoryId);
@@ -494,6 +497,20 @@ const UNAVAILABLE_RUN_MEMORIES: CodingWorkbenchRunMemoriesUsed = {
   unavailable: true,
 };
 
+type ListedRecords = ReadonlyMap<MemoryId, MemoryRecord>;
+
+/**
+ * Every memory the run's list may show, read now in one scoped batch of accepted records (#4698
+ * review): one statement per revalidation however many memories the run holds. Nothing is kept
+ * between reads, so an edit or Forget since shows at the next one.
+ */
+function listedRecords(input: ProjectMemoryPortInput, run: RunMemoryUse): ListedRecords {
+  const ids = new Set<MemoryId>(run.used.keys());
+  for (const { memoryId } of run.received.values()) ids.add(memoryId as MemoryId);
+  const records = input.vault.getAcceptedMemoriesByIds([...ids], run.scopes);
+  return new Map(records.map((record) => [record.id, record]));
+}
+
 /**
  * One listed memory, read now within the run's own scopes: a memory forgotten, replaced or moved
  * since is no longer shown, so the list never brings back what the person took away. A memory
@@ -501,13 +518,13 @@ const UNAVAILABLE_RUN_MEMORIES: CodingWorkbenchRunMemoriesUsed = {
  */
 function runMemoryEntry(
   input: ProjectMemoryPortInput,
-  scopes: readonly MemoryScope[],
+  records: ListedRecords,
   memoryId: MemoryId,
   bodySha256: string,
   via: CodingWorkbenchRunMemoryVia,
 ): CodingWorkbenchRunMemoryEntry | undefined {
-  const record = input.vault.getMemory(memoryId, scopes);
-  if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return undefined;
+  const record = records.get(memoryId);
+  if (record?.status !== "accepted" || memorySourceSha256(record) !== bodySha256) return undefined;
   const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
   return { memoryId, bodyExcerpt, via };
 }

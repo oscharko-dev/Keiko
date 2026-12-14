@@ -115,7 +115,7 @@ export function replayPendingForget(
   let failed = false;
   for (const id of pendingForgetTargets(deps, vault, input)) {
     const result = forgetMemoryFromStatement(deps, vault, id, input.correlationId);
-    if (result === "forgotten") forgotten += 1;
+    if (typeof result !== "string") forgotten += 1;
     if (result === "failed") failed = true;
   }
   return { forgotten, failed };

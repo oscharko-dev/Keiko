@@ -17,7 +17,6 @@
 // surface in the absence of memory.
 
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
-import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 import type {
   AssembledContext,
@@ -27,6 +26,7 @@ import type {
   MemoryValueVersion,
   OmittedMemory,
 } from "./types.js";
+import { memorySourceSha256, memorySourceText } from "./source-digest.js";
 
 export const TOKEN_PER_WORD_RATIO = 1.3;
 
@@ -212,19 +212,8 @@ function entryForRank(
     confidence: record.provenance.confidence,
     status: record.status,
     capturedAt: record.provenance.capturedAt,
-    bodySha256: sha256Hex(record.body),
+    bodySha256: memorySourceSha256(record),
   };
-}
-
-// What a recalled memory says: its body and, for a decision, the reason the person gave for it, so a
-// later conversation can answer why (#4697). The reason lives in the decision's structured payload;
-// it shares the record's sensitivity and the entry's token budget.
-function recalledText(record: MemoryRecord): string {
-  if (record.type !== "decision" || record.payload?.kind !== "key-value") return record.body;
-  const reason = record.payload.entries.find((entry) => entry.key === "reason")?.value.trim();
-  return reason === undefined || reason.length === 0
-    ? record.body
-    : `${record.body} (reason: ${reason})`;
 }
 
 function fitEntryToBudget(
@@ -234,7 +223,7 @@ function fitEntryToBudget(
   budgetTokens: number,
   perEntry: number,
 ): MemoryContextBlockEntry | undefined {
-  const text = recalledText(record);
+  const text = memorySourceText(record);
   const words = wordsOf(text);
   const initialExcerpt = clipToTokenBudget(text, perEntry);
   // An empty excerpt from a non-empty body means the per-entry allowance could not hold a single
@@ -308,7 +297,7 @@ function longestFittingValue(
       readonly entries: readonly MemoryContextBlockEntry[];
     }
   | undefined {
-  const version = { memoryId: value.memoryId, bodySha256: sha256Hex(value.body) };
+  const version = { memoryId: value.memoryId, bodySha256: value.sourceSha256 };
   let best:
     { rendered: RenderedEarlierValue; entries: readonly MemoryContextBlockEntry[] } | undefined;
   let lo = 1;

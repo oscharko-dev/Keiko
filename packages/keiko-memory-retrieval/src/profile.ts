@@ -20,6 +20,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { clipToTokenBudget, estimateTokens } from "./context.js";
+import { memorySourceSha256 } from "./source-digest.js";
 import { isMemorySuppressed } from "./suppression.js";
 import { DEFAULT_STALE_CONFIDENCE_THRESHOLD } from "./types.js";
 
@@ -60,6 +61,8 @@ export interface StandingProfileEntry {
   readonly text: string;
   readonly tokens: number;
   readonly pinned: boolean;
+  /** `memorySourceSha256` of the record the entry was rendered from (#4698 review). */
+  readonly sourceSha256: string;
 }
 
 export type StandingProfileDropReason =
@@ -234,6 +237,7 @@ export function selectStandingProfile(
         text,
         tokens: cost,
         pinned: record.pinned,
+        sourceSha256: memorySourceSha256(record),
       });
       tokens += cost;
     }

@@ -114,6 +114,7 @@ import {
   standingProfileWithout,
   type StandingProfile,
 } from "@oscharko-dev/keiko-memory-retrieval";
+import { renderedVersionOf } from "./memory-admission.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import {
   isMaintenanceDue,
@@ -1445,6 +1446,7 @@ function toMemoryResult(
         status: item.status,
         capturedAt: item.capturedAt,
         ...(item.earlierValues === undefined ? {} : { earlierValues: item.earlierValues }),
+        version: renderedVersionOf(item),
       })),
       budget: retrieval.budget,
     },

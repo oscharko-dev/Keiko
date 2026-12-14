@@ -3,8 +3,9 @@
 // attempt (owner decision 2026-12-12, Keiko keeps waiting). A memory the person forgot or changed
 // in between must not ride along on a later attempt, and the turn must not give up because of it
 // (#4698 review). So each attempt asks, at its dispatch boundary, which of the turn's memories
-// still hold as they were read (`memoryStillAsRead`, the rule Coding's send boundaries use too),
-// and leaves the others out of the memory and profile blocks before the attempt is sent. The
+// still hold as the version retrieval rendered (`renderedMemoryHolds`, the rule Coding's send
+// boundaries use too), and leaves the others out of the memory and profile blocks before the
+// attempt is sent. A memory without a rendered version is never sent. The
 // answer's disclosure and use receipt follow the same decisions (`memoryResultStillHeld`).
 
 import type {
@@ -13,6 +14,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatMessage } from "@oscharko-dev/keiko-contracts";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
+import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
@@ -31,11 +33,7 @@ import {
   logMemoryLeftOutOfAttempt,
   type MemoryAttemptRefusal,
 } from "./memory-enablement-log.js";
-import {
-  memoryStillAsRead,
-  readMemoryVersion,
-  type ReadMemoryVersion,
-} from "./memory-admission.js";
+import { renderedMemoryHolds } from "./memory-admission.js";
 import { UiStoreError } from "./store/errors.js";
 
 type Messages = GatewayCallRequest["messages"];
@@ -63,11 +61,12 @@ interface FenceParts {
 }
 
 /**
- * What the turn's attempts decided about one memory result: each memory's version as first read
- * (undefined when it did not hold then), and the memories an attempt already left out.
+ * What the turn's attempts decided about one memory result: each memory's rendered version
+ * (undefined when it had none or did not hold when the turn was first protected), and the memories
+ * an attempt already left out.
  */
 interface TurnMemoryDelivery {
-  readonly reads: Map<MemoryId, ReadMemoryVersion | undefined>;
+  readonly reads: Map<MemoryId, MemoryRenderedVersion | undefined>;
   readonly leftOut: Set<MemoryId>;
   /** An attempt went out with no memory because Memory was switched off while the turn waited. */
   withdrawn: boolean;
@@ -125,13 +124,13 @@ function memoryFences(
 ): readonly MemoryFence[] {
   const fences: MemoryFence[] = [];
   const recalled = memory.context.memories.map((entry) =>
-    carriedAs(vault, delivery, entry.memoryId, renderedEntry(entry)),
+    carriedAs(vault, delivery, entry, renderedEntry(entry)),
   );
   const heading = groupedLines(memory.context.text, isEarlierValueLine).header;
   if (recalled.length > 0) fences.push(recalledFence(recalled, heading));
   const profile = (memory.context.profile?.entries ?? []).flatMap((entry) => {
     const line = standingProfileLine(entry.text);
-    return line === undefined ? [] : [carriedAs(vault, delivery, entry.memoryId, line)];
+    return line === undefined ? [] : [carriedAs(vault, delivery, entry, line)];
   });
   if (profile.length > 0) fences.push(profileFence(profile));
   return fences;
@@ -141,27 +140,35 @@ function renderedEntry(entry: ConversationMemoryContextEntryWire): string {
   return escapeConversationMemoryFenceMarkers(renderMemoryContextEntry(entry));
 }
 
-// The first protection of a memory result reads each memory's version, nearest to its retrieval;
-// a later protection of the same result (a context-window retry) keeps that first read.
+// The first protection of a memory result checks each memory against the version it was rendered
+// from, nearest to its retrieval; a later protection of the same result (a context-window retry)
+// keeps that first decision.
 function carriedAs(
   vault: MemoryVaultStore,
   delivery: TurnMemoryDelivery,
-  memoryId: string,
+  entry: RenderedMemory,
   rendered: string,
 ): CarriedMemory {
-  const id = memoryId as MemoryId;
-  if (!delivery.reads.has(id)) delivery.reads.set(id, heldVersion(vault, id, Date.now()));
+  const id = entry.memoryId as MemoryId;
+  if (!delivery.reads.has(id)) delivery.reads.set(id, heldVersion(vault, entry, Date.now()));
   return { memoryId: id, rendered };
+}
+
+/** A recalled entry or a profile line, with the version retrieval rendered it from. */
+interface RenderedMemory {
+  readonly memoryId: string;
+  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 function heldVersion(
   vault: MemoryVaultStore,
-  memoryId: MemoryId,
+  entry: RenderedMemory,
   nowMs: number,
-): ReadMemoryVersion | undefined {
-  const read = readMemoryVersion(vault, undefined, memoryId);
-  return read !== undefined && memoryStillAsRead(vault, undefined, memoryId, read, nowMs)
-    ? read
+): MemoryRenderedVersion | undefined {
+  const { version } = entry;
+  if (version === undefined) return undefined;
+  return renderedMemoryHolds(vault, undefined, entry.memoryId as MemoryId, version, nowMs)
+    ? version
     : undefined;
 }
 
@@ -172,10 +179,8 @@ function stillHeld(
   nowMs: number,
 ): boolean {
   if (delivery.withdrawn || delivery.leftOut.has(memoryId)) return false;
-  const read = delivery.reads.has(memoryId)
-    ? delivery.reads.get(memoryId)
-    : heldVersion(vault, memoryId, nowMs);
-  return read !== undefined && memoryStillAsRead(vault, undefined, memoryId, read, nowMs);
+  const version = delivery.reads.get(memoryId);
+  return version !== undefined && renderedMemoryHolds(vault, undefined, memoryId, version, nowMs);
 }
 
 function recalledFence(
@@ -366,14 +371,14 @@ export function memoryResultStillHeld(
   if (vault === undefined) return memory;
   const delivery = deliveries.get(memory);
   const nowMs = Date.now();
-  const holds = (memoryId: string): boolean =>
+  const holds = (entry: RenderedMemory): boolean =>
     delivery === undefined
-      ? heldVersion(vault, memoryId as MemoryId, nowMs) !== undefined
-      : sentByAttempts(delivery, memoryId as MemoryId);
+      ? heldVersion(vault, entry, nowMs) !== undefined
+      : sentByAttempts(delivery, entry.memoryId as MemoryId);
   const { context } = memory;
-  const memories = context.memories.filter((entry) => holds(entry.memoryId));
+  const memories = context.memories.filter(holds);
   const profile = context.profile;
-  const profileEntries = profile?.entries.filter((entry) => holds(entry.memoryId)) ?? [];
+  const profileEntries = profile?.entries.filter(holds) ?? [];
   const sameProfile = profileEntries.length === (profile?.entries.length ?? 0);
   if (memories.length === context.memories.length && sameProfile) return memory;
   return {

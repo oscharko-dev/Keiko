@@ -2028,12 +2028,20 @@ const CHAT_BY_ID_LINE = { surface: "chat", selectorKind: "by-id" } as const;
 // protecting (the id came from the person's words, not from a row they picked). It never throws,
 // because the chat answer is already there; the caller shows the result in a plain sentence. The
 // forget leaves its own line on the Activity Log.
+/**
+ * A Chat forget by ID that removed memories: every version it removed, the chosen record and the
+ * older versions with it, so a caller warns about each one a live Coding run may hold (#4698 review).
+ */
+export interface ForgottenById {
+  readonly forgotten: readonly MemoryId[];
+}
+
 export function forgetMemoryFromStatement(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   memoryId: MemoryId,
   correlationId: string,
-): ExplicitMemoryForgetResult {
+): ForgottenById | Exclude<ExplicitMemoryForgetResult, "forgotten"> {
   if (preflightPrivacyCriticalAudit(deps, correlationId) !== undefined) {
     logExplicitMemoryForget("failed", correlationId, { ...CHAT_BY_ID_LINE, ...NOTHING_FORGOTTEN });
     return "failed";
@@ -2060,7 +2068,7 @@ export function forgetMemoryFromStatement(
       tombstoneCount: count,
       ...skippedField(result),
     });
-    return "forgotten";
+    return { forgotten: result.memoryIds };
   } catch (error) {
     return reportFailedChatForget(deps, correlationId, error, {
       operation: "memory.forget.statement",
@@ -2083,7 +2091,7 @@ function reportFailedChatForget(
   correlationId: string,
   error: unknown,
   failure: ChatForgetFailure,
-): ExplicitMemoryForgetResult {
+): Exclude<ExplicitMemoryForgetResult, "forgotten"> {
   const outcome = forgetFailureOutcome(error);
   logExplicitMemoryForget(outcome, correlationId, { ...failure.line, ...NOTHING_FORGOTTEN });
   if (outcome !== "failed") return "refused";

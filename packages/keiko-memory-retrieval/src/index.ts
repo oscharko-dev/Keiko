@@ -77,6 +77,7 @@ export {
 
 // ─── Top-level retrieval ─────────────────────────────────────────────────────
 export { retrieveMemoryContext } from "./retrieve.js";
+export { memorySourceSha256, memorySourceText } from "./source-digest.js";
 
 // ─── Standing profile (#4228) ────────────────────────────────────────────────
 export {

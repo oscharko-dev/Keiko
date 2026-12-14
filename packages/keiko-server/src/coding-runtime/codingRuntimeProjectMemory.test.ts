@@ -135,6 +135,27 @@ describe("memories a Coding run used", () => {
     expect(port.memoriesUsedInRun?.("another-run").memories).toEqual([]);
   });
 
+  // #4698 review (thread 4908824709): the disclosure reads its ids in one scoped batch, never
+  // one record per id.
+  it("reads the listed memories in one scoped batch", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const port = portFor(vault, () => true);
+    const prepared = await port.getContextForRun({
+      runId: "run-batch",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    prepared.recordUse?.();
+    const batch = vi.spyOn(vault, "getAcceptedMemoriesByIds");
+    const single = vi.spyOn(vault, "getMemory");
+    expect(port.memoriesUsedInRun?.("run-batch").memories).toHaveLength(1);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([PROJECT_FACT_ID], scopes);
+    expect(single).not.toHaveBeenCalled();
+    batch.mockRestore();
+    single.mockRestore();
+  });
+
   it("records a mid-run recall once its receipt is committed, and keeps how a memory first came", async () => {
     const port = portFor(vaultWithProjectFact("/repo"), () => true);
     const recalled = await port.recallForRun?.({

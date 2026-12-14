@@ -15,7 +15,8 @@ import type {
   UserId,
 } from "@oscharko-dev/keiko-contracts/memory";
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
-import { renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
+import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
+import { memorySourceSha256, renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
@@ -79,11 +80,33 @@ function accepted(id: string, body: string): MemoryRecord {
   });
 }
 
+// The rendered version is the one production retrieval stamps (`memorySourceSha256`) on the record
+// and each earlier value as they read now; an entry whose memory does not read gets none.
+function versionOf(
+  memoryId: string,
+  earlierIds: readonly string[] = [],
+): MemoryRenderedVersion | undefined {
+  const record = vault.getMemory(memoryId as MemoryId);
+  if (record === undefined) return undefined;
+  return {
+    bodySha256: memorySourceSha256(record),
+    earlier: earlierIds.map((earlierId) => {
+      const value = vault.getMemory(earlierId as MemoryId);
+      if (value === undefined) throw new Error("Expected the earlier value's record.");
+      return { memoryId: earlierId as MemoryId, bodySha256: memorySourceSha256(value) };
+    }),
+  };
+}
+
 function entry(
   memoryId: string,
   bodyExcerpt: string,
-  earlierValues?: readonly string[],
+  earlierIds?: readonly string[],
 ): ConversationMemoryContextEntryWire {
+  const version = versionOf(memoryId, earlierIds);
+  const earlierValues = earlierIds?.map(
+    (earlierId) => vault.getMemory(earlierId as MemoryId)?.body ?? "",
+  );
   return {
     memoryId,
     bodyExcerpt,
@@ -94,12 +117,34 @@ function entry(
     status: "accepted",
     capturedAt: 1,
     ...(earlierValues === undefined ? {} : { earlierValues }),
+    ...(version === undefined ? {} : { version }),
   };
+}
+
+function profileLine(
+  memoryId: string,
+  text: string,
+): { readonly memoryId: string; readonly text: string; readonly version?: MemoryRenderedVersion } {
+  const version = versionOf(memoryId);
+  return { memoryId, text, ...(version === undefined ? {} : { version }) };
+}
+
+function superseded(id: string, body: string, successor: string): void {
+  accepted(id, body);
+  vault.updateMemory(id as MemoryId, { status: "superseded" }, Date.now());
+  vault.insertEdge({
+    id: `edge-${id}` as MemoryEdgeId,
+    schemaVersion: "1",
+    fromMemoryId: id as MemoryId,
+    toMemoryId: successor as MemoryId,
+    kind: "supersedes",
+    createdAt: Date.now(),
+  });
 }
 
 function memoryResult(
   memories: readonly ConversationMemoryContextEntryWire[],
-  profile: readonly { readonly memoryId: string; readonly text: string }[] = [],
+  profile: readonly ReturnType<typeof profileLine>[] = [],
 ): ConversationMemoryResultWire {
   return {
     context: {
@@ -156,15 +201,16 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
   it("sends the same messages while every memory still holds", () => {
     accepted("mem-a", FIRST);
     accepted("mem-p", PROFILE);
-    const memory = memoryResult([entry("mem-a", FIRST)], [{ memoryId: "mem-p", text: PROFILE }]);
+    const memory = memoryResult([entry("mem-a", FIRST)], [profileLine("mem-p", PROFILE)]);
     const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
     expect(attempt(request)).toBe(request.messages);
   });
 
   it("leaves a memory forgotten since the first attempt out of the next one", () => {
     accepted("mem-a", FIRST);
+    superseded("mem-monday", "Monday.", "mem-a");
     accepted("mem-b", SECOND);
-    const memory = memoryResult([entry("mem-a", FIRST, ["Monday."]), entry("mem-b", SECOND)]);
+    const memory = memoryResult([entry("mem-a", FIRST, ["mem-monday"]), entry("mem-b", SECOND)]);
     const original = turnRequest(memory);
     const request = withMemoryAttemptRefresh(vault, memory, original);
     forget("mem-a");
@@ -203,10 +249,7 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     accepted("mem-q", "Works in the Berlin office.");
     const memory = memoryResult(
       [],
-      [
-        { memoryId: "mem-p", text: PROFILE },
-        { memoryId: "mem-q", text: "Works in the Berlin office." },
-      ],
+      [profileLine("mem-p", PROFILE), profileLine("mem-q", "Works in the Berlin office.")],
     );
     const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
     forget("mem-p");
@@ -363,7 +406,7 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
   it("leaves all of the turn's memory out once Memory is switched off while it waits", () => {
     accepted("mem-a", FIRST);
     accepted("mem-p", PROFILE);
-    const memory = memoryResult([entry("mem-a", FIRST)], [{ memoryId: "mem-p", text: PROFILE }]);
+    const memory = memoryResult([entry("mem-a", FIRST)], [profileLine("mem-p", PROFILE)]);
     let off = false;
     const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory), () => off);
     expect(attempt(request)).toBe(request.messages);
@@ -376,23 +419,11 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     expect(memoryResultStillHeld(vault, memory).context.memories).toEqual([]);
   });
 
-  it("leaves a memory out once a value it replaced changes", () => {
-    accepted("mem-old", "The deploy window was Monday.");
-    vault.updateMemory("mem-old" as MemoryId, { status: "superseded" }, Date.now());
+  it("leaves a memory out once a value it rendered as history changes", () => {
     accepted("mem-a", FIRST);
-    vault.insertEdge({
-      id: "edge-old-a" as MemoryEdgeId,
-      schemaVersion: "1",
-      fromMemoryId: "mem-old" as MemoryId,
-      toMemoryId: "mem-a" as MemoryId,
-      kind: "supersedes",
-      createdAt: Date.now(),
-    });
+    superseded("mem-old", "The deploy window was Monday.", "mem-a");
     accepted("mem-b", SECOND);
-    const memory = memoryResult([
-      entry("mem-a", FIRST, ["The deploy window was Monday."]),
-      entry("mem-b", SECOND),
-    ]);
+    const memory = memoryResult([entry("mem-a", FIRST, ["mem-old"]), entry("mem-b", SECOND)]);
     const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
     forget("mem-old");
     expect(attempt(request)[1]?.content).not.toContain(FIRST);
@@ -400,6 +431,57 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     expect(
       memoryResultStillHeld(vault, memory).context.memories.map(({ memoryId }) => memoryId),
     ).toEqual(["mem-b"]);
+  });
+
+  // #4698 review: only what was rendered is checked, one record each, never the lineage.
+  it("keeps a memory whose replaced value it never rendered, whatever became of that value", () => {
+    accepted("mem-a", FIRST);
+    superseded("mem-old", "The deploy window was Monday.", "mem-a");
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-old");
+    expect(attempt(request)).toBe(request.messages);
+  });
+
+  it("never sends a memory the turn received without a rendered version", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const { version: _dropped, ...unversioned } = entry("mem-a", FIRST);
+    const memory = memoryResult([unversioned, entry("mem-b", SECOND)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    expect(attempt(request)[1]?.content).not.toContain(FIRST);
+    expect(attempt(request)[1]?.content).toContain(SECOND);
+    expect(
+      memoryResultStillHeld(vault, memory).context.memories.map(({ memoryId }) => memoryId),
+    ).toEqual(["mem-b"]);
+  });
+
+  // The version names what the model reads: a decision whose reason changed is a new version.
+  it("leaves a decision out once its reason changed", () => {
+    accepted("mem-b", SECOND);
+    const decided = accepted("mem-d", "We deploy on Tuesdays.");
+    vault.updateMemory(
+      "mem-d" as MemoryId,
+      {
+        type: "decision",
+        payload: { kind: "key-value", entries: [{ key: "reason", value: "Quiet traffic." }] },
+      },
+      Date.now(),
+    );
+    expect(decided.id).toBe("mem-d");
+    const memory = memoryResult([
+      entry("mem-d", "We deploy on Tuesdays. (reason: Quiet traffic.)"),
+      entry("mem-b", SECOND),
+    ]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    expect(attempt(request)).toBe(request.messages);
+    vault.updateMemory(
+      "mem-d" as MemoryId,
+      { payload: { kind: "key-value", entries: [{ key: "reason", value: "Cheaper builds." }] } },
+      Date.now(),
+    );
+    expect(attempt(request)[1]?.content).not.toContain("We deploy on Tuesdays.");
+    expect(attempt(request)[1]?.content).toContain(SECOND);
   });
 });
 
@@ -427,7 +509,7 @@ describe("the turn's memory result as its answer shows it", () => {
     accepted("mem-p", PROFILE);
     const memory = memoryResult(
       [entry("mem-a", FIRST), entry("mem-b", SECOND)],
-      [{ memoryId: "mem-p", text: PROFILE }],
+      [profileLine("mem-p", PROFILE)],
     );
     forget("mem-a");
     forget("mem-p");

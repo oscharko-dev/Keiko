@@ -36,6 +36,7 @@ import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
 import { sharedInformativeWordCountInText, tokenize } from "./relevance.js";
 import { rankMemories, type RankMemoriesQuery } from "./ranking.js";
+import { memorySourceSha256 } from "./source-digest.js";
 import { isMemorySuppressed } from "./suppression.js";
 import {
   DEFAULT_BUDGET_TOKENS,
@@ -517,9 +518,11 @@ function earlierValuesOf(
       .filter((candidate) => isEarlierValue(candidate, home, request))
       .sort(newestFirst);
     values.push(
-      ...next
-        .slice(0, EARLIER_VALUES_MAX - values.length)
-        .map((value) => ({ memoryId: value.id, body: value.body })),
+      ...next.slice(0, EARLIER_VALUES_MAX - values.length).map((value) => ({
+        memoryId: value.id,
+        body: value.body,
+        sourceSha256: memorySourceSha256(value),
+      })),
     );
     frontier = next;
     edges =

@@ -118,9 +118,9 @@ export function forgetActionFromOutcome(
   const { memoryId } = outcome.operation;
   // The forget leaves its own line on the Activity Log.
   const result = forgetMemoryFromStatement(deps, deps.memoryVault, memoryId, correlationId);
-  return result === "forgotten"
-    ? forgotAction(String(memoryId), liveCodingSessionKeeps(deps, [String(memoryId)]))
-    : statementRefused("forget-not-applied");
+  if (typeof result === "string") return statementRefused("forget-not-applied");
+  // Every version the forget removed: a live run may hold an older one, not only the chosen record.
+  return forgotAction(String(memoryId), liveCodingSessionKeeps(deps, result.forgotten.map(String)));
 }
 
 // A forget that acts only on a memory it names leaves no outcome when nothing matched; the turn is
