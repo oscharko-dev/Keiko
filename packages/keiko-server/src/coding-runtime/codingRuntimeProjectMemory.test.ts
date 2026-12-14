@@ -208,6 +208,115 @@ describe("memories a Coding run used", () => {
   });
 });
 
+// #4698 review: a missing receipt never reads as "the run used no memory".
+describe("a run whose memory use is unknown", () => {
+  const scopes = codingRuntimeProjectMemoryScopes("/repo");
+  const NONE = { memories: [], partial: false, unavailable: false };
+  const UNKNOWN = { memories: [], partial: false, unavailable: true };
+
+  function port(
+    vault = vaultWithProjectFact("/repo"),
+  ): ReturnType<typeof createCodingRuntimeProjectMemoryPort> {
+    return createCodingRuntimeProjectMemoryPort({
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+      isEnabled: () => true,
+    });
+  }
+
+  it("says the use is unknown for a run that never began in this process", () => {
+    // A run from before a restart: the process-local ledger never saw it.
+    expect(port().memoriesUsedInRun?.("run-before-restart")).toEqual(UNKNOWN);
+  });
+
+  it("lists no memory, known, for a run that began and received none, live or settled", () => {
+    const memory = port();
+    memory.runBegan?.("run-plain");
+    expect(memory.memoriesUsedInRun?.("run-plain")).toEqual(NONE);
+    memory.runSettled?.("run-plain");
+    expect(memory.memoriesUsedInRun?.("run-plain")).toEqual(NONE);
+  });
+
+  it("says the use is unknown once a run that held memories gave way", async () => {
+    const memory = port();
+    memory.runBegan?.("run-used");
+    const prepared = await memory.getContextForRun({
+      runId: "run-used",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    prepared.recordUse?.();
+    expect(memory.memoriesUsedInRun?.("run-used").memories).toHaveLength(1);
+    memory.runForgotten?.("run-used");
+    expect(memory.memoriesUsedInRun?.("run-used")).toEqual(UNKNOWN);
+  });
+
+  it("lists memories a continued session brought as start context", () => {
+    const memory = port();
+    memory.runBegan?.("run-continued");
+    memory.sessionContinuity?.inherit("run-continued", scopes, {
+      memories: [{ memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(PROJECT_FACT_BODY) }],
+      complete: true,
+    });
+    expect(memory.memoriesUsedInRun?.("run-continued")).toEqual({
+      memories: [{ memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "start" }],
+      partial: false,
+      unavailable: false,
+    });
+  });
+
+  it("says the list is incomplete when memory text reached the run that no digest names", () => {
+    const memory = port();
+    memory.runBegan?.("run-unnamed");
+    memory.sessionContinuity?.inherit("run-unnamed", scopes, { memories: [], complete: false });
+    expect(memory.memoriesUsedInRun?.("run-unnamed")).toEqual({
+      memories: [],
+      partial: true,
+      unavailable: false,
+    });
+  });
+});
+
+describe("CodingRunMemoryLedger knowsUse", () => {
+  const scopes = codingRuntimeProjectMemoryScopes("/repo");
+
+  it("knows a begun or settled run, not a never-seen or dropped one", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.begin("begun");
+    ledger.settle("settled");
+    ledger.record("dropped", scopes, new Map([["m-1" as MemoryId, "d".repeat(64)]]), "start");
+    ledger.forget("dropped");
+    expect(ledger.knowsUse("begun")).toBe(true);
+    expect(ledger.knowsUse("settled")).toBe(true);
+    expect(ledger.knowsUse("never-seen")).toBe(false);
+    expect(ledger.knowsUse("dropped")).toBe(false);
+  });
+
+  it("knows no untouched run once a dropped run's marker gave way", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.begin("begun");
+    for (let run = 0; run <= 1024; run += 1) {
+      ledger.record(
+        `dropped-${String(run)}`,
+        scopes,
+        new Map([["m-1" as MemoryId, "d".repeat(64)]]),
+        "start",
+      );
+      ledger.forget(`dropped-${String(run)}`);
+    }
+    expect(ledger.knowsUse("begun")).toBe(false);
+  });
+
+  it("forgets the oldest begun run beyond 1024", () => {
+    const ledger = new CodingRunMemoryLedger();
+    for (let run = 0; run <= 1024; run += 1) ledger.begin(`run-${String(run)}`);
+    expect(ledger.knowsUse("run-0")).toBe(false);
+    expect(ledger.knowsUse("run-1")).toBe(true);
+    expect(ledger.knowsUse("run-1024")).toBe(true);
+  });
+});
+
 // #4698 review: memory text is decided again at the send boundary (the deferred first prompt, the
 // recall's final response), with the rule a continued session's text is checked with.
 describe("admitting memory text at the send boundary", () => {
@@ -669,7 +778,7 @@ describe("CodingRunMemoryLedger", () => {
       memories: [inherited, { memoryId: "m-0", bodySha256: "d".repeat(64) }],
       complete: true,
     });
-    // Inherited text alone is not a use the person's run list shows.
+    // Inherited text is not one of the run's own uses; the port lists it as start context.
     expect([...(ledger.run("run-2")?.used.keys() ?? [])]).toEqual(["m-0"]);
   });
 

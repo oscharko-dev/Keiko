@@ -1852,6 +1852,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.memories.summaryPartial": "Genutzte Erinnerungen ({count}+)",
   "codingWorkbench.memories.partial":
     "Der Lauf hat mehr Erinnerungen genutzt, als diese Liste festhält; hier stehen die ersten {count}.",
+  "codingWorkbench.memories.unavailable":
+    "Keiko kann die Erinnerungen, die dieser Lauf genutzt hat, nicht mehr auflisten.",
+  "codingWorkbench.memories.unlisted":
+    "Dieser Lauf hat Erinnerungen genutzt, die diese Liste nicht zeigen kann.",
   "codingWorkbench.memories.viaStart": "Zum Start",
   "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
   "codingWorkbench.mcp.status.connected": "Verbunden",

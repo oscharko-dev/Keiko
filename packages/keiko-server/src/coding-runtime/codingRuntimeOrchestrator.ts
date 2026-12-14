@@ -3598,7 +3598,13 @@ export class CodingRuntimeOrchestrator {
    * keyed by run id and shared, and the route resolves the run before it asks.
    */
   memoriesUsed(runId: string): CodingWorkbenchRunMemoriesUsed {
-    return this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? { memories: [], partial: false };
+    return (
+      this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? {
+        memories: [],
+        partial: false,
+        unavailable: false,
+      }
+    );
   }
 
   decideApproval(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
@@ -5497,6 +5503,8 @@ export class CodingRuntimeOrchestrator {
       return this.refuseStartScope({ gap: "workspace-selecting" }, correlationId);
     }
     const runId = this.newRunId();
+    // Every run is known to the memory list from its first moment, memory or not (#4698 review).
+    this.deps.projectMemory?.runBegan?.(runId);
     const claim = this.deps.claimContinuingTask;
     const releaseTask = taskId === undefined ? undefined : claim?.(taskId, runId);
     if (taskId !== undefined && claim !== undefined && releaseTask === undefined)

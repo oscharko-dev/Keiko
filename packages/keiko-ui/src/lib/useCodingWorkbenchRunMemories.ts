@@ -18,9 +18,18 @@ export interface CodingWorkbenchRunMemoriesView {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   /** The run used more memories than the server keeps for it: the list is not the whole count. */
   readonly partial: boolean;
+  /**
+   * The server no longer knows which memories the run used (it ran before a restart, or its record
+   * gave way): the empty list then does not mean the run used no memory.
+   */
+  readonly unavailable: boolean;
 }
 
-const NONE: CodingWorkbenchRunMemoriesView = Object.freeze({ memories: [], partial: false });
+const NONE: CodingWorkbenchRunMemoriesView = Object.freeze({
+  memories: [],
+  partial: false,
+  unavailable: false,
+});
 
 /**
  * How often a displayed list is confirmed again with the server. A change made in another tab or
@@ -84,6 +93,11 @@ function useExpired(confirmedAt: number): boolean {
     };
   }, [confirmedAt]);
   return expiredAt === confirmedAt;
+}
+
+/** Whether the view shows anything: entries, or the line an unknown or unlisted use shows. */
+function showsSomething(view: CodingWorkbenchRunMemoriesView): boolean {
+  return view.memories.length > 0 || view.unavailable || view.partial;
 }
 
 const UNREAD = Object.freeze({ key: undefined, view: NONE, failures: 0, confirmedAt: 0 });
@@ -162,8 +176,9 @@ export function useCodingWorkbenchRunMemories(input: {
   const current = key !== undefined && read.key === key;
   const expired = useExpired(read.confirmedAt);
   const shown = current && !expired ? read.view : NONE;
-  // Confirmation continues while the read list has entries, also once it expired from view.
-  const tick = useRevalidationTick(current && read.view.memories.length > 0);
+  // Confirmation continues while the read view shows anything (entries, or the line an empty list
+  // shows when it does not mean "none"), also once it expired from view.
+  const tick = useRevalidationTick(current && showsSomething(read.view));
   const retry = useRetryTick(current ? read.failures : 0);
 
   useEffect(() => {
@@ -233,7 +248,11 @@ async function readRunMemories(
       () => fetchCodingWorkbenchRunMemories(runId, { signal }),
       signal,
     );
-    return { memories: payload.memories ?? [], partial: payload.partial === true };
+    return {
+      memories: payload.memories ?? [],
+      partial: payload.partial === true,
+      unavailable: payload.unavailable === true,
+    };
   } catch (error) {
     if (superseded.aborted) return undefined;
     reportClientDiagnostic(`[keiko] run memories read failed: ${clientErrorSummary(error)}`, {

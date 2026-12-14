@@ -926,12 +926,22 @@ export interface CodingWorkbenchRunMemoriesChannelPayload {
   readonly memories?: readonly CodingWorkbenchRunMemoryEntry[] | undefined;
   /** True when the run used more memories than the list keeps: the list is not the whole count. */
   readonly partial?: true | undefined;
+  /**
+   * True when Keiko no longer knows which memories the run used (it ran before a restart, or its
+   * record gave way): an empty list then never reads as "the run used no memory". Only beside an
+   * empty list.
+   */
+  readonly unavailable?: true | undefined;
 }
 
-/** The memories a run used as the server reads them now, and whether the list is cut. */
+/**
+ * The memories a run used as the server reads them now, whether the list is cut, and whether the
+ * server still knows the run's memory use at all.
+ */
 export interface CodingWorkbenchRunMemoriesUsed {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial: boolean;
+  readonly unavailable: boolean;
 }
 
 /** The managed MCP server through which a run recalls MemoriaViva mid-run. */
@@ -972,20 +982,39 @@ export function parseCodingWorkbenchRunMemoriesChannelPayload(
 function unpairedRunMemoriesPayload(
   payload: Record<string, unknown>,
 ): CodingWorkbenchRunMemoriesChannelPayload | undefined {
-  return payload.memories === undefined && payload.partial === undefined
+  return payload.memories === undefined &&
+    payload.partial === undefined &&
+    payload.unavailable === undefined
     ? { session: "unpaired" }
     : undefined;
 }
 
-// `partial` is only ever `true`, and only beside a list it qualifies.
+// `partial` and `unavailable` are only ever `true`, and only beside a list they qualify:
+// `unavailable` only beside an empty list and never with `partial`.
 function activeRunMemoriesPayload(
   payload: Record<string, unknown>,
 ): CodingWorkbenchRunMemoriesChannelPayload | undefined {
-  const { memories, partial } = payload;
-  if (partial !== undefined && partial !== true) return undefined;
-  if (memories === undefined) return partial === undefined ? { session: "active" } : undefined;
+  const { memories, partial, unavailable } = payload;
+  if (!isAbsentOrTrue(partial) || !isAbsentOrTrue(unavailable)) return undefined;
+  if (memories === undefined) {
+    return partial === undefined && unavailable === undefined ? { session: "active" } : undefined;
+  }
   if (!Array.isArray(memories) || !memories.every(isRunMemoryEntry)) return undefined;
+  if (unavailable === true) return unavailableRunMemoriesPayload(memories, partial);
   return { session: "active", memories, ...(partial === true ? { partial: true } : {}) };
+}
+
+function isAbsentOrTrue(flag: unknown): boolean {
+  return flag === undefined || flag === true;
+}
+
+function unavailableRunMemoriesPayload(
+  memories: readonly CodingWorkbenchRunMemoryEntry[],
+  partial: unknown,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  return memories.length === 0 && partial === undefined
+    ? { session: "active", memories: [], unavailable: true }
+    : undefined;
 }
 
 const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;

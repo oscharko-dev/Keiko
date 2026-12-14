@@ -2043,6 +2043,33 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(settled).toEqual(["run-1"]);
   });
 
+  // #4698 review: every run is known to the memory list from its first moment, so a run that
+  // received no memory reads as "none", while a run the list never saw reads as unknown.
+  it("tells the memory list a run began before it asks for the run's memory, memory off too", async () => {
+    const events: string[] = [];
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: ({ runId }) => {
+          events.push(`context:${runId}`);
+          return Promise.resolve({ text: "", includedMemoryIds: [] });
+        },
+        runBegan: (runId) => events.push(`began:${runId}`),
+      },
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(events).toEqual(["began:run-1", "context:run-1"]);
+    await f.orchestrator.stop("run-1", { requestId: "run-1" });
+    expect(
+      await f.orchestrator.start({
+        ...start,
+        requestId: "req-2",
+        projectMemory: { enabled: false },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(events).toEqual(["began:run-1", "context:run-1", "began:run-2"]);
+  });
+
   // #4698 review: building the prompt's text is not delivering it. A producer that refuses the
   // first prompt received nothing, so its memories are never recorded as used.
   it("records no project memory use when the runtime refuses the first prompt", async () => {

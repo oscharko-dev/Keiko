@@ -36,7 +36,9 @@ export function runMemoriesRefreshSignal(
 
 /**
  * MemoriaViva in the Workbench: the memories this run used, so the person can see what the run
- * knew about them and the repository. Nothing shows while memory is off or the run used none.
+ * knew about them and the repository. Nothing shows while memory is off or the run used none; a
+ * run whose memory use Keiko no longer knows, or whose used memories the list cannot show, says so
+ * instead of looking like a run that used none (#4698 review).
  */
 export function CodingWorkbenchRunMemories({
   runId,
@@ -45,21 +47,24 @@ export function CodingWorkbenchRunMemories({
   readonly runId: string | undefined;
   readonly refresh: string | undefined;
 }): ReactNode {
-  const { memories, partial } = useCodingWorkbenchRunMemories({ runId, refresh });
-  return <RunMemoriesView memories={memories} partial={partial} />;
+  const { memories, partial, unavailable } = useCodingWorkbenchRunMemories({ runId, refresh });
+  return <RunMemoriesView memories={memories} partial={partial} unavailable={unavailable} />;
 }
 
 export function RunMemoriesView({
   memories,
   partial = false,
+  unavailable = false,
 }: {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial?: boolean;
+  readonly unavailable?: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // One id per Workbench: parallel Workbenches render this disclosure side by side.
   const labelId = useWorkbenchDomId()(MEMORIES_LABEL_ID);
-  if (memories.length === 0) return null;
+  if (memories.length === 0)
+    return <UnlistedRunMemories partial={partial} unavailable={unavailable} />;
   return (
     <details className={styles["cmp-skills-disclosure"]}>
       <summary className={styles["cmp-skills-summary"]} id={labelId}>
@@ -90,5 +95,24 @@ export function RunMemoriesView({
         ))}
       </ul>
     </details>
+  );
+}
+
+/** The one line an empty list shows when it does not mean the run used no memory. */
+function UnlistedRunMemories({
+  partial,
+  unavailable,
+}: {
+  readonly partial: boolean;
+  readonly unavailable: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (!unavailable && !partial) return null;
+  return (
+    <p className={styles["cmp-skills-unavailable"]}>
+      {t(
+        unavailable ? "codingWorkbench.memories.unavailable" : "codingWorkbench.memories.unlisted",
+      )}
+    </p>
   );
 }

@@ -35,6 +35,18 @@ describe("CodingWorkbenchRunMemories (MemoriaViva in the Workbench)", () => {
     ).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  // #4698 review: an empty list the server cannot vouch for never reads as "the run used none".
+  it("says when Keiko no longer knows which memories the run used", async () => {
+    const { container } = render(<RunMemoriesView memories={[]} unavailable />);
+    expect(screen.getByText("Keiko can no longer list the memories this run used.")).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("says when the run used memories the list cannot show", () => {
+    render(<RunMemoriesView memories={[]} partial />);
+    expect(screen.getByText("This run used memories that this list cannot show.")).toBeVisible();
+  });
 });
 
 describe("runMemoriesRefreshSignal", () => {

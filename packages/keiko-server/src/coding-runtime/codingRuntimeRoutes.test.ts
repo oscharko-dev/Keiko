@@ -296,7 +296,7 @@ function runtime(
         : undefined,
     researchGrant: (runId: string) => (runId === "run-1" ? researchGrant : undefined),
     approvedSkills: (runId: string) => (runId === "run-1" ? approvedSkills : undefined),
-    memoriesUsed: () => ({ memories: [], partial: false }),
+    memoriesUsed: () => ({ memories: [], partial: false, unavailable: false }),
     pendingApprovalReview: (runId: string) =>
       runId === "run-1"
         ? {
@@ -945,7 +945,7 @@ describe("coding runtime routes", () => {
     const entry = { memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "recall" };
     const cut = runtime({ codingAppSessionChannel: session.channel });
     Object.assign(cut.codingRuntimeOrchestrator as object, {
-      memoriesUsed: () => ({ memories: [entry], partial: true }),
+      memoriesUsed: () => ({ memories: [entry], partial: true, unavailable: false }),
     });
     expect(
       await handleCodingRuntimeMemories(
@@ -953,6 +953,17 @@ describe("coding runtime routes", () => {
         cut,
       ),
     ).toEqual({ status: 200, body: { session: "active", memories: [entry], partial: true } });
+    // A run whose memory use the server no longer knows says so beside its empty list.
+    const unknown = runtime({ codingAppSessionChannel: session.channel });
+    Object.assign(unknown.codingRuntimeOrchestrator as object, {
+      memoriesUsed: () => ({ memories: [], partial: false, unavailable: true }),
+    });
+    expect(
+      await handleCodingRuntimeMemories(
+        context("", { runId: "run-1" }, route, session.cookie),
+        unknown,
+      ),
+    ).toEqual({ status: 200, body: { session: "active", memories: [], unavailable: true } });
     expect(
       await handleCodingRuntimeMemories(
         context("", { runId: "run-404" }, route, session.cookie),
