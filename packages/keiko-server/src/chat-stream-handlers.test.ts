@@ -1448,9 +1448,14 @@ describe("desktop chat SSE streaming handler", () => {
 
   // #4698 review: a slow gateway resends the turn's prompt on every outage retry. A memory the
   // person forgets while the answer waits leaves the next attempt, and the turn still answers.
-  it.each(["buffered", "streamed"] as const)(
-    "leaves a memory forgotten while a %s turn waits out of the next attempt",
-    async (mode) => {
+  it.each([
+    ["buffered", "forgotten"],
+    ["streamed", "forgotten"],
+    ["buffered", "switched-off"],
+    ["streamed", "switched-off"],
+  ] as const)(
+    "leaves memory out of a %s turn's next attempt once it is %s while the turn waits",
+    async (mode, change) => {
       const memoryDir = join(tmp, `attempt-refresh-${mode}`);
       mkdirSync(memoryDir);
       const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -1464,7 +1469,9 @@ describe("desktop chat SSE streaming handler", () => {
           request.refreshAttemptMessages ??
           ((messages): GatewayCallRequest["messages"] => messages);
         sent.push(JSON.stringify(refresh(request.messages)));
-        memoryVault.updateMemory(original.id, { status: "forgotten" }, Date.now());
+        if (change === "forgotten")
+          memoryVault.updateMemory(original.id, { status: "forgotten" }, Date.now());
+        else store.writeMemoryPersonSetting(false);
         sent.push(JSON.stringify(refresh(request.messages)));
       };
       const model: ModelPort = {
@@ -1501,7 +1508,9 @@ describe("desktop chat SSE streaming handler", () => {
         expect(answer).toContain("Answer after the wait.");
         // The answer's disclosure follows what the later attempt could still send.
         expect(answer).not.toContain(fact);
+        if (change === "switched-off") expect(answer).toContain('"enabled":false');
       } finally {
+        store.writeMemoryPersonSetting(true);
         memoryVault.close();
       }
     },
@@ -1556,7 +1565,9 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
-  it("withdraws the provider attempt grant when memory is switched off before a retry", async () => {
+  // #4698 review: a retry after Memory was switched off goes out without the memory (relocated from
+  // a refused attempt grant: the invariant is that no memory text reaches that retry).
+  it("sends a retry without memory once memory is switched off before it", async () => {
     const memoryDir = join(tmp, "retry-memory-switch");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -1578,16 +1589,15 @@ describe("desktop chat SSE streaming handler", () => {
         ),
         deps(model, { memoryVault }),
       );
-      expect(JSON.stringify(recorded.request?.messages)).toContain(fact);
-      const admit = recorded.request?.attemptAdmission;
-      if (admit === undefined)
-        throw new Error("expected an admission check on the provider request");
-      const attempt = { promptTokens: 25, maxOutputTokens: 10 };
-      const first = admit(attempt);
-      expect(first).toBeDefined();
+      const sent = recorded.request;
+      const refresh = sent?.refreshAttemptMessages;
+      if (sent === undefined || refresh === undefined)
+        throw new Error("expected a per-attempt refresh on the provider request");
+      expect(JSON.stringify(refresh(sent.messages))).toContain(fact);
       store.writeMemoryPersonSetting(false);
-      expect(() => admit(attempt)).toThrow("Memory was switched off.");
+      expect(JSON.stringify(refresh(sent.messages))).not.toContain(fact);
     } finally {
+      store.writeMemoryPersonSetting(true);
       memoryVault.close();
     }
   });

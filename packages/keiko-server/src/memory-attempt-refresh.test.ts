@@ -30,7 +30,11 @@ import {
   CONVERSATION_USER_BLOCK_HEADER,
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
-import { memoryResultStillHeld, withMemoryAttemptRefresh } from "./memory-attempt-refresh.js";
+import {
+  memoryResultStillHeld,
+  memoryWithdrawnFromTurn,
+  withMemoryAttemptRefresh,
+} from "./memory-attempt-refresh.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 const FIRST = "The deploy window is Tuesday morning.";
@@ -356,14 +360,20 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     );
   });
 
-  it("lets the turn's Memory-off refusal win over leaving memories out", () => {
+  it("leaves all of the turn's memory out once Memory is switched off while it waits", () => {
     accepted("mem-a", FIRST);
-    const memory = memoryResult([entry("mem-a", FIRST)]);
-    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory), () => {
-      throw new Error("Memory was switched off.");
-    });
-    forget("mem-a");
-    expect(() => attempt(request)).toThrow("Memory was switched off.");
+    accepted("mem-p", PROFILE);
+    const memory = memoryResult([entry("mem-a", FIRST)], [{ memoryId: "mem-p", text: PROFILE }]);
+    let off = false;
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory), () => off);
+    expect(attempt(request)).toBe(request.messages);
+    expect(memoryWithdrawnFromTurn(memory)).toBe(false);
+    off = true;
+    const sent = attempt(request);
+    expect(sent[0]?.content).toBe("System.");
+    expect(sent[1]?.content).toBe(`${CONVERSATION_USER_BLOCK_HEADER}\n${DRAFT}`);
+    expect(memoryWithdrawnFromTurn(memory)).toBe(true);
+    expect(memoryResultStillHeld(vault, memory).context.memories).toEqual([]);
   });
 
   it("leaves a memory out once a value it replaced changes", () => {
