@@ -7334,7 +7334,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Choose Rename and give the task a clear title of up to 100 characters.",
   "help.topic.codingHistory.step4.title": "Export",
   "help.topic.codingHistory.step4.body":
-    "Export as JSON or Export as Markdown saves a redacted copy on your computer. Nothing is uploaded.",
+    "Export JSON or Export Markdown saves a redacted copy on your computer. Nothing is uploaded.",
   "help.topic.codingHistory.step5.title": "Import",
   "help.topic.codingHistory.step5.body":
     "Import task reads a Keiko JSON export or an OpenCode transcript into the open workspace. Refresh reloads the list.",
@@ -7407,7 +7407,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Nothing in this window is saved; Clear or closing the window discards it. To ground the prompt in files, connect a Files window.",
   "help.topic.coding.title": "Working in the Coding Workbench",
   "help.topic.coding.lead":
-    "The Coding Workbench gives a coding agent a task in a repository or folder you choose. The mode you pick decides what the agent may do without asking; you review its approvals, changes and outcome.",
+    "The Coding Workbench gives a coding agent a task in a repository or folder you choose. The mode you pick decides what the agent may do without asking; you answer its requests and review the changes and the outcome.",
   "help.topic.coding.step1.title": "Bind the workspace",
   "help.topic.coding.step1.body":
     "Under Code setup choose the repository and the branch, then choose Bind workspace.",
@@ -7484,13 +7484,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.localKnowledge.step1.caption": "Local Knowledge with a Knowledge Pod",
   "help.topic.localKnowledge.step2.title": "Connect a source",
   "help.topic.localKnowledge.step2.body":
-    "Under Connect knowledge source choose a folder or documents and choose Connect.",
+    "Under Connect source choose a folder or documents and choose Connect.",
   "help.topic.localKnowledge.step3.title": "Index",
   "help.topic.localKnowledge.step3.body":
     "Choose Index now. The state shows Ready once the pod can be used.",
   "help.topic.localKnowledge.step4.title": "Combine pods",
   "help.topic.localKnowledge.step4.body":
-    "Create a Knowledge Pod Set to use several pods together, or add a pod to the workspace as a card.",
+    "Create a Knowledge Pod Set to use several pods together, or place a pod in the workspace as a card with Add to workspace.",
   "help.topic.localKnowledge.step5.title": "Use it as a source",
   "help.topic.localKnowledge.step5.body":
     "In a Chat choose the pod as a source. In the Knowledge Pod window pick it from the source list.",
@@ -7513,7 +7513,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Click a screen to open it in a Figma view. There you can inspect or copy its JSON, or drag it out as a separate JSON or image window.",
   "help.topic.figma.step5.title": "Use it as a source",
   "help.topic.figma.step5.body":
-    "Choose Add to workspace to make a screen a Quality Intelligence source. Snapshot again captures the current state of the board.",
+    "Choose Add to workspace to make a screen a Quality Intelligence source. Re-snapshot captures the current state of the board.",
   "help.topic.figma.note":
     "Keiko needs a read-only Figma access token, which you enter in the model gateway setup. The token stays on the server and never reaches the page. Generated code is only a proposal and is never applied automatically.",
   "help.topic.settings.title": "Setting up Keiko",
@@ -7528,7 +7528,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "On the MCP tab add MCP servers or import them as JSON. Chat and the Coding Workbench can then use them.",
   "help.topic.settings.step3.title": "Adjust general options",
   "help.topic.settings.step3.body":
-    "On the General tab choose the language, the assistant voice, the workspace background and how updates are handled.",
+    "On the General tab choose the language, the assistant voice, the workspace wallpaper and how updates are handled.",
   "help.topic.settings.step4.title": "Set up the editor",
   "help.topic.settings.step4.body":
     "The Editor, Languages and Debugging tabs hold editor settings, keyboard shortcuts, snippets, language servers and debugging.",
