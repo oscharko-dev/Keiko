@@ -244,6 +244,36 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(result.current.jiraPodId).toBe(READY_POD);
   });
 
+  it("keeps a dropped pick dropped when a later read lists the Pod again", async () => {
+    let pods = [pod(READY_POD, "Acme Jira")];
+    const list = vi.fn(() => Promise.resolve(pods));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    pods = [];
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.jiraPodId).toBeUndefined());
+    pods = [pod(READY_POD, "Acme Jira")];
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    expect(result.current.jiraPodId).toBeUndefined();
+  });
+
+  it("keeps a grant dropped by a failed read off once the list is ready again", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    act(() => result.current.menu.onJiraAdministrationChange?.(true));
+    list.mockRejectedValueOnce(new Error("Synthetic listing unavailable"));
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.menu.failed).toBe(true));
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.menu.failed).toBe(false));
+    expect(result.current.jiraPodId).toBe(READY_POD);
+    expect(result.current.connectorScopes).toBeUndefined();
+  });
+
   it("drops a pick that a list read without failure no longer names", async () => {
     let pods = [pod(READY_POD, "Acme Jira")];
     const list = vi.fn(() => Promise.resolve(pods));
@@ -425,6 +455,16 @@ describe("a Jira or GitHub Pod pick filled from a recovered run", () => {
     await waitFor(() => expect(github.list).toHaveBeenCalled());
     await waitFor(() => expect(result.current.githubPodId).toBeUndefined());
     expect(result.current.jiraPodId).toBe(READY_POD);
+  });
+
+  it("keeps a dropped GitHub pick dropped when a later read lists the Pod again", async () => {
+    github.list.mockResolvedValueOnce([]).mockResolvedValue([gitHubPod(true)]);
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(answered([])));
+    act(() => result.current.seed(SELECTION));
+    await waitFor(() => expect(result.current.githubPodId).toBeUndefined());
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.menu.github?.pods).toHaveLength(1));
+    expect(result.current.githubPodId).toBeUndefined();
   });
 
   it("drops a held administration grant once a read shows its Pod not ready", async () => {

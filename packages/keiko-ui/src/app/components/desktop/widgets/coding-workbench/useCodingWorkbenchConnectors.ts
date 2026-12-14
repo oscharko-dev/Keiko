@@ -33,10 +33,25 @@ interface PodList {
   readonly pods: readonly PodChoice[];
 }
 
-/** A new pick needs a list that was read and offers the Pod as ready; clearing is always allowed. */
+/** A new pick needs the shown list to offer the Pod as ready; clearing is always allowed. */
 function admitsNewPick(list: PodList, podId: string | null): boolean {
   if (podId === null) return true;
-  return !list.loading && !list.failed && list.pods.some((pod) => pod.id === podId && pod.ready);
+  return list.pods.some((pod) => pod.id === podId && pod.ready);
+}
+
+/**
+ * The stored pick under `heldPick`: once a read list drops it, the stored pick is cleared too, so a
+ * Pod that a later read lists again never comes back unseen.
+ */
+function useHeldPick(
+  list: PodList,
+): readonly [string | undefined, (podId: string | undefined) => void] {
+  const [picked, setPicked] = useState<string>();
+  const held = heldPick(picked, list);
+  useEffect(() => {
+    if (picked !== undefined && held === undefined) setPicked(undefined);
+  }, [picked, held]);
+  return [held, setPicked];
 }
 
 function useGitHubRunSelection(): {
@@ -46,16 +61,16 @@ function useGitHubRunSelection(): {
 } {
   // Read at once, like the Jira list: a pick filled from a recovered run is judged by a read list.
   const catalog = useGitHubPodsCatalog(true);
-  const [picked, setPicked] = useState<string>();
   const list: PodList = {
     loading: catalog.loading,
     failed: catalog.failed,
     pods: gitHubPodChoices(catalog.pods),
   };
+  const [boundPodId, setPicked] = useHeldPick(list);
   return {
     menu: {
       pods: list.pods,
-      boundPodId: heldPick(picked, list),
+      boundPodId,
       loading: catalog.loading,
       failed: catalog.failed,
       onChange: (podId): void => {
@@ -95,11 +110,10 @@ function useJiraRunSelection(list: typeof listAtlassianConnectors): {
   readonly jiraPodId: string | undefined;
   readonly jiraAdministrationEnabled: boolean;
   readonly setAdministrationPodId: (podId: string | undefined) => void;
-  readonly setPicked: (podId: string) => void;
+  readonly setPicked: (podId: string | undefined) => void;
 } {
   const catalog = usePodChoices(list, true);
-  const [picked, setPicked] = useState("");
-  const jiraPodId = heldPick(picked === "" ? undefined : picked, catalog);
+  const [jiraPodId, setPicked] = useHeldPick(catalog);
   const [jiraAdministrationEnabled, setAdministrationPodId] = useJiraAdministration(
     catalog,
     jiraPodId,
@@ -115,7 +129,7 @@ function administrationPodOf(selection: CodingWorkbenchRunStartSelection): strin
 }
 
 interface ConnectorSetters {
-  readonly setPicked: (podId: string) => void;
+  readonly setPicked: (podId: string | undefined) => void;
   readonly setAdministrationPodId: (podId: string | undefined) => void;
   readonly github: { readonly seed: (podId: string | null) => void };
   readonly knowledge: {
@@ -129,7 +143,7 @@ function selectionSeeder(
   setters: ConnectorSetters,
 ): (selection: CodingWorkbenchRunStartSelection) => void {
   return (selection) => {
-    setters.setPicked(selection.jiraPodId ?? "");
+    setters.setPicked(selection.jiraPodId ?? undefined);
     setters.setAdministrationPodId(administrationPodOf(selection));
     setters.github.seed(selection.githubPodId);
     setters.knowledge.seed(selection.knowledgeScopes);
@@ -201,7 +215,7 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       onPodChange: (podId): void => {
         if (!admitsNewPick(catalog, podId)) return;
         setAdministrationPodId(undefined);
-        setPicked(podId ?? "");
+        setPicked(podId ?? undefined);
       },
       onOpen: (): void => {
         for (const source of [servers, catalog, github, knowledge]) source.reload();

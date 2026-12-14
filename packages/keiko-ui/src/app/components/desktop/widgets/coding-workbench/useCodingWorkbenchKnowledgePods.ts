@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CodingWorkbenchKnowledgeScope } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
@@ -100,6 +100,11 @@ export function useCodingWorkbenchKnowledgePods(): {
   // before a first read, every pick stays chosen and goes to the server, which judges it (#4698).
   const read = catalog.loaded && !catalog.loading && !failed;
   const shown = read ? picked.filter((key) => pods.some((pod) => pod.id === key)) : picked;
+  // A pick a read list dropped is cleared for good, so a Pod listed again never returns unseen.
+  const dropped = picked.length !== shown.length;
+  useEffect(() => {
+    if (dropped) setPicked(shown);
+  }, [dropped, shown]);
   const selected = shown.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
   const held = shown.filter((key) => !selected.includes(key));
   return {

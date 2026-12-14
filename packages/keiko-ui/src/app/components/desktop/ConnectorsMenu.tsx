@@ -260,7 +260,7 @@ function PodSwitches(props: PodSwitchesProps): ReactNode {
       {props.pods.length === 0 && !props.loading && !unknownBound ? (
         <p className={styles.cmpEmpty}>{props.emptyLabel}</p>
       ) : null}
-      {unknownBound && !props.loading ? (
+      {unknownBound && !(props.loading && props.pods.length === 0) ? (
         <SwitchRow
           label={props.unavailableLabel}
           checked
@@ -359,6 +359,35 @@ function KnowledgePodHelp({
   );
 }
 
+// A chosen Pod the list cannot show (not read yet, or failed) stays chosen and removable, so it
+// never goes to the server unseen (#4698). Only a first load with nothing listed hides it.
+function HeldKnowledgePods({
+  menu,
+  chosen,
+  busy,
+}: {
+  readonly menu: KnowledgePodSelectionMenu;
+  readonly chosen: ReadonlySet<string>;
+  readonly busy: boolean;
+}): ReactNode {
+  const t = useTranslate();
+  if (menu.loading && menu.pods.length === 0) return null;
+  const unlisted = [...chosen].filter((key) => !menu.pods.some((pod) => pod.id === key));
+  const label = t("chat.connectors.knowledgeUnavailable");
+  return unlisted.map((key, index) => (
+    <SwitchRow
+      key={key}
+      label={unlisted.length === 1 ? label : `${label} ${String(index + 1)}`}
+      checked
+      disabled={busy}
+      tone="attention"
+      onToggle={() => {
+        menu.onToggle(key, false);
+      }}
+    />
+  ));
+}
+
 function KnowledgePodSection({
   menu,
   busy,
@@ -402,24 +431,7 @@ function KnowledgePodSection({
           />
         );
       })}
-      {menu.loading
-        ? null
-        : [...chosen]
-            .filter((key) => !menu.pods.some((pod) => pod.id === key))
-            .map((key) => (
-              // A chosen Pod the list cannot show (not read, or failed) stays chosen and
-              // removable, so it never goes to the server unseen (#4698).
-              <SwitchRow
-                key={key}
-                label={t("chat.connectors.knowledgeUnavailable")}
-                checked
-                disabled={busy}
-                tone="attention"
-                onToggle={() => {
-                  menu.onToggle(key, false);
-                }}
-              />
-            ))}
+      <HeldKnowledgePods menu={menu} chosen={chosen} busy={busy} />
       {menu.pods.length === 0 ? null : (
         <KnowledgePodHelp id={helpId} atLimit={atLimit} limit={menu.limit} />
       )}

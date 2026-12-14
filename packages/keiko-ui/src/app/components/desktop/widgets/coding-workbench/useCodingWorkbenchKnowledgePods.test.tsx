@@ -268,4 +268,14 @@ describe("a Knowledge Pod pick filled from a recovered run", () => {
     act(() => result.current.seed(SEEDED));
     expect(result.current.knowledgeScopes).toEqual([{ kind: "capsule", capsuleId: "specs" }]);
   });
+
+  it("keeps a dropped pick dropped when a later read lists the Pod again", () => {
+    mocks.catalog = { ...mocks.catalog, capsules: [], capsuleSets: [] };
+    const { result, rerender } = renderHook(() => useCodingWorkbenchKnowledgePods());
+    act(() => result.current.seed([{ kind: "capsule", capsuleId: "specs" }]));
+    expect(result.current.knowledgeScopes).toBeUndefined();
+    mocks.catalog = { ...mocks.catalog, capsules: [capsule("specs")] };
+    rerender();
+    expect(result.current.knowledgeScopes).toBeUndefined();
+  });
 });
