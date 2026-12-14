@@ -70,9 +70,12 @@ export class CodingRunLivenessWatches {
     };
   }
 
-  /** Re-checks every watch; one whose run no longer holds its authority ends. */
+  /**
+   * Re-checks every watch; one whose run no longer holds its authority ends. An ended watch removes
+   * itself during the loop, which a Set's iteration tolerates.
+   */
   public check(): void {
-    for (const check of [...this.#checks]) check();
+    for (const check of this.#checks) check();
   }
 
   /** How many watches are open now; for tests. */
