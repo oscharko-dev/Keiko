@@ -472,6 +472,11 @@ export interface AdapterDeps {
    */
   readonly compatibilityCallScope?: object | undefined;
   readonly now?: (() => number) | undefined;
+  /**
+   * The clock a tool offer's lifetime is read on: the gateway call's own, which leaves out the time
+   * a caller held the call's sends (#4698 review). Absent, `now`.
+   */
+  readonly catalogNow?: (() => number) | undefined;
   // Activity-log sink (ADR-0019: a local port, see `observability.ts`). Unset means no-op.
   readonly log?: ModelGatewayLogSink | undefined;
   // The enclosing operation's correlation id, stamped on every line this adapter produces —
@@ -2064,10 +2069,12 @@ function streamTextLanes(read: StreamRead, report: StreamReport): StreamTextLane
 export class OpenAiAdapter implements ProviderAdapter {
   readonly attemptAdmissionBoundary = "transport";
   private readonly now: () => number;
+  private readonly catalogNow: () => number;
   private readonly log: ModelGatewayLogSink;
 
   constructor(private readonly deps: AdapterDeps) {
     this.now = deps.now ?? Date.now;
+    this.catalogNow = deps.catalogNow ?? this.now;
     this.log = withCorrelationId(
       resolveLogSink(deps.log),
       deps.logContext?.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
@@ -2092,7 +2099,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.now, this.log);
+    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
     const toolRequest = {
       ...request,
       tools: catalog.tools.length === 0 ? undefined : catalog.tools,
@@ -2147,7 +2154,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.now, this.log);
+    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
     const dispatched = await this.dispatchCompatibleStream(
       { ...request, tools: catalog.tools.length === 0 ? undefined : catalog.tools },
       config,

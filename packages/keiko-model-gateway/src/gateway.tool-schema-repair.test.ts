@@ -1085,3 +1085,81 @@ describe("Gateway tool-schema repair under a held send gate (#4698 review)", () 
     }
   });
 });
+
+// #4698 review: a tool offer lives on the call's own clock, which leaves out the time a caller held
+// the call's sends, so a call held far past its offer's lifetime binds its tool calls after Resume.
+describe("tool offers of a call held past their lifetime (#4698 review)", () => {
+  const validSearch = {
+    mode: "literal",
+    query: "formatter",
+    maxResults: 5,
+    caseSensitive: false,
+    excludeGlobs: [],
+    includeGlobs: [],
+  };
+
+  async function heldPastOffer(
+    stream: boolean,
+    holdAt: number,
+  ): Promise<{ readonly calls: number; readonly rejected: number }> {
+    let current = NOW;
+    const advancing: Clock = {
+      now: (): number => current,
+      sleep: (ms): Promise<void> => {
+        current += ms;
+        return Promise.resolve();
+      },
+    };
+    let reads = 0;
+    let held = false;
+    const gate: GatewaySendGate = {
+      held: (): boolean => {
+        reads += 1;
+        if (reads === holdAt) held = true;
+        return held;
+      },
+      released: (): Promise<void> => {
+        current += 2 * 60 * 60 * 1000;
+        held = false;
+        return Promise.resolve();
+      },
+    };
+    const events: ModelGatewayLogEvent[] = [];
+    const gateway = new Gateway(config(), {
+      clock: advancing,
+      random: (): number => 1,
+      fetchImpl: (): Promise<Response> =>
+        Promise.resolve(
+          stream
+            ? streamedToolCall("call-held-search", "keiko_repository_search", validSearch)
+            : providerResponse("call-held-search", "keiko_repository_search", validSearch),
+        ),
+      log: { write: (event): void => void events.push(event) },
+    });
+    const call: GatewayCallRequest = { ...request(), sendGate: gate };
+    let response: NormalizedResponse | undefined;
+    if (stream) {
+      for await (const chunk of gateway.chatStream({ ...call, stream: true }))
+        if (chunk.type === "done") response = chunk.response;
+    } else {
+      response = await gateway.chat(call);
+    }
+    expect(reads).toBeGreaterThan(holdAt);
+    return {
+      calls: response?.toolCalls.length ?? 0,
+      rejected: events.filter((event) => event.op === "gateway.tool-catalog.rejected").length,
+    };
+  }
+
+  it.each([
+    ["buffered", 1, false],
+    ["buffered", 2, false],
+    ["streamed", 1, true],
+    ["streamed", 2, true],
+  ] as const)(
+    "binds a %s call's tool call after a two-hour hold at gate read %i",
+    async (_case, holdAt, stream) => {
+      await expect(heldPastOffer(stream, holdAt)).resolves.toEqual({ calls: 1, rejected: 0 });
+    },
+  );
+});
