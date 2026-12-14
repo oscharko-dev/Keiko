@@ -211,6 +211,31 @@ describe("CodingRunPauseGate", () => {
     expect(gate.enter("run-00001", run.state, CALL).queued()).toBe(false);
   });
 
+  // #4698 review: a replacement retires the waiting calls of the task it replaced. They end without
+  // a place, so none buffers its body, whether the replacement keeps the run paused, a freed place
+  // reaches them, or they ask for a place only afterwards.
+  it("ends a replaced task's waiting calls without handing them a place", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const waiting = gate.enter("run-00001", run.state, CALL);
+    const waitingReady = waiting.ready(new AbortController().signal);
+    const late = gate.enter("run-00001", run.state, CALL);
+    const mark = gate.mark();
+    const successor = gate.enter("run-00001", run.state, CALL);
+    const successorReady = successor.ready(new AbortController().signal);
+    gate.supersede(mark);
+    await expect(waitingReady).resolves.toBe(false);
+    await expect(late.ready(new AbortController().signal)).resolves.toBe(false);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    // The place a replaced call frees goes to the successor, never to a retired call.
+    passes[0]?.release();
+    await expect(successorReady).resolves.toBe(true);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+  });
+
   // #4698 lab audit: one freed place admits exactly one waiting call, the longest waiting first,
   // so the gate never holds more than its bound while the run is paused.
   it("hands a freed place to exactly one waiting call, first come first served", async () => {

@@ -266,7 +266,7 @@ export class CodingRunPauseGate {
         if (main.released) return false;
         if (main.held || lane.held) return true;
         held.observed = true;
-        const placed = await this.placeFor(state, signal, { main, lane }, probe);
+        const placed = await this.placeFor(state, signal, { main, lane, superseded }, probe);
         held.queuedMs = Math.max(0, state.now() - enteredMs);
         this.record(runId, call, "queued", held.queuedMs);
         return placed;
@@ -295,24 +295,30 @@ export class CodingRunPauseGate {
   private async placeFor(
     state: CodingRunPauseState,
     signal: AbortSignal,
-    tickets: { readonly main: PlaceTicket; readonly lane: PlaceTicket },
+    tickets: {
+      readonly main: PlaceTicket;
+      readonly lane: PlaceTicket;
+      readonly superseded: () => boolean;
+    },
     probe: CodingRunPauseLifecycleProbe | undefined,
   ): Promise<boolean> {
-    const { main, lane } = tickets;
+    const { main, lane, superseded } = tickets;
     const endsInMs = (): number =>
       (state.deadlineMs ?? state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS) - state.now();
     const unbounded = (): boolean => !state.holds();
     if (probe !== undefined && lifecycleSized(probe.declaredBytes)) {
       if (!this.#lifecycle.tryTake(lane, false))
-        await this.#lifecycle.wait(lane, signal, endsInMs(), () => false);
+        await this.#lifecycle.wait(lane, signal, endsInMs(), NEVER_OUTSIDE_BOUND);
       if (!lane.held) return false;
       if (await probe.settlesOnly()) return lane.held;
       // A read message that starts work gives its lane place back at once, so the lane stays free
       // for settling messages; it waits for a main place with its small body read.
       this.#lifecycle.giveBack(lane);
     }
+    // A replaced task's call takes no main place: it ends without reading its body.
+    if (superseded()) return false;
     if (!main.released && !this.#main.tryTake(main, unbounded()))
-      await this.#main.wait(main, signal, endsInMs(), unbounded);
+      await this.#main.wait(main, signal, endsInMs(), { unbounded, retired: superseded });
     return main.held;
   }
 
@@ -476,6 +482,9 @@ export function pauseEndedSettled(
     signal.addEventListener("abort", done, { once: true });
   });
 }
+
+// The lifecycle lane is never opened beyond its bound and retires nobody: settling messages pass.
+const NEVER_OUTSIDE_BOUND = { unbounded: (): boolean => false, retired: (): boolean => false };
 
 function lifecycleSized(declaredBytes: number | undefined): boolean {
   return declaredBytes !== undefined && declaredBytes <= CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES;

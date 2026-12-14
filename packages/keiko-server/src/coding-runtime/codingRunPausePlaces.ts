@@ -20,6 +20,8 @@ interface QueuedPlace {
   readonly ticket: PlaceTicket;
   /** Whether the call may take a place outside the bound now (its run no longer holds). */
   readonly unbounded: () => boolean;
+  /** Whether the call was retired (its task was replaced): it ends without a place, never reads. */
+  readonly retired: () => boolean;
   readonly settle: () => void;
 }
 
@@ -38,20 +40,22 @@ export class PausePlacePool {
 
   /**
    * Waits for a place, handed over by `free` or granted by `wakeUnbounded`. Resolves when the
-   * ticket holds a place, or without one when the caller left or `endsInMs` passed.
+   * ticket holds a place, or without one when the caller left, `endsInMs` passed or the call was
+   * retired (a retired call is never handed a place, so it never buffers a body).
    */
   public wait(
     ticket: PlaceTicket,
     signal: AbortSignal,
     endsInMs: number,
-    unbounded: () => boolean,
+    outcome: { readonly unbounded: () => boolean; readonly retired: () => boolean },
   ): Promise<void> {
     if (ticket.released || ticket.held || signal.aborted) return Promise.resolve();
     return new Promise<void>((resolve) => {
       const wait: { timer?: NodeJS.Timeout } = {};
       const queued: QueuedPlace = {
         ticket,
-        unbounded,
+        unbounded: outcome.unbounded,
+        retired: outcome.retired,
         settle: (): void => {
           clearTimeout(wait.timer);
           signal.removeEventListener("abort", queued.settle);
@@ -87,8 +91,15 @@ export class PausePlacePool {
     if (ticket.held) this.free(ticket);
   }
 
-  /** Every waiting call that may now go outside the bound takes a place at once. */
+  /**
+   * Every waiting call that was retired ends without a place; every other one that may now go
+   * outside the bound takes a place at once.
+   */
   public wakeUnbounded(): void {
+    for (const queued of this.#queue.filter((waiting) => waiting.retired())) {
+      this.dropFromQueue(queued.ticket);
+      queued.settle();
+    }
     for (const queued of this.#queue.filter((waiting) => waiting.unbounded())) {
       this.dropFromQueue(queued.ticket);
       this.grant(queued.ticket);
@@ -109,10 +120,15 @@ export class PausePlacePool {
     this.#places += 1;
   }
 
-  // A freed place goes to exactly one waiting call, the longest waiting first, in the same step.
+  // A freed place goes to exactly one waiting call, the longest waiting first, in the same step; a
+  // retired call on the way ends without it.
   private free(ticket: PlaceTicket): void {
     ticket.held = false;
-    const next = this.#queue.shift();
+    let next = this.#queue.shift();
+    while (next?.retired() === true) {
+      next.settle();
+      next = this.#queue.shift();
+    }
     if (next === undefined) {
       this.#places -= 1;
       return;
