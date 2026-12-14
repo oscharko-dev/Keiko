@@ -1,4 +1,5 @@
 import type { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
+import type { CodingRunPauseCall, CodingRunPausePass } from "./codingRunPauseHold.js";
 import { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 import {
   capabilitiesForRun,
@@ -49,6 +50,19 @@ export class RuntimeRunAuthorities {
       : { ok: false, reason: "invalid" };
   }
 
+  /** Enters the pause gate of the run a capability names (`CodingRuntimeAuthorityService`). */
+  public enterPause(capability: string, call: CodingRunPauseCall): CodingRunPausePass | undefined {
+    const result = this.capabilities.authenticate(capability, Date.now());
+    if (!result.ok) return undefined;
+    return this.active.get(result.binding.runId)?.enterPause(capability, call);
+  }
+
+  /** Enters the pause gate of a live run by its id, for the MCP relay's run-bound binding. */
+  public enterRunPause(runId: string, call: CodingRunPauseCall): CodingRunPausePass | undefined {
+    const authority = this.active.get(runId);
+    return authority?.enterRunPause(runId, call, () => this.active.get(runId) === authority);
+  }
+
   public soleRun(): string | undefined {
     return this.active.size === 1 ? this.active.keys().next().value : undefined;
   }
@@ -58,6 +72,8 @@ export class RuntimeRunAuthorities {
     if (authority === undefined) return;
     this.active.delete(runId);
     this.capabilities.forgetRun(runId);
+    // A call held in this run's pause no longer authenticates: it wakes and ends (#4698 R10).
+    authority.wakeHeldCalls();
     this.recent.set(runId, authority);
     const oldest = this.recent.keys().next().value;
     if (this.recent.size > MAX_RECENT_SETTLEMENTS && oldest !== undefined)

@@ -172,9 +172,22 @@ export function selectedRunMcpServers(
   registry: McpServerRegistry | undefined,
   selection: readonly string[] | undefined,
 ): McpServerRegistry | undefined {
-  if (registry === undefined || selection === undefined) return registry;
-  const chosen = new Set(selection);
-  return (correlationId) => registry(correlationId).filter((server) => chosen.has(server.name));
+  if (registry === undefined) return undefined;
+  return (correlationId) => admittedRunMcpServers(registry(correlationId), selection);
+}
+
+/**
+ * The ONE rule for which configured servers a run admits (#4698 review): enabled, and selected when
+ * the human selected. A disabled server is never bound, so it owns no name for a run either.
+ */
+export function admittedRunMcpServers(
+  definitions: readonly McpServerDefinition[],
+  selection: readonly string[] | undefined,
+): readonly McpServerDefinition[] {
+  const chosen = selection === undefined ? undefined : new Set(selection);
+  return definitions.filter(
+    (server) => server.enabled && (chosen === undefined || chosen.has(server.name)),
+  );
 }
 
 /**

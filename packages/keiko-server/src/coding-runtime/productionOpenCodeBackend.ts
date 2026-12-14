@@ -1,5 +1,6 @@
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
+import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import { codingRunMcpServers, selectedRunMcpServers } from "./codingJiraPodBinding.js";
 import {
@@ -337,9 +338,20 @@ export function createProductionOpenCodeBackend(
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
-      createOpenCodeRun(input, run, safeActivityProjection, toolProfile),
-    refuseReservedServerNames: (request: ProductionRuntimeBackendInput["request"]): void => {
-      refuseReservedPodServerNames(input, request);
+      // A run the resolver admitted carries its snapshot; any other is read once here, never again.
+      createOpenCodeRun(
+        input,
+        { ...run, request: withMcpServerSnapshot(input, toolProfile, run.request) },
+        safeActivityProjection,
+        toolProfile,
+      ),
+    admitMcpServers: (
+      request: ProductionRuntimeBackendInput["request"],
+    ): ProductionRuntimeBackendInput["request"] => {
+      const admitted = withMcpServerSnapshot(input, toolProfile, request);
+      if (admitted === request) return request;
+      refuseReservedPodServerNames(admitted);
+      return admitted;
     },
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
       sweepOrphanedOpenCodeRunState({
@@ -621,6 +633,14 @@ function composeOpenCodeRun(
 }
 
 /**
+ * Whether the host runs the run's configured MCP servers itself, through the connector manager
+ * behind Keiko's relay (#4698 review): then none of their processes runs inside the sidecar.
+ */
+function hostRunsConfiguredMcp(input: Pick<LaunchInput, "mcpRelay" | "mcpConnections">): boolean {
+  return input.mcpRelay !== undefined && input.mcpConnections !== undefined;
+}
+
+/**
  * The directories of the admitted local MCP servers' executables join the toolchain `PATH` the
  * kernel reads from (#3903): an MCP server is a process of the run, and it runs only where its
  * install prefix is readable, under the same rules as every toolchain (a home directory or anything
@@ -631,9 +651,7 @@ function withMcpExecutableDirectories(
   servers: readonly McpServerDefinition[],
 ): string | undefined {
   const directories = servers.flatMap((server) =>
-    server.enabled && server.transport.kind === "local"
-      ? [dirname(server.transport.command[0])]
-      : [],
+    server.transport.kind === "local" ? [dirname(server.transport.command[0])] : [],
   );
   if (directories.length === 0) return path;
   return [...(path === undefined ? [] : [path]), ...directories].join(delimiter);
@@ -791,6 +809,30 @@ interface BoundMemory {
   readonly binding: CodingMemoryRecallBinding;
 }
 
+/**
+ * The run's one MCP registry read (#4698): the operator's registry is read once, at start
+ * admission, into an immutable snapshot on the request. A request that already carries one keeps it,
+ * so a settings change or an unrelated launch can never give one run two different definitions.
+ */
+function withMcpServerSnapshot(
+  input: Pick<ProductionOpenCodeBackendInput, "mcpServers">,
+  toolProfile: OpenCodeToolProfile,
+  request: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  // Only a native run composes MCP servers; another profile reads no registry at all.
+  if (toolProfile !== "native") return request;
+  if (request.mcpServerDefinitions !== undefined || input.mcpServers === undefined) return request;
+  return { ...request, mcpServerDefinitions: Object.freeze([...input.mcpServers(request.runId)]) };
+}
+
+/** The run's frozen registry as the registry port every launch step reads; absent, none. */
+function runMcpRegistry(
+  request: Pick<ProductionRuntimeBackendInput["request"], "mcpServerDefinitions">,
+): ((correlationId: string) => readonly McpServerDefinition[]) | undefined {
+  const definitions = request.mcpServerDefinitions;
+  return definitions === undefined ? undefined : (): readonly McpServerDefinition[] => definitions;
+}
+
 // Recall is an offer: a launch that cannot serve it simply leaves it out. Where a configured server
 // the run selected already holds the recall server's name, the person's server stays and recall
 // steps aside for this run (its server and its relay connection alike), with a log line.
@@ -807,7 +849,9 @@ function boundMemory(
   )
     return undefined;
   const { runId } = run.request;
-  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, run.request.mcpServers) };
+  const selected = {
+    mcpServers: selectedRunMcpServers(runMcpRegistry(run.request), run.request.mcpServers),
+  };
   if (selectsServerNamed(selected, runId, CODING_MEMORY_SERVER_NAME)) {
     input.codingMemoryRecall.stepAside(runId);
     return undefined;
@@ -818,11 +862,10 @@ function boundMemory(
 // A `keiko-memory_` row is Keiko's own recall unless the run selected a server of its own under
 // that name (recall then steps aside, `boundMemory`). Read for every native run, bound or not, so
 // recall rows replayed from an earlier run of the session stay body-free as well (#4698 review).
-function memoryRecallRowsFor(
-  input: LaunchInput,
-  run: ProductionRuntimeBackendInput,
-): "managed" | "configured" {
-  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, run.request.mcpServers) };
+function memoryRecallRowsFor(run: ProductionRuntimeBackendInput): "managed" | "configured" {
+  const selected = {
+    mcpServers: selectedRunMcpServers(runMcpRegistry(run.request), run.request.mcpServers),
+  };
   return selectsServerNamed(selected, run.request.runId, CODING_MEMORY_SERVER_NAME)
     ? "configured"
     : "managed";
@@ -849,16 +892,15 @@ export function selectsServerNamed(selected: RunMcpServers, runId: string, name:
  * confirmation, so a refused start leaves the confirmation valid for the corrected configuration.
  * Memory recall is absent on purpose: it steps aside for a configured `keiko-memory` instead.
  */
-function refuseReservedPodServerNames(
-  input: ProductionOpenCodeBackendInput,
-  request: ProductionRuntimeBackendInput["request"],
-): void {
+function refuseReservedPodServerNames(request: ProductionRuntimeBackendInput["request"]): void {
   const reserved = [
     ...(request.githubPod === undefined ? [] : [CODING_GITHUB_SERVER_NAME]),
     ...(request.knowledgePod === undefined ? [] : [CODING_KNOWLEDGE_SERVER_NAME]),
   ];
   if (reserved.length === 0) return;
-  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, request.mcpServers) };
+  const selected = {
+    mcpServers: selectedRunMcpServers(runMcpRegistry(request), request.mcpServers),
+  };
   if (reserved.some((name) => selectsServerNamed(selected, request.runId, name)))
     throw new CodingRuntimeMcpServerNameReservedError();
 }
@@ -866,7 +908,7 @@ function refuseReservedPodServerNames(
 /**
  * Adds a managed server Keiko serves itself (a Pod, memory recall). A configured server the run
  * selected under the same name is refused, never hidden: the check reads the run's own registry
- * load (memoized per run, the same one the runtime composition reads), so the start is refused
+ * snapshot (read once at start admission, the same one the runtime composition reads), so the start is refused
  * before anything exists, and the composed list fails closed should the two ever differ.
  */
 export function withPodServer(
@@ -889,13 +931,16 @@ export function withPodServer(
 
 // The registry's servers the human selected, plus the Pod tools for a bound run.
 function mcpServersFor(
-  input: LaunchInput,
   run: ProductionRuntimeBackendInput,
   jira: BoundJira | undefined,
   pods: RunPods,
 ): RunMcpServers {
   const { runId } = run.request;
-  const selected = codingRunMcpServers(input.mcpServers, jira?.binding, run.request.mcpServers);
+  const selected = codingRunMcpServers(
+    runMcpRegistry(run.request),
+    jira?.binding,
+    run.request.mcpServers,
+  );
   const withGitHub =
     pods.github === undefined
       ? selected
@@ -932,8 +977,8 @@ function nativeConnectorInputs(
     memory: boundMemory(input, run),
   };
   return {
-    ...mcpServersFor(input, run, jira, pods),
-    memoryRecallRows: memoryRecallRowsFor(input, run),
+    ...mcpServersFor(run, jira, pods),
+    memoryRecallRows: memoryRecallRowsFor(run),
     // The memory decision of the run's start, read once: the scopes recall was offered in.
     memoryContinuationScopes: run.request.memoryRecallScopes ?? [],
     ...mcpRelayFor(input, jira, pods),
@@ -1992,11 +2037,14 @@ function nativeSupportReadRoots(
   run: ProductionRuntimeBackendInput,
 ): readonly string[] {
   const path = ripgrepNativePath(process.env.PATH, input.ripgrep) ?? process.env.PATH;
-  const mcpServers =
-    selectedRunMcpServers(
-      input.mcpServers,
-      run.request.mcpServers,
-    )?.(run.minted.authorityRef.runId) ?? [];
+  const mcpServers = sidecarExecutedMcpServers({
+    hostManaged: hostRunsConfiguredMcp(input),
+    servers:
+      selectedRunMcpServers(
+        runMcpRegistry(run.request),
+        run.request.mcpServers,
+      )?.(run.minted.authorityRef.runId) ?? [],
+  });
   return [
     ...nativeToolchainReadRoots(withMcpExecutableDirectories(path, mcpServers), homedir()),
     ...nativeOpenSslReadRoots(input.processEnv ?? process.env, homedir()),

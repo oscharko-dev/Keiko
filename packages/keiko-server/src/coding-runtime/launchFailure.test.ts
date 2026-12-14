@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   CodingRuntimeAgentUnsupportedError,
   CodingRuntimeInputsUnsupportedError,
+  CodingRuntimeGitHubPodRefusedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeLaunchResolutionError,
@@ -81,13 +82,30 @@ describe("classifyLaunchRejection", () => {
     expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
   });
 
-  it("answers a refused Jira Pod as an invalid intent with its closed reason and no identity", () => {
-    const rejection = new CodingRuntimeJiraPodRefusedError("pod-not-ready");
-    expect(rejection.name).toBe("CodingRuntimeJiraPodRefusedError");
-    expect(rejection.message).toBe("jira-pod:pod-not-ready");
-    expect(classifyLaunchRejection(rejection)).toBe("invalid-intent");
-    expect(launchRejectionDiagnosticReason(rejection)).toBe("jira-pod:pod-not-ready");
-    expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
+  // #4698: a Workbench keeps a chosen Pod chosen while its list cannot say otherwise, so the
+  // refusal names the Pod; only a runtime that cannot offer Pod tools stays a refused intent.
+  it.each(["unavailable", "pod-not-found", "pod-not-ready", "pod-changed"] as const)(
+    "names a refused Jira Pod (%s) as the start's own cause, with no identity",
+    (reason) => {
+      const rejection = new CodingRuntimeJiraPodRefusedError(reason);
+      expect(rejection.name).toBe("CodingRuntimeJiraPodRefusedError");
+      expect(rejection.message).toBe(`jira-pod:${reason}`);
+      expect(classifyLaunchRejection(rejection)).toBe("jira-pod-unavailable");
+      expect(launchRejectionDiagnosticReason(rejection)).toBe(`jira-pod:${reason}`);
+      expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "jira-pod-unavailable" });
+    },
+  );
+
+  it("names a refused GitHub Pod, and keeps an unsupported runtime a refused intent", () => {
+    const github = new CodingRuntimeGitHubPodRefusedError("unavailable");
+    expect(refusedLaunch(github)).toEqual({ ok: false, failureCode: "github-pod-unavailable" });
+    expect(launchRejectionDiagnosticReason(github)).toBe("github-pod:unavailable");
+    for (const rejection of [
+      new CodingRuntimeJiraPodRefusedError("unsupported-runtime"),
+      new CodingRuntimeGitHubPodRefusedError("unsupported-runtime"),
+    ]) {
+      expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
+    }
   });
 
   it("names a selected Knowledge Pod or a taken managed server name as the start's own cause", () => {

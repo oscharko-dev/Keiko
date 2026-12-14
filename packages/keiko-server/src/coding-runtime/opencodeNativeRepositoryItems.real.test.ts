@@ -56,6 +56,7 @@ import {
   MCP_RELAY_PATH_PREFIX,
   serveMcpRelayRequest,
   type McpRelayMethod,
+  type McpRelayPauseEntry,
 } from "../mcp/mcpCredentialRelay.js";
 import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
 import { createRemoteSkillsPort } from "./opencodeRemoteSkills.js";
@@ -72,6 +73,17 @@ import type {
 } from "./secureWorkspaceTextRead.js";
 import type { SecureWorkspaceNativeDirEntry } from "./secureWorkspaceTextReadProtocol.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+
+// The relay fixtures' runs are never paused: every exchange passes the run's gate at once.
+const NEVER_PAUSED: McpRelayPauseEntry = () => ({
+  ready: () => Promise.resolve(true),
+  queued: () => false,
+  wait: () => Promise.resolve("not-held"),
+  waitSend: () => Promise.resolve("resumed"),
+  heldMs: () => 0,
+  holdsNow: () => false,
+  release: () => undefined,
+});
 
 /**
  * Original-runtime proof of the repository items a native run admits (#3903, ADR-0137, parity rows
@@ -1920,6 +1932,7 @@ async function startRelayListener(
       { relayId, method: request.method as McpRelayMethod },
       {
         relay,
+        enterPause: NEVER_PAUSED,
         upstream: (url, init) =>
           fetch(url, {
             method: init.method,

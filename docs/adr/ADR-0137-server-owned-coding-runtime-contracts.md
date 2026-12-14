@@ -494,6 +494,51 @@ failed turn, its runtime stopped and its changes kept in the task workspace, and
 `refusalReasonCode`. The bounds are fixed: every refused attempt resends the run's growing context,
 so a loop spends tokens and time on nothing.
 
+**A pause holds a run's calls; it never fails them** (#4698 R10). A model call or a governed tool
+call that reaches a paused run waits at one place, the run authority's pause hold, and books
+nothing while it waits. Resume lets it through the ordinary admission; Stop or any other exit from
+the pause makes that admission refuse it; a caller that leaves ends its wait. A pause is the
+person's choice, so it is never counted as a failed turn. The hold ends when the run's own time
+limit runs out: a pause never extends the authority the person accepted. Every runtime-side bound
+on a call the pause may hold (the generated tool clients, the policy and approval asks, OpenCode's
+provider header wait) outlasts the longest hold through one rule, `outlastingPauseHold`, so the
+server and never the client ends a held call.
+
+The hold is ONE gate per run (`CodingRunPauseGate`, owned by the run authority and woken by every
+state change). Every new unit of the run's work passes it before it takes any resource: a model
+call at the gateway, a governed tool call at the tool facade, and every relayed MCP `tools/call`
+(managed or configured server) at the relay route. A call enters before its body is buffered;
+while the run is paused at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls hold a place there, and one
+more waits for a place with its body unread. The gate never answers busy, so no model or policy
+reads its bound as a denial; the generated plugin clients read any other busy answer (429) through
+one shared reader that waits its `Retry-After` and asks again.
+A held model call gives its gateway slot back while it waits, takes one again when it may go on
+(in arrival order as slots free, never answered busy), and passes the whole admission again (run,
+live gateway profile, continuation route). A pause that begins while a model call is already in
+flight (a provider retry, a wait for provider admission) holds each later physical provider send
+through the gateway's `sendGate`, read from the same pass: the route's backstop deadline stands
+still and the gateway slot goes to other runs' calls while the send is held. Only new work waits:
+once read, a native read's later packets and every MCP message other than `tools/call` pass at
+once, so settlement and cancellation keep flowing. While the paused run's main places are all
+taken, a request that declares a body of at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in
+a separate lane of `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS` places and classified there: one that only
+settles earlier work (an MCP cancel, a native read packet) goes on at once and never waits for
+Resume; one that starts work gives its lane place back and waits for a main place with its small
+body read. Any other request waits, unread, for a main place. A paused run therefore buffers at
+most the main bound of bodies, the lane's bodies being read, and at most
+`CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` for each small work message waiting for a main place. A freed
+place goes to exactly one waiting call, the longest waiting first, in the same step that records it
+on that call, so a release racing the hand-over gives the place back; the time a call waited for its
+place counts as held time. A pause that ends without Resume first lets the
+stopping runtime's own abort end the call, then answers it with the closed code
+`CODING_RUN_PAUSE_ENDED`, which the plugin clients read as an interruption. Time the gate held a
+call travels with it: a governed ask's runtime stamp and a Web Search grant are moved on by exactly
+that time, and the approval window itself still starts at admission. A follow-up that replaces a
+paused task keeps the predecessor's calls held until the predecessor's turn is terminal, then ends
+every call that entered until that moment, before the replacement is submitted; a refused
+replacement returns the run to its pause. Each hold leaves one body-free
+`coding-runtime.pause-hold` line (call kind, outcome, held time).
+
 **A paused run says what it is waiting for.** `paused` covers two different situations and the
 operator has to be able to tell them apart, so the snapshot carries an optional `pauseReason` from a
 closed vocabulary. Absent means an operator paused the run from the Workbench, which is what
@@ -3611,6 +3656,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
   repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
   is an offer the person did not pick per run.
+- The operator's MCP server registry is read once per run, at start admission, into an immutable
+  snapshot on the run's request (#4698). The reserved-name check, sandbox read roots, issuer
+  validation, the relay binding and the composed server list all read that snapshot, so a settings
+  change or another launch never gives one run two different definitions. Connection generations
+  and revocation stay live checks.
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Retrieval decides validity before its bounded read (one window of records valid

@@ -25,6 +25,7 @@ import {
   type CodingWorkbenchRuntimeRevertAction,
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
   CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES,
+  lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   acknowledgeCodingWorkbenchRuntimeRecovery,
@@ -197,6 +198,28 @@ export function runSelectionOf(
     connectorScopes: context.connectorScopes ?? [],
     mcpServers: context.mcpServers ?? "all-enabled",
   };
+}
+
+/**
+ * A Retry's mode: the shown mode, never broader than the mode its run was last allowed (#4698
+ * review): the server's `allowedMode` (a Resume may have narrowed it), else the started mode. A
+ * broader mode chosen for another task is that task's decision, not this run's.
+ */
+function retryModeOf(
+  shown: CodingWorkbenchMode,
+  started: CodingWorkbenchMode | undefined,
+): CodingWorkbenchMode {
+  return started !== undefined && isCodingWorkbenchModeWidening(started, shown) ? started : shown;
+}
+
+/** A Retry's selection: the composer's, with the predecessor's own Project Memory choice (#4698). */
+function retrySelectionOf(
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+  context: CodingWorkbenchRunContextSelection,
+): CodingWorkbenchRunStartSelection {
+  const composed = runSelectionOf(context);
+  const frozen = snapshot.startSelection?.projectMemory;
+  return frozen === undefined ? composed : { ...composed, projectMemory: frozen };
 }
 
 /**
@@ -567,13 +590,14 @@ export function createRetryMutation(
         {
           requestId: id,
           taskIntent,
-          requestedMode: current.requestedMode,
+          requestedMode: retryModeOf(current.requestedMode, lastAllowedCodingRunMode(snapshot)),
           expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
           runtimePreference: current.runtimePreference,
-          // The Retry states its whole selection, as the composer shows it after it was filled
-          // from the predecessor's: a Pod or scope the person removed is gone, memory off stays
-          // off. The server refuses anything wider than the predecessor was admitted with.
-          selection: runSelectionOf(context),
+          // The Retry states its whole selection: the Pods and scopes as the composer shows them
+          // after it was filled from the predecessor's (a Pod the person removed is gone), and
+          // Project Memory as the predecessor itself chose it, since the composer has no Memory
+          // control. The server refuses anything wider than the predecessor was admitted with.
+          selection: retrySelectionOf(snapshot, context),
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),
           ...(references.length === 0 ? {} : { references }),

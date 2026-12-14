@@ -164,7 +164,22 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   still checks every listed name against the registry. The V98 selection shape was introduced and
   made explicit within one unreleased change, so no stored row uses another shape. A new start in place of a
   recovery is a new admission with its own consent. A selection that no longer validates refuses
-  the Retry.
+  the Retry with `retry-predecessor-unreadable`, and the run snapshot states
+  `retryUnavailable: "start-selection-unreadable"` so the Workbench offers a new task instead of a
+  Retry. The autonomy mode is capped the same way: a Retry keeps or narrows the mode its predecessor
+  was last allowed, and a broader one is refused with `retry-selection-widened` naming
+  `requestedMode`. The run row records the mode the launch granted (V99 `allowed_mode`), and a
+  Resume that narrows the run rewrites it in the same step. The contracts' `lastAllowedCodingRunMode`
+  (that mode, else the requested one on older rows) is the one reader: it bounds the Retry, a
+  scheduled wake, the readiness answer for a live run and the snapshot's `allowedMode`, after a
+  restart too; the Workbench sends the narrower of the shown mode and `allowedMode`. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
+  read without failure that no longer names a Pod drops it. While a list loads, after a failed
+  read or while a Pod is not ready, the pick stays chosen and shown as unavailable, and the start
+  admission refuses it with `jira-pod-unavailable`, `github-pod-unavailable` or
+  `knowledge-pod-unavailable`, so a Retry never narrows unseen. A Jira administration grant follows
+  the same rule: a failed read keeps it shown and removable, and only a read without failure that
+  shows its Pod unusable drops it, so it never returns unseen. Every new pick, the grant included,
+  needs a list read without failure that offers the Pod ready (`admitsNewPick`).
   An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
 - Several Workbenches can use a shared checkout. Native edits claim their verified paths before
   execution and can proceed on disjoint files. A command with unknown write targets claims the

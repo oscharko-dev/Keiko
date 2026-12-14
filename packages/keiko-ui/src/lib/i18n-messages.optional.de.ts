@@ -2759,7 +2759,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.liveUnavailable":
     "Jira Pod nicht verfügbar; öffne das Fenster Lokales Wissen, um ihn zu prüfen oder neu zu verbinden.",
   "chat.connectors.title": "Konnektoren",
-  "chat.connectors.active": "Konnektoren: {count} aktiv",
+  "chat.connectors.active": "Konnektoren: {count} ausgewählt",
   "chat.connectors.mcp": "MCP-Server",
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub-Pods",
@@ -2773,8 +2773,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.knowledgePolicyDenied": "Seine Richtlinie erlaubt Modellen kein Lesen",
   "chat.connectors.knowledgeLimit":
     "Limit: {limit} Knowledge Pods pro Aufgabe. Schalte einen aus, um einen anderen zu wählen.",
+  "chat.connectors.knowledgeUnavailable": "Knowledge Pod nicht verfügbar",
   "chat.connectors.knowledgeNotReady": "Noch nicht bereit",
   "chat.connectors.knowledgeHelp": "Die Aufgabe liest nur die hier eingeschalteten Pods.",
+  "chat.connectors.jiraLoadFailed": "Jira Pods konnten nicht geladen werden.",
+  "chat.connectors.reloadList": "Erneut laden",
+  "chat.connectors.checking": "Wird geprüft …",
+  "chat.connectors.clearUnavailable": "Nicht verfügbare Auswahl entfernen",
   "chat.grounding.githubOnly": "Nur GitHub-Pod",
   "chat.grounding.jiraAndGithub": "Nur Jira- und GitHub-Pod",
   "githubPods.create": "GitHub-Pod erstellen",

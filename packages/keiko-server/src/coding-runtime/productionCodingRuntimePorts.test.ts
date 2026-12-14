@@ -199,6 +199,44 @@ describe("production coding runtime turn ports", () => {
       expect(submitTurn).not.toHaveBeenCalled();
     });
 
+    // #4698 review: the predecessor's calls end at the boundary between its terminal turn and the
+    // successor's submission, never earlier and never after the successor started.
+    it("ends the predecessor's paused calls after its turn is terminal and before the successor", async () => {
+      const order: string[] = [];
+      const dispatcher = createProductionRuntimeTaskDispatcher(
+        new Map([
+          [
+            "run-replace-boundary",
+            record("run-replace-boundary", {
+              abortTurn: () => {
+                order.push("interrupt");
+                return Promise.resolve(true);
+              },
+              waitForTerminal: () => {
+                order.push("terminal");
+                return Promise.resolve("succeeded" as const);
+              },
+              submitTurn: () => {
+                order.push("submit");
+                return Promise.resolve(true);
+              },
+            }),
+          ],
+        ]),
+      );
+      if (dispatcher.replace === undefined) throw new Error("replace dispatcher is unavailable");
+      await expect(
+        dispatcher.replace({
+          ...operation("run-replace-boundary", "follow-up-1", 2, "do this instead"),
+          predecessorSettled: () => {
+            order.push("end-predecessor");
+          },
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      // The successor's own terminal wait may follow; the boundary is what comes before it.
+      expect(order.slice(0, 4)).toEqual(["interrupt", "terminal", "end-predecessor", "submit"]);
+    });
+
     // r4368344091: the origin of Keiko's verification continuation reaches the run's port, which
     // marks the turn so an undo reaches back to the human's request; an operator's turn has none.
     it("hands the verification continuation's origin to the turn and the run port", async () => {

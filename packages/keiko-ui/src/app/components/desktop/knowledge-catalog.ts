@@ -62,6 +62,8 @@ export interface KnowledgeCatalog {
   readonly refreshing: boolean;
   /** The last foreground load's failure, `null` when it succeeded or a refresh is resolving. */
   readonly loadError: unknown;
+  /** A list was read without failure and is what `capsules` and `capsuleSets` show. */
+  readonly loaded: boolean;
   /** A deliberate refresh (the retry action). */
   readonly refresh: () => void;
   /** The grounding picker opened: refreshes, unless the mount-time load only just answered. */
@@ -673,6 +675,7 @@ export function useKnowledgeCatalog(
     refreshing,
     // A refresh in flight clears the previous failure, exactly as it clears the previous options.
     loadError: loading ? null : snapshot.loadError,
+    loaded: snapshot.loadedAt > 0 && snapshot.loadError === null,
     refresh,
     refreshOnPickerOpen,
   };

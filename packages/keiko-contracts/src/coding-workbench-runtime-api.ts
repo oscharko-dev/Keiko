@@ -1600,6 +1600,15 @@ export type CodingWorkbenchFreshSessionReason =
   (typeof CODING_WORKBENCH_FRESH_SESSION_REASONS)[number];
 
 /**
+ * Why a recovered run offers no Retry (#4698 review): `start-selection-unreadable` says the stored
+ * selection it was admitted with cannot be read, so a Retry has nothing to inherit and could only
+ * guess; the Workbench offers a new task instead. Closed and content-free.
+ */
+export const CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS = ["start-selection-unreadable"] as const;
+export type CodingWorkbenchRetryUnavailableReason =
+  (typeof CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)[number];
+
+/**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
  */
@@ -1689,9 +1698,35 @@ export interface CodingWorkbenchRuntimeSnapshot {
    * composer from it (#4698). Absent for a run admitted before selections were frozen.
    */
   readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
+  /** Present when this run cannot be retried; the Workbench offers a new task instead. */
+  readonly retryUnavailable?: CodingWorkbenchRetryUnavailableReason | undefined;
+  /**
+   * The mode this run was last allowed (a Resume may have narrowed it): the most a Retry may ask
+   * for (#4698 lab audit). Absent from older servers; then `requestedMode` is the bound.
+   */
+  readonly allowedMode?: CodingWorkbenchMode | undefined;
 }
 
 export type CodingWorkbenchRuntimeStatus = CodingWorkbenchRuntimeSnapshot;
+
+/**
+ * The ONE answer to "which mode was this run last allowed" (#4698 lab audit): the mode its launch
+ * granted, narrowed by any accepted Resume; a row or server older than that record falls back to
+ * the requested mode. The Retry cap, the scheduled wake, the readiness answer for a live run and
+ * the Workbench Retry all read it, so none reports or starts broader than the run held.
+ */
+export function lastAllowedCodingRunMode(snapshot: {
+  readonly allowedMode?: CodingWorkbenchMode | undefined;
+  readonly requestedMode: CodingWorkbenchMode;
+}): CodingWorkbenchMode;
+export function lastAllowedCodingRunMode(
+  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode" | "requestedMode">,
+): CodingWorkbenchMode | undefined;
+export function lastAllowedCodingRunMode(
+  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode" | "requestedMode">,
+): CodingWorkbenchMode | undefined {
+  return snapshot.allowedMode ?? snapshot.requestedMode;
+}
 
 export type CodingWorkbenchRuntimeSseEventKind = "status" | "runtime-event";
 
@@ -2049,6 +2084,17 @@ export const CODING_WORKBENCH_RUN_SELECTION_FIELDS = [
 export type CodingWorkbenchRunSelectionField =
   (typeof CODING_WORKBENCH_RUN_SELECTION_FIELDS)[number];
 
+/**
+ * What a refused Retry can name: a selection field, or `requestedMode` when the Retry asks for a
+ * broader autonomy mode than its predecessor was started with (#4698 review).
+ */
+export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = [
+  ...CODING_WORKBENCH_RUN_SELECTION_FIELDS,
+  "requestedMode",
+] as const;
+export type CodingWorkbenchRetryWidenedField =
+  (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
+
 /** The selection an admitted start request froze; an absent start field is its stated default. */
 export function codingWorkbenchRunStartSelection(
   request: CodingWorkbenchRuntimeStartRequest,
@@ -2188,7 +2234,7 @@ export type CodingWorkbenchRuntimeRetryResolution =
   | {
       readonly ok: false;
       readonly kind: "selection-widened";
-      readonly field: CodingWorkbenchRunSelectionField;
+      readonly field: CodingWorkbenchRetryWidenedField;
     }
   | { readonly ok: false; readonly kind: "selection-unknown" };
 
@@ -2197,14 +2243,19 @@ export type CodingWorkbenchRuntimeRetryResolution =
  * inherits it whole, and a stated selection may only narrow it (memory off, a Pod removed, fewer
  * scopes or servers). A wider or different field is refused and named. A predecessor admitted
  * before selections were frozen has nothing to inherit, so its Retry must state its selection.
+ * The autonomy mode is capped the same way: a Retry may keep or narrow the mode its predecessor was
+ * started with, never broaden it; a broader mode is a new task's decision (#4698 review).
  */
 export function resolveCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
   frozen: CodingWorkbenchRunStartSelection | undefined,
+  predecessorMode: CodingWorkbenchMode,
 ): CodingWorkbenchRuntimeRetryResolution {
   const parsed = parseCodingWorkbenchRuntimeRetryRequest(value);
   if (!parsed.ok) return { ok: false, kind: "invalid", errors: parsed.errors };
   const { request, selection } = parsed.value;
+  if (isCodingWorkbenchModeWidening(predecessorMode, request.requestedMode))
+    return { ok: false, kind: "selection-widened", field: "requestedMode" };
   if (frozen === undefined) {
     return selection === undefined
       ? { ok: false, kind: "selection-unknown" }
@@ -2424,6 +2475,8 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "conversationId",
   "workspaceId",
   "startSelection",
+  "retryUnavailable",
+  "allowedMode",
 ] as const;
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
@@ -2439,6 +2492,15 @@ function validateSnapshotReasons(value: Record<string, unknown>, errors: string[
     !isOneOf(value.freshSessionReason, CODING_WORKBENCH_FRESH_SESSION_REASONS)
   ) {
     errors.push("freshSessionReason is invalid");
+  }
+  if (
+    value.retryUnavailable !== undefined &&
+    !isOneOf(value.retryUnavailable, CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)
+  ) {
+    errors.push("retryUnavailable is invalid");
+  }
+  if (value.allowedMode !== undefined && !isOneOf(value.allowedMode, CODING_WORKBENCH_MODES)) {
+    errors.push("allowedMode is invalid");
   }
 }
 

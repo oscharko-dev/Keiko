@@ -911,6 +911,8 @@ export interface OpenCodeToolBridge {
      * settle the SAME in-flight facade call through the one existing abort path.
      */
     readonly signal?: AbortSignal;
+    /** How long the run's pause held this call at the route (#4698 review); 0 when it was not. */
+    readonly heldMs?: number;
   }): Promise<OpenCodeToolBridgeResponse>;
 }
 
@@ -2704,6 +2706,11 @@ interface NativeMcpChecks {
   readonly relays: ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint>;
 }
 
+/** Whether the host runs the run's MCP servers behind Keiko's relay (the managed connections). */
+function hostManagesMcp(input: Pick<OpenCodeRuntimeCompositionInput, "mcpRelay">): boolean {
+  return input.mcpRelay?.managed !== undefined;
+}
+
 /** A native run's MCP servers from the operator's registry; none for a mapped profile. */
 function nativeMcpAdmission(
   input: OpenCodeRuntimeCompositionInput,
@@ -2718,7 +2725,7 @@ function nativeMcpAdmission(
     home: join(runRoot, "home"),
     validations: checks.validations,
     relays: checks.relays,
-    managed: input.mcpRelay?.managed !== undefined,
+    managed: hostManagesMcp(input),
     grantedServers: input.mcpGrantedServers,
     platform: input.mcpPlatform,
   });
@@ -2784,7 +2791,10 @@ async function mcpIssuerValidations(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
 ): Promise<ReadonlyMap<string, McpOAuthIssuerValidation>> {
-  if (input.toolProfile !== "native" || input.mcpServers === undefined) return new Map();
+  // The host owns OAuth for servers it runs behind the relay, and checks each connection live
+  // there; the sidecar's issuer checks are only for servers that use its own OAuth path (#4698).
+  if (input.toolProfile !== "native" || input.mcpServers === undefined || hostManagesMcp(input))
+    return new Map();
   const validate = input.mcpOAuthIssuer;
   const servers = mcpServersNeedingIssuerValidation(
     input.mcpServers(request.runId),
@@ -4805,45 +4815,27 @@ function nativeToolAbortResult(
   return { ok: false, reason: "timeout" };
 }
 
+interface DirectToolRequestContext {
+  readonly approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>;
+  readonly runs: ReadonlyMap<string, PreparedRun>;
+  readonly nativeRead: CodingToolNativeReadInvocations | undefined;
+}
+
 function handleDirectToolRequest(
   active: boolean,
   deps: ToolBridgeExecutionDeps,
   gate: ToolBridgeAdmissionGate,
   input: Parameters<OpenCodeToolBridge["handle"]>[0],
-  context: {
-    readonly approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>;
-    readonly runs: ReadonlyMap<string, PreparedRun>;
-    readonly nativeRead: CodingToolNativeReadInvocations | undefined;
-  },
+  context: DirectToolRequestContext,
 ): Promise<OpenCodeToolBridgeResponse> {
-  const { approvals, runs, nativeRead } = context;
   const preflight = preflightToolRequest(active, deps.capability, input.headers, input.body);
   if (preflight.outcome === "rejected") {
     return Promise.resolve({ status: preflight.status, body: preflight.body });
   }
   // The body is parsed once; every transport recognizer below reads that one value.
   const body = parsedToolBody(input.body, deps.diagnostics);
-  const read = nativeReadTransportValue(body);
-  if (read !== undefined)
-    return handleNativeReadTransport(read, input.signal, deps, runs, nativeRead);
-  const permission = parseV2PermissionRequest(body);
-  if (permission !== undefined) {
-    return handleV2PermissionRequest(permission, input.signal, deps, approvals, runs);
-  }
-  const nativePolicy = parseNativePolicyBody(body);
-  if (nativePolicy !== undefined) {
-    return handleNativePolicyRequest(nativePolicy, input.signal, deps, approvals, runs);
-  }
-  const webSearch = nativeWebSearchTransportValue(body);
-  if (webSearch !== undefined) {
-    const run = runs.get(webSearch.runId);
-    return answerNativeWebSearch(
-      deps.nativeWebSearch,
-      webSearch,
-      run?.ready === true && run.mode === "autonomous-delivery",
-      input.signal,
-    );
-  }
+  const native = nativeTransportAnswer(body, input, deps, context);
+  if (native !== undefined) return native;
   const admission = gate.admit(
     toolBridgeRequestDeadlineMs(gate.limits.requestDeadlineMs, input.body),
   );
@@ -4851,6 +4843,43 @@ function handleDirectToolRequest(
   const detachExternalAbort = bindExternalAbort(input.signal, admission);
   return executeToolRequest(deps, input.headers, input.body, body !== undefined, admission).finally(
     detachExternalAbort,
+  );
+}
+
+// The native runtime's own transports (a read, a permission ask, a policy hook, a web search),
+// answered without a tool-bridge admission; undefined for an ordinary tool request.
+function nativeTransportAnswer(
+  body: ParsedToolBody | undefined,
+  input: Parameters<OpenCodeToolBridge["handle"]>[0],
+  deps: ToolBridgeExecutionDeps,
+  { approvals, runs, nativeRead }: DirectToolRequestContext,
+): Promise<OpenCodeToolBridgeResponse> | undefined {
+  const read = nativeReadTransportValue(body);
+  if (read !== undefined)
+    return handleNativeReadTransport(read, input.signal, deps, runs, nativeRead);
+  const permission = parseV2PermissionRequest(body);
+  if (permission !== undefined) {
+    return handleV2PermissionRequest(
+      askRebasedForPause(permission, input.heldMs ?? 0),
+      input.signal,
+      deps,
+      approvals,
+      runs,
+    );
+  }
+  const nativePolicy = parseNativePolicyBody(body);
+  if (nativePolicy !== undefined) {
+    return handleNativePolicyRequest(nativePolicy, input.signal, deps, approvals, runs);
+  }
+  const webSearch = nativeWebSearchTransportValue(body);
+  if (webSearch === undefined) return undefined;
+  const run = runs.get(webSearch.runId);
+  return answerNativeWebSearch(
+    deps.nativeWebSearch,
+    webSearch,
+    run?.ready === true && run.mode === "autonomous-delivery",
+    input.signal,
+    input.heldMs ?? 0,
   );
 }
 
@@ -5992,6 +6021,32 @@ function branchAskRefusal(
     codingToolGitPresentation(refusal),
   );
   return { status: 409, body: JSON.stringify(refusal), rejection: "branch-name-refused" };
+}
+
+/**
+ * The runtime stamps its governed ask before the run's pause holds it at the route (#4698 review).
+ * Its stamp is moved on by exactly the time the server itself held the ask, so a long pause never
+ * reads as an elapsed ask; the server still owns the approval window, which starts at admission.
+ * An ask that was not held, or carries no well-formed stamp, is passed on unchanged and judged as
+ * before.
+ */
+export function askRebasedForPause(
+  value: Readonly<Record<string, unknown>>,
+  heldMs: number,
+): Readonly<Record<string, unknown>> {
+  if (heldMs <= 0) return value;
+  const properties = v2Record(value.properties);
+  const metadata = v2Record(properties?.metadata);
+  const stamp =
+    typeof metadata?.expiresAt === "string" ? Date.parse(metadata.expiresAt) : Number.NaN;
+  if (properties === undefined || metadata === undefined || !Number.isFinite(stamp)) return value;
+  return {
+    ...value,
+    properties: {
+      ...properties,
+      metadata: { ...metadata, expiresAt: new Date(stamp + heldMs).toISOString() },
+    },
+  };
 }
 
 async function handleV2PermissionRequest(

@@ -6,7 +6,10 @@ import type {
   CodingWorkbenchRuntimeSnapshot as PublicSnapshot,
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { validateCodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  lastAllowedCodingRunMode,
+  validateCodingWorkbenchRuntimeSnapshot,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
 import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
@@ -198,12 +201,17 @@ export function codingRuntimeIdleSnapshot(now: Date): PublicSnapshot {
   };
 }
 
-/** What the run was admitted with that its Workbench reads back (#4698): workspace and selection. */
+/** What the run was admitted with that its Workbench reads back (#4698): workspace, selection, Retry. */
 function admissionFacts(
   snapshot: CodingRuntimeSnapshot,
-): Pick<PublicSnapshot, "workspaceId" | "startSelection"> {
+): Pick<PublicSnapshot, "workspaceId" | "startSelection" | "retryUnavailable" | "allowedMode"> {
   return {
+    allowedMode: lastAllowedCodingRunMode(snapshot),
     ...(snapshot.workspaceId === undefined ? {} : { workspaceId: snapshot.workspaceId }),
     ...(snapshot.startSelection === undefined ? {} : { startSelection: snapshot.startSelection }),
+    // The same fact `retry` refuses on, so the Workbench never offers a Retry that must fail.
+    ...(snapshot.startSelectionUnreadable === true
+      ? { retryUnavailable: "start-selection-unreadable" as const }
+      : {}),
   };
 }

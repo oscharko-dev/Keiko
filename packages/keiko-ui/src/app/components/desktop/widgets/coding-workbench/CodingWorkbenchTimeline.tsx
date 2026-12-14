@@ -232,6 +232,12 @@ export interface CodingWorkbenchTimelineProps {
    * (#3873 review).
    */
   readonly generating?: boolean;
+  /**
+   * The run is paused, so Keiko holds its next model call (#4698 review): text already streaming
+   * still renders, but the wait for the model's first step and its speed are not measured until
+   * the run resumes, when their clocks start afresh.
+   */
+  readonly modelHeld?: boolean;
   readonly events: readonly CodingWorkbenchRuntimeSseEvent[];
   readonly activity: UseCodingWorkbenchSafeActivityResult;
   readonly questions: UseCodingWorkbenchQuestionsResult;
@@ -370,6 +376,36 @@ function useModelTextsView(activity: UseCodingWorkbenchSafeActivityResult): Mode
   );
 }
 
+// Everything the timeline shows, derived from its run: the rows, the shown window and the views
+// the rows read.
+function useTimelineView(
+  run: {
+    readonly events: CodingWorkbenchTimelineProps["events"];
+    readonly activity: UseCodingWorkbenchSafeActivityResult;
+    readonly generating: boolean;
+    readonly active: boolean;
+  },
+  showEvents: boolean,
+): {
+  readonly allItems: ReturnType<typeof useTimelineItems>;
+  readonly items: ReturnType<typeof useShownItems>;
+  readonly timeline: ReturnType<typeof useTimelineWindow>;
+  readonly attention: ReturnType<typeof useShownActivityAttention>;
+  readonly modelTexts: ReturnType<typeof useModelTextsView>;
+  readonly toolDetails: ReturnType<typeof useToolDetailsView>;
+} {
+  const allItems = useTimelineItems(run.events, run.activity, run.generating, run.active);
+  const items = useShownItems(allItems, showEvents);
+  return {
+    allItems,
+    items,
+    timeline: useTimelineWindow(items),
+    attention: useShownActivityAttention(run.activity),
+    modelTexts: useModelTextsView(run.activity),
+    toolDetails: useToolDetailsView(run.activity.feed?.runId),
+  };
+}
+
 // The heading the run's focus returns to: the window's own when it passes one, else this timeline's.
 function useTitleRef(
   focusRef: RefObject<HTMLHeadingElement | null> | undefined,
@@ -387,16 +423,17 @@ export function Timeline({
   focusRef,
   awaitingApprovalCallId,
   pausedForTrust = false,
+  modelHeld = false,
 }: CodingWorkbenchTimelineProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const titleRef = useTitleRef(focusRef);
   const [showEvents, setShowEvents] = useState(false);
-  const allItems = useTimelineItems(events, activity, generating, active);
-  const items = useShownItems(allItems, showEvents);
-  const timeline = useTimelineWindow(items);
-  const attention = useShownActivityAttention(activity);
-  const modelTexts = useModelTextsView(activity);
-  const toolDetails = useToolDetailsView(activity.feed?.runId);
+  const { allItems, items, timeline, attention, modelTexts, toolDetails } = useTimelineView(
+    { events, activity, generating, active },
+    showEvents,
+  );
+  // A paused run's next model call is held by Keiko: its wait is not measured as the model's.
+  const measuring = generating && !modelHeld;
   if (!active && allItems.length + questions.questions.length === 0 && !attention) return null;
   return (
     <TimelineContexts
@@ -423,7 +460,7 @@ export function Timeline({
           restoreFocusRef={titleRef}
           t={t}
         />
-        <RunModelProgress activity={activity} events={events} generating={generating} t={t} />
+        <RunModelProgress activity={activity} events={events} generating={measuring} t={t} />
       </WorkbenchSection>
     </TimelineContexts>
   );
@@ -498,6 +535,8 @@ function FirstStepWait({
     }, SLOW_FIRST_STEP_MS);
     return (): void => {
       clearTimeout(timer);
+      // A wait that pauses or moves on starts its slow notice afresh when it is awaited again.
+      setSlowKey(null);
     };
   }, [waitKey]);
   if (waitKey === undefined) return null;

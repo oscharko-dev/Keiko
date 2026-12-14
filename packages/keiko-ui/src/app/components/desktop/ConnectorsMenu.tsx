@@ -8,6 +8,8 @@ import { useContextDisclosure } from "./useContextDisclosure";
 import type { McpServerChoice } from "./useMcpServerChoices";
 import type { PodChoice } from "./useJiraPodChoices";
 import { jiraFailureKey } from "./jiraFailureText";
+import { useFocusFallback } from "./useFocusFallback";
+import { admitsNewPick } from "./podPickAdmission";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -22,6 +24,8 @@ export interface GitHubPodSelectionMenu {
   readonly loading: boolean;
   readonly failed: boolean;
   readonly onChange: (podId: string | null) => void;
+  /** Reads the list again after a failed read. */
+  readonly onRetry?: (() => void) | undefined;
 }
 
 /** A Knowledge Pod as the menu offers it; `unavailable` names why a listed Pod cannot be used. */
@@ -42,6 +46,8 @@ export interface KnowledgePodSelectionMenu {
   /** How many Pods one task may read; at the limit only switching one off frees a place. */
   readonly limit: number;
   readonly onToggle: (podId: string, on: boolean) => void;
+  /** Reads the list again after a failed read. */
+  readonly onRetry?: (() => void) | undefined;
 }
 
 function knowledgePodHint(
@@ -67,6 +73,15 @@ export interface ConnectorsMenuProps {
   readonly loading: boolean;
   readonly busy: boolean;
   readonly failed: boolean;
+  /**
+   * The Jira Pod list's own state, never combined with the MCP list or a refused change: the Jira
+   * rows and the administration grant read only these (#4698 lab audit).
+   */
+  readonly podsLoading: boolean;
+  /** The Jira Pod list could not be read: nothing new can be picked there, a pick stays removable. */
+  readonly podsFailed: boolean;
+  /** Reads the Jira Pod list again after a failed read. */
+  readonly onRetryPods?: (() => void) | undefined;
   /** The closed code of the failed change, when it came with one: it decides the sentence. */
   readonly failureCode?: string | undefined;
   readonly mode?: ConnectorsMenuMode | undefined;
@@ -95,7 +110,11 @@ export function nextServerSelection(
   return [...current].sort((left, right) => left.localeCompare(right));
 }
 
-export function activeConnectorCount(
+/**
+ * How many connectors the selection names (#4698 review): every chosen server and Pod, whether it is
+ * ready, pending or unavailable, so the badge means the same for every provider.
+ */
+export function selectedConnectorCount(
   servers: readonly McpServerChoice[],
   selected: readonly string[] | undefined,
   boundPodId: string | undefined,
@@ -106,6 +125,18 @@ export function activeConnectorCount(
   const mcp = servers.filter((server) => chosen?.has(server.name) ?? true).length;
   return (
     mcp + Number(boundPodId !== undefined) + Number(githubPodId !== undefined) + knowledgePodCount
+  );
+}
+
+// The trigger badge: every selected connector, Knowledge Pods chosen or held included.
+function menuConnectorCount(body: ConnectorsPanelBodyProps): number {
+  const knowledge = new Set([...(body.knowledge?.selected ?? []), ...(body.knowledge?.held ?? [])]);
+  return selectedConnectorCount(
+    body.servers,
+    body.selectedServers,
+    body.boundPodId,
+    body.github?.boundPodId,
+    knowledge.size,
   );
 }
 
@@ -141,7 +172,7 @@ function SwitchRow({
   readonly hint?: string | undefined;
   readonly tone?: McpServerChoice["state"] | undefined;
   readonly describedBy?: string | undefined;
-  readonly onToggle: (next: boolean) => void;
+  readonly onToggle: (next: boolean, row: HTMLButtonElement) => void;
 }): ReactNode {
   return (
     <button
@@ -151,7 +182,7 @@ function SwitchRow({
       aria-describedby={describedBy}
       className={styles.cmpRow}
       disabled={disabled}
-      onClick={() => onToggle(!checked)}
+      onClick={(event) => onToggle(!checked, event.currentTarget)}
     >
       <span className={styles.cmpDot} data-tone={tone ?? "connected"} aria-hidden="true" />
       <span className={styles.cmpLabel}>{label}</span>
@@ -196,11 +227,12 @@ type PodSectionProps = Pick<
   ConnectorsMenuProps,
   | "pods"
   | "boundPodId"
-  | "loading"
   | "busy"
-  | "failed"
   | "onPodChange"
   | "onManagePods"
+  | "podsLoading"
+  | "podsFailed"
+  | "onRetryPods"
   | "jiraAdministrationEnabled"
   | "onJiraAdministrationChange"
 >;
@@ -244,44 +276,86 @@ interface PodSwitchesProps {
   readonly boundPodId: string | undefined;
   readonly loading: boolean;
   readonly busy: boolean;
+  /** The list could not be read: nothing new can be picked, but a held pick can still be removed. */
+  readonly failed?: boolean | undefined;
   readonly unavailableLabel: string;
   readonly emptyLabel: string;
+  readonly failedLabel: string;
   readonly repairHint: string;
   readonly onChange: (id: string | null) => void;
+  readonly onRetry?: (() => void) | undefined;
+}
+
+// One keyed row per Pod: a held pick the list does not show (yet) is a row of its own with the same
+// key, so it keeps its identity and focus when a read resolves it (#4698 review).
+function podRows(props: PodSwitchesProps): readonly (PodChoice | { readonly id: string })[] {
+  const { boundPodId, pods } = props;
+  const unlisted = boundPodId !== undefined && !pods.some((pod) => pod.id === boundPodId);
+  return unlisted ? [...pods, { id: boundPodId }] : pods;
 }
 
 function PodSwitches(props: PodSwitchesProps): ReactNode {
-  const unknownBound =
-    props.boundPodId !== undefined && !props.pods.some((pod) => pod.id === props.boundPodId);
+  const t = useTranslate();
+  const focus = useFocusFallback();
+  const rows = podRows(props);
   return (
-    <>
-      {props.pods.length === 0 && !props.loading && !unknownBound ? (
+    <div ref={focus.ref} className={styles.cmpRows}>
+      {props.failed === true ? (
+        <CatalogFailure text={props.failedLabel} onRetry={props.onRetry} />
+      ) : null}
+      {rows.length === 0 && !props.loading && props.failed !== true ? (
         <p className={styles.cmpEmpty}>{props.emptyLabel}</p>
       ) : null}
-      {unknownBound && !props.loading ? (
-        <SwitchRow
-          label={props.unavailableLabel}
-          checked
-          disabled={props.busy}
-          tone="attention"
-          onToggle={() => props.onChange(null)}
-        />
-      ) : null}
-      {props.pods.map((pod) => {
-        const bound = pod.id === props.boundPodId;
+      {rows.map((row) => {
+        const bound = row.id === props.boundPodId;
+        const pod = "ready" in row ? row : undefined;
         return (
           <SwitchRow
-            key={pod.id}
-            label={pod.name}
+            key={row.id}
+            label={pod?.name ?? props.unavailableLabel}
             checked={bound}
-            disabled={props.busy || (!pod.ready && !bound)}
-            tone={pod.ready ? "connected" : "attention"}
-            hint={pod.ready ? undefined : props.repairHint}
-            onToggle={(on) => props.onChange(on ? pod.id : null)}
+            disabled={props.busy || (!bound && (props.failed === true || pod?.ready !== true))}
+            tone={pod?.ready === true ? "connected" : "attention"}
+            hint={podRowHint(pod, props, t)}
+            onToggle={(on, from) => {
+              if (!on) focus.leaving(from);
+              props.onChange(on ? row.id : null);
+            }}
           />
         );
       })}
-    </>
+    </div>
+  );
+}
+
+function podRowHint(
+  pod: PodChoice | undefined,
+  props: Pick<PodSwitchesProps, "loading" | "repairHint">,
+  t: ReturnType<typeof useTranslate>,
+): string | undefined {
+  if (pod === undefined) return props.loading ? t("chat.connectors.checking") : undefined;
+  return pod.ready ? undefined : props.repairHint;
+}
+
+// A list that could not be read says so on its own line, whatever rows are still shown, and offers
+// the same read again (#4698 review).
+function CatalogFailure({
+  text,
+  onRetry,
+}: {
+  readonly text: string;
+  readonly onRetry: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className={styles.cmpStatus}>
+      <output>{text}</output>
+      {onRetry === undefined ? null : (
+        <button type="button" className={styles.cmpManage} onClick={onRetry}>
+          {t("chat.connectors.reloadList")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -297,12 +371,15 @@ function PodSection(props: PodSectionProps): ReactNode {
       <PodSwitches
         pods={props.pods}
         boundPodId={props.boundPodId}
-        loading={props.loading}
+        loading={props.podsLoading}
         busy={props.busy}
+        failed={props.podsFailed}
         unavailableLabel={t("chat.jira.podUnavailable")}
         emptyLabel={t("chat.connectors.noPods")}
+        failedLabel={t("chat.connectors.jiraLoadFailed")}
         repairHint={t("chat.jira.verifyRequired")}
         onChange={props.onPodChange}
+        onRetry={props.onRetryPods}
       />
       <JiraAdministrationControl {...props} />
     </section>
@@ -328,9 +405,10 @@ function GitHubPodSection({
       />
       <PodSwitches
         {...menu}
-        busy={busy || menu.failed}
+        busy={busy}
         unavailableLabel={t("chat.connectors.githubUnavailable")}
-        emptyLabel={t(menu.failed ? "githubPods.loadFailed" : "githubPods.empty")}
+        emptyLabel={t("githubPods.empty")}
+        failedLabel={t("githubPods.loadFailed")}
         repairHint={t("chat.connectors.githubVerify")}
       />
     </section>
@@ -357,6 +435,107 @@ function KnowledgePodHelp({
   );
 }
 
+// One keyed row per chosen or listed Pod: a chosen Pod the list cannot show (not read yet, or
+// failed) stays chosen and removable under its own key, so it never goes to the server unseen and
+// keeps its identity and focus when a read resolves it (#4698).
+function knowledgeRows(
+  menu: KnowledgePodSelectionMenu,
+  chosen: ReadonlySet<string>,
+): { readonly listed: readonly KnowledgePodChoice[]; readonly unlisted: readonly string[] } {
+  const unlisted = [...chosen].filter((key) => !menu.pods.some((pod) => pod.id === key));
+  return { listed: menu.pods, unlisted };
+}
+
+function ClearUnavailableButton({
+  busy,
+  onClear,
+}: {
+  readonly busy: boolean;
+  readonly onClear: (from: Element) => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <button
+      type="button"
+      className={styles.cmpManage}
+      disabled={busy}
+      onClick={(event) => {
+        onClear(event.currentTarget);
+      }}
+    >
+      {t("chat.connectors.clearUnavailable")}
+    </button>
+  );
+}
+
+// A chosen Pod the list cannot show stays removable under its own key.
+function unlistedKnowledgeRows(
+  menu: KnowledgePodSelectionMenu,
+  unlisted: readonly string[],
+  busy: boolean,
+  leaving: (from: Element) => void,
+  t: ReturnType<typeof useTranslate>,
+): readonly ReactNode[] {
+  const unavailable = t("chat.connectors.knowledgeUnavailable");
+  return unlisted.map((key, index) => (
+    <SwitchRow
+      key={key}
+      label={unlisted.length === 1 ? unavailable : `${unavailable} ${String(index + 1)}`}
+      checked
+      disabled={busy}
+      tone="attention"
+      hint={menu.loading ? t("chat.connectors.checking") : undefined}
+      onToggle={(_on, from) => {
+        leaving(from);
+        menu.onToggle(key, false);
+      }}
+    />
+  ));
+}
+
+// Listed and unlisted Pods are ONE keyed array of the same element type, so a pending Pod keeps
+// its node (and focus) when the list resolves it (#4698 review).
+function knowledgeSwitchRows({
+  menu,
+  chosen,
+  atLimit,
+  busy,
+  helpId,
+  leaving,
+  t,
+}: {
+  readonly menu: KnowledgePodSelectionMenu;
+  readonly chosen: ReadonlySet<string>;
+  readonly atLimit: boolean;
+  readonly busy: boolean;
+  readonly helpId: string;
+  readonly leaving: (from: Element) => void;
+  readonly t: ReturnType<typeof useTranslate>;
+}): readonly ReactNode[] {
+  const { listed, unlisted } = knowledgeRows(menu, chosen);
+  return [
+    ...listed.map((pod) => {
+      const on = chosen.has(pod.id);
+      return (
+        <SwitchRow
+          key={pod.id}
+          label={pod.name}
+          checked={on}
+          disabled={busy || (!on && (menu.failed || !pod.ready || atLimit))}
+          tone={pod.ready ? "connected" : "attention"}
+          hint={knowledgePodHint(pod, t)}
+          describedBy={helpId}
+          onToggle={(next, from) => {
+            if (!next) leaving(from);
+            menu.onToggle(pod.id, next);
+          }}
+        />
+      );
+    }),
+    ...unlistedKnowledgeRows(menu, unlisted, busy, leaving, t),
+  ];
+}
+
 function KnowledgePodSection({
   menu,
   busy,
@@ -368,8 +547,10 @@ function KnowledgePodSection({
 }): ReactNode {
   const t = useTranslate();
   const helpId = useId();
+  const focus = useFocusFallback();
   const chosen = new Set([...menu.selected, ...(menu.held ?? [])]);
   const atLimit = chosen.size >= menu.limit;
+  const { listed, unlisted } = knowledgeRows(menu, chosen);
   return (
     <section className={styles.cmpSection} aria-label={t("chat.connectors.knowledge")}>
       <SectionHeader
@@ -377,30 +558,25 @@ function KnowledgePodSection({
         manageLabel={t("chat.connectors.manage")}
         onManage={onManage}
       />
-      {menu.failed ? (
-        <p className={styles.cmpEmpty}>{t("chat.connectors.knowledgeLoadFailed")}</p>
-      ) : null}
-      {menu.pods.length === 0 && !menu.loading && !menu.failed ? (
-        <p className={styles.cmpEmpty}>{t("chat.connectors.noKnowledgePods")}</p>
-      ) : null}
-      {menu.pods.map((pod) => {
-        const on = chosen.has(pod.id);
-        return (
-          <SwitchRow
-            key={pod.id}
-            label={pod.name}
-            checked={on}
-            disabled={busy || menu.failed || (!on && (!pod.ready || atLimit))}
-            tone={pod.ready ? "connected" : "attention"}
-            hint={knowledgePodHint(pod, t)}
-            describedBy={helpId}
-            onToggle={(next) => {
-              menu.onToggle(pod.id, next);
+      <div ref={focus.ref} className={styles.cmpRows}>
+        {menu.failed ? (
+          <CatalogFailure text={t("chat.connectors.knowledgeLoadFailed")} onRetry={menu.onRetry} />
+        ) : null}
+        {listed.length === 0 && unlisted.length === 0 && !menu.loading && !menu.failed ? (
+          <p className={styles.cmpEmpty}>{t("chat.connectors.noKnowledgePods")}</p>
+        ) : null}
+        {knowledgeSwitchRows({ menu, chosen, atLimit, busy, helpId, leaving: focus.leaving, t })}
+        {unlisted.length > 1 ? (
+          <ClearUnavailableButton
+            busy={busy}
+            onClear={(from) => {
+              focus.leaving(from);
+              for (const key of unlisted) menu.onToggle(key, false);
             }}
           />
-        );
-      })}
-      {menu.pods.length === 0 ? null : (
+        ) : null}
+      </div>
+      {listed.length === 0 ? null : (
         <KnowledgePodHelp id={helpId} atLimit={atLimit} limit={menu.limit} />
       )}
     </section>
@@ -411,15 +587,26 @@ function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   const t = useTranslate();
   const helpId = useId();
   if (props.boundPodId === undefined || props.onJiraAdministrationChange === undefined) return null;
-  const ready = props.pods.some((pod) => pod.id === props.boundPodId && pod.ready);
+  const boundPodId = props.boundPodId;
+  const ready = props.pods.some((pod) => pod.id === boundPodId && pod.ready);
+  // A held grant is shown as it goes with the next start and can be switched off while the Jira
+  // list loads or after its failed read, which prove nothing about the Pod (#4698 review); only a
+  // Jira read list that shows the Pod not ready proves the grant unusable. Switching it on follows
+  // the one pick rule (`admitsNewPick`) on a list that is not loading.
+  const granted =
+    props.jiraAdministrationEnabled === true && (ready || props.podsLoading || props.podsFailed);
+  const canSwitchOn =
+    !props.podsLoading && admitsNewPick({ failed: props.podsFailed, pods: props.pods }, boundPodId);
   return (
     <>
       <SwitchRow
         label={t("chat.connectors.jiraAdministration")}
-        checked={ready && props.jiraAdministrationEnabled === true}
-        disabled={props.busy || props.loading || props.failed || !ready}
+        checked={granted}
+        disabled={props.busy || (!granted && !canSwitchOn)}
         describedBy={helpId}
-        onToggle={props.onJiraAdministrationChange}
+        onToggle={(next) => {
+          if (!next || canSwitchOn) props.onJiraAdministrationChange?.(next);
+        }}
       />
       <p id={helpId} className={styles.cmpEmpty}>
         {t("chat.connectors.jiraAdministrationHelp")}
@@ -495,13 +682,7 @@ export function ConnectorsMenu({ onOpen, ...body }: ConnectorsMenuProps): ReactN
   const t = useTranslate();
   const id = useId();
   const disclosure = useContextDisclosure();
-  const count = activeConnectorCount(
-    body.servers,
-    body.selectedServers,
-    body.boundPodId,
-    body.github?.boundPodId,
-    body.knowledge?.selected.length,
-  );
+  const count = menuConnectorCount(body);
   const label = t("chat.connectors.title");
   return (
     <div className={styles.cmpRoot}>

@@ -240,7 +240,9 @@ describe("Coding Workbench runtime API contracts", () => {
     // A retry body without a selection inherits its predecessor's frozen one, so it needs one to
     // inherit (R6, #4698); a separate selection field is never read from a retry.
     expect(parseCodingWorkbenchRuntimeRetryRequest(start).ok).toBe(true);
-    expect(resolveCodingWorkbenchRuntimeRetryRequest(start, undefined).ok).toBe(false);
+    expect(resolveCodingWorkbenchRuntimeRetryRequest(start, undefined, "governed-assist").ok).toBe(
+      false,
+    );
     expect(
       parseCodingWorkbenchRuntimeRetryRequest({ ...start, projectMemory: { enabled: true } }).ok,
     ).toBe(false);

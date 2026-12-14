@@ -1899,12 +1899,12 @@ describe("coding runtime routes", () => {
   // is anchored to the LIVE run. Requesting a wider mode while a supervised run is live must keep
   // confirming the run's own posture — the original invariant, unchanged.
   //
-  // The audit found the NARROWING direction lies in exactly the same way. The envelope's
-  // effectiveMode is fixed at mint (runtimeAuthorityService.mintConfirmedStartForRun) and nothing
-  // re-mints it — `resume` only clears the manager's paused flag — so confirming `governed-assist`
-  // for a paused run minted as `supervised-coding` told the operator the run holds LESS authority
-  // than the tool facade actually enforces. Both directions are now pinned for every state in
-  // which a run still holds a minted envelope.
+  // The audit found the NARROWING direction lies in exactly the same way: a narrowing selection
+  // that no Resume accepted does not change the envelope, so confirming `governed-assist` for a
+  // paused run minted as `supervised-coding` told the operator the run holds LESS authority than
+  // the tool facade actually enforces. Both directions are pinned for every state in which a run
+  // still holds a minted envelope. A Resume that the authority service accepts under a narrower
+  // mode does narrow the envelope; the next test pins that the answer follows it.
   it("anchors the confirmed effective mode to the live run's minted envelope", async () => {
     const liveStatus = (state: string): unknown => ({
       ...snapshot,
@@ -1943,6 +1943,31 @@ describe("coding runtime routes", () => {
     // A run holding no envelope confirms what the next mint will actually clamp the request to.
     expect(await readiness("recovery-required", "governed-assist")).toBe("governed-assist");
     expect(await readiness("recovery-required", "autonomous-delivery")).toBe("autonomous-delivery");
+  });
+
+  // #4698 lab audit: a run started broad and resumed under a narrower mode holds only that mode.
+  // The answer reads the run's last allowed mode, never the broader mode it was started with.
+  it("confirms the narrower mode a Resume left a live run with", async () => {
+    const resumedNarrower = {
+      ...snapshot,
+      state: "running",
+      requestedMode: "autonomous-delivery",
+      allowedMode: "governed-assist",
+    };
+    for (const requestedMode of ["autonomous-delivery", "supervised-coding", "governed-assist"]) {
+      const result = await handleCodingRuntimeReadiness(
+        context("", {}, `/api/coding-workbench/runtime/readiness?requestedMode=${requestedMode}`),
+        runtime({
+          codingRuntimeDeploymentCeiling: "autonomous-delivery",
+          codingRuntimeHostQualified: true,
+          codingRuntimeOrchestrator: { status: () => resumedNarrower },
+        }),
+      );
+      expect(result.body).toMatchObject({
+        effectiveMode: "governed-assist",
+        liveRunAnchored: true,
+      });
+    }
   });
 
   it("keeps readiness independently available when the runtime is absent and rejects malformed modes", async () => {

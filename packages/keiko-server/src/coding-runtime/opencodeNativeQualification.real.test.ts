@@ -101,6 +101,7 @@ import {
   MCP_RELAY_PATH_PREFIX,
   serveMcpRelayRequest,
   type McpRelayMethod,
+  type McpRelayPauseEntry,
 } from "../mcp/mcpCredentialRelay.js";
 import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
 import { awaitOpenCodeMcpReadiness } from "./opencodeNativeMcpReadiness.js";
@@ -133,6 +134,17 @@ import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
 } from "../test-support/opencode-real-binary-identity.js";
+
+// The relay fixtures' runs are never paused: every exchange passes the run's gate at once.
+const NEVER_PAUSED: McpRelayPauseEntry = () => ({
+  ready: () => Promise.resolve(true),
+  queued: () => false,
+  wait: () => Promise.resolve("not-held"),
+  waitSend: () => Promise.resolve("resumed"),
+  heldMs: () => 0,
+  holdsNow: () => false,
+  release: () => undefined,
+});
 
 /**
  * Original-runtime qualification of five native parity rows (#3897, docs/qa/opencode-capability-
@@ -4135,6 +4147,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
           {
             relay,
             upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
+            enterPause: NEVER_PAUSED,
             activityLog: undefined,
             correlationId: "relay-fixture",
           },
@@ -4222,6 +4235,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
           {
             relay,
             upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
+            enterPause: NEVER_PAUSED,
             activityLog: undefined,
             correlationId: "relay-fixture",
           },

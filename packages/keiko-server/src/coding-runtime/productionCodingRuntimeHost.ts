@@ -99,6 +99,12 @@ export interface CodingRuntimeTaskDispatchRequest extends CodingRuntimeRunOperat
    */
   readonly agent?: CodingWorkbenchAgent | undefined;
   /**
+   * Set only on a replacement of a paused task (#4698 review): called once the predecessor's turn
+   * is terminal and before the successor is submitted, so every call that entered the run's pause
+   * gate until then is the predecessor's and is ended there.
+   */
+  readonly predecessorSettled?: (() => void) | undefined;
+  /**
    * Set only on a delivery (`CodingRuntimeTaskDispatcher.deliver`): the message joins the turn in
    * flight as `steer` or `queue` and starts none, so a dispatch or replacement never carries it.
    */

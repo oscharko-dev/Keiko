@@ -21,6 +21,12 @@ import {
   type ActivityCountFields,
 } from "../activity-line-fields.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
+import {
+  declaredBodyBytes,
+  pauseEndedSettled,
+  type CodingRunPauseCall,
+  type CodingRunPausePass,
+} from "../coding-runtime/codingRunPauseHold.js";
 
 /**
  * Static credentials of a remote MCP server (#3903 AC3), kept out of the runtime. A registry entry
@@ -177,6 +183,7 @@ const REASONS = [
   "binding-revoked",
   "server-hung-recycled",
   "reconnect-backoff",
+  "pause-ended",
 ] as const;
 type RelayReason = (typeof REASONS)[number];
 
@@ -319,9 +326,19 @@ export function egressMcpRelayUpstream(
     });
 }
 
+/**
+ * The pause gate of the run a relay binding belongs to (#4698 review): every relayed exchange of
+ * every server, managed or configured, passes it. `undefined` when the run has no live authority.
+ */
+export type McpRelayPauseEntry = (
+  runId: string,
+  call: CodingRunPauseCall,
+) => CodingRunPausePass | undefined;
+
 export interface McpRelayServeOptions {
   readonly relay: McpCredentialRelay | undefined;
   readonly upstream: McpRelayUpstream;
+  readonly enterPause: McpRelayPauseEntry;
   readonly activityLog: ServerLogSink | undefined;
   /** The request's own correlation, for a request no run's capability accounts for. */
   readonly correlationId: string;
@@ -352,6 +369,68 @@ async function requestBody(request: IncomingMessage): Promise<Uint8Array<ArrayBu
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+// The body is read at most once, whether the gate's lifecycle lane or the exchange reads it first.
+function onceRequestBody(request: IncomingMessage): () => Promise<Uint8Array<ArrayBuffer>> {
+  let body: Promise<Uint8Array<ArrayBuffer>> | undefined;
+  return () => (body ??= requestBody(request));
+}
+
+/**
+ * Reads a POST's body behind the run's pause gate (#4698 review). The place is taken before the
+ * body is read, so a paused run never buffers more than the gate's bound of bodies; a new tool
+ * invocation then waits for Resume, while the handshake, listings, cancellations and other
+ * notifications pass at once once read. While the paused run's gate is full, a small message is
+ * read in the gate's bounded lifecycle lane, so a cancel never waits for Resume; any other message
+ * waits, unread, for a place (bounded memory comes first). A tool invocation of a run without a live
+ * authority is refused, and one whose pause ended any other way first lets the stopping runtime's
+ * own abort end the exchange.
+ */
+async function pausedRequestBody(
+  request: IncomingMessage,
+  admission: McpRelayAdmission,
+  options: McpRelayServeOptions,
+  signal: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const runId = admission.target.runId;
+  const pass = options.enterPause(runId, { kind: "relay", correlationId: runId });
+  const read = onceRequestBody(request);
+  try {
+    // Beyond the paused run's bound the exchange waits here, its body unread; a small message is
+    // read in the gate's lifecycle lane, and one that starts no tool call (a cancel) goes on at once.
+    const probe = {
+      declaredBytes: declaredBodyBytes(request),
+      settlesOnly: async (): Promise<boolean> => !startsToolCall(await read()),
+    };
+    if (pass !== undefined && !(await pass.ready(signal, probe)))
+      throw new RelayRefusal(409, "cancelled");
+    const body = await read();
+    if (!startsToolCall(body)) return body;
+    if (pass === undefined) throw new RelayRefusal(401, "binding-revoked");
+    if ((await pass.wait(signal)) !== "ended") return body;
+    await pauseEndedSettled(signal);
+    throw new RelayRefusal(409, "pause-ended");
+  } finally {
+    pass?.release();
+  }
+}
+
+// A body that is not JSON starts no tool call here; the server refuses it on its own.
+function startsToolCall(body: Uint8Array<ArrayBuffer>): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return false;
+  }
+  const messages: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  return messages.some(
+    (message) =>
+      typeof message === "object" &&
+      message !== null &&
+      (message as { readonly method?: unknown }).method === "tools/call",
+  );
 }
 
 function upstreamHeaders(
@@ -567,9 +646,10 @@ async function exchange(
   options: McpRelayServeOptions,
   state: ExchangeState,
 ): Promise<void> {
-  const body = method === "POST" ? await requestBody(request) : undefined;
-  state.requestBytes = body?.byteLength ?? 0;
   const signal = state.signal ?? admission.signal;
+  const body =
+    method === "POST" ? await pausedRequestBody(request, admission, options, signal) : undefined;
+  state.requestBytes = body?.byteLength ?? 0;
   const upstream = await admittedUpstream(
     admission,
     options,

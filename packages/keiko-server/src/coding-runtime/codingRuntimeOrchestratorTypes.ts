@@ -13,7 +13,7 @@ import type {
   CodingWorkbenchIssueBinding,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
-  CodingWorkbenchRunSelectionField,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchContextUsage,
   CodingWorkbenchRuntimeVersion,
   CodingWorkbenchRuntimeFailureCode,
@@ -22,6 +22,7 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
   CodingWorkbenchRunMemoriesUsed,
+  McpServerDefinition,
   MemoryId,
   MemoryScope,
   MemoryWorkflowContext,
@@ -109,6 +110,12 @@ export interface CodingRuntimeLaunchResolver {
     readonly jiraPod?: CodingJiraPodBinding | undefined;
     /** The MCP servers the human selected for the run; absent offers every enabled server. */
     readonly mcpServers?: readonly string[] | undefined;
+    /**
+     * The operator's MCP server definitions, read ONCE at start admission (#4698): the reserved-name
+     * check, the one-use confirmation, sandbox paths, issuer validation and the relay binding all
+     * read this one immutable snapshot. The backend sets it, the orchestrator never.
+     */
+    readonly mcpServerDefinitions?: readonly McpServerDefinition[] | undefined;
     readonly workspaceId: string;
     readonly workspaceRoot: string;
     readonly serverPrincipal: string;
@@ -116,6 +123,12 @@ export interface CodingRuntimeLaunchResolver {
     readonly issueBinding?: CodingWorkbenchIssueBinding | undefined;
   }): Omit<CodingRuntimeLaunchRequest, "runId" | "taskRef" | "workspaceRoot" | "requestedMode"> & {
     readonly taskRef: string;
+    /**
+     * The configured MCP servers the launch admitted, by name, from the run's one registry snapshot
+     * (#4698 review); absent when the runtime has no MCP surface. The run's frozen start selection
+     * states exactly these, so a Retry never widens to a server enabled later.
+     */
+    readonly admittedMcpServers?: readonly string[] | undefined;
   };
 }
 
@@ -295,7 +308,7 @@ export type CodingRuntimeOrchestratorResult =
       // #3603: the closed reason a start refused the chosen model with, for the Workbench's sentence.
       readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason | undefined;
       // #4698: the selection field a refused recovery Retry would have widened.
-      readonly widenedSelectionField?: CodingWorkbenchRunSelectionField | undefined;
+      readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;
       // #4271: the start's client hung up before a run existed; the refusal line names it.
       readonly startAbandoned?: true;
       // The run id a refused start had already minted (issue admission, launch resolution). The

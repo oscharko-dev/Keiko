@@ -1,6 +1,8 @@
 // #4698 review: an answer shows the memory its attempts already sent, whatever the switch says now.
 import { describe, expect, it, vi } from "vitest";
 import type { ConversationMemoryResultWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
+import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import type { UiHandlerDeps } from "./deps.js";
 import { answerMemoryResult, emptyMemoryResult } from "./memory-turn-enablement.js";
 
@@ -20,9 +22,9 @@ const MEMORY_OFF = {
   memoryVault: undefined,
 } as unknown as UiHandlerDeps;
 
-const RENDERED_VERSION = {
+const RENDERED_VERSION: MemoryRenderedVersion = {
   bodySha256: "a".repeat(64),
-  earlier: [{ memoryId: "mem-earlier", bodySha256: "b".repeat(64) }],
+  earlier: [{ memoryId: "mem-earlier" as MemoryId, bodySha256: "b".repeat(64) }],
 };
 
 // A result as retrieval stamps it: every rendered entry and profile line carries its version.

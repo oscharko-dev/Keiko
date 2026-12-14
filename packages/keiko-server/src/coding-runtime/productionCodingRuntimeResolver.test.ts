@@ -1,4 +1,5 @@
 import type { ProductionManagedWorktreeToolInput } from "./productionManagedWorktreeTools.js";
+import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   jiraPrivateSessionReference,
   jiraSessionBindingForInput,
@@ -990,29 +991,122 @@ describe("production coding runtime resolver", () => {
         backendRun(input.request.runId),
       );
       let clash = true;
-      const refuseReservedServerNames = vi.fn(() => {
+      const admitMcpServers = vi.fn((admitted: ProductionRuntimeBackendInput["request"]) => {
         if (clash) throw new CodingRuntimeMcpServerNameReservedError();
+        return { ...admitted, mcpServerDefinitions: [] };
       });
       const host = createProductionCodingRuntimeHost(
         resolverFor(fixture, createRun, confirmations.consumer, undefined, {
-          backend: { createRun, toolProfile: "native", refuseReservedServerNames },
+          backend: { createRun, toolProfile: "native", admitMcpServers },
         }),
       );
       if (host === undefined) throw new Error("expected qualified host");
       const request = launchRequest(fixture.workspace);
+      // The person confirmed the start the renamed registry admits: no configured server.
       confirmations.issue(
-        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+          admitMcpServers: (admitted) => ({ ...admitted, mcpServerDefinitions: [] }),
+        }),
       );
 
-      expect(() => host.launchResolver.resolve(request)).toThrow(
+      // A caller can never supply the snapshot: admission always takes its own (#4698).
+      const forged = { ...request, mcpServerDefinitions: [{ name: "forged" }] };
+      expect(() => host.launchResolver.resolve(forged as unknown as typeof request)).toThrow(
         CodingRuntimeMcpServerNameReservedError,
       );
+      expect(admitMcpServers.mock.calls[0]?.[0]).not.toHaveProperty("mcpServerDefinitions");
       expect(createRun).not.toHaveBeenCalled();
       // The person renamed their server: the same confirmation still starts the run.
       clash = false;
       host.launchResolver.resolve(request);
       expect(createRun).toHaveBeenCalledOnce();
-      expect(refuseReservedServerNames).toHaveBeenCalledTimes(2);
+      expect(admitMcpServers).toHaveBeenCalledTimes(2);
+      // The admitted snapshot is what the run is launched with (#4698).
+      expect(createRun.mock.calls[0]?.[0].request.mcpServerDefinitions).toEqual([]);
+    });
+
+    // #4698 review: the launch names the configured servers it admitted, so the run's frozen start
+    // selection states them and a Retry can never widen to a server enabled later.
+    it.each([
+      [undefined, ["docs", "search"]],
+      [["search", "off"], ["search"]],
+    ] as const)("names the admitted MCP servers for the selection %j", (selection, admitted) => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const server = (name: string, enabled = true): McpServerDefinition => ({
+        name,
+        description: undefined,
+        enabled,
+        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+        tools: {},
+      });
+      const admitMcpServers = (
+        request: ProductionRuntimeBackendInput["request"],
+      ): ProductionRuntimeBackendInput["request"] => ({
+        ...request,
+        mcpServerDefinitions: [server("docs"), server("off", false), server("search")],
+      });
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", admitMcpServers },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = {
+        ...launchRequest(fixture.workspace),
+        ...(selection === undefined ? {} : { mcpServers: [...selection] }),
+      };
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+          admitMcpServers,
+        }),
+      );
+      expect(host.launchResolver.resolve(request).admittedMcpServers).toEqual(admitted);
+    });
+
+    // #4698 review: the start confirmation binds the configured servers the run admits, so a
+    // registry change between confirmation and launch is another claim, and the start is refused.
+    it("refuses a start whose admitted MCP servers changed after its confirmation", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      let url = "https://docs.example.test/mcp";
+      const admitMcpServers = (
+        request: ProductionRuntimeBackendInput["request"],
+      ): ProductionRuntimeBackendInput["request"] => ({
+        ...request,
+        mcpServerDefinitions: [
+          {
+            name: "docs",
+            description: undefined,
+            enabled: true,
+            transport: { kind: "remote", url },
+            tools: {},
+          },
+        ],
+      });
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", admitMcpServers },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      const claim = resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+        admitMcpServers,
+      });
+      expect(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request).bindingDigest,
+      ).not.toBe(claim.bindingDigest);
+      confirmations.issue(claim);
+      url = "https://elsewhere.example.test/mcp";
+      expect(() => host.launchResolver.resolve(request)).toThrow("runtime-start-unconfirmed");
+      expect(createRun).not.toHaveBeenCalled();
     });
 
     it.each(["native", "direct", "code-mode"] as const)(

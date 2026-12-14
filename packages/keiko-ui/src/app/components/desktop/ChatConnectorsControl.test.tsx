@@ -333,6 +333,34 @@ describe("ChatConnectorsControl", () => {
     expect(persist).not.toHaveBeenCalled();
   });
 
+  it("shows a saved administration grant after a failed read and lets it be switched off", async () => {
+    const user = userEvent.setup();
+    const persist = vi.fn<typeof updateGroundingScopes>().mockResolvedValue(CHAT);
+    render(
+      <ChatConnectorsControl
+        chat={{ ...CHAT, jiraPodBinding: binding("pod-one"), jiraAdministrationEnabled: true }}
+        onChatChanged={vi.fn()}
+        list={() => Promise.reject(new Error("offline"))}
+        persist={persist}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Connectors/ }));
+    const panel = screen.getByRole("region", { name: "Connectors" });
+    const toggle = await within(panel).findByRole("switch", {
+      name: "Administer the Jira instance",
+    });
+    await waitFor(() => {
+      expect(toggle).toBeChecked();
+    });
+    expect(toggle).toBeEnabled();
+    await user.click(toggle);
+    expect(persist).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      { jiraAdministrationEnabled: false },
+      expect.any(Function),
+    );
+  });
+
   it("PATCHes the chosen access mode, defaulting the shown mode to Full access", async () => {
     const user = userEvent.setup();
     const persist = vi.fn<typeof updateGroundingScopes>().mockResolvedValue(CHAT);
@@ -423,6 +451,36 @@ describe("ChatConnectorsControl", () => {
     expect(meta).toMatchObject({ kind: "other", correlationId: expect.any(String) });
     expect(JSON.stringify(meta)).not.toContain("synthetic-private-detail");
     await waitFor(() => expect(within(panel).getByRole("switch", { name: /wiki/ })).toBeEnabled());
+  });
+
+  // #4698 lab audit: a refused change never locks the Jira grant; the next attempt goes through.
+  it("lets the Jira grant be tried again after a refused change", async () => {
+    const user = userEvent.setup();
+    const persist = vi
+      .fn<typeof updateGroundingScopes>()
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "synthetic", 500))
+      .mockResolvedValue(CHAT);
+    render(
+      <ChatConnectorsControl
+        chat={{ ...CHAT, jiraPodBinding: binding("pod-one") }}
+        onChatChanged={vi.fn()}
+        list={list}
+        persist={persist}
+      />,
+    );
+    const panel = await open(user);
+    const grant = (): HTMLElement =>
+      within(panel).getByRole("switch", { name: "Administer the Jira instance" });
+    await user.click(grant());
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Not saved. Try again.");
+    await waitFor(() => expect(grant()).toBeEnabled());
+    await user.click(grant());
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { jiraAdministrationEnabled: true },
+      expect.any(Function),
+    );
   });
 
   // #4355: a refused Jira Pod binding carries a closed code, and the sentence says what to do.

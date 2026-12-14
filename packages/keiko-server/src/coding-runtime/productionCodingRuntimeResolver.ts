@@ -14,7 +14,8 @@ import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
-import { sha256Hex } from "@oscharko-dev/keiko-security";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import { openCodeVisibleToolNames, type OpenCodeToolProfile } from "./opencodeToolSchemas.js";
@@ -174,6 +175,7 @@ import {
   type CodingRuntimeContextUsageRegistry,
   type CodingRuntimeConversation,
 } from "./codingRuntimeContextUsage.js";
+import { admittedRunMcpServers } from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
   createCodingRuntimeRunEffortRegistry,
@@ -244,11 +246,16 @@ export interface ProductionRuntimeBackendResolver {
    */
   readonly sweepOrphanedRunState?: ((isRetained: (runId: string) => boolean) => void) | undefined;
   /**
-   * Refuses a start whose bound Pods would take the name of a configured server the run selected,
-   * BEFORE the one-use confirmation is consumed; the composed server list stays the backstop.
+   * Admits the run's MCP servers at start, BEFORE the one-use confirmation is consumed (#4698): reads
+   * the operator's registry once into the request as an immutable snapshot that every later launch
+   * step reads, and refuses a start whose bound Pods would take the name of a configured server the
+   * run selected. The composed server list stays the backstop.
    */
-  readonly refuseReservedServerNames?:
-    ((request: ProductionRuntimeBackendInput["request"]) => void) | undefined;
+  readonly admitMcpServers?:
+    | ((
+        request: ProductionRuntimeBackendInput["request"],
+      ) => ProductionRuntimeBackendInput["request"])
+    | undefined;
 }
 
 export interface ProductionCodingRuntimeResolverInput {
@@ -382,11 +389,17 @@ export function createProductionCodingRuntimeResolver(
   };
 }
 
-/** Builds the exact server-private claim #2377 must issue through the central confirmation plane. */
+/**
+ * Builds the exact server-private claim #2377 must issue through the central confirmation plane.
+ * A native backend's MCP admission is applied as the launch applies it, so the claim binds the
+ * same configured servers the run will admit (#4698 review).
+ */
 export function resolveProductionRuntimeStartConfirmationClaim(
   workspaceAuthority: ProductionWorkspaceAuthorityInput,
-  request: ProductionRuntimeBackendInput["request"],
+  requested: ProductionRuntimeBackendInput["request"],
+  backend?: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
 ): ReturnType<typeof codingRuntimeStartConfirmationClaim> {
+  const request = backend?.admitMcpServers?.(requested) ?? requested;
   const context = resolveProductionRuntimeContext(workspaceAuthority, request);
   const now = workspaceAuthority.now?.() ?? new Date();
   return codingRuntimeStartConfirmationClaim(confirmationFacts(request, context), now.getTime());
@@ -697,6 +710,8 @@ function runtimeCapabilityAuthenticatorFor(
 ): ResolverCapabilityAuthenticator {
   return {
     authenticate: (capability, audience) => authorities.authenticate(capability, audience),
+    enterPause: (capability, call) => authorities.enterPause(capability, call),
+    enterRunPause: (runId, call) => authorities.enterRunPause(runId, call),
     admitModelCall: (capability, estimatedPromptTokens): ModelCallAdmission => {
       const admitted = admitRunModelCall(authorities, runs, capability);
       if (!admitted.ok) return admitted;
@@ -812,6 +827,14 @@ function launchContext(
     : preparation.consume(request);
 }
 
+/** The MCP snapshot is the backend's to take at admission, never a caller's to supply (#4698). */
+function unadmitted(
+  requested: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  const { mcpServerDefinitions: _supplied, ...request } = requested;
+  return request;
+}
+
 function launchResolver(
   input: ProductionCodingRuntimeResolverInput,
   authorities: RuntimeRunAuthorities,
@@ -829,8 +852,8 @@ function launchResolver(
     refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
-    const request = withBoundPods(input, requested, context, shared.toolProfile);
-    input.backend.refuseReservedServerNames?.(request);
+    const bound = withBoundPods(input, unadmitted(requested), context, shared.toolProfile);
+    const request = input.backend.admitMcpServers?.(bound) ?? bound;
     const nowIso = runtimeNow(input).toISOString();
     const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
     const authority = authorities.begin(request.runId);
@@ -856,7 +879,7 @@ function launchResolver(
         notifyVerifiedHeadAdvanced,
       });
       runs.set(request.runId, record);
-      return launchRequest(record, context, minted);
+      return launchRequest(record, context, minted, request);
     } catch (error) {
       authority.abandonUnlaunched(request.runId, runtimeNow(input).toISOString());
       releaseResolvedRuntime(authorities, shared, request.runId);
@@ -1046,13 +1069,45 @@ function confirmationFacts(
     ...(context.issueBinding === undefined
       ? {}
       : { issueBindingDigest: context.issueBinding.bindingDigest }),
+    ...boundToolFacts(request),
+    connectorScopes: context.connectorScopes,
+  };
+}
+
+// The tool surfaces the run was bound to at start: its Pods and its configured MCP servers.
+function boundToolFacts(
+  request: ProductionRuntimeBackendInput["request"],
+): Pick<
+  Parameters<typeof codingRuntimeStartConfirmationClaim>[0],
+  "jiraPod" | "githubPod" | "knowledgePodDigest" | "mcpServersDigest"
+> {
+  return {
     ...(request.jiraPod === undefined ? {} : { jiraPod: request.jiraPod }),
     ...(request.githubPod === undefined ? {} : { githubPod: request.githubPod }),
     ...(request.knowledgePod === undefined
       ? {}
       : { knowledgePodDigest: request.knowledgePod.digest }),
-    connectorScopes: context.connectorScopes,
+    ...(request.mcpServerDefinitions === undefined
+      ? {}
+      : { mcpServersDigest: admittedMcpServersDigest(request) }),
   };
+}
+
+/**
+ * The one identity of the configured MCP servers a run admits, bound into its start confirmation
+ * (#4698 review): the definitions the run's selection admits from its frozen snapshot, by name. It
+ * is a digest only; no definition or credential reference leaves in the claim.
+ */
+function admittedMcpServersDigest(
+  request: Pick<ProductionRuntimeBackendInput["request"], "mcpServerDefinitions" | "mcpServers">,
+): string {
+  const admitted = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
+  return sha256Hex(
+    canonicalise({
+      schema: "coding-runtime-mcp-servers-v1",
+      servers: [...admitted].sort((left, right) => compareStrings(left.name, right.name)),
+    }),
+  );
 }
 
 // The per-run governed tool surface: the invocation registry every tool call is recorded against,
@@ -2379,9 +2434,18 @@ function launchRequest(
   record: ResolverRunRecord,
   context: CodingRuntimeTrustedContext,
   minted: MintedRuntime,
+  request: ProductionRuntimeBackendInput["request"],
 ): ReturnType<QualifiedProductionCodingRuntime["mintLaunch"]["resolve"]> {
+  const definitions = request.mcpServerDefinitions;
   return {
     ...record.launch,
+    ...(definitions === undefined
+      ? {}
+      : {
+          admittedMcpServers: admittedRunMcpServers(definitions, request.mcpServers).map(
+            ({ name }) => name,
+          ),
+        }),
     effectiveMode: minted.effectiveMode,
     taskRef: context.taskId,
     treeBindingId: minted.treeBindingId,

@@ -55,6 +55,12 @@ import {
 import type { ModelTokenAccounting } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { gatewayRouteDeadlineMs } from "./gateway-route-deadline.js";
 import {
+  pausableRouteDeadline,
+  runPauseSendGate,
+  type HeldSendResources,
+  type PausableRouteDeadline,
+} from "./coding-sidecar-gateway-send-gate.js";
+import {
   estimateRoutePrompt,
   recordRoutePromptUsage,
   routePromptEstimateOf,
@@ -114,6 +120,12 @@ import {
   type OpenCodeToolProfile,
   type OpenCodeGatewayHandlerCoverage,
 } from "./coding-runtime/opencodeToolSchemas.js";
+import {
+  pauseEndedSettled,
+  requestDisconnect,
+  type CodingRunPauseEnter,
+  type CodingRunPausePass,
+} from "./coding-runtime/codingRunPauseHold.js";
 import type { OpenCodeOptionalToolName } from "./coding-runtime/opencodeLaunchProfile.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
@@ -176,6 +188,9 @@ export const MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV = "KEIKO_CODING_SIDECAR_MAX_
 const DEFAULT_MAX_ACTIVE_CODING_GATEWAY_REQUESTS = 16;
 const HARD_MAX_ACTIVE_CODING_GATEWAY_REQUESTS = 64;
 let activeCodingGatewayRequests = 0;
+// Calls that gave their slot back while their run was paused and wait to take one again, in arrival
+// order; a freed slot is handed to the first of them in the same step (#4698 lab audit).
+const gatewaySlotWaiters: (() => void)[] = [];
 
 function maxActiveCodingGatewayRequests(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env[MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV];
@@ -190,6 +205,7 @@ function maxActiveCodingGatewayRequests(env: NodeJS.ProcessEnv = process.env): n
 // module instance, so a reset keeps cases order-independent.
 export function _resetActiveCodingGatewayRequestsForTests(): void {
   activeCodingGatewayRequests = 0;
+  gatewaySlotWaiters.length = 0;
 }
 
 /**
@@ -599,6 +615,7 @@ type CodingSidecarGatewayRejectionReason =
   | "spend-pricing-unavailable"
   | "spend-budget-exceeded"
   | "skill-unavailable"
+  | "pause-ended"
   | "unclassified-rejection";
 
 const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
@@ -649,6 +666,7 @@ const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
         "spend-pricing-unavailable",
         "spend-budget-exceeded",
         "skill-unavailable",
+        "pause-ended",
         "unclassified-rejection",
       ],
     },
@@ -1033,29 +1051,30 @@ type GatewayRejectionEvidence = Partial<{
   readonly maxInputMessages: number;
 }>;
 
-function gatewayRejectionErrorKind(
-  reason: CodingSidecarGatewayRejectionReason,
-):
+type GatewayRejectionErrorKind =
   | "invalid-request"
   | "validation-failed"
   | "permission-denied"
   | "authority-denied"
-  | "unavailable" {
-  if (reason === "capability-missing" || reason === "capability-invalid") {
-    return "permission-denied";
-  }
-  if (
-    reason === "origin-not-allowed" ||
-    reason === "runtime-model-call-denied" ||
-    reason === "spend-budget-exceeded" ||
-    reason.startsWith("tool-contract-")
-  ) {
-    return "authority-denied";
-  }
-  if (reason.includes("unavailable") || reason === "spend-ledger-unavailable") {
-    return "unavailable";
-  }
-  return reason === "unclassified-rejection" ? "validation-failed" : "invalid-request";
+  | "unavailable";
+
+const GATEWAY_REJECTION_ERROR_KINDS: ReadonlyMap<string, GatewayRejectionErrorKind> = new Map([
+  ["capability-missing", "permission-denied"],
+  ["capability-invalid", "permission-denied"],
+  ["origin-not-allowed", "authority-denied"],
+  ["runtime-model-call-denied", "authority-denied"],
+  ["pause-ended", "authority-denied"],
+  ["spend-budget-exceeded", "authority-denied"],
+  ["unclassified-rejection", "validation-failed"],
+]);
+
+function gatewayRejectionErrorKind(
+  reason: CodingSidecarGatewayRejectionReason,
+): GatewayRejectionErrorKind {
+  const fixed = GATEWAY_REJECTION_ERROR_KINDS.get(reason);
+  if (fixed !== undefined) return fixed;
+  if (reason.startsWith("tool-contract-")) return "authority-denied";
+  return reason.includes("unavailable") ? "unavailable" : "invalid-request";
 }
 
 /** Body-free: `reason` is closed, `runId` and every `extra` field are counts/ids, never text. */
@@ -2502,12 +2521,11 @@ function budgetValidationError(
   return undefined;
 }
 
-async function readChatCompletionRequest(
-  ctx: RouteContext,
-  maxRequestBytes: number,
+// The body was read once at the route's intake, before the run's pause gate (#4698 review).
+function chatCompletionRequestOf(
+  body: Record<string, unknown> | RouteResult,
   parse: typeof parseChatRequest,
-): Promise<CodingSidecarGatewayChatCompletionRequest | RouteResult> {
-  const body = await readJsonObject(ctx.req, maxRequestBytes);
+): CodingSidecarGatewayChatCompletionRequest | RouteResult {
   if (isRouteResult(body)) {
     return body;
   }
@@ -3221,6 +3239,8 @@ function emitGatewayStreamFailureDiagnostic(
 
 interface RuntimeCapabilityAuthenticator {
   readonly authenticate: (capability: string, audience: "model-gateway" | "tool-facade") => unknown;
+  /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+  readonly enterPause?: CodingRunPauseEnter | undefined;
   /** Admits one model call of the run (liveness and limits other than tokens); books nothing. */
   readonly admitModelCall?:
     ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
@@ -3740,6 +3760,8 @@ interface GatewayRequestCancellation {
   /** The route backstop armed for this request, recorded on the outcome line. */
   readonly deadlineMs: number;
   readonly transport: SidecarSseTransport;
+  /** The run's pause gate for every physical provider send of this call (#4698 lab audit). */
+  readonly sendGate: GatewayCallRequest["sendGate"];
   /** The source that aborted first, or undefined while nothing has aborted. */
   readonly cause: () => CodingSidecarGatewayCancellationCause | undefined;
   readonly dispose: () => void;
@@ -3794,29 +3816,44 @@ function gatewayRequestCancellation(
   modelId: string,
   runId: string,
   maxOutputTokens: number,
+  pause: GatewayCallPause | undefined,
 ): GatewayRequestCancellation {
   const client = new AbortController();
+  // A pause that ends without Resume ends the call as the run stopping, never a failed turn.
+  const pauseEnded = new AbortController();
   const abortClient = (): void => {
     client.abort();
   };
   ctx.req.once("aborted", abortClient);
   ctx.res.once("close", abortClient);
   const deadlineMs = codingSidecarGatewayRequestDeadlineMs(config, modelId, maxOutputTokens);
-  const deadline = AbortSignal.timeout(deadlineMs);
+  const routeDeadline = pausableRouteDeadline(deadlineMs);
+  const deadline = routeDeadline.signal;
   const transport = sidecarSseTransport(ctx, deps);
   const runSignal = cancellationRegistry(deps)?.signalFor(runId);
-  const signals = [client.signal, deadline, transport.backpressure.signal, runSignal].filter(
-    (signal): signal is AbortSignal => signal !== undefined,
-  );
+  const signals = [
+    client.signal,
+    deadline,
+    transport.backpressure.signal,
+    runSignal,
+    pauseEnded.signal,
+  ].filter((signal): signal is AbortSignal => signal !== undefined);
   const signal = AbortSignal.any(signals);
   const sources = { client: client.signal, deadline, backpressure: transport.backpressure.signal };
   return {
     signal,
     deadlineMs,
     transport,
+    sendGate:
+      pause === undefined
+        ? undefined
+        : runPauseSendGate(pause.pass, heldCallResources(routeDeadline, pause.slot), () => {
+            pauseEnded.abort();
+          }),
     cause: (): CodingSidecarGatewayCancellationCause | undefined =>
       gatewayCancellationCause(signal, sources),
     dispose: (): void => {
+      routeDeadline.dispose();
       ctx.req.removeListener("aborted", abortClient);
       ctx.res.removeListener("close", abortClient);
     },
@@ -3837,6 +3874,9 @@ interface GatewayChatDelivery {
   readonly offerLifetimeMs: number;
   // Narrows every physical attempt, a retry included, to the run's bound skill (#4025 AC5).
   readonly protectRequest?: ((request: GatewayCallRequest) => GatewayCallRequest) | undefined;
+  // The call's place at its run's pause gate and its gateway slot; while the run is paused every
+  // physical send waits, the slot given back.
+  readonly pause?: GatewayCallPause | undefined;
 }
 
 interface PinnedGatewayBinding {
@@ -3980,10 +4020,15 @@ function gatewayDispatchRequest(
   parsed: CodingSidecarGatewayChatCompletionRequest,
   runId: string,
   delivery: GatewayChatDelivery,
-  gateway: { readonly signal: AbortSignal; readonly observer: GatewayRetryObserver },
+  gateway: {
+    readonly signal: AbortSignal;
+    readonly observer: GatewayRetryObserver;
+    readonly sendGate: GatewayCallRequest["sendGate"];
+  },
 ): GatewayCallRequest {
   return {
     ...requestForGatewayDelivery(ctx, parsed, delivery, gateway.signal, gateway.observer, runId),
+    ...(gateway.sendGate === undefined ? {} : { sendGate: gateway.sendGate }),
     ...(requiresReasoningContinuation(binding.config, delivery.modelAlias)
       ? { reasoningStateSecrets: currentRedactionSecrets(deps) }
       : {}),
@@ -4033,6 +4078,7 @@ async function executeGatewayChat(
     delivery.modelAlias,
     runId,
     delivery.maxOutputTokens,
+    delivery.pause,
   );
   try {
     return await dispatchGatewayChat(ctx, deps, binding, parsed, runId, delivery, cancellation);
@@ -4064,6 +4110,7 @@ async function dispatchGatewayChat(
       request: gatewayDispatchRequest(ctx, deps, binding, parsed, runId, delivery, {
         signal: cancellation.signal,
         observer: retries.observer,
+        sendGate: cancellation.sendGate,
       }),
       runId,
       cancellation,
@@ -5987,26 +6034,237 @@ export async function handleCodingSidecarGatewayChatCompletions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult | typeof STREAMING> {
-  // KEIKO-0681: fail-closed concurrency bulkhead. Reject with a JSON 429 BEFORE any SSE header,
-  // BEFORE authentication, and BEFORE any upstream connection so a burst of requests cannot fan
-  // out unbounded upstream connections. Defense-in-depth on top of the singleton-run governance
-  // gate in codingRuntimeOrchestrator.ts.
-  if (activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()) {
-    return {
-      status: 429,
-      body: errorBody(
-        "TOO_MANY_CODING_GATEWAY_REQUESTS",
-        "Too many concurrent coding-sidecar gateway requests; retry shortly.",
-        ctx.correlationId,
-      ),
-    };
-  }
-  activeCodingGatewayRequests += 1;
+  // The caller's disconnect is one signal from the route's entry (#4698 review): a sidecar that
+  // left while its body was read is never held or served after Resume.
+  const disconnect = requestDisconnect(ctx.req, ctx.res);
+  const slot: GatewaySlot = { release: acquireGatewaySlot() };
+  let pass: CodingRunPausePass | undefined;
   try {
-    return await runHandleCodingSidecarGatewayChatCompletions(ctx, deps);
+    if (slot.release === undefined) return tooManyGatewayRequests(ctx);
+    const intake = await intakeGatewayRequest(ctx, deps, slot, disconnect.signal);
+    if (isRouteResult(intake)) return intake;
+    pass = intake.pass;
+    const gated = await passGatewayPause(ctx, intake, slot, disconnect.signal);
+    if (isRouteResult(gated)) return gated;
+    const admitted = gated === "resumed" ? admitGatewayRoute(ctx, deps) : intake;
+    if (isRouteResult(admitted)) return admitted;
+    return await runHandleCodingSidecarGatewayChatCompletions(
+      ctx,
+      deps,
+      admitted,
+      intake.body,
+      pass === undefined ? undefined : { pass, slot },
+    );
   } finally {
-    activeCodingGatewayRequests -= 1;
+    pass?.release();
+    slot.release?.();
+    disconnect.detach();
   }
+}
+
+// KEIKO-0681: fail-closed concurrency bulkhead. Reject with a JSON 429 BEFORE any SSE header,
+// BEFORE authentication, and BEFORE any upstream connection so a burst of requests cannot fan out
+// unbounded upstream connections. It bounds the intake (authentication and the body read) and the
+// productive dispatch; a call its paused run holds gives its place back while it waits (#4698
+// review), bounded by the run's own pause gate instead.
+interface GatewaySlot {
+  release: (() => void) | undefined;
+}
+
+interface GatewayCallPause {
+  readonly pass: CodingRunPausePass;
+  readonly slot: GatewaySlot;
+}
+
+function acquireGatewaySlot(): (() => void) | undefined {
+  if (
+    gatewaySlotWaiters.length > 0 ||
+    activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()
+  )
+    return undefined;
+  activeCodingGatewayRequests += 1;
+  return gatewaySlotRelease();
+}
+
+// A freed slot goes to exactly one call waiting to take one again, the longest waiting first.
+function gatewaySlotRelease(): () => void {
+  let held = true;
+  return (): void => {
+    if (!held) return;
+    held = false;
+    const next = gatewaySlotWaiters.shift();
+    if (next === undefined) activeCodingGatewayRequests -= 1;
+    else next();
+  };
+}
+
+/**
+ * Takes the slot again for a call its paused run held without one (#4698 lab audit): at once when
+ * one is free, otherwise in arrival order as slots free, never refused, so a held call never
+ * starves another run's calls and is never answered busy after Resume. `false` when the caller left.
+ */
+function retakeGatewaySlot(slot: GatewaySlot, signal: AbortSignal): Promise<boolean> {
+  if (slot.release !== undefined) return Promise.resolve(true);
+  slot.release = acquireGatewaySlot();
+  if (slot.release !== undefined) return Promise.resolve(true);
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const receive = (): void => {
+      signal.removeEventListener("abort", left);
+      slot.release = gatewaySlotRelease();
+      resolve(true);
+    };
+    const left = (): void => {
+      const index = gatewaySlotWaiters.indexOf(receive);
+      if (index !== -1) gatewaySlotWaiters.splice(index, 1);
+      resolve(false);
+    };
+    gatewaySlotWaiters.push(receive);
+    signal.addEventListener("abort", left, { once: true });
+  });
+}
+
+/** Gives the slot back while the call's run holds it; `retakeGatewaySlot` takes it again. */
+function leaveGatewaySlot(slot: GatewaySlot): void {
+  slot.release?.();
+  slot.release = undefined;
+}
+
+// What a held provider send gives back while it waits, in one place: the route's backstop deadline
+// stands still and the gateway slot goes to other calls; going on, the slot is taken again first.
+function heldCallResources(deadline: PausableRouteDeadline, slot: GatewaySlot): HeldSendResources {
+  return {
+    hold: () => {
+      const resumeDeadline = deadline.hold();
+      leaveGatewaySlot(slot);
+      return async (goingOn, signal): Promise<void> => {
+        try {
+          if (goingOn && !(await retakeGatewaySlot(slot, signal)))
+            throw new CancelledError("The call's caller left while it waited for a gateway slot.");
+        } finally {
+          resumeDeadline();
+        }
+      };
+    },
+  };
+}
+
+function tooManyGatewayRequests(ctx: RouteContext): RouteResult {
+  return {
+    status: 429,
+    headers: { "retry-after": "1" },
+    body: errorBody(
+      "TOO_MANY_CODING_GATEWAY_REQUESTS",
+      "Too many concurrent coding-sidecar gateway requests; retry shortly.",
+      ctx.correlationId,
+    ),
+  };
+}
+
+/** The run, its profile and its continuation route, as admitted now. */
+interface GatewayRouteAdmission {
+  readonly authentication: AuthenticatedGatewayRequest;
+  readonly runProfile: AvailableGatewayProfile;
+}
+
+interface GatewayIntake extends GatewayRouteAdmission {
+  readonly body: Record<string, unknown> | RouteResult;
+  readonly pass: CodingRunPausePass | undefined;
+}
+
+function admitGatewayRoute(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): RouteResult | GatewayRouteAdmission {
+  const authentication = authenticateGatewayRequest(ctx, deps);
+  if (isRouteResult(authentication)) return authentication;
+  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
+  if (!isAvailableGatewayProfile(runProfile))
+    return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
+  const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
+  if (routeRefusal !== undefined) return routeRefusal;
+  return { authentication, runProfile };
+}
+
+// Only an authenticated request is read, and a run's call enters its pause gate BEFORE the body is
+// buffered, so a paused run parks a bounded number of requests (#4698 review).
+async function intakeGatewayRequest(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  slot: GatewaySlot,
+  signal: AbortSignal,
+): Promise<RouteResult | GatewayIntake> {
+  const admitted = admitGatewayRoute(ctx, deps);
+  if (isRouteResult(admitted)) return admitted;
+  const { authentication, runProfile } = admitted;
+  const entered = authentication.runtimeAuthenticated
+    ? runtimeCapabilityAuthenticator(deps)?.enterPause?.(authentication.capability, {
+        kind: "model",
+        correlationId: correlationIdOrUnknown(ctx.correlationId),
+      })
+    : undefined;
+  let handedOver = false;
+  try {
+    const refused = await placedAtGate(ctx, entered, slot, signal, authentication.runId);
+    if (refused !== undefined) return refused;
+    const body = await readJsonObject(ctx.req, runProfile.result.runMetadata.maxRequestBytes);
+    handedOver = true;
+    return { authentication, runProfile, body, pass: entered };
+  } finally {
+    if (!handedOver) entered?.release();
+  }
+}
+
+// Beyond the paused run's bound a call waits for its place, its body unread and holding no gateway
+// slot; it is never refused as busy (#4698 lab audit). Only a caller that left ends it.
+async function placedAtGate(
+  ctx: RouteContext,
+  pass: CodingRunPausePass | undefined,
+  slot: GatewaySlot,
+  signal: AbortSignal,
+  runId: string,
+): Promise<RouteResult | undefined> {
+  if (pass?.queued() !== true) return undefined;
+  leaveGatewaySlot(slot);
+  if (!(await pass.ready(signal))) return pauseRefusal(ctx, runId);
+  return (await retakeGatewaySlot(slot, signal)) ? undefined : pauseRefusal(ctx, runId);
+}
+
+/**
+ * A model call that reaches a paused run waits for the run to leave the pause, booking nothing and
+ * holding no gateway slot (#4698 R10 and review). Resume sends it back through the whole admission
+ * (the run, its live gateway profile and route); a pause that ends any other way (Stop, the run
+ * gone, the sidecar leaving) ends the call as an interruption, never a failed turn.
+ */
+async function passGatewayPause(
+  ctx: RouteContext,
+  intake: GatewayIntake,
+  slot: GatewaySlot,
+  signal: AbortSignal,
+): Promise<RouteResult | "not-held" | "resumed"> {
+  const { pass } = intake;
+  if (pass?.holdsNow() !== true) return "not-held";
+  leaveGatewaySlot(slot);
+  const outcome = await pass.wait(signal);
+  if (outcome === "ended" || !(await retakeGatewaySlot(slot, signal))) {
+    await pauseEndedSettled(signal);
+    return pauseRefusal(ctx, intake.authentication.runId);
+  }
+  // The call met the pause, so it is admitted again whatever Resume raced it (#4698 review).
+  return "resumed";
+}
+
+function pauseRefusal(ctx: RouteContext, runId: string): RouteResult {
+  const answer: RouteResult = {
+    status: 403,
+    body: errorBody(
+      "CODING_RUN_PAUSE_ENDED",
+      "The run's pause ended without Resume.",
+      ctx.correlationId,
+    ),
+  };
+  logGatewayRejection(ctx, runId, answer.status, "pause-ended");
+  return answer;
 }
 
 function logChatRequestRejection(
@@ -6096,43 +6354,40 @@ function validateReasoningContinuation(
   return undefined;
 }
 
-async function readRoutedChatRequest(
-  ctx: RouteContext,
+function routedChatRequest(
+  body: Record<string, unknown> | RouteResult,
   deps: UiHandlerDeps,
   runProfile: AvailableGatewayProfile,
   authentication: AuthenticatedGatewayRequest,
-): Promise<{
+): {
   readonly parsed: CodingSidecarGatewayChatCompletionRequest | RouteResult;
   readonly resolved: AvailableGatewayProfile;
-}> {
+} {
   let resolved = runProfile;
-  const parsed = await readChatCompletionRequest(
-    ctx,
-    runProfile.result.runMetadata.maxRequestBytes,
-    (body) => {
-      resolved = agentModelProfile(
-        deps,
-        { model: typeof body.model === "string" ? body.model : undefined },
-        runProfile,
-        authentication,
-      );
-      return parseChatRequest(
-        body,
-        authentication.runtimeAuthenticated &&
-          requiresReasoningContinuation(resolved.config, resolved.result.modelAlias),
-      );
-    },
-  );
+  const parsed = chatCompletionRequestOf(body, (body) => {
+    resolved = agentModelProfile(
+      deps,
+      { model: typeof body.model === "string" ? body.model : undefined },
+      runProfile,
+      authentication,
+    );
+    return parseChatRequest(
+      body,
+      authentication.runtimeAuthenticated &&
+        requiresReasoningContinuation(resolved.config, resolved.result.modelAlias),
+    );
+  });
   return { parsed, resolved };
 }
 
-async function readValidatedChatRequest(
+function validatedChatRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  runProfile: AvailableGatewayProfile,
-  authentication: AuthenticatedGatewayRequest,
-): Promise<RouteResult | ValidatedChatRequest> {
-  const { parsed, resolved } = await readRoutedChatRequest(ctx, deps, runProfile, authentication);
+  admitted: GatewayRouteAdmission,
+  body: Record<string, unknown> | RouteResult,
+): RouteResult | ValidatedChatRequest {
+  const { runProfile, authentication } = admitted;
+  const { parsed, resolved } = routedChatRequest(body, deps, runProfile, authentication);
   const estimatedPromptTokens = isRouteResult(parsed) ? 0 : promptTokenEstimate(parsed, resolved);
   const validationError = validationErrorForChatRequest(
     parsed,
@@ -6193,15 +6448,12 @@ function validateRunContinuationRoute(
 async function runHandleCodingSidecarGatewayChatCompletions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
+  admitted: GatewayRouteAdmission,
+  body: Record<string, unknown> | RouteResult,
+  pause: GatewayCallPause | undefined,
 ): Promise<RouteResult | typeof STREAMING> {
-  const authentication = authenticateGatewayRequest(ctx, deps);
-  if (isRouteResult(authentication)) return authentication;
-  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
-  if (!isAvailableGatewayProfile(runProfile))
-    return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
-  const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
-  if (routeRefusal !== undefined) return routeRefusal;
-  const validated = await readValidatedChatRequest(ctx, deps, runProfile, authentication);
+  const { authentication } = admitted;
+  const validated = validatedChatRequest(ctx, deps, admitted, body);
   if (isRouteResult(validated)) return validated;
   const { parsed, estimatedPromptTokens, resolved } = validated;
   logValidatedRequestBounds(
@@ -6228,7 +6480,7 @@ async function runHandleCodingSidecarGatewayChatCompletions(
     productive.parsed,
     authentication,
     productive.estimatedPromptTokens,
-    productiveChatOptions(ctx, deps, resolved, authentication, productive),
+    { ...productiveChatOptions(ctx, deps, resolved, authentication, productive), pause },
   );
 }
 
@@ -6586,6 +6838,7 @@ function executeBudgetedGatewayChat(
     readonly maxOutputTokens: number;
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];
+    readonly pause?: GatewayCallPause | undefined;
   },
 ): Promise<RouteResult | typeof STREAMING> {
   const promptTokenReservation = admitGatewayModelCall(

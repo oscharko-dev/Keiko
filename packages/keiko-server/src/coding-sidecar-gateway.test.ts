@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PassThrough, Writable } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   Gateway,
   ProviderError,
@@ -91,7 +91,12 @@ import {
   MINIMUM_ADMITTED_OUTPUT_TOKENS,
   admissiblePromptTokens,
   admittedOutputTokens,
+  MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV,
 } from "./coding-sidecar-gateway.js";
+import {
+  CodingRunPauseGate,
+  type CodingRunPauseEnter,
+} from "./coding-runtime/codingRunPauseHold.js";
 import {
   mockRequest,
   mockResponse,
@@ -397,6 +402,38 @@ function stalledReaderResponse(
   };
 }
 
+// A real pause gate over a run whose state the test controls.
+function controllablePauseGate(): {
+  readonly gate: CodingRunPauseGate;
+  readonly enterPause: CodingRunPauseEnter;
+  readonly resume: () => void;
+  readonly pause: () => void;
+} {
+  let paused = true;
+  const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+  return {
+    gate,
+    enterPause: (_capability, call) =>
+      gate.enter(
+        "run-gated-0001",
+        {
+          holds: () => paused,
+          resumed: () => !paused,
+          deadlineMs: undefined,
+          now: Date.now,
+        },
+        call,
+      ),
+    resume: (): void => {
+      paused = false;
+      gate.wake();
+    },
+    pause: (): void => {
+      paused = true;
+    },
+  };
+}
+
 function authenticatedContext(body: unknown, origin?: string): RouteContext {
   const rawBody = typeof body === "string" ? body : JSON.stringify(body);
   const response = mockResponse({ captureBody: true });
@@ -552,7 +589,10 @@ beforeEach(resetProviderUnavailableWindowsForTests);
 beforeEach(_resetRoutePromptCalibrationForTests);
 
 describe("coding-sidecar gateway", () => {
-  afterEach(resetServerLogger);
+  afterEach(() => {
+    resetServerLogger();
+    vi.unstubAllEnvs();
+  });
 
   // #3873 review: the outage window is an explicit request signal that only this route sets, on its
   // buffered AND its streamed model calls; the commit draft borrows the latency profile alone. The
@@ -1314,6 +1354,266 @@ describe("coding-sidecar gateway", () => {
       modelId: "qwen-coder",
       reasoningEffort: "high",
     });
+  });
+
+  // #4698 R10 and review: a model call that reaches a paused run waits at the run's ONE pause gate
+  // for Resume, holding no gateway slot and booking nothing; Resume sends it back through the whole
+  // admission (the run and its live gateway profile).
+  it("holds a model call of a paused run outside the gateway's slots until Resume, then admits it afresh", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const run = controllablePauseGate();
+    const authenticate = vi.fn(() => ({
+      ok: true,
+      binding: { runId: "run-paused", modelProfileId: "coding" },
+    }));
+    const base = runtimeGatewayDeps(authenticate, () => chat);
+    const admitModelCall = vi.fn(() => ({ ok: true, runId: "run-paused" }));
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+        admitModelCall,
+      },
+    } as unknown as UiHandlerDeps;
+    const request = (): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "wait for resume" }],
+        tools: modelVisibleTools(),
+      });
+
+    const pending = handleCodingSidecarGatewayChatCompletions(request(), deps);
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(1);
+    });
+    expect(admitModelCall).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    const authenticatedBeforeResume = authenticate.mock.calls.length;
+    run.resume();
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+    expect(authenticate.mock.calls.length).toBeGreaterThan(authenticatedBeforeResume);
+    expect(admitModelCall).toHaveBeenCalledOnce();
+    expect(chat).toHaveBeenCalledOnce();
+    expect(run.gate.places).toBe(0);
+  });
+
+  it("serves another request while a paused run's call is held, even at one gateway slot", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const paused = controllablePauseGate();
+    const running = controllablePauseGate();
+    running.resume();
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-paused", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+    } as unknown as UiHandlerDeps;
+    const body = {
+      model: "coding",
+      messages: [{ role: "user", content: "held" }],
+      tools: modelVisibleTools(),
+    };
+    const held = handleCodingSidecarGatewayChatCompletions(authenticatedContext(body), deps);
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(1);
+    });
+    enterPause.mockImplementation(running.enterPause);
+    await expect(
+      handleCodingSidecarGatewayChatCompletions(authenticatedContext(body), deps),
+    ).resolves.toMatchObject({ status: 200 });
+    paused.resume();
+    await expect(held).resolves.toMatchObject({ status: 200 });
+  });
+
+  it("ends a model call whose caller left during the pause as an interruption, without admitting it", async () => {
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const run = controllablePauseGate();
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-stopped", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const admitModelCall = vi.fn(() => ({ ok: true, runId: "run-stopped" }));
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+        admitModelCall,
+      },
+    } as unknown as UiHandlerDeps;
+    const ctx = authenticatedContext({
+      model: "coding",
+      messages: [{ role: "user", content: "stopped while held" }],
+      tools: modelVisibleTools(),
+    });
+    const pending = handleCodingSidecarGatewayChatCompletions(ctx, deps);
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(1);
+    });
+    ctx.res.emit("close");
+    const answer = await pending;
+    expect(answer).toMatchObject({
+      status: 403,
+      body: { error: { code: "CODING_RUN_PAUSE_ENDED" } },
+    });
+    expect(admitModelCall).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    expect(run.gate.places).toBe(0);
+  });
+
+  it("holds every physical send of a call already in flight while its run is paused (#4698 lab audit)", async () => {
+    const run = controllablePauseGate();
+    run.resume();
+    const sends: string[] = [];
+    const chat = vi.fn(async (request: GatewayCallRequest) => {
+      // The person pauses the run while the call is in flight (a provider retry is due).
+      run.pause();
+      expect(request.sendGate?.held()).toBe(true);
+      const released = request.sendGate?.released(request.cancellationSignal);
+      await vi.waitFor(() => {
+        expect(run.gate.held).toBe(1);
+      });
+      sends.push("held");
+      run.resume();
+      await released;
+      expect(request.sendGate?.held()).toBe(false);
+      sends.push("sent");
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+      },
+    } as unknown as UiHandlerDeps;
+    const ctx = authenticatedContext({
+      model: "coding",
+      messages: [{ role: "user", content: "in flight" }],
+      tools: modelVisibleTools(),
+    });
+    await expect(handleCodingSidecarGatewayChatCompletions(ctx, deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(sends).toEqual(["held", "sent"]);
+  });
+
+  it("gives the gateway slot back while a paused run holds its in-flight calls (#4698 lab audit)", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "2");
+    const paused = controllablePauseGate();
+    paused.resume();
+    const running = controllablePauseGate();
+    running.resume();
+    const heldSends: Promise<void>[] = [];
+    const chat = vi.fn(async (request: GatewayCallRequest) => {
+      if (request.messages.at(-1)?.content === "held in flight") {
+        paused.pause();
+        const released = request.sendGate?.released(request.cancellationSignal);
+        if (released !== undefined) heldSends.push(released);
+        await released;
+      }
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    // Both slots go to the paused run's in-flight calls, which its pause then holds.
+    const held = [
+      handleCodingSidecarGatewayChatCompletions(ask("held in flight"), deps),
+      handleCodingSidecarGatewayChatCompletions(ask("held in flight"), deps),
+    ];
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(2);
+    });
+    // Another run still gets a slot.
+    enterPause.mockImplementation(running.enterPause);
+    await expect(
+      handleCodingSidecarGatewayChatCompletions(ask("another run"), deps),
+    ).resolves.toMatchObject({ status: 200 });
+    paused.resume();
+    await expect(Promise.all(held)).resolves.toEqual([
+      expect.objectContaining({ status: 200 }),
+      expect.objectContaining({ status: 200 }),
+    ]);
+    expect(heldSends).toHaveLength(2);
+  });
+
+  it("ends an in-flight call as the run stopping when its pause ends without Resume (#4698 lab audit)", async () => {
+    const run = controllablePauseGate();
+    run.resume();
+    let ended: unknown;
+    const chat = vi.fn(async (request: GatewayCallRequest) => {
+      run.pause();
+      const released = request.sendGate?.released(request.cancellationSignal);
+      await vi.waitFor(() => {
+        expect(run.gate.held).toBe(1);
+      });
+      // Stop: the run no longer holds and never resumes.
+      run.gate.supersede(run.gate.mark());
+      try {
+        await released;
+      } catch (error) {
+        ended = error;
+      }
+      expect(request.cancellationSignal?.aborted).toBe(true);
+      throw ended;
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const sink = captureServerLog("info");
+    onTestFinished(resetServerLogger);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+      },
+    } as unknown as UiHandlerDeps;
+    const ctx = authenticatedContext({
+      model: "coding",
+      messages: [{ role: "user", content: "stopped in flight" }],
+      tools: modelVisibleTools(),
+    });
+    const answer = await handleCodingSidecarGatewayChatCompletions(ctx, deps);
+    expect(ended).toBeInstanceOf(CancelledError);
+    expect(answer).not.toMatchObject({ status: 200 });
+    // The run stopping is no failed turn: the outcome is a cancellation by the run, nothing else.
+    expect(
+      sink.events.filter((event) => event.op === "coding-sidecar.gateway.turn-failed"),
+    ).toEqual([]);
+    expect(
+      sink.events.find((event) => event.op === "coding-sidecar.gateway.outcome")?.extra,
+    ).toMatchObject({ outcome: "cancelled", cancellationCause: "run-stopped" });
   });
 
   it.each(["coding", "coding-safe-openai-compatible"])(

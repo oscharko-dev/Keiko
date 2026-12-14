@@ -1,3 +1,4 @@
+import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import { opencodeRegistrationSet } from "@oscharko-dev/keiko-tool-catalog";
 import type { ToolDescriptor } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
@@ -65,6 +66,7 @@ import {
   OPENCODE_NATIVE_DELIVERY_PLUGIN_FILE,
   OPENCODE_NATIVE_DELIVERY_PLUGIN_ID,
 } from "./opencodeNativeDeliveryTools.js";
+import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import type { OpenCodeLiveControl } from "./opencodeProtocol.js";
 import {
   OPENCODE_GOVERNED_ACTION_PERMISSION,
@@ -104,9 +106,12 @@ const EVENTS_ENDED_MESSAGE = "opencode-events-ended";
 const EVENTS_INVALID_MESSAGE = "opencode-events-invalid";
 const HISTORY_INCOMPLETE_MESSAGE = "opencode-history-incomplete";
 // The server-owned governed tool-bridge round-trip deadline (owner decision 2026-11-24: two minutes
-// on a self-hosted setup); the generated client must outlive it by a margin.
+// on a self-hosted setup); the generated client must outlive it by a margin, and a pause may hold the
+// call before that deadline starts (#4698 R10), so the client also outlasts the longest hold.
 export const OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS = 120_000;
-const OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS = OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS + 5_000;
+const OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS = outlastingPauseHold(
+  OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS + 5_000,
+);
 
 const OPEN_CODE_READINESS_PHASES = [
   "target-attestation",
@@ -316,7 +321,7 @@ const CODING_RUNTIME_TURN_INTERRUPTED_OPERATION = defineActivityLogOperation({
  */
 export function openCodeToolClientTimeoutMs(settlementBudgetMs: number): number {
   return settlementBudgetMs > DEFAULT_SANDBOX_POLICY.defaultTimeoutMs
-    ? settlementBudgetMs + 2 * GOVERNED_TOOL_SETTLEMENT_GRACE_MS + 5_000
+    ? outlastingPauseHold(settlementBudgetMs + 2 * GOVERNED_TOOL_SETTLEMENT_GRACE_MS + 5_000)
     : OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS;
 }
 /**
@@ -1760,7 +1765,7 @@ function sharedV2ToolPluginSource(profile: OpenCodeToolProfile): string {
     ),
     ...definitions.map(({ name }) => `      register_${name}(editor);`),
     "    });",
-    ...(native ? nativeWebSearchProviderSource() : []),
+    ...(native ? [...facadeFetchSource(), ...nativeWebSearchProviderSource()] : []),
     "    return () => { disposed = true; parents.clear(); closedParents.clear(); };",
     "  },",
     "};",
@@ -1785,7 +1790,7 @@ function nativeWebSearchProviderSource(): readonly string[] {
     `          const timeout = AbortSignal.timeout(${String(OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS)});`,
     "          const signal = options && options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;",
     '          const body = JSON.stringify({ action: "web-search", runId, query: String(input.query) });',
-    '          const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal, headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
+    '          const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal, headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
     "          const text = await response.text();",
     `          if (text.length > ${String(CODING_TOOL_MAX_BODY_BYTES)}) throw new Error("keiko-websearch-oversized");`,
     "          const answer = JSON.parse(text);",
@@ -2044,6 +2049,7 @@ function toolApprovalProofSource(): readonly string[] {
 
 function governedPermissionSource(version: "v1" | "v2" = "v1"): readonly string[] {
   return [
+    ...facadeFetchSource(),
     `const governedPermission = ${JSON.stringify(OPENCODE_GOVERNED_ACTION_PERMISSION)};`,
     "function verificationPermission(args, approvalProof) {",
     '  if (typeof args.verifierId !== "string" || !approvalProof) throw new Error("keiko-tool-invalid");',
@@ -2090,7 +2096,10 @@ function v2GovernedAskSource(): readonly string[] {
     "  const body = JSON.stringify({ action: 'permission-request', runId, actionId: seed, properties: { id, sessionID: context.sessionID, permission: governedPermission, patterns: request.patterns, always: [], metadata } });",
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    `  const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS)}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });`,
+    `  const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(outlastingPauseHold(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS))}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });`,
+    // A pause that ended without Resume answers 410 with a closed code (#4698 review): the ask ends
+    // as an interruption, never as an invalid refusal result.
+    '  if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     "  if (response.status === 409) return refusalResult(response);",
     '  if (!response.ok || response.type === "opaqueredirect") throw new Error("keiko-tool-denied");',
     "}",
@@ -2257,7 +2266,8 @@ function toolSource(
     "    try {",
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    '      const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body });',
+    '      const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body });',
+    '      if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     '      if (!response.ok || response.type === "opaqueredirect" || response.body === null) throw new Error("keiko-tool-denied");',
     "      const reader = response.body.getReader();",
     "      const chunks = [];",

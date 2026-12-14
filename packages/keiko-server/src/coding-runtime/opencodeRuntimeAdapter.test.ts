@@ -1,3 +1,4 @@
+import { CODING_RUN_PAUSE_HOLD_MAX_MS } from "./codingRunPauseHold.js";
 import { createHash } from "node:crypto";
 import { Script } from "node:vm";
 
@@ -586,6 +587,23 @@ describe("generated V2 governed ask", () => {
     await expect(tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(message);
   });
 
+  // #4698 review: a pause that ended without Resume answers 410; both the ask and the call end with
+  // the one closed interruption, never as an invalid result or a denied tool.
+  it("ends an ask or a call whose pause ended without Resume with the closed pause-ended reason", async () => {
+    const ask = governedTool(() => new Response(null, { status: 410 }));
+    await expect(ask.tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(
+      "keiko-run-pause-ended",
+    );
+    const responses = [
+      new Response('{"status":"approved"}', { status: 200 }),
+      new Response(null, { status: 410 }),
+    ];
+    const call = governedTool(() => responses.shift() ?? new Response(null, { status: 500 }));
+    await expect(call.tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(
+      "keiko-run-pause-ended",
+    );
+  });
+
   it("still fails a refused ask as denied, and proceeds with the call once approved", async () => {
     const denied = governedTool(() => new Response(null, { status: 403 }));
     await expect(denied.tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(
@@ -942,8 +960,9 @@ describe("OpenCode runtime adapter readiness", () => {
     });
     expect(bundle.config.compaction).toMatchObject({ auto: true, prune: true, tail_turns: 2 });
     expect(options.baseURL).toBe("{env:KEIKO_MODEL_GATEWAY_URL}");
-    // Owner decision 2026-11-24: the runtime defaults (300 s headers, 900 s chunks) are raised.
-    expect(options.headerTimeout).toBe(30 * 60_000);
+    // Owner decision 2026-11-24: the runtime defaults (300 s headers, 900 s chunks) are raised; the
+    // header wait also outlasts the longest pause hold (#4698 R10).
+    expect(options.headerTimeout).toBe(30 * 60_000 + CODING_RUN_PAUSE_HOLD_MAX_MS);
     expect(options.chunkTimeout).toBe(30 * 60_000);
     expect(Object.keys(options)).toEqual(["baseURL", "headerTimeout", "chunkTimeout", "headers"]);
     expect(headers.Authorization).toBe("Bearer {env:KEIKO_MODEL_GATEWAY_CAPABILITY}");
@@ -2680,17 +2699,27 @@ describe("the generated client timeout of a tool that waits for an approval", ()
         budgetMs + GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
       );
     }
-    expect(openCodeToolClientTimeoutMs(DEFAULT_SANDBOX_POLICY.defaultTimeoutMs)).toBe(125_000);
+    expect(openCodeToolClientTimeoutMs(DEFAULT_SANDBOX_POLICY.defaultTimeoutMs)).toBe(
+      125_000 + CODING_RUN_PAUSE_HOLD_MAX_MS,
+    );
   });
 
   // Owner decision 2026-11-24: the bridge round trip of an ordinary governed tool (a git command, a
   // search, a patch on a large tree) may take two minutes on a self-hosted setup; the generated
   // client keeps the same five-second margin above it, derived, so the two never drift apart.
-  it("keeps the ordinary tool client five seconds above the 120 s bridge deadline", () => {
+  // #4698 R10: a pause holds the call before the bridge deadline starts, so every client also
+  // outlasts the longest hold; the server, never the client, ends a held call.
+  it("keeps the ordinary tool client five seconds above the 120 s bridge deadline plus the longest pause hold", () => {
     expect(OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS).toBe(120_000);
     expect(openCodeToolClientTimeoutMs(DEFAULT_SANDBOX_POLICY.defaultTimeoutMs)).toBe(
-      OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS + 5_000,
+      OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS + 5_000 + CODING_RUN_PAUSE_HOLD_MAX_MS,
     );
+    expect(CODING_RUN_PAUSE_HOLD_MAX_MS).toBe(480 * 60_000);
+    for (const budgetMs of [GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS]) {
+      expect(openCodeToolClientTimeoutMs(budgetMs)).toBeGreaterThan(
+        budgetMs + CODING_RUN_PAUSE_HOLD_MAX_MS,
+      );
+    }
   });
 });
 

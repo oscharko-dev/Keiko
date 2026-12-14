@@ -422,6 +422,8 @@ describe("Coding Workbench composer", () => {
         boundPodId: undefined,
         loading: false,
         failed: false,
+        podsLoading: false,
+        podsFailed: false,
         onServersChange: vi.fn(),
         onPodChange: vi.fn(),
         onOpen: vi.fn(),
@@ -444,7 +446,7 @@ describe("Coding Workbench composer", () => {
       const menu = connectors();
       renderComposerWithOverrides({ connectors: menu });
 
-      expect(screen.getByRole("button", { name: "Connectors: 2 active" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Connectors: 2 selected" })).toBeVisible();
       const panel = await openMenu(user);
       expect(menu.onOpen).toHaveBeenCalledOnce();
       expect(within(panel).getByRole("switch", { name: /wiki/u })).toBeChecked();
@@ -469,7 +471,7 @@ describe("Coding Workbench composer", () => {
       const menu = connectors({ boundPodId: POD.id });
       renderComposerWithOverrides({ connectors: menu });
 
-      expect(screen.getByRole("button", { name: "Connectors: 3 active" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Connectors: 3 selected" })).toBeVisible();
       const panel = await openMenu(user);
       const pod = within(panel).getByRole("switch", { name: /Acme Jira/u });
       expect(pod).toBeChecked();

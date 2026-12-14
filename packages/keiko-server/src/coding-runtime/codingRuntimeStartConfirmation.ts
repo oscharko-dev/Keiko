@@ -40,6 +40,11 @@ export interface CodingRuntimeStartConfirmationFacts {
   /** The digest of the Knowledge Pods the run was bound to; another selection is another claim. */
   readonly knowledgePodDigest?: string | undefined;
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
+  /**
+   * The digest of the configured MCP server definitions the run admits (#4698 review): another
+   * registry state or another selection is another claim. Absent for a run without a snapshot.
+   */
+  readonly mcpServersDigest?: string | undefined;
   readonly repositoryIdentity?: {
     readonly kind: "github-origin" | "foreign-origin" | "local";
     readonly digest: string;
@@ -97,6 +102,9 @@ export function codingRuntimeStartConfirmationClaim(
         ...(facts.connectorScopes === undefined
           ? {}
           : { connectorScopes: [...new Set(facts.connectorScopes)].sort(compareStrings) }),
+        ...(facts.mcpServersDigest === undefined
+          ? {}
+          : { mcpServersDigest: facts.mcpServersDigest }),
         project: { id: facts.projectId, digest: facts.projectDigest },
         ...(facts.repositoryIdentity === undefined
           ? {}

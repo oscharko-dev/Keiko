@@ -194,6 +194,49 @@ describe("createStartMutation", () => {
     );
   });
 
+  // #4698 review: a broader mode chosen for another task never widens an old run's Retry.
+  it("never sends a Retry broader than the mode its run was started with", async () => {
+    const retryWith = async (
+      shown: CodingWorkbenchRuntimeState["requestedMode"],
+      started: CodingWorkbenchRuntimeState["requestedMode"],
+    ): Promise<unknown> => {
+      apiMocks.retryCodingWorkbenchRuntime.mockClear();
+      await createRetryMutation(
+        "task",
+        stateWithRun(snapshot({ requestedMode: started }), {
+          canRetry: true,
+          requestedMode: shown,
+        }),
+        "/repo",
+        RETRY_CONTEXT,
+      ).run(SIGNAL);
+      return apiMocks.retryCodingWorkbenchRuntime.mock.calls[0]?.[1];
+    };
+    expect(await retryWith("autonomous-delivery", "supervised-coding")).toMatchObject({
+      requestedMode: "supervised-coding",
+    });
+    expect(await retryWith("governed-assist", "supervised-coding")).toMatchObject({
+      requestedMode: "governed-assist",
+    });
+    // A Resume narrowed the run (#4698 lab audit): the server's allowedMode is the bound.
+    apiMocks.retryCodingWorkbenchRuntime.mockClear();
+    await createRetryMutation(
+      "task",
+      stateWithRun(
+        snapshot({ requestedMode: "autonomous-delivery", allowedMode: "governed-assist" }),
+        {
+          canRetry: true,
+          requestedMode: "autonomous-delivery",
+        },
+      ),
+      "/repo",
+      RETRY_CONTEXT,
+    ).run(SIGNAL);
+    expect(apiMocks.retryCodingWorkbenchRuntime.mock.calls[0]?.[1]).toMatchObject({
+      requestedMode: "governed-assist",
+    });
+  });
+
   // #4681: two Workbenches share one Local checkout. The submission states the branch this window
   // shows, so the server refuses it once the other window switched the checkout; a window that knows
   // no branch (a folder, an unbound root) states the root alone.
@@ -601,6 +644,35 @@ describe("createRetryMutation", () => {
       expect(body).not.toHaveProperty(field);
     }
   });
+
+  // #4698 audit: the composer has no Memory control, so a Retry takes Project Memory from the run it
+  // retries, never from the window: a memory-off run retries memory off, a memory-on run on.
+  it.each([false, true])(
+    "retries with the predecessor's own Project Memory choice (%s)",
+    async (enabled) => {
+      await createRetryMutation(
+        "retry it",
+        stateWithRun(
+          snapshot({
+            startSelection: {
+              projectMemory: { enabled },
+              jiraPodId: null,
+              githubPodId: null,
+              knowledgeScopes: [],
+              connectorScopes: [],
+              mcpServers: "all-enabled",
+            },
+          }),
+          { canRetry: true },
+        ),
+        EXPECTED_ROOT,
+        { projectMemoryEnabled: !enabled },
+      ).run(SIGNAL);
+      expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toMatchObject({
+        selection: { projectMemory: { enabled } },
+      });
+    },
+  );
 
   it("states a removed Pod as none and every enabled MCP server as all-enabled", async () => {
     await createRetryMutation(

@@ -24,6 +24,12 @@ import {
 } from "./coding-runtime/opencodeRuntimeComposition.js";
 import { CODING_TOOL_MAX_REQUEST_BODY_BYTES } from "./coding-runtime/codingToolIpc.js";
 import type { CodingRuntimeToolFacadeBridge } from "./coding-runtime/codingRuntimeControlPlane.js";
+import {
+  declaredBodyBytes,
+  pauseEndedSettled,
+  requestDisconnect,
+  type CodingRunPausePass,
+} from "./coding-runtime/codingRunPauseHold.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { readJsonObject } from "./files.js";
 import { getServerLogger } from "./observability/index.js";
@@ -50,6 +56,7 @@ type CodingSidecarToolFacadeRejectionReason =
   | "body-invalid"
   | "busy"
   | "deadline"
+  | "pause-ended"
   | NonNullable<OpenCodeToolBridgeResponse["rejection"]>;
 
 const CODING_SIDECAR_TOOL_FACADE_REJECTED_OPERATION = defineActivityLogOperation({
@@ -74,6 +81,7 @@ const CODING_SIDECAR_TOOL_FACADE_REJECTED_OPERATION = defineActivityLogOperation
         "body-invalid",
         "busy",
         "deadline",
+        "pause-ended",
         "approval-denied",
         "approval-expired",
         "approval-cancelled",
@@ -108,6 +116,7 @@ const TOOL_FACADE_REJECTION_ERROR_KIND: Readonly<
   "body-invalid": "invalid-request",
   busy: "unavailable",
   deadline: "timeout",
+  "pause-ended": "cancelled",
   "approval-denied": "authority-denied",
   "approval-expired": "timeout",
   "approval-cancelled": "cancelled",
@@ -244,28 +253,6 @@ function unavailableToolFacadeRequest(ctx: RouteContext): RouteResult {
 // `bindToolDisconnect`, pre-#3390), now driven from the ROUTE's request/response instead of an
 // internal admission object: the bridge's `handle` merges this signal with its own deadline abort
 // through the ONE existing cancellation path, so "abort-on-close" stays effective end-to-end.
-function bindRouteDisconnect(ctx: RouteContext): {
-  readonly signal: AbortSignal;
-  readonly detach: () => void;
-} {
-  const controller = new AbortController();
-  const onDisconnect = (): void => {
-    controller.abort();
-  };
-  const onResponseClosed = (): void => {
-    if (!ctx.res.writableFinished) onDisconnect();
-  };
-  ctx.req.once("aborted", onDisconnect);
-  ctx.res.once("close", onResponseClosed);
-  return {
-    signal: controller.signal,
-    detach: (): void => {
-      ctx.req.removeListener("aborted", onDisconnect);
-      ctx.res.removeListener("close", onResponseClosed);
-    },
-  };
-}
-
 function bodyReadRejectionReason(status: number): CodingSidecarToolFacadeRejectionReason {
   if (status === 413) return "body-too-large";
   if (status === 408) return "deadline";
@@ -355,6 +342,57 @@ function authenticatedToolRunId(ctx: RouteContext, deps: UiHandlerDeps): string 
   );
 }
 
+// A tool call enters its run's pause gate before its body is read (#4698 review), so a paused run
+// parks a bounded number of calls.
+function enterToolPause(ctx: RouteContext, deps: UiHandlerDeps): CodingRunPausePass | undefined {
+  const header = ctx.req.headers.authorization;
+  if (typeof header !== "string" || !header.startsWith("Bearer ")) return undefined;
+  return deps.runtimeCapabilityAuthenticator?.enterPause?.(header.slice(7), {
+    kind: "tool",
+    correlationId: correlationIdOrUnknown(ctx.correlationId),
+  });
+}
+
+// Only a call that starts new work waits in a pause. A native read's later packets (its byte, stat
+// and list requests and its close) settle an invocation already admitted, so once read they pass at
+// once and meet their own invocation-specific validation (#4698 review). While the paused run's gate
+// is full such a packet is read in the gate's bounded lifecycle lane and still never waits for
+// Resume (#4698 lab audit).
+function startsNewWork(parsed: Record<string, unknown>): boolean {
+  return parsed.action !== "native-read-invocation" || parsed.phase === "begin";
+}
+
+/**
+ * A tool call of a paused run waits for Resume (#4698 R10), its deadline starting once it may run.
+ * A pause that ends any other way first lets the stopping runtime's own abort end the call; one
+ * still waiting then gets `410` with the closed code `CODING_RUN_PAUSE_ENDED`, which the plugin's
+ * clients read as an interruption, never as a failed tool.
+ */
+async function pauseAnswer(
+  ctx: RouteContext,
+  pass: CodingRunPausePass | undefined,
+  parsed: Record<string, unknown>,
+  signal: AbortSignal,
+  runId: string | undefined,
+): Promise<RouteResult | undefined> {
+  if (pass === undefined || !startsNewWork(parsed)) return undefined;
+  if ((await pass.wait(signal)) !== "ended") return undefined;
+  await pauseEndedSettled(signal);
+  return pauseEndedAnswer(ctx, runId);
+}
+
+function pauseEndedAnswer(ctx: RouteContext, runId: string | undefined): RouteResult {
+  logToolFacadeRejection(ctx, 410, "pause-ended", undefined, runId);
+  return {
+    status: 410,
+    body: errorBody(
+      "CODING_RUN_PAUSE_ENDED",
+      "The run's pause ended without Resume.",
+      ctx.correlationId,
+    ),
+  };
+}
+
 function toolRunId(result: unknown): string | undefined {
   if (typeof result !== "object" || result === null || !("ok" in result) || result.ok !== true)
     return undefined;
@@ -396,7 +434,49 @@ export async function handleCodingSidecarToolFacade(
   if (bridge === undefined) {
     return unavailableToolFacadeRequest(ctx);
   }
-  const parsed = await readToolFacadeBody(ctx, bridge.requestDeadlineMs);
+  const entered = enterToolPause(ctx, deps);
+  const disconnect = requestDisconnect(ctx.req, ctx.res);
+  const read = onceToolFacadeBody(ctx, bridge.requestDeadlineMs);
+  try {
+    // Beyond the paused run's bound the call waits here, its body unread; only a caller that left
+    // ends it. A small packet is read in the gate's lifecycle lane, and one that only settles an
+    // admitted native read (or that no call can be made of) goes on at once.
+    const probe = {
+      declaredBytes: declaredBodyBytes(ctx.req),
+      settlesOnly: async (): Promise<boolean> => {
+        const parsed = await read();
+        return isRouteResult(parsed) || !startsNewWork(parsed);
+      },
+    };
+    if (entered !== undefined && !(await entered.ready(disconnect.signal, probe)))
+      return pauseEndedAnswer(ctx, runId);
+    return await readAndDispatchToolCall(ctx, read, entered, { bridge, runId }, disconnect.signal);
+  } finally {
+    entered?.release();
+    disconnect.detach();
+  }
+}
+
+// The body is read at most once, whether the gate's lifecycle lane or the dispatch reads it first.
+function onceToolFacadeBody(
+  ctx: RouteContext,
+  deadlineMs: number,
+): () => Promise<Record<string, unknown> | RouteResult> {
+  let parsed: Promise<Record<string, unknown> | RouteResult> | undefined;
+  return () => (parsed ??= readToolFacadeBody(ctx, deadlineMs));
+}
+
+async function readAndDispatchToolCall(
+  ctx: RouteContext,
+  read: () => Promise<Record<string, unknown> | RouteResult>,
+  pass: CodingRunPausePass | undefined,
+  {
+    bridge,
+    runId,
+  }: { readonly bridge: CodingRuntimeToolFacadeBridge; readonly runId: string | undefined },
+  signal: AbortSignal,
+): Promise<HandlerOutcome> {
+  const parsed = await read();
   if (isRouteResult(parsed)) {
     logToolFacadeRejection(
       ctx,
@@ -407,7 +487,11 @@ export async function handleCodingSidecarToolFacade(
     );
     return parsed;
   }
-  return dispatchRunToolCall(ctx, bridge, parsed, runId);
+  const ended = await pauseAnswer(ctx, pass, parsed, signal, runId);
+  pass?.release();
+  return (
+    ended ?? (await dispatchRunToolCall(ctx, bridge, parsed, runId, signal, pass?.heldMs() ?? 0))
+  );
 }
 
 async function dispatchRunToolCall(
@@ -415,35 +499,33 @@ async function dispatchRunToolCall(
   bridge: CodingRuntimeToolFacadeBridge,
   parsed: Record<string, unknown>,
   runId: string | undefined,
+  signal: AbortSignal,
+  heldMs: number,
 ): Promise<HandlerOutcome> {
-  const disconnect = bindRouteDisconnect(ctx);
   const deadlineAtMs = Date.now() + bridge.requestDeadlineMs;
-  try {
-    const result = await bridge.handle({
-      method: "POST",
-      headers: incomingHeaders(ctx.req.headers),
-      body: JSON.stringify(parsed),
-      signal: disconnect.signal,
-    });
-    if (result.nativeBytes !== undefined)
-      return await deliverNativeToolBytes(ctx, result, disconnect.signal, deadlineAtMs);
-    if (result.nativeResult === true) {
-      if (result.status !== 200)
-        logToolFacadeRejection(
-          ctx,
-          result.status,
-          parsed.action === "native-read-invocation"
-            ? "native-read-refused"
-            : "native-initialization-refused",
-          undefined,
-          runId,
-        );
-      return { status: result.status, body: JSON.parse(result.body) as unknown };
-    }
-    return toolFacadeRouteResult(ctx, result, runId);
-  } finally {
-    disconnect.detach();
+  const result = await bridge.handle({
+    method: "POST",
+    headers: incomingHeaders(ctx.req.headers),
+    body: JSON.stringify(parsed),
+    signal,
+    ...(heldMs > 0 ? { heldMs } : {}),
+  });
+  if (result.nativeBytes !== undefined)
+    return await deliverNativeToolBytes(ctx, result, signal, deadlineAtMs);
+  if (result.nativeResult === true) {
+    if (result.status !== 200)
+      logToolFacadeRejection(
+        ctx,
+        result.status,
+        parsed.action === "native-read-invocation"
+          ? "native-read-refused"
+          : "native-initialization-refused",
+        undefined,
+        runId,
+      );
+    return { status: result.status, body: JSON.parse(result.body) as unknown };
   }
+  return toolFacadeRouteResult(ctx, result, runId);
 }
 
 async function deliverNativeToolBytes(

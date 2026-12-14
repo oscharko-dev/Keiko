@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     loading: false,
     refreshing: false,
     loadError: null as unknown,
+    loaded: true,
     refresh: vi.fn(),
     refreshOnPickerOpen: vi.fn(),
   },
@@ -56,6 +57,7 @@ beforeEach(() => {
     capsuleSets: [set("all"), set("empty", 0)],
     loading: false,
     loadError: null,
+    loaded: true,
   };
 });
 
@@ -81,11 +83,24 @@ describe("Knowledge Pods for the next Coding run", () => {
   it("starts with none and sends every Pod shown switched on, ready or not", () => {
     const { result, rerender } = renderHook(() => useCodingWorkbenchKnowledgePods());
     expect(result.current.knowledgeScopes).toBeUndefined();
+    // A new pick needs the Pod listed ready (admitsNewPick): an indexing Pod is refused.
+    act(() => {
+      result.current.menu.onToggle("capsule:fresh", true);
+    });
+    expect(result.current.knowledgeScopes).toBeUndefined();
+    mocks.catalog = { ...mocks.catalog, capsules: [capsule("specs"), capsule("fresh")] };
+    rerender();
     act(() => {
       result.current.menu.onToggle("capsule:specs", true);
       result.current.menu.onToggle("capsule-set:all", true);
       result.current.menu.onToggle("capsule:fresh", true);
     });
+    // Picked while ready, it stops being ready: it stays switched on and goes to the server.
+    mocks.catalog = {
+      ...mocks.catalog,
+      capsules: [capsule("specs"), capsule("fresh", "indexing")],
+    };
+    rerender();
     expect(result.current.menu.selected).toEqual(["capsule:specs", "capsule-set:all"]);
     expect(result.current.menu.held).toEqual(["capsule:fresh"]);
     // The held Pod goes to the server too, which refuses the start while it is unavailable.
@@ -237,5 +252,43 @@ describe("Knowledge Pods for the next Coding run", () => {
       result.current.menu.onToggle("capsule:new", true);
     });
     expect(result.current.menu.selected).toContain("capsule:new");
+  });
+});
+
+// #4698 audit: a Retry states its whole selection, so a list that cannot say a Pod is gone must
+// never narrow it. Only a list read without failure that no longer names the Pod drops it.
+describe("a Knowledge Pod pick filled from a recovered run", () => {
+  const SEEDED = [
+    { kind: "capsule", capsuleId: "specs" },
+    { kind: "capsule-set", capsuleSetId: "all" },
+  ] as const;
+
+  it.each([
+    ["never read", { capsules: [], capsuleSets: [], loaded: false }],
+    ["loading", { capsules: [], capsuleSets: [], loading: true, loaded: false }],
+    ["failed", { capsules: [], capsuleSets: [], loadError: new Error("offline"), loaded: false }],
+    ["not ready", { capsules: [capsule("specs", "indexing")], capsuleSets: [set("all", 0)] }],
+  ])("keeps every pick in the request while the list is %s", (_state, catalog) => {
+    mocks.catalog = { ...mocks.catalog, ...catalog };
+    const { result } = renderHook(() => useCodingWorkbenchKnowledgePods());
+    act(() => result.current.seed(SEEDED));
+    expect(result.current.knowledgeScopes).toEqual(SEEDED);
+  });
+
+  it("drops only a Pod that a list read without failure no longer names", () => {
+    mocks.catalog = { ...mocks.catalog, capsules: [capsule("specs")], capsuleSets: [] };
+    const { result } = renderHook(() => useCodingWorkbenchKnowledgePods());
+    act(() => result.current.seed(SEEDED));
+    expect(result.current.knowledgeScopes).toEqual([{ kind: "capsule", capsuleId: "specs" }]);
+  });
+
+  it("keeps a dropped pick dropped when a later read lists the Pod again", () => {
+    mocks.catalog = { ...mocks.catalog, capsules: [], capsuleSets: [] };
+    const { result, rerender } = renderHook(() => useCodingWorkbenchKnowledgePods());
+    act(() => result.current.seed([{ kind: "capsule", capsuleId: "specs" }]));
+    expect(result.current.knowledgeScopes).toBeUndefined();
+    mocks.catalog = { ...mocks.catalog, capsules: [capsule("specs")] };
+    rerender();
+    expect(result.current.knowledgeScopes).toBeUndefined();
   });
 });

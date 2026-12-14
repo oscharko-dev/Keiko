@@ -1383,6 +1383,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.cancelRetry": "Cancel retry",
   "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
+  "codingWorkbench.recovery.retryUnavailable":
+    "This run cannot be retried: Keiko can no longer read what it was started with. Start a new task instead.",
   "codingWorkbench.recovery.retryHint":
     "To try the task again as a fresh run, describe it in the box below. Or start a new task.",
   "codingWorkbench.header.notReady": "Not ready to start",
@@ -1842,6 +1844,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The repository you see is not the one Keiko had open for this start, so nothing was started and nothing was changed ({code}). Keiko will try to open the repository shown now. Check its name, and press Start again once it is open.",
   "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
     "Nothing was started ({code}). A selected Knowledge Pod is no longer available. Open the Pods menu to refresh it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedJiraPodUnavailable":
+    "Nothing was started ({code}). The selected Jira Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedGitHubPodUnavailable":
+    "Nothing was started ({code}). The selected GitHub Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
   "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
     "Nothing was started ({code}). This coding runtime cannot read Knowledge Pods. Remove the Pods from this task or choose a runtime that supports them, then start again.",
   "codingWorkbench.alert.startRefusedRetryWidened":
@@ -1852,6 +1858,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
   "codingWorkbench.runSelectionField.connectorScopes": "Jira administration",
   "codingWorkbench.runSelectionField.mcpServers": "MCP servers",
+  "codingWorkbench.runSelectionField.requestedMode": "Access mode",
+  "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
+    "Nothing was started ({code}). Keiko can no longer read what the interrupted run was started with, so it cannot be retried. Start a new task instead.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Nothing was started ({code}). An MCP server selected for this task uses a name Keiko keeps for its own tools (keiko-memory, keiko-knowledge, keiko-github). Rename that server in Settings, then start again.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":

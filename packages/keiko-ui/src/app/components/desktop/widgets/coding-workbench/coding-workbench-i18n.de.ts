@@ -1431,6 +1431,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.cancelRetry": "Wiederholung abbrechen",
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
+  "codingWorkbench.recovery.retryUnavailable":
+    "Dieser Lauf lässt sich nicht erneut versuchen: Keiko kann nicht mehr lesen, womit er gestartet wurde. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.recovery.retryHint":
     "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Oder starte eine neue Aufgabe.",
   "codingWorkbench.header.notReady": "Nicht startbereit",
@@ -1910,6 +1912,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Repository, das du siehst, ist nicht das, das Keiko für diesen Start geöffnet hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko versucht jetzt, das angezeigte Repository zu öffnen. Prüfe seinen Namen und drücke erneut auf Start, sobald es geöffnet ist.",
   "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
     "Es wurde nichts gestartet ({code}). Ein ausgewählter Knowledge Pod ist nicht mehr verfügbar. Aktualisiere ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedJiraPodUnavailable":
+    "Es wurde nichts gestartet ({code}). Der gewählte Jira Pod ist nicht bereit oder nicht mehr verfügbar. Prüfe ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedGitHubPodUnavailable":
+    "Es wurde nichts gestartet ({code}). Der gewählte GitHub Pod ist nicht bereit oder nicht mehr verfügbar. Prüfe ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
   "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
     "Es wurde nichts gestartet ({code}). Diese Coding-Runtime kann keine Knowledge Pods lesen. Entferne die Pods aus dieser Aufgabe oder wähle eine Runtime, die sie unterstützt, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedRetryWidened":
@@ -1920,6 +1926,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
   "codingWorkbench.runSelectionField.connectorScopes": "Jira-Administration",
   "codingWorkbench.runSelectionField.mcpServers": "MCP-Server",
+  "codingWorkbench.runSelectionField.requestedMode": "Zugriffsmodus",
+  "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
+    "Nichts wurde gestartet ({code}). Keiko kann nicht mehr lesen, womit der unterbrochene Lauf gestartet wurde, deshalb lässt er sich nicht erneut versuchen. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server trägt einen Namen, den Keiko für eigene Werkzeuge nutzt (keiko-memory, keiko-knowledge, keiko-github). Benenne diesen Server in den Einstellungen um und starte dann erneut.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":

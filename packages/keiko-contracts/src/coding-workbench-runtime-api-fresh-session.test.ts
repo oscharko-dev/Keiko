@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CODING_WORKBENCH_FRESH_SESSION_REASONS,
+  CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS,
+  lastAllowedCodingRunMode,
   validateCodingWorkbenchRuntimeSnapshot,
 } from "./coding-workbench-runtime-api.js";
 
@@ -36,4 +38,43 @@ describe("runtime snapshot fresh-session reason", () => {
       expect(result.ok).toBe(false);
     },
   );
+});
+
+// #4698 review: a run that cannot be retried says why, as one closed class.
+describe("runtime snapshot retry-unavailable reason", () => {
+  it.each(CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)("accepts %s", (reason) => {
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot({ retryUnavailable: reason })).ok).toBe(
+      true,
+    );
+  });
+
+  it.each(["unreadable", "", 1, null])("refuses a reason outside the vocabulary (%s)", (reason) => {
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot({ retryUnavailable: reason })).ok).toBe(
+      false,
+    );
+  });
+});
+
+// #4698 lab audit: the mode a run was last allowed is one of the three modes.
+describe("runtime snapshot allowed mode", () => {
+  it("accepts a mode and refuses anything else", () => {
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot(snapshot({ allowedMode: "governed-assist" })).ok,
+    ).toBe(true);
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot({ allowedMode: "root" })).ok).toBe(
+      false,
+    );
+  });
+
+  it("reads the recorded mode, else the requested mode of an older row", () => {
+    expect(
+      lastAllowedCodingRunMode({
+        requestedMode: "autonomous-delivery",
+        allowedMode: "governed-assist",
+      }),
+    ).toBe("governed-assist");
+    expect(lastAllowedCodingRunMode({ requestedMode: "supervised-coding" })).toBe(
+      "supervised-coding",
+    );
+  });
 });

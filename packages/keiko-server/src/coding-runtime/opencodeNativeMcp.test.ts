@@ -9,6 +9,7 @@ import {
   mcpServersNeedingIssuerValidation,
   mcpServersNeedingRelay,
   openCodeNativeMcpAdmission,
+  sidecarExecutedMcpServers,
 } from "./opencodeNativeMcp.js";
 
 const LOCAL: McpServerDefinition = {
@@ -290,5 +291,29 @@ describe("the MCP servers a native run admits (#3903)", () => {
       home: HOME,
     });
     expect(owned(config)).toEqual({ ...config, timeout: OPENCODE_MCP_TIMEOUT });
+  });
+});
+
+describe("the MCP servers whose processes run inside the sidecar (#4698 review)", () => {
+  const DISABLED: McpServerDefinition = { ...LOCAL, name: "off", enabled: false };
+
+  it("names only the enabled local servers the sidecar starts itself", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const servers = [LOCAL, REMOTE, DISABLED];
+      expect(sidecarExecutedMcpServers({ hostManaged: false, servers, platform })).toEqual([LOCAL]);
+    }
+  });
+
+  it("names none when the host runs the configured servers behind its relay", () => {
+    const servers = [LOCAL, REMOTE];
+    expect(sidecarExecutedMcpServers({ hostManaged: true, servers, platform: "darwin" })).toEqual(
+      [],
+    );
+  });
+
+  it("names none where no launcher scrubs a local server's environment", () => {
+    expect(
+      sidecarExecutedMcpServers({ hostManaged: false, servers: [LOCAL], platform: "win32" }),
+    ).toEqual([]);
   });
 });
