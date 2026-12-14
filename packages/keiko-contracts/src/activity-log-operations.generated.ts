@@ -48753,7 +48753,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["ambiguous-fence", "unknown-fence", "gone-text-remains"],
+        values: ["ambiguous-fence", "unknown-fence"],
       },
     },
     causal: "none",

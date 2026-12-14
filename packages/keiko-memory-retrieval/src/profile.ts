@@ -144,6 +144,18 @@ function ineligibility(
   return undefined;
 }
 
+/**
+ * Why a record may not stand in the profile now, or undefined when it may: the same rule the
+ * selection applies, for a send boundary that re-checks a line it already rendered (#4698 review).
+ */
+export function standingProfileIneligibility(
+  record: MemoryRecord,
+  nowMs: number,
+  staleConfidenceThreshold: number = DEFAULT_STALE_CONFIDENCE_THRESHOLD,
+): StandingProfileDropReason | undefined {
+  return ineligibility({ record, confirmations: 0 }, nowMs, staleConfidenceThreshold);
+}
+
 /** The fields that order the standing profile; also enough to order vault metadata before reads. */
 export interface StandingProfileOrderKey {
   readonly id: MemoryId;

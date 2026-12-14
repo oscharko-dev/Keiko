@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "68f393cce2cddd0aae6cf386999aad3a31b3bc7fa2ba75bea7d0434a94c3ca84",
+    "catalogDigest": "6c0fb2cf5792f5e6254606e68342f2b6e5d0830c994ab89ae5b2e17feed76267",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -50566,11 +50566,11 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": false,
-            "values": ["ambiguous-fence", "unknown-fence", "gone-text-remains"]
+            "values": ["ambiguous-fence", "unknown-fence"]
           }
         },
-        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:112",
-        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:146"]
+        "registrationSite": "packages/keiko-server/src/memory-enablement-log.ts:108",
+        "emitterSites": ["packages/keiko-server/src/memory-enablement-log.ts:142"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142816,7 +142816,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1961",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1963",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143098,14 +143098,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:341",
+      "site": "packages/keiko-server/src/grounded-qa.ts:342",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3525",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3528",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143661,7 +143661,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2346",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2349",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143791,7 +143791,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1513",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1515",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147016,7 +147016,7 @@
     {
       "op": "grounded.memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3963",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3966",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147660,7 +147660,7 @@
     {
       "op": "memory.recall.left-out",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-enablement-log.ts:114",
+      "site": "packages/keiko-server/src/memory-enablement-log.ts:110",
       "package": "keiko-server"
     },
     {

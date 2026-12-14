@@ -5,15 +5,18 @@
 // still hold as the version it was rendered from, and does each earlier value the entry showed still
 // read as that superseded record? Only rendered records are read, one each.
 
-import type { MemoryId, MemoryScope } from "@oscharko-dev/keiko-contracts/memory";
+import type { MemoryId, MemoryRecord, MemoryScope } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { memorySourceSha256 } from "@oscharko-dev/keiko-memory-retrieval";
 
+/** A further condition the read record must meet where it is placed (a standing-profile line). */
+export type MemoryPlacementRule = (record: MemoryRecord, nowMs: number) => boolean;
+
 /**
- * The memory reads as accepted (within the scopes, when given), is valid at `nowMs`, and what a
- * model reads of it (`memorySourceSha256`: its body, and a decision's reason) is the version named
- * by the digest.
+ * The memory reads as accepted (within the scopes, when given), is valid at `nowMs`, what a model
+ * reads of it (`memorySourceSha256`: its body, and a decision's reason) is the version named by the
+ * digest, and the record still meets its placement's rule, when one is given.
  */
 export function memoryHoldsNow(
   vault: MemoryVaultStore,
@@ -21,11 +24,13 @@ export function memoryHoldsNow(
   bodySha256: string,
   scopes: readonly MemoryScope[] | undefined,
   nowMs: number,
+  placement?: MemoryPlacementRule,
 ): boolean {
   const record = vault.getMemory(memoryId, scopes);
   if (record?.status !== "accepted" || memorySourceSha256(record) !== bodySha256) return false;
   const { validFrom, validUntil } = record.validity;
-  return validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
+  const valid = validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
+  return valid && (placement === undefined || placement(record, nowMs));
 }
 
 /**
@@ -40,8 +45,9 @@ export function renderedMemoryHolds(
   memoryId: MemoryId,
   version: MemoryRenderedVersion,
   nowMs: number,
+  placement?: MemoryPlacementRule,
 ): boolean {
-  if (!memoryHoldsNow(vault, memoryId, version.bodySha256, scopes, nowMs)) return false;
+  if (!memoryHoldsNow(vault, memoryId, version.bodySha256, scopes, nowMs, placement)) return false;
   return version.earlier.every((value) => {
     const record = vault.getMemory(value.memoryId, scopes);
     return record?.status === "superseded" && memorySourceSha256(record) === value.bodySha256;

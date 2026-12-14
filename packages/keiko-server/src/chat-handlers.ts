@@ -239,8 +239,10 @@ import { recordMemoryAudit } from "./memory-audit-handler.js";
 import { recordRefusedStatementCaptureDecision } from "./memory-capture-audit.js";
 import { markCommittedTurnForLearning } from "./memory-learning.js";
 import { memoryTurnEnabled } from "./memory-enablement.js";
+import { memoryAsAssembled } from "./memory-attempt-refresh.js";
 import {
   allowMemoryCaptureOutcome,
+  answerMemoryResult,
   emptyMemoryResult,
   memoryAsDelivered,
   memoryForPromptAssembly,
@@ -2114,7 +2116,8 @@ function finalizeGatewayAssembly(
       compaction: selected.compaction,
       correlationId,
     });
-  return { ...selected, memory };
+  // The answer's disclosure and use receipt start from what the assembled prompt carries.
+  return { ...selected, memory: memoryAsAssembled(memory, selected) };
 }
 
 // The standing profile rides with the system prompt, ahead of a rehydrated continuity context, so
@@ -2358,7 +2361,7 @@ function buildRegenerateGatewayAssembly(
   modelId: string,
   historyBeforeAssistant: readonly ChatMessage[],
   correlationId: string | undefined,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
   const user = [...historyBeforeAssistant].reverse().find((message) => message.role === "user");
   if (user === undefined)
     throw new UiStoreError("INTERNAL", "Regeneration user turn is missing.", 500);
@@ -4717,18 +4720,6 @@ export function runPostCommitCanonicalTurnMemorySideEffects(
   });
 }
 
-// A precomputed result is the one the turn's attempts sent: it shows only what they could send.
-async function canonicalTurnRecall(
-  deps: UiHandlerDeps,
-  request: CanonicalTurnMemoryRequest,
-  memoryContext: ConversationMemoryRuntimeContext,
-  content: string,
-  precomputed: ConversationMemoryResultWire | undefined,
-): Promise<ConversationMemoryResultWire> {
-  if (precomputed !== undefined) return memoryAsDelivered(deps, precomputed);
-  return buildMemoryResult(canonicalTurnAsSendRequest(request, content), deps, memoryContext);
-}
-
 export async function buildCanonicalTurnMemoryResult(
   deps: UiHandlerDeps,
   request: CanonicalTurnMemoryRequest,
@@ -4748,10 +4739,9 @@ export async function buildCanonicalTurnMemoryResult(
   // Grounded Q&A supplies only the user's question here so the assistant's newly generated answer
   // cannot bias memory recall for the same turn.
   const content = options.retrievalContent ?? canonicalTurnCombinedText(request.messages);
-  const memory =
-    memoryRequestForRecall(deps, request.memory) === undefined
-      ? emptyMemoryResult(false)
-      : await canonicalTurnRecall(deps, request, memoryContext, content, options.precomputedMemory);
+  const memory = await answerMemoryResult(deps, request.memory, options.precomputedMemory, () =>
+    buildMemoryResult(canonicalTurnAsSendRequest(request, content), deps, memoryContext),
+  );
   const actions = await collectCanonicalTurnLocalMemoryActions(
     deps,
     request,
@@ -4883,11 +4873,12 @@ async function buildRegenerateContext(
     correlationId,
     { operation: "chat.regeneration.rejected", userMessageId: turn.user.id },
   );
-  const admittedMemory = memoryForPromptAssembly(deps, memory, correlationId);
+  // The assembly admits the memory and narrows it to what the prompt carries: the answer's memory
+  // comes only from it (#4698 review).
   const assembly = buildRegenerateGatewayAssembly(
     deps,
     executionRequest,
-    admittedMemory,
+    memory,
     modelId,
     turn.beforeAssistant,
     correlationId,
@@ -4895,7 +4886,7 @@ async function buildRegenerateContext(
   return {
     messages: assembly.messages,
     ...gatewayAssemblyOutputAllocation(assembly),
-    memory: admittedMemory,
+    memory: assembly.memory,
   };
 }
 
