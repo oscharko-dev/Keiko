@@ -397,17 +397,6 @@ function predicateOnlyComparison(
   return equalWordsComparison(a, b, wordsA, wordsB);
 }
 
-// Whether the two bodies differ only in predicates that name another kind of fact: using a tool is
-// not liking it, and living somewhere is not working there.
-function incompatiblePredicates(a: string, b: string): boolean {
-  const wordsA = factWords(a);
-  const wordsB = factWords(b);
-  const differing = [...unmatched(wordsA, wordsB), ...unmatched(wordsB, wordsA)];
-  if (wordsA.length === 0 || wordsB.length === 0 || differing.length === 0) return false;
-  if (!differing.every((word) => isPredicateWord(word))) return false;
-  return differing.some((word) => isSingleValuePredicate(word)) || spansPredicateClasses(differing);
-}
-
 export function compareFacts(a: string, b: string): FactComparison {
   const wordsA = factWords(a);
   const wordsB = factWords(b);
@@ -446,13 +435,6 @@ function sameWordSequence(a: string, b: string): boolean {
     wordsA.length === wordsB.length &&
     wordsA.every((word, index) => sameFactWord(wordsB[index] ?? "", word))
   );
-}
-
-// Reads alike and states something else: a semantic duplicate must not swallow it.
-export function statesChangedFact(a: string, b: string): boolean {
-  const comparison = compareFacts(a, b);
-  if (comparison === "different") return incompatiblePredicates(a, b);
-  return comparison !== "same";
 }
 
 function qualifierOf(body: string): readonly string[] | null {
