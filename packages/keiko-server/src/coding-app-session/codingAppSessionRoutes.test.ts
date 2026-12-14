@@ -10,6 +10,7 @@ import {
 } from "./channelContract.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { RouteContext, RouteResult } from "../routes.js";
+import type { CodingRunHost, ResolvedCodingRun } from "../coding-runtime/codingRunHost.js";
 import {
   createFakeSessionPairingPort,
   createStaticContentSource,
@@ -62,8 +63,17 @@ function ctx(cookie?: string): RouteContext {
   };
 }
 
-function deps(channel?: CodingAppSessionChannel): UiHandlerDeps {
-  return { codingAppSessionChannel: channel } as unknown as UiHandlerDeps;
+function deps(channel?: CodingAppSessionChannel, runId?: string): UiHandlerDeps {
+  return {
+    codingAppSessionChannel: channel,
+    resolveCodingRun:
+      channel === undefined || runId === undefined
+        ? undefined
+        : (requestedRunId: string): ResolvedCodingRun | undefined =>
+            requestedRunId === runId
+              ? { host: {} as unknown as CodingRunHost, content: channel }
+              : undefined,
+  } as unknown as UiHandlerDeps;
 }
 
 function pairedChannel(): { channel: CodingAppSessionChannel; cookie: string } {
@@ -879,7 +889,7 @@ describe("app-session answer pages", () => {
   } {
     const activityLog = createBufferedServerLogSink();
     return {
-      deps: { codingAppSessionChannel: channel, activityLog } as unknown as UiHandlerDeps,
+      deps: { ...deps(channel, PAGE.runId), activityLog },
       events: activityLog.events,
     };
   }
@@ -923,6 +933,23 @@ describe("app-session answer pages", () => {
         formatActivityLogProofLine(events[0] ?? {}),
       ),
     ).toMatchObject({ outcome: "served" });
+  });
+
+  it("does not serve a primary channel's answer when its run is unresolved", () => {
+    const requests: unknown[] = [];
+    const { channel, cookie } = answerChannel((request) => {
+      requests.push(request);
+      return PAGE;
+    });
+    const handlerDeps = deps(channel, "run-peer");
+
+    expect(
+      handleCodingAppSessionAnswerPage(
+        answerCtx("runId=run-answer&messageId=msg-answer&offset=0", cookie),
+        handlerDeps,
+      ),
+    ).toEqual({ status: 200, body: { schemaVersion: "1", page: null } });
+    expect(requests).toEqual([]);
   });
 
   it.each([
@@ -1074,7 +1101,7 @@ describe("app-session tool detail", () => {
   } {
     const activityLog = createBufferedServerLogSink();
     return {
-      deps: { codingAppSessionChannel: channel, activityLog } as unknown as UiHandlerDeps,
+      deps: { ...deps(channel, DETAIL.runId), activityLog },
       events: activityLog.events,
     };
   }
@@ -1114,6 +1141,23 @@ describe("app-session tool detail", () => {
         formatActivityLogProofLine(events[0] ?? {}),
       ),
     ).toMatchObject({ outcome: "served" });
+  });
+
+  it("does not serve a primary channel's tool detail when its run is unresolved", () => {
+    const requests: unknown[] = [];
+    const { channel, cookie } = detailChannel((request) => {
+      requests.push(request);
+      return DETAIL;
+    });
+    const handlerDeps = deps(channel, "run-peer");
+
+    expect(
+      handleCodingAppSessionToolDetail(
+        detailCtx("runId=run-tools&callId=call-shell", cookie),
+        handlerDeps,
+      ),
+    ).toEqual({ status: 200, body: { schemaVersion: "1", detail: null } });
+    expect(requests).toEqual([]);
   });
 
   it.each([

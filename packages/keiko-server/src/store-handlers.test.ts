@@ -9,6 +9,14 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 
 import { EventEmitter } from "node:events";
 import {
+  finishRepositoryRemoval,
+  type RepositoryRemovalOutcome,
+} from "./coding-runtime/codingRuntimeOrchestrator.js";
+import {
+  removeRepositoryThroughRunWindows,
+  type CodingRunWindowView,
+} from "./coding-runtime/codingRunWindowView.js";
+import {
   expectActivityLogProof,
   formatActivityLogProofLine,
   readPersistedActivityLog,
@@ -38,7 +46,12 @@ import {
 import { UI_HOST } from "./server.js";
 import { buildCspHeader } from "./csp.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
-import { createInMemoryUiStore, type UiStore, type ChatConnectedScope } from "./store/index.js";
+import {
+  createInMemoryUiStore,
+  createNodeUiStore,
+  type UiStore,
+  type ChatConnectedScope,
+} from "./store/index.js";
 import {
   clearAllGroundedContextIndexes,
   groundedContextIndexRegistry,
@@ -65,6 +78,8 @@ import {
   handleCompactChatContext,
 } from "./store-handlers.js";
 import { deriveRepositoryId } from "./task-workspace/naming.js";
+import { buildActiveWorkspacePointerStoreOverDatabase } from "./task-workspace/active-store.js";
+import { buildWorkspaceInstanceStoreOverDatabase } from "./task-workspace/store.js";
 import { MAX_CHAT_TITLE_LEN } from "./store/chats.js";
 import {
   CHAT_TURN_WAIT_CANCELLED,
@@ -1620,52 +1635,47 @@ describe("DELETE /api/projects", () => {
     expect(store.listChats(projDir).map((item) => item.id)).toEqual([chat.id]);
   });
 
-  // Parallel Workbenches: a fake lane that refuses while it holds a run of the repository `holds`
-  // names, and otherwise runs the commit it was given (which may be the next Workbench's lane).
+  // The removal coordinator admits the write through the actors of the related Workbenches.
   function workbenchLane(
     name: string,
     events: string[],
     holds: string | undefined,
     runtimeKept = false,
-  ): NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]> {
+  ): Pick<CodingRunWindowView, "withRepositoryRemoval"> {
     let held = false;
     return {
-      removeRepository: async (
-        owns: (root: string) => boolean,
-        commit: () => unknown,
-      ): Promise<unknown> => {
-        // A lane asked again while it is held would wait for itself: fail loudly instead.
+      withRepositoryRemoval: async <T>(
+        owns: (projectPath: string) => boolean,
+        next: () => RepositoryRemovalOutcome<T> | Promise<RepositoryRemovalOutcome<T>>,
+      ): Promise<RepositoryRemovalOutcome<T>> => {
         if (held) throw new Error(`${name} lane entered twice`);
         held = true;
         events.push(`${name}:enter`);
-        if (holds !== undefined && owns(holds)) {
-          events.push(`${name}:refused`);
+        try {
+          if (holds !== undefined && owns(holds)) {
+            events.push(`${name}:refused`);
+            return { admitted: false, withdrawn: false };
+          }
+          const outcome = await next();
+          events.push(`${name}:leave`);
+          return outcome.admitted && runtimeKept ? { ...outcome, runtimeKept } : outcome;
+        } finally {
           held = false;
-          return { admitted: false, withdrawn: false };
         }
-        const committed: unknown = await commit();
-        events.push(`${name}:leave`);
-        held = false;
-        return committed === undefined
-          ? { admitted: false, withdrawn: true }
-          : { admitted: true, committed, runtimeKept };
       },
-      pruneRetainedSessions: (): number => 0,
-    } as unknown as NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>;
+    };
   }
 
   function twoWorkbenchDeps(
-    first: NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>,
-    second: NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>,
+    first: Pick<CodingRunWindowView, "withRepositoryRemoval">,
+    second: Pick<CodingRunWindowView, "withRepositoryRemoval">,
     session?: PairedSession,
   ): UiHandlerDeps {
-    const slot0 = deps({
-      codingRuntimeOrchestrator: first,
+    return deps({
+      removeCodingRepository: (owns, commit, correlationId) =>
+        removeRepositoryThroughRunWindows([first, second], owns, commit, correlationId),
       ...(session === undefined ? {} : { codingAppSessionChannel: session.channel }),
     });
-    const slot1: UiHandlerDeps = { ...slot0, codingRuntimeOrchestrator: second };
-    const roster = (): readonly UiHandlerDeps[] => [slot0, slot1];
-    return Object.assign(slot0, { workbenchSlotRoster: roster });
   }
 
   it("keeps a repository whose run another Workbench holds, judged while every lane is held", async () => {
@@ -1963,44 +1973,70 @@ describe("DELETE /api/projects", () => {
     expect(clearActive).toHaveBeenCalledTimes(removed ? 1 : 0);
   });
 
-  // Codex review of #4681: an idle further Workbench bound to the removed repository kept its
-  // pointer after a successful removal, and its next start registered the repository again.
-  it("detaches every Workbench bound to the removed repository and leaves the others bound", async () => {
-    store.createProject(projDir);
-    const pointer = (
-      root: string,
-    ): {
-      readonly clearActive: ReturnType<typeof vi.fn>;
-      readonly lifecycle: UiHandlerDeps["workspaceLifecycle"];
-    } => {
-      const clearActive = vi.fn();
-      return {
-        clearActive,
-        lifecycle: {
-          activeRepositoryRoot: vi.fn(() => root),
-          clearActive,
-          listAll: vi.fn(() => []),
-        } as unknown as UiHandlerDeps["workspaceLifecycle"],
-      };
-    };
-    const first = pointer(join(tmp, "elsewhere"));
-    const second = pointer(projDir);
-    const third = pointer(join(tmp, "another-repository"));
-    const slot0 = deps({ workspaceLifecycle: first.lifecycle });
-    const views: UiHandlerDeps[] = [
-      slot0,
-      { ...slot0, workspaceLifecycle: second.lifecycle },
-      { ...slot0, workspaceLifecycle: third.lifecycle },
-    ];
-    Object.assign(slot0, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => views });
-    const result = await handleDeleteProject(
-      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
-      slot0,
-    );
-    expect(result).toMatchObject({ status: 204 });
-    expect(second.clearActive).toHaveBeenCalledOnce();
-    expect(first.clearActive).not.toHaveBeenCalled();
-    expect(third.clearActive).not.toHaveBeenCalled();
+  function selectRepositoryWorkspace(
+    db: DatabaseSync,
+    selector: number,
+    repositoryRoot: string,
+  ): ReturnType<typeof buildActiveWorkspacePointerStoreOverDatabase> {
+    const workspaceId = `ws-removal-${String(selector)}`;
+    const atIso = "2026-12-12T10:00:00.000Z";
+    buildWorkspaceInstanceStoreOverDatabase(db).upsert({
+      schemaVersion: "1",
+      workspaceId,
+      taskId: `task-${workspaceId}`,
+      repositoryId: deriveRepositoryId(repositoryRoot),
+      repositoryRoot,
+      baseBranch: "main",
+      taskBranch: "feature/test",
+      managedWorktreePath: join(repositoryRoot, workspaceId),
+      gitdirIdentity: "test-identity",
+      lifecycleState: "active",
+      health: "healthy",
+      lock: null,
+      createdAt: atIso,
+      updatedAt: atIso,
+      driftMarkers: [],
+      recoveryHints: [],
+      auditCorrelationId: workspaceId,
+    });
+    const selection = buildActiveWorkspacePointerStoreOverDatabase(db, selector);
+    selection.set({ workspaceId, setBy: "operator", atIso });
+    return selection;
+  }
+
+  it("detaches every durable selection for the removed repository and preserves other selections", async () => {
+    const path = join(tmp, "repository-removal.sqlite");
+    const durableStore = createNodeUiStore(path);
+    try {
+      durableStore.createProject(projDir);
+      using db = new DatabaseSync(path);
+      const unrelated = selectRepositoryWorkspace(db, 0, join(tmp, "elsewhere"));
+      const removed = selectRepositoryWorkspace(db, 1, projDir);
+      const laterUnrelated = selectRepositoryWorkspace(db, 2, join(tmp, "other-repository"));
+      const alsoRemoved = selectRepositoryWorkspace(db, 3, projDir);
+      const pathQuery = `/api/projects?path=${encodeURIComponent(projDir)}`;
+      const request = (): RouteContext => directRouteContext(pathQuery).ctx;
+
+      const refused = await handleDeleteProject(
+        request(),
+        deps({ store: durableStore, codingRepositoryInUse: () => true }),
+      );
+      expect(refused).toMatchObject({
+        status: 409,
+        body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+      });
+      expect(removed.get()?.workspaceId).toBe("ws-removal-1");
+      expect(alsoRemoved.get()?.workspaceId).toBe("ws-removal-3");
+
+      const result = await handleDeleteProject(request(), deps({ store: durableStore }));
+      expect(result).toMatchObject({ status: 204 });
+      expect(removed.get()).toBeUndefined();
+      expect(alsoRemoved.get()).toBeUndefined();
+      expect(unrelated.get()?.workspaceId).toBe("ws-removal-0");
+      expect(laterUnrelated.get()?.workspaceId).toBe("ws-removal-2");
+    } finally {
+      durableStore.close();
+    }
   });
 
   // The runtime's serial lane as the orchestrator runs it: the write first, whatever it throws
@@ -2051,6 +2087,35 @@ describe("DELETE /api/projects", () => {
     expect(owns(projDir)).toBe(true);
     expect(owns(join(tmp, "another-repository"))).toBe(false);
     expect(result).toMatchObject({ status: 204 });
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("uses the process-wide runtime lane when removing a repository from an unscoped route", async () => {
+    store.createProject(projDir);
+    const bootstrapRemoval = runtimeLane();
+    const ran = vi.fn<() => void>();
+    const removeCodingRepository: NonNullable<UiHandlerDeps["removeCodingRepository"]> = async (
+      _owns,
+      write,
+    ) => {
+      ran();
+      const committed = await write();
+      return finishRepositoryRemoval(() => committed);
+    };
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({
+        removeCodingRepository,
+        codingRuntimeOrchestrator: {
+          removeRepository: bootstrapRemoval,
+          pruneRetainedSessions: vi.fn(() => 0),
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      }),
+    );
+
+    expect(result).toMatchObject({ status: 204 });
+    expect(ran).toHaveBeenCalledOnce();
+    expect(bootstrapRemoval).not.toHaveBeenCalled();
     expect(store.listProjects()).toHaveLength(0);
   });
 

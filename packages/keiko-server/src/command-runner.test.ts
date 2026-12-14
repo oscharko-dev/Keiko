@@ -36,6 +36,10 @@ import { assertManagedRootOwned } from "./task-workspace/managed-root.js";
 import { deriveManagedWorktreePath, deriveRepositoryId } from "./task-workspace/naming.js";
 import { inspectManagedGitdirIdentity } from "./task-workspace/gitdir-identity.js";
 import type { ServerDiagnosticSink } from "./diagnostics-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 
 // ── Fake spawn helpers (mirrors terminal.test.ts) ────────────────────────────────
 
@@ -1089,14 +1093,35 @@ describe("CommandRunnerManager — execution", () => {
   });
 
   it("keeps fanning out events when one subscriber throws", async () => {
-    const manager = makeManager(makeSpawn({ stdout: "ok", exitCode: 0 }));
-    manager.subscribe(() => {
-      throw new Error("subscriber boom");
+    const secret = "command-subscriber-private-text";
+    const activity: ServerLogEvent[] = [];
+    const manager = makeManager(makeSpawn({ stdout: "ok", exitCode: 0 }), {
+      activityLog: { write: (event): void => void activity.push(event) },
+    });
+    manager.subscribe((event) => {
+      if (event.kind === "run-started") throw new Error(`${secret} at ${workspaceRoot}`);
     });
     const received: string[] = [];
     manager.subscribe((event) => received.push(event.kind));
-    await manager.execute({ projectId: workspaceRoot, taskId: "npm-script:test" });
+    await manager.execute({
+      projectId: workspaceRoot,
+      taskId: "npm-script:test",
+      codingRunId: "run-command-subscription",
+    });
     expect(received).toEqual(["run-started", "run-completed"]);
+    const line = activity.find((event) => event.op === "runner.subscriber.failed");
+    expect(line).toMatchObject({ correlationId: "run-command-subscription" });
+    const recorded = formatActivityLogProofLine(line ?? {});
+    expect(expectActivityLogProof("runner.subscriber.failed.emitted-line", recorded)).toMatchObject(
+      {
+        runner: "command",
+        eventKind: "run-started",
+        correlationId: "run-command-subscription",
+        errorKind: "internal",
+      },
+    );
+    expect(recorded).not.toContain(secret);
+    expect(recorded).not.toContain(workspaceRoot);
   });
 
   it("enforces the concurrent-run limit", async () => {
@@ -1113,6 +1138,30 @@ describe("CommandRunnerManager — execution", () => {
     await expect(
       manager.execute({ projectId: workspaceRoot, taskId: "npm-script:test" }),
     ).rejects.toMatchObject({ code: "RUN_LIMIT_EXCEEDED" });
+  });
+
+  it("admits another Coding run while the first has enough commands to fill the runner", async () => {
+    const manager = makeManager((_command, args) => fakeChild({ hangs: args.includes("start") }));
+    const blockedRun = new AbortController();
+    const slow = {
+      projectId: workspaceRoot,
+      taskId: "npm-script:start",
+      codingRunId: "run-101",
+      signal: blockedRun.signal,
+    };
+    const independent = {
+      projectId: workspaceRoot,
+      taskId: "npm-script:test",
+      codingRunId: "run-102",
+    };
+    const pending = Promise.allSettled(Array.from({ length: 8 }, () => manager.execute(slow)));
+    try {
+      await expect(manager.execute(independent)).resolves.toMatchObject({ failureReason: "none" });
+    } finally {
+      blockedRun.abort();
+      await pending;
+    }
+    expect(manager.inFlightCount()).toBe(0);
   });
 });
 

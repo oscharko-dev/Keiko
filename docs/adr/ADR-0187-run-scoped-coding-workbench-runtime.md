@@ -7,80 +7,190 @@
 ## Context
 
 The owner decided on 2026-12-12 that up to `KEIKO_PARALLEL_SESSION_LIMIT` Chats and Coding
-Workbenches may be open at once. The default is 5 and the maximum is 16. The long-term target has
-no fixed number of Workbenches: only model-gateway capacity and machine resources should limit
-how many runs execute in parallel. Later, a run should also be able to execute away from the
-person's machine.
+Workbenches may be open at once. The default is 5 and the maximum is 16. The long-term goal is to
+admit parallel runs according to model-gateway capacity and machine resources and support a run
+host away from the person's machine.
 
-The run stack was built for one Workbench. Several parts of it are process-wide: the
-active-workspace pointer that live runs consult, capability resolution, delivery authority,
-startup reconciliation, scheduled wakes and the orphaned run-state sweep.
+The original Workbench used one environment, one selected workspace and one runtime. Parallel
+windows first reused this stack before these responsibilities moved to the run.
 
 ## Decisions
 
-### D1 — First step: independent per-slot copies behind a pool seam
+### D1 — First step: independent copies behind a pool
 
-#4681 builds today's run stack once per Workbench slot. Each copy has its own active-workspace
-pointer, runtime host, orchestrator, live run and run authority. Slot 0 is the first Workbench and
-is the previous single Workbench, unchanged. The seam `workbench-slots.ts` picks a copy for each
-request:
+#4681 gave each Workbench its own workspace selection and runtime stack. A pool routed run
+capabilities to the Workbench that minted them, run routes to the owning Workbench, and other
+requests to the named Workbench or the first Workbench. Scheduled wakes and startup reconciliation
+were limited to the first Workbench. Raising the configured limit initialized more runtime copies.
 
-- A run's capability goes to the slot that minted it.
-- A request about one run goes to the slot that run lives in.
-- Any other request goes to the slot it names, or to slot 0.
+### D2 — A coding run owns its workspace, runtime and authority
 
-A slot that is not open is refused. It is never served by another slot.
+The server admits a start against the Workbench's verified selection and persists the workspace
+identity on the run with the digests of the binding and canonical root. Runtime operations
+re-prove that identity at their existing authority boundaries. The selection store serves
+interactive Workbench requests and governs the scope offered when starting a task. Admission
+reserves the verified workspace and branch during asynchronous model and repository preparation.
+A competing branch switch returns `RUN_ACTIVE`. Immediately before minting authority, the host
+rechecks the captured workspace identity and branch. The first durable run row takes over the
+reservation. If the row cannot be written, the runtime must prove cleanup before releasing a
+reservation for which authority was already minted.
 
-Startup recovery runs per slot: each slot's control plane reconciles its own interrupted runs on
-restart (`startupReconcileNow`, scoped to that slot's `workbench_slot` rows). Process-wide duties stay
-single: the orphaned run-state sweep and scheduled wakes run in slot 0 only. The sweep's retention
-check reads every slot's run state. A scheduled wake never starts a task that another slot holds
-live.
+Every selection reserves its Workbench's admission lane until its final pointer write. The
+workspace write guard checks the selected lane and the owners recorded by the run host just before
+the owning service writes. `workbench-checkout.ts` owns physical checkout claims for Local
+selection, Git Client operations and run-owned writes. An interactive Local selection validates
+and holds its target before finalizing the selected lane's Undo window. It rechecks admission in
+the same synchronous turn as the checkout and selection changes. A shared selection can reuse a
+peer run's branch only when the live HEAD proves that the selection does not move it. A run can claim its checkout for an
+admitted effect while excluding only its own run ID from the occupancy check. Multi-step Git
+effects hold that claim through the verified read, mutation, adoption or rollback.
 
-Several Workbenches may work in the same repository, and Keiko creates no worktree for them
-automatically. A change that would pull a workspace from under another slot's executing run is
-refused: pausing it, handing it off, or switching the branch of a shared Local checkout. Every
-branch change of a shared Local checkout (the Git Client's switch and a run's governed task branch)
-takes one claim on that checkout (`workbench-checkout.ts`): it is refused while another slot's run
-uses the checkout and held until the change has settled, so no slot starts in, selects or switches
-that checkout meanwhile. A separate worktree is another checkout. A workspace selection in a slot
-(activation, resume, a Local or folder selection, clearing the pointer, abandoning the active
-workspace) reserves that slot from its admission until its last write: every start of that slot is
-refused meanwhile, so no run begins on the old workspace while the pointer is still moving, and the
-pointer write rechecks the slot's own run in its critical section.
+An embedded host that implements only selection lookup can recheck the selected workspace
+before admission. The production host rechecks the workspace by ID. When that lookup cannot
+prove the captured binding, admission is refused. Live run operations use the admitted binding.
 
-This step changes nothing for one Workbench, and the seam is the only place that knows that more
-than one Workbench exists.
+Start and recovery Retry wait for the server's model readiness and native startup decisions.
+If the caller leaves during gateway preparation, admission ends before authority is minted.
+Closing a Workbench or cancelling its pending request ends that admission. Closing a window
+with an admitted run leaves the run available. While a recovery Retry is pending, the recovery
+card announces that a fresh run is starting and offers Cancel retry. Cancelling leaves the
+acknowledged predecessor available for another attempt. The pending admission signal reaches the
+bound issue and its linked-context reads. A native recovery Retry reserves host
+capacity before replacing the predecessor in the ledger. It reuses that reservation through
+native startup. An ordinary Start publishes its starting state while waiting for capacity. If its
+caller cancels during that wait, the host releases the prepared run and records it as cancelled.
+An unproven process-tree exit during startup leaves the run in recovery. When Start or Retry
+replaces an acknowledged predecessor, shutdown waits for the successor or the restoration of the
+predecessor before closing the ledger.
+If shutdown overtakes an ordinary launch before it writes a run row, shutdown waits for the
+minted backend to release. The refused start launches no process.
 
-### D2 — Target: the run, not the slot, is the unit of binding
+One local runtime host implements the transport-neutral run-host port. The host resolves
+capabilities, authorization, supervision, event delivery and evidence by run id. Gateway and tool
+facade requests retain their audience and run-binding checks. Per-run Activity Log correlations
+join events from the lifecycle, tools and runtime with the corresponding support timeline.
+The BFF resolves a run through one RunResolver. It uses the registered controller when present
+and the exact ledger row for retained runs. A recovery Retry re-proves the predecessor's workspace
+and uses an available admission lane, while its scope stays attached to the predecessor. Across
+all lanes, only one explicit Retry prepares a successor for a recovered run. The ledger admits that
+successor for an open acknowledged predecessor only when the same transaction releases the
+predecessor. Retry can also continue a predecessor already released before admission began.
+Schedule controls use the task's owning run and wake settlement uses the run that started the wake.
+Coding History and run-linked custody requests bypass Workbench selection.
+Workbench windows keep selection and admission state and use the same public routes. The local
+host can be replaced at the port in a separate change.
 
-The per-slot copies are a bridge to a run-scoped runtime, tracked in #4682:
+Run controllers remain addressable while their process tree, Undo or Restore window, or an active
+description dispatch needs them. When that work finishes, durable run and history reads use the
+shared control plane. The process retains the accepted description mode and public run identity for
+the retained ledger row. Live context and effort accounting stay attached to their own run while
+recent settled observations have a separate bounded retention policy.
 
-- A run binds its workspace when it starts, and no live run reads an "active workspace" pointer.
-- Each run has its own supervisor and resource bounds.
-- A run's capabilities and delivery authority resolve by run id.
-- Activity Log lines, evidence and the UI stream are keyed by run.
-- Wakes and reconciliation cover every run.
-- The run host is reached through a transport-neutral port, so a remote runtime can replace the
-  local one.
+Each run owns its process tree and the existing run duration, tool-call, context and evidence
+bounds. The default duration is 480 minutes and the tool-call allowance is 10,000. Shared command
+and verification runners admit work fairly across run ids. The host bounds Keiko's own retained
+run data and runner output. On supported desktop runtime paths, the native resource policy
+allocates a quarter of host physical memory and up to 1,024 live processes to one run.
 
-Once the run-scoped path carries all traffic, the pool seam is removed.
+| Native runtime       | Accounting and outcome                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows Workbench    | Before launch, Windows sets hard Job Object limits on the aggregate virtual memory commitment and the number of live processes. The supervisor attributes memory exhaustion through the owning Job's notification-limit and peak commit accounting. It samples the owning Job's process count once a second and ends the run when the observed count reaches the cap. |
+| macOS Workbench      | The host enumerates fresh PID candidates once per sampling round. Each enrolled run proves membership and samples its process count and resident bytes separately. A memory page counted by several members contributes to each member's RSS. Rounds are scheduled a second apart while runs are ready to sample. A sampled excess or unavailable observation ends the affected tree. Short peaks between readings can go unobserved. |
+| Linux community tier | The existing qualified namespace runtime confines and reaps its process tree. Native resource accounting and enforcement for this policy are unavailable on that platform (ADR-0183).                                                                                                                                                                                 |
+
+Windows accounts for the run's committed virtual memory. The memory notification threshold is
+fifteen sixteenths of the hard cap. A momentary arrival at the process cap can occur between
+samples without a process-bound outcome. The kernel still enforces both caps between observations.
+A nested Job's notification alone cannot attribute a resource-bound outcome to the owning Job.
+
+The host reports a closed resource failure after the supervisor proves that the run's whole tree
+has exited. A run whose exit cannot be proved keeps its recovery state. Concurrent runs retain
+their own limits and settlement paths.
+
+On macOS and Windows the local host admits starts from one ordered queue. At admission it checks
+that OS-available memory leaves one quarter of physical memory for the system and other work, plus
+one sixteenth of the remaining budget for each in-flight start. A start waits while available
+memory is too low, other starts reserve capacity or the host cannot observe available memory.
+The requesting Workbench shows the current reason on Start and Retry until the queue admits or
+cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
+The reservation ends when startup settles, and later samples
+account for memory then visible to the OS. On Windows this startup sample measures physical
+availability while the per-tree Job Object accounts for committed memory. Growth after admission
+and other OS activity can still put the machine under pressure.
+
+A process-wide scheduler resolves each retained task through its latest run and its re-proven
+workspace. A due continuation waits for available admission and for the task's current run or
+undo window to end. While one admission waits, later polls can start newly due tasks on free
+Workbenches. A wake's pending retention proof holds its task after the Workbench becomes free.
+The scheduler checks the task's live session and process-wide admission claim in the same
+synchronous operation that mutates its retained schedule. Operators can read and manage retained
+schedules while all open Workbenches are busy with other tasks. Startup reconciliation and orphan
+state retention consult the whole run ledger.
+An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
+the required proof of process-tree exit is available. The run remains addressable by id. Manual
+and scheduled continuations consult the same predecessor record and wait for acknowledgement.
+Acknowledgement releases the workspace lifecycle and scheduling guards. The ledger releases the
+acknowledged predecessor and retains its task lineage in the transaction that creates the successor.
+An unacknowledged recovery holds its physical checkout for admissions from every Workbench, even
+when the interrupted run has only its persisted checkout digest. Changing the branch of a shared
+Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.
+The Local switch protects ignored files. If selection fails after Git reaches the verified target,
+Keiko returns to the proved original branch and HEAD using a non-forcing switch. If the switch
+outcome cannot be proved, Keiko reports checkout drift and preserves the index and files for review.
+Folder selection and managed activation also commit the workspace row and the pointer together.
+Managed activation includes the advisory lock in that write. Selection observers run after commit.
+Repository removal checks pending admissions and live or unacknowledged recovery runs, including
+retired windows. Durable Coding History or a re-proven binding identifies the repository. An
+unresolved owning repository blocks removal until the run settles or recovery is acknowledged.
+An unrelated admission leaves removal available. The final admission check runs in the same
+synchronous step as the SQLite removal, and the repository's undo window closes after commit.
 
 ## Consequences
 
-- The limit is a configuration value, not an architectural bound. Raising it costs one stack copy
-  per slot until D2 lands.
-- Known gaps until D2 lands:
-  - Scheduled wakes serve only slot 0's workspace.
-  - A run left in a slot above a lowered limit stays unsettled, and is not reconciled after a
-    restart, until the limit is raised again.
-  - The operation notes state both gaps.
-- ADR-0137 records the per-slot single active run, and AGENTS.md records the owner decision.
+- The configurable window limit remains 5 by default and 16 at maximum. Raising it makes more
+  selections available while the runtime host allocates supervision and execution state on demand.
+- The V95 upgrade keeps run and selection rows. The migration recovers a legacy workspace id only
+  when it matches the run's persisted binding digest. An unresolved historical binding cannot
+  authorize a start. V97 adds closed resource failure codes while keeping the V96 bindings and
+  records. An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
+- Several Workbenches can use a shared checkout. Native edits claim their verified paths before
+  execution and can proceed on disjoint files. A command with unknown write targets claims the
+  whole checkout. The host releases these claims after it proves the run's tree has exited.
+  Undo and Restore check peer claims and hold the checkout through their file and index changes.
+  Governed branch changes, verified commits and pulls reserve the checkout through adoption or
+  rollback. A preparing, live or unreaped peer blocks a HEAD change in that checkout. A new run
+  cannot enter while the reservation is held. Registered aliases resolve to the same physical
+  checkout, and Git acts on that proved directory. The Git Client's Pull carries the preview's
+  checkout, branch, tracking ref, configured upstream remote and source ref, and requested remote
+  as an opaque target digest. Pull verifies that
+  target while holding the reservation, before contacting the remote. Checkout contention or a
+  changed target reports the retryable `checkout-busy` outcome and
+  preserves any valid unused Git Client approval and any verified commit proposal. Git reads and
+  operations on other checkouts remain available. Git also enforces its index lock.
+  Worktree creation remains an explicit action.
 
 ## Verification
 
-Tests pin the slot selection, the refusal and its Activity Log line
-(`coding-runtime.workbench-slot.refused`), per-slot workspace binding from the UI, the shared
-workspace guards and the wake admission. The Playwright smoke test
-`tests/e2e/parallel-sessions-limit.spec.ts` opens five Workbenches and five Chats and checks the
-limit notice.
+The focused tests exercise selection-independent binding, run-scoped capability and evidence
+routing, migration and downgraded schema refusal, bounds isolation, scheduled work and recovery.
+The opt-in macOS development-lane functional tests launch five staged native OpenCode runs
+through one production BFF, on separate Git checkouts and on one shared Local checkout. They
+verify workspace-specific tool results, overlapping turns and independent completion with a
+scripted local model. The shared case also checks the Git status and worktree inventory.
+Native resource tests use lowered fixture limits to exercise memory and process exhaustion while
+a concurrent peer completes. The Windows relay development lane tests both cases against the
+same supervisor executable it uploads as the release-image candidate. Its process case reaches
+the configured cap without attempting a further association. A separate nested Job case
+checks that the owning run can finish when only a child Job reaches its own cap. The signed
+macOS release and Windows qualification harnesses target their staged helpers. The relay
+development proof supplies candidate evidence before release approval and platform qualification.
+The Windows qualification also runs the nested Job case in one relay AppContainer while an
+independent AppContainer completes. It checks the installed outer limits and the inner and outer
+cleanup outcomes.
+The macOS release driver verifies the running Endpoint Security monitor against the staged
+monitor's signed code identity before and after the protocol cases. Its passing receipt requires
+the same monitor process across those checks.
+The support scenario drives five run lifecycles through the persisted writer, selects one run's
+correlation and runs `keiko support analyze`.
+`tests/e2e/parallel-sessions-limit.spec.ts` exercises the five-window default for Workbenches and
+Chats. Delivery evidence records the gate results and browser verification for the final PR head.

@@ -22,12 +22,13 @@ import { handleCodingRuntimeEvents } from "./coding-runtime/codingRuntimeRoutes.
 import { CORRELATION_RESPONSE_HEADER, correlationIdOrUnknown } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { depsRoot } from "./request-deps-root.js";
 import { getServerLogger } from "./observability/index.js";
 import { STREAMING } from "./route-outcome.js";
 import type { HandlerOutcome, RouteContext, RouteResult } from "./routes.js";
 import { openSseResponse, startSseHeartbeat } from "./sse.js";
 import { awaitSseDrain, endSseStreamIfAuthorityEnded, recordSseStreamFrame } from "./sse-write.js";
-import { logWorkbenchSlotRefused, selectWorkbenchSlotDeps } from "./workbench-slots.js";
+import { logWorkbenchSlotRefused, selectWorkbenchRequest } from "./workbench-selection.js";
 
 export const WORKBENCH_STREAM_MULTIPLEX_PATH = "/api/coding-workbench/streams";
 /** The query parameter naming one stream: `run:<runId>`, `run:<runId>@<cursor>` or `activity:<slot>`. */
@@ -128,6 +129,7 @@ export class MultiplexedStreamResponse extends EventEmitter {
     private readonly outer: ServerResponse,
     private readonly key: string,
     private readonly correlationId: string | undefined,
+    private admitting = false,
   ) {
     super();
     // Each stream's own closing line joins the page's request, as its own route's did.
@@ -186,17 +188,28 @@ export class MultiplexedStreamResponse extends EventEmitter {
     return this;
   }
 
-  /** Its handler threw while opening: it ends without a frame, the caller writes the refusal. */
-  public abandon(): void {
+  /** While admission is pending, retain the terminal frame so a late refusal can name its outcome. */
+  public admitted(): void {
+    this.admitting = false;
+    if (this.finished) this.publishEnd();
+  }
+
+  /** This handler refused. Its terminal frame names the refusal even if the inner stream ended. */
+  public abandon(result: { status: number; code?: string }): void {
     this.destroyed = true;
-    this.finished = true;
-    this.emit("close");
+    this.finish();
+    this.publishEnd(result);
   }
 
   /** The page's connection closed: the stream ends with it, as a dropped connection ends it. */
   public closeWithConnection(): void {
     this.destroyed = true;
     this.finish();
+    this.publishEnd();
+  }
+
+  public muxEnded(): boolean {
+    return this.terminalPublished;
   }
 
   private forwardable(): boolean {
@@ -204,12 +217,21 @@ export class MultiplexedStreamResponse extends EventEmitter {
   }
 
   private finished = false;
+  private terminalPublished = false;
 
   private finish(): void {
     if (this.finished) return;
     this.finished = true;
-    if (this.forwardable()) writeOuter(this.outer, muxEndFrame(this.key), this.correlationId);
     this.emit("close");
+    if (!this.admitting) this.publishEnd();
+  }
+
+  private publishEnd(result?: { status: number; code?: string }): void {
+    if (this.terminalPublished) return;
+    this.terminalPublished = true;
+    if (this.forwardable())
+      writeOuter(this.outer, muxEndFrame(this.key, result), this.correlationId);
+    this.emit("mux-end");
   }
 }
 
@@ -259,52 +281,64 @@ function openOne(
   deps: UiHandlerDeps,
   stream: WorkbenchStreamRequest,
   counts: StreamCounts,
-): OpenStream | undefined {
+  open: OpenStream[],
+): Promise<void> | undefined {
   const req = streamRequest(ctx.req, stream);
-  const res = new MultiplexedStreamResponse(ctx.res, stream.key, ctx.correlationId);
-  const runId = stream.kind === "run" ? stream.runId : undefined;
-  const selection = selectWorkbenchSlotDeps(deps, req, runId);
-  if (selection.kind === "unavailable") {
-    counts.refused += 1;
-    logWorkbenchSlotRefused(selection.reason, ctx.correlationId);
-    const frame = muxEndFrame(stream.key, { status: 409, code: "WORKBENCH_SLOT_UNAVAILABLE" });
-    writeOuter(ctx.res, frame, ctx.correlationId);
+  const res = new MultiplexedStreamResponse(ctx.res, stream.key, ctx.correlationId, true);
+  const graph = depsRoot(deps);
+  const selected =
+    stream.kind === "run"
+      ? { kind: "selected" as const, deps: graph }
+      : selectWorkbenchRequest(graph, req);
+  if (selected.kind === "unavailable") {
+    refuseWorkbenchStream(ctx, stream, selected.reason, counts);
     return undefined;
   }
   const inner: RouteContext = {
     req,
     res: res as unknown as ServerResponse,
-    params: runId === undefined ? {} : { runId },
+    params: stream.kind === "run" ? { runId: stream.runId } : {},
     url: new URL(WORKBENCH_STREAM_MULTIPLEX_PATH, ctx.url.origin),
     correlationId: ctx.correlationId,
   };
-  const outcome = serveOne(ctx, inner, stream, selection.deps);
-  if (outcome === STREAM_FAILED) {
-    // Whatever the handler subscribed before it threw detaches with the stream it served.
-    res.abandon();
-    req.emit("aborted");
-  }
-  if (outcome !== STREAMING) {
+  open.push({ req, res });
+  return serveOne(ctx, inner, stream, selected.deps).then((outcome) => {
+    if (outcome === STREAMING) {
+      counts[stream.kind] += 1;
+      res.admitted();
+      return;
+    }
+    if (ctx.res.destroyed || ctx.res.writableEnded) return;
     counts.refused += 1;
-    writeOuter(ctx.res, muxEndFrame(stream.key, refusal(outcome)), ctx.correlationId);
-    return undefined;
-  }
-  counts[stream.kind] += 1;
-  return { req, res };
+    res.abandon(refusal(outcome));
+    req.emit("aborted");
+  });
+}
+
+function refuseWorkbenchStream(
+  ctx: RouteContext,
+  stream: WorkbenchStreamRequest,
+  reason: Parameters<typeof logWorkbenchSlotRefused>[0],
+  counts: StreamCounts,
+): void {
+  counts.refused += 1;
+  logWorkbenchSlotRefused(reason, ctx.correlationId);
+  const frame = muxEndFrame(stream.key, { status: 409, code: "WORKBENCH_SLOT_UNAVAILABLE" });
+  writeOuter(ctx.res, frame, ctx.correlationId);
 }
 
 // Codex review of #4681: a stream whose handler throws while it opens ends alone, with a redacted
 // diagnostic and a 500 refusal; its siblings on the same connection go on.
-function serveOne(
+async function serveOne(
   ctx: RouteContext,
   inner: RouteContext,
   stream: WorkbenchStreamRequest,
   deps: UiHandlerDeps,
-): HandlerOutcome {
+): Promise<HandlerOutcome> {
   try {
-    return stream.kind === "run"
+    return await (stream.kind === "run"
       ? handleCodingRuntimeEvents(inner, deps)
-      : handleCodingAppSessionChannelStream(inner, deps);
+      : handleCodingAppSessionChannelStream(inner, deps));
   } catch (error) {
     emitServerDiagnostic(
       deps.diagnostics,
@@ -390,6 +424,7 @@ export function handleWorkbenchStreamMultiplex(
   if (!openSseResponse(ctx.res, { correlationId: ctx.correlationId })) return STREAMING;
   const counts: StreamCounts = { run: 0, activity: 0, refused: 0 };
   const open: OpenStream[] = [];
+  const opening: Promise<void>[] = [];
   // Installed before any stream opens, so a connection that closes while they open still releases
   // every stream already subscribed.
   ctx.res.on("drain", () => {
@@ -405,10 +440,12 @@ export function handleWorkbenchStreamMultiplex(
     }
   });
   for (const stream of streams) {
-    const served = openOne(ctx, deps, stream, counts);
-    if (served !== undefined) open.push(served);
+    const pending = openOne(ctx, deps, stream, counts, open);
+    if (pending !== undefined) opening.push(pending);
   }
-  logStreamMultiplexOpened(counts, ctx.correlationId);
+  void Promise.allSettled(opening).then(() => {
+    logStreamMultiplexOpened(counts, ctx.correlationId);
+  });
   endWhenEveryStreamEnded(ctx.res, open, startSseHeartbeat(ctx.res));
   return STREAMING;
 }
@@ -422,15 +459,15 @@ function endWhenEveryStreamEnded(
   open: readonly OpenStream[],
   stopHeartbeat: () => void,
 ): void {
-  let live = open.filter(({ res }) => !res.destroyed && !res.writableEnded).length;
+  let live = open.filter(({ res }) => !res.muxEnded()).length;
   const endIfIdle = (): void => {
     if (live > 0) return;
     stopHeartbeat();
     if (!outer.destroyed && !outer.writableEnded) outer.end();
   };
   for (const { res } of open) {
-    if (res.destroyed || res.writableEnded) continue;
-    res.once("close", () => {
+    if (res.muxEnded()) continue;
+    res.once("mux-end", () => {
       live -= 1;
       endIfIdle();
     });

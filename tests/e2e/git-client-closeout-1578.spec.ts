@@ -386,6 +386,8 @@ function commitPreviewBody(): unknown {
   };
 }
 
+const PULL_TARGET = "b".repeat(64);
+
 function pullPreviewBody(): unknown {
   return {
     schemaVersion: "1",
@@ -402,6 +404,7 @@ function pullPreviewBody(): unknown {
     hasUpstream: true,
     dirty: false,
     executable: true,
+    pullTarget: PULL_TARGET,
   };
 }
 
@@ -836,6 +839,7 @@ async function verifySyncPull(page: Page, gitWindow: Locator, ledger: RouteLedge
   await expect
     .poll(() => ledger.syncExecutes.length, { message: "pull execute route called" })
     .toBeGreaterThan(0);
+  expect(ledger.syncExecutes.at(-1)).toMatchObject({ pullTarget: PULL_TARGET });
 }
 
 async function verifyPrAndMerge(

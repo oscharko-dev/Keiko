@@ -1312,6 +1312,21 @@ the two capture contexts carry that session. On 2026-12-12 (UTC) the eight cases
 changed harness inputs too; the 14 committed screenshots and the updater assertions retain their
 existing values. After `dev` (which changed `api.ts` as well) was merged into the branch, the same eight
 cases passed again in 2.7 minutes and the three records were regenerated the same way.
+## Browser re-pairing after an outage — 2026-12-13 (#4682)
+
+The real BFF outage journey pairs its browser before reading protected state and redeems a new
+launcher attestation in the same tab after restart. The Update window reloads authorized status
+after pairing and discards results from older reads. All nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The three generated records bind that run, and the Editor B1, B2 and
+B3 budget checks passed against the committed bundle record. The same nine cases and all three
+Editor checks passed again after the manual-install state handling was consolidated.
+
+## Git Client Pull preview binding — 2026-12-13 (#4682)
+
+The shared UI API now carries the reviewed Pull target to Execute. All nine updater Chromium
+cases passed again in the Linux gates image with Node 26.13.1. The generated records bind the
+updated API source. Editor B1, B2 and B3 passed against the committed bundle record.
+
 
 ## Window help merged with dev — 2026-12-12 (#4650)
 

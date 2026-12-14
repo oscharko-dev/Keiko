@@ -10,10 +10,19 @@ import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeLaunchResolutionError,
   classifyLaunchRejection,
+  classifyManagerStartFailure,
   launchModelRefusalReason,
   launchRejectionDiagnosticReason,
   refusedLaunch,
 } from "./launchFailure.js";
+
+it.each([
+  "native-memory-bound",
+  "native-process-bound",
+  "native-resource-monitor-unavailable",
+] as const)("keeps the supervisor's startup resource cause %s", (reason) => {
+  expect(classifyManagerStartFailure(reason)).toBe(reason);
+});
 
 // #3603: a start refused because the chosen model's window cannot hold a coding run's prompt, or
 // because the verification that could prove a larger window is still running, names that reason

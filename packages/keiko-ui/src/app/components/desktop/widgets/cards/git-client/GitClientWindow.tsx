@@ -27,6 +27,10 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import type {
+  GitSyncExecuteResponse,
+  GitSyncPreview,
+} from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import {
   isGitWireUnavailableReason,
   type GitWireUnavailableReason,
@@ -90,6 +94,7 @@ import { DiffPane } from "./DiffPane";
 import { DETACHED_HEAD_START, NewBranchDialog } from "./NewBranchDialog";
 import {
   WorktreeMutationConfirmDialog,
+  type PullConfirmation,
   type WorktreeMutationConfirmation,
 } from "./WorktreeMutationConfirmDialog";
 import { deriveSyncView } from "./SyncControl";
@@ -455,6 +460,17 @@ interface SyncExecutionContext {
   readonly reconcileEditorBuffers: (root: string) => Promise<void>;
 }
 
+function beginSyncExecution(
+  input: Omit<SyncExecutionContext, "sequence" | "startedAt">,
+): SyncExecutionContext {
+  const sequence = input.sequenceRef.current + 1;
+  input.sequenceRef.current = sequence;
+  input.setBusy(true);
+  input.setOutcome(null);
+  input.setError(null);
+  return { ...input, sequence, startedAt: performance.now() };
+}
+
 interface SyncPostCounts {
   readonly ahead?: number | undefined;
   readonly behind?: number | undefined;
@@ -531,20 +547,64 @@ function failSync(context: SyncExecutionContext, error: unknown): void {
   context.setError(formatGitError(error));
 }
 
+function settleFetchOrPullSync(
+  context: SyncExecutionContext,
+  operation: "fetch" | "pull",
+  result: GitSyncExecuteResponse | undefined,
+  t: I18nTranslate,
+  optionalT: OptionalWidgetTranslate,
+): Promise<void> | undefined {
+  if (result === undefined) return undefined;
+  const label =
+    operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
+  const outcome = syncOutcomeWithMetrics(
+    context,
+    syncOutcomePresentation(label, result.status, t),
+    t,
+    result,
+  );
+  if (operation !== "pull" || result.status !== "succeeded") {
+    completeSync(context, outcome, true);
+    return undefined;
+  }
+  return context.reconcileEditorBuffers(context.projectId).then(
+    () => completeSync(context, outcome, true),
+    () =>
+      completeSync(
+        context,
+        { message: optionalT("gitClientWindow.sync.editorReconciliationFailed"), failed: true },
+        true,
+      ),
+  );
+}
+
+type FetchOrPullRequest =
+  { readonly kind: "fetch"; readonly remoteAlias: string | undefined } | PullConfirmation;
+
+function previewMatchesConfirmation(request: FetchOrPullRequest, preview: GitSyncPreview): boolean {
+  return (
+    request.kind === "fetch" ||
+    (preview.branch === request.branchName &&
+      preview.upstream?.ref === request.upstreamRef &&
+      preview.remote === request.remoteAlias)
+  );
+}
+
 function runFetchOrPullSync(
   client: GitClientSeam,
-  projectId: string,
-  syncView: SyncView,
+  request: FetchOrPullRequest,
   context: SyncExecutionContext,
   t: I18nTranslate,
   optionalT: OptionalWidgetTranslate,
 ): void {
-  if (syncView.action !== "fetch" && syncView.action !== "pull") return;
-  const operation = syncView.action;
+  const operation = request.kind;
+  const input = { operation, projectId: context.projectId, remote: request.remoteAlias };
   void client
-    .syncPreview({ operation, projectId, remote: syncView.remoteAlias })
+    .syncPreview(input)
     .then((preview) => {
-      if (!preview.executable) {
+      if (context.sequenceRef.current !== context.sequence) return undefined;
+      const { pullTarget } = preview;
+      if (!preview.executable || (operation === "pull" && pullTarget === undefined)) {
         completeSync(
           context,
           blockedOutcome(
@@ -556,36 +616,15 @@ function runFetchOrPullSync(
         );
         return undefined;
       }
-      return client.syncExecute({ operation, projectId, remote: syncView.remoteAlias });
+      if (!previewMatchesConfirmation(request, preview)) {
+        const outcome = syncOutcomePresentation(t("gitClientWindow.sync.pull"), "checkout-busy", t);
+        completeSync(context, syncOutcomeWithMetrics(context, outcome, t), true);
+        return undefined;
+      }
+      return client.syncExecute(pullTarget === undefined ? input : { ...input, pullTarget });
     })
     .then(
-      (result) => {
-        if (result === undefined) return;
-        const label =
-          operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
-        const outcome = syncOutcomeWithMetrics(
-          context,
-          syncOutcomePresentation(label, result.status, t),
-          t,
-          result,
-        );
-        if (operation !== "pull" || result.status !== "succeeded") {
-          completeSync(context, outcome, true);
-          return;
-        }
-        return context.reconcileEditorBuffers(projectId).then(
-          () => completeSync(context, outcome, true),
-          () =>
-            completeSync(
-              context,
-              {
-                message: optionalT("gitClientWindow.sync.editorReconciliationFailed"),
-                failed: true,
-              },
-              true,
-            ),
-        );
-      },
+      (result) => settleFetchOrPullSync(context, operation, result, t, optionalT),
       (error: unknown) => failSync(context, error),
     );
 }
@@ -697,7 +736,7 @@ interface GitSyncActionOptions {
   readonly optionalT: OptionalWidgetTranslate;
 }
 
-function useGitSyncAction(options: GitSyncActionOptions): () => void {
+function useGitSyncAction(options: GitSyncActionOptions): (pull?: PullConfirmation) => void {
   const {
     client,
     repositoryRoot,
@@ -711,39 +750,41 @@ function useGitSyncAction(options: GitSyncActionOptions): () => void {
     t,
     optionalT,
   } = options;
-  return useCallback((): void => {
-    if (selectedPath === null || syncView.disabled || syncView.action === "blocked") return;
-    const sequence = sequenceRef.current + 1;
-    sequenceRef.current = sequence;
-    setBusy(true);
-    setOutcome(null);
-    setError(null);
-    const context: SyncExecutionContext = {
-      sequence,
-      startedAt: performance.now(),
-      projectId: selectedPath,
+  return useCallback(
+    (pull?: PullConfirmation): void => {
+      if (selectedPath === null || syncView.disabled || syncView.action === "blocked") return;
+      if (pull === undefined ? syncView.action === "pull" : pull.projectId !== selectedPath) return;
+      const context = beginSyncExecution({
+        projectId: selectedPath,
+        repositoryRoot,
+        sequenceRef,
+        setBusy,
+        setOutcome,
+        setError,
+        reconcileEditorBuffers,
+      });
+      const request =
+        pull ??
+        (syncView.action === "fetch"
+          ? { kind: "fetch" as const, remoteAlias: syncView.remoteAlias }
+          : undefined);
+      if (request === undefined) runPushSync(client, selectedPath, syncView, context, t);
+      else runFetchOrPullSync(client, request, context, t, optionalT);
+    },
+    [
+      client,
       repositoryRoot,
+      reconcileEditorBuffers,
+      optionalT,
+      selectedPath,
       sequenceRef,
       setBusy,
-      setOutcome,
       setError,
-      reconcileEditorBuffers,
-    };
-    runFetchOrPullSync(client, selectedPath, syncView, context, t, optionalT);
-    runPushSync(client, selectedPath, syncView, context, t);
-  }, [
-    client,
-    repositoryRoot,
-    reconcileEditorBuffers,
-    optionalT,
-    selectedPath,
-    sequenceRef,
-    setBusy,
-    setError,
-    setOutcome,
-    syncView,
-    t,
-  ]);
+      setOutcome,
+      syncView,
+      t,
+    ],
+  );
 }
 
 interface ActiveGitClientState {
@@ -2431,12 +2472,29 @@ export function GitClientWindow({
 
   const requestSync = useCallback((): void => {
     if (syncView.action === "pull") {
+      const branchName = activeSummary?.branch;
+      const upstreamRef = activeSummary?.upstream?.ref;
+      const { remoteAlias } = syncView;
+      if (
+        selectedPath === null ||
+        branchName === undefined ||
+        upstreamRef === undefined ||
+        remoteAlias === undefined
+      ) {
+        return;
+      }
       worktreeConfirmationReturnFocusRef.current = document.activeElement as HTMLElement | null;
-      setWorktreeConfirmation({ kind: "pull" });
+      setWorktreeConfirmation({
+        kind: "pull",
+        projectId: selectedPath,
+        branchName,
+        upstreamRef,
+        remoteAlias,
+      });
       return;
     }
     runSync();
-  }, [runSync, syncView.action]);
+  }, [activeSummary, runSync, selectedPath, syncView]);
 
   const closeWorktreeConfirmation = useCallback((): void => {
     setWorktreeConfirmation(null);
@@ -2451,7 +2509,7 @@ export function GitClientWindow({
     if (request?.kind === "branch-switch") {
       runConfirmedBranchSwitch(request.branchName);
     } else if (request?.kind === "pull") {
-      runSync();
+      runSync(request);
     }
   }, [closeWorktreeConfirmation, runConfirmedBranchSwitch, runSync, worktreeConfirmation]);
 

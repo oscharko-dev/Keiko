@@ -381,6 +381,7 @@ export type GitDeliveryBlockReason =
   // This is distinct from a repository policy-pack denial: both are policy-forbidden retrospective
   // outcomes, but only this code proves that no remote process was permitted to start.
   | "authority-denied"
+  | "checkout-busy"
   | "protected-branch"
   | "provider-capability-absent"
   | "approval-expired"
@@ -398,6 +399,7 @@ export type GitDeliveryBlockReason =
 export const GIT_DELIVERY_BLOCK_REASONS: readonly GitDeliveryBlockReason[] = [
   "policy-pack-blocked",
   "authority-denied",
+  "checkout-busy",
   "protected-branch",
   "provider-capability-absent",
   "approval-expired",

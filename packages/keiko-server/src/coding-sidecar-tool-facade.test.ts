@@ -136,6 +136,37 @@ describe("coding-sidecar tool facade route", () => {
     expect(call?.body).toBe('{"action":"read"}');
   });
 
+  it("routes an authenticated capability to its run and records the refusal on that run", async () => {
+    const log = captureServerLog();
+    const handle = vi.fn(() => Promise.resolve({ status: 401, body: "{}" }));
+    const resolve = vi.fn((runId?: string) =>
+      runId === "run-9876" ? bridge(handle).resolve() : undefined,
+    );
+    const deps: UiHandlerDeps = {
+      ...depsWith({ resolve }),
+      runtimeCapabilityAuthenticator: {
+        authenticate: (capability, audience) =>
+          capability === "tool-bound-to-this-run" && audience === "tool-facade"
+            ? { ok: true, binding: { runId: "run-9876" } }
+            : { ok: false },
+      },
+    };
+    const result = await handleCodingSidecarToolFacade(
+      toolFacadeContext({ bearer: "tool-bound-to-this-run" }),
+      deps,
+    );
+
+    expect(result).toMatchObject({ status: 401 });
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("run-9876");
+    expect(log.events[0]).toMatchObject({
+      op: "coding-sidecar.tool-facade.rejected",
+      correlationId: "run-9876",
+      errorKind: "permission-denied",
+      extra: { runId: "run-9876" },
+    });
+    expect(log.lines().join("\n")).not.toContain("tool-bound-to-this-run");
+  });
+
   it("rejects a browser-origin request with 403 before reaching the bridge, and logs one body-free rejected line", async () => {
     const log = captureServerLog();
     const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));

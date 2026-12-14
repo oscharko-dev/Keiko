@@ -5,6 +5,7 @@ import { emitServerDiagnostic } from "../diagnostics-log.js";
 
 import {
   createSecureWorkspaceTextReadPort,
+  type SecureWorkspaceTextReadDeps,
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import { createNodeSecureWorkspaceReadProcessFactory } from "./secureWorkspaceTextReadNodeProcess.js";
@@ -23,7 +24,7 @@ import type { QualifiedPortableOpenCodeRuntime } from "./productionPortableCodin
 
 export interface PackagedSecureWorkspaceTextReadInput {
   readonly runtime: QualifiedPortableOpenCodeRuntime;
-  readonly resolveWorkspaceRoot: () => string | undefined | Promise<string | undefined>;
+  readonly resolveWorkspaceRoot: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"];
   readonly safeCwd: string;
 }
 

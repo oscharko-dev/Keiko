@@ -1449,6 +1449,14 @@ export type CodingWorkbenchContextUsage =
       readonly updatedAt: string;
     };
 
+const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
+  "memory-pressure",
+  "in-flight-starts",
+  "observation-unavailable",
+] as const;
+export type CodingWorkbenchStartupMemoryWaitReason =
+  (typeof CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)[number];
+
 /**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
@@ -1458,6 +1466,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** Present only on the owning paired browser's status read for its pending admission. */
+  readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -1877,6 +1887,12 @@ export function parseCodingWorkbenchRuntimeReadinessRequest(
   return result(value, errors);
 }
 
+export function isCodingWorkbenchRuntimeRequestId(value: unknown): value is string {
+  const errors: string[] = [];
+  validateRequestId(value, errors);
+  return errors.length === 0;
+}
+
 export function parseCodingWorkbenchRuntimeStopRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStopRequest> {
@@ -2000,6 +2016,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "state",
   "revision",
   "updatedAt",
+  "startupMemoryWait",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2030,6 +2047,12 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   if (!isRecord(value)) return invalid("runtime snapshot must be an object");
   const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
   validateSnapshotFields(value, errors);
+  if (
+    value.startupMemoryWait !== undefined &&
+    !isOneOf(value.startupMemoryWait, CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)
+  ) {
+    errors.push("startupMemoryWait is invalid");
+  }
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   validateContextUsage(value.contextUsage, errors);

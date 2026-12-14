@@ -84,12 +84,6 @@ const TIMEOUT_CASES: readonly TimeoutCase[] = [
     deadlineMs: 10_000,
     invoke: () => getCodingWorkbenchRuntimeSnapshot("run-1"),
   },
-  // A cold model load and a cold OpenCode start are not measured, so a start keeps its bound.
-  {
-    call: "start",
-    deadlineMs: 180_000,
-    invoke: () => startCodingWorkbenchRuntime({ requestId: "s", taskIntent: "x" } as never),
-  },
   // Measured stop p95 2,558 ms: a 15 s deadline is about six times that.
   {
     call: "stop",
@@ -106,11 +100,6 @@ const TIMEOUT_CASES: readonly TimeoutCase[] = [
     call: "takeover",
     deadlineMs: 60_000,
     invoke: () => takeOverCodingWorkbenchRuntime("run-1", { requestId: "run-1" }),
-  },
-  {
-    call: "retry",
-    deadlineMs: 60_000,
-    invoke: () => retryCodingWorkbenchRuntime("run-1", OPERATION),
   },
   {
     call: "recovery-ack",
@@ -191,20 +180,24 @@ describe("Coding Workbench runtime request deadlines", () => {
     expect(timeout).toHaveBeenCalledTimes(2);
   });
 
-  it("gives a start a longer bound than a control, and a status read a shorter one", async () => {
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(expiredDeadline);
-    vi.stubGlobal("fetch", stallingFetch());
-
-    await expect(
-      startCodingWorkbenchRuntime({ requestId: "s", taskIntent: "x" } as never),
-    ).rejects.toMatchObject({ name: "TimeoutError" });
-    await expect(getCodingWorkbenchRuntimeStatus()).rejects.toMatchObject({
-      name: "TimeoutError",
-    });
-    const [start, status] = timeout.mock.calls.map(([ms]) => ms);
-    expect(start).toBeGreaterThan(60_000);
-    expect(status).toBeLessThan(60_000);
-  });
+  it.each(["start", "retry"] as const)(
+    "cancels a pending %s on the caller's signal",
+    async (call) => {
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      const fetchMock = stallingFetch();
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      const admission =
+        call === "start"
+          ? startCodingWorkbenchRuntime(OPERATION, controller.signal)
+          : retryCodingWorkbenchRuntime("previous-run", OPERATION, controller.signal);
+      controller.abort(new CodingWorkbenchPreemptedError());
+      await expect(admission).rejects.toBe(controller.signal.reason);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(timeout).not.toHaveBeenCalled();
+      expect(reports).toEqual([]);
+    },
+  );
 
   it("names an expired deadline with a closed, retryable runtime code", () => {
     expect(
@@ -213,7 +206,7 @@ describe("Coding Workbench runtime request deadlines", () => {
   });
 
   it("covers every call kind of the closed report vocabulary", () => {
-    expect(TIMEOUT_CASES.map((entry) => entry.call).sort()).toEqual(
+    expect([...TIMEOUT_CASES.map((entry) => entry.call), "start", "retry"].sort()).toEqual(
       [...CLIENT_CODING_RUNTIME_CALLS].sort(),
     );
   });

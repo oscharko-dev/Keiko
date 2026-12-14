@@ -525,6 +525,14 @@
   background: color-mix(in oklch, var(--feedback-danger) 7%, var(--surface-primary));
 }
 
+.cmpRecoveryCancelSlot {
+  display: inline-block;
+}
+
+.cmpRecoveryCancelUnavailable {
+  visibility: hidden;
+}
+
 .eyebrow,
 .label,
 .truthLabel {
@@ -578,6 +586,10 @@
 .boundaryNote,
 .emptyText {
   margin: var(--space-3) 0 0;
+}
+
+output.summary {
+  display: block;
 }
 
 .alert {

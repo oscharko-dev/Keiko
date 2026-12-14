@@ -26,8 +26,17 @@
 #define KRP_MAX_ARGUMENTS 64u
 #define KRP_MAX_ENVIRONMENT 64u
 #define KRP_RECOVERY_HANDLE_BYTES 32u
+#define JOB_MIB (1024u * 1024u)
+#define JOB_PROCESS_LIMIT 1024u
+#define JOB_PROCESS_OBSERVATION_INTERVAL_MS 1000u
 
 enum response_kind { RESPONSE_LAUNCHED = 1, RESPONSE_REAPED = 2, RESPONSE_ERROR = 3 };
+enum resource_reason {
+  RESOURCE_NONE = 0,
+  RESOURCE_MEMORY = 1,
+  RESOURCE_PROCESS_COUNT = 2,
+  RESOURCE_OBSERVATION_UNAVAILABLE = 3
+};
 enum error_code {
   ERROR_PROTOCOL = 1,
   ERROR_JOB_CREATE = 2,
@@ -72,6 +81,12 @@ struct launch_request {
   char **arguments;
   char **environment_names;
   char **environment_values;
+};
+
+struct job_budget {
+  SIZE_T committed_bytes;
+  SIZE_T notification_bytes;
+  DWORD processes;
 };
 
 static uint16_t read_u16(const unsigned char *value) {
@@ -366,9 +381,68 @@ static void job_name(const char *recovery_handle, wchar_t name[64]) {
   name[prefix_length + KRP_RECOVERY_HANDLE_BYTES] = L'\0';
 }
 
-static HANDLE configured_job(const char *recovery_handle, HANDLE *completion_port) {
+/* Qualification can lower the bounds only on the unconfined helper. The product launches its
+ * helper with an empty environment. The child's environment is built from its launch packet. */
+static int lower_qualification_limit(const wchar_t *variable, uint64_t minimum, uint64_t *limit) {
+  wchar_t text[24];
+  DWORD length, index;
+  uint64_t value = 0;
+  SetLastError(ERROR_SUCCESS);
+  length = GetEnvironmentVariableW(variable, text, (DWORD)(sizeof(text) / sizeof(*text)));
+  if (length == 0) return GetLastError() == ERROR_ENVVAR_NOT_FOUND;
+  if (length >= sizeof(text) / sizeof(*text)) return 0;
+  for (index = 0; index < length; ++index) {
+    uint64_t digit;
+    if (text[index] < L'0' || text[index] > L'9') return 0;
+    digit = (uint64_t)(text[index] - L'0');
+    if (value > (UINT64_MAX - digit) / 10u) return 0;
+    value = value * 10u + digit;
+  }
+  if (value < minimum || value > *limit) return 0;
+  *limit = value;
+  return 1;
+}
+
+static int resolve_job_budget(int unconfined, struct job_budget *budget) {
+  MEMORYSTATUSEX host_memory = {0};
+  uint64_t memory_mib, processes = JOB_PROCESS_LIMIT;
+  host_memory.dwLength = sizeof(host_memory);
+  if (!GlobalMemoryStatusEx(&host_memory)) return 0;
+  memory_mib = host_memory.ullTotalPhys / (4u * JOB_MIB);
+  if (memory_mib == 0 || memory_mib > SIZE_MAX / JOB_MIB) return 0;
+  if (unconfined &&
+      (!lower_qualification_limit(L"KEIKO_RUNTIME_QUALIFICATION_JOB_MEMORY_MIB", 64u, &memory_mib) ||
+       !lower_qualification_limit(L"KEIKO_RUNTIME_QUALIFICATION_JOB_PROCESSES", 2u, &processes)))
+    return 0;
+  budget->committed_bytes = (SIZE_T)memory_mib * JOB_MIB;
+  /* The kernel hard cap covers oversized commits. The lower threshold gives us a delivered
+   * memory notification during sustained growth; hard-limit messages are best-effort. */
+  budget->notification_bytes = budget->committed_bytes - budget->committed_bytes / 16u;
+  budget->processes = (DWORD)processes;
+  return 1;
+}
+
+static int set_job_limits(HANDLE job, const struct job_budget *budget) {
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+  JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION notification = {0};
+  limits.BasicLimitInformation.LimitFlags = budget == NULL ? JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+      : JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+  if (budget != NULL) {
+    limits.BasicLimitInformation.ActiveProcessLimit = budget->processes;
+    limits.JobMemoryLimit = budget->committed_bytes;
+  }
+  if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+    return 0;
+  if (budget == NULL) return 1;
+  notification.LimitFlags = JOB_OBJECT_LIMIT_JOB_MEMORY;
+  notification.JobMemoryLimit = budget->notification_bytes;
+  return SetInformationJobObject(job, JobObjectNotificationLimitInformation, &notification,
+                                 sizeof(notification)) != FALSE;
+}
+
+static HANDLE configured_job(const char *recovery_handle, HANDLE *completion_port,
+                             const struct job_budget *budget) {
   wchar_t name[64];
-  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
   JOBOBJECT_ASSOCIATE_COMPLETION_PORT association;
   HANDLE job;
   job_name(recovery_handle, name);
@@ -377,18 +451,16 @@ static HANDLE configured_job(const char *recovery_handle, HANDLE *completion_por
     if (job != NULL) CloseHandle(job);
     return NULL;
   }
-  memset(&limits, 0, sizeof(limits));
-  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
-    CloseHandle(job);
-    return NULL;
-  }
   *completion_port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
   association.CompletionKey = job;
   association.CompletionPort = *completion_port;
   if (*completion_port == NULL || !SetInformationJobObject(
-      job, JobObjectAssociateCompletionPortInformation, &association, sizeof(association))) {
-    if (*completion_port != NULL) CloseHandle(*completion_port);
+      job, JobObjectAssociateCompletionPortInformation, &association, sizeof(association)) ||
+      !set_job_limits(job, budget)) {
+    if (*completion_port != NULL) {
+      CloseHandle(*completion_port);
+      *completion_port = NULL;
+    }
     CloseHandle(job);
     return NULL;
   }
@@ -582,6 +654,35 @@ static void end_tree_after_root(HANDLE job, HANDLE root, int *ended) {
   *ended = 1;
 }
 
+static enum resource_reason observed_memory_peak(HANDLE job, SIZE_T notification_bytes) {
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION accounting = {0};
+  if (!QueryInformationJobObject(job, JobObjectExtendedLimitInformation, &accounting,
+                                 sizeof(accounting), NULL)) return RESOURCE_OBSERVATION_UNAVAILABLE;
+  return accounting.PeakJobMemoryUsed > notification_bytes ? RESOURCE_MEMORY : RESOURCE_NONE;
+}
+
+static enum resource_reason observed_memory_notification(HANDLE job, DWORD message,
+                                                         SIZE_T notification_bytes) {
+  JOBOBJECT_LIMIT_VIOLATION_INFORMATION violation = {0};
+  // Notifications from child Jobs can reach this port. Only the owned Job's accounting may
+  // confirm its memory threshold.
+  if (message == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT) return observed_memory_peak(job, notification_bytes);
+  if (message != JOB_OBJECT_MSG_NOTIFICATION_LIMIT) return RESOURCE_NONE;
+  if (!QueryInformationJobObject(job, JobObjectLimitViolationInformation, &violation,
+                                 sizeof(violation), NULL)) return RESOURCE_OBSERVATION_UNAVAILABLE;
+  if ((violation.ViolationLimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY) != 0) return RESOURCE_MEMORY;
+  return observed_memory_peak(job, notification_bytes);
+}
+
+static enum resource_reason observed_process_count(HANDLE job, DWORD process_limit) {
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting = {0};
+  if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting,
+                                 sizeof(accounting), NULL)) return RESOURCE_OBSERVATION_UNAVAILABLE;
+  // The hard process limit blocks new associations past this count. End a tree that reaches
+  // the boundary on an owned sample, without waiting for a best-effort limit notification.
+  return accounting.ActiveProcesses >= process_limit ? RESOURCE_PROCESS_COUNT : RESOURCE_NONE;
+}
+
 /*
  * KEIKO-0270: reports the OBSERVED active-process count through `observed` so wmain can put it in
  * the reap proof. It used to be discarded here and the proof hard-coded a literal 0, which made
@@ -591,23 +692,44 @@ static void end_tree_after_root(HANDLE job, HANDLE root, int *ended) {
  * with the root rather than with the last detached descendant.
  */
 static int wait_for_zero_active(HANDLE job, HANDLE completion_port, HANDLE root,
-                                uint32_t *observed) {
+                                const struct job_budget *budget, uint32_t *observed,
+                                enum resource_reason *reason) {
   int root_ended = 0;
+  ULONGLONG next_process_observation = 0;
   *observed = UINT32_MAX;
   for (;;) {
     DWORD bytes = 0;
     ULONG_PTR key = 0;
     LPOVERLAPPED overlapped = NULL;
     BOOL dequeued = GetQueuedCompletionStatus(completion_port, &bytes, &key, &overlapped, 50);
-    if (dequeued && key == (ULONG_PTR)job && bytes == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO) {
-      JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting;
-      memset(&accounting, 0, sizeof(accounting));
+    int from_job = dequeued && key == (ULONG_PTR)job;
+    if (!dequeued && GetLastError() != WAIT_TIMEOUT) return 0;
+    if (budget != NULL && !root_ended && *reason == RESOURCE_NONE) {
+      if (from_job) *reason = observed_memory_notification(job, bytes, budget->notification_bytes);
+      ULONGLONG now = GetTickCount64();
+      if (*reason == RESOURCE_NONE && now >= next_process_observation) {
+        *reason = observed_process_count(job, budget->processes);
+        next_process_observation = now + JOB_PROCESS_OBSERVATION_INTERVAL_MS;
+      }
+      if (*reason != RESOURCE_NONE) {
+        if (!TerminateJobObject(job, 137)) return 0;
+        root_ended = 1;
+      }
+    }
+    /* A Job notification can be missed. Once the tree is ending, the authoritative accounting
+     * query supplies the same zero-live proof without relying on notification delivery. */
+    if (root_ended || (from_job && bytes == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO)) {
+      JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting = {0};
       if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting,
                                      sizeof(accounting), NULL)) {
         return 0;
       }
       *observed = (uint32_t)accounting.ActiveProcesses;
-      return accounting.ActiveProcesses == 0;
+      if (accounting.ActiveProcesses == 0) {
+        if (budget != NULL && *reason == RESOURCE_NONE)
+          *reason = observed_memory_peak(job, budget->notification_bytes);
+        return 1;
+      }
     }
     if (!process_control(job)) return 0;
     end_tree_after_root(job, root, &root_ended);
@@ -795,9 +917,13 @@ int wmain(int argc, wchar_t **argv) {
   struct launch_request request;
   PROCESS_INFORMATION process;
   HANDLE job = NULL, completion_port = NULL;
+  struct job_budget budget = {0};
+  /* Governed standalone steps retain their existing kill-on-close Job and KRS1 proof. */
+  const struct job_budget *workbench_budget = stepped ? NULL : &budget;
   DWORD exit_code = 127;
-  unsigned char proof[8];
+  unsigned char proof[12];
   uint32_t active_processes = UINT32_MAX;
+  enum resource_reason resource = RESOURCE_NONE;
   int result = 1;
   /*
    * The supervisor is staged beneath a developer checkout.  Its implicit imports are constrained
@@ -913,7 +1039,8 @@ int wmain(int argc, wchar_t **argv) {
       goto cleanup;
     }
   }
-  job = configured_job(request.recovery_handle, &completion_port);
+  if (stepped || resolve_job_budget(!confined, &budget))
+    job = configured_job(request.recovery_handle, &completion_port, workbench_budget);
   if (job == NULL) {
     send_error(ERROR_JOB_CREATE);
     goto cleanup;
@@ -933,7 +1060,8 @@ int wmain(int argc, wchar_t **argv) {
   write_u32(launched + 12, profiles.failed);
   if (!send_response(RESPONSE_LAUNCHED, confined ? launched : NULL, confined ? sizeof(launched) : 0))
     goto cleanup;
-  if (!wait_for_zero_active(job, completion_port, process.hProcess, &active_processes)) {
+  if (!wait_for_zero_active(job, completion_port, process.hProcess, workbench_budget,
+                            &active_processes, &resource)) {
     send_error(ERROR_JOB_OBSERVE);
     goto cleanup;
   }
@@ -941,7 +1069,8 @@ int wmain(int argc, wchar_t **argv) {
   write_u32(proof, exit_code);
   /* KEIKO-0270: the observed count, not a literal 0 — see wait_for_zero_active. */
   write_u32(proof + 4, active_processes);
-  result = send_response(RESPONSE_REAPED, proof, sizeof(proof)) ? 0 : 1;
+  write_u32(proof + 8, (uint32_t)resource);
+  result = send_response(RESPONSE_REAPED, proof, resource == RESOURCE_NONE ? 8u : 12u) ? 0 : 1;
 cleanup:
   if (result != 0 && job != NULL) TerminateJobObject(job, 137);
   if (process.hProcess != NULL) CloseHandle(process.hProcess);

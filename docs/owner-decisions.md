@@ -342,12 +342,12 @@ row under the canvas.
 Up to five Chats and five Coding Workbenches are open at once, each working independently. One
 configuration value bounds both: `KEIKO_PARALLEL_SESSION_LIMIT` (default 5, at most 16), reported on
 `/api/health`. Opening one more shows a friendly, localized notice that lists the open windows of
-that type with a direct way out, never a silent failure. Each further Workbench runs its own copy of
-today's Workbench with its own run, active workspace and activity (ADR-0137, ADR-0187). The same repository
-may be open in several Workbenches: Keiko never creates a worktree on its own and keeps the
-person's local or worktree choice, and a Git operation that meets another one's index lock fails
-with a clear message to try again. The long-term target is limited only by model capacity and the
-machine, with a Workbench runtime that does not assume it runs on this machine.
+that type with a direct way out, never a silent failure. Each Workbench keeps its own selection and
+visible run. The shared runtime binds the workspace, supervision and activity to the run (ADR-0187).
+Several Workbenches may open the same repository. Keiko keeps the person's local or worktree
+choice and creates worktrees only on explicit request. A Git operation that meets another one's
+index lock reports a clear message to try again. The long-term target is limited only by model
+capacity and machine resources, with a Workbench runtime that can run on another machine.
 
 ## Failed-check logs follow GitHub's one redirect (2026-12-08)
 

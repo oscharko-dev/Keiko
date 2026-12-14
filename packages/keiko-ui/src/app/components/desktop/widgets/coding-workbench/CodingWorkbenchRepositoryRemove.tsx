@@ -46,6 +46,15 @@ function reportRemovalFailure(error: unknown): void {
   });
 }
 
+export function reportRepositoryRemovalFollowUpFailure(error: unknown): void {
+  reportClientDiagnostic("[keiko] coding workbench repository removal follow-up failed", {
+    kind: "other",
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+    correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
+  });
+}
+
 type RemovalStage = "confirm" | "confirm-with-tasks";
 
 /**
@@ -168,12 +177,7 @@ function useFinishRemoval(
       try {
         onRemoved.current(target);
       } catch (error) {
-        reportClientDiagnostic("[keiko] coding workbench repository removal follow-up failed", {
-          kind: "other",
-          errorKind: bffRequestErrorKind(error),
-          errorEvidence: clientErrorEvidence(error),
-          correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
-        });
+        reportRepositoryRemovalFollowUpFailure(error);
       }
     },
     [attempt, onRemoved, setState],

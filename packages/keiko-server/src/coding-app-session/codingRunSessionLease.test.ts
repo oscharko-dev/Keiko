@@ -2,6 +2,7 @@ import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import type { CodingWorkbenchRuntimeStateName } from "@oscharko-dev/keiko-contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "../_support.js";
 import {
   createBufferedServerLogSink,
   type BufferedServerLogSink,
@@ -191,6 +192,50 @@ describe("a Coding Workbench run keeps its window's session active (ADR-0141 D5)
     fixture.state.value = undefined;
     vi.advanceTimersByTime(CODING_RUN_SESSION_LEASE_OBSERVATION_MS);
     expect(fixture.registry.inspectOperationCount(fixture.token)).toBe(0);
+  });
+
+  it("keeps the session while a delayed run observation is pending and releases it on settlement", async () => {
+    const fixture = leaseFixture();
+    const observed = deferred<CodingWorkbenchRuntimeStateName>();
+    const read = vi.fn(() => observed.promise);
+    holdAppSessionForCodingRun(
+      fixture.deps,
+      fixture.request,
+      { runId: RUN_ID, state: "running" },
+      read,
+    );
+    vi.advanceTimersByTime(CODING_RUN_SESSION_LEASE_OBSERVATION_MS);
+    expect(read).toHaveBeenCalledOnce();
+    expect(fixture.registry.inspectOperationCount(fixture.token)).toBe(1);
+
+    observed.resolve("succeeded");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.registry.inspectOperationCount(fixture.token)).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cancels a delayed observation at its deadline and never starts another while it waits", () => {
+    const fixture = leaseFixture();
+    const observed = deferred<CodingWorkbenchRuntimeStateName>();
+    const read = vi.fn((_runId: string, _signal: AbortSignal) => observed.promise);
+    holdAppSessionForCodingRun(
+      fixture.deps,
+      fixture.request,
+      { runId: RUN_ID, state: "running" },
+      read,
+    );
+    vi.advanceTimersByTime(CODING_RUN_SESSION_LEASE_OBSERVATION_MS * 2);
+
+    expect(read).toHaveBeenCalledOnce();
+    expect(read.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(fixture.registry.inspectOperationCount(fixture.token)).toBe(0);
+    expect(fixture.diagnostics).toEqual([
+      expect.objectContaining({
+        correlationId: RUN_ID,
+        operation: "coding-app-session.operation.state",
+      }),
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("never extends the absolute lifetime or revives a revoked session", () => {

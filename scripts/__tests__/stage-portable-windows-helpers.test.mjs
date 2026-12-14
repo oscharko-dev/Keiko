@@ -10,8 +10,8 @@ import {
 // #4068: the 1.5.4 release build compiled the unchanged secure-read source on an updated Windows
 // runner image into new bytes. The server's pin still named the earlier image's bytes, so every
 // Windows installation of 1.5.4 refused to start a Coding run ("gateway-service-unqualified"),
-// and nothing in the build noticed. These are the two helper sets of that incident; the supervisor
-// is the step-mode build (#4496) the server pins now, compiled by the same CI path.
+// and nothing in the build noticed. The secure-read samples preserve that incident. The supervisor
+// sample is the resource-bounded release relay qualified on Windows for #4682.
 const RELEASE_154_SECURE_READ = {
   name: "keiko-secure-workspace-read",
   unsignedSha256: "8699612eabadc70f95ab969ed259edca8b18a5381c2c577acd2ca835c226ac64",
@@ -19,8 +19,8 @@ const RELEASE_154_SECURE_READ = {
 };
 const CURRENT_SUPERVISOR = {
   name: "keiko-runtime-supervisor",
-  unsignedSha256: "88dfffdcf4c9b3a2123109e9fb60a18a9e0e051988d84572b3f50b772057802b",
-  sizeBytes: 255_488,
+  unsignedSha256: "b5a1fc8cb8a0b77bdd214a9bc67210652436aff9bf4001e9e1883c6a42e78e20",
+  sizeBytes: 257_024,
 };
 const RELEASE_HELPERS = [RELEASE_154_SECURE_READ, CURRENT_SUPERVISOR];
 const PIN_BEFORE_THE_FIX = {
@@ -55,6 +55,22 @@ describe("Windows native helper approval at staging", () => {
     expect(
       windowsNativeHelperApprovalFailures(RELEASE_HELPERS, WINDOWS_PORTABLE_RUNTIME_APPROVAL),
     ).toEqual([]);
+  });
+
+  it("refuses the previous supervisor bytes with the current secure-read helper", () => {
+    const previousSupervisor = {
+      name: "keiko-runtime-supervisor",
+      unsignedSha256: "88dfffdcf4c9b3a2123109e9fb60a18a9e0e051988d84572b3f50b772057802b",
+      sizeBytes: 255_488,
+    };
+    expect(
+      windowsNativeHelperApprovalFailures(
+        [RELEASE_154_SECURE_READ, previousSupervisor],
+        WINDOWS_PORTABLE_RUNTIME_APPROVAL,
+      ),
+    ).toEqual([
+      "keiko-runtime-supervisor: built 88dfffdcf4c9b3a2123109e9fb60a18a9e0e051988d84572b3f50b772057802b (255488 bytes), approved b5a1fc8cb8a0b77bdd214a9bc67210652436aff9bf4001e9e1883c6a42e78e20 (257024 bytes)",
+    ]);
   });
 
   it("refuses a matching digest with another size, a missing helper and a missing supervisor pin", () => {

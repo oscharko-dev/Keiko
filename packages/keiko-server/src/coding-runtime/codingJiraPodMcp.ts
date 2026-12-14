@@ -105,8 +105,7 @@ import {
  */
 
 export interface CodingJiraPodDeps extends JiraPodAccessDeps {
-  readonly codingRuntimeOrchestrator?:
-    Pick<NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>, "refreshHistory"> | undefined;
+  readonly refreshCodingHistoryForRun?: ((runId: string) => Promise<void>) | undefined;
   /** Bound by server composition to its current credential floor; never supplied by the runtime. */
   readonly emailTemplateInspection?: (
     signal: AbortSignal,

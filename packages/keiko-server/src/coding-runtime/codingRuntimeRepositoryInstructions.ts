@@ -541,7 +541,12 @@ async function additionalSources(
       workspaceRoot: discovery.workspaceRoot,
       home: discovery.home,
       globalConfigDirectory: discovery.globalConfigDirectory,
-      workspace: exactWorkspaceRead(source, request.isRunWorkspace, "workspace-unavailable"),
+      workspace: exactWorkspaceRead(
+        source,
+        request.isRunWorkspace,
+        "workspace-unavailable",
+        request.runId,
+      ),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
     const remote = await remoteSources(input, request, found.remote, remoteCache);
@@ -941,6 +946,7 @@ async function readBoundedInstructions(
       source,
       request.isRunWorkspace,
       "workspace-unavailable",
+      runId,
     ).readText({
       relativePath: REPOSITORY_INSTRUCTIONS_FILE_NAME,
       ...(signal === undefined ? {} : { signal }),

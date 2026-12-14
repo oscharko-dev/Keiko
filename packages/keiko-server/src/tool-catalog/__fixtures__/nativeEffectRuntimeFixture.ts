@@ -137,7 +137,7 @@ function workspaceFor(
   };
   return {
     workspaceLifecycle: {
-      getActive: () => ({ instance, binding: { activeRoot: root } }),
+      getBoundWorkspace: () => ({ instance, binding: { activeRoot: root } }),
     } as unknown as ProductionWorkspaceAuthorityInput["workspaceLifecycle"],
     managedTaskWorkspaceRoot: dirname(dirname(root)),
     deploymentCeiling: mode,

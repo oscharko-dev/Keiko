@@ -2146,23 +2146,51 @@ describe("files API helpers", () => {
     );
   });
 
-  it("proposes sync as an explicit local-user execute without minting a run approval", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      jsonResponse({
-        schemaVersion: "1",
-        operation: "pull",
-        status: "succeeded",
-        available: true,
-        truncated: false,
-      }),
-    );
+  it("submits the previewed target with an explicit local-user Pull without minting approval", async () => {
+    const pullTarget = "b".repeat(64);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: "1",
+          operation: "pull",
+          available: true,
+          state: "available",
+          branch: "main",
+          detached: false,
+          upstream: { ref: "origin/main" },
+          ahead: 0,
+          behind: 0,
+          hasRemote: true,
+          hasUpstream: true,
+          dirty: false,
+          executable: true,
+          pullTarget,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: "1",
+          operation: "pull",
+          status: "succeeded",
+          available: true,
+          truncated: false,
+        }),
+      );
     vi.stubGlobal("fetch", fetchMock);
 
-    await proposeGitDeliverySync({ operation: "pull", projectId: "/repo", remote: "origin" });
+    const input = { operation: "pull", projectId: "/repo", remote: "origin" } as const;
+    const preview = await fetchGitDeliverySyncPreview(input);
+    await proposeGitDeliverySync({ ...input, pullTarget: preview.pullTarget });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
+      "/api/git-delivery/pull/preview",
+      expect.anything(),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
       "/api/git-delivery/pull/execute",
       expect.objectContaining({
         method: "POST",
@@ -2171,6 +2199,7 @@ describe("files API helpers", () => {
           projectId: "/repo",
           remote: "origin",
           userInitiated: true,
+          pullTarget,
         }),
       }),
     );

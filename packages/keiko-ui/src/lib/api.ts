@@ -5,6 +5,7 @@
  */
 
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
+import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 
 import type {
@@ -3124,10 +3125,8 @@ export const fetchGitDeliveryPushExecute = deferGitDelivery("fetchGitDeliveryPus
 
 // ─── Fetch / pull sync (Issue #1573 API, consumed by Issue #1576 UI) ─────────────────────────
 
-export interface GitDeliverySyncInput {
+export interface GitDeliverySyncInput extends Omit<GitSyncExecuteRequest, "schemaVersion"> {
   readonly operation: GitSyncOperation;
-  readonly projectId: string;
-  readonly remote?: string | undefined;
   readonly approval?: GitDeliveryApprovalClaim;
   readonly userInitiated?: true | undefined;
 }

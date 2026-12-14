@@ -1,8 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 
 const PAIR_PATH = "/api/coding-workbench/app-session/pair";
+
+function attestation(secret: string): ReturnType<typeof mintLauncherPairingAttestation> {
+  return mintLauncherPairingAttestation({
+    secret,
+    requestId: `req_e2e_${randomUUID()}`,
+    issuedAtMs: Date.now(),
+  });
+}
 
 /**
  * Pairs the browser context of `page` with a single-use launcher attestation minted against the
@@ -13,19 +22,32 @@ const PAIR_PATH = "/api/coding-workbench/app-session/pair";
  */
 export async function pairBrowserPage(page: Page, secret: string, origin?: string): Promise<void> {
   const base = origin ?? configuredOrigin();
-  const issuedAtMs = Date.now();
   const response = await page.request.post(`${base}${PAIR_PATH}`, {
     headers: { Origin: base, "X-Keiko-CSRF": "1" },
-    data: mintLauncherPairingAttestation({
-      secret,
-      requestId: `req_e2e_${randomUUID()}`,
-      issuedAtMs,
-    }),
+    data: attestation(secret),
   });
   expect(response.ok(), `pairing returned ${String(response.status())}`).toBe(true);
   await expect
     .poll(async () => (await page.request.get(`${base}/api/workspace/state`)).status())
     .toBe(200);
+}
+
+/** Pairs through the open page's launcher handoff so the client sees the session change. */
+export async function redeemLauncherPairingInPage(
+  page: Page,
+  secret: string,
+  origin: string,
+): Promise<void> {
+  const paired = page.waitForResponse(
+    (response) =>
+      response.url() === `${origin}${PAIR_PATH}` && response.request().method() === "POST",
+  );
+  const fragment = encodeCodingAppSessionPairingFragment(attestation(secret));
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, fragment);
+  const result = await paired;
+  expect(result.ok(), `pairing returned ${String(result.status())}`).toBe(true);
 }
 
 function configuredOrigin(): string {

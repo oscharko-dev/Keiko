@@ -549,7 +549,7 @@ export interface CodingSafeActivityProjection {
   readonly purgeAll: (reason: CodingSafeActivityPurgeReason, correlationId?: string) => void;
   readonly markUnavailable: (runId: string) => void;
   readonly interrupt: (runId: string, reason: "stop" | "takeover" | "run-ended") => void;
-  readonly currentContent: () => CodingSafeActivityContent | null;
+  readonly currentContent: (runId?: string) => CodingSafeActivityContent | null;
   /** A listed assistant answer's complete text, for Coding History; undefined when there is none. */
   readonly answerText: (runId: string, messageId: string) => string | undefined;
   /** One page of a listed assistant answer's or reasoning's complete text; null when none. */
@@ -1072,8 +1072,8 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
     );
   }
 
-  public currentContent(): CodingSafeActivityContent | null {
-    const entry = this.liveEntry();
+  public currentContent(runId?: string): CodingSafeActivityContent | null {
+    const entry = this.liveEntry(runId);
     if (entry === undefined || !validateCodingSafeActivityFeed(entry.feed).ok) return null;
     return { kind: "safe-activity", feed: cloneFeed(entry.feed) };
   }

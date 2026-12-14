@@ -4,6 +4,10 @@
 // and reconciliation service.
 // One pin per write path; the route and lifecycle tests drive the same guard end to end.
 import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { UiHandlerDeps } from "./deps.js";
 import type {
@@ -13,7 +17,7 @@ import type {
   WorkspaceWrite,
   WorkspaceWriteAdmission,
 } from "./task-workspace/types.js";
-import { holdWorkbenchCheckout } from "./workbench-checkout.js";
+import { holdWorkbenchCheckout, sameCheckout } from "./workbench-checkout.js";
 import {
   checkWorkspaceWrite,
   installWorkspaceWriteGuards,
@@ -26,6 +30,8 @@ interface SlotFixture {
   readonly activeId?: string;
   readonly instance?: Partial<WorkspaceInstance>;
   readonly runs?: boolean;
+  readonly undoWindowOpen?: boolean;
+  readonly selectLocal?: (root: string, branch: string) => void;
 }
 
 /** One Workbench whose fake lifecycle runs the admission the guard passes in before it writes. */
@@ -47,7 +53,10 @@ function slot(fixture: SlotFixture): UiHandlerDeps & { readonly writes: string[]
     resume: admitted("resume", transition),
     prepareHandoff: admitted("prepareHandoff", transition),
     clearActive: () => writes.push("clearActive"),
-    selectLocal: () => writes.push("selectLocal"),
+    selectLocal: (request: { readonly root: string; readonly branch: string }): void => {
+      writes.push("selectLocal");
+      fixture.selectLocal?.(request.root, request.branch);
+    },
     selectFolder: () => writes.push("selectFolder"),
   } as unknown as WorkspaceLifecycleService;
   const repair = {
@@ -69,8 +78,17 @@ function slot(fixture: SlotFixture): UiHandlerDeps & { readonly writes: string[]
     repositoryRoot: ROOT,
     taskBranch: "keiko/task-a",
     ...fixture.instance,
+    managedWorktreePath:
+      fixture.instance?.managedWorktreePath ?? fixture.instance?.repositoryRoot ?? ROOT,
   } as WorkspaceInstance;
-  const block = fixture.runs === true ? { cause: "run-executing", runId: "run-1" } : undefined;
+  const block =
+    fixture.runs !== true
+      ? undefined
+      : {
+          cause: fixture.undoWindowOpen === true ? "runtime-slot-held" : "run-executing",
+          runId: "run-1",
+          ...(fixture.undoWindowOpen === true ? { undoWindowOpen: true as const } : {}),
+        };
   return {
     writes,
     workspaceLifecycle: lifecycle,
@@ -97,11 +115,42 @@ function compose(
 } {
   const deps = slot(own);
   const second = slot(other);
-  Object.assign(deps, {
-    workbenchSlotDeps: new Map([[1, second]]),
-    workbenchSlotRoster: () => [deps, second],
-  });
-  Object.assign(second, { workbenchSlotRoster: () => [deps, second] });
+  const views = [deps, second];
+  const heldByRun = (
+    view: UiHandlerDeps,
+    holds: (instance: WorkspaceInstance) => boolean,
+  ): boolean => {
+    const block = view.codingRuntimeOrchestrator?.workspaceSelectionBlock();
+    const instance = view.workspaceProvisioning?.getInstance("ws-1");
+    return (
+      block !== undefined &&
+      (block.cause !== "runtime-slot-held" || block.undoWindowOpen === true) &&
+      instance !== undefined &&
+      holds(instance)
+    );
+  };
+  const workbenchWorkspaceInUse = (holds: (instance: WorkspaceInstance) => boolean): boolean =>
+    views.some((view) => heldByRun(view, holds));
+  const workbenchCheckoutInUse = (
+    root: string,
+    exceptRunId?: string,
+    targetBranch?: string,
+  ): boolean =>
+    views.some((view) => {
+      const block = view.codingRuntimeOrchestrator?.workspaceSelectionBlock();
+      const instance = view.workspaceProvisioning?.getInstance("ws-1");
+      return (
+        block !== undefined &&
+        block.runId !== exceptRunId &&
+        (block.cause !== "runtime-slot-held" || block.undoWindowOpen === true) &&
+        instance !== undefined &&
+        (targetBranch === undefined || instance.taskBranch !== targetBranch) &&
+        sameCheckout(instance.managedWorktreePath, root)
+      );
+    });
+  Object.assign(deps, { workbenchWorkspaceInUse, workbenchCheckoutInUse });
+  Object.assign(second, { workbenchWorkspaceInUse, workbenchCheckoutInUse });
+  installWorkspaceWriteGuards(second);
   installWorkspaceWriteGuards(deps);
   return { deps, other: second };
 }
@@ -120,6 +169,34 @@ const REQUEST = {
   strategy: "abandon-and-cleanup",
   operatorApproved: false,
 } as const;
+
+function gitAt(root: string, args: readonly string[]): string {
+  return execFileSync("git", [...args], { cwd: root, encoding: "utf8" }).trim();
+}
+
+function taskBranchCheckout(currentBranch: "keiko/task-a" | "keiko/task-b"): {
+  readonly root: string;
+  readonly remove: () => void;
+} {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-write-guard-checkout-")));
+  try {
+    gitAt(root, ["init", "-q", "-b", "keiko/task-a"]);
+    gitAt(root, ["config", "user.email", "test@keiko.example"]);
+    gitAt(root, ["config", "user.name", "Keiko Test"]);
+    gitAt(root, ["commit", "-q", "--allow-empty", "-m", "initial"]);
+    gitAt(root, ["branch", "keiko/task-b"]);
+    if (currentBranch !== "keiko/task-a") gitAt(root, ["checkout", currentBranch]);
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    root,
+    remove: (): void => {
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
 
 describe("the workspace write guard on every Workbench", () => {
   it("is installed on the primary Workbench and on every further slot, once", () => {
@@ -172,16 +249,72 @@ describe("the workspace write guard on every Workbench", () => {
     expect(deps.writes).toEqual([]);
   });
 
-  it("refuses a Local selection on another branch of a checkout another Workbench's run uses", () => {
-    const { deps } = compose({}, { activeId: "ws-1", runs: true });
-    const select = (branch: string): unknown =>
-      lifecycleOf(deps).selectLocal?.({ root: ROOT, branch } as never);
-    expect(() => select("keiko/task-b")).toThrow(
-      expect.objectContaining({ code: "RUN_ACTIVE" }) as Error,
-    );
-    expect(deps.writes).toEqual([]);
-    select("keiko/task-a");
-    expect(deps.writes).toEqual(["selectLocal"]);
+  it("blocks a different branch and permits the same branch with a live peer checkout", () => {
+    const checkout = taskBranchCheckout("keiko/task-a");
+    try {
+      const { deps } = compose(
+        {
+          selectLocal: (root, branch) => {
+            gitAt(root, ["checkout", branch]);
+          },
+        },
+        {
+          activeId: "ws-1",
+          runs: true,
+          instance: {
+            repositoryRoot: checkout.root,
+            managedWorktreePath: checkout.root,
+            taskBranch: "keiko/task-a",
+          },
+        },
+      );
+      const writes = deps.writes;
+      expect(gitAt(checkout.root, ["branch", "--show-current"])).toBe("keiko/task-a");
+      expect(() =>
+        lifecycleOf(deps).selectLocal?.({ root: checkout.root, branch: "keiko/task-b" } as never),
+      ).toThrow(expect.objectContaining({ code: "RUN_ACTIVE" }) as Error);
+      expect(gitAt(checkout.root, ["branch", "--show-current"])).toBe("keiko/task-a");
+      expect(writes).toEqual([]);
+
+      lifecycleOf(deps).selectLocal?.({ root: checkout.root, branch: "keiko/task-a" } as never);
+      expect(gitAt(checkout.root, ["branch", "--show-current"])).toBe("keiko/task-a");
+      expect(writes).toEqual(["selectLocal"]);
+    } finally {
+      checkout.remove();
+    }
+  });
+
+  it("refuses selecting the run's persisted branch when the shared checkout is physically elsewhere", () => {
+    const checkout = taskBranchCheckout("keiko/task-b");
+    const { root } = checkout;
+    try {
+      const { deps } = compose(
+        {
+          selectLocal: (selectedRoot, branch) => {
+            gitAt(selectedRoot, ["checkout", branch]);
+          },
+        },
+        {
+          activeId: "ws-1",
+          runs: true,
+          instance: {
+            repositoryRoot: root,
+            managedWorktreePath: root,
+            taskBranch: "keiko/task-a",
+          },
+        },
+      );
+      const writes = deps.writes;
+
+      expect(gitAt(root, ["branch", "--show-current"])).toBe("keiko/task-b");
+      expect(() =>
+        lifecycleOf(deps).selectLocal?.({ root, branch: "keiko/task-a" } as never),
+      ).toThrow(expect.objectContaining({ code: "RUN_ACTIVE" }) as Error);
+      expect(gitAt(root, ["branch", "--show-current"])).toBe("keiko/task-b");
+      expect(writes).toEqual([]);
+    } finally {
+      checkout.remove();
+    }
   });
 
   it("refuses a Local selection while a branch change holds the checkout", () => {

@@ -36,3 +36,31 @@ describe("Git commit recorded despite a late Git error", () => {
     expect(screen.getByTestId("git-outcome")).not.toHaveTextContent(/late error/iu);
   });
 });
+
+describe("Git Client checkout contention", () => {
+  it.each([
+    ["en", /Another Git operation has this repository locked.*then try again/u],
+    [
+      "de",
+      /Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt.*versuche es dann erneut/u,
+    ],
+  ] as const)("announces commit retry guidance in %s", async (locale, guidance) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    render(
+      <I18nProvider>
+        <MutationOutcome
+          outcome={{
+            schemaVersion: "1",
+            actionKind: "commit",
+            status: "blocked",
+            blockReason: "checkout-busy",
+          }}
+          error={null}
+        />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(guidance)).toHaveRole("alert");
+    expect(screen.getByTestId("git-outcome")).not.toHaveTextContent("checkout-busy");
+  });
+});

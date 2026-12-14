@@ -243,6 +243,7 @@ function runtimeInteractionPorts(
 // supplied?" — is a single loop over the closed key list instead of N branches.
 const OPTIONAL_RUNTIME_CAPABILITY_KEYS = [
   "safeActivityProjection",
+  "scopeSafeActivityProjection",
   "researchGrants",
   "approvedSkills",
   "pendingResearchApprovals",

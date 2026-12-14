@@ -66,6 +66,9 @@ export type CodingWorkbenchRuntimeFailureCode =
   | "authority-budget-exceeded"
   | "source-drift"
   | "runtime-failed"
+  | "native-memory-bound"
+  | "native-process-bound"
+  | "native-resource-monitor-unavailable"
   | "revoked"
   | "recovery-required"
   // KEIKO-0722: distinct code for the per-run replay-dedup bookkeeping cap being exhausted
@@ -276,6 +279,9 @@ export const CODING_WORKBENCH_RUNTIME_FAILURE_CODES: readonly CodingWorkbenchRun
     "authority-budget-exceeded",
     "source-drift",
     "runtime-failed",
+    "native-memory-bound",
+    "native-process-bound",
+    "native-resource-monitor-unavailable",
     "revoked",
     "recovery-required",
     "replay-cap-exhausted",

@@ -46,10 +46,13 @@ import {
 const servers: Server[] = [];
 const roots: string[] = [];
 const databases: DatabaseSync[] = [];
+const sessionCleanups: (() => void)[] = [];
 
 afterEach(async () => {
+  const opened = servers.splice(0);
+  for (const server of opened) server.closeAllConnections();
   await Promise.all(
-    servers.splice(0).map(
+    opened.map(
       (server) =>
         new Promise<void>((resolve) => {
           server.close(() => {
@@ -58,6 +61,7 @@ afterEach(async () => {
         }),
     ),
   );
+  for (const cleanup of sessionCleanups.splice(0)) cleanup();
   for (const db of databases.splice(0)) db.close();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
@@ -224,6 +228,9 @@ async function startTwoWorkbenches(): Promise<{
   });
   const paired = channel.pair(fakePairingRequestBody());
   if (!paired.paired) throw new Error("expected paired app session");
+  sessionCleanups.push(() => {
+    channel.signOut(paired.cookieToken);
+  });
   const first = slotRuntime("/managed/workspace-a");
   const second = slotRuntime("/managed/workspace-b");
   const shared = { env: {}, store: createInMemoryUiStore(), codingAppSessionChannel: channel };
@@ -245,9 +252,70 @@ async function startTwoWorkbenches(): Promise<{
       second.runtime,
     ),
   } as UiHandlerDeps;
-  const roster = (): readonly UiHandlerDeps[] => [slot0, slot1];
-  Object.assign(slot1, { workbenchSlotRoster: roster });
-  Object.assign(slot0, { workbenchSlotDeps: new Map([[1, slot1]]), workbenchSlotRoster: roster });
+  const workbenchSelection = (slot: number): UiHandlerDeps | undefined =>
+    slot === 1 ? slot1 : undefined;
+  const slots = [slot0, slot1];
+  const slotAuthenticators = slots.map((slot) => slot.runtimeCapabilityAuthenticator);
+  const slotBridges = new Map(slots.map((slot) => [slot, slot.toolFacadeBridge]));
+  const ownerOfRun = (runId: string): UiHandlerDeps | undefined => {
+    const index = slots.findIndex(
+      (candidate, slot) => candidate.codingRuntimeSnapshotStore?.workbenchSlotOf?.(runId) === slot,
+    );
+    return index < 0 ? undefined : slots[index];
+  };
+  const resolveCodingRun: NonNullable<UiHandlerDeps["resolveCodingRun"]> = (runId) => {
+    const owner = ownerOfRun(runId);
+    if (
+      owner?.codingRuntimeOrchestrator === undefined ||
+      owner.codingRuntimeEventHub === undefined
+    ) {
+      return undefined;
+    }
+    const record = owner.codingRuntimeSnapshotStore?.get(runId);
+    if (record === undefined) return undefined;
+    const eventHub = owner.codingRuntimeEventHub;
+    return {
+      host: {
+        operations: owner.codingRuntimeOrchestrator,
+        events: {
+          subscribe: (id, cursor, subscriber) => eventHub.subscribe(id, cursor, subscriber),
+        },
+      },
+      orchestrator: owner.codingRuntimeOrchestrator,
+      record,
+    };
+  };
+  const runtimeCapabilityAuthenticator: NonNullable<
+    UiHandlerDeps["runtimeCapabilityAuthenticator"]
+  > = {
+    authenticate: (capability, audience) => {
+      for (const authenticator of slotAuthenticators) {
+        const result = authenticator?.authenticate(capability, audience);
+        if (typeof result === "object" && result !== null && "ok" in result && result.ok === true) {
+          return result;
+        }
+      }
+      return { ok: false };
+    },
+  };
+  const toolFacadeBridge: NonNullable<UiHandlerDeps["toolFacadeBridge"]> = {
+    resolve: (runId) => {
+      const owner = runId === undefined ? undefined : ownerOfRun(runId);
+      return owner === undefined ? undefined : slotBridges.get(owner)?.resolve(runId);
+    },
+  };
+  Object.assign(slot0, {
+    workbenchSelection,
+    resolveCodingRun,
+    runtimeCapabilityAuthenticator,
+    toolFacadeBridge,
+  });
+  Object.assign(slot1, {
+    workbenchSelection,
+    resolveCodingRun,
+    runtimeCapabilityAuthenticator,
+    toolFacadeBridge,
+  });
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),

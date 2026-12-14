@@ -6,6 +6,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { TaskWorkspaceError } from "../task-workspace/errors.js";
 import type {
+  BoundWorkspaceView,
   WorkspaceLifecycleService,
   WorkspaceProvisioningService,
 } from "../task-workspace/types.js";
@@ -20,7 +21,7 @@ import type {
  */
 export interface NativeWorktreeProvisionRequest {
   readonly runId: string;
-  /** The run's task workspace, which must still be the active one. */
+  /** The run's task workspace, re-proven by the host. */
   readonly workspaceRoot: string;
   /** The name the producer's call carried, checked by the policy. */
   readonly name: string;
@@ -63,10 +64,9 @@ export interface NativeWorktreeProvisionPort {
 const NATIVE_WORKTREE_REQUESTER = "coding-runtime-native-worktree";
 
 export interface NativeWorktreeProvisionPortInput {
-  readonly lifecycle:
-    | (Pick<WorkspaceLifecycleService, "getActive"> &
-        Partial<Pick<WorkspaceLifecycleService, "listAll">>)
-    | undefined;
+  readonly lifecycle: Pick<WorkspaceLifecycleService, "listAll"> | undefined;
+  readonly readRunWorkspace:
+    ((runId: string, correlationId: string) => BoundWorkspaceView | undefined) | undefined;
   readonly provisioning: Pick<WorkspaceProvisioningService, "provision"> | undefined;
 }
 
@@ -77,11 +77,11 @@ export function createNativeWorktreeProvisionPort(
   const lifecycle = input.lifecycle;
   return {
     provision: (request) => provisionNativeWorktree(input, request),
-    ...(lifecycle?.listAll === undefined
+    ...(lifecycle === undefined
       ? {}
       : {
           source: (workspaceId: string): NativeWorkspaceSource | undefined =>
-            provisioningSource(lifecycle.listAll?.() ?? [], workspaceId),
+            provisioningSource(lifecycle.listAll(), workspaceId),
         }),
   };
 }
@@ -101,10 +101,10 @@ async function provisionNativeWorktree(
   input: NativeWorktreeProvisionPortInput,
   request: NativeWorktreeProvisionRequest,
 ): Promise<NativeWorktreeProvisionResult> {
-  const { lifecycle, provisioning } = input;
-  if (lifecycle === undefined || provisioning === undefined)
+  const { provisioning, readRunWorkspace } = input;
+  if (readRunWorkspace === undefined || provisioning === undefined)
     return { ok: false, reason: "unavailable" };
-  const active = lifecycle.getActive(request.correlationId);
+  const active = readRunWorkspace(request.runId, request.correlationId);
   if (active === undefined || resolve(active.binding.activeRoot) !== resolve(request.workspaceRoot))
     return { ok: false, reason: "workspace-changed" };
   // A plain folder has no branch to cut a managed workspace from (owner decision 2026-10-30).
@@ -152,7 +152,7 @@ const NATIVE_WORKTREE_REFUSALS: Readonly<Record<NativeWorktreeRefusal, string>> 
   unavailable:
     "Keiko refused this action: managed task workspaces are not available here. Keep working in the current workspace.",
   "workspace-changed":
-    "Keiko refused this action: the run's task workspace is no longer the active one. Keep working in the current workspace.",
+    "Keiko refused this action: the run's task workspace could not be verified. Keep working in the current workspace.",
   "provision-failed":
     "Keiko refused this action: the managed task workspace could not be created. Keep working in the current workspace.",
 };

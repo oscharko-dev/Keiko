@@ -78,7 +78,7 @@ import {
   type PreconditionFacts,
 } from "../test-support/acceptanceEvidence.js";
 import { probeWindowsPreconditions } from "../test-support/windowsAcceptancePreconditions.js";
-import type { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
+import type { CodingRunOperations } from "./codingRunHost.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
   VERIFICATION_CONTINUATION_MAX,
@@ -882,13 +882,14 @@ async function observeAcceptanceCase(
     const runId = await startAcceptanceRun(served, acceptanceCase, prepared.repository);
     const editDone = (): boolean => readFileSync(target, "utf8") !== prepared.original;
     const asks = await settleAnsweringEveryAsk(
-      served.orchestrator,
+      served,
       runId,
       () => (acceptanceCase.check === "denied" && editDone() ? "denied" : "approved"),
       footprint.scan,
     );
     footprint.scan();
-    return { runId, asks, state: served.orchestrator.getSnapshot(runId)?.state };
+    const snapshot = await acceptanceRunOperations(served, runId).getSnapshot(runId);
+    return { runId, asks, state: snapshot?.state };
   });
   const { runId, asks } = run;
   const requestsAfter = prepared.surroundings?.statusCounts() ?? {};
@@ -1274,7 +1275,7 @@ function writeStaleLockfile(repository: string): void {
 async function serveAcceptance(
   prepared: PreparedAcceptanceCase,
   script: AcceptanceModelScript,
-): Promise<FunctionalDiscoveryServer & { readonly orchestrator: CodingRuntimeOrchestrator }> {
+): Promise<FunctionalDiscoveryServer> {
   const served = await startFunctionalDiscoveryServer({
     stateRoot: join(prepared.root, "bff-state"),
     workspaceLifecycle: prepared.lifecycle,
@@ -1290,9 +1291,9 @@ async function serveAcceptance(
     staticRoot: prepared.root,
   });
   disposers.push(served.close);
-  const orchestrator = served.deps.codingRuntimeOrchestrator;
-  if (orchestrator === undefined) throw new Error("acceptance-control-plane-missing");
-  return { ...served, orchestrator };
+  if (served.deps.resolveCodingRun === undefined)
+    throw new Error("acceptance-run-resolver-missing");
+  return served;
 }
 
 async function startAcceptanceRun(
@@ -1318,9 +1319,18 @@ function taskOf(project: AcceptanceProject): string {
   return project === "npm-internal-registry" ? NPM_TASK : NODE_TASK;
 }
 
+function acceptanceRunOperations(
+  served: FunctionalDiscoveryServer,
+  runId: string,
+): CodingRunOperations {
+  const operations = served.deps.resolveCodingRun?.(runId)?.host.operations;
+  if (operations === undefined) throw new Error("acceptance-run-owner-missing");
+  return operations;
+}
+
 /** Waits for the run to settle, answering every ask the way the person in front of it would. */
 async function settleAnsweringEveryAsk(
-  orchestrator: CodingRuntimeOrchestrator,
+  served: FunctionalDiscoveryServer,
   runId: string,
   decide: () => "approved" | "denied",
   onPoll: () => void = () => undefined,
@@ -1329,11 +1339,11 @@ async function settleAnsweringEveryAsk(
   await vi.waitFor(
     async () => {
       onPoll();
-      const snapshot = orchestrator.getSnapshot(runId);
+      const snapshot = await acceptanceRunOperations(served, runId).getSnapshot(runId);
       const pending = snapshot?.pendingPermission;
       if (snapshot?.state === "awaiting-approval" && pending !== undefined) {
         const decision = decide();
-        const result = await orchestrator.decideApproval(runId, {
+        const result = await acceptanceRunOperations(served, runId).decideApproval(runId, {
           requestId: pending.requestId,
           decision,
           expectedRevision: snapshot.revision,
@@ -1342,7 +1352,8 @@ async function settleAnsweringEveryAsk(
         // poll answers the ask again.
         if (result.ok) answered[decision] += 1;
       }
-      expect(TERMINAL_STATES.has(orchestrator.getSnapshot(runId)?.state ?? "idle")).toBe(true);
+      const current = await acceptanceRunOperations(served, runId).getSnapshot(runId);
+      expect(TERMINAL_STATES.has(current?.state ?? "idle")).toBe(true);
     },
     { timeout: 200_000, interval: 200 },
   );

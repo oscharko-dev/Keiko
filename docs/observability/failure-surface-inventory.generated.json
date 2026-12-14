@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "45ab09240352b7f35569c4c6cb5ab6f5cc93dda3a3d72be0243f073289ed531a"
+    "catalogDigest": "ba1625148955c8814b44e04a4ba92d01c41486852c880a3cc6d6ba2a5d86076b"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 825,
-    "proofCount": 851,
-    "resolvedProofCount": 851,
-    "failureClassCount": 442,
+    "operationCount": 829,
+    "proofCount": 855,
+    "resolvedProofCount": 855,
+    "failureClassCount": 445,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -493,6 +493,7 @@
         "coding-runtime.history-projection",
         "coding-runtime.history.export",
         "coding-runtime.history.import",
+        "coding-runtime.host-memory-admission",
         "coding-runtime.inbox.action",
         "coding-runtime.inbox.dispatch-failed",
         "coding-runtime.initial-turn.dispatch-failed",
@@ -556,6 +557,7 @@
         "coding-runtime.run.shutdown",
         "coding-runtime.run.started",
         "coding-runtime.run.verification-continuation",
+        "coding-runtime.runner.admission",
         "coding-runtime.safe-activity",
         "coding-runtime.schedule.control",
         "coding-runtime.schedule.lease",
@@ -601,11 +603,13 @@
         "mcp.settings.updated",
         "portable.runtime.native-helper-bound",
         "pr-description.workbench.egress.denied",
+        "runner.subscriber.failed",
         "runtime.confinement.failed",
         "runtime.confinement.spawned",
         "runtime.confinement.stale-grants-swept",
         "runtime.confinement.tree-reaped",
         "runtime.confinement.unavailable",
+        "task-workspace.binding-observer.failed",
         "task-workspace.identity.creation-time-probe",
         "task-workspace.lifecycle",
         "task-workspace.repository.registered",
@@ -1117,6 +1121,8 @@
     "coding-runtime-initial-turn-stop": ["tools-workflows.crash"],
     "coding-runtime-issue-binding": ["tools-workflows.rejection"],
     "coding-runtime-issue-context": ["tools-workflows.dependency-failure"],
+    "coding-runtime-runner-admission": ["tools-workflows.dependency-failure"],
+    "runner-subscriber": ["tools-workflows.dependency-failure"],
     "coding-runtime-operation-refusal": ["tools-workflows.rejection"],
     "coding-runtime-operator-decision": ["tools-workflows.dependency-failure"],
     "coding-runtime-project-memory": ["tools-workflows.dependency-failure"],
@@ -1417,6 +1423,7 @@
     "store-encryption-checkpoint": ["memory-knowledge.dependency-failure"],
     "store-encryption-migration": ["memory-knowledge.dependency-failure"],
     "support-incident": ["lifecycle-crash.loss"],
+    "task-workspace-binding-observer-failed": ["tools-workflows.dependency-failure"],
     "task-workspace-lifecycle": ["tools-workflows.dependency-failure"],
     "task-workspace-manifest-reconnect": ["lifecycle-crash.dependency-failure"],
     "task-workspace-repository-registration": ["tools-workflows.rejection"],
@@ -2041,6 +2048,9 @@
       "packages/keiko-server/src/coding-runtime/codingHistoryRoutes.test.ts",
       "packages/keiko-server/src/coding-runtime/codingTaskImport.test.ts"
     ],
+    "coding-runtime.host-memory-admission.line": [
+      "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.test.ts"
+    ],
     "coding-runtime.inbox.action.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeInbox.test.ts"
     ],
@@ -2238,6 +2248,9 @@
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
       "packages/keiko-server/src/coding-runtime/codingRuntimeVerificationContinuation.test.ts"
     ],
+    "coding-runtime.runner.admission.line": [
+      "packages/keiko-server/src/coding-runtime/codingRunnerAdmission.test.ts"
+    ],
     "coding-runtime.safe-activity.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.test.ts"
     ],
@@ -2317,7 +2330,8 @@
       "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.test.ts"
     ],
     "coding-runtime.workspace-selection.refused.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
+      "packages/keiko-server/src/deps-workbench-slots.test.ts"
     ],
     "coding-sidecar.gateway.outcome.line": [
       "packages/keiko-server/src/coding-sidecar-gateway.test.ts"
@@ -3480,10 +3494,12 @@
       "packages/keiko-local-knowledge/src/repository-pod.test.ts"
     ],
     "request.close-line": ["packages/keiko-server/src/server.activity-log-proof.test.ts"],
+    "runner.subscriber.failed.emitted-line": ["packages/keiko-server/src/command-runner.test.ts"],
     "runs.apply.settled.line": ["packages/keiko-server/src/run-handlers.test.ts"],
     "runs.patch.refused.line": ["packages/keiko-server/src/sink.test.ts"],
     "runtime.confinement.failed.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
+      "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",
+      "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.test.ts"
     ],
     "runtime.confinement.spawned.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",
@@ -3847,6 +3863,9 @@
     "support.report.ui.started.lifecycle": [
       "packages/keiko-server/src/support-report-evidence.test.ts",
       "packages/keiko-server/src/support-report-routes.test.ts"
+    ],
+    "task-workspace.binding-observer.failed.line": [
+      "packages/keiko-server/src/task-workspace/active-store.test.ts"
     ],
     "task-workspace.identity.creation-time-probe.line": [
       "packages/keiko-server/src/task-workspace/activity-log.test.ts"
