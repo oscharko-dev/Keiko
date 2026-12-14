@@ -1269,7 +1269,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["coding-runtime.signed-runtime-admission"],
     requiredReplayProofIds: [],
     requiredResourceOperations: ["coding-runtime.signed-runtime-admission"],
-    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "digest", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },

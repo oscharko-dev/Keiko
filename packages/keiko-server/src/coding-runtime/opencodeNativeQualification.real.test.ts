@@ -129,6 +129,10 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime qualification of five native parity rows (#3897, docs/qa/opencode-capability-
@@ -756,7 +760,7 @@ async function withRun(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     const location = `location%5Bdirectory%5D=${encodeURIComponent(fixture.workspace)}`;
@@ -2491,7 +2495,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
         for (const secret of [GATEWAY_CAPABILITY, FACADE_CAPABILITY])
           expect(environment).not.toContain(secret);
         // The runtime keeps working from its own copy of the password.
-        expect((await run.client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+        await assertRealBinaryOpenCodeIdentity(run.client);
       });
     },
     120_000,
@@ -5304,7 +5308,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
       binding: {
         taskId: "task-wake",
         workspaceKey: createHash("sha256").update("wake").digest("hex"),
-        runtimeVersion: OPENCODE_PINNED_VERSION,
+        runtimeVersion: realBinaryOpenCodeIdentity().version,
         maxInputTokens: 24_000,
       },
       sessionId: run.sessionId,
@@ -5374,6 +5378,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
     const prompts = run.gateway.requests.length;
     const wakes = new CodingScheduledWakes({
       store: (): typeof store => store,
+      runtimeVersion: realBinaryOpenCodeIdentity().version,
       activityLog: sink,
       host: wakeHost(run, sink, seen),
     });

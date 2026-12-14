@@ -8,6 +8,8 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
+import type { CodingWorkbenchFreshSessionReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
@@ -110,8 +112,6 @@ export interface SessionMemoryContinuity {
     memories: readonly RetainedMemoryUse[],
     scopes: readonly MemoryScope[],
   ) => boolean;
-  /** The run continues with a fresh session because earlier memory text could not continue. */
-  readonly continuedFresh: (runId: string) => void;
 }
 
 /** Both sessions' memories; an incomplete side, or more than the bound, makes the whole unknown. */
@@ -141,6 +141,54 @@ export function memoryContinuationRefusal(
   if (provenance.memories.length === 0) return undefined;
   if (memory === undefined || scopes.length === 0) return "memory-withdrawn";
   return memory.holds(provenance.memories, scopes) ? undefined : "memory-withdrawn";
+}
+
+/**
+ * What a person is told when a run that asked to continue its task's session started a fresh one:
+ * one closed class per reason, and none where the fresh session is the configuration's choice
+ * (retention off, a profile without native sessions). Exhaustive, so a new reason must be placed.
+ */
+const FRESH_SESSION_NOTICES: Readonly<
+  Record<ContinuityReason, CodingWorkbenchFreshSessionReason | null>
+> = {
+  disabled: null,
+  "not-native-profile": null,
+  "no-retained-state": "previous-session-not-kept",
+  "not-succeeded": "previous-session-not-kept",
+  "no-session": "previous-session-not-kept",
+  "no-task": "previous-session-not-kept",
+  expired: "previous-session-not-kept",
+  "database-missing": "previous-session-not-kept",
+  "database-oversized": "previous-session-not-kept",
+  "grant-present": "previous-session-not-kept",
+  "credential-present": "previous-session-not-kept",
+  "pending-input": "previous-session-not-kept",
+  "revert-staged": "previous-session-not-kept",
+  "history-oversized": "previous-session-not-kept",
+  "reasoning-history-unavailable": "runtime-changed",
+  "version-changed": "runtime-changed",
+  "schema-unknown": "runtime-changed",
+  "model-route-changed": "runtime-changed",
+  "window-shrunk": "runtime-changed",
+  "workspace-changed": "workspace-changed",
+  "integrity-failed": "previous-session-unusable",
+  "session-mismatch": "previous-session-unusable",
+  "copy-failed": "previous-session-unusable",
+  "agent-reset-failed": "previous-session-unusable",
+  "scratch-session-failed": "previous-session-unusable",
+  "fork-boundary-unresolved": "previous-session-unusable",
+  "fork-failed": "previous-session-unusable",
+  "move-failed": "previous-session-unusable",
+  "memory-withdrawn": "memory-changed",
+  "memory-provenance-unknown": "memory-changed",
+};
+
+/** The notice of a run's continuity outcome, or `undefined` when there is nothing to tell. */
+export function freshSessionNotice(
+  outcome: ContinuityOutcome | undefined,
+): CodingWorkbenchFreshSessionReason | undefined {
+  if (outcome?.kind !== "fresh") return undefined;
+  return FRESH_SESSION_NOTICES[outcome.reason] ?? undefined;
 }
 
 export interface CodingSessionContinuity {

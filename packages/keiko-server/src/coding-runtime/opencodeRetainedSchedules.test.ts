@@ -368,7 +368,7 @@ describe("listing a task's retained schedules", () => {
       "supervised-coding",
     );
 
-    const listed = listRetainedSchedules(f.store, TASK);
+    const listed = listRetainedSchedules(f.store, TASK, VERSION);
 
     expect(listed).toEqual({
       taskId: TASK,
@@ -416,7 +416,7 @@ describe("listing a task's retained schedules", () => {
       }),
     );
 
-    expect(listRetainedSchedules(f.store, TASK)?.schedules).toEqual([
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toEqual([
       {
         id: "sch_old",
         status: "removed",
@@ -435,14 +435,44 @@ describe("listing a task's retained schedules", () => {
       },
     ]);
     // The copy's own rows (`aut_a`) are never read under another runtime: only the ledger shows.
-    expect(JSON.stringify(listRetainedSchedules(f.store, TASK))).not.toContain("aut_a");
-    expect(JSON.stringify(listRetainedSchedules(f.store, TASK))).not.toContain(PROMPT);
-    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW)).toEqual(
-      controlRetainedSchedule(f.store, TASK, "aut_missing", "delete", NOW),
+    expect(JSON.stringify(listRetainedSchedules(f.store, TASK, VERSION))).not.toContain("aut_a");
+    expect(JSON.stringify(listRetainedSchedules(f.store, TASK, VERSION))).not.toContain(PROMPT);
+    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW, VERSION)).toEqual(
+      controlRetainedSchedule(f.store, TASK, "aut_missing", "delete", NOW, VERSION),
     );
-    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW)).toMatchObject({
-      ok: false,
-    });
+    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW, VERSION)).toMatchObject(
+      {
+        ok: false,
+      },
+    );
+  });
+
+  // #4698 review: after a signed runtime B replaced the compiled runtime A (same contracts), an
+  // entry retained by A is refused by the checkout, so none of its schedules may be due or change.
+  it("treats an entry of another activated version as another runtime, whatever contracts it shares", () => {
+    const f = fixture();
+    retain(f, f.source([schedule("aut_a")]), "supervised-coding");
+    const signedB = `${VERSION}-signed-b`;
+
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_a", status: "active" },
+    ]);
+    for (const runtimeVersion of [signedB, undefined]) {
+      expect(listRetainedSchedules(f.store, TASK, runtimeVersion)?.schedules).toEqual([
+        {
+          id: "aut_a",
+          status: "removed",
+          cadence: "other",
+          runCount: 0,
+          failures: 0,
+          consentMode: "supervised-coding",
+        },
+      ]);
+      expect(
+        controlRetainedSchedule(f.store, TASK, "aut_a", "pause", NOW, runtimeVersion),
+      ).toMatchObject({ ok: false, reason: "not-found" });
+    }
+    expect(retainedScheduleCount(f.store, TASK)).toBe(1);
   });
 
   it("lists nothing as removed for an entry of a previous runtime without a schedule ledger", () => {
@@ -452,7 +482,7 @@ describe("listing a task's retained schedules", () => {
     const { scheduleModes: _dropped, ...rest } = manifest(f);
     writeFileSync(path, JSON.stringify({ ...rest, runtimeVersion: "2.2.5" }));
 
-    expect(listRetainedSchedules(f.store, TASK)?.schedules).toEqual([]);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toEqual([]);
   });
 
   it("lists a current entry from its rows, never a ledger id without a row as removed", () => {
@@ -468,17 +498,17 @@ describe("listing a task's retained schedules", () => {
       }),
     );
 
-    const listed = listRetainedSchedules(f.store, TASK)?.schedules ?? [];
+    const listed = listRetainedSchedules(f.store, TASK, VERSION)?.schedules ?? [];
     expect(listed.map((entry) => [entry.id, entry.status])).toEqual([["aut_a", "active"]]);
   });
 
   it("returns nothing for a task without an entry, and no schedule for one without a ledger", () => {
     const f = fixture();
-    expect(listRetainedSchedules(f.store, TASK)).toBeUndefined();
+    expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
     expect(retainedScheduleCount(f.store, TASK)).toBe(0);
 
     retain(f, f.source([]));
-    expect(listRetainedSchedules(f.store, TASK)?.schedules).toEqual([]);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toEqual([]);
     expect(retainedScheduleCount(f.store, TASK)).toBe(0);
   });
 
@@ -490,7 +520,7 @@ describe("listing a task's retained schedules", () => {
     bytes[bytes.length - 1] = (bytes.at(-1) ?? 0) ^ 0xff;
     writeFileSync(database, bytes);
 
-    expect(listRetainedSchedules(f.store, TASK)).toBeUndefined();
+    expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
   });
 
   it("names the task ids whose entries are whole", () => {
@@ -509,7 +539,7 @@ describe("controlling a retained schedule", () => {
     id: string,
     action: "pause" | "resume" | "delete",
   ): ReturnType<typeof controlRetainedSchedule> {
-    return controlRetainedSchedule(f.store, TASK, id, action, f.clock.value);
+    return controlRetainedSchedule(f.store, TASK, id, action, f.clock.value, VERSION);
   }
 
   it("pauses an active schedule and resumes it with its failures and retry cleared", () => {

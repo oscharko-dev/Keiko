@@ -223,7 +223,8 @@ export function sign(packageDir, options, deps) {
 
 /**
  * Whether `publicKeyPem` signed the package's approval: a diagnostic, never a publication pass. The
- * document is read by the admission's own bounded reader, so it follows the same file-shape rules.
+ * document is read by the admission's own bounded reader and judged by its own document check, so
+ * it follows the same file-shape and body-shape rules.
  */
 function signatureDiagnostic(packageDir, publicKeyPem, deps) {
   let document;
@@ -237,8 +238,9 @@ function signatureDiagnostic(packageDir, publicKeyPem, deps) {
   }
   if (document === undefined) return "approval-absent";
   const key = { keyId: deps.trust.openCodeRuntimeApprovalKeyId(publicKeyPem), publicKeyPem };
-  const trust = deps.trust.verifyOpenCodeRuntimeApproval(document, [key]);
-  return trust.ok ? "signature-holds" : trust.reason;
+  // The admission's own document check, shape first, so a malformed body is the same refusal here.
+  const verified = deps.admission.verifyOpenCodeRuntimeApprovalDocument(document, [key]);
+  return verified.ok ? "signature-holds" : verified.reason;
 }
 
 const SILENT_LOG = Object.freeze({ write: () => undefined });

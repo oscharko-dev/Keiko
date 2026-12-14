@@ -104,6 +104,16 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Aufgabe konnte nicht importiert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.completedNotice":
     "Diese Aufgabe ist abgeschlossen. Deine nächste Nachricht öffnet sie wieder und setzt diesen Verlauf fort.",
+  "codingWorkbench.runContext.freshSession.previous-session-not-kept":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht behalten wurde. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.runtime-changed":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich Coding-Laufzeit oder Modell seit dem vorherigen Lauf geändert haben. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.workspace-changed":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich der Arbeitsbereich seit dem vorherigen Lauf geändert hat. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.previous-session-unusable":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht wieder geöffnet werden konnte. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.memory-changed":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil eine Erinnerung der vorherigen Sitzung vergessen, geändert oder in diesem Lauf nicht genutzt wird. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
   "codingWorkbench.history.importedNotice":
     "„{title}“ wurde aus einer Datei importiert. Deine nächste Nachricht setzt sie als neue Aufgabe fort, die diesen Verlauf behält und „{title}“ nicht verändert.",
   "codingWorkbench.history.finish": "Aufgabe abschließen",
@@ -1853,8 +1863,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Lauf hat mehr Erinnerungen genutzt, als diese Liste festhält; hier stehen die ersten {count}.",
   "codingWorkbench.memories.viaStart": "Zum Start",
   "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
-  "codingWorkbench.memories.freshContext":
-    "Diese Aufgabe läuft mit frischem Kontext weiter: Eine Erinnerung aus der vorherigen Sitzung wurde vergessen, geändert oder wird in diesem Lauf nicht genutzt.",
   "codingWorkbench.mcp.status.connected": "Verbunden",
   "codingWorkbench.mcp.status.needsAuthorization": "Autorisierung erforderlich",
   "codingWorkbench.mcp.status.failed": "Nicht verbunden",

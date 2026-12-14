@@ -47,7 +47,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eo pipefail
-          answer="$(node scripts/opencode-upgrade-report.mjs --watch)"
+          answer="$(node scripts/opencode-release-watch.mjs)"
           case "${answer}" in
             current) echo "status=current" >> "${GITHUB_OUTPUT}" ;;
             newer=*)

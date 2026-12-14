@@ -1,3 +1,5 @@
+import { SCHEDULER_LEASE_KEY } from "./opencodeScheduleLease.js";
+
 /**
  * The private SQLite schema the pinned OpenCode runtime's own migrations create, derived from the
  * producer: a fresh admitted server's `opencode.db`, every table (SQLite's internal `sqlite_*` tables
@@ -365,6 +367,32 @@ const OPENCODE_2_5_1_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.fre
   env_secret: "credential",
   space: "unknown-state",
 });
+
+/**
+ * Rows a runtime keeps for its own process, or re-derives at its next start, that a retained copy
+ * drops before its audit; every other row of an `unknown-state` table still refuses the copy, so a
+ * key a new release adds fails the real-binary retention suites at the upgrade, not a customer's
+ * follow-up. Per pinned version, beside that version's schema:
+ * - `automation:leader`: the scheduler lease, Keiko's own hold (`opencodeScheduleLease.ts`) or a
+ *   lease left by an ended process; every checkout writes Keiko's hold afresh;
+ * - `mcp/tools/<digest>` (2.5.1): the cached tool list of an MCP server, listed again when the
+ *   runtime next connects to it;
+ * - space `""`, key `epoch` (2.5.1): the database's sync identity, created again at start.
+ */
+export interface OpenCodeProcessLifetimeRows {
+  readonly kvKeys: readonly string[];
+  readonly kvKeyPrefixes: readonly string[];
+  readonly spaceKeys: readonly { readonly space: string; readonly key: string }[];
+}
+
+export const OPENCODE_PROCESS_LIFETIME_ROWS: Readonly<Record<string, OpenCodeProcessLifetimeRows>> =
+  Object.freeze({
+    "2.5.1": Object.freeze({
+      kvKeys: Object.freeze([SCHEDULER_LEASE_KEY]),
+      kvKeyPrefixes: Object.freeze(["mcp/tools/"]),
+      spaceKeys: Object.freeze([Object.freeze({ space: "", key: "epoch" })]),
+    }),
+  });
 
 export const OPENCODE_PERSISTENCE_TABLE_CLASSES: Readonly<
   Record<string, OpenCodePersistenceTableClasses>

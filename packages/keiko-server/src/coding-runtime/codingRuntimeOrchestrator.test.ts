@@ -13346,6 +13346,40 @@ describe("native session continuity requested by a start", () => {
     ).toContain("HISTORY-CONTEXT");
   });
 
+  // Lab 2026-12-14: a follow-up whose previous session was not kept started fresh without a word.
+  it.each([
+    ["a refused retention", "no-retained-state", "previous-session-not-kept"],
+    ["a changed runtime", "version-changed", "runtime-changed"],
+    ["a changed workspace", "workspace-changed", "workspace-changed"],
+    ["an unusable copy", "integrity-failed", "previous-session-unusable"],
+    ["a forgotten memory", "memory-withdrawn", "memory-changed"],
+    ["memory text it cannot name", "memory-provenance-unknown", "memory-changed"],
+  ] as const)(
+    "tells the person why a follow-up started a fresh session after %s",
+    async (_name, reason, notice) => {
+      const w = world();
+      runtimeSettles(w, { kind: "fresh", reason });
+
+      const started = await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+
+      expect(started).toMatchObject({ snapshot: { freshSessionReason: notice } });
+      expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: notice });
+    },
+  );
+
+  it.each([
+    ["a resumed session", { kind: "resumed" }],
+    ["a session retention switched off", { kind: "fresh", reason: "disabled" }],
+    ["no report at all", undefined],
+  ] as const)("says nothing about the session after %s", async (_name, outcome) => {
+    const w = world();
+    if (outcome !== undefined) runtimeSettles(w, outcome);
+
+    await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+
+    expect(w.f.orchestrator.snapshot().freshSessionReason).toBeUndefined();
+  });
+
   it("replays the inherited conversation of a fork whose runtime could not fork it", async () => {
     const w = world();
     runtimeSettles(w, { kind: "fresh", reason: "no-retained-state" });

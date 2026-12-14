@@ -2044,12 +2044,35 @@ function logFetchCompleted(
   );
 }
 
+// The type requires `log` and `logContext`, but an untyped caller (a `.mjs` script loading the built
+// module) gets no compiler check. Without this guard such a caller fails before sending, with a
+// `TypeError` about reading `correlationId` of `undefined` that names neither the function nor the
+// missing option (#4698 lab). The guard fails closed with the contract instead.
+function assertLoggedFetchOptions(options: unknown): void {
+  const field = (name: string): unknown =>
+    typeof options === "object" && options !== null ? Reflect.get(options, name) : undefined;
+  const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+  const log = field("log");
+  const missing = [
+    isObject(log) && typeof Reflect.get(log, "write") === "function" ? undefined : "log",
+    isObject(field("logContext")) ? undefined : "logContext",
+  ].filter((name) => name !== undefined);
+  if (missing.length > 0) {
+    throw new TypeError(
+      `gatewayFetch requires options.${missing.join(" and options.")}: every outbound request is ` +
+        "logged under the operation that caused it (pass logContext: { correlationId: undefined } " +
+        "when there is none)",
+    );
+  }
+}
+
 // Outcome line for one outbound gateway call, paired with the attempt line above. `errorKind`
 // carries the egress taxonomy code verbatim (`PROXY_BLOCKED_BY_POLICY`, `PROXY_UNREACHABLE`,
 // `TLS_CA_FAILURE`, …), which is how every fail-closed rejection in this module — literal-address
 // policy, DNS-resolved-to-blocked, unpinnable research egress, missing pinned address, oversized
 // CONNECT header — becomes visible without threading a sink through each individual guard.
 export async function gatewayFetch(url: string, options: GatewayFetchOptions): Promise<Response> {
+  assertLoggedFetchOptions(options);
   // `logContext` is separated from the transport options here, once, for two reasons: the sink
   // every line below writes through is bound to its correlation id (see `withCorrelationId`), and
   // the remaining options are the ones that may reach `RequestInit` — a correlation id must never

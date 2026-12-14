@@ -3634,6 +3634,7 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   and readable in the scopes the run's start chose, with Memory on. Otherwise the copy is removed
   and the run starts a fresh session with the task's history context (`memory-withdrawn`,
   `memory-provenance-unknown`; an entry retained before provenance existed counts as unknown).
-  Forget and opt-out win over continuity. The run's memory list carries `freshContext`, and the
-  Workbench shows a calm notice that the task continues with fresh context. A follow-up inside a
-  session that is still running is not re-seeded; the check applies where a session is continued.
+  Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
+  `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
+  context notice. A follow-up inside a session that is still running is not re-seeded; the check
+  applies where a session is continued.

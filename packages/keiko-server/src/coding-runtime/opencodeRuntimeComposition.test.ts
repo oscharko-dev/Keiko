@@ -13556,10 +13556,8 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     function memoryWorld(holds: boolean): {
       readonly world: ReturnType<typeof continuedWorld>;
       readonly asked: (readonly MemoryScope[])[];
-      readonly fresh: string[];
     } {
       const asked: (readonly MemoryScope[])[] = [];
-      const fresh: string[] = [];
       const world = continuedWorld({
         ...(holds ? {} : { sessions: [], messages: [] }),
         checkout: {
@@ -13577,16 +13575,13 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
           asked.push(scopes);
           return holds;
         },
-        continuedFresh: (runId): void => {
-          fresh.push(runId);
-        },
       });
       world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
-      return { world, asked, fresh };
+      return { world, asked };
     }
 
     it("continues while it holds and retains it together with what the run received", async () => {
-      const { world, asked, fresh } = memoryWorld(true);
+      const { world, asked } = memoryWorld(true);
       const fixture = await startBridgeFixture(facade(), undefined, {
         ...tools,
         continuity: { ...world.continuity, memoryScopes: [scope] },
@@ -13595,7 +13590,6 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       await fixture.runtime.manager.stop(FIXTURE_RUN_ID, "succeeded");
 
       expect(asked).toEqual([[scope]]);
-      expect(fresh).toEqual([]);
       expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({ kind: "resumed" });
       expect(world.calls.retains[0]?.memoryProvenance).toEqual({
         memories: [held, received],
@@ -13603,16 +13597,15 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       });
     });
 
-    it("starts fresh when it no longer holds, and the run's memory list says so", async () => {
+    it("starts fresh when it no longer holds, and says so", async () => {
       const activityLog = createBufferedServerLogSink();
-      const { world, fresh } = memoryWorld(false);
+      const { world } = memoryWorld(false);
       const fixture = await startBridgeFixture(facade(), undefined, {
         ...tools,
         continuity: { ...world.continuity, memoryScopes: [scope] },
         activityLog,
       });
       try {
-        expect(fresh).toEqual([FIXTURE_RUN_ID]);
         expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({
           kind: "fresh",
           reason: "memory-withdrawn",

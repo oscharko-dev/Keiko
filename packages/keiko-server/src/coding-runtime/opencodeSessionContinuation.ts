@@ -219,7 +219,6 @@ function continuableMemory(
   const refusal = memoryContinuationRefusal(memory, provenance, context.memoryScopes ?? []);
   if (refusal === undefined && provenance !== undefined) return provenance;
   rmSync(runtimeDatabasePath(location.runRoot), { force: true });
-  memory?.continuedFresh(location.runId);
   recordFallBack(context, location, intent, refusal ?? "memory-provenance-unknown");
   return undefined;
 }

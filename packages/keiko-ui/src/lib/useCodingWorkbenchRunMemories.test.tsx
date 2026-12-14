@@ -411,18 +411,6 @@ describe("useCodingWorkbenchRunMemories", () => {
     const { result } = renderHook(() =>
       useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "running|" }),
     );
-    await waitFor(() =>
-      expect(result.current).toEqual({ memories: [PRETTIER], partial: true, freshContext: false }),
-    );
-  });
-
-  it("passes on that the run continued with fresh context, even with no memory listed", async () => {
-    fetchMock.mockResolvedValueOnce({ session: "active", memories: [], freshContext: true });
-    const { result } = renderHook(() =>
-      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "running|" }),
-    );
-    await waitFor(() =>
-      expect(result.current).toEqual({ memories: [], partial: false, freshContext: true }),
-    );
+    await waitFor(() => expect(result.current).toEqual({ memories: [PRETTIER], partial: true }));
   });
 });

@@ -4,6 +4,7 @@
 // catalog. The drivers that call them are exercised end to end by `coding-workbench-lab-cli`.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import {
   MODES,
   TERMINAL_STATES,
   UsageError,
+  callJson,
   approvalPolicyLine,
   approvalPolicyText,
   assertCheckoutSelected,
@@ -525,5 +527,38 @@ describe("a repository path that does not exist yet", () => {
     const parent = mkdtempSync(join(tmpdir(), "keiko-lab-missing-"));
     TEMP_DIRECTORIES.push(parent);
     expect(() => labRepositoryPath(join(parent, "nope"), {})).toThrow(/is not a lab repository/u);
+  });
+});
+
+describe("a JSON request with an explicit whole-request deadline", () => {
+  it("goes through the logged gateway transport and returns the loopback server's answer", async () => {
+    const server = createServer((request, response) => {
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "x-keiko-correlation-id": "lab-correlation",
+      });
+      response.end(JSON.stringify({ method: request.method, path: request.url }));
+    });
+    await new Promise((settle) => server.listen(0, "127.0.0.1", settle));
+    try {
+      const { port } = server.address();
+      const answer = await callJson(
+        `http://127.0.0.1:${String(port)}`,
+        {},
+        "GET",
+        "/api/health",
+        undefined,
+        {
+          timeoutMs: 5_000,
+        },
+      );
+      expect(answer).toEqual({
+        status: 200,
+        json: { method: "GET", path: "/api/health" },
+        correlationId: "lab-correlation",
+      });
+    } finally {
+      await new Promise((settle) => server.close(settle));
+    }
   });
 });

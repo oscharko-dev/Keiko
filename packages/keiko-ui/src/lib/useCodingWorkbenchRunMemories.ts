@@ -18,15 +18,9 @@ export interface CodingWorkbenchRunMemoriesView {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   /** The run used more memories than the server keeps for it: the list is not the whole count. */
   readonly partial: boolean;
-  /** The run continued its task with a fresh session because earlier memory text could not. */
-  readonly freshContext: boolean;
 }
 
-const NONE: CodingWorkbenchRunMemoriesView = Object.freeze({
-  memories: [],
-  partial: false,
-  freshContext: false,
-});
+const NONE: CodingWorkbenchRunMemoriesView = Object.freeze({ memories: [], partial: false });
 
 /**
  * How often a displayed list is confirmed again with the server. A change made in another tab or
@@ -239,11 +233,7 @@ async function readRunMemories(
       () => fetchCodingWorkbenchRunMemories(runId, { signal }),
       signal,
     );
-    return {
-      memories: payload.memories ?? [],
-      partial: payload.partial === true,
-      freshContext: payload.freshContext === true,
-    };
+    return { memories: payload.memories ?? [], partial: payload.partial === true };
   } catch (error) {
     if (superseded.aborted) return undefined;
     reportClientDiagnostic(`[keiko] run memories read failed: ${clientErrorSummary(error)}`, {

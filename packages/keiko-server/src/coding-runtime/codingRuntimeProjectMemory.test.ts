@@ -316,21 +316,6 @@ describe("whether a retained session's memory text still holds", () => {
     });
     expect(port.memoriesUsedInRun?.("run-unnamed").memories).toEqual([]);
   });
-
-  it("tells the run's memory list that it continued with fresh context, even with Memory off", () => {
-    let enabled = true;
-    const port = portFor(vaultWithProjectFact("/repo"), () => enabled);
-    expect(port.memoriesUsedInRun?.("run-fresh")).toEqual({ memories: [], partial: false });
-    port.sessionContinuity?.continuedFresh("run-fresh");
-    expect(port.memoriesUsedInRun?.("run-fresh")).toEqual({
-      memories: [],
-      partial: false,
-      freshContext: true,
-    });
-    enabled = false;
-    expect(port.memoriesUsedInRun?.("run-fresh")).toMatchObject({ freshContext: true });
-    expect(port.memoriesUsedInRun?.("another-run")).not.toHaveProperty("freshContext");
-  });
 });
 
 describe("CodingRunMemoryLedger", () => {
@@ -477,14 +462,6 @@ describe("CodingRunMemoryLedger", () => {
     ledger.forget("dropped-1024");
     expect(ledger.provenance("dropped-0")).toEqual({ memories: [], complete: false });
     expect(ledger.provenance("never-seen")).toEqual({ memories: [], complete: false });
-  });
-
-  it("keeps how many runs continued fresh bounded, the oldest giving way", () => {
-    const ledger = new CodingRunMemoryLedger();
-    for (let run = 0; run <= 256; run += 1) ledger.markContinuedFresh(`run-${String(run)}`);
-    expect(ledger.continuedFresh("run-0")).toBe(false);
-    expect(ledger.continuedFresh("run-1")).toBe(true);
-    expect(ledger.continuedFresh("run-256")).toBe(true);
   });
 
   it("drops the least recently used run only past the hard ceiling of 256", () => {

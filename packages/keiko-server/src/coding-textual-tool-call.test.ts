@@ -311,6 +311,72 @@ describe("a discarded response that already carries discarded attempts", () => {
   });
 });
 
+describe("tool-shaped markup the answer quotes as code", () => {
+  it.each([
+    ["an inline code span", 'Write `<shell command="ls" />` to list files.'],
+    ["an inline code span that is the whole answer", '`<shell command="ls" />`'],
+    ["an inline code span around an element body", "`<edit><path>a.ts</path></edit>`"],
+    ["a double-backtick code span", 'Use ``<shell command="ls" />`` here.'],
+    ["a tilde fence", '~~~\n<shell command="ls" />\n~~~'],
+    [
+      "a tilde fence around a long element",
+      '~~~\n<shell command="npm run test --workspace @oscharko-dev/keiko-server" />\n~~~',
+    ],
+    ["an unclosed tilde fence", '~~~xml\n<shell command="ls" />'],
+    [
+      "an indented tilde fence",
+      '   ~~~~\n<shell command="npm run test --workspace @oscharko-dev/keiko-server" />\n   ~~~~',
+    ],
+    ["a JSON example in a tilde fence", '~~~\n{"name":"shell","arguments":{}}\n~~~'],
+  ])("is never a call inside %s", (_label, text) => {
+    expect(detectTextualToolCall(text, TOOLS)).toBeUndefined();
+  });
+
+  // #4698 review (4908304505): CommonMark code spans may cross a line break inside their
+  // paragraph and pair runs of equal length, so a multi-line inline example stays literal.
+  it("keeps a multi-line inline code example literal, by CommonMark's span rules", () => {
+    for (const answer of [
+      '`\n<shell command="npm test --workspace keiko" />\n`',
+      'Write it as `<shell\ncommand="npm test --workspace keiko" />` in the prompt.',
+      'Use ``<shell command="a`b" />`` with a backtick inside.',
+      'Run:\n```bash\n~~~\n```\nand `<shell\ncommand="ls" />` is the shape.',
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+  });
+
+  it("still detects a bare call and a triple-backtick tool fence beside quoted code", () => {
+    expect(detectTextualToolCall('<shell command="ls" />', TOOLS)).toBe("named-element");
+    expect(
+      detectTextualToolCall('`ls`\n<shell command="npm test --workspace keiko" />', TOOLS),
+    ).toBe("named-element");
+    // Backticks in other paragraphs pair with nothing across the blank lines.
+    expect(
+      detectTextualToolCall('`\n\n<shell command="npm test --workspace keiko" />\n\n`', TOOLS),
+    ).toBe("named-element");
+    // A backtick fence's tilde line opens nothing, so the call after the fence still counts.
+    expect(
+      detectTextualToolCall(
+        '```\n~~~\n```\n<shell command="npm test --workspace keiko-server --run all" />',
+        TOOLS,
+      ),
+    ).toBe("named-element");
+    // A backtick run without a partner of its length is literal and quotes nothing.
+    expect(
+      detectTextualToolCall('``\n<shell command="npm test --workspace keiko-server" />\n`', TOOLS),
+    ).toBe("named-element");
+    expect(
+      detectTextualToolCall(
+        '~~~\nls\n~~~\n<shell command="npm test --workspace keiko-server" />',
+        TOOLS,
+      ),
+    ).toBe("named-element");
+    expect(
+      detectTextualToolCall('```\n{"name":"edit","arguments":{"path":"a.ts"}}\n```', TOOLS),
+    ).toBe("json-call");
+  });
+});
+
 describe("LiveTextHold", () => {
   it("holds an answer that begins with a tag naming an advertised tool", () => {
     const hold = new LiveTextHold(true, TOOLS);
@@ -319,6 +385,23 @@ describe("LiveTextHold", () => {
     expect(hold.isHolding).toBe(true);
     expect(hold.release()).toBe('<shell command="x" />');
     expect(hold.push("later")).toBe("later");
+  });
+
+  it("holds a chat template's turn token written on the same line as the call", () => {
+    for (const token of ["<tool_call|>", "<|tool_call>"]) {
+      const hold = new LiveTextHold(true, TOOLS);
+      expect(hold.push(`${token}<shell command="ls" />`)).toBe("");
+      expect(hold.isHolding).toBe(true);
+    }
+    const split = new LiveTextHold(true, TOOLS);
+    expect(split.push("<tool_")).toBe("");
+    expect(split.push('call|><shell command="ls" />')).toBe("");
+    expect(split.isHolding).toBe(true);
+    const pipeFirst = new LiveTextHold(true, TOOLS);
+    expect(pipeFirst.push("<|")).toBe("");
+    expect(pipeFirst.isHolding).toBe(false);
+    expect(pipeFirst.push('tool_call><shell command="ls" />')).toBe("");
+    expect(pipeFirst.isHolding).toBe(true);
   });
 
   it("holds the observed plan-then-call answer and a wrapper tag from the first character", () => {

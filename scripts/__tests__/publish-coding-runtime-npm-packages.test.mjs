@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_RUNTIME_RELEASES_FILE,
   main,
+  packingBuild,
   provideApprovedSourceCommits,
   publishCodingRuntimePackages,
   publishRuntime,
@@ -27,6 +28,7 @@ const OIDC = {
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: "t",
 };
 const HELPER_COMMIT = "a".repeat(40);
+const SHIPPING = "b".repeat(40);
 // The approval compiled into the checkout, and a checkout that already holds its helper commit.
 const APPROVED = {
   loadApproval: () => Promise.resolve({ helperSourceCommit: HELPER_COMMIT }),
@@ -53,6 +55,7 @@ function pinned(assetDir, target, bytes) {
   return {
     name,
     opencodeVersion: OPENCODE,
+    provenance: "compiled",
     tarball,
     sizeBytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -94,6 +97,8 @@ describe("coding-runtime package publisher", () => {
       { ...entry, sizeBytes: 0 },
       { ...entry, opencodeVersion: undefined },
       { ...entry, opencodeVersion: "latest" },
+      { ...entry, provenance: undefined },
+      { ...entry, provenance: "unsigned" },
     ]) {
       const releases = { [VERSION]: { "macos-arm64": broken } };
       expect(() => reviewedRelease({ schemaVersion: 1, releases }, VERSION)).toThrow("malformed");
@@ -155,6 +160,180 @@ describe("coding-runtime package publisher", () => {
         verifyCandidate: vi.fn(() => Promise.resolve()),
       }),
     ).rejects.toThrow("does not carry the pinned OpenCode version");
+  });
+
+  // #4698 review: the reviewed entry's provenance must match what the package's receipt proves.
+  it("refuses a verified tarball whose receipt and reviewed entry disagree on a signed approval", async () => {
+    const deps = { run: vi.fn(), verifyCandidate: vi.fn(() => Promise.resolve()) };
+    const assetDir = scratch();
+    const entry = { target: "macos-arm64", ...pinned(assetDir, "macos-arm64", Buffer.from("a")) };
+    await expect(
+      verifyDownloadedRuntime({ ...entry, provenance: "signed" }, VERSION, assetDir, deps),
+    ).rejects.toThrow("receipt is compiled, but the reviewed entry is not");
+    writeFileSync(
+      join(assetDir, receiptAssetName(entry.tarball)),
+      `${JSON.stringify({ opencode: { version: OPENCODE }, signedApproval: { keyId: "k" } })}\n`,
+    );
+    await expect(verifyDownloadedRuntime(entry, VERSION, assetDir, deps)).rejects.toThrow(
+      "receipt is signed, but the reviewed entry is not",
+    );
+    await expect(
+      verifyDownloadedRuntime({ ...entry, provenance: "signed" }, VERSION, assetDir, {
+        ...deps,
+        trustedKeyIds: ["k"],
+      }),
+    ).resolves.toBe(join(assetDir, entry.tarball));
+  });
+
+  // #4698 review (4908558284): the key withdrawal policy stays this checkout's, even where the
+  // shipping build that verified the package still trusts the key.
+  it("refuses a signed package whose key this checkout no longer trusts", async () => {
+    const assetDir = scratch();
+    const entry = { target: "macos-arm64", ...pinned(assetDir, "macos-arm64", Buffer.from("a")) };
+    writeFileSync(
+      join(assetDir, receiptAssetName(entry.tarball)),
+      `${JSON.stringify({ opencode: { version: OPENCODE }, signedApproval: { keyId: "k" } })}\n`,
+    );
+    const signed = { ...entry, provenance: "signed", shippingCommit: SHIPPING };
+    const deps = { run: vi.fn(), verifyCandidate: vi.fn(() => Promise.resolve()) };
+    for (const trustedKeyIds of [undefined, [], ["other"]]) {
+      await expect(
+        verifyDownloadedRuntime(signed, VERSION, assetDir, { ...deps, trustedKeyIds }),
+      ).rejects.toThrow("signed by a key this checkout does not trust");
+    }
+  });
+
+  // #4698 review (4908558284): a signed version is verified under the shipping build that
+  // qualified and packed it, not under the pin `dev` compiles by the time it is published.
+  it("names the shipping build of a signed version and refuses a mixed or incomplete register", () => {
+    const assetDir = scratch();
+    const arm64 = pinned(assetDir, "macos-arm64", Buffer.from("arm64"));
+    const x64 = pinned(assetDir, "macos-x64", Buffer.from("x64"));
+    const signed = { provenance: "signed", shippingCommit: SHIPPING };
+    const read = (entries) =>
+      reviewedRelease({ schemaVersion: 1, releases: { [VERSION]: entries } }, VERSION);
+    expect(
+      read({ "macos-arm64": { ...arm64, ...signed }, "macos-x64": { ...x64, ...signed } }),
+    ).toHaveLength(2);
+    expect(() => read({ "macos-arm64": { ...arm64, provenance: "signed" } })).toThrow("malformed");
+    expect(() => read({ "macos-arm64": { ...arm64, shippingCommit: SHIPPING } })).toThrow(
+      "malformed",
+    );
+    expect(() => read({ "macos-arm64": { ...arm64, ...signed, shippingCommit: "abc" } })).toThrow(
+      "malformed",
+    );
+    expect(() => read({ "macos-arm64": { ...arm64, ...signed }, "macos-x64": x64 })).toThrow(
+      "more than one packing build",
+    );
+    expect(() =>
+      read({
+        "macos-arm64": { ...arm64, ...signed },
+        "macos-x64": { ...x64, ...signed, shippingCommit: "c".repeat(40) },
+      }),
+    ).toThrow("more than one packing build");
+  });
+
+  it("verifies a signed version only with the reviewed, unmodified shipping build of dev's history", async () => {
+    const entries = [{ provenance: "signed", shippingCommit: SHIPPING }];
+    const build = { verifyCodingRuntimeNpmCandidate: vi.fn(), loadRuntimeApproval: vi.fn() };
+    const answers = (overrides = {}) => {
+      const calls = [];
+      const gitAnswer = (cwd, args) => {
+        calls.push([cwd, args.join(" ")]);
+        const key = args[0];
+        return (
+          overrides[key] ??
+          { "rev-parse": { status: 0, stdout: SHIPPING } }[key] ?? { status: 0, stdout: "" }
+        );
+      };
+      return { calls, gitAnswer };
+    };
+    const importBuild = vi.fn(() => Promise.resolve(build));
+    const ok = answers();
+    await expect(
+      packingBuild({
+        root: "/dev",
+        entries,
+        shippingRoot: "/ship",
+        deps: { gitAnswer: ok.gitAnswer, importBuild },
+      }),
+    ).resolves.toBe(build);
+    expect(importBuild.mock.calls[0][0].href).toMatch(
+      /\/ship\/scripts\/build-coding-runtime-npm-package\.mjs$/u,
+    );
+    expect(ok.calls).toContainEqual(["/dev", `merge-base --is-ancestor ${SHIPPING} HEAD`]);
+
+    const refusals = [
+      [{ "rev-parse": { status: 0, stdout: "d".repeat(40) } }, "is not the reviewed commit"],
+      [
+        { status: { status: 0, stdout: " M scripts/build-coding-runtime-npm-package.mjs" } },
+        "modified tracked files",
+      ],
+      [{ "merge-base": { status: 1, stdout: "" } }, "not in this checkout's reviewed history"],
+    ];
+    for (const [override, message] of refusals) {
+      const { gitAnswer } = answers(override);
+      await expect(
+        packingBuild({
+          root: "/dev",
+          entries,
+          shippingRoot: "/ship",
+          deps: { gitAnswer, importBuild },
+        }),
+      ).rejects.toThrow(message);
+    }
+    await expect(packingBuild({ root: "/dev", entries, deps: { importBuild } })).rejects.toThrow(
+      "needs the shipping build",
+    );
+    await expect(
+      packingBuild({ root: "/dev", entries: [{ provenance: "compiled" }], shippingRoot: "/ship" }),
+    ).rejects.toThrow("verified by this checkout");
+    expect(importBuild).toHaveBeenCalledOnce();
+  });
+
+  it("publishes a signed version with the shipping build's verifier and approvals", async () => {
+    const assetDir = scratch();
+    const signed = { provenance: "signed", shippingCommit: SHIPPING };
+    const arm64 = { ...pinned(assetDir, "macos-arm64", Buffer.from("arm64")), ...signed };
+    writeFileSync(
+      join(assetDir, receiptAssetName(arm64.tarball)),
+      `${JSON.stringify({ opencode: { version: OPENCODE }, signedApproval: { keyId: "k" } })}\n`,
+    );
+    const root = reviewedRoot({ "macos-arm64": arm64 });
+    const build = {
+      verifyCodingRuntimeNpmCandidate: vi.fn(() => Promise.resolve()),
+      loadRuntimeApproval: vi.fn(() => Promise.resolve({ helperSourceCommit: HELPER_COMMIT })),
+    };
+    const gitAnswer = (_cwd, args) =>
+      args[0] === "rev-parse" ? { status: 0, stdout: SHIPPING } : { status: 0, stdout: "" };
+    const lines = [];
+    const code = await main(["--verify-only", VERSION, assetDir, "--shipping-root", "/ship"], {
+      root,
+      env: {},
+      write: { log: (line) => lines.push(line), error: vi.fn() },
+      deps: {
+        git: () => 0,
+        run: vi.fn(),
+        gitAnswer,
+        importBuild: () => Promise.resolve(build),
+        trustedKeyIds: ["k"],
+      },
+    });
+    expect(code).toBe(0);
+    expect(lines).toHaveLength(1);
+    expect(build.verifyCodingRuntimeNpmCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ target: "macos-arm64", version: VERSION }),
+    );
+    expect(build.loadRuntimeApproval).toHaveBeenCalledWith("macos-arm64");
+
+    const printed = [];
+    await expect(
+      main(["--shipping-commit", VERSION], {
+        root,
+        write: { log: (l) => printed.push(l), error: vi.fn() },
+      }),
+    ).resolves.toBe(0);
+    expect(printed).toEqual([SHIPPING]);
   });
 
   it("answers what npm holds, nothing for an unpublished version, and fails on anything else", () => {
@@ -374,10 +553,21 @@ describe("coding-runtime publisher command line", () => {
   it("prints a usage line for missing or surplus arguments and starts nothing", async () => {
     const errors = [];
     const write = { log: vi.fn(), error: (line) => errors.push(line) };
-    for (const argv of [[], ["1.1.4"], ["--verify-only", "1.1.4"], ["1.1.4", "dir", "more"]]) {
+    const malformed = [
+      [],
+      ["1.1.4"],
+      ["--verify-only", "1.1.4"],
+      ["1.1.4", "dir", "more"],
+      ["1.1.4", "dir", "--shipping-root"],
+      ["1.1.4", "dir", "--other", "x"],
+      ["1.1.4", "dir", "--shipping-root", "x", "y"],
+      ["--shipping-commit"],
+      ["--shipping-commit", "1.1.4", "x"],
+    ];
+    for (const argv of malformed) {
       await expect(main(argv, { write, env: {} })).resolves.toBe(2);
     }
-    expect(errors).toHaveLength(4);
+    expect(errors).toHaveLength(malformed.length);
     expect(errors[0]).toContain("--verify-only");
   });
 

@@ -35,12 +35,12 @@ import { createCodingToolNativeEffectFacet } from "./codingToolNativeEffect.js";
 import { parseOpenCodeNativePolicyRequest } from "./opencodeNativePolicy.js";
 import { awaitOpenCodeNativePlugins } from "./opencodeNativePluginReadiness.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime negative controls for the native profile (#3897 review): a repository must
@@ -918,7 +918,7 @@ async function withRun(
   );
   try {
     const service = serviceAt(await childEndpoint(launched.child), launched.password);
-    expect((await service.client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(service.client);
     const session = await service.client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     await body({ fixture, gateway, evil, facade, service, sessionId: session.id });

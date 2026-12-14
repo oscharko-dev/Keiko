@@ -19922,6 +19922,18 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "approvalSha256",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "keyId",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -19934,7 +19946,7 @@
               "required": false
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

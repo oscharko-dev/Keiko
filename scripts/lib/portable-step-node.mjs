@@ -169,7 +169,7 @@ export function stepNodeToolProvenance(tool) {
   };
 }
 
-/** The reviewed Windows runtime package that carries the approved OpenCode, newest first. */
+/** The reviewed, compiled Windows runtime package that carries the approved OpenCode, newest first. */
 export function selectStepNodePackage(document, openCodeVersion) {
   const versions = Object.keys(document?.releases ?? {})
     .map((version) => ({ version, parsed: parseStableVersion(version) }))
@@ -179,7 +179,9 @@ export function selectStepNodePackage(document, openCodeVersion) {
     const entry = reviewedRelease(document, version).find(
       (candidate) =>
         candidate.target === STEP_NODE_PLATFORM_TARGET &&
-        candidate.opencodeVersion === openCodeVersion,
+        candidate.opencodeVersion === openCodeVersion &&
+        // A build stages from the package of its own compiled pin, never a signed one (#4698).
+        candidate.provenance === "compiled",
     );
     if (entry === undefined) continue;
     // The name becomes a cache path and a release asset name: one plain file name only.

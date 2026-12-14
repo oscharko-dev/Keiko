@@ -1,18 +1,26 @@
 // Read-only report of what an OpenCode upgrade changes for Keiko. It fetches the two tagged protocol
 // schemas, source trees and release notes, reuses the server's own projection and inventory diffs,
 // and prints the facts the upgrade runbook asks for, including the ready-to-paste pin entry.
-// It writes nothing and needs a prior `npm run build:packages`. With `--watch` it only answers
-// whether upstream published a release newer than the current pin (the weekly OpenCode watch lane);
-// that answer needs neither an install nor a build.
+// It writes nothing and needs a prior `npm run build:packages`. Whether upstream published a release
+// newer than the pin is answered by scripts/opencode-release-watch.mjs, which needs neither an install
+// nor a build.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { fileURLToPath, URL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-/**
- * The server's own protocol projection and inventory diffs, loaded only for a detailed report: the
- * watch answer needs only the pin file and the upstream release list, so it runs without an
- * install or a build (#4698 review).
- */
+import {
+  API_BASE,
+  PINS,
+  RAW_BASE,
+  VERSION_PATTERN,
+  compareVersions,
+  fetchJson,
+  fetchText,
+  request,
+} from "./lib/opencode-upstream.mjs";
+
+export { RELEASE_PAGE_LIMIT, newerUpstreamRelease, watchAnswer } from "./lib/opencode-upstream.mjs";
+
+/** The server's own protocol projection and inventory diffs, from the built packages. */
 async function serverModules() {
   const [surface, inventory] = await Promise.all([
     import("../packages/keiko-server/dist/coding-runtime/opencodeProtocolSurface.js"),
@@ -21,15 +29,6 @@ async function serverModules() {
   return { ...surface, ...inventory };
 }
 
-const PINS = JSON.parse(
-  readFileSync(
-    new URL("../packages/keiko-contracts/src/opencode-runtime-pins.json", import.meta.url),
-    "utf8",
-  ),
-);
-const API_BASE = `https://api.github.com/repos/${PINS.upstream.owner}/${PINS.upstream.repository}`;
-const RAW_BASE = `https://raw.githubusercontent.com/${PINS.upstream.owner}/${PINS.upstream.repository}`;
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
 /** Source areas where a change usually needs a Keiko decision; everything else is listed by count. */
 const WATCHED_SOURCES = Object.freeze([
@@ -39,12 +38,6 @@ const WATCHED_SOURCES = Object.freeze([
   ["Provider plugins", /^packages\/core\/src\/plugin\/provider\/[^/]+(?:\/index)?\.ts$/u],
   ["Configuration schema", /^packages\/schema\/src\/config\/[^/]+\.ts$/u],
 ]);
-
-function compareVersions(left, right) {
-  const a = left.split(".").map(Number);
-  const b = right.split(".").map(Number);
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-}
 
 /** The versions after `from` up to and including `to`, oldest first. */
 export function versionsBetween(tags, from, to) {
@@ -252,24 +245,6 @@ export function renderUpgradeReport(input) {
   ].join("\n");
 }
 
-function requestHeaders(token) {
-  return {
-    Accept: "application/vnd.github+json",
-    ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
-  };
-}
-
-const request = (deps, url) => deps.fetchFn(url, { headers: requestHeaders(deps.token) });
-
-async function fetched(deps, url) {
-  const response = await request(deps, url);
-  if (!response.ok) throw new Error(`${url} answered ${String(response.status)}`);
-  return response;
-}
-
-const fetchJson = async (deps, url) => (await fetched(deps, url)).json();
-const fetchText = async (deps, url) => (await fetched(deps, url)).text();
-
 async function tagFacts(deps, version, server) {
   const tag = `v${version}`;
   const [schemaText, commit, tree] = await Promise.all([
@@ -344,56 +319,10 @@ export async function buildUpgradeReport(to, deps) {
   });
 }
 
-const RELEASES_PER_PAGE = 100;
-// Upstream lists a few hundred releases; a listing longer than this is not read as complete.
-export const RELEASE_PAGE_LIMIT = 20;
-
-/**
- * Every upstream release, page by page. A page shorter than a full one ends the listing; a listing
- * still full at the page limit, or a page that is not a list, fails the run, so an incomplete
- * listing is never read as "current".
- */
-async function allReleases(deps) {
-  const releases = [];
-  for (let page = 1; page <= RELEASE_PAGE_LIMIT; page += 1) {
-    const url = `${API_BASE}/releases?per_page=${String(RELEASES_PER_PAGE)}&page=${String(page)}`;
-    const entries = await fetchJson(deps, url);
-    if (!Array.isArray(entries)) throw new Error(`${url} did not answer a release list`);
-    releases.push(...entries);
-    if (entries.length < RELEASES_PER_PAGE) return releases;
-  }
-  throw new Error(
-    `upstream lists more than ${String(RELEASE_PAGE_LIMIT * RELEASES_PER_PAGE)} releases; the listing is incomplete`,
-  );
-}
-
-/**
- * The newest published upstream release when it is newer than the current pin, else `undefined`.
- * Drafts and prereleases never count, and the highest version wins: GitHub's "latest" is the most
- * recently created release, which a backport on an older line would take.
- */
-export async function newerUpstreamRelease(deps, current = PINS.pins[0].version) {
-  const releases = await allReleases(deps);
-  const versions = releases
-    .filter((release) => release?.draft === false && release.prerelease === false)
-    .map((release) => String(release.tag_name ?? "").replace(/^v/u, ""))
-    .filter((version) => VERSION_PATTERN.test(version))
-    .sort(compareVersions);
-  const newest = versions.at(-1);
-  if (newest === undefined) throw new Error("upstream lists no published release version");
-  return compareVersions(newest, current) > 0 ? newest : undefined;
-}
-
-/** The watch lane's one-line answer: `current`, or `newer=<version>`. */
-export async function watchAnswer(deps, current = PINS.pins[0].version) {
-  const newer = await newerUpstreamRelease(deps, current);
-  return newer === undefined ? "current" : `newer=${newer}`;
-}
-
 function parseTarget(argv) {
   const [flag, value, ...rest] = argv;
   if (flag !== "--to" || value === undefined || rest.length > 0) {
-    throw new Error("usage: node scripts/opencode-upgrade-report.mjs --to <version> | --watch");
+    throw new Error("usage: node scripts/opencode-upgrade-report.mjs --to <version>");
   }
   const version = value.replace(/^v/u, "");
   if (!VERSION_PATTERN.test(version)) throw new Error("--to must be a release version");
@@ -406,12 +335,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       fetchFn: globalThis.fetch,
       token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
     };
-    const argv = process.argv.slice(2);
-    if (argv.length === 1 && argv[0] === "--watch") {
-      process.stdout.write(`${await watchAnswer(deps)}\n`);
-    } else {
-      process.stdout.write(await buildUpgradeReport(parseTarget(argv), deps));
-    }
+    process.stdout.write(await buildUpgradeReport(parseTarget(process.argv.slice(2)), deps));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

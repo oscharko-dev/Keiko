@@ -400,7 +400,6 @@ const WORKSPACE_SCOPE: MemoryScope = { kind: "workspace", workspaceId: "workspac
 interface MemoryFake {
   readonly memory: SessionMemoryContinuity;
   readonly asked: { memories: readonly RetainedMemoryUse[]; scopes: readonly MemoryScope[] }[];
-  readonly fresh: string[];
 }
 
 function memoryFake(
@@ -408,17 +407,14 @@ function memoryFake(
   provenance: RetainedMemoryProvenance = { memories: [], complete: true },
 ): MemoryFake {
   const asked: MemoryFake["asked"] = [];
-  const fresh: string[] = [];
   return {
     asked,
-    fresh,
     memory: {
       provenanceOf: () => provenance,
       holds: (memories, scopes): boolean => {
         asked.push({ memories, scopes });
         return holds;
       },
-      continuedFresh: (runId) => fresh.push(runId),
     },
   };
 }
@@ -459,7 +455,6 @@ describe("continuing a retained session only while its memory text still holds",
 
     expect(result).toMatchObject({ sessionId: SESSION, memoryProvenance: holding });
     expect(fake.asked).toEqual([{ memories: [USED], scopes: [WORKSPACE_SCOPE] }]);
-    expect(fake.fresh).toEqual([]);
     expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(true);
     expect(lines(h)).toEqual([]);
   });
@@ -482,7 +477,6 @@ describe("continuing a retained session only while its memory text still holds",
 
     expect(result).toBeUndefined();
     expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
-    expect(fake?.fresh ?? [RUN]).toEqual([RUN]);
     expect(h.outcomes).toEqual([{ kind: "fresh", reason: "memory-withdrawn" }]);
     expect(lines(h)).toMatchObject([
       { action: "resume", outcome: "fresh", reason: "memory-withdrawn" },
@@ -500,7 +494,6 @@ describe("continuing a retained session only while its memory text still holds",
     expect(result).toBeUndefined();
     expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
     expect(fake.asked).toEqual([]);
-    expect(fake.fresh).toEqual([RUN]);
     expect(h.outcomes).toEqual([{ kind: "fresh", reason: "memory-provenance-unknown" }]);
   });
 

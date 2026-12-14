@@ -141,6 +141,11 @@ export function codingWakeCapacityBlock(
 
 export interface CodingScheduledWakesOptions {
   readonly store: () => RetainedSessionStore | undefined;
+  /**
+   * The exact OpenCode version this process activated; `undefined` without one. Only entries
+   * retained under it can be due ({@link listRetainedSchedules}), the same rule the checkout uses.
+   */
+  readonly runtimeVersion: string | undefined;
   readonly host: ScheduledWakeHost | ScheduledWakeHosts;
   /** Process-wide task claim, including admission before a run is visible in its Workbench. */
   readonly taskAdmissionPending?: ((taskId: string) => boolean) | undefined;
@@ -829,7 +834,7 @@ export class CodingScheduledWakes {
    */
   private readTask(store: RetainedSessionStore, taskId: string): RetainedTaskSchedules | undefined {
     try {
-      const listed = listRetainedSchedules(store, taskId);
+      const listed = listRetainedSchedules(store, taskId, this.options.runtimeVersion);
       this.unreadable.delete(taskId);
       return listed;
     } catch (error) {
@@ -1011,7 +1016,7 @@ export class CodingScheduledWakes {
 
   /** An unresolved retention can delay only a later wake of the same task. */
   private settlePending(store: RetainedSessionStore, pending: PendingWake): void {
-    const listed = listRetainedSchedules(store, pending.taskId);
+    const listed = listRetainedSchedules(store, pending.taskId, this.options.runtimeVersion);
     const elapsed = this.now() - pending.startedAtMs;
     // A continuation can replace the entry before this tick. Only the wake's own copy is proof.
     if (listed?.retainedByRunId !== pending.runId) {
@@ -1143,7 +1148,14 @@ export class CodingScheduledWakes {
       this.heldElsewhere(taskId)
     )
       return { ok: false, reason: "run-active" };
-    return controlRetainedSchedule(store, taskId, scheduleId, "pause", this.now());
+    return controlRetainedSchedule(
+      store,
+      taskId,
+      scheduleId,
+      "pause",
+      this.now(),
+      this.options.runtimeVersion,
+    );
   }
 
   private applyDeferredPauses(): void {
@@ -1204,7 +1216,8 @@ export class CodingScheduledWakes {
       control,
     );
     const read = live === LIVE_READ_FAILED ? undefined : live;
-    const rows = read ?? listRetainedSchedules(store, taskId)?.schedules ?? [];
+    const rows =
+      read ?? listRetainedSchedules(store, taskId, this.options.runtimeVersion)?.schedules ?? [];
     return {
       rows,
       counts: live === LIVE_READ_FAILED ? undefined : runCountsOf(rows),
@@ -1346,7 +1359,14 @@ export class CodingScheduledWakes {
     if (live && control.blocked() === "undo-window") return { ok: false, reason: "undo-window" };
     if (live || this.taskReserved(taskId) || this.heldElsewhere(taskId))
       return { ok: false, reason: "run-active" };
-    const outcome = controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
+    const outcome = controlRetainedSchedule(
+      store,
+      taskId,
+      scheduleId,
+      action,
+      this.now(),
+      this.options.runtimeVersion,
+    );
     if (outcome.ok) {
       // Clear any background pause as part of the same retained mutation.
       const key = scheduleStateKey(taskId, scheduleId);

@@ -32,7 +32,6 @@ import {
   type OpenCodeRuntimeAdapter,
 } from "./opencodeRuntimeAdapter.js";
 import { coalescedSyncHints, v2SyncHint } from "./opencodeRuntimeComposition.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HistoryProjection,
   OPENCODE_INVALID_ARGUMENTS_PREFIX,
@@ -42,6 +41,10 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of the native session tree (#3897 review, PR #4064): the pinned OpenCode
@@ -436,7 +439,7 @@ async function withRun(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const authorization = `Basic ${Buffer.from(`opencode:${launched.password}`).toString("base64")}`;
     const raw = async (method: string, path: string, payload?: unknown): Promise<unknown> => {
       const response = await fetch(`${endpoint}${path}`, {
@@ -488,7 +491,7 @@ async function startOwners(run: Run): Promise<Owners> {
       verifiedTarget: {
         executable: "/verified/opencode",
         attestationDigest: DIGEST,
-        version: OPENCODE_PINNED_VERSION,
+        version: realBinaryOpenCodeIdentity().version,
       },
       configDigest: DIGEST,
       verifyTargetAttestation: () => Promise.resolve(true),
@@ -497,7 +500,7 @@ async function startOwners(run: Run): Promise<Owners> {
       health: (authorization) =>
         Promise.resolve(
           authorization === "basic"
-            ? { status: 200, version: OPENCODE_PINNED_VERSION }
+            ? { status: 200, version: realBinaryOpenCodeIdentity().version }
             : { status: 401 },
         ),
       openApiDigest: () => Promise.resolve(DIGEST),

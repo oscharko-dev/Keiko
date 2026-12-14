@@ -1,4 +1,4 @@
-import type { ForkBoundary } from "./codingSessionContinuity.js";
+import { freshSessionNotice, type ForkBoundary } from "./codingSessionContinuity.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
 import { createHash, randomUUID } from "node:crypto";
@@ -7071,7 +7071,9 @@ export class CodingRuntimeOrchestrator {
   ): PublicSnapshot {
     const projected = this.projection.publicSnapshot(snapshot);
     const history = snapshot === undefined ? undefined : this.deps.history?.forRun(snapshot.runId);
-    const base = history === undefined ? projected : { ...projected, conversationId: history.id };
+    const withHistory =
+      history === undefined ? projected : { ...projected, conversationId: history.id };
+    const base = this.withFreshSessionReason(withHistory, snapshot?.runId);
     const persisted =
       snapshot === undefined ? undefined : this.description?.jobs.current(snapshot.runId);
     const status =
@@ -7079,6 +7081,17 @@ export class CodingRuntimeOrchestrator {
         ? persisted
         : this.reconcileDescriptionProposal(snapshot, persisted);
     return status === undefined ? base : { ...base, descriptionStatus: status };
+  }
+
+  // A follow-up that asked to continue its task's session and started a fresh one says why (lab,
+  // 2026-12-14): the person sees a calm notice instead of wondering where the context went.
+  private withFreshSessionReason(
+    snapshot: PublicSnapshot,
+    runId: string | undefined,
+  ): PublicSnapshot {
+    if (runId === undefined) return snapshot;
+    const freshSessionReason = freshSessionNotice(this.deps.sessionContinuity?.outcome(runId));
+    return freshSessionReason === undefined ? snapshot : { ...snapshot, freshSessionReason };
   }
 
   private reconcileDescriptionProposal(

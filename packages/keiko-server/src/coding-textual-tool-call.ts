@@ -275,30 +275,148 @@ function looksLikeJsonCall(body: string, names: ReadonlySet<string>): boolean {
   );
 }
 
-interface FencedBlock {
+interface TextRange {
   readonly start: number;
   readonly end: number;
+}
+
+interface FencedBlock extends TextRange {
+  readonly marker: "`" | "~";
   readonly label: string;
   readonly body: string;
 }
 
-function fencedBlocks(text: string): readonly FencedBlock[] {
-  const blocks: FencedBlock[] = [];
-  let open = text.indexOf("```");
-  while (open !== -1) {
-    const close = text.indexOf("```", open + 3);
-    if (close === -1) break;
-    const inner = text.slice(open + 3, close);
-    const label = /^[A-Za-z_]*/u.exec(inner)?.[0] ?? "";
-    blocks.push({
-      start: open,
-      end: close + 3,
-      label: asciiLower(label),
-      body: inner.slice(label.length),
-    });
-    open = text.indexOf("```", close + 3);
+interface Line {
+  readonly line: string;
+  readonly at: number;
+}
+
+// The answer's lines with the offset each starts at.
+function linesWithOffsets(text: string): readonly Line[] {
+  let at = 0;
+  return text.split("\n").map((line) => {
+    const entry = { line, at };
+    at += line.length + 1;
+    return entry;
+  });
+}
+
+interface FenceOpener {
+  readonly start: number;
+  readonly bodyStart: number;
+  readonly marker: "`" | "~";
+  readonly width: number;
+  readonly label: string;
+}
+
+interface FenceRun {
+  readonly marker: "`" | "~";
+  readonly width: number;
+  /** The rest of the line after the run. */
+  readonly rest: string;
+}
+
+// The run of three or more backticks or tildes a line starts with, indented at most three spaces.
+// Read by index, not by a regular expression, so a long line costs one pass.
+function fenceRun(line: string): FenceRun | undefined {
+  let index = 0;
+  while (index < 3 && line.charAt(index) === " ") index += 1;
+  const char = line.charAt(index);
+  if (char !== "`" && char !== "~") return undefined;
+  let end = index;
+  while (line.charAt(end) === char) end += 1;
+  const width = end - index;
+  return width < 3 ? undefined : { marker: char, width, rest: line.slice(end) };
+}
+
+// A CommonMark fence opener: a fence run; a backtick fence's info string holds no backtick.
+function fenceOpener({ line, at }: Line): FenceOpener | undefined {
+  const run = fenceRun(line);
+  if (run === undefined) return undefined;
+  if (run.marker === "`" && run.rest.includes("`")) return undefined;
+  const label = asciiLower(/^[A-Za-z_]*/u.exec(run.rest.trim())?.[0] ?? "");
+  const { marker, width } = run;
+  return { start: at, bodyStart: at + line.length + 1, marker, width, label };
+}
+
+// A closing fence: a run of the opener's marker at least as long, followed only by blanks.
+function closesFence(line: string, open: FenceOpener): boolean {
+  const run = fenceRun(line);
+  return run?.marker === open.marker && run.width >= open.width && run.rest.trim().length === 0;
+}
+
+function fenceBlock(text: string, open: FenceOpener, end: number, bodyEnd: number): FencedBlock {
+  const body = text.slice(Math.min(open.bodyStart, bodyEnd), bodyEnd);
+  return { start: open.start, end, marker: open.marker, label: open.label, body };
+}
+
+interface CodeLayout {
+  /** Backtick and tilde fences; an unclosed fence runs to the end of the answer. */
+  readonly fences: readonly FencedBlock[];
+  /** Inline code spans, which may cross line breaks but never a block boundary. */
+  readonly spans: readonly TextRange[];
+}
+
+/**
+ * The answer's code by CommonMark's block rules, from one scan (#4698 review): fences of either
+ * marker, inside which nothing opens, and inline code spans inside each paragraph, so a line in a
+ * backtick fence never opens a tilde fence and an inline span may continue on the next line of its
+ * paragraph. Markup inside them is a literal example, never a call, except a tool fence that is the
+ * entire answer (`soleToolFence`).
+ */
+function codeLayout(text: string): CodeLayout {
+  const fences: FencedBlock[] = [];
+  const spans: TextRange[] = [];
+  let open: FenceOpener | undefined;
+  let paragraph: Line[] = [];
+  const endParagraph = (): void => {
+    spans.push(...inlineCodeSpans(paragraph));
+    paragraph = [];
+  };
+  for (const entry of linesWithOffsets(text)) {
+    if (open !== undefined) {
+      if (closesFence(entry.line, open)) {
+        fences.push(fenceBlock(text, open, entry.at + entry.line.length, entry.at - 1));
+        open = undefined;
+      }
+      continue;
+    }
+    open = fenceOpener(entry);
+    if (open !== undefined || entry.line.trim() === "") endParagraph();
+    else paragraph.push(entry);
   }
-  return blocks;
+  endParagraph();
+  if (open !== undefined) fences.push(fenceBlock(text, open, text.length, text.length));
+  return { fences, spans };
+}
+
+// CommonMark code spans in one paragraph: a backtick run closed by the next run of exactly its
+// length; a run with no such partner is literal and the scan continues after it.
+function inlineCodeSpans(paragraph: readonly Line[]): readonly TextRange[] {
+  const runs = paragraph.flatMap(({ line, at }) =>
+    [...line.matchAll(/`+/gu)].map((run) => ({ index: at + run.index, width: run[0].length })),
+  );
+  const partner = new Array<number | undefined>(runs.length);
+  const nextOfWidth = new Map<number, number>();
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const width = runs[index]?.width ?? 0;
+    partner[index] = nextOfWidth.get(width);
+    nextOfWidth.set(width, index);
+  }
+  const spans: TextRange[] = [];
+  let index = 0;
+  while (index < runs.length) {
+    const close = partner[index];
+    const opener = runs[index];
+    const closer = close === undefined ? undefined : runs[close];
+    if (opener === undefined || close === undefined || closer === undefined) {
+      index += 1;
+      continue;
+    }
+    spans.push({ start: opener.index, end: closer.index + closer.width });
+    index = close + 1;
+  }
+  return spans;
 }
 
 // Fences that may hold a tool call: unlabelled or labelled as a tool or XML marker, and only when
@@ -314,7 +432,7 @@ const TOOL_FENCE_LABELS: ReadonlySet<string> = new Set([
 function soleToolFence(text: string, blocks: readonly FencedBlock[]): FencedBlock | undefined {
   const [only] = blocks;
   if (blocks.length !== 1 || only === undefined) return undefined;
-  if (only.start !== 0 || only.end !== text.length) return undefined;
+  if (only.marker !== "`" || only.start !== 0 || only.end !== text.length) return undefined;
   return TOOL_FENCE_LABELS.has(only.label) ? only : undefined;
 }
 
@@ -329,7 +447,7 @@ function jsonCallSpans(
   return blocks.length === 0 && looksLikeJsonCall(text, names) ? [whole] : [];
 }
 
-function insideFence(span: Span, blocks: readonly FencedBlock[]): boolean {
+function insideFence(span: Span, blocks: readonly TextRange[]): boolean {
   return blocks.some((block) => span.start >= block.start && span.end <= block.end);
 }
 
@@ -364,10 +482,11 @@ export function detectTextualToolCall(
   if (tools.size === 0 || text.length === 0 || text.length > MAX_ANALYZED_CHARS) return undefined;
   const lower = asciiLower(text);
   const names: ReadonlySet<string> = new Set(tools.keys());
-  const blocks = fencedBlocks(text);
+  const { fences: blocks, spans: quoted } = codeLayout(text);
   const sole = soleToolFence(text, blocks);
   const inScope = (span: Span): boolean =>
-    sole === undefined ? !insideFence(span, blocks) : insideFence(span, [sole]);
+    (sole === undefined ? !insideFence(span, blocks) : insideFence(span, [sole])) &&
+    !insideFence(span, quoted);
   const spans = [
     ...namedElementSpans(text, lower, tools),
     ...functionTagSpans(text, lower, names),
@@ -394,10 +513,14 @@ function asciiLower(text: string): string {
 
 const MAX_COMPANION_TAGS = 32;
 
-// A chat template's own turn tokens a model writes around a call it did not make, such as Gemma's
-// `<tool_call|>` and `<|tool_call>`: never prose, and only counted beside a detected call.
+// A chat template's turn token after its `<`, such as Gemma's `<tool_call|>` and `<|tool_call>`. The
+// one shape the terminal detector and the live hold both read, so the two cannot drift apart.
+const TURN_TOKEN_BODY = String.raw`\|[a-z_]{1,32}\|?>|[a-z_]{1,32}\|>`;
+
+// A chat template's own turn tokens a model writes around a call it did not make: never prose, and
+// only counted beside a detected call.
 function turnTokenSpans(lower: string): Span[] {
-  const token = /<\|[a-z_]{1,32}\|?>|<[a-z_]{1,32}\|>/gu;
+  const token = new RegExp(`<(?:${TURN_TOKEN_BODY})`, "gu");
   return [...lower.matchAll(token)].map((found) => ({
     start: found.index,
     end: found.index + found[0].length,
@@ -669,11 +792,18 @@ function jsonBlockVerdict(visible: string): AnswerStart {
 
 const TAG_NAME_AT_START = /^\/?([a-z0-9_.:-]*)/u;
 const MAX_TAG_LOOKAHEAD_CHARS = 96;
+// A turn token right after the `<` (`TURN_TOKEN_BODY`), and a prefix of one that is still arriving.
+const TURN_TOKEN_AT_START = new RegExp(`^(?:${TURN_TOKEN_BODY})`, "u");
+const TURN_TOKEN_PREFIX = /^(?:\|[a-z_]{0,32}\|?|[a-z_]{1,32}\|)$/u;
 
 // A `<` starts tool-call markup only when the name after it can be (a prefix of) an advertised tool
-// or wrapper tag, or is `function=`. A name still arriving (the text ends inside it) is undecided.
+// or wrapper tag, is `function=`, or is a chat template's turn token: a model that writes the token
+// and its call on one line must be held like the call, or its markup streams as prose and the call
+// can no longer be retried (#4698 review). A name still arriving is undecided.
 function classifyTagStart(afterAngle: string, names: readonly string[]): AnswerStart {
   const rest = afterAngle.slice(0, MAX_TAG_LOOKAHEAD_CHARS).toLowerCase();
+  if (TURN_TOKEN_AT_START.test(rest)) return "markup";
+  if (TURN_TOKEN_PREFIX.test(rest)) return "pending";
   const match = TAG_NAME_AT_START.exec(rest);
   const candidate = match?.[1] ?? "";
   const next = rest.charAt(match?.[0].length ?? 0);

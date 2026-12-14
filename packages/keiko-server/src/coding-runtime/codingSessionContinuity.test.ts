@@ -19,6 +19,7 @@ import {
 import {
   createCodingSessionContinuity,
   createStateCodingSessionContinuity,
+  freshSessionNotice,
   recordSessionContinuity,
   retainedSessionRoot,
   sessionRetentionEnabled,
@@ -90,6 +91,32 @@ describe("the continuity declaration between the orchestrator and the compositio
 
     expect(continuity.store).toBeUndefined();
     expect(continuity.taskOfRun("run-x")).toBe("task-of-run-x");
+  });
+});
+
+describe("the notice of a fresh session", () => {
+  it("names a class for a fresh fallback and nothing for a continued session or no report", () => {
+    expect(freshSessionNotice({ kind: "fresh", reason: "no-retained-state" })).toBe(
+      "previous-session-not-kept",
+    );
+    expect(freshSessionNotice({ kind: "fresh", reason: "model-route-changed" })).toBe(
+      "runtime-changed",
+    );
+    // #4698 review: a Forget, an edit or Memory off for this run wins over the earlier session.
+    expect(freshSessionNotice({ kind: "fresh", reason: "memory-withdrawn" })).toBe(
+      "memory-changed",
+    );
+    expect(freshSessionNotice({ kind: "fresh", reason: "memory-provenance-unknown" })).toBe(
+      "memory-changed",
+    );
+    expect(freshSessionNotice({ kind: "resumed" })).toBeUndefined();
+    expect(freshSessionNotice({ kind: "forked" })).toBeUndefined();
+    expect(freshSessionNotice(undefined)).toBeUndefined();
+  });
+
+  it("says nothing when the configuration chose the fresh session", () => {
+    expect(freshSessionNotice({ kind: "fresh", reason: "disabled" })).toBeUndefined();
+    expect(freshSessionNotice({ kind: "fresh", reason: "not-native-profile" })).toBeUndefined();
   });
 });
 

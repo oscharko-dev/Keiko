@@ -5,6 +5,7 @@
 // being rebuilt. The approval cannot widen anything: the protocol surface must be the compiled
 // pin's, the helper, supervisor and step Node stay the compiled ones, the version must be newer than
 // the pin, and the live service is still checked against the same surface digest before each run.
+import { createHash } from "node:crypto";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   activityLogEvent,
@@ -78,6 +79,11 @@ const OPENCODE_RUNTIME_ADMISSION_OPERATION = defineActivityLogOperation({
       required: false,
       values: [...ADMISSION_REFUSALS],
     },
+    // The approval a settled verdict is about, once its signature held: the signing key's id and
+    // the digest of the approval document, so a log tells which approval authorized the runtime
+    // that runs and which one each other copy carried (#4698 review).
+    keyId: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    approvalSha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -90,10 +96,17 @@ const OPENCODE_RUNTIME_ADMISSION_OPERATION = defineActivityLogOperation({
   releaseImpact: "minor",
 });
 
+/** The approval a settled verdict is about: its signing key and the document's digest. */
+export interface SignedRuntimeApprovalIdentity {
+  readonly keyId: string;
+  readonly sha256: string;
+}
+
 function recordAdmission(
   log: ServerLogSink,
   correlationId: string | undefined,
   reason: OpenCodeRuntimeAdmissionRefusal | undefined,
+  approval?: SignedRuntimeApprovalIdentity,
 ): void {
   log.write(
     activityLogEvent(
@@ -107,6 +120,9 @@ function recordAdmission(
         completeness: "complete",
         loss: "none",
         ...(reason === undefined ? {} : { reason }),
+        ...(approval === undefined
+          ? {}
+          : { keyId: approval.keyId, approvalSha256: approval.sha256 }),
       },
     ),
   );
@@ -279,6 +295,17 @@ export interface OpenCodeRuntimeAdmissionInput {
  * script reuses it for its optional key diagnostic, so both follow the same file-shape rules.
  */
 export function readOpenCodeRuntimeApprovalDocument(path: string): unknown {
+  return readOpenCodeRuntimeApprovalFile(path)?.document;
+}
+
+/**
+ * {@link readOpenCodeRuntimeApprovalDocument} with the SHA-256 of the exact bytes it parsed: the
+ * approval's identity in the Activity Log, which an operator reproduces with `sha256sum` on the
+ * installed file.
+ */
+export function readOpenCodeRuntimeApprovalFile(
+  path: string,
+): { readonly document: unknown; readonly sha256: string } | undefined {
   let descriptor: number;
   try {
     // No link is followed, and the bound is enforced on the bytes actually read.
@@ -300,7 +327,11 @@ export function readOpenCodeRuntimeApprovalDocument(path: string): unknown {
     if (length > OPENCODE_RUNTIME_APPROVAL_MAX_BYTES) {
       throw new TypeError("runtime approval exceeds its bound");
     }
-    return JSON.parse(buffer.subarray(0, length).toString("utf8")) as unknown;
+    const bytes = buffer.subarray(0, length);
+    return {
+      document: JSON.parse(bytes.toString("utf8")) as unknown,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
   } finally {
     closeSync(descriptor);
   }
@@ -308,15 +339,15 @@ export function readOpenCodeRuntimeApprovalDocument(path: string): unknown {
 
 type ApprovalDocument =
   | { readonly kind: "absent" }
-  | { readonly kind: "read"; readonly document: unknown }
+  | { readonly kind: "read"; readonly document: unknown; readonly sha256: string }
   | { readonly kind: "unreadable" };
 
 function approvalDocument(input: OpenCodeRuntimeAdmissionInput): ApprovalDocument {
   try {
-    const document = readOpenCodeRuntimeApprovalDocument(
+    const read = readOpenCodeRuntimeApprovalFile(
       join(input.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE),
     );
-    return document === undefined ? { kind: "absent" } : { kind: "read", document };
+    return read === undefined ? { kind: "absent" } : { kind: "read", ...read };
   } catch (error) {
     // A link, an oversized file or text that is not JSON approves nothing. Why it could not be
     // read is evidence of its own; the refusal line follows.
@@ -334,29 +365,43 @@ function approvalDocument(input: OpenCodeRuntimeAdmissionInput): ApprovalDocumen
   }
 }
 
-type VerifiedBody =
-  | { readonly ok: true; readonly body: OpenCodeRuntimeApprovalBody; readonly keyId: string }
-  | { readonly ok: false; readonly reason: OpenCodeRuntimeAdmissionRefusal };
+type VerifiedBody = ReturnType<typeof verifyOpenCodeRuntimeApprovalDocument>;
 
-// The body is validated BEFORE its signature is checked: the fixed-depth body parser bounds what
-// the signature verifier canonicalises, so a malformed optional approval is refused as such and the
-// compiled approval stays, never an exception that would leave a pinned runtime unavailable.
-function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): VerifiedBody {
+/**
+ * The one check of an approval document against a set of keys. The body is validated BEFORE its
+ * signature is checked: the fixed-depth body parser bounds what the signature verifier
+ * canonicalises, so a malformed optional approval is refused as `approval-malformed` and the
+ * compiled approval stays, never an exception that would leave a pinned runtime unavailable. Then
+ * the signature, then the body the signature covers. Discovery and the owner's
+ * signature diagnostic (scripts/opencode-runtime-approval.mjs) both judge a document only here
+ * (#4698 review).
+ */
+export function verifyOpenCodeRuntimeApprovalDocument(
+  document: unknown,
+  trustedKeys: readonly OpenCodeRuntimeApprovalTrustedKey[],
+):
+  | { readonly ok: true; readonly body: OpenCodeRuntimeApprovalBody; readonly keyId: string }
+  | { readonly ok: false; readonly reason: OpenCodeRuntimeAdmissionRefusal } {
   const claimed = recordOf(document, ["approval", "trust"]);
   if (claimed !== undefined && parseOpenCodeRuntimeApprovalBody(claimed.approval) === undefined) {
     return { ok: false, reason: "approval-malformed" };
   }
-  const trust = verifyOpenCodeRuntimeApproval(
+  const trust = verifyOpenCodeRuntimeApproval(document, trustedKeys);
+  if (!trust.ok) return { ok: false, reason: trust.reason };
+  const body = parseOpenCodeRuntimeApprovalBody(trust.approval);
+  return body === undefined
+    ? { ok: false, reason: "approval-malformed" }
+    : { ok: true, body, keyId: trust.keyId };
+}
+
+function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): VerifiedBody {
+  const verified = verifyOpenCodeRuntimeApprovalDocument(
     document,
     input.trustedKeys ?? KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS,
   );
-  if (!trust.ok) return { ok: false, reason: trust.reason };
-  const body = parseOpenCodeRuntimeApprovalBody(trust.approval);
-  if (body === undefined) return { ok: false, reason: "approval-malformed" };
-  const refusal = bodyRefusal(body, input.target, input.compiled);
-  return refusal === undefined
-    ? { ok: true, body, keyId: trust.keyId }
-    : { ok: false, reason: refusal };
+  if (!verified.ok) return verified;
+  const refusal = bodyRefusal(verified.body, input.target, input.compiled);
+  return refusal === undefined ? verified : { ok: false, reason: refusal };
 }
 
 /** The approval a package is judged by, and the pin a signed admission asks to remember. */
@@ -365,6 +410,8 @@ export interface NpmLanePackageApproval {
   readonly signedPin?: OpenCodeRuntimeVersionPin | undefined;
   /** The trusted key whose signature held, from the very bytes that were verified. */
   readonly signedKeyId?: string | undefined;
+  /** The SHA-256 of the approval file's bytes whose signature held. */
+  readonly approvalSha256?: string | undefined;
   /** Why an approval file the package carried does not hold (it is also logged). */
   readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
 }
@@ -391,6 +438,7 @@ export function npmLaneApprovalForPackage(
     return { approval: input.compiled, approvalRefusal: verified.reason };
   }
   const { body, keyId } = verified;
+  const approvalSha256 = read.kind === "read" ? read.sha256 : undefined;
   const compiledPin = openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION);
   return {
     approval: {
@@ -412,13 +460,14 @@ export function npmLaneApprovalForPackage(
         : { decidesNestedEffects: compiledPin.decidesNestedEffects }),
     },
     signedKeyId: keyId,
+    approvalSha256,
   };
 }
 
 /**
  * How the package that carried a signed approval was judged: `selected` verified and runs,
- * `superseded` verified but another installed copy of the runtime package runs a newer release,
- * `unverified` did not verify (a verification that threw included).
+ * `superseded` ranked below the copy that runs and was therefore never read, `unverified` was
+ * read and did not verify (a verification that threw included).
  */
 export type SignedRuntimePackageVerdict = "selected" | "superseded" | "unverified";
 
@@ -432,11 +481,12 @@ export function settleSignedRuntimeAdmission(input: {
   readonly correlationId?: string | undefined;
   readonly pin: OpenCodeRuntimeVersionPin;
   readonly verdict: SignedRuntimePackageVerdict;
+  readonly approval?: SignedRuntimeApprovalIdentity | undefined;
 }): void {
   if (input.verdict === "selected") {
     rememberSignedOpenCodeRuntime(input.pin, OPENCODE_PINNED_VERSION);
   }
-  recordAdmission(input.log, input.correlationId, SETTLED_REFUSAL[input.verdict]);
+  recordAdmission(input.log, input.correlationId, SETTLED_REFUSAL[input.verdict], input.approval);
 }
 
 const SETTLED_REFUSAL: Readonly<

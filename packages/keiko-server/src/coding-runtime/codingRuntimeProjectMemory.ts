@@ -71,8 +71,6 @@ export class CodingRunMemoryLedger {
   readonly #droppedWithUse = new Set<string>();
   /** A dropped run gave way beyond the bound: any run the ledger no longer knows is unknown. */
   #droppedBeyondBound = false;
-  /** Runs that continued with a fresh session because earlier memory text could not continue. */
-  readonly #continuedFresh = new Set<string>();
 
   record(
     runId: string,
@@ -141,14 +139,6 @@ export class CodingRunMemoryLedger {
     }
     const memories = [...run.used].map(([memoryId, { bodySha256 }]) => ({ memoryId, bodySha256 }));
     return { memories, complete: !run.partial && !run.unnamed };
-  }
-
-  markContinuedFresh(runId: string): void {
-    boundedAdd(this.#continuedFresh, runId, RUN_LEDGER_SETTLED_MAX);
-  }
-
-  continuedFresh(runId: string): boolean {
-    return this.#continuedFresh.has(runId);
   }
 
   #evict(): void {
@@ -258,11 +248,7 @@ function memoriesUsedInRun(
   runId: string,
 ): CodingWorkbenchRunMemoriesUsed {
   const run = ledger.run(runId);
-  // Body-free and true whatever Memory is now: why this run started without its earlier session.
-  const fresh = ledger.continuedFresh(runId) ? { freshContext: true } : {};
-  if (input.isEnabled?.() === false || run === undefined) {
-    return { memories: [], partial: false, ...fresh };
-  }
+  if (input.isEnabled?.() === false || run === undefined) return { memories: [], partial: false };
   const { scopes } = run;
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
   for (const [memoryId, { via, bodySha256 }] of run.used) {
@@ -274,7 +260,7 @@ function memoriesUsedInRun(
     const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
     entries.push({ memoryId, bodyExcerpt, via });
   }
-  return { memories: entries, partial: run.partial, ...fresh };
+  return { memories: entries, partial: run.partial };
 }
 
 /**
@@ -391,9 +377,6 @@ export function createCodingRuntimeProjectMemoryPort(
     sessionContinuity: {
       provenanceOf: (runId) => ledger.provenance(runId),
       holds: (memories, scopes) => memoriesStillHold(input, memories, scopes),
-      continuedFresh: (runId): void => {
-        ledger.markContinuedFresh(runId);
-      },
     },
   };
 }

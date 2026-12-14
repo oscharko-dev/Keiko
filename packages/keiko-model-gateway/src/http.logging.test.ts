@@ -5,7 +5,7 @@
 // negotiation happens.
 
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import { OutboundHttpEgressError, type GatewayFetchOptions } from "./http.js";
+import { OutboundHttpEgressError, gatewayFetch, type GatewayFetchOptions } from "./http.js";
 import { unloggedGatewayFetch } from "./__fixtures__/unloggedGatewayFetch.js";
 import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
 import {
@@ -62,6 +62,22 @@ describe("gatewayFetch — activity log", () => {
       log,
       logContext: { correlationId: "request-1" },
     }).toExtend<GatewayFetchOptions>();
+  });
+
+  it("refuses an untyped caller without a log or a correlation with the contract, before sending", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const untyped = gatewayFetch as (url: string, options: object) => Promise<Response>;
+    const log = { write: (): void => undefined };
+    await expect(untyped("https://gateway.example/v1", { fetchImpl })).rejects.toThrow(
+      /gatewayFetch requires options\.log and options\.logContext/u,
+    );
+    await expect(untyped("https://gateway.example/v1", { fetchImpl, log })).rejects.toThrow(
+      /gatewayFetch requires options\.logContext:/u,
+    );
+    await expect(
+      untyped("https://gateway.example/v1", { fetchImpl, logContext: { correlationId: "c-1" } }),
+    ).rejects.toThrow(/gatewayFetch requires options\.log:/u);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   // THE ATTEMPT LINE. Every other line in this module is written when the call RETURNS, so a

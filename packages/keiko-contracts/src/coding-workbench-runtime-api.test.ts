@@ -2975,23 +2975,4 @@ describe("parseCodingWorkbenchRunMemoriesChannelPayload", () => {
     ])
       expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
   });
-
-  it("keeps a fresh-context notice with or without memories, only on an active session", () => {
-    expect(
-      parseCodingWorkbenchRunMemoriesChannelPayload({ session: "active", freshContext: true }),
-    ).toEqual({ session: "active", freshContext: true });
-    expect(
-      parseCodingWorkbenchRunMemoriesChannelPayload({
-        session: "active",
-        memories: [entry],
-        freshContext: true,
-      }),
-    ).toEqual({ session: "active", memories: [entry], freshContext: true });
-    for (const payload of [
-      { session: "active", freshContext: false },
-      { session: "active", memories: [entry], freshContext: "yes" },
-      { session: "unpaired", freshContext: true },
-    ])
-      expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
-  });
 });

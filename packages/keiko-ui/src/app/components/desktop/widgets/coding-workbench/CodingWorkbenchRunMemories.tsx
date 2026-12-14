@@ -45,47 +45,21 @@ export function CodingWorkbenchRunMemories({
   readonly runId: string | undefined;
   readonly refresh: string | undefined;
 }): ReactNode {
-  const { memories, partial, freshContext } = useCodingWorkbenchRunMemories({ runId, refresh });
-  return <RunMemoriesView memories={memories} partial={partial} freshContext={freshContext} />;
+  const { memories, partial } = useCodingWorkbenchRunMemories({ runId, refresh });
+  return <RunMemoriesView memories={memories} partial={partial} />;
 }
 
 export function RunMemoriesView({
   memories,
   partial = false,
-  freshContext = false,
 }: {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial?: boolean;
-  readonly freshContext?: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // One id per Workbench: parallel Workbenches render this disclosure side by side.
   const labelId = useWorkbenchDomId()(MEMORIES_LABEL_ID);
-  // A calm note, not an alarm: why this run did not carry on its earlier session (#4698 review).
-  const notice = freshContext ? (
-    <p className={styles["cmp-skills-unavailable"]} role="status">
-      {t("codingWorkbench.memories.freshContext")}
-    </p>
-  ) : null;
-  if (memories.length === 0) return notice;
-  return (
-    <>
-      {notice}
-      <RunMemoriesList memories={memories} partial={partial} labelId={labelId} />
-    </>
-  );
-}
-
-function RunMemoriesList({
-  memories,
-  partial,
-  labelId,
-}: {
-  readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
-  readonly partial: boolean;
-  readonly labelId: string;
-}): ReactNode {
-  const t = useCodingWorkbenchTranslate();
+  if (memories.length === 0) return null;
   return (
     <details className={styles["cmp-skills-disclosure"]}>
       <summary className={styles["cmp-skills-summary"]} id={labelId}>

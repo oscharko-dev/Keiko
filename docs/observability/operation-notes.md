@@ -1427,7 +1427,11 @@ run ledger.
 in the runtime package was `admitted` or `refused`, with one closed `reason` for a refusal
 (`unreadable`, `document-malformed`, `key-untrusted`, `signature-invalid`, `approval-malformed`,
 `target-mismatch`, `qualification-mismatch`, `not-newer`, `package-unverified`,
-`package-superseded`). A refused approval always falls back to the compiled pin. Approvals carry no
+`package-superseded`). A settled verdict for an approval whose signature held also carries `keyId`
+(the signing key's id) and `approvalSha256` (the approval document's digest), so the log names the
+approval behind the runtime that runs and the one each other installed copy carried.
+`package-superseded` is a copy ranked below the one that runs, never read; `package-unverified` was
+read and failed. A refused approval always falls back to the compiled pin. Approvals carry no
 expiry; withdrawing one means removing its key in a Keiko release.
 
 ## Parallel Chats and Coding Workbenches (2026-12-12)

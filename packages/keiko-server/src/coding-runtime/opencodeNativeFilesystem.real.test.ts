@@ -24,7 +24,10 @@ import {
   parseOpenCodeV2ChildEndpoint,
 } from "./opencodeV2HttpClient.js";
 import { readBoundedBody } from "./opencodeRuntimeComposition.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
@@ -287,10 +290,10 @@ describe("pinned native OpenCode filesystem service foundation", () => {
       expect(process.arch).toBe("arm64");
       if (BINARY === undefined || RESOURCE_ROOT === undefined)
         throw new Error("fixture-binary-missing");
-      // The executable reports the pinned version, as every native real-binary suite checks it; a
-      // copied file digest went stale with each runtime pin.
+      // The executable reports the expected version (the pin, or a supplied candidate), as every
+      // native real-binary suite checks it; a copied file digest went stale with each runtime pin.
       expect(spawnSync(BINARY, ["--version"], { encoding: "utf8" }).stdout.trim()).toBe(
-        `opencode v${OPENCODE_PINNED_VERSION}`,
+        `opencode v${realBinaryOpenCodeIdentity().version}`,
       );
       const fixture = filesystemFixture();
       const facts: ProviderFacts = {
@@ -312,7 +315,7 @@ describe("pinned native OpenCode filesystem service foundation", () => {
           endpoint: await childEndpoint(launched.child),
           password: launched.password,
         });
-        expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+        await assertRealBinaryOpenCodeIdentity(client);
         const session = await client.createSession(fixture.workspace);
         if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
         await client.prompt(session.id, "Read the two fixture paths without modifying files.");

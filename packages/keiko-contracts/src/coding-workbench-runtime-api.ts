@@ -925,19 +925,12 @@ export interface CodingWorkbenchRunMemoriesChannelPayload {
   readonly memories?: readonly CodingWorkbenchRunMemoryEntry[] | undefined;
   /** True when the run used more memories than the list keeps: the list is not the whole count. */
   readonly partial?: true | undefined;
-  /**
-   * True when the run continued its task with a fresh session because memory text the earlier
-   * session held was forgotten, changed or is no longer allowed for this run (#4698 review).
-   */
-  readonly freshContext?: true | undefined;
 }
 
 /** The memories a run used as the server reads them now, and whether the list is cut. */
 export interface CodingWorkbenchRunMemoriesUsed {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial: boolean;
-  /** The run continued with a fresh session because earlier memory text could not continue. */
-  readonly freshContext?: boolean | undefined;
 }
 
 /** The managed MCP server through which a run recalls MemoriaViva mid-run. */
@@ -978,29 +971,20 @@ export function parseCodingWorkbenchRunMemoriesChannelPayload(
 function unpairedRunMemoriesPayload(
   payload: Record<string, unknown>,
 ): CodingWorkbenchRunMemoriesChannelPayload | undefined {
-  return payload.memories === undefined &&
-    payload.partial === undefined &&
-    payload.freshContext === undefined
+  return payload.memories === undefined && payload.partial === undefined
     ? { session: "unpaired" }
     : undefined;
-}
-
-function absentOrTrue(flag: unknown): boolean {
-  return flag === undefined || flag === true;
 }
 
 // `partial` is only ever `true`, and only beside a list it qualifies.
 function activeRunMemoriesPayload(
   payload: Record<string, unknown>,
 ): CodingWorkbenchRunMemoriesChannelPayload | undefined {
-  const { memories, partial, freshContext } = payload;
-  if (!absentOrTrue(partial) || !absentOrTrue(freshContext)) return undefined;
-  const fresh = freshContext === true ? { freshContext: true as const } : {};
-  if (memories === undefined) {
-    return partial === undefined ? { session: "active", ...fresh } : undefined;
-  }
+  const { memories, partial } = payload;
+  if (partial !== undefined && partial !== true) return undefined;
+  if (memories === undefined) return partial === undefined ? { session: "active" } : undefined;
   if (!Array.isArray(memories) || !memories.every(isRunMemoryEntry)) return undefined;
-  return { session: "active", memories, ...(partial === true ? { partial: true } : {}), ...fresh };
+  return { session: "active", memories, ...(partial === true ? { partial: true } : {}) };
 }
 
 const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;
@@ -1573,6 +1557,22 @@ export type CodingWorkbenchStartupMemoryWaitReason =
   (typeof CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)[number];
 
 /**
+ * Why a run that asked to continue its task's runtime session started a fresh one instead: the
+ * task's Coding History is its context, and every change in the workspace stays. A closed,
+ * content-free class of the server's continuity reason; absent when the session continued, when
+ * nothing was asked, or when retention is switched off by configuration.
+ */
+export const CODING_WORKBENCH_FRESH_SESSION_REASONS = [
+  "previous-session-not-kept",
+  "runtime-changed",
+  "workspace-changed",
+  "previous-session-unusable",
+  "memory-changed",
+] as const;
+export type CodingWorkbenchFreshSessionReason =
+  (typeof CODING_WORKBENCH_FRESH_SESSION_REASONS)[number];
+
+/**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
  */
@@ -1583,6 +1583,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly updatedAt: string;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
+  /** Set when the run asked to continue its task's session and started a fresh one instead. */
+  readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -2172,6 +2174,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "revision",
   "updatedAt",
   "startupMemoryWait",
+  "freshSessionReason",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2196,18 +2199,29 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "conversationId",
 ] as const;
 
-export function validateCodingWorkbenchRuntimeSnapshot(
-  value: unknown,
-): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeSnapshot> {
-  if (!isRecord(value)) return invalid("runtime snapshot must be an object");
-  const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
-  validateSnapshotFields(value, errors);
+/** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
+function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
   if (
     value.startupMemoryWait !== undefined &&
     !isOneOf(value.startupMemoryWait, CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)
   ) {
     errors.push("startupMemoryWait is invalid");
   }
+  if (
+    value.freshSessionReason !== undefined &&
+    !isOneOf(value.freshSessionReason, CODING_WORKBENCH_FRESH_SESSION_REASONS)
+  ) {
+    errors.push("freshSessionReason is invalid");
+  }
+}
+
+export function validateCodingWorkbenchRuntimeSnapshot(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeSnapshot> {
+  if (!isRecord(value)) return invalid("runtime snapshot must be an object");
+  const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
+  validateSnapshotFields(value, errors);
+  validateSnapshotReasons(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   validateContextUsage(value.contextUsage, errors);
