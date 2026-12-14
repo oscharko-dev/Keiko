@@ -2,11 +2,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { DE_MESSAGES } from "@/lib/i18n-messages.de";
 import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
 import {
   OPTIONAL_WIDGET_EN_MESSAGES as en,
   type OptionalWidgetMessageKey,
 } from "@/lib/i18n-messages.optional.en";
+import settingsMessages from "../widgets/panels/settings-i18n.messages.json";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { helpContent } from "./helpContent";
 import {
@@ -129,6 +131,49 @@ describe("help guides", () => {
         const bytes = readFileSync(`${PUBLIC_DIR}${figure.src[locale]}`);
         expect(pngSize(bytes)).toEqual({ width: figure.width, height: figure.height });
       }
+      // Each language shows its own interface, never a copy of the other one's picture.
+      const [first, second] = HELP_FIGURE_LOCALES.map((locale) =>
+        readFileSync(`${PUBLIC_DIR}${figure.src[locale]}`),
+      );
+      expect(second === undefined ? undefined : first?.equals(second), figure.src.de).toBe(false);
     }
+  });
+});
+
+describe("help texts in both languages (#4651)", () => {
+  const keys = (Object.keys(en) as OptionalWidgetMessageKey[]).filter((key) =>
+    key.startsWith("help."),
+  );
+  const offending = (
+    breaksRule: (key: OptionalWidgetMessageKey) => boolean,
+  ): readonly OptionalWidgetMessageKey[] => keys.filter(breaksRule);
+
+  it("reads the guides and everything around them", () => {
+    expect(keys.length).toBeGreaterThan(HELP_TOPICS.flatMap(guideKeys).length);
+  });
+
+  it("translates every text instead of repeating the English one", () => {
+    expect(offending((key) => de[key] === en[key])).toEqual([]);
+  });
+
+  it("fills the same values into both languages", () => {
+    const values = (text: string): string => (text.match(/\{\w+\}/gu) ?? []).sort().join();
+    expect(offending((key) => values(de[key]) !== values(en[key]))).toEqual([]);
+  });
+
+  it("addresses the German reader informally, as the rest of Keiko does", () => {
+    expect(offending((key) => /\b(?:Sie|Ihnen|Ihr\w*)\b/u.test(de[key]))).toEqual([]);
+  });
+
+  // Only a control whose own label says Arbeitsbereich is named as it reads on the screen.
+  it("calls the workspace by one name in German", () => {
+    const labels = [
+      de["figmaSnapshotWindow.screenCard.addToWorkspace"],
+      DE_MESSAGES["window.type.workspaceTrust.title"],
+      settingsMessages["settings.wallpaper.title"].de,
+    ];
+    const prose = (key: OptionalWidgetMessageKey): string =>
+      labels.reduce((text, label) => text.replaceAll(label, ""), de[key]);
+    expect(offending((key) => prose(key).includes("Arbeitsbereich"))).toEqual([]);
   });
 });

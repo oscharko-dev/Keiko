@@ -350,6 +350,37 @@ test("window help @smoke — keyboard, click and F1 open one guide per topic", a
   expect(violations, formatViolations(violations)).toEqual([]);
 });
 
+// A person can change the interface language while a guide is open. The same window then shows the
+// other language's text and screenshots, without being opened again (#4651).
+test("window help @smoke — an open guide follows the interface language", async ({ page }) => {
+  await seedHelpWindows(page);
+  await page.goto("/");
+  await expect(helpButton(page, "e2e-help-files")).toBeVisible({ timeout: 30_000 });
+  await helpButton(page, "e2e-help-files").press("Enter");
+  const guide = page.locator('.window[data-window-id^="help"]');
+  const loaded = (image: HTMLElement): boolean =>
+    image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0;
+  const figure = guide.getByRole("img").first();
+  await expect(guide).toHaveAccessibleName(/^Help · Files/u);
+  await expect(figure).toHaveAttribute("src", "/help/en/files-step1.png");
+
+  // The guide links to the Settings guide under the same name, so the rail is named here.
+  await page.locator(".rail").getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.locator('.window[data-window-id^="settings"]');
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("combobox", { name: "Interface language" }).click();
+  await page.getByRole("option", { name: "Deutsch" }).click();
+
+  await expect(guide).toHaveAccessibleName(/^Hilfe · Dateien/u);
+  await expect(guide.getByRole("heading", { level: 1 })).toHaveText(
+    "Dateien durchsuchen und öffnen",
+  );
+  await expect(figure).toHaveAttribute("src", "/help/de/files-step1.png");
+  await figure.scrollIntoViewIfNeeded();
+  await expect.poll(() => figure.evaluate(loaded)).toBe(true);
+  await expect(guide).toHaveCount(1);
+});
+
 function orbButton(guide: Locator): Locator {
   return guide.getByRole("button", { name: "Read aloud & ask" });
 }

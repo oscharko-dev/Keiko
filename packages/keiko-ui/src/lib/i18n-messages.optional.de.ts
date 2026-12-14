@@ -7673,7 +7673,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.chatHistory.step5.body":
     "Löschen verschiebt einen Chat in den Reiter Gelöscht. Markiere mehrere Chats, um sie gemeinsam zu löschen. Im Reiter Gelöscht wählst du Wiederherstellen oder löschst den Chat endgültig.",
   "help.topic.chatHistory.note":
-    "Löschen im Reiter Aktiv lässt sich rückgängig machen. Endgültiges Löschen im Reiter Gelöscht fragt vorher nach und entfernt den Chat mit seinen gespeicherten Nachrichten dauerhaft.",
+    "Löschen im Reiter Aktiv lässt sich rückgängig machen. Vor dem endgültigen Löschen im Reiter Gelöscht fragt Keiko nach; danach sind der Chat und seine gespeicherten Nachrichten dauerhaft entfernt.",
   "help.topic.codingHistory.title": "Coding-Aufgaben fortsetzen",
   "help.topic.codingHistory.lead":
     "Die Coding History listet die Aufgaben, die du dem Coding-Agenten gegeben hast. Du öffnest eine Aufgabe wieder, benennst sie um oder bringst sie als Export auf einen anderen Computer.",
@@ -7692,9 +7692,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Als JSON exportieren oder Als Markdown exportieren speichert eine bereinigte Kopie auf deinem Computer. Es wird nichts hochgeladen.",
   "help.topic.codingHistory.step5.title": "Importieren",
   "help.topic.codingHistory.step5.body":
-    "Aufgabe importieren liest einen Keiko-JSON-Export oder ein OpenCode-Transkript in den geöffneten Arbeitsbereich. Aktualisieren lädt die Liste neu.",
+    "Aufgabe importieren liest einen Keiko-JSON-Export oder ein OpenCode-Transkript in den geöffneten Workspace. Aktualisieren lädt die Liste neu.",
   "help.topic.codingHistory.note":
-    "Ein Import bleibt auf deinem Computer und braucht einen geöffneten Arbeitsbereich. Keiko lehnt zu große, ungültige oder von einer neueren Keiko-Version erstellte Dateien ab und lässt bei langen Aufgaben unter Umständen ältere Nachrichten weg.",
+    "Ein Import bleibt auf deinem Computer und braucht einen geöffneten Workspace. Keiko lehnt zu große, ungültige oder von einer neueren Keiko-Version erstellte Dateien ab und lässt bei langen Aufgaben unter Umständen ältere Nachrichten weg.",
   "help.topic.memoria.title": "Prüfen, was Keiko sich merkt",
   "help.topic.memoria.lead":
     "MemoriaViva ist Keikos kontrollierter Speicher. Er zeigt, was Keiko aus deinen Gesprächen gelernt hat, und du entscheidest, was bleibt, was sich ändert und was gelöscht wird.",
@@ -7762,8 +7762,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "In diesem Fenster wird nichts gespeichert; Leeren oder Schließen verwirft den Inhalt. Um den Prompt auf Dateien zu stützen, verbinde ein Dateien-Fenster.",
   "help.topic.coding.title": "Mit der Coding Workbench arbeiten",
   "help.topic.coding.lead":
-    "Die Coding Workbench gibt einem Coding-Agenten eine Aufgabe in einem Repository oder Ordner deiner Wahl. Der gewählte Modus legt fest, was der Agent ohne Rückfrage darf; du prüfst seine Freigaben, Änderungen und das Ergebnis.",
-  "help.topic.coding.step1.title": "Arbeitsbereich binden",
+    "Die Coding Workbench gibt einem Coding-Agenten eine Aufgabe in einem Repository oder Ordner deiner Wahl. Der gewählte Modus legt fest, was der Agent ohne Rückfrage darf; du entscheidest über seine Anfragen und prüfst Änderungen und Ergebnis.",
+  "help.topic.coding.step1.title": "Workspace binden",
   "help.topic.coding.step1.body":
     "Wähle unter Code-Einrichtung das Repository und den Branch und dann Workspace binden.",
   "help.topic.coding.step1.caption": "Die Coding Workbench mit gebundenem Repository",
@@ -7776,7 +7776,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.coding.step4.title": "Aufgabe beschreiben und starten",
   "help.topic.coding.step4.body":
     "Beschreibe, was Keiko in diesem Projekt tun soll, und wähle Coding-Lauf starten.",
-  "help.topic.coding.step4.caption": "Das Aufgabenfeld mit Modell und Befugnis darunter",
+  "help.topic.coding.step4.caption":
+    "Das Aufgabenfeld, darunter das Modell und die Rechte für den Lauf",
   "help.topic.coding.step5.title": "Freigaben beantworten",
   "help.topic.coding.step5.body":
     "Braucht der Agent eine Erlaubnis, erscheint eine Freigabekarte. Wähle Einmal genehmigen oder Ablehnen.",
@@ -7784,7 +7785,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.coding.step6.body":
     "Verfolge den Lauf und seine Änderungen. Wenn du fertig bist, schließt du die Aufgabe ab oder beginnst eine neue; die Coding History bewahrt sie auf.",
   "help.topic.coding.note":
-    "Geheime Dateien und Dateien außerhalb des Arbeitsbereichs sind in keinem Modus zugänglich. Commit, Push und Pull Request führt Keiko aus, nicht der Agent; ein Merge braucht immer eine eigene Freigabe. Ein Ordner ohne Git erlaubt keine Commits oder Pushes.",
+    "Geheime Dateien und Dateien außerhalb des Workspace sind in keinem Modus zugänglich. Commit, Push und Pull Request führt Keiko aus, nicht der Agent; ein Merge braucht immer eine eigene Freigabe. Ein Ordner ohne Git erlaubt keine Commits oder Pushes.",
   "help.topic.governedGit.title": "Committen, pushen und Pull Requests öffnen",
   "help.topic.governedGit.lead":
     "Das Git-Fenster ist die Zentrale eines Repositorys. Du prüfst Änderungen, committest sie, gleichst mit dem Remote ab und öffnest die Bereiche Pull Request und Merge. Jeder Schritt wird gegen die Richtlinie geprüft.",
@@ -7798,18 +7799,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Git-Fenster mit einer vorgemerkten und einer offenen Änderung",
   "help.topic.governedGit.step3.title": "Committen",
   "help.topic.governedGit.step3.body":
-    "Schreibe eine Zusammenfassung oder lass Keiko mit Mit Keiko erzeugen einen Entwurf schreiben, und committe in den aktuellen Branch. Auf einem geschützten Branch erstellst du zuerst einen Branch.",
+    "Schreibe eine Zusammenfassung oder lass dir über Mit Keiko erzeugen einen Entwurf schreiben. Committe dann in den aktuellen Branch. Auf einem geschützten Branch erstellst du zuerst einen neuen Branch.",
   "help.topic.governedGit.step4.title": "Pushen",
   "help.topic.governedGit.step4.body":
-    "Wähle Pushen oder für einen neuen Branch Upstream veröffentlichen. Keiko pusht nie mit Gewalt und prüft jeden Push gegen die Richtlinie.",
+    "Wähle Pushen oder für einen neuen Branch Upstream veröffentlichen. Keiko erzwingt nie einen Push und prüft jeden Push gegen die Richtlinie.",
   "help.topic.governedGit.step5.title": "Pull Request öffnen",
   "help.topic.governedGit.step5.body":
-    "Wähle Pull Request erstellen, prüfe Vorschau und Titel und erstelle oder aktualisiere den Pull Request. Jedes Erstellen oder Aktualisieren fragt nach deiner Freigabe.",
+    "Wähle Pull Request erstellen, prüfe Vorschau und Titel und erstelle oder aktualisiere den Pull Request. Keiko holt dafür jedes Mal deine Freigabe ein.",
   "help.topic.governedGit.step6.title": "Mergen",
   "help.topic.governedGit.step6.body":
     "Wähle Mergen, gib die Pull-Request-Nummer ein, prüfe die Vorschau, wähle eine Strategie und merge. Ein Merge mit hohem Risiko braucht deine ausdrückliche Bestätigung.",
   "help.topic.governedGit.note":
-    "Branch wechseln und Pull fragen vorher nach. Ein Entwurf der Commit-Nachricht braucht ein aktiviertes Modell. Dein Repository kann signierte Commits verlangen oder Pushes auf geschützte Branches sperren.",
+    "Vor einem Branch-Wechsel und vor einem Pull fragt Keiko nach. Ein Entwurf der Commit-Nachricht braucht ein aktiviertes Modell. Dein Repository kann signierte Commits verlangen oder Pushes auf geschützte Branches sperren.",
   "help.topic.editor.title": "Dateien bearbeiten",
   "help.topic.editor.lead":
     "Der Editor ist ein Dateieditor für einen Projektordner. Du bearbeitest Dateien selbst, teilst die Ansicht und hast einen lokalen Dateiverlauf mit Wiederherstellungspunkten.",
@@ -7828,9 +7829,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Teile eine Datei nach rechts oder nach unten, um an zwei Stellen gleichzeitig zu arbeiten.",
   "help.topic.editor.step5.title": "Dateiverlauf nutzen",
   "help.topic.editor.step5.body":
-    "Öffne den Dateiverlauf, um eine frühere Version mit der aktuellen zu vergleichen oder sie wiederherzustellen. Vor dem Wiederherstellen sichert Keiko die aktuelle Datei als Wiederherstellungspunkt.",
+    "Wähle Dateiverlauf öffnen, um eine frühere Version mit der aktuellen zu vergleichen oder sie wiederherzustellen. Vor dem Wiederherstellen sichert Keiko die aktuelle Datei als Wiederherstellungspunkt.",
   "help.topic.editor.note":
-    "Schließt du eine Datei mit ungespeicherten Änderungen, fragt der Editor, ob du speichern, verwerfen oder abbrechen möchtest. Ändert sich eine geöffnete Datei auf dem Datenträger, wählst du, welche Version gilt. Das Arbeitsbereichsvertrauen kann Skripte des Arbeitsbereichs einschränken.",
+    "Schließt du eine Datei mit ungespeicherten Änderungen, fragt der Editor, ob du speichern, verwerfen oder abbrechen möchtest. Ändert sich eine geöffnete Datei auf dem Datenträger, wählst du, welche Version gilt. Das Arbeitsbereichsvertrauen kann Skripte des Workspace einschränken.",
   "help.topic.localKnowledge.title": "Knowledge Pods anlegen und nutzen",
   "help.topic.localKnowledge.lead":
     "In Lokales Wissen legst du Knowledge Pods an und pflegst sie: indexierte lokale Ordner oder Dokumente, die Chat und Quality Intelligence als Quelle nutzen können. Das Fenster Knowledge Pod wählt einen bereiten Pod oder ein Pod Set als Quelle.",
@@ -7846,12 +7847,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Wähle Jetzt indexieren. Der Zustand zeigt Bereit, sobald der Pod genutzt werden kann.",
   "help.topic.localKnowledge.step4.title": "Pods kombinieren",
   "help.topic.localKnowledge.step4.body":
-    "Erstelle ein Knowledge Pod Set, um mehrere Pods gemeinsam zu nutzen, oder füge einen Pod als Karte zum Arbeitsbereich hinzu.",
+    "Erstelle ein Knowledge Pod Set, um mehrere Pods gemeinsam zu nutzen, oder lege einen Pod über Zum Arbeitsbereich hinzufügen als Karte in den Workspace.",
   "help.topic.localKnowledge.step5.title": "Als Quelle nutzen",
   "help.topic.localKnowledge.step5.body":
     "Wähle den Pod in einem Chat als Quelle. Im Fenster Knowledge Pod wählst du ihn aus der Quellenliste.",
   "help.topic.localKnowledge.note":
-    "Pods werden lokal gespeichert. Auch Jira- und GitHub-Pods legst du hier an. Das Trennen einer Quelle und das Löschen eines Sets fragen vorher nach, beim Löschen eines Pods gibst du seinen Namen ein.",
+    "Pods werden lokal gespeichert. Auch Jira- und GitHub-Pods legst du hier an. Vor dem Trennen einer Quelle und dem Löschen eines Sets fragt Keiko nach; um einen Pod zu löschen, gibst du seinen Namen ein.",
   "help.topic.figma.title": "Figma-Screens erfassen",
   "help.topic.figma.lead":
     "Das Fenster Figma-Snapshot erfasst die Screens eines Abschnitts eines Figma-Boards als gespeicherten Snapshot, der sich danach nicht mehr ändert. Du siehst einzelne Screens an und nutzt sie als Quelle für Quality Intelligence.",
@@ -7884,7 +7885,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Füge im Reiter MCP Server hinzu oder importiere sie als JSON. Chat und Coding Workbench können sie dann nutzen.",
   "help.topic.settings.step3.title": "Allgemeines einstellen",
   "help.topic.settings.step3.body":
-    "Wähle im Reiter Allgemein die Sprache, die Assistenzstimme, den Hintergrund des Arbeitsbereichs und den Umgang mit Updates.",
+    "Wähle im Reiter Allgemein die Sprache, die Assistenzstimme, den Arbeitsbereich-Hintergrund und den Umgang mit Updates.",
   "help.topic.settings.step4.title": "Editor einrichten",
   "help.topic.settings.step4.body":
     "Die Reiter Editor, Sprachen und Debugging enthalten Editor-Einstellungen, Tastenkürzel, Snippets, Language Server und das Debugging.",
