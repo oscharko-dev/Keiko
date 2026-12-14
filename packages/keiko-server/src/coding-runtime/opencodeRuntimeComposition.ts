@@ -2350,6 +2350,9 @@ function lifecycleAdapter(
     // first, so a revert-state read in between is unavailable instead of failing on the dying
     // runtime (#3907). Disposal closes it again.
     beginStop: (runId): void => {
+      // The quiescence wait below keeps the runtime alive, so no relayed MCP exchange or repository
+      // read may go on or begin while it runs: the run's relay bindings end before it (#4698).
+      releaseRunRelays(input, runId);
       const run = runs.get(runId);
       if (run === undefined) return;
       run.revertReady = false;

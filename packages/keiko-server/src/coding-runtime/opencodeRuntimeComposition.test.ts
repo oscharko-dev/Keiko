@@ -3849,6 +3849,35 @@ describe("private OpenCode run control", () => {
     }
   });
 
+  it("releases the run's relay bindings before Stop waits for the native turn", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      statusResponses: [{}, { ses_tool: { type: "busy" } }, {}, {}, {}, {}] as unknown[],
+    };
+    const relay = createMcpCredentialRelay();
+    const releasedBeforeInterrupt: boolean[] = [];
+    const releaseRun = relay.releaseRun.bind(relay);
+    relay.releaseRun = (runId: string): void => {
+      releasedBeforeInterrupt.push(runControl.abortSessions.length === 0);
+      releaseRun(runId);
+    };
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl,
+      mcpRelay: { relay, origin: "http://127.0.0.1:1983", secrets: {} },
+    });
+    try {
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(runControl.abortSessions).toContain("ses_tool");
+      // The first release precedes the quiescence interrupt; disposal releases again, idempotently.
+      expect(releasedBeforeInterrupt[0]).toBe(true);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("ends a runtime whose turn never settles after the bounded wait", async () => {
     const runControl = {
       promptBodies: [] as string[],
