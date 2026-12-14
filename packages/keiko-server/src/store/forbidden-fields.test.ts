@@ -117,6 +117,9 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "run_id",
   // V95: which parallel Coding Workbench owns the run (a small integer, no content).
   "workbench_slot",
+  // V98: the selection a run was admitted with: Pod ids, Knowledge scope ids, MCP server names and
+  // the Project Memory switch (#4698). Identifiers only, never a prompt, body or credential.
+  "start_selection",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

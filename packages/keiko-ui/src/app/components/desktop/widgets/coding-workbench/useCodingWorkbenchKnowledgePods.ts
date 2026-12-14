@@ -55,7 +55,7 @@ function knowledgePodChoice(
 }
 
 /** The picker key of one Knowledge scope: the inverse of `knowledgeScopesOf`. */
-export function knowledgePodKeyOf(scope: CodingWorkbenchKnowledgeScope): string {
+function knowledgePodKeyOf(scope: CodingWorkbenchKnowledgeScope): string {
   return scope.kind === "capsule-set"
     ? `${CAPSULE_SET}${scope.capsuleSetId}`
     : `${CAPSULE}${scope.capsuleId}`;
