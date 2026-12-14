@@ -9,6 +9,7 @@ import {
   EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 
+import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import {
   openCodeNativeFormatterDisposition,
   openCodeNativeFormatterAdmission,
@@ -322,6 +323,9 @@ export const OPENCODE_RUNTIME_READINESS_PROMPT = "Keiko runtime readiness handsh
 // a slow prefill of a self-hosted model is not aborted by the runtime at five minutes before
 // Keiko's own gateway bound applies).
 const OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS = 30 * 60_000;
+// A pause holds a model call before Keiko answers its headers (#4698 R10), so the header wait also
+// outlasts the longest hold; the hold itself ends at the run's own time limit.
+const OPENCODE_PROVIDER_HEADER_TIMEOUT_MS = outlastingPauseHold(OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS);
 
 export const OPENCODE_GOVERNED_COMPACTION_PROMPT = `Preserve the exact accepted coding task and enough verified state to continue it correctly. Retain acceptance criteria, constraints, current plan, relevant files and symbols, completed edits, observed failing-before evidence, later verification results, unresolved failures, and immediate next actions. Distinguish verified facts from assumptions. Never report an unrun check as passed, weaken or remove regression coverage, redo a completed failing-before step solely because of compaction, or lose the current user task.`;
 
@@ -602,7 +606,7 @@ function fixedOpenCodeProvider(
         // seconds and the wait between chunks to 900 seconds. Coding turns can legitimately prefill
         // or reason longer while Keiko's gateway enforces its own provider deadline; align both
         // child watchdogs with the outer hard turn/authority ceiling.
-        headerTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
+        headerTimeout: OPENCODE_PROVIDER_HEADER_TIMEOUT_MS,
         chunkTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
         headers: { Authorization: "Bearer {env:KEIKO_MODEL_GATEWAY_CAPABILITY}" },
       },
@@ -1039,7 +1043,7 @@ function fixedOpenCodeV2Provider(
       },
       settings: {
         baseURL: "{env:KEIKO_MODEL_GATEWAY_URL}",
-        headerTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
+        headerTimeout: OPENCODE_PROVIDER_HEADER_TIMEOUT_MS,
         chunkTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
       },
       headers: { Authorization: "Bearer {env:KEIKO_MODEL_GATEWAY_CAPABILITY}" },

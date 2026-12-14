@@ -1,3 +1,4 @@
+import { CODING_RUN_PAUSE_HOLD_MAX_MS } from "./codingRunPauseHold.js";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -135,8 +136,9 @@ describe("OpenCode launch profile", () => {
     });
     const settings = record(provider.settings);
     expect(settings.baseURL).toBe("{env:KEIKO_MODEL_GATEWAY_URL}");
-    // Owner decision 2026-11-24: the runtime defaults (300 s headers, 900 s chunks) are raised.
-    expect(settings.headerTimeout).toBe(30 * 60_000);
+    // Owner decision 2026-11-24: the runtime defaults (300 s headers, 900 s chunks) are raised; the
+    // header wait also outlasts the longest pause hold (#4698 R10).
+    expect(settings.headerTimeout).toBe(30 * 60_000 + CODING_RUN_PAUSE_HOLD_MAX_MS);
     expect(settings.chunkTimeout).toBe(30 * 60_000);
     expect(provider.headers).toEqual({
       Authorization: "Bearer {env:KEIKO_MODEL_GATEWAY_CAPABILITY}",

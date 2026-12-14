@@ -75,6 +75,7 @@ import {
 import { COMMAND_RUN_MAX_DURATION_MS } from "../command-wall-time.js";
 import { verifyRuntimeReapReceipt, type RuntimeReapReceipt } from "./runtimeProcessSupervisor.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import { CODING_RUN_PAUSE_HOLD_MAX_MS } from "./codingRunPauseHold.js";
 import type { CiRepairBudgetBlockReason } from "./codingRuntimeCiRepairBudgetTypes.js";
 
 // Child tool mutations may only ever run against a RUNNING run; operator admissions (follow-up
@@ -1200,32 +1201,55 @@ export class CodingRuntimeAuthorityService {
   public async whilePaused(
     capability: string,
     signal: AbortSignal,
-    nowMs = Date.now(),
+    now: () => number = Date.now,
   ): Promise<"not-held" | "resumed" | "ended"> {
-    const authenticated = this.capabilities.authenticate(capability, nowMs);
+    const authenticated = this.capabilities.authenticate(capability, now());
     if (!authenticated.ok) return "not-held";
     const { runId } = authenticated.binding;
+    // The run's own time limit bounds the hold: a pause never extends the authority the person
+    // accepted, so the hold ends when the run's envelope runs out (`CODING_RUN_PAUSE_HOLD_MAX_MS`).
     const held = (): boolean =>
       !signal.aborted &&
       this.runtimeState.state === "paused" &&
       this.runtimeState.runId === runId &&
-      this.capabilities.authenticate(capability, nowMs).ok;
+      !this.envelopeDurationExhausted(runId, now()) &&
+      this.capabilities.authenticate(capability, now()).ok;
     if (!held()) return "not-held";
-    await new Promise<void>((resolve) => {
-      const wake = (): void => {
-        if (held()) return;
-        this.pauseWaiters.delete(wake);
-        signal.removeEventListener("abort", wake);
-        resolve();
-      };
-      this.pauseWaiters.add(wake);
-      signal.addEventListener("abort", wake, { once: true });
-    });
+    await this.heldUntilWoken(held, signal, this.runtimeDeadline(runId), now);
     return !signal.aborted &&
       this.runtimeState.state === "running" &&
       this.runtimeState.runId === runId
       ? "resumed"
       : "ended";
+  }
+
+  private heldUntilWoken(
+    held: () => boolean,
+    signal: AbortSignal,
+    deadlineMs: number | undefined,
+    now: () => number,
+  ): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer: { deadline?: NodeJS.Timeout } = {};
+      const release = (): void => {
+        this.pauseWaiters.delete(wake);
+        signal.removeEventListener("abort", wake);
+        clearTimeout(timer.deadline);
+        resolve();
+      };
+      const wake = (): void => {
+        if (!held()) release();
+      };
+      // The run's deadline ends the hold outright (a timer may fire a moment early); a run without
+      // a recorded deadline is still held no longer than the longest run may live.
+      timer.deadline = setTimeout(
+        release,
+        Math.max(0, (deadlineMs ?? now() + CODING_RUN_PAUSE_HOLD_MAX_MS) - now()),
+      );
+      timer.deadline.unref();
+      this.pauseWaiters.add(wake);
+      signal.addEventListener("abort", wake, { once: true });
+    });
   }
 
   /** Wakes every held call so each re-checks its run; the run was released (#4698 R10). */
