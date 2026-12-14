@@ -237,6 +237,24 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     expect(attempt(request)[1]?.content).toContain(SECOND);
   });
 
+  it.each([
+    ["two lines", "Deploy checklist\nrun the smoke suite first"],
+    ["a list of its own", "Deploy steps:\n- build\n- run the smoke suite"],
+    ["a blank line", "Deploy notes\n\nask the platform team"],
+  ])("keeps a recalled memory of %s when another one is left out (#4698)", (_case, body) => {
+    accepted("mem-a", FIRST);
+    accepted("mem-m", body);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-m", body)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-a");
+    expect(attempt(request)[1]?.content).toBe(
+      composeConversationPrompt(DRAFT, [], memoryResult([entry("mem-m", body)]).context.text),
+    );
+    const shown = memoryResultStillHeld(vault, memory);
+    expect(shown.context.memories.map(({ memoryId }) => memoryId)).toEqual(["mem-m"]);
+    expect(shown.context.text).toBe(memoryResult([entry("mem-m", body)]).context.text);
+  });
+
   it("removes the whole memory block, and its blank line, once no memory is left", () => {
     accepted("mem-a", FIRST);
     const memory = memoryResult([entry("mem-a", FIRST)]);
@@ -606,6 +624,16 @@ describe("the turn's memory result as its answer shows it", () => {
 });
 
 describe("the memory result an assembled prompt carries", () => {
+  it("keeps a kept multi-line entry whole when the prompt drops another one (#4698)", () => {
+    const body = "Deploy steps:\n- build\n- run the smoke suite";
+    accepted("mem-a", FIRST);
+    accepted("mem-m", body);
+    const kept = entry("mem-m", body);
+    const memory = memoryResult([entry("mem-a", FIRST), kept]);
+    const narrowed = memoryAsAssembled(memory, { memoryEntries: [kept], continuityIncluded: true });
+    expect(narrowed.context.text).toBe(memoryResult([kept]).context.text);
+  });
+
   it("keeps only the recalled entries the prompt kept, and the profile only with its context", () => {
     accepted("mem-a", FIRST);
     accepted("mem-b", SECOND);

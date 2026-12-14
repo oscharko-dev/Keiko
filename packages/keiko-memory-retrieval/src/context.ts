@@ -11,6 +11,8 @@
 //   # Relevant memories
 //   - (top signal: pinned memory) the body excerpt
 //   - (top signal: recent update) another body excerpt
+//       a second line of that excerpt, indented
+//     - earlier value, since replaced: a value it replaced
 //
 // Empty ranked input -> empty text (no header, no bullet). A "no memory" prompt header
 // would be hallucination — better to emit nothing and let the caller decide what to
@@ -171,17 +173,31 @@ function clippedWords(words: readonly string[], count: number): string {
 /**
  * The prompt lines of one memory: its excerpt, then each value it replaced, indented under it and
  * labelled as replaced so a model answers with the current value and can still say what held before.
+ * Every line after the first is indented, a multi-line excerpt's own lines too, so one entry always
+ * reads as its `- ` line plus indented lines and the entries of a block split without ambiguity
+ * (`isMemoryContextContinuationLine`, #4698 review).
  */
 export function renderMemoryContextEntry(entry: {
   readonly inclusionReason: string;
   readonly bodyExcerpt: string;
   readonly earlierValues?: readonly string[] | undefined;
 }): string {
-  const lines = [`- (${entry.inclusionReason}) ${entry.bodyExcerpt}`];
+  const lines = [`- (${entry.inclusionReason}) ${indentedLines(entry.bodyExcerpt)}`];
   for (const value of entry.earlierValues ?? []) {
-    lines.push(`  - ${EARLIER_VALUE_LABEL} ${value}`);
+    lines.push(`  - ${EARLIER_VALUE_LABEL} ${indentedLines(value)}`);
   }
   return lines.join("\n");
+}
+
+const CONTINUATION_INDENT = "    ";
+
+function indentedLines(text: string): string {
+  return text.split(/\r?\n/u).join(`\n${CONTINUATION_INDENT}`);
+}
+
+/** Whether a line of a rendered memory block continues the entry above it rather than starting one. */
+export function isMemoryContextContinuationLine(line: string): boolean {
+  return line.startsWith("  ");
 }
 
 function renderText(entries: readonly MemoryContextBlockEntry[]): string {

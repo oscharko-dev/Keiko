@@ -78,6 +78,7 @@ export {
   assembleContextBlock,
   estimateTokens,
   renderMemoryContextEntry,
+  isMemoryContextContinuationLine,
   TOKEN_PER_WORD_RATIO,
   type AssembleContextOptions,
 } from "./context.js";
