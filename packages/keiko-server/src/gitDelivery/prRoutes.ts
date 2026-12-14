@@ -39,10 +39,8 @@ import { processServerLogSink } from "../process-log-sink.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
   GIT_DELIVERY_LOCAL_OPERATOR_ID,
-  parseGitDeliveryApprovalRequest,
   resolveGitDeliveryApprovalRequirement,
   type GitDeliveryApprovalBinding,
-  type ParsedGitDeliveryApprovalRequest,
 } from "./approvalStore.js";
 import { logGitDeliveryApprovalEvent, parseVerifiedCommitSha } from "./approvalEvents.js";
 import { readWorktreeSnapshotFor } from "./execution.js";
@@ -59,64 +57,34 @@ import {
   type GitDeliveryPrMarkReadyRouteOptions,
 } from "./prMarkReadyExecution.js";
 import {
-  hasOnlyAllowedKeys,
   isNonEmptyString,
   isOwnerAndRepo,
-  isPlainObject,
   isPrNumberString,
   isSafeGitRef,
-  scanForbiddenStrings,
-  scanUnsafeFormatChars,
 } from "./requestGuards.js";
 import {
+  createGitDeliveryMutationValidator,
+  createGitDeliveryPreviewValidator,
+  createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
   prepareGitDeliveryRequest,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityGate,
   type GitDeliveryAuthorityIdentity,
-  type GitDeliveryRequestErrors,
+  type GitDeliveryWorktreeErrorCode,
 } from "./requestPreparation.js";
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
-export type GitDeliveryPrErrorCode =
-  | "GIT_DELIVERY_PR_BAD_REQUEST"
-  | "GIT_DELIVERY_PR_PAYLOAD_TOO_LARGE"
-  | "GIT_DELIVERY_PR_FORBIDDEN_PAYLOAD"
-  | "GIT_DELIVERY_PR_UNKNOWN_PROJECT"
-  | "GIT_DELIVERY_PR_WORKTREE_UNAVAILABLE"
-  | "GIT_DELIVERY_PR_REPOSITORY_MISMATCH";
+export type GitDeliveryPrErrorCode = GitDeliveryWorktreeErrorCode<"PR">;
 
-const SAFE_MESSAGES: Readonly<Record<GitDeliveryPrErrorCode, string>> = {
-  GIT_DELIVERY_PR_BAD_REQUEST: "The request body is not a valid governed pull request.",
-  GIT_DELIVERY_PR_PAYLOAD_TOO_LARGE: "The governed pull request request exceeds the maximum size.",
-  GIT_DELIVERY_PR_FORBIDDEN_PAYLOAD:
-    "The request contained a forbidden field. Requests may not carry credentials or auth headers.",
-  GIT_DELIVERY_PR_UNKNOWN_PROJECT: "The requested project is not a known workspace.",
-  GIT_DELIVERY_PR_WORKTREE_UNAVAILABLE:
-    "The repository worktree could not be inspected. Confirm the project is a Git repository.",
-  // #3384 B5-8: the workspace's own `origin` remote does not resolve to the requested repository.
-  GIT_DELIVERY_PR_REPOSITORY_MISMATCH:
-    "The requested repository does not match this project's own Git remote.",
-};
-
-const errResult = (status: number, code: GitDeliveryPrErrorCode): RouteResult => ({
-  status,
-  body: { error: { code, message: SAFE_MESSAGES[code] } },
-});
-
-const PR_REQUEST_ERRORS: GitDeliveryRequestErrors = {
-  tooLarge: errResult(413, "GIT_DELIVERY_PR_PAYLOAD_TOO_LARGE"),
-  badRequest: errResult(400, "GIT_DELIVERY_PR_BAD_REQUEST"),
-  unknownProject: errResult(404, "GIT_DELIVERY_PR_UNKNOWN_PROJECT"),
-  repositoryMismatch: errResult(403, "GIT_DELIVERY_PR_REPOSITORY_MISMATCH"),
-};
+const PR_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("PR");
 
 // #3384 B5-8: the ONE place this route group names its request's GitHub mutation target for
 // `prepareGitDeliveryRequest`'s repository-binding check — both `pr-create` and `pr-update`
 // commands carry `ownerAndRepo` at the same position.
-function prOwnerAndRepoOf(value: ValidatedRequest): string {
+function prOwnerAndRepoOf(value: { readonly command: { readonly ownerAndRepo: string } }): string {
   return value.command.ownerAndRepo;
 }
 
@@ -148,16 +116,6 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "approval",
 ]);
 
-interface ValidatedRequest {
-  readonly projectId: string;
-  readonly command: GitPullRequestCommand;
-  readonly approval: ParsedGitDeliveryApprovalRequest;
-}
-
-type Validation =
-  | { readonly kind: "ok"; readonly value: ValidatedRequest }
-  | { readonly kind: "err"; readonly result: RouteResult };
-
 function optionalBool(value: unknown): boolean | undefined {
   if (value === undefined) return false;
   return typeof value === "boolean" ? value : undefined;
@@ -166,16 +124,6 @@ function optionalBool(value: unknown): boolean | undefined {
 function isBodyString(value: unknown): value is string {
   // A PR body may be empty; it must still be a string.
   return typeof value === "string";
-}
-
-function scanError(parsed: Record<string, unknown>): RouteResult | undefined {
-  if (scanForbiddenStrings(parsed)) {
-    return errResult(400, "GIT_DELIVERY_PR_FORBIDDEN_PAYLOAD");
-  }
-  if (scanUnsafeFormatChars(parsed)) {
-    return errResult(400, "GIT_DELIVERY_PR_BAD_REQUEST");
-  }
-  return undefined;
 }
 
 // PR analogue of the #3394 review finding against pushRoutes.ts's `pushApprovalBinding`:
@@ -313,42 +261,15 @@ function buildPrCommand(parsed: Record<string, unknown>): GitPullRequestCommand 
   return undefined;
 }
 
-function validate(parsed: unknown): Validation {
-  const bad: Validation = { kind: "err", result: errResult(400, "GIT_DELIVERY_PR_BAD_REQUEST") };
-  if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
-  if (parsed.schemaVersion !== "1" || !isNonEmptyString(parsed.projectId)) return bad;
-  const scanErr = scanError(parsed);
-  if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  const command = buildPrCommand(parsed);
-  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
-  if (command === undefined || approval === undefined) return bad;
-  return { kind: "ok", value: { projectId: parsed.projectId, command, approval } };
-}
-
-interface PreviewValidatedRequest {
-  readonly projectId: string;
-  readonly command: PartialPrCommand;
-}
-
-type PreviewValidation =
-  | { readonly kind: "ok"; readonly value: PreviewValidatedRequest }
-  | { readonly kind: "err"; readonly result: RouteResult };
-
-// The preview route's own, lenient validator — never requires `verifiedCommitSha` (see the
-// file-header comment above; mirrors pushRoutes.ts's `validatePreview` exactly).
-function validatePreview(parsed: unknown): PreviewValidation {
-  const bad: PreviewValidation = {
-    kind: "err",
-    result: errResult(400, "GIT_DELIVERY_PR_BAD_REQUEST"),
-  };
-  if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
-  if (parsed.schemaVersion !== "1" || !isNonEmptyString(parsed.projectId)) return bad;
-  const scanErr = scanError(parsed);
-  if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  const command = buildPartialPrCommand(parsed);
-  if (command === undefined) return bad;
-  return { kind: "ok", value: { projectId: parsed.projectId, command } };
-}
+const prValidation = { allowedKeys: ALLOWED_KEYS, errors: PR_REQUEST_ERRORS };
+const validate = createGitDeliveryMutationValidator({
+  ...prValidation,
+  buildCommand: buildPrCommand,
+});
+const validatePreview = createGitDeliveryPreviewValidator({
+  ...prValidation,
+  buildCommand: buildPartialPrCommand,
+});
 
 // Mirrors pushRoutes.ts's own placeholder exactly: a PR cannot legitimately be proposed from an
 // unborn HEAD, so this all-zero object id is never a real commit — used only so a preview against
@@ -381,7 +302,7 @@ export const createHandlePrPreview = (
       deps,
       PR_REQUEST_ERRORS,
       validatePreview,
-      (value) => value.command.ownerAndRepo,
+      prOwnerAndRepoOf,
     );
     if (!prepared.ok) return prepared.result;
     const { workspace } = prepared;
@@ -395,7 +316,7 @@ export const createHandlePrPreview = (
         body: deps.redactor(buildGitDeliveryPrPreview(command, snapshot, packs)),
       };
     } catch {
-      return errResult(409, "GIT_DELIVERY_PR_WORKTREE_UNAVAILABLE");
+      return PR_REQUEST_ERRORS.worktreeUnavailable;
     }
   };
 };
@@ -529,7 +450,7 @@ async function dispatchGovernedPr(input: GovernedPrDispatch): Promise<RouteResul
     if (denialCapture.result !== undefined) return denialCapture.result;
     return { status: 200, body: deps.redactor(gitDeliveryPrExecuteResponse(result)) };
   } catch {
-    return errResult(409, "GIT_DELIVERY_PR_WORKTREE_UNAVAILABLE");
+    return PR_REQUEST_ERRORS.worktreeUnavailable;
   }
 }
 
@@ -557,7 +478,7 @@ async function handlePrExecute(
     binding: prApprovalBinding(projectId, command, authority),
     nowMs: (seams.now ?? Date.now)(),
   });
-  if (verifiedApproval === undefined) return errResult(400, "GIT_DELIVERY_PR_BAD_REQUEST");
+  if (verifiedApproval === undefined) return PR_REQUEST_ERRORS.badRequest;
   if (!verifiedApproval.required) {
     logGitDeliveryApprovalEvent(
       seams.activityLog ?? processServerLogSink(),
@@ -603,7 +524,7 @@ export const createHandlePrApprove = (
   const seams = options.execution ?? {};
   return async (ctx, deps): Promise<RouteResult> => {
     const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
-    // Reuses the IDENTICAL `validate()` the preview/execute handlers use, so the
+    // Reuses the same validator as execute, so the
     // GitPullRequestCommand this mints against is byte-for-byte the same typed value execute will
     // rebuild from the same request body — the binding-hash consume() already enforces then matches
     // by construction.

@@ -14,10 +14,13 @@
 //
 // The asynchronous half is the selection reservation (`admitWorkspaceSelection`): it ends a settled
 // run's undo window and refuses every start of the selected Workbench until the write has settled.
-import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import { isNativeWorkspaceWriteRunning } from "./coding-runtime/nativeWriteGate.js";
+import { recordWriteGateBusy } from "./coding-runtime/opencodeRevert.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { TaskWorkspaceError } from "./task-workspace/errors.js";
+import { readLocalCheckoutBinding } from "./task-workspace/local-checkout.js";
 import type {
+  LocalWorkspaceSelection,
   WorkspaceLifecycleService,
   WorkspaceProvisioningService,
   WorkspaceReconciliationService,
@@ -26,43 +29,22 @@ import type {
   WorkspaceWriteAdmission,
 } from "./task-workspace/types.js";
 import {
+  holdWorkbenchCheckout,
   logWorkbenchCheckoutRefused,
-  runUsesWorkspace,
-  sameCheckout,
   workbenchCheckoutHeld,
+  workbenchCheckoutOwned,
 } from "./workbench-checkout.js";
 
 type GuardView = Pick<
   UiHandlerDeps,
   | "codingRuntimeOrchestrator"
-  | "workbenchSlotRoster"
+  | "workbenchCheckoutInUse"
+  | "workbenchWorkspaceInUse"
   | "workspaceLifecycle"
   | "workspaceProvisioning"
   | "workspaceReconciliation"
   | "workspaceRepair"
 >;
-
-/**
- * Whether a Workbench's run uses a workspace the predicate names: it executes, awaits its recovery,
- * is starting, or keeps its undo window. `includeSelected` counts the guarded Workbench's own run.
- */
-function workbenchRunsIn(
-  deps: GuardView,
-  holds: (instance: WorkspaceInstance) => boolean,
-  includeSelected: boolean,
-): boolean {
-  const roster = deps.workbenchSlotRoster?.() ?? [deps as UiHandlerDeps];
-  return roster.some((view) => {
-    const orchestrator = view.codingRuntimeOrchestrator;
-    if (orchestrator === undefined) return false;
-    if (!includeSelected && orchestrator === deps.codingRuntimeOrchestrator) return false;
-    const workspaceId = view.workspaceLifecycle?.activeWorkspaceId();
-    if (workspaceId === undefined) return false;
-    const instance = view.workspaceProvisioning?.getInstance(workspaceId);
-    if (instance === undefined || !holds(instance)) return false;
-    return runUsesWorkspace(orchestrator.workspaceSelectionBlock());
-  });
-}
 
 /** The guarded Workbench's own run keeps its pointer: a run there refuses the move. */
 function refuseWhileSelectedWorkbenchRuns(
@@ -80,26 +62,59 @@ function refuseWhileSelectedWorkbenchRuns(
  */
 function refuseSharedCheckoutSwitch(
   deps: GuardView,
-  write: Extract<WorkspaceWrite, { readonly kind: "local-checkout" }>,
+  write: LocalWorkspaceSelection,
   correlationId: string | undefined,
+  exceptRunId?: string,
 ): void {
   const { root, branch } = write;
-  const holds = (instance: WorkspaceInstance): boolean =>
-    instance.executionLocation === "local" &&
-    sameCheckout(instance.repositoryRoot, root) &&
-    instance.taskBranch !== branch;
-  if (workbenchRunsIn(deps, holds, false)) {
+  const liveBranch = readLocalCheckoutBinding(root, correlationId)?.branch;
+  if (
+    deps.workbenchCheckoutInUse?.(root, exceptRunId, liveBranch === branch ? branch : undefined) ===
+    true
+  ) {
     throw new TaskWorkspaceError(
       "RUN_ACTIVE",
       "A coding run in another Workbench is still using this workspace.",
     );
   }
-  if (!workbenchCheckoutHeld(root)) return;
+  if (isNativeWorkspaceWriteRunning(root)) {
+    recordWriteGateBusy(undefined, correlationId);
+    throw new TaskWorkspaceError(
+      "BRANCH_CONFLICT",
+      "A Coding run is still writing these files. Try again in a moment.",
+    );
+  }
+  const release = write.checkoutRelease;
+  if (
+    release === undefined ? workbenchCheckoutHeld(root) : !workbenchCheckoutOwned(root, release)
+  ) {
+    throw checkoutSwitchInFlight(correlationId);
+  }
+}
+
+function checkoutSwitchInFlight(correlationId: string | undefined): TaskWorkspaceError {
   logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
-  throw new TaskWorkspaceError(
+  return new TaskWorkspaceError(
     "LOCK_CONTENTION",
     "The Git Client is switching this checkout's branch. Try again once it has finished.",
   );
+}
+
+/** Prove and hold the Local target before the selecting lane can finalize its own staged Undo. */
+export function reserveLocalWorkspaceSelection(
+  deps: GuardView,
+  selection: LocalWorkspaceSelection,
+  correlationId: string | undefined,
+  workspaceId?: string,
+): () => void {
+  const block = deps.codingRuntimeOrchestrator?.workspaceSelectionBlock();
+  const ownUndo =
+    block?.cause === "runtime-slot-held" && block.undoWindowOpen === true ? block.runId : undefined;
+  refuseSharedCheckoutSwitch(deps, selection, correlationId, ownUndo);
+  deps.workspaceLifecycle?.verifyLocalSelection?.(selection, workspaceId);
+  const release = holdWorkbenchCheckout(selection.root);
+  if (release === undefined) throw checkoutSwitchInFlight(correlationId);
+  return release;
 }
 
 /** The one guard of a Workbench's workspace writes; it throws to refuse the write. */
@@ -109,9 +124,15 @@ export function checkWorkspaceWrite(
   correlationId: string | undefined,
 ): void {
   if (write.kind === "workspace-transition") {
-    const named = (instance: WorkspaceInstance): boolean =>
-      instance.workspaceId === write.workspaceId;
-    if (workbenchRunsIn(deps, named, true)) {
+    const workspace = deps.workspaceProvisioning?.getInstance(write.workspaceId);
+    const holdsWorkspace = deps.workbenchWorkspaceInUse?.(
+      (instance) => instance.workspaceId === write.workspaceId,
+    );
+    if (
+      holdsWorkspace === true ||
+      (workspace !== undefined &&
+        deps.workbenchCheckoutInUse?.(workspace.managedWorktreePath) === true)
+    ) {
       throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
     }
     return;
@@ -164,8 +185,13 @@ export function guardedWorkspaceLifecycle(
       selectLocal === undefined
         ? undefined
         : (request): ReturnType<typeof selectLocal> => {
-            const write = { kind: "local-checkout", root: request.root, branch: request.branch };
-            checkWorkspaceWrite(view(), write as WorkspaceWrite, request.correlationId);
+            const write = {
+              kind: "local-checkout",
+              root: request.root,
+              branch: request.branch,
+              checkoutRelease: request.checkoutRelease,
+            } as const;
+            checkWorkspaceWrite(view(), write, request.correlationId);
             return selectLocal(request);
           },
     selectFolder:
@@ -254,77 +280,23 @@ export function isWorkspaceWriteGuarded(service: object | undefined): boolean {
   return service !== undefined && (service as Guarded<object>)[GUARDED] === true;
 }
 
-/**
- * Installs the guard on the server's own lifecycle, provisioning, repair and reconciliation
- * services and on every further Workbench's view. Each guard reads its own view when a write runs,
- * so the roster and runs it sees are the current ones.
- */
+/** Installs the same write guard on each service exposed by this dependency view. */
 export function installWorkspaceWriteGuards<Deps extends GuardView>(deps: Deps): Deps {
-  const views = [
-    deps,
-    ...((deps as Partial<UiHandlerDeps>).workbenchSlotDeps?.values() ?? []),
-  ] as GuardView[];
-  // Process-wide services stay ONE object for every Workbench: each is guarded once, and its guard
-  // reads the whole roster, so the primary view serves all of them.
-  const shared = {
-    provisioning: guardedOnce(deps.workspaceProvisioning, (service) =>
-      guardedWorkspaceProvisioning(service, () => deps),
-    ),
-    reconciliation: guardedOnce(deps.workspaceReconciliation, (service) =>
-      guardedWorkspaceReconciliation(service, () => deps),
-    ),
-  };
-  for (const view of views) installOn(view, deps, shared);
-  return deps;
-}
-
-function guardedOnce<Service>(
-  service: Service | undefined,
-  guard: (service: Service) => Service,
-): { readonly raw: Service; readonly guarded: Service } | undefined {
-  return service === undefined ? undefined : { raw: service, guarded: guard(service) };
-}
-
-interface SharedGuarded {
-  readonly provisioning:
-    | { readonly raw: WorkspaceProvisioningService; readonly guarded: WorkspaceProvisioningService }
-    | undefined;
-  readonly reconciliation:
-    | {
-        readonly raw: WorkspaceReconciliationService;
-        readonly guarded: WorkspaceReconciliationService;
-      }
-    | undefined;
-}
-
-/** The shared guarded service where the view holds the shared one, else its own guarded copy. */
-function sharedOr<Service extends object>(
-  own: Service | undefined,
-  shared: { readonly raw: Service; readonly guarded: Service } | undefined,
-  guard: (service: Service) => Service,
-): Service | undefined {
-  if (own === undefined) return undefined;
-  if (shared !== undefined && (own === shared.raw || own === shared.guarded)) return shared.guarded;
-  return guard(own);
-}
-
-function installOn(view: GuardView, primary: GuardView, shared: SharedGuarded): void {
-  const lifecycle = view.workspaceLifecycle;
-  const repair = view.workspaceRepair;
-  const provisioning = sharedOr(view.workspaceProvisioning, shared.provisioning, (service) =>
-    guardedWorkspaceProvisioning(service, () => primary),
-  );
-  const reconciliation = sharedOr(view.workspaceReconciliation, shared.reconciliation, (service) =>
-    guardedWorkspaceReconciliation(service, () => primary),
-  );
-  Object.assign(view, {
-    ...(lifecycle === undefined
+  const { workspaceLifecycle, workspaceRepair, workspaceProvisioning, workspaceReconciliation } =
+    deps;
+  const view = (): GuardView => deps;
+  return Object.assign(deps, {
+    ...(workspaceLifecycle === undefined
       ? {}
-      : { workspaceLifecycle: guardedWorkspaceLifecycle(lifecycle, () => view) }),
-    ...(repair === undefined
+      : { workspaceLifecycle: guardedWorkspaceLifecycle(workspaceLifecycle, view) }),
+    ...(workspaceRepair === undefined
       ? {}
-      : { workspaceRepair: guardedWorkspaceRepair(repair, () => view) }),
-    ...(provisioning === undefined ? {} : { workspaceProvisioning: provisioning }),
-    ...(reconciliation === undefined ? {} : { workspaceReconciliation: reconciliation }),
+      : { workspaceRepair: guardedWorkspaceRepair(workspaceRepair, view) }),
+    ...(workspaceProvisioning === undefined
+      ? {}
+      : { workspaceProvisioning: guardedWorkspaceProvisioning(workspaceProvisioning, view) }),
+    ...(workspaceReconciliation === undefined
+      ? {}
+      : { workspaceReconciliation: guardedWorkspaceReconciliation(workspaceReconciliation, view) }),
   });
 }

@@ -37,6 +37,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { planWorkspaceRecoveryHints } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { runMigrations } from "../store/schema.js";
+import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
+import { createWorkspaceLifecycleService } from "./lifecycle.js";
 import { buildWorkspaceInstanceStoreOverDatabase, type WorkspaceInstanceStore } from "./store.js";
 import { createWorkspaceProvisioningService } from "./provisioning.js";
 import type {
@@ -1564,6 +1566,58 @@ describe("the write guard on a provision that reuses an existing row", () => {
 });
 
 describe("activate", () => {
+  it("preserves the previous pointer and target row when writing the activation pointer fails", async () => {
+    const activePointerStore = buildActiveWorkspacePointerStoreOverDatabase(db);
+    const activityLog = createBufferedServerLogSink();
+    const provisioning = makeServiceOver(store, activityLog);
+    const lifecycle = createWorkspaceLifecycleService({
+      store,
+      activePointerStore,
+      provisioning,
+      managedRoot,
+      evidenceStore: capturingEvidence(),
+      redactString: (value): string => value,
+      now: (): number => FIXED_NOW,
+      newId: (): string => `id-${String(idCounter++)}`,
+      mutex: __twMutex,
+    });
+    const provision = (taskId: string): ReturnType<typeof provisioning.provision> =>
+      provisioning.provision({
+        repositoryRequestPath: repoRoot,
+        taskId,
+        baseBranch: "main",
+        requestedBy: "u",
+      });
+    const previous = await provision("still-selected");
+    const target = await provision("activation-target");
+    const before = store.upsert({ ...target.instance, lifecycleState: "paused", lock: null });
+    const prior = activePointerStore.set({
+      workspaceId: previous.instance.workspaceId,
+      setBy: "u",
+      atIso: new Date(FIXED_NOW).toISOString(),
+    });
+    const changed = vi.fn();
+    activePointerStore.onBindingChange(changed);
+    const beforeActivation = activityLog.events.length;
+    db.exec(`
+      CREATE TRIGGER reject_active_pointer
+      BEFORE UPDATE ON task_workspace_active_pointer
+      BEGIN
+        SELECT RAISE(ABORT, 'fixture activation pointer write failed');
+      END
+    `);
+
+    await expect(
+      lifecycle.setActive({ workspaceId: before.workspaceId, requestedBy: "u", acquireLock: true }),
+    ).rejects.toThrow();
+    expect(store.getById(before.workspaceId)).toEqual(before);
+    expect(activePointerStore.get()).toEqual(prior);
+    expect(changed).not.toHaveBeenCalled();
+    expect(
+      activityLog.events.slice(beforeActivation).map((event) => event.extra?.outcome),
+    ).not.toContain("resumed");
+  });
+
   // Parallel Coding Workbenches (2026-12-12): the server's write guard runs inside the workspace's
   // critical section before the activation writes anything, a drift flag for a missing worktree too.
   it("runs the write guard before any write, so a refused activation leaves the row as it was", async () => {

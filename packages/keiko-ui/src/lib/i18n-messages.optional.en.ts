@@ -3939,7 +3939,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.confirm.branchSwitch.action": "Switch branch",
   "gitClientWindow.confirm.pull.title": "Confirm pull",
   "gitClientWindow.confirm.pull.body":
-    "Pull remote changes into the working tree? Open editor buffers will be reconciled after Git succeeds.",
+    "Pull changes from {upstream} into {branch}? Open editor buffers will be reconciled after Git succeeds.",
   "gitClientWindow.confirm.pull.action": "Pull changes",
   "gitClientWindow.confirm.cancel": "Cancel",
   "gitClientWindow.branch.createdPendingSwitch":
@@ -4497,6 +4497,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitDelivery.remediation.user-actionable": "You can fix this",
   "gitDelivery.remediation.internal": "Handled internally",
   "gitDelivery.blockReason.authority-denied": "Runtime authority no longer permits this action",
+  "gitDelivery.blockReason.checkout-busy":
+    "Another operation is using this checkout. Try again shortly.",
   "gitDelivery.blockReason.policy-pack-blocked": "Denied by the policy pack",
   "gitDelivery.blockReason.protected-branch": "Target is a protected branch",
   "gitDelivery.blockReason.provider-capability-absent": "Required provider capability is absent",
@@ -7069,7 +7071,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.update": "Update",
   "runtimeHub.ui.commands": "Commands",
   "runtimeHub.ui.containers": "Containers",
-  "gitClientWindow.ui.new": "New",
   "gitClientWindow.ui.recent": "Recent",
   "gitClientWindow.ui.repositoryUnavailable": "Unavailable",
   "gitClientWindow.ui.repositoryUnreadableNote":

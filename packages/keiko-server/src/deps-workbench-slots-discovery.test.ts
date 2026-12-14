@@ -46,7 +46,12 @@ describe("OpenCode installation discovery across Workbench slots", () => {
     });
     open.push(deps);
 
-    expect(deps.workbenchSlotDeps?.size ?? 0).toBe(limit - 1);
+    if (limit === 1) expect(deps.workbenchSelection).toBeUndefined();
+    else expect(deps.workbenchSelection).toBeDefined();
+    for (let slot = 1; slot < limit; slot += 1) {
+      expect(deps.workbenchSelection?.(slot)).toBeDefined();
+    }
+    expect(deps.workbenchSelection?.(limit)).toBeUndefined();
     expect(laneDiscovery.calls).toBe(1);
   });
 });

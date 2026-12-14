@@ -4928,6 +4928,7 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
 // ─── C09: scheduled wakes on the producer's automations (#4271, #4546) ─────────────────────────
 
 describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", () => {
+  const wakeRunId = "run-wake-real";
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
   const execute = (code: string): ScriptedCall => ({ name: "execute", arguments: { code } });
   const create = (request: Readonly<Record<string, unknown>>): ScriptedCall =>
@@ -5291,6 +5292,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
   async function retainWakeTask(
     run: Run,
     store: ReturnType<typeof createRetainedSessionStore>,
+    retainedByRunId?: string,
   ): Promise<void> {
     await expect
       .poll(async () => Object.keys(await run.client.active()).length, {
@@ -5308,6 +5310,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
       sessionId: run.sessionId,
       directory: run.fixture.workspace,
       sourceDatabase: database(run),
+      ...(retainedByRunId === undefined ? {} : { retainedByRunId }),
       scheduleConsentMode: "autonomous-delivery",
     });
     expect(retained).toMatchObject({ ok: true });
@@ -5325,13 +5328,12 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
     sink: ReturnType<typeof createBufferedServerLogSink>,
     seen: WakeObservation,
   ): ScheduledWakeHost {
-    const runId = "run-wake-real";
+    const runId = wakeRunId;
     return {
       blocked: (): undefined => undefined,
       taskAdmitted: (): boolean => true,
       taskOwned: (): boolean => true,
       liveTaskId: (): undefined => undefined,
-      serial: <T>(work: () => T): Promise<T> => Promise.resolve(work()),
       start: (plan: ScheduledWakePlan): Promise<ScheduledWakeStart> => {
         seen.starts.push(plan);
         // The wake path is reached only after the automation is due; the runtime has not fired it.
@@ -5414,7 +5416,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
       .map((event) => event.extra?.outcome);
     expect(wakeOutcomes).toContain("started");
     // The next look settles the wake against the entry its run retained: the schedule fired.
-    await retainWakeTask(run, store);
+    await retainWakeTask(run, store, wakeRunId);
     await wakes.tick();
     const settled = sink.events.filter(
       (event) => event.op === "coding-runtime.schedule.wake" && event.extra?.outcome === "fired",

@@ -24,6 +24,7 @@ import {
   nativeWriteGateWaiters,
   runNativeWorkspaceWrite,
 } from "../coding-runtime/nativeWriteGate.js";
+import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
 import type { GitProcessResult, GitProcessRunner } from "../gitRoutes.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { buildSyncPreview, runSyncExecute } from "./syncExecution.js";
@@ -254,7 +255,7 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
     expect(result.outcome).not.toBe("git-error");
   });
 
-  it("answers git-error without starting the pull when the runtime write never ends", async () => {
+  it("answers checkout-busy without starting the pull when the runtime write never ends", async () => {
     const seen: string[] = [];
     const native = await nativeWriteInFlight();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -269,8 +270,7 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
     const result = await running;
     vi.useRealTimers();
 
-    // The sync outcome vocabulary is a wire contract, so the refusal's reason is on the log line.
-    expect(result.outcome).toBe("git-error");
+    expect(result.outcome).toBe("checkout-busy");
     expect(seen).not.toContain("fetch");
     expect(seen).not.toContain("merge");
     expect(seen).not.toContain("pull");
@@ -281,7 +281,52 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
         extra: { operation: "write", reason: "write-gate-timeout" },
       },
     ]);
+    expect(capture.withOp("git.delivery.dispatch.no-spawn")).toMatchObject([
+      {
+        correlationId: "req-sync-gate-busy-01",
+        errorKind: "conflict",
+        extra: { operation: "pull", reason: "checkout-busy" },
+      },
+    ]);
     await native.release();
+  });
+
+  it("cancels a queued Pull and releases its checkout before the native write ends", async () => {
+    const seen: string[] = [];
+    const native = await nativeWriteInFlight();
+    const owner = new AbortController();
+    const checkout = createCodingRunAdmission();
+    const capture = captureActivityLog();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const running = runSyncExecute("pull", "/repo", undefined, {
+      runner: recordingRunner(seen),
+      reserveCheckoutMutation: (workspaceRoot): (() => void) | undefined =>
+        checkout.reserveBranchChange({ workspaceRoot, runId: "pull" }),
+      abortSignal: owner.signal,
+      activityLog: capture.sink,
+      correlationId: "req-sync-gate-cancelled",
+    });
+    try {
+      await untilWaiting();
+      expect(checkout.branchChangeInProgress("/repo")).toBe(true);
+      owner.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(nativeWriteGateWaiters()).toBe(0);
+      expect((await running).outcome).toBe("git-error");
+      expect(seen).not.toContain("fetch");
+      expect(seen).not.toContain("merge");
+      expect(checkout.branchChangeInProgress("/repo")).toBe(false);
+      expect(capture.withOp("git.delivery.dispatch.no-spawn")).toMatchObject([
+        {
+          correlationId: "req-sync-gate-cancelled",
+          errorKind: "cancelled",
+          extra: { operation: "pull", reason: "cancelled" },
+        },
+      ]);
+    } finally {
+      await native.release();
+      await running;
+    }
   });
 
   it("never gates a fetch, which touches no worktree file", async () => {

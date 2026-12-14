@@ -72,6 +72,7 @@ export interface RetainedTaskSchedules {
   readonly taskId: string;
   readonly sessionId: string;
   readonly retainedAtMs: number;
+  readonly retainedByRunId?: string | undefined;
   readonly schedules: readonly RetainedSchedule[];
 }
 
@@ -301,6 +302,9 @@ export function listRetainedSchedules(
     taskId,
     sessionId: manifest.sessionId,
     retainedAtMs: manifest.retainedAtMs,
+    ...(manifest.retainedByRunId === undefined
+      ? {}
+      : { retainedByRunId: manifest.retainedByRunId }),
     schedules: schedulesOf(database, manifest),
   }));
 }

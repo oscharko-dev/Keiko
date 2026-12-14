@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // Parallel Coding Workbenches (owner decision 2026-12-12) may share one Local checkout. A branch
 // switch from the Git Client and a Workbench run in that checkout must never overlap: the switch is
 // refused while a Workbench runs or starts there, and a start is refused while a switch is in
@@ -12,10 +13,16 @@ import type { WorkspaceSelectionBlock } from "./coding-runtime/codingRuntimeOrch
 import type { UiHandlerDeps } from "./deps.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { getServerLogger } from "./observability/index.js";
+import type {
+  CodingCheckoutRelease,
+  CodingRunAdmission,
+  CodingRunBranchCheckout,
+} from "./coding-runtime/codingRunAdmission.js";
+import { canonicalWorkspaceDirectory } from "./task-workspace/workspace-root-access.js";
 import { isSameDirectory } from "./task-workspace/canonical-root.js";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 
-const heldCheckouts = new Set<string>();
+const heldCheckouts = new Map<string, () => void>();
 
 /**
  * One checkout, whatever its spelling: the Git Client names a registered project path and a
@@ -27,13 +34,21 @@ export function sameCheckout(first: string, second: string): boolean {
   return isSameDirectory(resolve(first), resolve(second));
 }
 
-function heldCheckout(repositoryRoot: string): string | undefined {
-  return [...heldCheckouts].find((held) => sameCheckout(held, repositoryRoot));
+function heldCheckout(repositoryRoot: string): (() => void) | undefined {
+  for (const [held, release] of heldCheckouts) {
+    if (sameCheckout(held, repositoryRoot)) return release;
+  }
+  return undefined;
 }
 
 /** Whether a Git Client mutation currently holds this checkout (read by a Workbench start). */
 export function workbenchCheckoutHeld(repositoryRoot: string): boolean {
   return heldCheckout(repositoryRoot) !== undefined;
+}
+
+/** Proves a caller's reservation still owns this physical checkout. */
+export function workbenchCheckoutOwned(repositoryRoot: string, release: () => void): boolean {
+  return heldCheckout(repositoryRoot) === release;
 }
 
 /**
@@ -43,13 +58,11 @@ export function workbenchCheckoutHeld(repositoryRoot: string): boolean {
 export function holdWorkbenchCheckout(repositoryRoot: string): (() => void) | undefined {
   if (heldCheckout(repositoryRoot) !== undefined) return undefined;
   const checkout = resolve(repositoryRoot);
-  heldCheckouts.add(checkout);
-  let released = false;
-  return (): void => {
-    if (released) return;
-    released = true;
-    heldCheckouts.delete(checkout);
+  const release = (): void => {
+    if (heldCheckouts.get(checkout) === release) heldCheckouts.delete(checkout);
   };
+  heldCheckouts.set(checkout, release);
+  return release;
 }
 
 /**
@@ -62,32 +75,36 @@ export function runUsesWorkspace(block: WorkspaceSelectionBlock | undefined): bo
   return block.cause !== "runtime-slot-held" || block.undoWindowOpen === true;
 }
 
-/** What one Workbench's services say about the checkout its run uses. */
-export type WorkbenchRunView = Pick<
-  UiHandlerDeps,
-  "codingRuntimeOrchestrator" | "workspaceLifecycle" | "workspaceProvisioning"
->;
-
-/**
- * The Local checkout one Workbench's run uses (see `runUsesWorkspace`), or `undefined` when its run
- * uses none: no run, a settled run without an undo window, or a managed worktree.
- */
-export function workbenchRunCheckout(view: WorkbenchRunView): string | undefined {
-  if (!runUsesWorkspace(view.codingRuntimeOrchestrator?.workspaceSelectionBlock()))
-    return undefined;
-  const workspaceId = view.workspaceLifecycle?.activeWorkspaceId();
-  if (workspaceId === undefined) return undefined;
-  const instance = view.workspaceProvisioning?.getInstance(workspaceId);
-  return instance?.executionLocation === "local" ? instance.repositoryRoot : undefined;
+/** Whether the production run registry owns this physical checkout. */
+export function workbenchRunsInCheckout(deps: UiHandlerDeps, repositoryRoot: string): boolean {
+  return deps.workbenchCheckoutInUse?.(repositoryRoot) ?? registeredRunsInCheckout(repositoryRoot);
 }
 
-/** Whether any Workbench's run uses this Local checkout (see `runUsesWorkspace`). */
-export function workbenchRunsInCheckout(deps: UiHandlerDeps, repositoryRoot: string): boolean {
-  const roster = deps.workbenchSlotRoster?.() ?? [deps];
-  return roster.some((view) => {
-    const checkout = workbenchRunCheckout(view);
-    return checkout !== undefined && sameCheckout(checkout, repositoryRoot);
-  });
+/** A start reserves its immutable workspace before any gateway or native admission await. */
+export function createWorkbenchStartingCheckouts(): {
+  readonly reserve: (runId: string, workspace: WorkspaceInstance) => (() => void) | undefined;
+  readonly owner: (
+    holds: (workspace: WorkspaceInstance) => boolean,
+    exceptRunId?: string,
+  ) => string | undefined;
+} {
+  const starting = new Map<string, WorkspaceInstance>();
+  return {
+    reserve: (runId, workspace): (() => void) | undefined => {
+      if (starting.has(runId) || workbenchCheckoutHeld(workspace.managedWorktreePath))
+        return undefined;
+      starting.set(runId, workspace);
+      return (): void => {
+        if (starting.get(runId) === workspace) starting.delete(runId);
+      };
+    },
+    owner: (holds, exceptRunId): string | undefined => {
+      for (const [runId, workspace] of starting) {
+        if (runId !== exceptRunId && holds(workspace)) return runId;
+      }
+      return undefined;
+    },
+  };
 }
 
 /**
@@ -115,33 +132,63 @@ export function claimWorkbenchCheckout(
   return release;
 }
 
-/**
- * Every Workbench's `workbenchRunCheckout` reader, by slot, as the server composed them. Git paths
- * that hold no dependency view (the Git kernel's own branch switch, a Chat's pull-request switch)
- * read which checkouts runs use through it. One server composes one roster; a later composition (a
- * test server) replaces it, and a disposed one takes it back.
- */
-let registeredRunCheckouts: ReadonlyMap<number, () => string | undefined> = new Map();
+export interface ProductionCheckoutMutationGuard {
+  readonly admission: Pick<CodingRunAdmission, "startingWorkspaceOwner">;
+  readonly hasBlockingRun: (workspaceDigest: string, exceptRunId: string) => boolean;
+}
 
-export function registerWorkbenchRunCheckouts(
-  readers: ReadonlyMap<number, () => string | undefined>,
-): () => void {
-  registeredRunCheckouts = readers;
-  return (): void => {
-    if (registeredRunCheckouts === readers) registeredRunCheckouts = new Map();
+export interface ProductionTaskBranchCheckout
+  extends CodingRunBranchCheckout, ProductionCheckoutMutationGuard {}
+
+/** Resolves the owned checkout and uses the same claim for branch, commit, pull and revert. */
+export function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
+  readonly blocked: () => boolean;
+  readonly reserve: () => CodingCheckoutRelease | undefined;
+} {
+  const { admission, hasBlockingRun, runId, workspaceRoot } = checkout;
+  const runsThere = (root: string): boolean => {
+    const digest = createHash("sha256").update(root, "utf8").digest("hex");
+    return (
+      admission.startingWorkspaceOwner(
+        (workspace) => sameCheckout(workspace.managedWorktreePath, root),
+        runId,
+      ) !== undefined ||
+      hasBlockingRun(digest, runId) ||
+      registeredRunsInCheckout(root, runId)
+    );
+  };
+  return {
+    blocked: (): boolean => {
+      const root = canonicalWorkspaceDirectory(workspaceRoot);
+      return root === undefined || workbenchCheckoutHeld(root) || runsThere(root);
+    },
+    reserve: (): CodingCheckoutRelease | undefined => {
+      const root = canonicalWorkspaceDirectory(workspaceRoot);
+      if (root === undefined) return undefined;
+      const release = claimWorkbenchCheckout(root, runsThere, runId || undefined);
+      return release === "refused" ? undefined : Object.assign(release, { canonicalRoot: root });
+    },
   };
 }
 
-/** Whether a registered Workbench's run other than `ownSlot`'s uses this checkout. */
-export function registeredRunsInCheckout(
+/** Run-bound checkout usage for Git paths whose callers hold no BFF dependency view. */
+export type WorkbenchCheckoutUse = (
   repositoryRoot: string,
-  ownSlot: number | undefined,
-): boolean {
-  return [...registeredRunCheckouts].some(([slot, read]) => {
-    if (slot === ownSlot) return false;
-    const checkout = read();
-    return checkout !== undefined && sameCheckout(checkout, repositoryRoot);
-  });
+  exceptRunId?: string,
+  targetBranch?: string,
+) => boolean;
+
+let registeredCheckoutUse: WorkbenchCheckoutUse | undefined;
+
+export function registerWorkbenchRunCheckouts(use: WorkbenchCheckoutUse): () => void {
+  registeredCheckoutUse = use;
+  return (): void => {
+    if (registeredCheckoutUse === use) registeredCheckoutUse = undefined;
+  };
+}
+
+export function registeredRunsInCheckout(repositoryRoot: string, ownRunId?: string): boolean {
+  return registeredCheckoutUse?.(repositoryRoot, ownRunId) === true;
 }
 
 /**
@@ -154,50 +201,13 @@ export async function withWorkbenchCheckoutClaim<Result>(
   correlationId: string | undefined,
   change: () => Promise<Result>,
 ): Promise<Result | "refused"> {
-  const claim = claimWorkbenchCheckout(
-    repositoryRoot,
-    (root) => registeredRunsInCheckout(root, undefined),
-    correlationId,
-  );
+  const claim = claimWorkbenchCheckout(repositoryRoot, registeredRunsInCheckout, correlationId);
   if (claim === "refused") return "refused";
   try {
     return await change();
   } finally {
     claim();
   }
-}
-
-export interface TaskBranchCheckoutClaimInput {
-  /** The Workbench whose run takes the claim; its own run is the one switching, never a peer. */
-  readonly slot: number;
-  /** Every Workbench's `workbenchRunCheckout` reader, by slot, read at call time. */
-  readonly runCheckouts: ReadonlyMap<number, () => string | undefined>;
-  readonly getInstance: (workspaceId: string) => WorkspaceInstance | undefined;
-}
-
-/**
- * The shared-checkout claim of one Workbench's governed task branches: the run's Local checkout is
- * claimed exactly as the Git Client's branch switch claims it, and refused while another Workbench's
- * run uses that checkout. A workspace that is not a Local checkout has nothing to share and is
- * refused (fail closed); the step's own admission refuses it before the claim is asked.
- */
-export function createTaskBranchCheckoutClaim(
-  input: TaskBranchCheckoutClaimInput,
-): (workspaceId: string, correlationId: string | undefined) => (() => void) | "refused" {
-  const runsElsewhere = (repositoryRoot: string): boolean =>
-    [...input.runCheckouts].some(([other, read]) => {
-      if (other === input.slot) return false;
-      const checkout = read();
-      return checkout !== undefined && sameCheckout(checkout, repositoryRoot);
-    });
-  return (workspaceId, correlationId) => {
-    const instance = input.getInstance(workspaceId);
-    if (instance?.executionLocation !== "local") {
-      logWorkbenchCheckoutRefused("workspace-not-local", correlationId);
-      return "refused";
-    }
-    return claimWorkbenchCheckout(instance.repositoryRoot, runsElsewhere, correlationId);
-  };
 }
 
 const WORKBENCH_CHECKOUT_REFUSED = defineActivityLogOperation({

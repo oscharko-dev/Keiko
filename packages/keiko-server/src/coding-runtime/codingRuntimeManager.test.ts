@@ -2795,6 +2795,45 @@ describe("coding runtime manager", () => {
     expect(manager.health()).toEqual({ status: "stopped" });
   });
 
+  it("reports a measured resource failure even when the reaped helper exits cleanly", async () => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const supervisor = testSupervisor(harness.spawn);
+    const spawn = supervisor.spawnOwnedTree.bind(supervisor);
+    vi.spyOn(supervisor, "spawnOwnedTree").mockImplementation((request) => {
+      const started = spawn(request);
+      if (started.ok) {
+        Object.assign(started.tree, {
+          resourceLimitReason: (): "native-memory-bound" => "native-memory-bound",
+        });
+      }
+      return started;
+    });
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const manager = createTestCodingRuntimeManager({
+      supervisor,
+      processEnv: {},
+      onRuntimeEvent: (event) => {
+        events.push(event);
+      },
+    });
+    const request = launchRequest(
+      fixture.workspaceRoot,
+      fixture.managedRoot,
+      fixture.executablePath,
+    );
+    expect(await manager.start(request)).toMatchObject({ ok: true });
+    harness.children[0]?.exit(0);
+    await settle();
+
+    expect(manager.result(request.runId)).toMatchObject({
+      status: "failed",
+      exitCode: 0,
+      resourceLimitReason: "native-memory-bound",
+    });
+    expect(events.at(-1)).toMatchObject({ runId: request.runId, kind: "failure-redacted" });
+  });
+
   it("normalizes permission requests from the sidecar stream into content-free runtime events", async () => {
     const fixture = createManagedFixture();
     const harness = createSpawnHarness();
@@ -3021,6 +3060,35 @@ describe("coding runtime manager", () => {
     });
 
     expect(result).toEqual({ ok: false, failureCode: "start-aborted", retryable: true });
+    expect(harness.captures).toEqual([]);
+    expect(harness.children).toEqual([]);
+    expect(manager.health()).toEqual({ status: "stopped" });
+  });
+
+  it("rechecks browser authority at spawn after asynchronous OpenCode preparation", async () => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const signal = new AbortController().signal;
+    let sessionLive = true;
+    const manager = createTestCodingRuntimeManager({
+      supervisor: testSupervisor(harness.spawn),
+      processEnv: {},
+      openCodeLifecycleAdapter: {
+        prepare: async () => {
+          await settle();
+          sessionLive = false;
+          return { ok: true, env: {} };
+        },
+        handshake: () => Promise.resolve({ ok: true }),
+      },
+    });
+
+    await expect(
+      manager.start({
+        ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+        startupAuthority: { signal, isCurrent: () => sessionLive },
+      }),
+    ).resolves.toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
     expect(harness.captures).toEqual([]);
     expect(harness.children).toEqual([]);
     expect(manager.health()).toEqual({ status: "stopped" });

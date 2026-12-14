@@ -63,11 +63,10 @@ describe("npm-lane runtime approvals", () => {
       protocolSchemaSha256: approvedRuntime().protocolSchema.sha256,
       sbomSha256: "228cfd49631dcc99d270ca27a809ceb767f12d71ec4ae34ff40546ed6e539a28",
       runtimeSupervisor: {
-        // #4068: the pipe-relay supervisor (no installed service), built by MSVC 14.51 on
-        // windows-latest exactly as the release builds it.
-        sha256: "88dfffdcf4c9b3a2123109e9fb60a18a9e0e051988d84572b3f50b772057802b",
-        sizeBytes: 255_488,
-        sourceTreeSha256: "02e4e49bcfc95adfaf751048e072c067530397c1326350c136f5de6a4dc66b2d",
+        // #4682: the release relay with per-run limits, qualified on windows-latest.
+        sha256: "b5a1fc8cb8a0b77bdd214a9bc67210652436aff9bf4001e9e1883c6a42e78e20",
+        sizeBytes: 257_024,
+        sourceTreeSha256: "2997020b532ec2db2a100e64ab53d3eec9f4c8ee46999dc0db8e6d55ebf9c0c7",
       },
     });
     const npm = NPM_LANE_RUNTIME_APPROVALS["windows-x64"];

@@ -19,7 +19,7 @@ import {
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
 import {
-  gatewayFetch,
+  dispatchGatewayPost,
   OutboundHttpEgressError,
   readJsonCapped,
   type OutboundHttpEgressErrorCode,
@@ -510,26 +510,13 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
-async function dispatch(
+function dispatch(
   built: BuiltRequest,
   fetchImpl: typeof fetch | undefined,
   egress: OutboundHttpEgressConfig | undefined,
   log: ModelGatewayLogSink,
 ): Promise<Response | SpeechToTextErrorKind> {
-  try {
-    return await gatewayFetch(built.url, {
-      method: "POST",
-      headers: built.headers,
-      body: built.body,
-      signal: built.signal,
-      log,
-      logContext: { correlationId: logCorrelationId(log) },
-      ...(fetchImpl !== undefined ? { fetchImpl } : {}),
-      ...(egress !== undefined ? { egress } : {}),
-    });
-  } catch (error) {
-    return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
-  }
+  return dispatchGatewayPost(built, { fetchImpl, egress, log }, classifyDispatchError);
 }
 
 function finiteNumber(value: unknown): number | undefined {

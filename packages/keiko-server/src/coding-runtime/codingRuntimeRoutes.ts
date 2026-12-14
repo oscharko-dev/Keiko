@@ -1,4 +1,4 @@
-// Public, content-free lifecycle boundary for the singleton Coding Workbench runtime (#2256).
+// Public, content-free lifecycle boundary for the Coding Workbench runtime.
 // POST CSRF and JSON content-type enforcement is centralized in server.ts.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -6,13 +6,9 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
-  CodingWorkbenchRuntimeApprovalReviewChannelPayload,
   CodingWorkbenchRuntimeStartFailureCode,
-  CodingWorkbenchRuntimeMcpChannelPayload,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
-  CodingWorkbenchRuntimeResearchChannelPayload,
-  CodingWorkbenchRuntimeSkillsChannelPayload,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
@@ -26,18 +22,15 @@ import {
   parseCodingWorkbenchScheduleControlRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-schedules";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { parseCodingWorkbenchRuntimeReadinessRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
   CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
+  isCodingWorkbenchRuntimeRequestId,
+  parseCodingWorkbenchRuntimeReadinessRequest,
   unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
-  type CodingWorkbenchRunMemoriesChannelPayload,
-  type CodingWorkbenchRuntimeCommandsChannelPayload,
-  type CodingWorkbenchRuntimeInboxChannelPayload,
-  type CodingWorkbenchRuntimeRevertChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { unpairedCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
@@ -50,7 +43,10 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { RequestBodyTooLargeError, readBoundedRequestBody } from "../bounded-request-body.js";
-import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
+import {
+  beginAppSessionAdmission,
+  resolveAppSessionReadAuthority,
+} from "../coding-app-session/appSessionReadAuthority.js";
 import { holdAppSessionForCodingRun } from "../coding-app-session/codingRunSessionLease.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -64,12 +60,16 @@ import {
   type RouteResult,
 } from "../routes.js";
 import { startSseHeartbeat, openSseResponse } from "../sse.js";
-import { writeSseFrame } from "../sse-write.js";
-import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
+import { markSseStreamServerErrored, writeSseFrame } from "../sse-write.js";
+import type { CodingRunEvents, CodingRunHost, CodingRunOperations } from "./codingRunHost.js";
 import type {
-  CodingRuntimeOrchestrator,
+  CodingRuntimeEventHubSubscriber,
+  CodingRuntimeEventHubSubscribeResult,
+} from "./codingRuntimeEventHub.js";
+import type {
+  CodingRuntimeAdmissionAuthority,
   CodingRuntimeStartResult,
-} from "./codingRuntimeOrchestrator.js";
+} from "./codingRuntimeOrchestratorTypes.js";
 import type { ScheduleControlReason } from "./codingScheduledWakes.js";
 import { openCodeSelectableAgents } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
@@ -118,6 +118,9 @@ const RUNTIME_REFUSAL_REASONS = [
   "authority-budget-exceeded",
   "source-drift",
   "runtime-failed",
+  "native-memory-bound",
+  "native-process-bound",
+  "native-resource-monitor-unavailable",
   "revoked",
   "recovery-required",
   "replay-cap-exhausted",
@@ -237,11 +240,6 @@ function runtimeRefusalErrorKind(reason: RuntimeMutationRefusalReason): Activity
   return RUNTIME_REFUSAL_ERROR_KINDS[reason] ?? "internal";
 }
 
-interface RuntimeDeps {
-  readonly orchestrator: CodingRuntimeOrchestrator;
-  readonly eventHub: CodingRuntimeEventHub;
-}
-
 // KEIKO-0534: helper wrappers now accept the request's correlation id so 4xx/404/503 error
 // bodies match manual-pod-routes.ts's convention (errorBody(code, message, ctx.correlationId)).
 function unavailable(correlationId?: string): RouteResult {
@@ -255,18 +253,38 @@ function unavailable(correlationId?: string): RouteResult {
   };
 }
 
-function requireRuntime(deps: UiHandlerDeps, correlationId?: string): RuntimeDeps | RouteResult {
-  if (!deps.codingRuntimeOrchestrator || !deps.codingRuntimeEventHub)
-    return unavailable(correlationId);
-  return { orchestrator: deps.codingRuntimeOrchestrator, eventHub: deps.codingRuntimeEventHub };
+function requireWindowRuntime(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): CodingRunHost | RouteResult {
+  if (deps.codingRunHost !== undefined) return deps.codingRunHost;
+  const { codingRuntimeOrchestrator, codingRuntimeEventHub } = deps;
+  if (!codingRuntimeOrchestrator || !codingRuntimeEventHub) return unavailable(correlationId);
+  return {
+    operations: codingRuntimeOrchestrator,
+    events: {
+      subscribe: (runId, cursor, subscriber) =>
+        codingRuntimeEventHub.subscribe(runId, cursor, subscriber),
+    },
+  };
 }
 
-function isRouteResult(value: RuntimeDeps | RunChannelRead | RouteResult): value is RouteResult {
+function requireRunRuntime(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  runId: string | undefined,
+): CodingRunHost | RouteResult {
+  if (runId === undefined) return notFound(correlationId);
+  if (deps.resolveCodingRun === undefined) return unavailable(correlationId);
+  return deps.resolveCodingRun(runId)?.host ?? notFound(correlationId);
+}
+
+function isRouteResult(value: CodingRunHost | RunChannelRead | RouteResult): value is RouteResult {
   return "status" in value;
 }
 
 interface RunChannelRead {
-  readonly orchestrator: RuntimeDeps["orchestrator"];
+  readonly operations: CodingRunOperations;
   readonly runId: string;
 }
 
@@ -275,32 +293,36 @@ interface RunChannelRead {
  * channel's one constant payload BEFORE any run resolution, so no read is an existence oracle
  * (ADR-0141 D6); an unknown run is not found. Reading consumes no revision and no request id.
  */
-function runChannelRead(
+async function runChannelRead(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   unpaired: () => unknown,
-): RunChannelRead | RouteResult {
+): Promise<RunChannelRead | RouteResult> {
   if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
     return { status: 200, body: unpaired() };
   }
   const runId = ctx.params.runId;
   if (runId === undefined) return notFound(ctx.correlationId);
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
-  if (!required.orchestrator.getSnapshot(runId)) return notFound(ctx.correlationId);
-  return { orchestrator: required.orchestrator, runId };
+  if ((await required.operations.getSnapshot(runId)) === undefined)
+    return notFound(ctx.correlationId);
+  return { operations: required.operations, runId };
 }
 
-/** One run's active channel projection, or the constant unpaired payload before any run lookup. */
-function activeRunChannel<P extends { readonly session: string }>(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  unpaired: () => unknown,
-  project: (read: RunChannelRead) => Omit<P, "session">,
-): RouteResult {
-  const read = runChannelRead(ctx, deps, unpaired);
-  if (isRouteResult(read)) return read;
-  return { status: 200, body: { session: "active", ...project(read) } };
+function runChannelProjection<Payload extends { readonly session: string }>(
+  unpaired: () => Payload,
+  project: (read: RunChannelRead, ctx: RouteContext) => Promise<Omit<NoInfer<Payload>, "session">>,
+): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
+  return async (ctx, deps): Promise<RouteResult> => {
+    const read = await runChannelRead(ctx, deps, unpaired);
+    if (isRouteResult(read)) return read;
+    const fields: Record<string, unknown> = { ...(await project(read, ctx)) };
+    const defined = Object.fromEntries(
+      Object.entries(fields).filter(([, value]) => value !== undefined),
+    );
+    return { status: 200, body: { session: "active", ...defined } };
+  };
 }
 
 // A start refused for a state the person can change answers 409; a malformed request 400.
@@ -508,11 +530,78 @@ function requireMutationAuthority(
 function admittedMutation(
   deps: UiHandlerDeps,
   ctx: RouteContext,
-  orchestrator: CodingRuntimeOrchestrator,
+  operations: CodingRunOperations,
   snapshot: CodingWorkbenchRuntimeSnapshot,
 ): RouteResult {
-  holdAppSessionForCodingRun(deps, ctx.req, snapshot, (id) => orchestrator.getSnapshot(id));
+  const resolve = deps.resolveCodingRun;
+  holdAppSessionForCodingRun(deps, ctx.req, snapshot, (id, signal) => {
+    const owner = resolve === undefined ? operations : resolve(id)?.host.operations;
+    return owner?.getSnapshot(id, signal);
+  });
   return { status: 200, body: snapshot };
+}
+
+type InvokeRuntimeMutation = (
+  runtime: CodingRunOperations,
+  body: unknown,
+  correlationId?: string,
+  authority?: CodingRuntimeAdmissionAuthority,
+) => ReturnType<CodingRunOperations["start"]>;
+
+interface RuntimeMutation {
+  readonly ctx: RouteContext;
+  readonly deps: UiHandlerDeps;
+  readonly runId: string | undefined;
+  readonly operationName: RuntimeMutationOperationName;
+  readonly invoke: InvokeRuntimeMutation;
+  readonly abandoned: AbortSignal | undefined;
+}
+
+function refuseLostAdmission(
+  { ctx, deps, runId, operationName }: RuntimeMutation,
+  abandoned: boolean,
+): RouteResult {
+  const reason = abandoned ? "start-abandoned" : "authority-resolution-failed";
+  logMutationRefusal(deps, ctx, operationName, undefined, reason);
+  if (runId !== undefined) return notFound(ctx.correlationId);
+  return failureResult(
+    abandoned ? "runtime-unavailable" : "authority-resolution-failed",
+    ctx.correlationId,
+  );
+}
+
+async function mutateReadBody(
+  input: RuntimeMutation,
+  operations: CodingRunOperations,
+  body: unknown,
+): Promise<RouteResult> {
+  const { ctx, deps, runId, operationName, invoke, abandoned } = input;
+  const { correlationId } = ctx;
+  if (body === undefined) {
+    logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
+    return failureResult("invalid-intent", correlationId);
+  }
+  const admission =
+    abandoned === undefined
+      ? undefined
+      : beginAppSessionAdmission(deps, ctx.req, abandoned, correlationId);
+  if (abandoned !== undefined && admission === undefined)
+    return refuseLostAdmission(input, abandoned.aborted);
+  try {
+    const result = await invoke(operations, body, correlationId, admission?.authority);
+    if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
+    // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
+    logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
+    return failureResult(
+      result.failureCode,
+      correlationId,
+      result.issueBindingFailure,
+      result.modelRefusalReason,
+    );
+  } finally {
+    // Transfer inactivity protection to a successful run before dropping the request's lease.
+    admission?.release();
+  }
 }
 
 async function mutation(
@@ -520,12 +609,9 @@ async function mutation(
   deps: UiHandlerDeps,
   runId: string | undefined,
   operationName: RuntimeMutationOperationName,
-  invoke: (
-    runtime: CodingRuntimeOrchestrator,
-    body: unknown,
-    correlationId?: string,
-  ) => ReturnType<CodingRuntimeOrchestrator["start"]>,
+  invoke: InvokeRuntimeMutation,
   concealment?: MutationConcealment,
+  abandoned?: AbortSignal,
 ): Promise<RouteResult> {
   const denied = requireMutationAuthority(ctx, deps, runId, concealment);
   if (denied !== undefined) {
@@ -534,35 +620,24 @@ async function mutation(
     logMutationRefusal(deps, ctx, operationName, undefined, "authority-resolution-failed");
     return denied;
   }
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required =
+    runId === undefined && operationName === "start"
+      ? requireWindowRuntime(deps, ctx.correlationId)
+      : requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) {
-    logMutationRefusal(deps, ctx, operationName, runId, "runtime-unavailable");
+    if (required.status === 503)
+      logMutationRefusal(deps, ctx, operationName, runId, "runtime-unavailable");
     return required;
   }
-  if (runId !== undefined && !required.orchestrator.getSnapshot(runId))
+  if (runId !== undefined && (await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
   return withBody(
-    async () => {
-      const body = await readBody(ctx.req, bodyLimitOf(operationName));
-      if (body === undefined) {
-        logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
-        return failureResult("invalid-intent", ctx.correlationId);
-      }
-      const result = await invoke(required.orchestrator, body, ctx.correlationId);
-      if (result.ok) return admittedMutation(deps, ctx, required.orchestrator, result.snapshot);
-      // The refusal line names the run the refusal happened under, so this request-scoped line joins
-      // the run-scoped lines that carry the cause (see CodingRuntimeOrchestratorResult.runId). The
-      // result's run id comes first: a refused start or retry minted a NEW run before it was refused,
-      // and a retry's URL names only the predecessor -- keyed on that, the refusal and its cause
-      // shared no key (review of PR #3452). The URL run is the fallback for a result without one.
-      logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
-      return failureResult(
-        result.failureCode,
-        ctx.correlationId,
-        result.issueBindingFailure,
-        result.modelRefusalReason,
-      );
-    },
+    async () =>
+      mutateReadBody(
+        { ctx, deps, runId, operationName, invoke, abandoned },
+        required.operations,
+        await readBody(ctx.req, bodyLimitOf(operationName)),
+      ),
     ctx.correlationId,
     () => {
       logMutationRefusal(deps, ctx, operationName, runId, "payload-too-large");
@@ -570,7 +645,7 @@ async function mutation(
   );
 }
 
-// The start route's client hung up (its deadline, Stop or a closed page) before an answer. A body
+// The client gave up on run admission (its deadline, Stop or a closed page) before an answer. A body
 // fully read also closes the request side, so only the response's own close says this.
 function clientAbandonSignal(ctx: RouteContext): AbortSignal {
   const abandoned = new AbortController();
@@ -585,18 +660,54 @@ export function handleCreateCodingRuntimeRun(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const abandoned = clientAbandonSignal(ctx);
-  return mutation(ctx, deps, undefined, "start", (runtime, body, correlationId) =>
-    runtime.start(body, correlationId, abandoned),
+  return mutation(
+    ctx,
+    deps,
+    undefined,
+    "start",
+    (runtime, body, correlationId, authority) =>
+      runtime.start(body, correlationId, abandoned, authority),
+    undefined,
+    abandoned,
   );
 }
 
-export function handleCodingRuntimeStatus(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  // The status request has no input surface. Rejecting every query parameter both makes the
-  // transport contract exact and ensures this handler cannot silently grow a caller-controlled
-  // selector that turns the otherwise content-free projection into an existence oracle (#2644).
-  if (ctx.url.searchParams.size !== 0) return failureResult("invalid-intent", ctx.correlationId);
-  const required = requireRuntime(deps, ctx.correlationId);
-  return isRouteResult(required) ? required : { status: 200, body: required.orchestrator.status() };
+export async function handleCodingRuntimeStatus(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  const { searchParams } = ctx.url;
+  const requestId = searchParams.get("admission");
+  if (
+    searchParams.size !== 0 &&
+    (searchParams.size !== 1 || !isCodingWorkbenchRuntimeRequestId(requestId))
+  )
+    return failureResult("invalid-intent", ctx.correlationId);
+  const required = requireWindowRuntime(deps, ctx.correlationId);
+  return isRouteResult(required)
+    ? required
+    : {
+        status: 200,
+        body: await readCodingRuntimeStatus(ctx, deps, required.operations, requestId),
+      };
+}
+
+/** Only the owner of the unfinished request can observe a first-launch wait. */
+async function readCodingRuntimeStatus(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  operations: CodingRunOperations,
+  requestId: string | null,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
+  if (requestId === null) return operations.status();
+  const observe = (): string | undefined =>
+    resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false })?.sessionId;
+  const ownerId = observe();
+  if (ownerId === undefined) return operations.status();
+  const snapshot = await operations.status({ ownerId, requestId });
+  return snapshot.startupMemoryWait === undefined || observe() === ownerId
+    ? snapshot
+    : { ...snapshot, startupMemoryWait: undefined };
 }
 
 /**
@@ -638,7 +749,10 @@ export function codingRuntimeAvailability(
   };
 }
 
-export function handleCodingRuntimeReadiness(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+export async function handleCodingRuntimeReadiness(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
   const values = ctx.url.searchParams.getAll("requestedMode");
   const parsed = parseCodingWorkbenchRuntimeReadinessRequest({ requestedMode: values[0] });
   if (
@@ -648,24 +762,39 @@ export function handleCodingRuntimeReadiness(ctx: RouteContext, deps: UiHandlerD
     return failureResult("invalid-intent", ctx.correlationId);
   }
   if (!parsed.ok) return failureResult("invalid-intent", ctx.correlationId);
-  // The readiness projection must report the same ceiling the coding-runtime mint clamp
-  // enforces; the autonomous-delivery ceiling is a separate authority knob (#2475).
-  const deploymentCeiling = deps.codingRuntimeDeploymentCeiling ?? "governed-assist";
   const availability = codingRuntimeAvailability(deps);
   return {
     status: 200,
     body: {
       schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
       requestedMode: parsed.value.requestedMode,
-      deploymentCeiling,
-      effectiveMode: confirmedEffectiveMode(deps, parsed.value.requestedMode, deploymentCeiling),
-      ...(liveRunHoldsAuthority(deps) ? { liveRunAnchored: true as const } : {}),
+      ...(await runtimeReadinessAuthority(deps, parsed.value.requestedMode)),
       ...availability,
       ...(availability.runtimeAvailable && deps.codingRuntimeVersion !== undefined
         ? { runtimeVersion: deps.codingRuntimeVersion }
         : {}),
       ...composedProfileReadiness(deps),
     },
+  };
+}
+
+async function runtimeReadinessAuthority(
+  deps: UiHandlerDeps,
+  requestedMode: CodingWorkbenchMode,
+): Promise<
+  Pick<CodingWorkbenchRuntimeReadiness, "deploymentCeiling" | "effectiveMode" | "liveRunAnchored">
+> {
+  // The Workbench must report the same ceiling the coding-runtime mint clamp enforces.
+  const deploymentCeiling = deps.codingRuntimeDeploymentCeiling ?? "governed-assist";
+  const operations = deps.codingRunHost?.operations ?? deps.codingRuntimeOrchestrator;
+  const anchoredMode = liveRunAuthority(await operations?.status());
+  return {
+    deploymentCeiling,
+    effectiveMode: resolveEffectiveCodingWorkbenchMode(
+      anchoredMode ?? requestedMode,
+      deploymentCeiling,
+    ),
+    ...(anchoredMode === undefined ? {} : { liveRunAnchored: true as const }),
   };
 }
 
@@ -693,135 +822,109 @@ const RUN_STATES_HOLDING_MINTED_AUTHORITY: ReadonlySet<CodingWorkbenchRuntimeSta
  * confirming it understated the authority the tool facade actually enforces). Once no envelope is
  * held, the next start or retry mints from the request, so the clamped request is the truth.
  */
-function liveRunHoldsAuthority(deps: UiHandlerDeps): boolean {
-  const current = deps.codingRuntimeOrchestrator?.status();
-  return (
-    current?.requestedMode !== undefined && RUN_STATES_HOLDING_MINTED_AUTHORITY.has(current.state)
-  );
+function liveRunAuthority(
+  current: CodingWorkbenchRuntimeSnapshot | undefined,
+): CodingWorkbenchMode | undefined {
+  return current !== undefined && RUN_STATES_HOLDING_MINTED_AUTHORITY.has(current.state)
+    ? current.requestedMode
+    : undefined;
 }
 
-function confirmedEffectiveMode(
+export async function handleGetCodingRuntimeRun(
+  ctx: RouteContext,
   deps: UiHandlerDeps,
-  requestedMode: CodingWorkbenchMode,
-  deploymentCeiling: CodingWorkbenchMode,
-): CodingWorkbenchMode {
-  const current = deps.codingRuntimeOrchestrator?.status();
-  if (current?.requestedMode === undefined || !liveRunHoldsAuthority(deps)) {
-    return resolveEffectiveCodingWorkbenchMode(requestedMode, deploymentCeiling);
-  }
-  return resolveEffectiveCodingWorkbenchMode(current.requestedMode, deploymentCeiling);
-}
-
-export function handleGetCodingRuntimeRun(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const required = requireRuntime(deps, ctx.correlationId);
+): Promise<RouteResult> {
+  const runId = ctx.params.runId ?? "";
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
-  const snapshot = required.orchestrator.getSnapshot(ctx.params.runId ?? "");
+  const snapshot = await required.operations.getSnapshot(runId);
   return snapshot ? { status: 200, body: snapshot } : notFound(ctx.correlationId);
 }
 
-export function handleCodingRuntimeApproval(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "approval", (runtime, body) =>
-        runtime.decideApproval(runId, body),
-      );
+function runMutationRoute(
+  operationName: RuntimeMutationOperationName,
+  invoke: (
+    runtime: CodingRunOperations,
+    runId: string,
+    body: unknown,
+    correlationId?: string,
+  ) => ReturnType<CodingRunOperations["start"]>,
+  concealment?: MutationConcealment,
+): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
+  return (ctx, deps): Promise<RouteResult> => {
+    const runId = ctx.params.runId;
+    if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
+    return mutation(
+      ctx,
+      deps,
+      runId,
+      operationName,
+      (runtime, body, correlationId) => invoke(runtime, runId, body, correlationId),
+      concealment,
+    );
+  };
 }
-export function handleCodingRuntimeStop(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "stop", (runtime, body) => runtime.stop(runId, body));
-}
-export function handleCodingRuntimeTakeover(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "takeover", (runtime, body) => runtime.takeover(runId, body));
-}
+
+export const handleCodingRuntimeApproval = runMutationRoute("approval", (runtime, runId, body) =>
+  runtime.decideApproval(runId, body),
+);
+
+export const handleCodingRuntimeStop = runMutationRoute("stop", (runtime, runId, body) =>
+  runtime.stop(runId, body),
+);
+
+export const handleCodingRuntimeTakeover = runMutationRoute("takeover", (runtime, runId, body) =>
+  runtime.takeover(runId, body),
+);
+
 export function handleCodingRuntimeRetry(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "retry", (runtime, body, correlationId) =>
-        runtime.retry(runId, body, correlationId),
-      );
+  if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
+  const abandoned = clientAbandonSignal(ctx);
+  return mutation(
+    ctx,
+    deps,
+    runId,
+    "retry",
+    (runtime, body, correlationId, authority) =>
+      runtime.retry(runId, body, correlationId, abandoned, authority),
+    undefined,
+    abandoned,
+  );
 }
-export function handleCodingRuntimeRecoveryAcknowledgement(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "recovery-ack", (runtime, body) =>
-        runtime.acknowledgeRecovery(runId, body),
-      );
-}
+export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
+  "recovery-ack",
+  (runtime, runId, body) => runtime.acknowledgeRecovery(runId, body),
+);
 
-export function handleCodingRuntimePause(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "pause", (runtime, body) => runtime.pause(runId, body));
-}
+export const handleCodingRuntimePause = runMutationRoute("pause", (runtime, runId, body) =>
+  runtime.pause(runId, body),
+);
 
-export function handleCodingRuntimeResume(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "resume", (runtime, body) => runtime.resume(runId, body));
-}
+export const handleCodingRuntimeResume = runMutationRoute("resume", (runtime, runId, body) =>
+  runtime.resume(runId, body),
+);
 
 // Revoking the #2387 internet research grant drops it for the parent run and every child in one
 // revision bump; the response is the revision-bumped, grant-absent snapshot. A stale revision or a
 // grant id the server does not hold fails closed as invalid intent.
-export function handleCodingRuntimeResearchRevoke(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "research-revoke", (runtime, body) =>
-        runtime.revokeResearch(runId, body),
-      );
-}
+export const handleCodingRuntimeResearchRevoke = runMutationRoute(
+  "research-revoke",
+  (runtime, runId, body) => runtime.revokeResearch(runId, body),
+);
 
 // Inline follow-up: a drafted message is admitted while the run is running or paused; the
 // orchestrator's operation coordinator enforces the revision and one-use request-id serial
 // admission, so exactly one turn is admitted per revision. A message that carries `delivery`
 // (ADR-0137 D10) starts no turn: it joins the one in flight, and the only queue is the runtime's
 // own inbox for that turn, filled one admitted message per revision.
-export function handleCodingRuntimeFollowUp(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "follow-up", (runtime, body, correlationId) =>
-        runtime.submitFollowUp(runId, body, correlationId),
-      );
-}
+export const handleCodingRuntimeFollowUp = runMutationRoute(
+  "follow-up",
+  (runtime, runId, body, correlationId) => runtime.submitFollowUp(runId, body, correlationId),
+);
 
 /**
  * Undo or restore of the run's newest turn (B3, S04). The orchestrator's operation coordinator
@@ -829,17 +932,10 @@ export function handleCodingRuntimeFollowUp(
  * authority guard in the dispatcher. It is a workspace write the human asked for, so the click is
  * the approval in every mode; it never reaches outside the run's task workspace.
  */
-export function handleCodingRuntimeRevert(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "revert", (runtime, body, correlationId) =>
-        runtime.submitRevert(runId, body, correlationId),
-      );
-}
+export const handleCodingRuntimeRevert = runMutationRoute(
+  "revert",
+  (runtime, runId, body, correlationId) => runtime.submitRevert(runId, body, correlationId),
+);
 
 /**
  * Withdraws or promotes a message the operator sent into the running turn and the runtime has not
@@ -848,17 +944,10 @@ export function handleCodingRuntimeRevert(
  * the dispatcher. It changes only the runtime's own inbox, for a message the operator delivered
  * themselves; the run port proves that and answers one the runtime already took as delivered.
  */
-export function handleCodingRuntimeInboxAction(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "inbox", (runtime, body, correlationId) =>
-        runtime.submitInboxAction(runId, body, correlationId),
-      );
-}
+export const handleCodingRuntimeInboxAction = runMutationRoute(
+  "inbox",
+  (runtime, runId, body, correlationId) => runtime.submitInboxAction(runId, body, correlationId),
+);
 
 /**
  * The messages the operator sent into the running turn that the runtime has not handed to the model
@@ -868,40 +957,22 @@ export function handleCodingRuntimeInboxAction(
  * unpaired caller receives the one constant payload before any run resolution, so this read is never
  * an existence oracle (ADR-0141 D6).
  */
-export async function handleCodingRuntimeInbox(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeInboxChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { orchestrator, runId } = read;
-  const items = await orchestrator.listInbox(runId, ctx.correlationId);
-  const payload: CodingWorkbenchRuntimeInboxChannelPayload = {
-    session: "active",
-    ...(items === undefined ? {} : { items }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeInbox = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeInboxChannelPayload,
+  async ({ operations, runId }, { correlationId }) => ({
+    items: await operations.listInbox(runId, correlationId),
+  }),
+);
 
 /**
  * The counts behind the undo control: what the newest turn changed, or what a staged undo
  * restored. Counts only, never a path. An unpaired caller receives the one constant payload before
  * any run resolution (ADR-0141 D6), so this read is never an existence oracle.
  */
-export async function handleCodingRuntimeRevertState(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeRevertChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { orchestrator, runId } = read;
-  const revert = await orchestrator.revertState(runId);
-  const payload: CodingWorkbenchRuntimeRevertChannelPayload = {
-    session: "active",
-    ...(revert === undefined ? {} : { revert }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeRevertState = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeRevertChannelPayload,
+  async ({ operations, runId }) => ({ revert: await operations.revertState(runId) }),
+);
 
 /**
  * The slash commands the run's runtime lists right now (C02, ADR-0137 D10): the names and one-line
@@ -911,32 +982,21 @@ export async function handleCodingRuntimeRevertState(
  * not give). Reading consumes no revision and no request id. An unpaired caller receives the one
  * constant payload before any run resolution, so this read is never an existence oracle (ADR-0141 D6).
  */
-export async function handleCodingRuntimeCommands(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeCommandsChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { orchestrator, runId } = read;
-  const [commands, mentionables] = await Promise.all([
-    orchestrator.listCommands(runId, ctx.correlationId),
-    orchestrator.listMentions(runId, ctx.correlationId),
-  ]);
-  const payload: CodingWorkbenchRuntimeCommandsChannelPayload = {
-    session: "active",
-    ...(commands === undefined ? {} : { commands }),
-    ...(mentionables === undefined
-      ? {}
-      : {
-          agents: mentionables.agents,
-          skills: mentionables.skills,
-          ...(mentionables.primaryAgents === undefined
-            ? {}
-            : { primaryAgents: mentionables.primaryAgents }),
-        }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeCommands = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
+  async ({ operations, runId }, { correlationId }) => {
+    const [commands, mentionables] = await Promise.all([
+      operations.listCommands(runId, correlationId),
+      operations.listMentions(runId, correlationId),
+    ]);
+    return {
+      commands,
+      agents: mentionables?.agents,
+      skills: mentionables?.skills,
+      primaryAgents: mentionables?.primaryAgents,
+    };
+  },
+);
 
 /**
  * A live native run's MCP servers (#3903 AC3): each admitted server's name, a closed status and
@@ -944,19 +1004,12 @@ export async function handleCodingRuntimeCommands(
  * consumes no revision and no request id; an unpaired caller receives the one constant payload
  * before any run resolution, so this read is never an existence oracle (ADR-0141 D6).
  */
-export async function handleCodingRuntimeMcpServers(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeMcpChannelPayload);
-  if (isRouteResult(read)) return read;
-  const servers = await read.orchestrator.listMcpServers(read.runId, ctx.correlationId);
-  const payload: CodingWorkbenchRuntimeMcpChannelPayload = {
-    session: "active",
-    ...(servers === undefined ? {} : { servers }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeMcpServers = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeMcpChannelPayload,
+  async ({ operations, runId }, { correlationId }) => ({
+    servers: await operations.listMcpServers(runId, correlationId),
+  }),
+);
 
 /**
  * The human's OAuth authorization of one MCP server of a live native run (#3903 AC3): start the
@@ -996,7 +1049,7 @@ export function handleCodingRuntimeMcpAuthorizationCancel(
 async function mcpAuthorizationRoute(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  act: (orchestrator: CodingRuntimeOrchestrator, runId: string, body: unknown) => Promise<unknown>,
+  act: (orchestrator: CodingRunOperations, runId: string, body: unknown) => Promise<unknown>,
 ): Promise<RouteResult> {
   const runId = ctx.params.runId;
   const denied = requireMutationAuthority(ctx, deps, runId);
@@ -1004,14 +1057,14 @@ async function mcpAuthorizationRoute(
     logMutationRefusal(deps, ctx, "mcp-authorization", undefined, "authority-resolution-failed");
     return denied;
   }
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
-  if (runId === undefined || !required.orchestrator.getSnapshot(runId))
+  if (runId === undefined || (await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
   return withBody(
     async () => ({
       status: 200,
-      body: await act(required.orchestrator, runId, await readBody(ctx.req)),
+      body: await act(required.operations, runId, await readBody(ctx.req)),
     }),
     ctx.correlationId,
   );
@@ -1036,54 +1089,36 @@ async function mcpAuthorizationRoute(
 // already logs `coding-runtime.operation.refused` once, centrally, for every other mutation — the
 // exact gap defect B fixed everywhere else. A third route added later by copying that precheck
 // shape without also copying the inline log call would have silently reproduced it. Both handlers
-// now call `mutation()` directly with `{ conceal: "not-found" }` (see `requireMutationAuthority`),
+// now use the shared mutation route with `{ conceal: "not-found" }` (see `requireMutationAuthority`),
 // so the concealing 404 and its refusal log are inherited from the funnel by construction, exactly
 // like every other per-run mutation below.
-export function handleCodingRuntimeQuestionAnswer(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(
-        ctx,
-        deps,
-        runId,
-        "answer",
-        (runtime, body, correlationId) => runtime.answerQuestion(runId, body, correlationId),
-        { conceal: "not-found" },
-      );
-}
+export const handleCodingRuntimeQuestionAnswer = runMutationRoute(
+  "answer",
+  (runtime, runId, body, correlationId) => runtime.answerQuestion(runId, body, correlationId),
+  { conceal: "not-found" },
+);
 
-export function handleCodingRuntimeQuestionReject(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(
-        ctx,
-        deps,
-        runId,
-        "reject",
-        (runtime, body, correlationId) => runtime.rejectQuestion(runId, body, correlationId),
-        { conceal: "not-found" },
-      );
-}
+export const handleCodingRuntimeQuestionReject = runMutationRoute(
+  "reject",
+  (runtime, runId, body, correlationId) => runtime.rejectQuestion(runId, body, correlationId),
+  { conceal: "not-found" },
+);
 
-export function handleCodingRuntimeQuestionList(
+export async function handleCodingRuntimeQuestionList(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeQuestionsChannelPayload);
-  if (isRouteResult(read)) return Promise.resolve(read);
-  const { orchestrator, runId } = read;
+  const read = await runChannelRead(
+    ctx,
+    deps,
+    unpairedCodingWorkbenchRuntimeQuestionsChannelPayload,
+  );
+  if (isRouteResult(read)) return read;
+  const { operations, runId } = read;
   return withBody(async () => {
     const body = await readBody(ctx.req);
     if (body === undefined) return failureResult("invalid-intent", ctx.correlationId);
-    const result = await orchestrator.listQuestions(runId, body, ctx.correlationId);
+    const result = await operations.listQuestions(runId, body, ctx.correlationId);
     if (!result.ok) return failureResult(result.failureCode, ctx.correlationId);
     const payload: CodingWorkbenchRuntimeQuestionsChannelPayload = {
       session: "active",
@@ -1099,21 +1134,16 @@ export function handleCodingRuntimeQuestionList(
  * (#2644). An unpaired caller receives the one constant content-free payload before run resolution
  * — never a distinct auth error or an existence oracle (ADR-0141 D6).
  */
-export function handleCodingRuntimeResearch(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  return activeRunChannel<CodingWorkbenchRuntimeResearchChannelPayload>(
-    ctx,
-    deps,
-    unpairedCodingWorkbenchRuntimeResearchChannelPayload,
-    ({ orchestrator, runId }) => {
-      const pending = orchestrator.pendingResearchAsk(runId);
-      const grant = orchestrator.researchGrant(runId);
-      return {
-        ...(pending === undefined ? {} : { pending }),
-        ...(grant === undefined ? {} : { grant }),
-      };
-    },
-  );
-}
+export const handleCodingRuntimeResearch = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeResearchChannelPayload,
+  async ({ operations, runId }) => {
+    const [pending, grant] = await Promise.all([
+      operations.pendingResearchAsk(runId),
+      operations.researchGrant(runId),
+    ]);
+    return { pending, grant };
+  },
+);
 
 /**
  * The authenticated skills projection (#3417): every approved skill of the run the operator is
@@ -1122,34 +1152,23 @@ export function handleCodingRuntimeResearch(ctx: RouteContext, deps: UiHandlerDe
  * BEFORE any run resolution, so this route is never an existence oracle (ADR-0141 D6); a run without
  * a composed runtime host simply carries no skills.
  */
-export function handleCodingRuntimeSkills(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  return activeRunChannel<CodingWorkbenchRuntimeSkillsChannelPayload>(
-    ctx,
-    deps,
-    unpairedCodingWorkbenchRuntimeSkillsChannelPayload,
-    ({ orchestrator, runId }) => {
-      const skills = orchestrator.approvedSkills(runId);
-      return skills === undefined ? {} : { skills };
-    },
-  );
-}
+export const handleCodingRuntimeSkills = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeSkillsChannelPayload,
+  async ({ operations, runId }) => ({ skills: await operations.approvedSkills(runId) }),
+);
 
 /**
  * The memories a run used, as the person reads them now (MemoriaViva in the Workbench). Memory text
  * is the person's own content, so it rides only the authenticated app-session channel, never the
  * runtime snapshot or the SSE projection; an unpaired caller gets the constant payload first.
  */
-export function handleCodingRuntimeMemories(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  return activeRunChannel<CodingWorkbenchRunMemoriesChannelPayload>(
-    ctx,
-    deps,
-    unpairedCodingWorkbenchRunMemoriesChannelPayload,
-    ({ orchestrator, runId }) => {
-      const { memories, partial } = orchestrator.memoriesUsed(runId);
-      return { memories, ...(partial ? { partial: true as const } : {}) };
-    },
-  );
-}
+export const handleCodingRuntimeMemories = runChannelProjection(
+  unpairedCodingWorkbenchRunMemoriesChannelPayload,
+  async ({ operations, runId }) => {
+    const { memories, partial } = await operations.memoriesUsed(runId);
+    return { memories, ...(partial ? { partial: true as const } : {}) };
+  },
+);
 
 /**
  * The authenticated approval-review projection (#2802): which workspace files the pending edit
@@ -1159,25 +1178,15 @@ export function handleCodingRuntimeMemories(ctx: RouteContext, deps: UiHandlerDe
  * receives the one constant content-free payload BEFORE any run resolution, so this route is never
  * an existence oracle (ADR-0141 D6). Patch bytes, file bodies and model prose are not carried.
  */
-export function handleCodingRuntimeApprovalReview(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): RouteResult {
-  return activeRunChannel<CodingWorkbenchRuntimeApprovalReviewChannelPayload>(
-    ctx,
-    deps,
-    unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
-    ({ orchestrator, runId }) => {
-      const pending = orchestrator.pendingApprovalReview(runId);
-      return pending === undefined ? {} : { pending };
-    },
-  );
-}
+export const handleCodingRuntimeApprovalReview = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
+  async ({ operations, runId }) => ({ pending: await operations.pendingApprovalReview(runId) }),
+);
 
-export function handleCodingRuntimeDescriptionDraft(
+export async function handleCodingRuntimeDescriptionDraft(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-): RouteResult {
+): Promise<RouteResult> {
   if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
     return notFound(ctx.correlationId);
   }
@@ -1187,9 +1196,13 @@ export function handleCodingRuntimeDescriptionDraft(
   if (runId === undefined || proposalId === null || snapshotDigest === null) {
     return notFound(ctx.correlationId);
   }
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
-  const review = required.orchestrator.reviewDescriptionDraft(runId, proposalId, snapshotDigest);
+  const review = await required.operations.reviewDescriptionDraft(
+    runId,
+    proposalId,
+    snapshotDigest,
+  );
   return review === undefined
     ? notFound(ctx.correlationId)
     : { status: 200, body: { outcome: "draft", draft: review } };
@@ -1212,64 +1225,114 @@ function resolveEventCursor(
   return queryCursor === null || queryCursor.length === 0 ? undefined : queryCursor;
 }
 
-// Sonar function-return-type (PR #3394 review): the previous shape returned RouteResult from two
-// early guards and the disjoint `typeof STREAMING` sentinel from a third, later return statement --
-// one function, three return statements, two incompatible result shapes. Folding the guards into a
-// single typed outcome expression and moving the sentinel-producing side effect into its own
-// single-return helper gives this function exactly one return statement, so its return type reads as
-// one thing at the point of return instead of drifting per branch.
-export function handleCodingRuntimeEvents(ctx: RouteContext, deps: UiHandlerDeps): HandlerOutcome {
-  const required = requireRuntime(deps, ctx.correlationId);
-  if (isRouteResult(required)) return required;
+export async function handleCodingRuntimeEvents(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<HandlerOutcome> {
   const runId = ctx.params.runId ?? "";
-  const outcome: HandlerOutcome = required.orchestrator.getSnapshot(runId)
-    ? subscribeCodingRuntimeEvents(ctx, required, runId)
-    : notFound(ctx.correlationId);
-  return outcome;
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
+  if (isRouteResult(required)) return required;
+  const snapshot = await readEventRun(ctx.res, required.operations, runId);
+  if (ctx.res.destroyed || ctx.res.writableEnded) return STREAMING;
+  if (snapshot === undefined) return notFound(ctx.correlationId);
+  const cursor = resolveEventCursor(
+    ctx.req.headers["last-event-id"],
+    ctx.url.searchParams.get("cursor"),
+  );
+  await openCodingRuntimeSse(ctx.res, ctx.req, required.events, runId, cursor);
+  return STREAMING;
 }
 
-function subscribeCodingRuntimeEvents(
-  ctx: RouteContext,
-  required: RuntimeDeps,
+async function readEventRun(
+  res: ServerResponse,
+  operations: CodingRunOperations,
   runId: string,
-): typeof STREAMING {
-  const lastEventId = ctx.req.headers["last-event-id"];
-  const queryCursor = ctx.url.searchParams.get("cursor");
-  const cursor = resolveEventCursor(lastEventId, queryCursor);
-  openCodingRuntimeSse(ctx.res, ctx.req, required.eventHub, runId, cursor);
-  return STREAMING;
+): Promise<CodingWorkbenchRuntimeSnapshot | undefined> {
+  const admission = new AbortController();
+  const abort = (): void => {
+    admission.abort();
+  };
+  res.once("close", abort);
+  try {
+    return await operations.getSnapshot(runId, admission.signal);
+  } catch (error) {
+    if (admission.signal.aborted) return undefined;
+    throw error;
+  } finally {
+    res.off("close", abort);
+  }
 }
 
 export function openCodingRuntimeSse(
   res: ServerResponse,
   req: IncomingMessage,
-  eventHub: CodingRuntimeEventHub,
+  eventHub: CodingRunEvents,
   runId: string,
   lastEventId: string | undefined,
-): void {
-  openSseResponse(res);
+): void | Promise<void> {
+  if (res.destroyed || !openSseResponse(res, { correlationId: runId })) return;
   const stopHeartbeat = startSseHeartbeat(res, undefined, "heartbeat");
-  let detach = (): void => undefined;
-  let closed = false;
-  const close = (): void => {
-    if (closed) return;
-    closed = true;
+  const cancellation = new AbortController();
+  const { signal } = cancellation;
+  let detach: (() => void) | undefined;
+  const release = (): void => {
+    if (signal.aborted) return;
+    cancellation.abort();
     stopHeartbeat();
-    detach();
+    res.off("close", release);
+    req.off("aborted", release);
+    detach?.();
+  };
+  const close = (): void => {
+    if (signal.aborted) return;
+    release();
     if (!res.writableEnded && !res.destroyed) res.end();
   };
-  const subscribed = eventHub.subscribe(runId, lastEventId, {
-    write: (event) => writeSseFrame(res, frame(event), null),
-    close,
-  });
-  if (!subscribed.ok) {
-    res.write(resetFrame(subscribed.reason));
+  res.once("close", release);
+  req.once("aborted", release);
+  const complete = (admission: CodingRuntimeEventHubSubscribeResult): void => {
+    if (admission.ok) {
+      if (signal.aborted) admission.detach();
+      else detach = admission.detach;
+    } else if (!signal.aborted) {
+      writeSseFrame(res, resetFrame(admission.reason), null, undefined, runId);
+      close();
+    }
+  };
+  try {
+    const subscriber = runtimeSseSubscriber(res, runId, signal, close);
+    const subscribed = eventHub.subscribe(runId, lastEventId, subscriber, signal);
+    if (subscribed instanceof Promise)
+      return subscribed.then(complete, (error: unknown) => {
+        if (!signal.aborted) failRuntimeSse(res, close, error);
+      });
+    complete(subscribed);
+  } catch (error) {
+    markSseStreamServerErrored(res);
     close();
-    return;
+    throw error;
   }
-  detach = subscribed.detach;
-  res.once("close", close);
-  req.once("aborted", close);
+}
+
+function failRuntimeSse(res: ServerResponse, close: () => void, error: unknown): never {
+  markSseStreamServerErrored(res);
+  close();
+  throw error;
+}
+
+function runtimeSseSubscriber(
+  res: ServerResponse,
+  runId: string,
+  signal: AbortSignal,
+  close: () => void,
+): CodingRuntimeEventHubSubscriber {
+  return {
+    write: (event) =>
+      event.runId === runId &&
+      !signal.aborted &&
+      writeSseFrame(res, frame(event), null, undefined, runId),
+    close,
+  };
 }
 
 function scheduleError(
@@ -1340,7 +1403,7 @@ export function handleCodingRuntimeScheduleControl(
     const request = parseCodingWorkbenchScheduleControlRequest(await readBody(ctx.req));
     if (request === undefined)
       return scheduleError(400, "CODING_SCHEDULE_INVALID_REQUEST", ctx.correlationId);
-    const outcome = await wakes.control(
+    const outcome = wakes.control(
       request.taskId,
       scheduleId,
       action,

@@ -57,7 +57,11 @@ import {
 import { assertManagedRootOwned } from "../task-workspace/managed-root.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
-import { holdWorkbenchCheckout, workbenchCheckoutHeld } from "../workbench-checkout.js";
+import {
+  holdWorkbenchCheckout,
+  sameCheckout,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -644,6 +648,61 @@ describe("local mutation routes — governed execution (direct handler + seams)"
     expect(adapter.calls()).toEqual(["stage"]);
   });
 
+  it("preserves the same one-use branch switch approval while a Workbench owns the checkout", async () => {
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const command = { kind: "branch-switch" as const, branchName: "feature/x" };
+    const binding = { projectId, operation: "local-mutation" as const, command };
+    const issued = approvalStore.issue({
+      binding,
+      approvedByUserId: "local-operator",
+      nowMs: 1_700_000_000_000,
+    });
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(
+      {
+        pattern: SWITCH,
+        allowedKeys: new Set(["schemaVersion", "projectId", "approval", "branchName"]),
+        parse: () => ({ ok: true, command }),
+      },
+      { execution: seams({ adapterFactory: () => adapter.adapter, approvalStore }) },
+    );
+    const workspaceRoot = realpathSync(projectId);
+    const modeDeps = deps({
+      gitDeliveryAuthority: permittedGitDeliveryAuthority(
+        () => projectId,
+        () => projectId,
+        "governed-assist",
+        LOCAL_BRANCH_AUTHORITY,
+      ),
+      reserveCodingCheckoutMutation: (root): (() => void) | undefined =>
+        holdWorkbenchCheckout(realpathSync(root)),
+    });
+    const execute = (): Promise<RouteResult> =>
+      handler(
+        ctxFor(SWITCH, { schemaVersion: "1", projectId, approval: issued.approval }),
+        modeDeps,
+      );
+    const release = holdWorkbenchCheckout(workspaceRoot);
+    if (release === undefined) throw new Error("Expected the peer to own the checkout");
+    try {
+      const refused = await execute();
+      expect(
+        approvalStore.matches({ binding, approval: issued.approval, nowMs: 1_700_000_000_000 }),
+      ).toBe(true);
+      expect(refused).toMatchObject({
+        status: 200,
+        body: { status: "blocked", blockReason: "checkout-busy" },
+      });
+      expect(adapter.calls()).toEqual([]);
+    } finally {
+      release();
+    }
+
+    expect(await execute()).toMatchObject({ status: 200, body: { status: "succeeded" } });
+    expect(await execute()).toMatchObject({ status: 403 });
+    expect(adapter.calls()).toEqual(["switchBranch"]);
+  });
+
   // Unlike a delivery effect (commit/push/…), a local mutation has no downstream soft
   // "approval-required" response of its own to fall back to — the coarse admission gate IS the
   // approval-required enforcement point here, so refusing without a matching claim surfaces as its
@@ -1026,15 +1085,19 @@ describe("a branch switch of a checkout a Workbench uses", () => {
   function workbenchIn(
     repositoryRoot: string,
     cause: "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held",
+    undoWindowOpen = false,
   ): Partial<UiHandlerDeps> {
-    const view = {
-      codingRuntimeOrchestrator: { workspaceSelectionBlock: () => ({ cause, runId: "run-1" }) },
-      workspaceLifecycle: { activeWorkspaceId: () => "workspace-1" },
-      workspaceProvisioning: {
-        getInstance: () => ({ executionLocation: "local", repositoryRoot }),
-      },
-    } as unknown as UiHandlerDeps;
-    return { workbenchSlotRoster: () => [view] };
+    return {
+      workbenchCheckoutInUse: (
+        candidate: string,
+        exceptRunId?: string,
+        targetBranch?: string,
+      ): boolean =>
+        (cause !== "runtime-slot-held" || undoWindowOpen) &&
+        exceptRunId !== "run-1" &&
+        (targetBranch === undefined || targetBranch !== "keiko/task-a") &&
+        sameCheckout(candidate, repositoryRoot),
+    };
   }
 
   it.each(["run-starting", "run-executing", "recovery-unacknowledged"] as const)(
@@ -1092,6 +1155,19 @@ describe("a branch switch of a checkout a Workbench uses", () => {
       expect((res.body as { status: string }).status).toBe("succeeded");
       expect(adapter.calls()).toEqual(["switchBranch"]);
     }
+  });
+
+  it("refuses a switch while a settled run still holds its undo window", async () => {
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => adapter.adapter }),
+    });
+    const res = await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+      deps(workbenchIn(realpathSync(projectId), "runtime-slot-held", true)),
+    );
+    expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
+    expect(adapter.calls()).toEqual([]);
   });
 
   it("holds the checkout while the switch runs, so no Workbench starts there meanwhile", async () => {

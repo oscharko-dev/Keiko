@@ -26,6 +26,7 @@ import type {
   GitJourneyReader,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { RouteContext, RouteResult } from "../routes.js";
+import type { CodingRunHost } from "../coding-runtime/codingRunHost.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "../index.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
@@ -63,6 +64,15 @@ function baseDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
   };
 }
 
+function runResolverForSnapshots(
+  snapshots: CodingRuntimeSnapshotStore,
+): NonNullable<UiHandlerDeps["resolveCodingRun"]> {
+  return (runId) => {
+    const record = snapshots.get(runId);
+    return record === undefined ? undefined : { host: {} as unknown as CodingRunHost, record };
+  };
+}
+
 const PATTERN = "/api/git-delivery/journey/refresh";
 
 function requestWithBody(body: unknown): IncomingMessage {
@@ -95,6 +105,7 @@ function harness(): Harness {
   const events: ServerLogEvent[] = [];
   const deps = baseDeps({
     codingRuntimeSnapshotStore: snapshots,
+    resolveCodingRun: runResolverForSnapshots(snapshots),
     evidenceStore: createNodeEvidenceStore(dir),
     redactor: (value: unknown): unknown => value,
     activityLog: {
@@ -186,6 +197,27 @@ describe("journey observation route (#3389 AC1/AC5/AC6)", () => {
         status: 200,
         body: { status: "unavailable", reason: "draft-unavailable" },
       });
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("does not fall back to the primary snapshot store when the run resolver has no owner", async () => {
+    const h = harness();
+    try {
+      const reader = vi.fn((): GitJourneyReader => fakeReader(OBSERVED_FACTS));
+      const group = createGitDeliveryJourneyRouteGroup({ reader });
+      const legacyOnly = { ...h.deps, resolveCodingRun: (): undefined => undefined };
+      const result = (await group[0]?.handler(
+        ctxFor({ schemaVersion: "1", runId: "run-1" }),
+        legacyOnly,
+      )) as RouteResult;
+
+      expect(result).toEqual({
+        status: 200,
+        body: { status: "unavailable", reason: "draft-unavailable" },
+      });
+      expect(reader).not.toHaveBeenCalled();
     } finally {
       h.cleanup();
     }
@@ -300,6 +332,68 @@ describe("journey observation route (#3389 AC1/AC5/AC6)", () => {
       // join map would hand every later run-1 request that stuck observation.
       releaseFirst?.();
       h.cleanup();
+    }
+  });
+
+  it("keeps same-id refreshes from separate dependency graphs independent", async () => {
+    const firstHarness = harness();
+    const secondHarness = harness();
+    let releaseReads: (() => void) | undefined;
+    const readsGate = new Promise<void>((resolve) => {
+      releaseReads = resolve;
+    });
+    const requests: Promise<RouteResult>[] = [];
+    try {
+      let readerCalls = 0;
+      const group = createGitDeliveryJourneyRouteGroup({
+        reader: (): GitJourneyReader => ({
+          readJourney: async (): Promise<GitJourneyFactsResult> => {
+            readerCalls += 1;
+            if (readerCalls <= 2) await readsGate;
+            return OBSERVED_FACTS;
+          },
+        }),
+        readiness: () => Promise.resolve(readySnapshot()),
+        description: () => Promise.resolve(null),
+        outcomes: { get: () => undefined, record: () => true },
+      });
+      const first = group[0]?.handler(
+        ctxFor({ schemaVersion: "1", runId: "run-1" }, "journey-graph-one"),
+        firstHarness.deps,
+      ) as Promise<RouteResult>;
+      requests.push(first);
+      await vi.waitFor(() => {
+        expect(readerCalls).toBe(1);
+      });
+      const second = group[0]?.handler(
+        ctxFor({ schemaVersion: "1", runId: "run-1" }, "journey-graph-two"),
+        secondHarness.deps,
+      ) as Promise<RouteResult>;
+      requests.push(second);
+
+      await vi.waitFor(() => {
+        expect(readerCalls).toBe(2);
+      });
+      releaseReads?.();
+      const [firstResult, secondResult] = await Promise.all([first, second]);
+      expect(firstResult.status).toBe(200);
+      expect(secondResult.status).toBe(200);
+      expect(readerCalls).toBe(4);
+      expect(
+        firstHarness.events.some(
+          (event) => event.op === "git.journey-observation" && event.extra?.phase === "joined",
+        ),
+      ).toBe(false);
+      expect(
+        secondHarness.events.some(
+          (event) => event.op === "git.journey-observation" && event.extra?.phase === "joined",
+        ),
+      ).toBe(false);
+    } finally {
+      releaseReads?.();
+      await Promise.allSettled(requests);
+      firstHarness.cleanup();
+      secondHarness.cleanup();
     }
   });
 
@@ -481,6 +575,7 @@ describe("journey observation route (#3389 AC1/AC5/AC6)", () => {
       const snapshots = createDraftRun(db);
       const deps = baseDeps({
         codingRuntimeSnapshotStore: snapshots,
+        resolveCodingRun: runResolverForSnapshots(snapshots),
         evidenceStore: createNodeEvidenceStore(evidenceDir),
         redactor: (value: unknown): unknown => value,
       });
@@ -558,6 +653,7 @@ describe("journey readiness renewal after the run has settled (regression, epic 
     const events: ServerLogEvent[] = [];
     const deps = baseDeps({
       codingRuntimeSnapshotStore: snapshots,
+      resolveCodingRun: runResolverForSnapshots(snapshots),
       evidenceStore: createNodeEvidenceStore(dir),
       redactor: (value: unknown): unknown => value,
       activityLog: {
@@ -990,6 +1086,7 @@ async function seedJourneyWithAppliedReceipt(input: {
     const deps = baseDeps({
       store,
       codingRuntimeSnapshotStore: snapshots,
+      resolveCodingRun: runResolverForSnapshots(snapshots),
       evidenceStore,
       redactor: (value: unknown): unknown => value,
       workspaceLifecycle: {

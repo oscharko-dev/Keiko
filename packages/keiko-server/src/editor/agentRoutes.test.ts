@@ -89,6 +89,7 @@ import {
   _resetEditorAgentStateForTests,
   _setEditorAgentPatchWriterForTests,
   applyChangesetErrorMessage,
+  applyRuntimeChangeset,
   authorityDenyReason,
   handleEditorAgentActions as handleEditorAgentActionsRoute,
   handleEditorAgentAudit,
@@ -114,8 +115,9 @@ import {
 } from "../observability/index.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { deriveManagedWorktreePath } from "../task-workspace/naming.js";
-import type { ActiveWorkspaceView, WorkspaceLifecycleService } from "../task-workspace/types.js";
+import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
 import {
+  createOrdinaryWorkspaceRootAccess,
   grantedWorkspaceRootAccess,
   resolveLifecycleManagedWorkspaceRootAccess,
   type WorkspaceRootAccessOutcome,
@@ -4530,6 +4532,57 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     },
   );
 
+  it("applies a leased runtime edit to its bound Local workspace after selection is cleared", () => {
+    const arranged = arrangeTwoFiles();
+    const authorityRef = { runId: "runtime-run-4682", envelopeDigest: HASH };
+    const action = { ...arranged.action, authorityRef };
+    const getActive = vi.fn(() => undefined);
+    const workspaceId = "workspace-for-run";
+    const getBoundWorkspace = vi.fn(() => ({
+      instance: { executionLocation: "local", repositoryRoot: workspaceRoot },
+      binding: { workspaceId, activeRoot: workspaceRoot },
+    }));
+    const lease = {
+      matches: vi.fn(() => true),
+      requiresReview: vi.fn(() => false),
+      claim: vi.fn(() => true),
+      complete: vi.fn(() => true),
+      reject: vi.fn(() => true),
+      discard: vi.fn(() => true),
+    } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
+
+    const result = applyRuntimeChangeset(
+      {
+        action,
+        leaseRequest: {
+          authorityRef,
+          runId: authorityRef.runId,
+          envelopeDigest: authorityRef.envelopeDigest,
+          workspaceId,
+          workspaceRootDigest: editorAgentWorkspaceRootDigest(workspaceRoot),
+          actionId: action.actionId,
+          idempotencyKey: action.idempotencyKey,
+        },
+        workspaceRoot,
+        signal: new AbortController().signal,
+      },
+      {
+        ...runtimeMutationDeps(lease, (root) =>
+          grantedWorkspaceRootAccess(createOrdinaryWorkspaceRootAccess(root)),
+        ),
+        workspaceLifecycle: {
+          getActive,
+          getBoundWorkspace,
+        } as unknown as WorkspaceLifecycleService,
+      },
+    );
+
+    expect(result.status).toBe("succeeded");
+    expect(getBoundWorkspace).toHaveBeenCalledWith(workspaceId, authorityRef.runId);
+    expect(getActive).not.toHaveBeenCalled();
+    expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
+  });
+
   // A Keiko-managed task worktree lives below the state directory's always-denied segment. The
   // boundary check answers "does the path leave the resolved root" through the port the managed
   // access minted; through the plain node port it re-admitted the root under the user-workspace
@@ -4865,7 +4918,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
     ["matching", true],
     ["different", false],
   ] as const)(
-    "applies a runtime edit only in the %s active local checkout",
+    "applies a reviewed runtime edit only in the %s bound local checkout",
     async (_case, matching) => {
       const arranged = arrangeTwoFiles();
       await registerChangesetSnapshot(workspaceRoot, "src/a.txt", ["src/a.txt", "src/b.txt"]);
@@ -4879,12 +4932,17 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
         discard: vi.fn((): boolean => true),
       } satisfies NonNullable<UiHandlerDeps["runtimeMutationLease"]>;
       const activeRoot = matching ? workspaceRoot : join(workspaceRoot, "other");
+      const workspaceId = "workspace-with-review";
+      const getActive = vi.fn(() => undefined);
       const workspaceLifecycle = {
-        getActive: (): ActiveWorkspaceView =>
-          ({
-            instance: { executionLocation: "local", repositoryRoot: activeRoot },
-            binding: { activeRoot },
-          }) as unknown as ActiveWorkspaceView,
+        getActive,
+        getBoundWorkspace: (id: string) =>
+          id === workspaceId
+            ? {
+                instance: { executionLocation: "local", repositoryRoot: activeRoot },
+                binding: { workspaceId, activeRoot },
+              }
+            : undefined,
       } as unknown as WorkspaceLifecycleService;
       const deps = {
         ...runtimeMutationDeps(runtimeMutationLease, (requestedRoot) =>
@@ -4895,6 +4953,9 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
           }),
         ),
         workspaceLifecycle,
+        codingRuntimeSnapshotStore: {
+          get: (runId: string) => (runId === "run-2121" ? { workspaceId } : undefined),
+        } as unknown as NonNullable<UiHandlerDeps["codingRuntimeSnapshotStore"]>,
       };
 
       const admission = await handleEditorAgentActions(context(arranged.action), deps);
@@ -4914,6 +4975,7 @@ describe("applyChangeset server transaction (Issue #2117)", () => {
       );
 
       expect(actionResultStatus(result.body)).toBe("succeeded");
+      expect(getActive).not.toHaveBeenCalled();
       expect(readWorkspaceFile(workspaceRoot, "src/a.txt")).toBe("A1\n");
       expect(runtimeMutationLease.complete).toHaveBeenCalledExactlyOnceWith(
         expect.any(Object),

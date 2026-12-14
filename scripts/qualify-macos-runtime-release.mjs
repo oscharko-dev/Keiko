@@ -16,6 +16,8 @@ export { writeQualificationEvidenceReceipt };
 const COMMIT = /^[a-f0-9]{40}$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const TARGETS = new Set(["macos-arm64", "macos-x64"]);
+const MONITOR_PATH =
+  "Contents/Library/SystemExtensions/com.oscharko.keiko.runtime-monitor.systemextension/Contents/MacOS/KeikoRuntimeMonitor";
 
 export class MacosRuntimeQualificationError extends Error {}
 
@@ -320,14 +322,13 @@ function qualifyExecutionApp({ appRoot, resourceRoot, stagedAppRoot }, { runFn, 
   runQuietFn("/usr/bin/codesign", ["--verify", "--deep", "--strict", appRoot], "app signature");
   runQuietFn("/usr/sbin/spctl", ["-a", "-t", "exec", appRoot], "Gatekeeper assessment");
   const manager = join(appRoot, "Contents", "MacOS", "KeikoSystemExtensionManager");
+  const monitor = join(appRoot, MONITOR_PATH);
   assertSameExecutable(
     join(stagedAppRoot, "Contents", "MacOS", "KeikoSystemExtensionManager"),
     manager,
     "system extension manager",
   );
-  if (runFn(manager, ["--activate"], "system extension activation") !== "active") {
-    fail("system extension requires approval");
-  }
+  assertSameExecutable(join(stagedAppRoot, MONITOR_PATH), monitor, "system extension monitor");
   const supervisor = join(
     appRoot,
     "Contents",
@@ -341,11 +342,30 @@ function qualifyExecutionApp({ appRoot, resourceRoot, stagedAppRoot }, { runFn, 
     supervisor,
     "runtime supervisor",
   );
+  if (
+    runFn(
+      manager,
+      ["--activate-qualification-monitor", monitor],
+      "candidate monitor activation",
+    ) !== "active"
+  ) {
+    fail("system extension requires approval");
+  }
+  const identity = activeMonitorIdentity(runFn, manager, monitor);
   runFn(
     process.execPath,
     ["native/runtime-supervisor/macos/test-protocol.mjs", "--helper", supervisor],
     "exact supervisor qualification",
   );
+  if (activeMonitorIdentity(runFn, manager, monitor) !== identity) {
+    fail("candidate monitor identity changed during qualification");
+  }
+}
+
+function activeMonitorIdentity(run, manager, monitor) {
+  const identity = run(manager, ["--qualification-monitor", monitor], "candidate monitor identity");
+  if (!/^[0-9a-f]{16}$/u.test(identity)) fail("candidate monitor identity is unavailable");
+  return identity;
 }
 
 function persistQualificationReceipt(resourceRoot, receipt, verify) {

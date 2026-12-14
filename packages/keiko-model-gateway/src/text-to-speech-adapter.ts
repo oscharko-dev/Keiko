@@ -22,7 +22,7 @@ import {
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
 import {
-  gatewayFetch,
+  dispatchGatewayPost,
   OutboundHttpEgressError,
   readBytesCapped,
   readJsonCapped,
@@ -473,26 +473,24 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
-async function dispatch(
+type DispatchFailure = { readonly ok: false; readonly kind: TextToSpeechErrorKind };
+
+// The one dispatch both the buffered and the streamed call share: a transport failure or an answered
+// error status becomes the closed failure, so only an answered 2xx response reaches the caller.
+async function dispatchAnswered(
   built: BuiltRequest,
-  fetchImpl: typeof fetch | undefined,
-  egress: OutboundHttpEgressConfig | undefined,
-  log: ModelGatewayLogSink,
-): Promise<Response | TextToSpeechErrorKind> {
-  try {
-    return await gatewayFetch(built.url, {
-      method: "POST",
-      headers: built.headers,
-      body: built.body,
-      signal: built.signal,
-      log,
-      logContext: { correlationId: logCorrelationId(log) },
-      ...(fetchImpl !== undefined ? { fetchImpl } : {}),
-      ...(egress !== undefined ? { egress } : {}),
-    });
-  } catch (error) {
-    return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
+  request: TextToSpeechRequestWithVoice,
+): Promise<{ readonly ok: true; readonly response: Response } | DispatchFailure> {
+  const log = withCorrelationId(resolveLogSink(request.log), request.correlationId);
+  const transport = { fetchImpl: request.fetchImpl, egress: request.egress, log };
+  const dispatched = await dispatchGatewayPost(built, transport, classifyDispatchError);
+  if (typeof dispatched === "string") return { ok: false, kind: dispatched };
+  if (!dispatched.ok) {
+    const kind = classifyStatus(dispatched.status) ?? "transport";
+    await discardBody(dispatched);
+    return { ok: false, kind };
   }
+  return { ok: true, response: dispatched };
 }
 
 // Normalizes the provider `content-type` to a bare audio MIME type, dropping any parameters (e.g.
@@ -650,20 +648,9 @@ async function dispatchAndDecode(
   built: BuiltRequest,
   request: TextToSpeechRequestWithVoice,
 ): Promise<TextToSpeechOutcome> {
-  const dispatched = await dispatch(
-    built,
-    request.fetchImpl,
-    request.egress,
-    withCorrelationId(resolveLogSink(request.log), request.correlationId),
-  );
-  if (typeof dispatched === "string") {
-    return { ok: false, kind: dispatched };
-  }
-  if (!dispatched.ok) {
-    const kind = classifyStatus(dispatched.status) ?? "transport";
-    await discardBody(dispatched);
-    return { ok: false, kind };
-  }
+  const answered = await dispatchAnswered(built, request);
+  if (!answered.ok) return answered;
+  const dispatched = answered.response;
   return decodeSuccess(dispatched, built);
 }
 
@@ -828,20 +815,9 @@ async function dispatchAndOpenStream(
   built: BuiltRequest,
   request: TextToSpeechRequestWithVoice,
 ): Promise<TextToSpeechStreamOutcome> {
-  const dispatched = await dispatch(
-    built,
-    request.fetchImpl,
-    request.egress,
-    withCorrelationId(resolveLogSink(request.log), request.correlationId),
-  );
-  if (typeof dispatched === "string") {
-    return { ok: false, kind: dispatched };
-  }
-  if (!dispatched.ok) {
-    const kind = classifyStatus(dispatched.status) ?? "transport";
-    await discardBody(dispatched);
-    return { ok: false, kind };
-  }
+  const answered = await dispatchAnswered(built, request);
+  if (!answered.ok) return answered;
+  const dispatched = answered.response;
   if (dispatched.body === null) {
     return { ok: false, kind: "empty-audio" };
   }

@@ -157,6 +157,7 @@ const LOCAL_REPOSITORY_ACTIONS: ReadonlySet<string> = new Set([
 // said in words because with parallel Workbenches it is an ordinary moment (owner decision
 // 2026-12-12).
 function failureRecovery(outcome: GitMutationOutcome): "signing" | "busy" | null {
+  if (outcome.status === "blocked" && outcome.blockReason === "checkout-busy") return "busy";
   if (outcome.status !== "recovery-required" && outcome.status !== "failed") return null;
   if (outcome.actionKind === "commit" && outcome.executionErrorCode === "signature-failed")
     return "signing";
@@ -199,7 +200,9 @@ export function MutationOutcome({
   const recovery = failureRecovery(outcome);
   const signingFailure = recovery === "signing";
   const codes: readonly string[] = [
-    ...(outcome.blockReason !== undefined ? [`reason: ${outcome.blockReason}`] : []),
+    ...(outcome.blockReason !== undefined && recovery !== "busy"
+      ? [`reason: ${outcome.blockReason}`]
+      : []),
     ...(outcome.preflightFindingCodes ?? []).map((c) => `preflight: ${c}`),
     ...(outcome.requiredApprovers ?? []).map((a) => `approver: ${a}`),
     ...(outcome.executionErrorCode !== undefined && !signingFailure

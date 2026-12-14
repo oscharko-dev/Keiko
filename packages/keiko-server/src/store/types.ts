@@ -107,6 +107,8 @@ export interface GitHubIssueReaderAuthorizationRecord {
 export interface ProjectRemovalCleanup {
   /** The grants to withdraw: `deriveRepositoryId` of each canonical root the registration names. */
   readonly githubIssueReaderRepositoryIds?: readonly string[] | undefined;
+  /** Matches workspace selection roots held by this registration. */
+  readonly ownsTaskWorkspaceRepositoryRoot?: ((repositoryRoot: string) => boolean) | undefined;
 }
 
 export type ChatTurnAdmission =

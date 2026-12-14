@@ -2085,6 +2085,53 @@ export async function gatewayFetch(url: string, options: GatewayFetchOptions): P
   }
 }
 
+/** A prepared single-shot POST of one adapter (embeddings, speech-to-text, text-to-speech). */
+export interface GatewayPostRequest {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly body: NonNullable<RequestInit["body"]>;
+  readonly signal: AbortSignal;
+  readonly timeoutSignal: AbortSignal;
+  readonly callerSignal: AbortSignal | undefined;
+}
+
+export interface GatewayPostTransport {
+  readonly fetchImpl: typeof fetch | undefined;
+  readonly egress: OutboundHttpEgressConfig | undefined;
+  readonly log: ModelGatewayLogSink;
+}
+
+/**
+ * Posts a prepared request through `gatewayFetch` with the caller's correlated log, and maps a
+ * transport failure to the adapter's own error vocabulary through `classify`. The one place these
+ * adapters build their outbound call, so each carries the same log and correlation contract.
+ */
+export async function dispatchGatewayPost<ErrorKind>(
+  built: GatewayPostRequest,
+  transport: GatewayPostTransport,
+  classify: (
+    error: unknown,
+    timeoutSignal: AbortSignal,
+    callerSignal: AbortSignal | undefined,
+  ) => ErrorKind,
+): Promise<Response | ErrorKind> {
+  const { fetchImpl, egress, log } = transport;
+  try {
+    return await gatewayFetch(built.url, {
+      method: "POST",
+      headers: built.headers,
+      body: built.body,
+      signal: built.signal,
+      log,
+      logContext: { correlationId: logCorrelationId(log) },
+      ...(fetchImpl === undefined ? {} : { fetchImpl }),
+      ...(egress === undefined ? {} : { egress }),
+    });
+  } catch (error) {
+    return classify(error, built.timeoutSignal, built.callerSignal);
+  }
+}
+
 export class GatewayResponseBodyValidationError extends TypeError {
   public constructor(public readonly validation: "json-invalid" | "size-exceeded") {
     super(

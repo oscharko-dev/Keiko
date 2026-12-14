@@ -14,6 +14,8 @@ import {
   NATIVE_WRITE_WAIT_MS,
   NativeWriteGateTimeoutError,
   openNativeWriteGateEntries,
+  releaseNativeToolWrites,
+  reserveNativeToolWrite,
   runHumanWorkspaceWrite,
   runNativeWorkspaceWrite,
 } from "./nativeWriteGate.js";
@@ -66,6 +68,43 @@ async function waiting(count: number): Promise<void> {
 }
 
 describe("the native-write gate", () => {
+  it("prepares a mutation receipt only while the caller owns the write", () => {
+    const workspaceRoot = directory();
+    const owner = { workspaceRoot };
+    const peer = { workspaceRoot };
+    const prepare = vi.fn(() => true);
+    try {
+      expect(reserveNativeToolWrite(owner, ["one"], () => true)).toBe("admitted");
+      expect(reserveNativeToolWrite(peer, [], prepare)).toBe("workspace-busy");
+      expect(prepare).not.toHaveBeenCalled();
+      expect(reserveNativeToolWrite(owner, [], () => false)).toBe("authority-refused");
+      expect(reserveNativeToolWrite(peer, ["one"], prepare)).toBe("workspace-busy");
+      expect(reserveNativeToolWrite(peer, ["two"], prepare)).toBe("admitted");
+      expect(prepare).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseNativeToolWrites(owner);
+      releaseNativeToolWrites(peer);
+    }
+  });
+
+  it("releases a new claim when receipt preparation throws", () => {
+    const workspaceRoot = directory();
+    const owner = { workspaceRoot };
+    const peer = { workspaceRoot };
+    try {
+      expect(() =>
+        reserveNativeToolWrite(owner, [], () => {
+          expect(reserveNativeToolWrite(peer, [], () => true)).toBe("workspace-busy");
+          throw new Error("storage unavailable");
+        }),
+      ).toThrow("storage unavailable");
+      expect(reserveNativeToolWrite(peer, [], () => true)).toBe("admitted");
+    } finally {
+      releaseNativeToolWrites(owner);
+      releaseNativeToolWrites(peer);
+    }
+  });
+
   it("holds a person's write until the runtime's write in flight has ended", async () => {
     const root = directory();
     const order: string[] = [];

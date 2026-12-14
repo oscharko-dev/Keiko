@@ -960,7 +960,7 @@ describe("keiko-contracts package surface", () => {
     expect(GIT_DELIVERY_ACTION_KINDS).toHaveLength(13);
     expect(GIT_DELIVERY_RISK_CLASSES).toHaveLength(4);
     // Includes the server-owned continuity guard's typed authority-denied audit outcome.
-    expect(GIT_DELIVERY_BLOCK_REASONS).toHaveLength(9);
+    expect(GIT_DELIVERY_BLOCK_REASONS).toHaveLength(10);
     expect(GIT_DELIVERY_PROVIDER_CAPABILITIES).toHaveLength(5);
     expect(GIT_DELIVERY_RULE_DECISIONS).toHaveLength(4);
     expect(GIT_DELIVERY_CHECKS_OVERALL_STATUSES).toHaveLength(4);

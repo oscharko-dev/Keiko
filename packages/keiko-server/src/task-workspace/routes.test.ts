@@ -43,7 +43,11 @@ import { createWorkspaceLifecycleService } from "./lifecycle.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
 import { withLocalCheckout } from "./local-checkout.js";
 import { TaskWorkspaceError } from "./errors.js";
-import { holdWorkbenchCheckout } from "../workbench-checkout.js";
+import {
+  holdWorkbenchCheckout,
+  sameCheckout,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
 import type {
   WorkspaceProvisioningService,
   WorkspaceLifecycleService,
@@ -73,6 +77,94 @@ let port: number;
 let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let service: WorkspaceProvisioningService;
+
+interface FixtureRunBlock {
+  readonly cause: string;
+  readonly runId?: string;
+  readonly undoWindowOpen?: boolean;
+}
+
+interface FixturePeerRun {
+  readonly workspaceId: string;
+  readonly block: () => FixtureRunBlock | undefined;
+  readonly instance?: Partial<WorkspaceInstance>;
+}
+
+interface FixtureRunWorkspace {
+  readonly runId: string | undefined;
+  readonly block: FixtureRunBlock | undefined;
+  readonly instance: WorkspaceInstance;
+}
+
+let peerRun: FixturePeerRun | undefined;
+
+function runUsesWorkspace(block: FixtureRunBlock | undefined): boolean {
+  return (
+    block !== undefined && (block.cause !== "runtime-slot-held" || block.undoWindowOpen === true)
+  );
+}
+
+function fixtureManagedPath(
+  stored: WorkspaceInstance | undefined,
+  override: Partial<WorkspaceInstance> | undefined,
+): string | undefined {
+  return override?.managedWorktreePath ?? override?.repositoryRoot ?? stored?.managedWorktreePath;
+}
+
+function fixtureWorkspace(
+  workspaceId: string,
+  override?: Partial<WorkspaceInstance>,
+): WorkspaceInstance | undefined {
+  const stored = service.getInstance(workspaceId);
+  if (stored === undefined && override === undefined) return undefined;
+  const managedWorktreePath = fixtureManagedPath(stored, override);
+  if (managedWorktreePath === undefined) return undefined;
+  return {
+    ...(stored ?? {}),
+    ...(override ?? {}),
+    workspaceId,
+    managedWorktreePath,
+  } as WorkspaceInstance;
+}
+
+function ownRunWorkspaceFact(): FixtureRunWorkspace | undefined {
+  const ownBlock = deps.codingRuntimeOrchestrator?.workspaceSelectionBlock();
+  const activeWorkspaceId = deps.workspaceLifecycle?.activeWorkspaceId();
+  const ownWorkspace =
+    activeWorkspaceId === undefined ? undefined : fixtureWorkspace(activeWorkspaceId);
+  if (ownBlock === undefined || ownWorkspace === undefined) return undefined;
+  return { runId: ownBlock.runId, block: ownBlock, instance: ownWorkspace };
+}
+
+function peerRunWorkspaceFact(): FixtureRunWorkspace | undefined {
+  const peerBlock = peerRun?.block();
+  const peerWorkspace =
+    peerRun === undefined ? undefined : fixtureWorkspace(peerRun.workspaceId, peerRun.instance);
+  if (peerWorkspace === undefined) return undefined;
+  return { runId: peerBlock?.runId, block: peerBlock, instance: peerWorkspace };
+}
+
+function runWorkspaceFacts(): readonly FixtureRunWorkspace[] {
+  return [ownRunWorkspaceFact(), peerRunWorkspaceFact()].filter(
+    (fact): fact is FixtureRunWorkspace => fact !== undefined,
+  );
+}
+
+function workbenchWorkspaceInUse(holds: (instance: WorkspaceInstance) => boolean): boolean {
+  return runWorkspaceFacts().some(
+    ({ block, instance }) => runUsesWorkspace(block) && holds(instance),
+  );
+}
+
+function workbenchCheckoutInUse(root: string, exceptRunId?: string, branch?: string): boolean {
+  return runWorkspaceFacts().some(
+    ({ runId, block, instance }) =>
+      runUsesWorkspace(block) &&
+      runId !== exceptRunId &&
+      (branch === undefined || instance.taskBranch !== branch) &&
+      sameCheckout(instance.managedWorktreePath, root),
+  );
+}
 
 function noopEvidence(): EvidenceStore {
   return {
@@ -135,6 +227,8 @@ function baseDeps(override: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     modelPortFactory: (): undefined => undefined,
     store: createInMemoryUiStore(),
     workspaceProvisioning: service,
+    workbenchWorkspaceInUse,
+    workbenchCheckoutInUse,
     ...override,
   };
 }
@@ -150,6 +244,7 @@ async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
 }
 
 beforeEach(async () => {
+  peerRun = undefined;
   browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-tw-static-"));
   repoRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-tw-repo-")));
@@ -505,6 +600,8 @@ interface LocalRouteFixture {
   >;
   readonly sink: ReturnType<typeof createBufferedServerLogSink>;
   readonly pointer: ReturnType<typeof buildActiveWorkspacePointerStoreOverDatabase>;
+  readonly undoWindowOpen: () => boolean;
+  readonly setUndoWindowOpen: (open: boolean) => void;
 }
 
 async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<LocalRouteFixture> {
@@ -530,10 +627,12 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
   });
   const selectLocal = vi.fn(lifecycle.selectLocal);
   const getActive = vi.fn(lifecycle.getActive);
+  let undoWindowOpen = false;
   // Models the orchestrator's reservation: an admitted selection counts until its release runs.
   let reserved = 0;
   const admitWorkspaceSelection = vi.fn((): Promise<(() => void) | undefined> => {
     if (hasLiveRun()) return Promise.resolve(undefined);
+    undoWindowOpen = false;
     reserved += 1;
     let released = false;
     return Promise.resolve((): void => {
@@ -549,8 +648,12 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
     workspaceLifecycle: { ...lifecycle, selectLocal, getActive },
     codingRuntimeOrchestrator: {
       workspaceSelectionRefused: hasLiveRun,
-      workspaceSelectionBlock: () =>
-        hasLiveRun() ? { cause: "run-executing", runId: "run-selected" } : undefined,
+      workspaceSelectionBlock: () => {
+        if (hasLiveRun()) return { cause: "run-executing", runId: "run-selected" };
+        return undoWindowOpen
+          ? { cause: "runtime-slot-held", runId: "run-settled", undoWindowOpen: true }
+          : undefined;
+      },
       admitWorkspaceSelection,
       hasLiveRun: vi.fn(() => true),
     } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
@@ -562,6 +665,10 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
     pointer,
     admitWorkspaceSelection,
     reserved: (): number => reserved,
+    undoWindowOpen: (): boolean => undoWindowOpen,
+    setUndoWindowOpen: (open): void => {
+      undoWindowOpen = open;
+    },
   };
 }
 
@@ -614,17 +721,23 @@ describe("POST /api/task-workspaces/active rejected target", () => {
 });
 
 describe("POST /api/task-workspaces/local", () => {
-  it.each(["missing requester", "unregistered root"] as const)(
+  it.each(["missing requester", "unregistered root", "invalid branch"] as const)(
     "keeps the held undo window when rejecting %s before selection admission",
     async (kind) => {
       const fixture = await localRouteFixture();
+      fixture.setUndoWindowOpen(true);
+      const pointer = fixture.pointer.get();
       const request =
         kind === "missing requester"
           ? { root: repoRoot, branch: "main" }
-          : { root: join(repoRoot, "missing-root"), branch: "main", requestedBy: "u" };
+          : kind === "invalid branch"
+            ? { root: repoRoot, branch: "", requestedBy: "u" }
+            : { root: join(repoRoot, "missing-root"), branch: "main", requestedBy: "u" };
       const response = await postLocal(request);
       expect(response.status).toBeGreaterThanOrEqual(400);
       expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+      expect(fixture.undoWindowOpen()).toBe(true);
+      expect(fixture.pointer.get()).toEqual(pointer);
       expect(fixture.selectLocal).not.toHaveBeenCalled();
     },
   );
@@ -640,12 +753,14 @@ describe("POST /api/task-workspaces/local", () => {
         binding: { activeRoot: repoRoot, gitDeliveryRoot: repoRoot, editorProjectRoot: repoRoot },
       },
     });
-    expect(fixture.selectLocal).toHaveBeenCalledWith({
+    const selection = fixture.selectLocal.mock.calls[0]?.[0];
+    expect(selection).toMatchObject({
       root: repoRoot,
       branch: "main",
       requestedBy: "u",
       correlationId: "local-route-regression",
     });
+    expect(typeof selection?.checkoutRelease).toBe("function");
   });
 
   // U-3: selecting the checkout that already is the active workspace changes nothing, so it must
@@ -753,8 +868,13 @@ describe("POST /api/task-workspaces/local", () => {
     const fixture = await localRouteFixture();
     await postLocal();
     fixture.admitWorkspaceSelection.mockClear();
+    execFileSync("git", ["branch", "other-branch"], { cwd: repoRoot });
 
-    await postLocal({ root: repoRoot, branch: "other-branch", requestedBy: "u" });
+    const switched = await postLocal({ root: repoRoot, branch: "other-branch", requestedBy: "u" });
+    expect(switched.status).toBe(200);
+    expect(await switched.json()).toMatchObject({
+      active: { instance: { taskBranch: "other-branch" } },
+    });
 
     expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
   });
@@ -798,13 +918,22 @@ describe("POST /api/task-workspaces/local", () => {
   });
 
   it.each(["at-admission", "before-mutation"])("refuses a live run %s", async (phase) => {
-    const hasLiveRun = vi.fn(() => true);
-    if (phase === "before-mutation") hasLiveRun.mockReturnValueOnce(false);
+    const hasLiveRun = vi.fn(() => phase === "at-admission");
     const fixture = await localRouteFixture(hasLiveRun);
+    const admit = fixture.admitWorkspaceSelection.getMockImplementation();
+    if (admit === undefined) throw new Error("Missing selection fixture");
+    fixture.admitWorkspaceSelection.mockImplementationOnce(async () => {
+      const release = await admit();
+      if (phase === "before-mutation") expect(release).toBeTypeOf("function");
+      hasLiveRun.mockReturnValue(true);
+      return release;
+    });
     const response = await postLocal();
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
-    expect(hasLiveRun).toHaveBeenCalledTimes(phase === "at-admission" ? 1 : 2);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.reserved()).toBe(0);
+    expect(workbenchCheckoutHeld(repoRoot)).toBe(false);
     expect(fixture.selectLocal).not.toHaveBeenCalled();
   });
 
@@ -1198,18 +1327,16 @@ describe("lifecycle actions under a live run", () => {
   // workspace; a change that takes it from under that Workbench's live run is refused.
   function anotherWorkbench(
     activeWorkspaceId: string,
-    block: { readonly cause: string; readonly runId?: string } | undefined,
+    block: FixtureRunBlock | undefined | (() => FixtureRunBlock | undefined),
     instance?: Partial<WorkspaceInstance>,
   ): void {
-    const other = {
-      codingRuntimeOrchestrator: { workspaceSelectionBlock: (): typeof block => block },
-      workspaceLifecycle: { activeWorkspaceId: (): string => activeWorkspaceId },
-      workspaceProvisioning:
-        instance === undefined
-          ? service
-          : { getInstance: (): WorkspaceInstance => instance as WorkspaceInstance },
-    } as unknown as UiHandlerDeps;
-    Object.assign(deps, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => [deps, other] });
+    const currentBlock =
+      typeof block === "function" ? block : (): FixtureRunBlock | undefined => block;
+    peerRun = {
+      workspaceId: activeWorkspaceId,
+      block: currentBlock,
+      ...(instance === undefined ? {} : { instance }),
+    };
   }
 
   it.each(["pause", "handoff"])(
@@ -1232,12 +1359,7 @@ describe("lifecycle actions under a live run", () => {
     async (action) => {
       const { other } = await liveRunFixture();
       let block: { readonly cause: string; readonly runId?: string } | undefined;
-      const roster = {
-        codingRuntimeOrchestrator: { workspaceSelectionBlock: (): typeof block => block },
-        workspaceLifecycle: { activeWorkspaceId: (): string => other },
-        workspaceProvisioning: service,
-      } as unknown as UiHandlerDeps;
-      Object.assign(deps, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => [deps, roster] });
+      anotherWorkbench(other, () => block);
       const lockRequests = vi.spyOn(__twMutex, "runExclusive");
       let response: Promise<Response> | undefined;
       await __twMutex.runExclusive([workspaceKey(other)], async () => {
@@ -1438,7 +1560,7 @@ describe("lifecycle actions under a live run", () => {
         cause: "runtime-slot-held",
         runId: "run-other",
         undoWindowOpen: true,
-      } as { readonly cause: string; readonly runId?: string });
+      });
       const response = await act(other, action);
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
@@ -1449,10 +1571,7 @@ describe("lifecycle actions under a live run", () => {
     const { fixture } = await liveRunFixture();
     anotherWorkbench(
       "ws-other-checkout",
-      { cause: "runtime-slot-held", runId: "run-other", undoWindowOpen: true } as {
-        readonly cause: string;
-        readonly runId?: string;
-      },
+      { cause: "runtime-slot-held", runId: "run-other", undoWindowOpen: true },
       { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "release" },
     );
     const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
@@ -1479,6 +1598,41 @@ describe("lifecycle actions under a live run", () => {
     expect(fixture.selectLocal).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a peer run", "RUN_ACTIVE"],
+    ["a Git Client checkout claim", "LOCK_CONTENTION"],
+  ] as const)(
+    "preserves this Workbench's settled Undo window when a Local target is blocked by %s",
+    async (blocker, refusalCode) => {
+      const { fixture } = await liveRunFixture();
+      fixture.setUndoWindowOpen(true);
+      const pointer = fixture.pointer.get();
+      let release: (() => void) | undefined;
+      if (blocker === "a peer run") {
+        anotherWorkbench(
+          "ws-peer-checkout",
+          { cause: "run-executing", runId: "run-peer" },
+          { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "release" },
+        );
+      } else {
+        release = holdWorkbenchCheckout(repoRoot);
+      }
+
+      try {
+        const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ error: { code: refusalCode } });
+        expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+        expect(fixture.undoWindowOpen()).toBe(true);
+        expect(fixture.pointer.get()).toEqual(pointer);
+        expect(fixture.selectLocal).not.toHaveBeenCalled();
+      } finally {
+        release?.();
+      }
+    },
+  );
+
   it("refuses a Local selection while a Git Client branch switch holds the checkout", async () => {
     const { fixture } = await liveRunFixture();
     const release = holdWorkbenchCheckout(repoRoot);
@@ -1497,13 +1651,15 @@ describe("lifecycle actions under a live run", () => {
   // Codex review of #4681: activating a stored Local checkout by id switches it in place, so it
   // takes the same shared-checkout guard as the dedicated Local route.
   it("refuses to activate a stored Local checkout by id while a Git Client switch holds it", async () => {
-    const { other } = await liveRunFixture();
+    const { fixture, other } = await liveRunFixture();
     execFileSync("git", ["branch", "feature"], { cwd: repoRoot });
     const local = (await (
       await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" })
     ).json()) as { readonly active: { readonly instance: { readonly workspaceId: string } } };
     const localId = local.active.instance.workspaceId;
     expect((await activateRequest(other)).status).toBe(200);
+    fixture.admitWorkspaceSelection.mockClear();
+    fixture.setUndoWindowOpen(true);
     const head = (): string =>
       execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: repoRoot })
         .toString()
@@ -1516,11 +1672,32 @@ describe("lifecycle actions under a live run", () => {
       expect(refused.status).toBe(409);
       expect(await refused.json()).toMatchObject({ error: { code: "LOCK_CONTENTION" } });
       expect(head()).toBe("feature");
+      expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+      expect(fixture.undoWindowOpen()).toBe(true);
+      expect(fixture.pointer.get()?.workspaceId).toBe(other);
     } finally {
       release?.();
     }
     expect((await activateRequest(localId)).status).toBe(200);
     expect(head()).toBe("main");
+    expect(fixture.undoWindowOpen()).toBe(false);
+    expect(workbenchCheckoutHeld(repoRoot)).toBe(false);
+  });
+
+  it("holds the Local target while admitting the selection and releases it after the switch", async () => {
+    const { fixture } = await liveRunFixture();
+    const admit = fixture.admitWorkspaceSelection.getMockImplementation();
+    if (admit === undefined) throw new Error("Missing selection fixture");
+    fixture.setUndoWindowOpen(true);
+    fixture.admitWorkspaceSelection.mockImplementationOnce(() => {
+      expect(workbenchCheckoutHeld(repoRoot)).toBe(true);
+      return admit();
+    });
+    expect((await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" })).status).toBe(
+      200,
+    );
+    expect(fixture.undoWindowOpen()).toBe(false);
+    expect(workbenchCheckoutHeld(repoRoot)).toBe(false);
   });
 
   // #4681: a pause or a handoff never touches a Local checkout, which other Workbenches may share

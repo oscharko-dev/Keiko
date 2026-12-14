@@ -364,6 +364,8 @@ function makeCommitDraft(
   };
 }
 
+const PULL_TARGET = "a".repeat(64);
+
 function makeSyncPreview(
   operation: "fetch" | "pull",
   overrides: Partial<GitSyncPreview> = {},
@@ -383,6 +385,7 @@ function makeSyncPreview(
     hasUpstream: true,
     dirty: false,
     executable: true,
+    pullTarget: operation === "pull" && overrides.executable !== false ? PULL_TARGET : undefined,
     ...overrides,
   };
 }
@@ -3655,7 +3658,99 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       operation: "pull",
       projectId: REPO_A.path,
       remote: "origin",
+      pullTarget: PULL_TARGET,
     });
+  });
+
+  it.each([
+    ["a branch switch", "feature/peer", "origin/main", false],
+    ["an upstream change", "main", "origin/feature/peer", false],
+    ["an unchanged target", "main", "origin/main", true],
+  ] as const)(
+    "keeps Pull bound to its confirmation after %s",
+    async (_case, branch, ref, execute) => {
+      const user = userEvent.setup();
+      const pullTarget = "b".repeat(64);
+      const client = makeClient({
+        getSummary: vi.fn(async () => makeSummary({ behind: 1 })),
+        syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+          makeSyncPreview(input.operation, { branch, upstream: { ref }, pullTarget }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      const button = await screen.findByRole("button", { name: "Run sync: Pull" });
+      expect(button).toHaveAccessibleDescription(/origin\/main/u);
+      await user.click(button);
+      const dialog = screen.getByRole("alertdialog", { name: "Confirm pull" });
+      expect(dialog).toHaveAccessibleDescription(/from origin\/main into main/u);
+      expect(client.syncPreview).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: "Pull changes" }));
+
+      await waitFor(() => expect(client.syncPreview).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(button).toBeEnabled());
+      if (execute) {
+        expect(client.syncExecute).toHaveBeenCalledExactlyOnceWith({
+          operation: "pull",
+          projectId: REPO_A.path,
+          remote: "origin",
+          pullTarget,
+        });
+      } else {
+        expect(client.syncExecute).not.toHaveBeenCalled();
+        expect(screen.getByRole("alert")).toHaveTextContent("just changed it");
+      }
+    },
+  );
+
+  it("keeps the original Pull question when a peer refreshes the repository summary", async () => {
+    const user = userEvent.setup();
+    const peerTarget = {
+      branch: "feature/peer",
+      upstream: { ref: "origin/feature/peer", remote: "origin", branch: "feature/peer" },
+    };
+    const getSummary = vi
+      .fn<GitClientSeam["getSummary"]>()
+      .mockResolvedValue(makeSummary({ behind: 1 }));
+    const client = makeClient({
+      getSummary,
+      syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+        makeSyncPreview(input.operation, peerTarget),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const button = await screen.findByRole("button", { name: "Run sync: Pull" });
+    await user.click(button);
+    const dialog = screen.getByRole("alertdialog", { name: "Confirm pull" });
+    await act(async () => {
+      getSummary.mockResolvedValue(makeSummary({ ...peerTarget, behind: 2 }));
+      notifyGitRepositoryStateInvalidated(REPO_A.path);
+    });
+    await waitFor(() => expect(button).toHaveAccessibleDescription(/origin\/feature\/peer/u));
+    expect(dialog).toHaveAccessibleDescription(/from origin\/main into main/u);
+    expect(client.syncPreview).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Pull changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("just changed it");
+    expect(client.syncExecute).not.toHaveBeenCalled();
+  });
+
+  it("does not execute a Pull when the preview cannot name its target", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      getSummary: vi.fn(async () => makeSummary({ behind: 1 })),
+      syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+        makeSyncPreview(input.operation, { pullTarget: undefined }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
+    await user.click(screen.getByRole("button", { name: "Pull changes" }));
+
+    expect(await screen.findByRole("status", { name: /blocked/i })).toBeVisible();
+    expect(client.syncExecute).not.toHaveBeenCalled();
   });
 
   it("confirms pull and reconciles editor buffers once after successful execution", async () => {

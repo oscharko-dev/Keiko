@@ -29,6 +29,7 @@ import {
 } from "@/lib/api";
 
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type {
   UpdatePreflightReport,
   UpdateRemediationAction,
@@ -1672,17 +1673,6 @@ function computePreviousManualTarget(
   return undefined;
 }
 
-function computeManualInstallVerified(
-  previousManualTarget: string | undefined,
-  report: UpdatePreflightReport,
-): boolean {
-  return (
-    previousManualTarget !== undefined &&
-    !report.updateAvailable &&
-    report.currentVersion === previousManualTarget
-  );
-}
-
 function applyReleaseNotesState(
   report: UpdatePreflightReport,
   setReleaseNotesReport: (report: UpdatePreflightReport) => void,
@@ -1692,22 +1682,25 @@ function applyReleaseNotesState(
   }
 }
 
-function applyVerifiedManualInstallState(
+function applyManualInstallState(
   previousManualTarget: string | undefined,
-  setVerifiedManualTargetVersion: (value: string | undefined) => void,
-  setManualInstructionsOpen: (open: boolean) => void,
-): void {
-  setVerifiedManualTargetVersion(previousManualTarget);
-  setManualInstructionsOpen(false);
-}
-
-function applyAvailableUpdateManualInstallState(
   report: UpdatePreflightReport,
   setVerifiedManualTargetVersion: (value: string | undefined) => void,
-): void {
+  setManualInstructionsOpen: (open: boolean) => void,
+): ManualInstallDisplayState {
+  if (
+    previousManualTarget !== undefined &&
+    !report.updateAvailable &&
+    report.currentVersion === previousManualTarget
+  ) {
+    setVerifiedManualTargetVersion(previousManualTarget);
+    setManualInstructionsOpen(false);
+    return "verified";
+  }
   if (report.updateAvailable) {
     setVerifiedManualTargetVersion(undefined);
   }
+  return "standard";
 }
 
 function portableInstallModeFeedback(
@@ -1777,6 +1770,7 @@ async function loadRefreshProjection(
 
 export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNode {
   const t = useTranslate();
+  const sessionRedemptions = useCodingAppSessionRedemptions();
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [busy, setBusy] = useState<BusyAction>();
   const [checkFeedback, setCheckFeedback] = useState<string>();
@@ -1787,18 +1781,22 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
   const [verifiedManualTargetVersion, setVerifiedManualTargetVersion] = useState<string>();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const focusedRef = useRef(false);
+  const refreshGeneration = useRef(0);
   const readyStateRef = useRef<Extract<LoadState, { status: "ready" }> | undefined>(undefined);
   const remediationProjectionRef = useRef<RemediationProjection | undefined>(undefined);
   const remediationRefreshRequiredRef = useRef(true);
 
   const refresh = useCallback(
     async (source: "initial" | "manual" | "poll"): Promise<void> => {
+      const generation = (refreshGeneration.current += 1);
+      const isCurrent = (): boolean => generation === refreshGeneration.current;
       const manual = source === "manual";
       setBusy(manual ? "checking" : undefined);
       setCheckFeedback(manual ? t("updates.check.checking") : undefined);
       try {
         const previousManualTarget = computePreviousManualTarget(manual, readyStateRef.current);
         const report = manual ? await api.checkPreflight() : await api.fetchPreflight();
+        if (!isCurrent()) return;
         const { session, remediation } = await loadRefreshProjection(
           api,
           source,
@@ -1806,13 +1804,10 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
           remediationProjectionRef.current,
           remediationRefreshRequiredRef.current,
         );
+        if (!isCurrent()) return;
         const remediationKey = remediationProjectionKey(report, session);
         remediationProjectionRef.current = { key: remediationKey, report: remediation };
         remediationRefreshRequiredRef.current = false;
-        const manualInstallVerified = computeManualInstallVerified(previousManualTarget, report);
-        const manualInstallState: ManualInstallDisplayState = manualInstallVerified
-          ? "verified"
-          : "standard";
         const nextReadyState: Extract<LoadState, { status: "ready" }> = {
           status: "ready",
           report,
@@ -1824,19 +1819,17 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         setReconnecting(false);
         setPollFailures(0);
         applyReleaseNotesState(report, setReleaseNotesReport);
-        if (manualInstallVerified) {
-          applyVerifiedManualInstallState(
-            previousManualTarget,
-            setVerifiedManualTargetVersion,
-            setManualInstructionsOpen,
-          );
-        } else {
-          applyAvailableUpdateManualInstallState(report, setVerifiedManualTargetVersion);
-        }
+        const manualInstallState = applyManualInstallState(
+          previousManualTarget,
+          report,
+          setVerifiedManualTargetVersion,
+          setManualInstructionsOpen,
+        );
         if (manual) {
           setCheckFeedback(checkFeedbackMessage(report, session, manualInstallState, t));
         }
       } catch (error) {
+        if (!isCurrent()) return;
         if (
           source === "poll" &&
           readyStateRef.current !== undefined &&
@@ -1854,7 +1847,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         setCheckFeedback(undefined);
         setState({ status: "error", message: errorMessage(error, t) });
       } finally {
-        setBusy(undefined);
+        if (isCurrent()) setBusy(undefined);
       }
     },
     [api, t],
@@ -1862,7 +1855,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
 
   useEffect(() => {
     void refresh("initial");
-  }, [refresh]);
+  }, [refresh, sessionRedemptions]);
 
   const visibleSession =
     state.status === "ready" ? sessionForDisplay(state.session, state.report) : undefined;

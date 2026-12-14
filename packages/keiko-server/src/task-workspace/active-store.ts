@@ -1,21 +1,50 @@
-// Durable singleton active task-workspace pointer (Issue #446, Epic #443).
+// Durable Workbench workspace selections. Each window's pointer stores a workspace ID, an actor
+// ID, and ISO timestamps. The binding is derived from the workspace instance. A run retains its
+// own binding at admission. Clearing a selection removes only its pointer row.
 //
-// Studio binds exactly ONE active task workspace at a time. The pointer is the durable source of truth
-// for "which workspace is active"; the WorkspaceBinding surfaces consume is DERIVED from the referenced
-// WorkspaceInstance (see binding.ts), never stored here — so there is no second copy of the root to
-// drift. The table is pinned to a single row (id = 'active', CHECK-enforced) over the SAME node:sqlite
-// handle as the UI store and the #445 instance store (schema.ts §V8), so the V8 sibling row shares the
-// single-writer transaction model.
-//
-// The pointer is content-free: an opaque workspace id + an opaque actor id + ISO timestamps. No root,
-// no branch, no path is persisted here. "Clear active" deletes the row → unbound mode.
-//
-// Parallel Coding Workbenches (owner decision 2026-12-12): every Workbench slot is an independent
-// copy of the one-workspace model, so each slot has its own pointer. Slot 0 is the original row
-// above (every surface that is not a Workbench keeps reading it); slots 1..N-1 live in
-// `task_workspace_slot_pointer` (schema V95), one row per slot, same columns and cascade.
+// Window 0 uses the original singleton row (V8). The other windows have one row each in
+// task_workspace_slot_pointer (V95). Both tables use the same SQLite connection as the workspace
+// instance store, so a change can update the instance and its selections in one transaction.
 
 import type { DatabaseSync } from "node:sqlite";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { getServerLogger } from "../observability/index.js";
+import { afterCommit, withImmediateTransaction } from "../store/transaction.js";
+
+const WORKSPACE_BINDING_OBSERVER_FAILED = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "task-workspace.binding-observer.failed",
+  owner: "keiko-server",
+  category: "diagnostic",
+  emitter: "task-workspace/active-store.notifyBindingListener",
+  fields: {},
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "timeline",
+  failureClasses: ["task-workspace-binding-observer-failed"],
+  proofIds: ["task-workspace.binding-observer.failed.line"],
+  releaseImpact: "patch",
+});
+
+function notifyBindingListener(listener: () => void): void {
+  try {
+    listener();
+  } catch {
+    // The change is durable. One failed projection cannot suppress the remaining observers.
+    getServerLogger().warn(
+      activityLogEvent(
+        WORKSPACE_BINDING_OBSERVER_FAILED,
+        { correlationId: UNKNOWN_CORRELATION_ID },
+        {},
+      ),
+    );
+  }
+}
 
 export interface ActiveWorkspacePointer {
   readonly workspaceId: string;
@@ -40,17 +69,20 @@ export interface ActiveWorkspacePointerStore {
   }) => ActiveWorkspacePointer;
   /** Delete the singleton row → unbound mode. Idempotent. */
   readonly clear: () => void;
+  /** Commits a workspace record and its selection changes together on this store's connection. */
+  readonly transaction: <T>(write: () => T) => T;
+  /** A shared Local checkout changed branch. Peers must establish a new selection. */
+  readonly clearPeerSelections?: ((workspaceId: string) => void) | undefined;
   /**
-   * Observes every change of the bound workspace: a `set` to another workspace, or a `clear` of a
-   * bound pointer. The listener runs synchronously inside the write that changed it, so it is
-   * attributed to the one write that committed the change, never to a concurrent one. A re-`set` of
+   * Observes every committed change of the bound workspace: a `set` to another workspace, or a
+   * `clear` of a bound pointer. The listener runs synchronously after the write commits. A re-`set` of
    * the same workspace (unless it `rebinds` it) and a `clear` of an unbound pointer are no change.
    * Returns the unsubscribe.
    */
   readonly onBindingChange: (listener: () => void) => () => void;
 }
 
-type PointerWrites = Omit<ActiveWorkspacePointerStore, "onBindingChange">;
+type PointerWrites = Omit<ActiveWorkspacePointerStore, "onBindingChange" | "transaction">;
 
 const UNOBSERVED = Symbol("unobserved");
 
@@ -61,32 +93,44 @@ const UNOBSERVED = Symbol("unobserved");
  * removed on its own (its instance deleted, `ON DELETE CASCADE`) is reported at the next read or
  * write of this store, since no write of it committed that change.
  */
-function observedPointerStore(writes: PointerWrites): ActiveWorkspacePointerStore {
+function observedPointerStore(
+  db: DatabaseSync,
+  writes: PointerWrites,
+): ActiveWorkspacePointerStore {
   const listeners = new Set<() => void>();
   let seen: string | undefined | typeof UNOBSERVED = UNOBSERVED;
   const settle = (current: string | undefined, rebinds = false): void => {
     const previous = seen;
     seen = current;
     if (previous === UNOBSERVED || (previous === current && !rebinds)) return;
-    for (const listener of listeners) listener();
+    for (const listener of listeners) notifyBindingListener(listener);
   };
   const get = (): ActiveWorkspacePointer | undefined => {
     const pointer = writes.get();
-    settle(pointer?.workspaceId);
+    if (!db.isTransaction) settle(pointer?.workspaceId);
     return pointer;
   };
+  const publish = (before: string | undefined, reboundId?: string): void => {
+    afterCommit(db, () => {
+      if (seen === UNOBSERVED) seen = before;
+      const current = writes.get()?.workspaceId;
+      settle(current, reboundId !== undefined && current === reboundId);
+    });
+  };
   return {
+    clearPeerSelections: transactionalPeerClear(db, writes.clearPeerSelections),
+    transaction: (write) => withImmediateTransaction(db, write),
     get,
     set: (input): ActiveWorkspacePointer => {
-      get();
+      const before = get()?.workspaceId;
       const pointer = writes.set(input);
-      settle(pointer.workspaceId, input.rebinds === true);
+      publish(before, input.rebinds === true ? pointer.workspaceId : undefined);
       return pointer;
     },
     clear: (): void => {
-      get();
+      const before = get()?.workspaceId;
       writes.clear();
-      settle(undefined);
+      publish(before);
     },
     onBindingChange: (listener): (() => void) => {
       listeners.add(listener);
@@ -94,6 +138,21 @@ function observedPointerStore(writes: PointerWrites): ActiveWorkspacePointerStor
         listeners.delete(listener);
       };
     },
+  };
+}
+
+function transactionalPeerClear(
+  db: DatabaseSync,
+  clear: PointerWrites["clearPeerSelections"],
+): ActiveWorkspacePointerStore["clearPeerSelections"] {
+  if (clear === undefined) return undefined;
+  return (workspaceId): void => {
+    withImmediateTransaction(db, () => {
+      clear(workspaceId);
+      afterCommit(db, () => {
+        publishWorkspacePointerChanges(db);
+      });
+    });
   };
 }
 
@@ -138,6 +197,13 @@ export const MAX_WORKSPACE_POINTER_SLOT = 15;
 
 const SQL_SLOT_GET = `SELECT workspace_id, set_by, set_at, updated_at FROM task_workspace_slot_pointer WHERE slot = ?`;
 const SQL_SLOT_CLEAR = `DELETE FROM task_workspace_slot_pointer WHERE slot = ?`;
+const SQL_CLEAR_PEER_SLOTS = `DELETE FROM task_workspace_slot_pointer WHERE workspace_id = ? AND slot <> ?`;
+const pointerStores = new WeakMap<DatabaseSync, Map<number, ActiveWorkspacePointerStore>>();
+
+/** Publishes a binding change that a multi-pointer write has already committed. */
+export function publishWorkspacePointerChanges(db: DatabaseSync): void {
+  for (const pointer of pointerStores.get(db)?.values() ?? []) pointer.get();
+}
 const SQL_SLOT_SET = `
 INSERT INTO task_workspace_slot_pointer (slot, workspace_id, set_by, set_at, updated_at)
 VALUES (?, ?, ?, ?, ?)
@@ -154,7 +220,7 @@ RETURNING workspace_id, set_by, set_at, updated_at
 `;
 
 function buildSlotPointerStore(db: DatabaseSync, slot: number): ActiveWorkspacePointerStore {
-  return observedPointerStore({
+  return observedPointerStore(db, {
     get: (): ActiveWorkspacePointer | undefined => {
       const row = db.prepare(SQL_SLOT_GET).get(slot) as unknown as PointerRow | undefined;
       return row === undefined ? undefined : rowToPointer(row);
@@ -174,6 +240,10 @@ function buildSlotPointerStore(db: DatabaseSync, slot: number): ActiveWorkspaceP
     clear: (): void => {
       db.prepare(SQL_SLOT_CLEAR).run(slot);
     },
+    clearPeerSelections: (workspaceId): void => {
+      db.prepare(`${SQL_CLEAR} AND workspace_id = ?`).run(workspaceId);
+      db.prepare(SQL_CLEAR_PEER_SLOTS).run(workspaceId, slot);
+    },
   });
 }
 
@@ -185,13 +255,19 @@ export function buildActiveWorkspacePointerStoreOverDatabase(
   db: DatabaseSync,
   slot = 0,
 ): ActiveWorkspacePointerStore {
-  if (slot !== 0) {
-    if (!Number.isSafeInteger(slot) || slot < 1 || slot > MAX_WORKSPACE_POINTER_SLOT) {
-      throw new RangeError("workspace pointer slot out of range");
-    }
-    return buildSlotPointerStore(db, slot);
-  }
-  return observedPointerStore({
+  if (!Number.isSafeInteger(slot) || slot < 0 || slot > MAX_WORKSPACE_POINTER_SLOT)
+    throw new RangeError("workspace pointer slot out of range");
+  const stores = pointerStores.get(db) ?? new Map<number, ActiveWorkspacePointerStore>();
+  pointerStores.set(db, stores);
+  const existing = stores.get(slot);
+  if (existing !== undefined) return existing;
+  const store = slot === 0 ? buildPrimaryPointerStore(db) : buildSlotPointerStore(db, slot);
+  stores.set(slot, store);
+  return store;
+}
+
+function buildPrimaryPointerStore(db: DatabaseSync): ActiveWorkspacePointerStore {
+  return observedPointerStore(db, {
     get: (): ActiveWorkspacePointer | undefined => {
       const row = db.prepare(SQL_GET).get() as unknown as PointerRow | undefined;
       return row === undefined ? undefined : rowToPointer(row);
@@ -205,5 +281,38 @@ export function buildActiveWorkspacePointerStoreOverDatabase(
     clear: (): void => {
       db.prepare(SQL_CLEAR).run();
     },
+    clearPeerSelections: (workspaceId): void => {
+      db.prepare(SQL_CLEAR_PEER_SLOTS).run(workspaceId, 0);
+    },
   });
+}
+
+/** Clears matching selections over the project deletion transaction, including retired Workbenches. */
+export function detachWorkspaceSelectionsForRepository(
+  db: DatabaseSync,
+  ownsRepositoryRoot: (repositoryRoot: string) => boolean,
+): void {
+  const selected = db
+    .prepare(
+      `
+    SELECT workspace_id, repository_root FROM task_workspace_instances
+    WHERE workspace_id IN (
+      SELECT workspace_id FROM task_workspace_active_pointer WHERE id = 'active'
+      UNION SELECT workspace_id FROM task_workspace_slot_pointer
+    )
+  `,
+    )
+    .all() as unknown as readonly {
+    readonly workspace_id: string;
+    readonly repository_root: string;
+  }[];
+  const clearPrimary = db.prepare(`${SQL_CLEAR} AND workspace_id = ?`);
+  const clearSecondary = db.prepare(
+    "DELETE FROM task_workspace_slot_pointer WHERE workspace_id = ?",
+  );
+  for (const { workspace_id, repository_root } of selected) {
+    if (!ownsRepositoryRoot(repository_root)) continue;
+    clearPrimary.run(workspace_id);
+    clearSecondary.run(workspace_id);
+  }
 }

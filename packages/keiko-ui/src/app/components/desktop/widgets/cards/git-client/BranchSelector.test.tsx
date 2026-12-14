@@ -182,6 +182,9 @@ describe("BranchSelector", () => {
           </I18nProvider>,
         );
         expect(screen.getByRole("button", { name: "Branch: main" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Neuer Branch" })).toHaveTextContent(
+          "Neuer Branch",
+        );
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);
       }

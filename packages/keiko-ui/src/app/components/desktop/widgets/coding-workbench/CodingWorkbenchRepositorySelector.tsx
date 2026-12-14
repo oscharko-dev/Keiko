@@ -36,6 +36,7 @@ import {
 } from "../../context/ChatSessionContext";
 import {
   RepositoryRemoveDialog,
+  reportRepositoryRemovalFollowUpFailure,
   repositoryRemoveOption,
   useRepositoryRemoval,
   type RepositoryRemoval,
@@ -102,8 +103,6 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
       request.current += 1;
     };
   }, [reload, refreshKey]);
-  // A repository removed in another window or tab leaves an open picker too (#4667).
-  useEffect(() => subscribeProjectRemoved(reload), [reload]);
   return { repositories, loading, error, reload };
 }
 
@@ -321,29 +320,35 @@ function chatIdsOf(session: ChatSessionCatalog | null, projectPath: string): rea
   return chats.filter((chat) => chat.projectPath === projectPath).map((chat) => chat.id);
 }
 
-// What removing a repository sets in motion beyond the server's own work: the session forgets it,
-// the catalog and the server's active binding are read again (the server detaches the binding that
-// named it) and a screen reader is told. Removing the window's own repository also ends the
-// window's choice of it: an empty choice returns the Workbench to its setup instead of a removed
-// repository that reads as moved away.
+// Every Workbench handles the removal notification, including the window that removed the project.
+// Each reloads its catalog and binding; a matching window returns to setup with no selected root.
 function useSelectorRemoval(
   root: string | null,
   catalog: CatalogState,
   onSelect: (root: string) => void,
   t: CodingWorkbenchTranslate,
 ): RepositoryRemoval {
-  const activeWorkspace = useOptionalActiveWorkspace();
+  const refreshBinding = useOptionalActiveWorkspace()?.refresh;
   const announcer = useOptionalAnnouncer();
   const session = useOptionalChatSessionCatalog();
+  const { reload } = catalog;
+  useEffect(
+    () =>
+      subscribeProjectRemoved((removed) => {
+        try {
+          reload();
+          void refreshBinding?.().catch(reportRepositoryRemovalFollowUpFailure);
+          if (removed === root) onSelect("");
+        } catch (error) {
+          reportRepositoryRemovalFollowUpFailure(error);
+        }
+      }),
+    [onSelect, refreshBinding, reload, root],
+  );
   return useRepositoryRemoval(root, (removed): void => {
     const name = repositoryNameIn(catalog, removed);
+    if (removed === root) focusPickerOnNextMount = true;
     endSessionOfRemovedProject(session, removed);
-    catalog.reload();
-    void activeWorkspace?.refresh();
-    if (removed === root) {
-      focusPickerOnNextMount = true;
-      onSelect("");
-    }
     announcer.announce(t("codingWorkbench.repository.removed", { name }));
   });
 }
