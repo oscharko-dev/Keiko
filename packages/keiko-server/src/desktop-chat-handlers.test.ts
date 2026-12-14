@@ -2527,7 +2527,10 @@ describe("desktop chat routes", () => {
     const short = "Use pnpm for installs in this repository.";
     const long = `Installs in this repository follow ${"the long install checklist ".repeat(60)}`;
     const kept = insertAcceptedMemory(memoryVault, short);
-    await new Promise((resolve) => setTimeout(resolve, 2));
+    // Memory ids come from the clock: the second needs a later millisecond.
+    await vi.waitFor(() => {
+      expect(Date.now()).toBeGreaterThan(kept.createdAt);
+    });
     const dropped = insertAcceptedMemory(memoryVault, long);
     const sent: string[] = [];
     const answering = fakeModel("Regenerated on a tight prompt.");
