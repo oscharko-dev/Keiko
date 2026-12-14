@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0e7e27f547aa458907908ac49620c266ca6913ae1624631a470c8b09d1d5fa60",
+    "catalogDigest": "3f5ae5d44926ba55cb5a7169357ac56e717302d46e184a273a02f19f9fa8d285",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13963,8 +13963,8 @@
         "failureClasses": ["coding-runtime-jira-pod"],
         "proofIds": ["coding-runtime.jira-pod.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:346",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:476"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:360",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:490"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -15687,6 +15687,7 @@
               "mcp-server-unavailable",
               "retry-selection-widened",
               "retry-predecessor-unreadable",
+              "retry-binding-changed",
               "start-abandoned",
               "prompt-allowance-exhausted",
               "envelope-duration-exhausted",
@@ -15714,8 +15715,8 @@
             "maxLength": 128
           }
         },
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:198",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:430"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:199",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:433"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144453,7 +144454,7 @@
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1894",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1897",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144673,7 +144674,7 @@
     {
       "op": "coding-runtime.jira-pod",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:349",
+      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:363",
       "package": "keiko-server"
     },
     {
@@ -144909,13 +144910,13 @@
     {
       "op": "coding-runtime.operation.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:170",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:171",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2187",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2190",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

@@ -216,8 +216,9 @@ export interface CodingRunAdmittedIdentities {
  * What a Retry knows of its predecessor's admission (#4698 review): the recorded identities, or
  * `"unrecorded"` for a predecessor whose row holds none (written before schema V100, or gone). An
  * unrecorded predecessor proves nothing, so its Retry inherits no grant and no server identity:
- * a Jira administration grant is refused and every configured MCP server it would admit is refused,
- * so the person selects again with fresh consent. A new start has no predecessor at all.
+ * a Jira administration grant is refused and every configured MCP server it would admit is refused.
+ * A Retry states no selection, so the only way forward is a new task, whose ordinary start asks
+ * for fresh consent. A new start has no predecessor at all.
  */
 export type CodingRunRetryPredecessor = CodingRunAdmittedIdentities | "unrecorded";
 
@@ -256,35 +257,48 @@ export function admittedRunMcpServerIdentities(
 }
 
 /**
+ * Why a start cannot keep its configured MCP servers: `missing` names servers chosen by name that
+ * are absent or disabled now (restoring them mends it); `changed` names servers a Retry cannot prove
+ * unchanged since its predecessor admitted them (only a new task mends it). Both sorted.
+ */
+export interface UnavailableRunMcpServers {
+  readonly missing: readonly string[];
+  readonly changed: readonly string[];
+}
+
+/**
  * The ONE refusal rule for a start's configured MCP servers (#4698 review). A server chosen by
  * name must be admitted as chosen: present and enabled now and, when the start retries a run,
  * unchanged since that run admitted it. A Retry of a predecessor that recorded nothing
  * (`"unrecorded"`) can prove no server, so every server it would admit, by name or as every enabled
- * one, is refused. `selection` absent offers every enabled server, so nothing was chosen by name;
- * `[]` chooses none. `predecessor` absent is a new start. Answers the names the start cannot keep,
- * sorted; empty, it can.
+ * one, is `changed`. `selection` absent offers every enabled server, so nothing was chosen by name;
+ * `[]` chooses none. `predecessor` absent is a new start. Both lists empty, the start keeps them.
  */
 export function unavailableRunMcpServers(
   definitions: readonly McpServerDefinition[],
   selection: readonly string[] | undefined,
   predecessor: Readonly<Record<string, string>> | "unrecorded" | undefined,
-): readonly string[] {
+): UnavailableRunMcpServers {
   if (predecessor === "unrecorded") {
     const wanted =
       selection ?? admittedRunMcpServers(definitions, undefined).map(({ name }) => name);
-    return [...new Set(wanted)].sort(compareStrings);
+    return { missing: [], changed: sortedNames(wanted) };
   }
-  if (selection === undefined) return [];
+  if (selection === undefined) return { missing: [], changed: [] };
   const admitted = new Map(
     admittedRunMcpServers(definitions, selection).map((server) => [server.name, server] as const),
   );
-  const unavailable = selection.filter((name) => {
+  const missing = selection.filter((name) => !admitted.has(name));
+  const changed = selection.filter((name) => {
     const server = admitted.get(name);
-    if (server === undefined) return true;
-    if (predecessor === undefined) return false;
+    if (server === undefined || predecessor === undefined) return false;
     return predecessor[name] !== mcpServerDefinitionSha256(server);
   });
-  return [...new Set(unavailable)].sort(compareStrings);
+  return { missing: sortedNames(missing), changed: sortedNames(changed) };
+}
+
+function sortedNames(names: readonly string[]): readonly string[] {
+  return [...new Set(names)].sort(compareStrings);
 }
 
 /**

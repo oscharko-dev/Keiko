@@ -10,6 +10,7 @@ import {
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
@@ -949,27 +950,29 @@ function withBoundJiraPod(
   toolProfile: OpenCodeToolProfile,
 ): ProductionRuntimeBackendInput["request"] {
   if (request.jiraPodId === undefined) return request;
-  const resolution = retryHeldJiraResolution(
-    request,
+  const live: CodingJiraPodResolution =
     context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native"
-      ? ({ ok: false, reason: "unsupported-runtime" } as const)
-      : (input.jiraPods?.resolve(request.jiraPodId) ??
-          ({ ok: false, reason: "unavailable" } as const)),
-  );
+      ? { ok: false, reason: "unsupported-runtime" }
+      : (input.jiraPods?.resolve(request.jiraPodId) ?? { ok: false, reason: "unavailable" });
+  const resolution = retryHeldJiraResolution(request, live);
   input.jiraPods?.recordBind(
     request.runId,
     resolution.ok ? { outcome: "bound" } : { outcome: "refused", reason: resolution.reason },
     context.connectorScopes,
   );
-  if (!resolution.ok) throw new CodingRuntimeJiraPodRefusedError(resolution.reason);
-  return { ...request, jiraPod: resolution.binding };
+  if (resolution.ok) return { ...request, jiraPod: resolution.binding };
+  // A live Pod the Retry still refuses is another credential identity: no restore mends that.
+  throw live.ok
+    ? new CodingRuntimeRetryBindingChangedError()
+    : new CodingRuntimeJiraPodRefusedError(resolution.reason);
 }
 
 /**
  * A Retry that keeps its predecessor's Jira administration grant binds only the credential identity
  * that predecessor was admitted with (#4698 review); another account, a replaced token or a
- * predecessor that recorded no identity refuses the start as `pod-changed`, so the person chooses
- * again. Reads keep their ordinary live identity check.
+ * predecessor that recorded no identity refuses the start as `pod-changed`, answered on the wire as
+ * `retry-binding-changed`: only a new task, with fresh consent, helps. Reads keep their ordinary
+ * live identity check.
  */
 function retryHeldJiraResolution(
   request: ProductionRuntimeBackendInput["request"],
@@ -2477,12 +2480,14 @@ function admittedMcpServerRequest(
 function refuseUnavailableMcpServers(request: ProductionRuntimeBackendInput["request"]): void {
   const definitions = request.mcpServerDefinitions;
   if (definitions === undefined) return;
-  const unavailable = unavailableRunMcpServers(
+  const { missing, changed } = unavailableRunMcpServers(
     definitions,
     request.mcpServers,
     predecessorMcpServers(request.retryPredecessorIdentities),
   );
-  if (unavailable.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
+  // A changed server outranks a missing one: restoring the missing one would still not run.
+  if (changed.length > 0) throw new CodingRuntimeRetryBindingChangedError();
+  if (missing.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
 }
 
 /** The predecessor's admitted servers for the one MCP refusal rule; absent for a new start. */

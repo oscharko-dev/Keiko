@@ -19,6 +19,7 @@ import type { CodingWorkbenchRunPhase } from "./codingWorkbenchRunFacts";
 import type {
   CodingWorkbenchResourceStatus,
   CodingWorkbenchClientError,
+  CodingWorkbenchMutationKind,
   CodingWorkbenchRuntimeState,
 } from "@/lib/coding-workbench-live-state";
 
@@ -1032,7 +1033,9 @@ type StartRefusedAlert =
   | "GitHubPodUnavailable"
   | "McpServerNameReserved"
   | "McpServerUnavailable"
-  | "RetryPredecessorUnreadable";
+  | "RetryPredecessorUnreadable"
+  | "RetryBindingUnavailable"
+  | "RetryBindingChanged";
 
 const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> = {
   ACTIVE_RUN_CONFLICT: "ActiveRun",
@@ -1054,6 +1057,20 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   MCP_SERVER_NAME_RESERVED: "McpServerNameReserved",
   MCP_SERVER_UNAVAILABLE: "McpServerUnavailable",
   RETRY_PREDECESSOR_UNREADABLE: "RetryPredecessorUnreadable",
+  RETRY_BINDING_CHANGED: "RetryBindingChanged",
+};
+
+// #4698 review: a Retry states no selection and inherits its run's Pods and servers, so the Pods
+// menu never mends its refusal. A cause a restore mends asks to restore or start a new task; a
+// cause no restore mends (a changed or unprovable server or credential, a runtime that cannot read
+// Pods, a server under a reserved name, which renaming would make missing) asks only for a new task.
+const RETRY_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> = {
+  KNOWLEDGE_POD_UNAVAILABLE: "RetryBindingUnavailable",
+  JIRA_POD_UNAVAILABLE: "RetryBindingUnavailable",
+  GITHUB_POD_UNAVAILABLE: "RetryBindingUnavailable",
+  MCP_SERVER_UNAVAILABLE: "RetryBindingUnavailable",
+  KNOWLEDGE_POD_RUNTIME_UNSUPPORTED: "RetryBindingChanged",
+  MCP_SERVER_NAME_RESERVED: "RetryBindingChanged",
 };
 
 // The runtime supervisor's refusals and a refused intent already have a sentence of their own, keyed
@@ -1071,10 +1088,15 @@ type StartRefusalEventKey =
       | "image-path"
       | "refused"}`;
 
-function startRefusalDetailKey(code: string): CodingWorkbenchMessageKey | undefined {
+function startRefusalDetailKey(
+  code: string,
+  operation: CodingWorkbenchMutationKind | null,
+): CodingWorkbenchMessageKey | undefined {
   const name = code.replace("CODING_RUNTIME_", "");
   if (name.endsWith("_DRIFT")) return "codingWorkbench.alert.startRefusedDrift";
-  const alert = START_REFUSED_ALERT_OF_CODE[name];
+  const alert =
+    (operation === "retry" ? RETRY_REFUSED_ALERT_OF_CODE[name] : undefined) ??
+    START_REFUSED_ALERT_OF_CODE[name];
   if (alert !== undefined) return `codingWorkbench.alert.startRefused${alert}`;
   if (!START_REFUSAL_EVENT_CODE.test(name)) return undefined;
   const slug = name.toLowerCase().replaceAll("_", "-");
@@ -1085,8 +1107,10 @@ function startRefusalDetailKey(code: string): CodingWorkbenchMessageKey | undefi
 // #3565 Observation 17: a start the server refused for a nameable cause gets the sentence that
 // tells the operator what to do, not the generic "review the live state and retry". #3603: a model
 // whose window cannot hold a coding run's prompt, or whose window is still being verified, says so.
+// The sentence is chosen by the refused operation and its code: a Retry's next step differs.
 function startRefusalSummaryKey(
   code: string,
+  operation: CodingWorkbenchMutationKind | null,
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
 ): CodingWorkbenchMessageKey {
   if (code === "CODING_RUNTIME_MODEL_UNAVAILABLE") {
@@ -1098,13 +1122,14 @@ function startRefusalSummaryKey(
   }
   return (
     START_REFUSAL_SUMMARY_KEYS.get(code) ??
-    startRefusalDetailKey(code) ??
+    startRefusalDetailKey(code, operation) ??
     "codingWorkbench.alert.actionFailedCode"
   );
 }
 
 function mutationFailureAlert(
   mutationError: CodingWorkbenchClientError,
+  operation: CodingWorkbenchMutationKind | null,
   t: CodingWorkbenchTranslate,
   checkoutBranchChangedTo: string | null,
 ): string {
@@ -1120,7 +1145,7 @@ function mutationFailureAlert(
     return actionFailureAlert("codingWorkbench.alert.startRefusedRetryWidened", mutationError, t);
   }
   return actionFailureAlert(
-    startRefusalSummaryKey(mutationError.code, mutationError.modelRefusalReason),
+    startRefusalSummaryKey(mutationError.code, operation, mutationError.modelRefusalReason),
     mutationError,
     t,
   );
@@ -1135,7 +1160,8 @@ export function visibleAlert(
   checkoutBranchChangedTo: string | null = null,
 ): string | null {
   const mutationError = shownMutationError(state);
-  if (mutationError) return mutationFailureAlert(mutationError, t, checkoutBranchChangedTo);
+  if (mutationError)
+    return mutationFailureAlert(mutationError, state.mutation.kind, t, checkoutBranchChangedTo);
   const refreshAlert = refreshFailureAlert(state, t);
   if (refreshAlert !== null) return refreshAlert;
   if (!setupVisible && authorityError !== null) return authorityError;

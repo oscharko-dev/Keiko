@@ -15062,6 +15062,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "mcp-server-unavailable",
           "retry-selection-widened",
           "retry-predecessor-unreadable",
+          "retry-binding-changed",
           "start-abandoned",
           "prompt-allowance-exhausted",
           "envelope-duration-exhausted",

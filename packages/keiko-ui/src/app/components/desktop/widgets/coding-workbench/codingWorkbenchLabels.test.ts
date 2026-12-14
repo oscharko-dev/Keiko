@@ -977,6 +977,64 @@ describe("visibleAlert for a Retry that widens its access mode", () => {
   });
 });
 
+// #4698 review: a Retry states no selection, so a refusal about the Pods or servers its run started
+// with is chosen by (operation, code): never the Pods menu, which no longer affects a Retry.
+describe("visibleAlert for a Retry refused for its run's Pods or servers", () => {
+  const en: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("en", key, values);
+  const de: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("de", key, values);
+  function refused(kind: "start" | "retry", code: string): CodingWorkbenchRuntimeState {
+    return {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      mutation: {
+        status: "error",
+        kind,
+        requestId: "request-1",
+        error: {
+          code: `CODING_RUNTIME_${code}`,
+          message: "Runtime request was rejected.",
+          retryable: false,
+        },
+      },
+    };
+  }
+  const RESTORABLE = [
+    "KNOWLEDGE_POD_UNAVAILABLE",
+    "JIRA_POD_UNAVAILABLE",
+    "GITHUB_POD_UNAVAILABLE",
+    "MCP_SERVER_UNAVAILABLE",
+  ];
+  const NEW_TASK_ONLY = [
+    "RETRY_BINDING_CHANGED",
+    "KNOWLEDGE_POD_RUNTIME_UNSUPPORTED",
+    "MCP_SERVER_NAME_RESERVED",
+  ];
+
+  it.each(RESTORABLE)("asks to restore or start a new task for a Retry refused as %s", (code) => {
+    const english = visibleAlert(refused("retry", code), en, false) ?? "";
+    expect(english).toContain("Restore it (Pods in Knowledge Pods, MCP servers in Settings)");
+    expect(english).toContain("start a new task to choose others.");
+    expect(english).not.toMatch(/Pods menu|Connectors/u);
+    const german = visibleAlert(refused("retry", code), de, false) ?? "";
+    expect(german).toContain("Stelle ihn wieder her");
+    expect(german).not.toMatch(/Pods-Menü|Connectors/u);
+  });
+
+  it.each(NEW_TASK_ONLY)("asks only for a new task for a Retry refused as %s", (code) => {
+    const english = visibleAlert(refused("retry", code), en, false) ?? "";
+    expect(english).toContain("so this run cannot be retried. Start a new task to choose again.");
+    expect(english).not.toMatch(/Restore|Pods menu|Rename/u);
+    const german = visibleAlert(refused("retry", code), de, false) ?? "";
+    expect(german).toContain("Starte eine neue Aufgabe, um neu zu wählen.");
+    expect(german).not.toMatch(/Stelle ihn wieder her|Pods-Menü/u);
+  });
+
+  it.each(RESTORABLE)("keeps the Pods menu sentence for a Start refused as %s", (code) => {
+    const english = visibleAlert(refused("start", code), en, false) ?? "";
+    expect(english).not.toContain("this run started with");
+    expect(english).toMatch(/Pods menu|Connectors/u);
+  });
+});
+
 // #4698 review: a Retry with nothing to inherit points at a new task, in both languages.
 describe("visibleAlert for an unreadable Retry predecessor", () => {
   it("points at a new task", () => {

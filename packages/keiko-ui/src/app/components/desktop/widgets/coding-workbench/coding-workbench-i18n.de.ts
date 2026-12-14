@@ -1922,6 +1922,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Nichts wurde gestartet ({code}). Dieser erneute Versuch verlangt einen weiteren Zugriffsmodus, als dem unterbrochenen Lauf zuletzt erlaubt war. Wiederhole ihn in diesem oder einem engeren Modus, oder starte eine neue Aufgabe.",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
     "Nichts wurde gestartet ({code}). Keiko kann nicht mehr lesen, womit der unterbrochene Lauf gestartet wurde, deshalb lässt er sich nicht erneut versuchen. Starte stattdessen eine neue Aufgabe.",
+  "codingWorkbench.alert.startRefusedRetryBindingUnavailable":
+    "Es wurde nichts gestartet ({code}). Ein Pod oder MCP-Server, mit dem dieser Lauf gestartet wurde, ist nicht mehr so verfügbar wie damals. Stelle ihn wieder her (Pods unter Knowledge Pods, MCP-Server in den Einstellungen) und versuche es erneut, oder starte eine neue Aufgabe, um andere zu wählen.",
+  "codingWorkbench.alert.startRefusedRetryBindingChanged":
+    "Es wurde nichts gestartet ({code}). Ein Pod oder MCP-Server, mit dem dieser Lauf gestartet wurde, hat sich geändert oder ist so nicht mehr nutzbar, deshalb lässt sich dieser Lauf nicht erneut versuchen. Starte eine neue Aufgabe, um neu zu wählen.",
   "codingWorkbench.alert.startRefusedMcpServerUnavailable":
     "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server ist nicht mehr so verfügbar, wie er gewählt wurde: Er wurde in den Einstellungen ausgeschaltet, entfernt oder geändert. Öffne Connectors, entferne ihn oder wähle ihn erneut und starte dann noch einmal.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":

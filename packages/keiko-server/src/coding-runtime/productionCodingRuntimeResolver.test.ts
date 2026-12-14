@@ -38,6 +38,7 @@ import {
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeMcpServerNameReservedError,
   CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import { createCodingKnowledgePods } from "./codingKnowledgePodMcp.js";
@@ -1042,19 +1043,22 @@ describe("production coding runtime resolver", () => {
     // #4698 review: the launch names the configured servers it admitted, so the run's frozen start
     // selection states them and a Retry can never widen to a server enabled later.
     // A server chosen by name that is disabled or gone refuses the start instead of running without
-    // it, and a Retry refuses a server whose definition changed since its predecessor admitted it.
+    // it (restoring it mends that), and a Retry refuses a server whose definition changed since its
+    // predecessor admitted it as changed (only a new task mends that), even beside a missing one.
     it.each([
       [undefined, undefined, ["docs", "search"]],
       [["search"], undefined, ["search"]],
       [[], undefined, []],
-      [["search", "off"], undefined, "refused"],
-      [["search", "gone"], undefined, "refused"],
+      [["search", "off"], undefined, "missing"],
+      [["search", "gone"], undefined, "missing"],
       [["search"], { mcpServers: { search: SEARCH_IDENTITY } }, ["search"]],
-      [["search"], { mcpServers: { search: "0".repeat(64) } }, "refused"],
+      [["search", "gone"], { mcpServers: { search: SEARCH_IDENTITY } }, "missing"],
+      [["search"], { mcpServers: { search: "0".repeat(64) } }, "changed"],
+      [["search", "gone"], { mcpServers: { search: "0".repeat(64) } }, "changed"],
       // A predecessor that recorded nothing proves no server: any server, chosen by name or as
-      // every enabled one, is chosen again with fresh consent; none still starts.
-      [["search"], "unrecorded", "refused"],
-      [undefined, "unrecorded", "refused"],
+      // every enabled one, needs a new task with fresh consent; none still starts.
+      [["search"], "unrecorded", "changed"],
+      [undefined, "unrecorded", "changed"],
       [[], "unrecorded", []],
     ] as const)(
       "admits the MCP servers %j (predecessor %j) as %j",
@@ -1093,9 +1097,11 @@ describe("production coding runtime resolver", () => {
             admitMcpServers,
           }),
         );
-        if (admitted === "refused") {
+        if (admitted === "missing" || admitted === "changed") {
           expect(() => host.launchResolver.resolve(request)).toThrow(
-            CodingRuntimeMcpServerUnavailableError,
+            admitted === "missing"
+              ? CodingRuntimeMcpServerUnavailableError
+              : CodingRuntimeRetryBindingChangedError,
           );
           expect(createRun).not.toHaveBeenCalled();
           return;
@@ -1509,8 +1515,9 @@ describe("production coding runtime resolver", () => {
           expect(createRun).toHaveBeenCalledOnce();
           return;
         }
+        // The Pod is live, so no restore mends this: the wire says only a new task helps.
         expect(() => host.launchResolver.resolve(retry)).toThrow(
-          expect.objectContaining({ reason: "pod-changed" }),
+          CodingRuntimeRetryBindingChangedError,
         );
         expect(pods.recordBind).toHaveBeenCalledWith(
           "run-1",

@@ -1854,6 +1854,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Nothing was started ({code}). This Retry asks for a broader access mode than the interrupted run was last allowed. Retry in that mode or a narrower one, or start a new task.",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
     "Nothing was started ({code}). Keiko can no longer read what the interrupted run was started with, so it cannot be retried. Start a new task instead.",
+  "codingWorkbench.alert.startRefusedRetryBindingUnavailable":
+    "Nothing was started ({code}). A Pod or MCP server this run started with is not available as it was. Restore it (Pods in Knowledge Pods, MCP servers in Settings) and retry, or start a new task to choose others.",
+  "codingWorkbench.alert.startRefusedRetryBindingChanged":
+    "Nothing was started ({code}). A Pod or MCP server this run started with has changed or can no longer be used as it was, so this run cannot be retried. Start a new task to choose again.",
   "codingWorkbench.alert.startRefusedMcpServerUnavailable":
     "Nothing was started ({code}). An MCP server selected for this task is not available as it was chosen: it was turned off, removed or changed in Settings. Open Connectors, remove it or choose it again, then start again.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":

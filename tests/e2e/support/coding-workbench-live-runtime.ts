@@ -25,6 +25,8 @@ export interface LiveRuntimeFixtureOptions {
   readonly executionLocations?: readonly CodingWorkbenchExecutionLocation[] | undefined;
   /** A start the server refuses with this wire code and HTTP 409, before any run exists (#4068). */
   readonly startRefusalCode?: string | undefined;
+  /** A recovery Retry the server refuses with this wire code and HTTP 409, before any run (#4698). */
+  readonly retryRefusalCode?: string | undefined;
   /** How many selected MCP servers the run's stream reports still starting, after its events. */
   readonly startingMcpServerCount?: number | undefined;
 }

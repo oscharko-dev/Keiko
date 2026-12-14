@@ -145,6 +145,19 @@ export class CodingRuntimeMcpServerUnavailableError extends Error {
   }
 }
 
+/**
+ * A Retry whose interrupted run cannot be continued with what it was admitted with, and which no
+ * restore can mend (#4698 review): its Jira Pod credential identity or a configured MCP server's
+ * definition changed since, or the run recorded no identity to compare. A Retry states no
+ * selection, so only a new task, whose ordinary start asks for fresh consent, helps.
+ */
+export class CodingRuntimeRetryBindingChangedError extends Error {
+  public constructor() {
+    super("retry-binding-changed");
+    this.name = "CodingRuntimeRetryBindingChangedError";
+  }
+}
+
 export class CodingRuntimeGitHubPodRefusedError extends Error {
   public constructor(readonly reason: "unavailable" | "unsupported-runtime") {
     super(`github-pod:${reason}`);
@@ -177,6 +190,7 @@ const CLOSED_LAUNCH_REJECTIONS: readonly (readonly [
   [CodingRuntimeInputsUnsupportedError, "inputs-unsupported"],
   [CodingRuntimeMcpServerNameReservedError, "mcp-server-name-reserved"],
   [CodingRuntimeMcpServerUnavailableError, "mcp-server-unavailable"],
+  [CodingRuntimeRetryBindingChangedError, "retry-binding-changed"],
 ];
 
 // A backend rejects on runtimeSource/modelSource, which is precisely what `source-drift` already
@@ -230,6 +244,7 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
   if (pod !== undefined) return pod;
   if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
   if (error instanceof CodingRuntimeMcpServerUnavailableError) return "mcp-server-unavailable";
+  if (error instanceof CodingRuntimeRetryBindingChangedError) return "retry-binding-changed";
   if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
   return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";
 }

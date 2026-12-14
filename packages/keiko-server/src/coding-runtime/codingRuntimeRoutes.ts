@@ -144,6 +144,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "mcp-server-unavailable",
   "retry-selection-widened",
   "retry-predecessor-unreadable",
+  "retry-binding-changed",
   "start-abandoned",
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
@@ -222,6 +223,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "mcp-server-unavailable": "unavailable",
   "retry-selection-widened": "conflict",
   "retry-predecessor-unreadable": "conflict",
+  "retry-binding-changed": "conflict",
   "active-run-conflict": "conflict",
   "recovery-required": "conflict",
   "task-drift": "conflict",
@@ -367,6 +369,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "mcp-server-unavailable",
   "retry-selection-widened",
   "retry-predecessor-unreadable",
+  "retry-binding-changed",
 ]);
 
 function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): number {
