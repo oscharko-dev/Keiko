@@ -6,7 +6,6 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
-import type { UiHandlerDeps } from "../deps.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import {
   CODING_MEMORY_RECALL_TOOL,
@@ -22,7 +21,7 @@ import {
   createCodingRuntimeProjectMemoryPort,
 } from "./codingRuntimeProjectMemory.js";
 import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
-import type { CodingRunToolAuthority } from "./codingRunToolRelay.js";
+import type { CodingRunToolAuthority, CodingRunToolRelayDeps } from "./codingRunToolRelay.js";
 import {
   closeMemoryFixtures,
   PROJECT_FACT_BODY,
@@ -34,7 +33,7 @@ import { invokeRunTool, type RpcResult } from "./test-support/runToolRelay.js";
 const RUN = "memory-coding-run-proof";
 const SCOPES = codingRuntimeProjectMemoryScopes("/repo");
 // The recall path reads nothing from the deps graph but its diagnostics sink on a failure.
-const DEPS = {} as UiHandlerDeps;
+const DEPS: CodingRunToolRelayDeps = {};
 
 afterEach(closeMemoryFixtures);
 
@@ -132,7 +131,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
           throw new Error("log store unavailable");
       },
     });
-    recall.attach({ diagnostics: { record: (entry) => recorded.push(entry) } } as UiHandlerDeps);
+    recall.attach({ diagnostics: { record: (entry) => recorded.push(entry) } });
     recall.useProjectMemory(projectMemory());
     const binding = recall.resolve(SCOPES);
     if (binding === undefined) throw new Error("Expected a binding.");
@@ -273,7 +272,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
     const recall = createCodingMemoryRecall(sink);
     recall.attach({
       diagnostics: { record: (event: unknown) => diagnostics.push(event) },
-    } as unknown as UiHandlerDeps);
+    });
     recall.useProjectMemory({
       ...port,
       recallForRun: async (request) => ({

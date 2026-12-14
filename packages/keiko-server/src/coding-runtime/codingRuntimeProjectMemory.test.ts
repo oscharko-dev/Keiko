@@ -219,6 +219,54 @@ describe("CodingRunMemoryLedger", () => {
     expect(run?.used.has("m-200" as MemoryId)).toBe(false);
   });
 
+  it("still updates a held memory's digest after a full list refused a new one", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("run-1", scopes, ids(200), "start");
+    const edited = "e".repeat(64);
+    ledger.record(
+      "run-1",
+      scopes,
+      new Map([
+        ["new-1" as MemoryId, "d".repeat(64)],
+        ["m-5" as MemoryId, edited],
+      ]),
+      "recall",
+    );
+    const run = ledger.run("run-1");
+    expect(run?.partial).toBe(true);
+    expect(run?.used.has("new-1" as MemoryId)).toBe(false);
+    expect(run?.used.get("m-5" as MemoryId)).toEqual({ via: "start", bodySha256: edited });
+  });
+
+  it("keeps a run settled that ended before its first use was recorded", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.settle("early");
+    expect(ledger.run("early")).toBeUndefined();
+    ledger.record("early", scopes, ids(1), "start");
+    for (let run = 1; run <= 64; run += 1) {
+      ledger.record(`run-${String(run)}`, scopes, ids(1), "start");
+      ledger.settle(`run-${String(run)}`);
+    }
+    // 65 runs, all settled: the one settled first gives way, as any settled run would.
+    expect(ledger.run("early")).toBeUndefined();
+    expect(ledger.run("run-1")).toBeDefined();
+  });
+
+  it("pins the bound of 256 settled ids, and never evicts a live run for them", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("live", scopes, ids(1), "start");
+    ledger.settle("first");
+    for (let run = 1; run <= 256; run += 1) ledger.settle(`run-${String(run)}`);
+    // The oldest settled id gave way, so a late use of it counts as a live run again.
+    ledger.record("first", scopes, ids(1), "start");
+    for (let run = 1; run <= 64; run += 1) {
+      ledger.record(`late-${String(run)}`, scopes, ids(1), "start");
+      ledger.settle(`late-${String(run)}`);
+    }
+    expect(ledger.run("first")).toBeDefined();
+    expect(ledger.run("live")).toBeDefined();
+  });
+
   it("never drops a live run for newer ones and ignores an empty use", () => {
     const ledger = new CodingRunMemoryLedger();
     ledger.record("run-0", scopes, new Map(), "start");

@@ -24,7 +24,6 @@ import {
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
 import { correlationIdOrUnknown } from "../correlation.js";
-import type { UiHandlerDeps } from "../deps.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -44,6 +43,7 @@ import {
   closeBoundRun,
   codingRunToolServerDefinition,
   type CodingRunToolAuthority,
+  type CodingRunToolRelayDeps,
 } from "./codingRunToolRelay.js";
 
 export const CODING_MEMORY_SERVER_NAME = CODING_MEMORY_RECALL_SERVER_NAME;
@@ -65,7 +65,7 @@ export interface CodingMemoryRecallBinding {
 }
 
 export interface CodingMemoryRecall {
-  readonly attach: (deps: UiHandlerDeps) => void;
+  readonly attach: (deps: CodingRunToolRelayDeps) => void;
   /** The project memory port the start context uses; recalls share its run memory list. */
   readonly useProjectMemory: (port: CodingRuntimeProjectMemoryPort | undefined) => void;
   /** The run's binding while memory is enabled and a recall path exists; otherwise nothing. */
@@ -331,7 +331,11 @@ function deferRecallReceipt(
 class CodingMemoryRecallService implements CodingMemoryRecall {
   readonly #log: ServerLogSink | undefined;
   readonly #bound = new Set<string>();
-  readonly #relay: CodingRunToolRelay<CodingMemoryRecallBinding, RecallContext>;
+  readonly #relay: CodingRunToolRelay<
+    CodingMemoryRecallBinding,
+    RecallContext,
+    CodingRunToolRelayDeps
+  >;
   #port: CodingRuntimeProjectMemoryPort | undefined;
 
   constructor(log: ServerLogSink | undefined) {
@@ -353,7 +357,7 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
     });
   }
 
-  attach(deps: UiHandlerDeps): void {
+  attach(deps: CodingRunToolRelayDeps): void {
     this.#relay.attach(deps);
   }
 
@@ -382,7 +386,7 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
     return this.#relay.connections(base, binding, authority);
   }
 
-  #tool(deps: UiHandlerDeps): ManagedMcpTool<RecallContext> {
+  #tool(deps: CodingRunToolRelayDeps): ManagedMcpTool<RecallContext> {
     return {
       name: CODING_MEMORY_RECALL_TOOL,
       risk: "read",
@@ -394,7 +398,7 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
   }
 
   async #recall(
-    deps: UiHandlerDeps,
+    deps: CodingRunToolRelayDeps,
     args: CatalogJsonObject,
     context: RecallContext,
   ): Promise<ManagedMcpToolResult> {

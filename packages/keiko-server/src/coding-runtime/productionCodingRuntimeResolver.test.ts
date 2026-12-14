@@ -46,7 +46,6 @@ import {
 } from "./codingRuntimeProjectMemory.js";
 import { closeMemoryFixtures, vaultWithProjectFact } from "./test-support/projectMemory.js";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
-import type { UiHandlerDeps } from "../deps.js";
 import { podFixture, specification } from "../_requirementSupport.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
 import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJiraPodBinding.js";
@@ -1952,7 +1951,7 @@ describe("production coding runtime resolver", () => {
     onTestFinished(closeMemoryFixtures);
     const activity = createBufferedServerLogSink();
     const recall = createCodingMemoryRecall(activity);
-    recall.attach({} as UiHandlerDeps);
+    recall.attach({});
     recall.useProjectMemory(
       createCodingRuntimeProjectMemoryPort({
         vault: vaultWithProjectFact("/repo"),
