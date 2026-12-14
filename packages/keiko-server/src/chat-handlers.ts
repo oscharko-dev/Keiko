@@ -241,6 +241,7 @@ import { memoryTurnEnabled } from "./memory-enablement.js";
 import {
   allowMemoryCaptureOutcome,
   emptyMemoryResult,
+  memoryAsDelivered,
   memoryForPromptAssembly,
   memoryOffRememberNoticeFor,
   memoryRequestForRecall,
@@ -3026,7 +3027,7 @@ async function executePreparedBufferedModelTurn(
   return finalizeAndRecordBufferedTurn(
     deps,
     prepared,
-    assembly.memory,
+    memoryAsDelivered(deps, assembly.memory),
     { userMessage: outcome.admitted.userMessage, response },
     run.abortSignal,
     {
@@ -4714,6 +4715,18 @@ export function runPostCommitCanonicalTurnMemorySideEffects(
   });
 }
 
+// A precomputed result is the one the turn's attempts sent: it shows only what they could send.
+async function canonicalTurnRecall(
+  deps: UiHandlerDeps,
+  request: CanonicalTurnMemoryRequest,
+  memoryContext: ConversationMemoryRuntimeContext,
+  content: string,
+  precomputed: ConversationMemoryResultWire | undefined,
+): Promise<ConversationMemoryResultWire> {
+  if (precomputed !== undefined) return memoryAsDelivered(deps, precomputed);
+  return buildMemoryResult(canonicalTurnAsSendRequest(request, content), deps, memoryContext);
+}
+
 export async function buildCanonicalTurnMemoryResult(
   deps: UiHandlerDeps,
   request: CanonicalTurnMemoryRequest,
@@ -4736,12 +4749,7 @@ export async function buildCanonicalTurnMemoryResult(
   const memory =
     memoryRequestForRecall(deps, request.memory) === undefined
       ? emptyMemoryResult(false)
-      : (options.precomputedMemory ??
-        (await buildMemoryResult(
-          canonicalTurnAsSendRequest(request, content),
-          deps,
-          memoryContext,
-        )));
+      : await canonicalTurnRecall(deps, request, memoryContext, content, options.precomputedMemory);
   const actions = await collectCanonicalTurnLocalMemoryActions(
     deps,
     request,
@@ -4984,7 +4992,7 @@ async function assembleAndCallRegeneration(
     }),
     signal,
   );
-  return { response, memory: admittedMemory };
+  return { response, memory: memoryAsDelivered(deps, admittedMemory) };
 }
 
 async function persistRegeneratedChatTurn(

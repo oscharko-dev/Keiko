@@ -9376,6 +9376,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "memory-attempt-refresh",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["memory.recall.left-out"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: [],
+    requiredLossOperations: [],
+    requiredProofOperations: ["memory.recall.left-out"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["memory.recall.left-out"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "memory-capture-novelty",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

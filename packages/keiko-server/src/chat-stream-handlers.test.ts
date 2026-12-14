@@ -1446,6 +1446,67 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // #4698 review: a slow gateway resends the turn's prompt on every outage retry. A memory the
+  // person forgets while the answer waits leaves the next attempt, and the turn still answers.
+  it.each(["buffered", "streamed"] as const)(
+    "leaves a memory forgotten while a %s turn waits out of the next attempt",
+    async (mode) => {
+      const memoryDir = join(tmp, `attempt-refresh-${mode}`);
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      const fact = "I prefer fuchsia trestle tables.";
+      const original = insertAcceptedMemory(memoryVault, fact);
+      memoryVault.updateMemory(original.id, { pinned: true }, Date.now());
+      const sent: string[] = [];
+      // Stands in for the gateway: two attempts of one call, the person forgets in between.
+      const attempts = (request: GatewayCallRequest): void => {
+        const refresh =
+          request.refreshAttemptMessages ??
+          ((messages): GatewayCallRequest["messages"] => messages);
+        sent.push(JSON.stringify(refresh(request.messages)));
+        memoryVault.updateMemory(original.id, { status: "forgotten" }, Date.now());
+        sent.push(JSON.stringify(refresh(request.messages)));
+      };
+      const model: ModelPort = {
+        call(request): Promise<NormalizedResponse> {
+          attempts(request);
+          return Promise.resolve(normalizedResponse("Answer after the wait."));
+        },
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          attempts(request);
+          yield await Promise.resolve({
+            type: "done",
+            response: normalizedResponse("Answer after the wait."),
+          });
+        },
+      };
+      try {
+        const handler = mode === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+        const request = makeReq({
+          chatId: seedChat(),
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: "Which tables do I like?",
+          memory: { enabled: true, context: {} },
+        });
+        const captured = captureResWithEvents();
+        const settled = await handler(
+          routeContext(request, captured.res),
+          deps(model, { memoryVault }),
+        );
+        expect(sent).toHaveLength(2);
+        expect(sent[0]).toContain(fact);
+        expect(sent[1]).not.toContain(fact);
+        const answer = mode === "buffered" ? JSON.stringify(settled) : captured.writes.join("");
+        expect(answer).toContain("Answer after the wait.");
+        // The answer's disclosure follows what the later attempt could still send.
+        expect(answer).not.toContain(fact);
+      } finally {
+        memoryVault.close();
+      }
+    },
+  );
+
   it.each(["buffered", "streamed"] as const)(
     "settles a legacy %s turn rejected during prompt preparation",
     async (mode) => {

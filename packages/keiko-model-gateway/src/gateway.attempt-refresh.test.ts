@@ -1,0 +1,154 @@
+// #4698 review: a slow gateway resends a call's prompt on every outage retry, minutes after the
+// caller built it. The caller's `refreshAttemptMessages` is asked at each attempt's dispatch
+// boundary, so context that went stale while the call waited leaves the attempt that is sent.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDefaultChatCapability } from "./capabilities.js";
+import { parseGatewayConfig } from "./config.js";
+import { Gateway, type GatewayCallRequest } from "./gateway.js";
+import type { GatewayStreamChunk } from "./types.js";
+
+const MODEL = "attempt-refresh-model";
+const encoder = new TextEncoder();
+const frame = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`;
+
+function streamedAnswer(): Response {
+  const text =
+    frame({ choices: [{ index: 0, delta: { content: "Answered." } }] }) +
+    frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
+    frame({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 1 } }) +
+    "data: [DONE]\n\n";
+  return new Response(encoder.encode(text), { headers: { "content-type": "text/event-stream" } });
+}
+
+function bufferedAnswer(): Response {
+  return Response.json({
+    id: "cmpl-refresh",
+    object: "chat.completion",
+    created: 1,
+    model: MODEL,
+    choices: [
+      { index: 0, message: { role: "assistant", content: "Answered." }, finish_reason: "stop" },
+    ],
+    usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+  });
+}
+
+// The first request meets an overloaded gateway; the second is answered. Records what each sent.
+function overloadedOnce(answer: () => Response): {
+  readonly gateway: Gateway;
+  readonly sent: string[][];
+} {
+  const sent: string[][] = [];
+  const fetchImpl = ((_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      readonly messages?: readonly { readonly content: string }[];
+    };
+    sent.push((body.messages ?? []).map((message) => message.content));
+    if (sent.length === 1)
+      return Promise.resolve(Response.json({ error: { message: "overloaded" } }, { status: 503 }));
+    return Promise.resolve(answer());
+  }) as typeof fetch;
+  const gateway = new Gateway(
+    parseGatewayConfig({
+      providers: [
+        {
+          modelId: MODEL,
+          baseUrl: "https://attempt-refresh.example.invalid/v1",
+          apiKey: "synthetic-test-token",
+          timeoutMs: 30_000,
+          maxRetries: 2,
+          retryBaseDelayMs: 500,
+        },
+      ],
+      capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
+    }),
+    { fetchImpl },
+  );
+  return { gateway, sent };
+}
+
+// Each attempt reads a context that changed after the first one went out.
+function refreshingRequest(stream: boolean): {
+  readonly request: GatewayCallRequest;
+  readonly asked: () => number;
+} {
+  let asked = 0;
+  return {
+    request: {
+      modelId: MODEL,
+      stream,
+      maxOutputTokens: 256,
+      outagePolicy: "outage-window",
+      messages: [{ role: "user", content: "Question\n\nContext: stale" }],
+      refreshAttemptMessages: (messages): GatewayCallRequest["messages"] => {
+        asked += 1;
+        return asked === 1
+          ? messages
+          : messages.map((message) => ({
+              ...message,
+              content: message.content.replace("Context: stale", "Context: current"),
+            }));
+      },
+    },
+    asked: () => asked,
+  };
+}
+
+async function settleWhileTimePasses<T>(work: Promise<T>): Promise<T> {
+  const progress = { settled: false };
+  const settled = work.finally(() => {
+    progress.settled = true;
+  });
+  settled.catch(() => undefined);
+  for (let guard = 0; !progress.settled && guard < 120; guard += 1) {
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+  return settled;
+}
+
+async function readAll(stream: AsyncIterable<GatewayStreamChunk>): Promise<string> {
+  let text = "";
+  for await (const chunk of stream) if (chunk.type === "delta") text += chunk.token;
+  return text;
+}
+
+describe("refreshing the messages of each provider attempt", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("sends a buffered call's outage retry with the messages read at its dispatch", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { gateway, sent } = overloadedOnce(bufferedAnswer);
+    const { request, asked } = refreshingRequest(false);
+    const response = await settleWhileTimePasses(gateway.chat(request));
+    expect(response.content).toBe("Answered.");
+    expect(asked()).toBe(2);
+    expect(sent).toEqual([["Question\n\nContext: stale"], ["Question\n\nContext: current"]]);
+  });
+
+  it("sends a streamed call's outage retry with the messages read at its dispatch", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { gateway, sent } = overloadedOnce(streamedAnswer);
+    const { request, asked } = refreshingRequest(true);
+    const text = await settleWhileTimePasses(readAll(gateway.chatStream(request)));
+    expect(text).toBe("Answered.");
+    expect(asked()).toBe(2);
+    expect(sent).toEqual([["Question\n\nContext: stale"], ["Question\n\nContext: current"]]);
+  });
+
+  it("fails the attempt before dispatch when the refresh refuses", async () => {
+    const { gateway, sent } = overloadedOnce(bufferedAnswer);
+    await expect(
+      gateway.chat({
+        modelId: MODEL,
+        maxOutputTokens: 256,
+        messages: [{ role: "user", content: "Question" }],
+        refreshAttemptMessages: () => {
+          throw new Error("synthetic refusal");
+        },
+      }),
+    ).rejects.toThrow("synthetic refusal");
+    expect(sent).toEqual([]);
+  });
+});

@@ -17,6 +17,7 @@ import {
   memoryTurnEnabled,
 } from "./memory-enablement.js";
 import { logWithdrawnRecall } from "./memory-enablement-log.js";
+import { memoryResultStillHeld, withMemoryAttemptRefresh } from "./memory-attempt-refresh.js";
 import { logExplicitMemoryRemember } from "./memory-explicit-statement-log.js";
 import { guardedModelPort, withAttemptCheck } from "./gateway-attempt-check.js";
 import { UiStoreError } from "./store/errors.js";
@@ -66,7 +67,13 @@ export function protectMemoryPromptRequest(
     );
   };
   check();
-  return withAttemptCheck(request, check);
+  // Every attempt reads which of the turn's memories still hold and sends only those (#4698).
+  return withMemoryAttemptRefresh(
+    deps.memoryVault,
+    memory,
+    withAttemptCheck(request, check),
+    check,
+  );
 }
 
 export function withMemoryPromptAdmission(
@@ -133,4 +140,12 @@ export function allowMemoryCaptureOutcome(deps: UiHandlerDeps, outcome: CaptureO
     (outcome.kind === "rejected" && outcome.statement === "forget") ||
     memoryEffectivelyEnabled(deps)
   );
+}
+
+/** The turn's memory result as its answer may still show and credit it (#4698 review). */
+export function memoryAsDelivered(
+  deps: UiHandlerDeps,
+  memory: ConversationMemoryResultWire,
+): ConversationMemoryResultWire {
+  return memoryResultStillHeld(deps.memoryVault, memory);
 }

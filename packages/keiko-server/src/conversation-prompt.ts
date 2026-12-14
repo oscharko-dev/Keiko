@@ -72,7 +72,7 @@ export function renderConversationDocumentContextBlock(
   return `${header}\n${doc.text}${marker}\n${CONVERSATION_DOCUMENT_SEPARATOR}`;
 }
 
-function escapeConversationMemoryFenceMarkers(value: string): string {
+export function escapeConversationMemoryFenceMarkers(value: string): string {
   return value
     .replaceAll(CONVERSATION_MEMORY_FENCE_START, "[escaped memory-context start marker]")
     .replaceAll(CONVERSATION_MEMORY_FENCE_END, "[escaped memory-context end marker]")
@@ -80,15 +80,18 @@ function escapeConversationMemoryFenceMarkers(value: string): string {
     .replaceAll(CONVERSATION_PROFILE_FENCE_END, "[escaped person-profile end marker]");
 }
 
+/** One profile fact as its line in the profile block, or undefined when it renders empty. */
+export function standingProfileLine(fact: string): string | undefined {
+  const text = escapeConversationMemoryFenceMarkers(fact.replace(/\s+/gu, " ").trim());
+  return text.length === 0 ? undefined : `- ${text}`;
+}
+
 /**
  * Renders the standing profile as one fenced block, one fact per line, or undefined when empty.
  * A fact cannot open a new line or close the fence, so it stays data however it is phrased.
  */
 export function renderStandingProfileBlock(facts: readonly string[]): string | undefined {
-  const lines = facts
-    .map((fact) => escapeConversationMemoryFenceMarkers(fact.replace(/\s+/gu, " ").trim()))
-    .filter((fact) => fact.length > 0)
-    .map((fact) => `- ${fact}`);
+  const lines = facts.map((fact) => standingProfileLine(fact)).filter((line) => line !== undefined);
   if (lines.length === 0) return undefined;
   return [
     CONVERSATION_PROFILE_BLOCK_HEADER,

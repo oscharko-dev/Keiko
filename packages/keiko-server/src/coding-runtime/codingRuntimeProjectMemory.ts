@@ -12,6 +12,7 @@ import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { lineageDigest, memoryHoldsNow } from "../memory-admission.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
 import {
@@ -489,7 +490,7 @@ function admitted(
 /** What retrieval read of each included memory: its body, and its replaced values' lineage. */
 interface RetrievedVersions {
   readonly bodies: ReadonlyMap<MemoryId, string>;
-  readonly lineages: ReadonlyMap<MemoryId, string>;
+  readonly lineages: ReadonlyMap<MemoryId, string | undefined>;
 }
 
 /**
@@ -504,63 +505,19 @@ function stillAsRetrieved(
 ): boolean {
   const digest = retrieved.bodies.get(memoryId);
   if (digest === undefined) return false;
-  if (!memoryHoldsNow(used.input, memoryId, digest, used.scopes, nowMs)) return false;
+  if (!memoryHoldsNow(used.input.vault, memoryId, digest, used.scopes, nowMs)) return false;
+  const lineage = retrieved.lineages.get(memoryId);
   return (
-    lineageDigest(used.input.vault, used.scopes, memoryId) === retrieved.lineages.get(memoryId)
+    lineage !== undefined && lineageDigest(used.input.vault, used.scopes, memoryId) === lineage
   );
 }
-
-// Retrieval shows a few replaced values per memory; this bound covers them with room to spare.
-const LINEAGE_MEMORIES_MAX = 32;
 
 function lineageDigests(
   vault: MemoryVaultStore,
   scopes: readonly MemoryScope[],
   memoryIds: readonly MemoryId[],
-): ReadonlyMap<MemoryId, string> {
+): ReadonlyMap<MemoryId, string | undefined> {
   return new Map(memoryIds.map((memoryId) => [memoryId, lineageDigest(vault, scopes, memoryId)]));
-}
-
-/**
- * A digest of every memory this one replaced, directly or through others, as it reads now within
- * the scopes (id, status and body digest): the same supersession edges retrieval follows for an
- * entry's earlier values. Bounded; the bound applies the same way at retrieval and at admission.
- */
-function lineageDigest(
-  vault: MemoryVaultStore,
-  scopes: readonly MemoryScope[],
-  memoryId: MemoryId,
-): string {
-  const seen = new Set<MemoryId>([memoryId]);
-  const parts: string[] = [];
-  let frontier: readonly MemoryId[] = [memoryId];
-  while (frontier.length > 0 && seen.size <= LINEAGE_MEMORIES_MAX) {
-    const next = frontier.flatMap((current) => replacedBy(vault, current, seen));
-    for (const id of next) {
-      const record = vault.getMemory(id, scopes);
-      parts.push(`${id}\u0000${record?.status ?? "absent"}\u0000${sha256Hex(record?.body ?? "")}`);
-    }
-    frontier = next;
-  }
-  parts.sort(byCodeUnit);
-  return sha256Hex(parts.join("\n"));
-}
-
-// Code-unit order: the digest must not depend on a locale.
-function byCodeUnit(a: string, b: string): number {
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
-}
-
-function replacedBy(vault: MemoryVaultStore, memoryId: MemoryId, seen: Set<MemoryId>): MemoryId[] {
-  const ids: MemoryId[] = [];
-  for (const edge of vault.listIncomingEdges(memoryId)) {
-    if (edge.kind !== "supersedes" || edge.toMemoryId !== memoryId) continue;
-    if (seen.has(edge.fromMemoryId)) continue;
-    seen.add(edge.fromMemoryId);
-    ids.push(edge.fromMemoryId);
-  }
-  return ids;
 }
 
 /** The context with only the kept entries, or nothing when its text is not heading plus entries. */
@@ -654,23 +611,6 @@ function memoriesStillHold(
   if (input.isEnabled?.() === false) return false;
   const nowMs = input.now?.() ?? Date.now();
   return memories.every(({ memoryId, bodySha256 }) =>
-    memoryHoldsNow(input, memoryId as MemoryId, bodySha256, scopes, nowMs),
+    memoryHoldsNow(input.vault, memoryId as MemoryId, bodySha256, scopes, nowMs),
   );
-}
-
-/**
- * The one rule for memory text that may reach a run: the memory reads as accepted within the
- * scopes, is valid at `nowMs`, and its body is the one named by the digest.
- */
-function memoryHoldsNow(
-  input: ProjectMemoryPortInput,
-  memoryId: MemoryId,
-  bodySha256: string,
-  scopes: readonly MemoryScope[],
-  nowMs: number,
-): boolean {
-  const record = input.vault.getMemory(memoryId, scopes);
-  if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return false;
-  const { validFrom, validUntil } = record.validity;
-  return validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
 }
