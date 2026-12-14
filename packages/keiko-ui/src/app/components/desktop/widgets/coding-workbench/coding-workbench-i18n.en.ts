@@ -1844,6 +1844,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The repository you see is not the one Keiko had open for this start, so nothing was started and nothing was changed ({code}). Keiko will try to open the repository shown now. Check its name, and press Start again once it is open.",
   "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
     "Nothing was started ({code}). A selected Knowledge Pod is no longer available. Open the Pods menu to refresh it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedJiraPodUnavailable":
+    "Nothing was started ({code}). The selected Jira Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedGitHubPodUnavailable":
+    "Nothing was started ({code}). The selected GitHub Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
   "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
     "Nothing was started ({code}). This coding runtime cannot read Knowledge Pods. Remove the Pods from this task or choose a runtime that supports them, then start again.",
   "codingWorkbench.alert.startRefusedRetryWidened":

@@ -79,11 +79,11 @@ export function knowledgeScopesOf(
  * moment stays chosen, shown switched on and counted against the limit, so its return can never
  * push the selection past what a run reads; switching it off frees its place.
  *
- * The request carries every Pod the controls show switched on, ready or not, and every pick while
- * the catalog cannot be read: the server's start admission is the one place that judges a Pod, and
- * it refuses a start whose Pod is unavailable (`knowledge-pod-unavailable`) instead of letting the
- * run go on without a Pod the person sees switched on (#4698). Only a Pod deleted from a catalog
- * that was read is dropped, because the controls no longer show it.
+ * The request carries the person's picks, ready or not, as the controls show them: the server's
+ * start admission is the one place that judges a Pod, and it refuses a start whose Pod is
+ * unavailable (`knowledge-pod-unavailable`) instead of letting the run go on without a Pod the
+ * person sees switched on (#4698). Only a list read without failure that no longer names a Pod
+ * drops it; loading, a failed read or no read yet never does.
  */
 export function useCodingWorkbenchKnowledgePods(): {
   readonly menu: KnowledgePodSelectionMenu;
@@ -96,11 +96,12 @@ export function useCodingWorkbenchKnowledgePods(): {
   const [picked, setPicked] = useState<readonly string[]>([]);
   const failed = catalog.loadError !== null;
   const pods = knowledgePodChoices(catalog.capsules, catalog.capsuleSets);
-  // A pick that is no longer listed (the Pod was deleted) holds no place.
-  const listed = failed ? [] : picked.filter((key) => pods.some((pod) => pod.id === key));
-  const selected = listed.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
-  const held = listed.filter((key) => !selected.includes(key));
-  const requested = failed ? picked : listed;
+  // Only a list read without failure can say a Pod is gone: while it loads, after a failure, or
+  // before a first read, every pick stays chosen and goes to the server, which judges it (#4698).
+  const read = catalog.loaded && !catalog.loading && !failed;
+  const shown = read ? picked.filter((key) => pods.some((pod) => pod.id === key)) : picked;
+  const selected = shown.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
+  const held = shown.filter((key) => !selected.includes(key));
   return {
     menu: {
       pods,
@@ -112,7 +113,7 @@ export function useCodingWorkbenchKnowledgePods(): {
       onToggle: (podId, on): void => {
         setPicked((current) => {
           const others = current.filter(
-            (key) => key !== podId && pods.some((pod) => pod.id === key),
+            (key) => key !== podId && (!read || pods.some((pod) => pod.id === key)),
           );
           if (!on) return others;
           // A run reads at most the contract's number of Pods, and every listed pick holds its
@@ -124,7 +125,7 @@ export function useCodingWorkbenchKnowledgePods(): {
         });
       },
     },
-    knowledgeScopes: requested.length === 0 ? undefined : knowledgeScopesOf(requested),
+    knowledgeScopes: shown.length === 0 ? undefined : knowledgeScopesOf(shown),
     reload: catalog.refreshOnPickerOpen,
     seed: (scopes): void => {
       setPicked(scopes.map(knowledgePodKeyOf));

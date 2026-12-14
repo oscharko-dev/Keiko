@@ -2617,6 +2617,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.knowledgePolicyDenied": "Its policy keeps models from reading it",
   "chat.connectors.knowledgeLimit":
     "Limit: {limit} Knowledge Pods per task. Switch one off to choose another.",
+  "chat.connectors.knowledgeUnavailable": "Knowledge Pod unavailable",
   "chat.connectors.knowledgeNotReady": "Not ready yet",
   "chat.connectors.knowledgeHelp": "The task reads only the Pods switched on here.",
   "chat.grounding.githubOnly": "GitHub Pod only",

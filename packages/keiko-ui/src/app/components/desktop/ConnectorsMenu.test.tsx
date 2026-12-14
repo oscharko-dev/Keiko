@@ -586,6 +586,49 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     expect(within(section).queryByText("No Knowledge Pods yet")).toBeNull();
   });
 
+  // #4698: a chosen Pod stays chosen while its list cannot be read, shown and removable.
+  it("shows a chosen Pod the failed list cannot name as unavailable and lets it be removed", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          knowledge: knowledge({ pods: [], failed: true, held: ["capsule:gone"], onToggle }),
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    const row = within(panel).getByRole("switch", { name: "Knowledge Pod unavailable" });
+    expect(row).toBeChecked();
+    expect(row).toBeEnabled();
+    await user.click(row);
+    expect(onToggle).toHaveBeenCalledWith("capsule:gone", false);
+  });
+
+  it("lets a held GitHub Pod be removed while its list failed, but takes no new pick", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          github: {
+            pods: [{ id: "gh-other", name: "Other GitHub", ready: true }],
+            boundPodId: "gh-gone",
+            loading: false,
+            failed: true,
+            onChange,
+          },
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    expect(within(panel).getByRole("switch", { name: "Other GitHub" })).toBeDisabled();
+    const held = within(panel).getByRole("switch", { name: "GitHub Pod unavailable" });
+    expect(held).toBeChecked();
+    await user.click(held);
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
+
   it("renders no Knowledge section where the surface offers none", async () => {
     const user = userEvent.setup();
     render(<ConnectorsMenu {...props()} />);

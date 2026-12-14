@@ -172,6 +172,9 @@ export type CodingWorkbenchRuntimeFailureCode =
  * `knowledge-pod-unavailable` and `knowledge-pod-runtime-unsupported` name a selected Knowledge Pod
  * that blocked the start (it went away since the picker read it, or the runtime cannot serve Pods),
  * so the Workbench can ask the person to refresh or remove the Pod instead of checking their files.
+ * `jira-pod-unavailable` and `github-pod-unavailable` name a selected Jira or GitHub Pod that is
+ * not ready, changed or gone at admission: a Workbench keeps a chosen Pod chosen while its list
+ * cannot say otherwise, so the server's refusal is what names it (#4698).
  * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
  * Keiko's own managed servers: it is refused, never hidden behind the managed one.
  * `retry-selection-widened` refuses a recovery Retry whose stated selection reaches more than its
@@ -184,6 +187,8 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "expected-workspace-missing"
   | "knowledge-pod-unavailable"
   | "knowledge-pod-runtime-unsupported"
+  | "jira-pod-unavailable"
+  | "github-pod-unavailable"
   | "mcp-server-name-reserved"
   | "retry-selection-widened";
 

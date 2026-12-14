@@ -1028,6 +1028,8 @@ type StartRefusedAlert =
   | "ExpectedWorkspaceMissing"
   | "KnowledgePodUnavailable"
   | "KnowledgePodRuntime"
+  | "JiraPodUnavailable"
+  | "GitHubPodUnavailable"
   | "McpServerNameReserved";
 
 const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> = {
@@ -1045,6 +1047,8 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   // #4698: the selection itself blocked the start, so the sentence points at the Pod or server.
   KNOWLEDGE_POD_UNAVAILABLE: "KnowledgePodUnavailable",
   KNOWLEDGE_POD_RUNTIME_UNSUPPORTED: "KnowledgePodRuntime",
+  JIRA_POD_UNAVAILABLE: "JiraPodUnavailable",
+  GITHUB_POD_UNAVAILABLE: "GitHubPodUnavailable",
   MCP_SERVER_NAME_RESERVED: "McpServerNameReserved",
 };
 

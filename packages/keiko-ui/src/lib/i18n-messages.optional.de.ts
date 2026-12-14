@@ -2773,6 +2773,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.knowledgePolicyDenied": "Seine Richtlinie erlaubt Modellen kein Lesen",
   "chat.connectors.knowledgeLimit":
     "Limit: {limit} Knowledge Pods pro Aufgabe. Schalte einen aus, um einen anderen zu wählen.",
+  "chat.connectors.knowledgeUnavailable": "Knowledge Pod nicht verfügbar",
   "chat.connectors.knowledgeNotReady": "Noch nicht bereit",
   "chat.connectors.knowledgeHelp": "Die Aufgabe liest nur die hier eingeschalteten Pods.",
   "chat.grounding.githubOnly": "Nur GitHub-Pod",

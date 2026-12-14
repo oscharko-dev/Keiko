@@ -164,7 +164,12 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   still checks every listed name against the registry. The V98 selection shape was introduced and
   made explicit within one unreleased change, so no stored row uses another shape. A new start in place of a
   recovery is a new admission with its own consent. A selection that no longer validates refuses
-  the Retry.
+  the Retry. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
+  read without failure that no longer names a Pod drops it. While a list loads, after a failed
+  read or while a Pod is not ready, the pick stays chosen and shown as unavailable, and the start
+  admission refuses it with `jira-pod-unavailable`, `github-pod-unavailable` or
+  `knowledge-pod-unavailable`, so a Retry never narrows unseen. A Jira administration grant is the
+  one exception: a read that proves its Pod unusable drops it, so it never returns unseen.
   An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
 - Several Workbenches can use a shared checkout. Native edits claim their verified paths before
   execution and can proceed on disjoint files. A command with unknown write targets claims the

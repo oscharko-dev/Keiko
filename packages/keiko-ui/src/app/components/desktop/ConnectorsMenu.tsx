@@ -244,6 +244,8 @@ interface PodSwitchesProps {
   readonly boundPodId: string | undefined;
   readonly loading: boolean;
   readonly busy: boolean;
+  /** The list could not be read: nothing new can be picked, but a held pick can still be removed. */
+  readonly failed?: boolean;
   readonly unavailableLabel: string;
   readonly emptyLabel: string;
   readonly repairHint: string;
@@ -274,7 +276,7 @@ function PodSwitches(props: PodSwitchesProps): ReactNode {
             key={pod.id}
             label={pod.name}
             checked={bound}
-            disabled={props.busy || (!pod.ready && !bound)}
+            disabled={props.busy || (!bound && (props.failed === true || !pod.ready))}
             tone={pod.ready ? "connected" : "attention"}
             hint={pod.ready ? undefined : props.repairHint}
             onToggle={(on) => props.onChange(on ? pod.id : null)}
@@ -328,7 +330,7 @@ function GitHubPodSection({
       />
       <PodSwitches
         {...menu}
-        busy={busy || menu.failed}
+        busy={busy}
         unavailableLabel={t("chat.connectors.githubUnavailable")}
         emptyLabel={t(menu.failed ? "githubPods.loadFailed" : "githubPods.empty")}
         repairHint={t("chat.connectors.githubVerify")}
@@ -390,7 +392,7 @@ function KnowledgePodSection({
             key={pod.id}
             label={pod.name}
             checked={on}
-            disabled={busy || menu.failed || (!on && (!pod.ready || atLimit))}
+            disabled={busy || (!on && (menu.failed || !pod.ready || atLimit))}
             tone={pod.ready ? "connected" : "attention"}
             hint={knowledgePodHint(pod, t)}
             describedBy={helpId}
@@ -400,6 +402,24 @@ function KnowledgePodSection({
           />
         );
       })}
+      {menu.loading
+        ? null
+        : [...chosen]
+            .filter((key) => !menu.pods.some((pod) => pod.id === key))
+            .map((key) => (
+              // A chosen Pod the list cannot show (not read, or failed) stays chosen and
+              // removable, so it never goes to the server unseen (#4698).
+              <SwitchRow
+                key={key}
+                label={t("chat.connectors.knowledgeUnavailable")}
+                checked
+                disabled={busy}
+                tone="attention"
+                onToggle={() => {
+                  menu.onToggle(key, false);
+                }}
+              />
+            ))}
       {menu.pods.length === 0 ? null : (
         <KnowledgePodHelp id={helpId} atLimit={atLimit} limit={menu.limit} />
       )}

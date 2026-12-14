@@ -15055,6 +15055,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "workspace-volume-unsupported",
           "knowledge-pod-unavailable",
           "knowledge-pod-runtime-unsupported",
+          "jira-pod-unavailable",
+          "github-pod-unavailable",
           "mcp-server-name-reserved",
           "retry-selection-widened",
           "start-abandoned",

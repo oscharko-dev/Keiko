@@ -4584,7 +4584,7 @@ describe("CodingRuntimeOrchestrator", () => {
       expect(bare.launchResolver.resolve.mock.calls[0]?.[0]).not.toHaveProperty("jiraPodId");
     });
 
-    it("answers a start whose Jira Pod was refused with invalid-intent and a closed diagnostic", async () => {
+    it("answers a start whose Jira Pod was refused with jira-pod-unavailable and a closed diagnostic", async () => {
       const captured = captureDiagnostics();
       const f = fixture(undefined, undefined, [], captured.diagnostics);
       f.launchResolver.resolve.mockImplementationOnce(() => {
@@ -4593,7 +4593,7 @@ describe("CodingRuntimeOrchestrator", () => {
 
       expect(
         await f.orchestrator.start({ ...start, jiraPodId: "d5f5681e-ce98-4c3c-b27e-51d707c9d018" }),
-      ).toEqual({ ok: false, failureCode: "invalid-intent", runId: "run-1" });
+      ).toEqual({ ok: false, failureCode: "jira-pod-unavailable", runId: "run-1" });
       expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
       expect(captured.records).toContainEqual(
         expect.objectContaining({

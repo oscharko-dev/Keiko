@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7f13b446c0948d1aebdc88356e2e1f8794a6877b289b19b9f44b5f289e006596",
+    "catalogDigest": "0ac933253dd9f7671ff699db920865941d1b47b438cc43cf1035c63660621715",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -15680,6 +15680,8 @@
               "workspace-volume-unsupported",
               "knowledge-pod-unavailable",
               "knowledge-pod-runtime-unsupported",
+              "jira-pod-unavailable",
+              "github-pod-unavailable",
               "mcp-server-name-reserved",
               "retry-selection-widened",
               "start-abandoned",
@@ -15709,8 +15711,8 @@
             "maxLength": 128
           }
         },
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:193",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:405"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:195",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:411"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144546,7 +144548,7 @@
     {
       "op": "coding-runtime.operation.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:165",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:167",
       "package": "keiko-server"
     },
     {

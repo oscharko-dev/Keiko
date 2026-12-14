@@ -207,16 +207,29 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
   // A request the runtime cannot honour is an invalid intent, not a missing authority.
   if (error instanceof CodingRuntimeAgentUnsupportedError) return "invalid-intent";
   if (error instanceof CodingRuntimeInputsUnsupportedError) return "invalid-intent";
-  if (error instanceof CodingRuntimeJiraPodRefusedError) return "invalid-intent";
-  if (error instanceof CodingRuntimeGitHubPodRefusedError) return "invalid-intent";
-  // A selected Knowledge Pod names its own cause, so the Workbench points at the Pod (#4698).
+  const pod = podRefusalCode(error);
+  if (pod !== undefined) return pod;
+  if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
+  if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
+  return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";
+}
+
+/**
+ * A selected Pod that blocked the start names its own cause, so the Workbench points at the Pod
+ * (#4698): a Workbench keeps a chosen Pod chosen while its list cannot say otherwise. A runtime
+ * that cannot offer Jira or GitHub tools at all stays a refused intent, because no Workbench offers
+ * those Pods there.
+ */
+function podRefusalCode(error: unknown): CodingWorkbenchRuntimeStartFailureCode | undefined {
+  if (error instanceof CodingRuntimeJiraPodRefusedError)
+    return error.reason === "unsupported-runtime" ? "invalid-intent" : "jira-pod-unavailable";
+  if (error instanceof CodingRuntimeGitHubPodRefusedError)
+    return error.reason === "unsupported-runtime" ? "invalid-intent" : "github-pod-unavailable";
   if (error instanceof CodingRuntimeKnowledgePodRefusedError)
     return error.reason === "unavailable"
       ? "knowledge-pod-unavailable"
       : "knowledge-pod-runtime-unsupported";
-  if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
-  if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
-  return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";
+  return undefined;
 }
 
 /**

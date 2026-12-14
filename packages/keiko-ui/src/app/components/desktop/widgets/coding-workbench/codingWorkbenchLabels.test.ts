@@ -1150,6 +1150,11 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "CODING_RUNTIME_KNOWLEDGE_POD_RUNTIME_UNSUPPORTED",
       "codingWorkbench.alert.startRefusedKnowledgePodRuntime",
     ],
+    ["CODING_RUNTIME_JIRA_POD_UNAVAILABLE", "codingWorkbench.alert.startRefusedJiraPodUnavailable"],
+    [
+      "CODING_RUNTIME_GITHUB_POD_UNAVAILABLE",
+      "codingWorkbench.alert.startRefusedGitHubPodUnavailable",
+    ],
     [
       "CODING_RUNTIME_MCP_SERVER_NAME_RESERVED",
       "codingWorkbench.alert.startRefusedMcpServerNameReserved",
