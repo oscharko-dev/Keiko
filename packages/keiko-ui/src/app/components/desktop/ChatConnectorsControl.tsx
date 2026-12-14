@@ -198,6 +198,7 @@ function gitHubMenu(
     loading: catalog.loading,
     failed: catalog.failed,
     onChange: (githubPodId) => submit({ githubPodId }),
+    onRetry: catalog.reload,
   };
 }
 
@@ -228,6 +229,8 @@ export function ChatConnectorsControl({
         patch.submit({ jiraAdministrationEnabled })
       }
       {...connectorFeedback(servers, pods, patch)}
+      podsFailed={pods.failed}
+      onRetryPods={pods.reload}
       mode={{
         value: selectedChatToolMode(chat),
         ceiling: chat.toolModeCeiling ?? CHAT_TOOL_DEFAULT_MODE,

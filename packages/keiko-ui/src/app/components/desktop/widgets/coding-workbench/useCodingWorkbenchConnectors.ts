@@ -33,10 +33,13 @@ interface PodList {
   readonly pods: readonly PodChoice[];
 }
 
-/** A new pick needs the shown list to offer the Pod as ready; clearing is always allowed. */
+/**
+ * A new pick needs a list read without failure that offers the Pod as ready: rows a failed refresh
+ * kept on screen are not proof (#4698 review). Clearing is always allowed.
+ */
 function admitsNewPick(list: PodList, podId: string | null): boolean {
   if (podId === null) return true;
-  return list.pods.some((pod) => pod.id === podId && pod.ready);
+  return !list.failed && list.pods.some((pod) => pod.id === podId && pod.ready);
 }
 
 /**
@@ -76,6 +79,7 @@ function useGitHubRunSelection(): {
       onChange: (podId): void => {
         if (admitsNewPick(list, podId)) setPicked(podId ?? undefined);
       },
+      onRetry: catalog.reload,
     },
     reload: catalog.reload,
     seed: (podId): void => {
@@ -166,6 +170,8 @@ export type CodingWorkbenchConnectors = Pick<
   | "onJiraAdministrationChange"
   | "loading"
   | "failed"
+  | "podsFailed"
+  | "onRetryPods"
   | "onServersChange"
   | "onPodChange"
   | "onOpen"
@@ -207,12 +213,14 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       pods: catalog.pods,
       boundPodId: jiraPodId,
       github: github.menu,
-      knowledge: knowledge.menu,
+      knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
       jiraAdministrationEnabled,
       onJiraAdministrationChange: (enabled) =>
         setAdministrationPodId(enabled ? jiraPodId : undefined),
       loading: servers.loading || catalog.loading,
       failed: servers.failed || catalog.failed,
+      podsFailed: catalog.failed,
+      onRetryPods: catalog.reload,
       onServersChange: (selection) => setMcpServers(selection ?? undefined),
       onPodChange: (podId): void => {
         if (!admitsNewPick(catalog, podId)) return;

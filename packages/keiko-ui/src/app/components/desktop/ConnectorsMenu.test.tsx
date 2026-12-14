@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
@@ -6,7 +7,7 @@ import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import {
   ConnectorsMenu,
-  activeConnectorCount,
+  selectedConnectorCount,
   nextServerSelection,
   type ConnectorsMenuProps,
 } from "./ConnectorsMenu";
@@ -84,20 +85,20 @@ describe("nextServerSelection", () => {
   });
 });
 
-describe("activeConnectorCount", () => {
+describe("selectedConnectorCount", () => {
   it("counts every enabled server when nothing is selected explicitly", () => {
-    expect(activeConnectorCount(SERVERS, undefined, undefined)).toBe(3);
+    expect(selectedConnectorCount(SERVERS, undefined, undefined)).toBe(3);
   });
 
   it("counts only selected servers that exist", () => {
-    expect(activeConnectorCount(SERVERS, ["wiki", "gone"], undefined)).toBe(1);
-    expect(activeConnectorCount(SERVERS, [], undefined)).toBe(0);
+    expect(selectedConnectorCount(SERVERS, ["wiki", "gone"], undefined)).toBe(1);
+    expect(selectedConnectorCount(SERVERS, [], undefined)).toBe(0);
   });
 
   it("adds the bound pod", () => {
-    expect(activeConnectorCount(SERVERS, [], "pod-one")).toBe(1);
-    expect(activeConnectorCount(SERVERS, undefined, "pod-one")).toBe(4);
-    expect(activeConnectorCount([], undefined, undefined)).toBe(0);
+    expect(selectedConnectorCount(SERVERS, [], "pod-one")).toBe(1);
+    expect(selectedConnectorCount(SERVERS, undefined, "pod-one")).toBe(4);
+    expect(selectedConnectorCount([], undefined, undefined)).toBe(0);
   });
 });
 
@@ -127,7 +128,7 @@ describe("ConnectorsMenu", () => {
       );
       await user.click(
         screen.getByRole("button", {
-          name: locale === "en" ? "Connectors: 4 active" : "Konnektoren: 4 aktiv",
+          name: locale === "en" ? "Connectors: 4 selected" : "Konnektoren: 4 ausgewählt",
         }),
       );
       const toggle = screen.getByRole("switch", {
@@ -175,7 +176,7 @@ describe("ConnectorsMenu", () => {
 
   it("labels the trigger with the active count and plain when none is active", () => {
     const { rerender } = render(<ConnectorsMenu {...props()} />);
-    expect(screen.getByRole("button", { name: "Connectors: 3 active" })).toHaveTextContent("3");
+    expect(screen.getByRole("button", { name: "Connectors: 3 selected" })).toHaveTextContent("3");
     rerender(<ConnectorsMenu {...props({ selectedServers: [] })} />);
     const trigger = screen.getByRole("button", { name: "Connectors" });
     expect(trigger).not.toHaveTextContent(/\d/u);
@@ -285,7 +286,7 @@ describe("ConnectorsMenu", () => {
     expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
   });
 
-  it("offers an unavailable bound pod as an on row that unbinds, but not while loading", async () => {
+  it("offers an unavailable bound pod as an on row that unbinds, also while the list still loads", async () => {
     const user = userEvent.setup();
     const onPodChange = vi.fn();
     const { rerender } = render(
@@ -298,12 +299,17 @@ describe("ConnectorsMenu", () => {
     await user.click(row);
     expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
 
+    // #4698 review: a held pick is shown, as pending, during the first read too, and stays removable.
     rerender(
       <ConnectorsMenu
         {...props({ onPodChange, pods: [], boundPodId: "deleted-pod", loading: true })}
       />,
     );
-    expect(screen.queryByRole("switch", { name: /Current Pod unavailable/ })).toBeNull();
+    const pending = screen.getByRole("switch", { name: /Current Pod unavailable/ });
+    expect(pending).toBeChecked();
+    expect(pending).toHaveTextContent("Checking…");
+    await user.click(pending);
+    expect(onPodChange).toHaveBeenLastCalledWith(null);
   });
 
   it("disables every switch while busy", async () => {
@@ -479,7 +485,7 @@ describe("ConnectorsMenu Knowledge Pods", () => {
         })}
       />,
     );
-    const panel = await openMenu(user, "Connectors: 2 active");
+    const panel = await openMenu(user, "Connectors: 2 selected");
     const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
     expect(within(section).getByRole("switch", { name: /Product specs/ })).toBeChecked();
     expect(within(section).getByRole("switch", { name: /All requirements/ })).toBeChecked();
@@ -503,7 +509,7 @@ describe("ConnectorsMenu Knowledge Pods", () => {
         })}
       />,
     );
-    const panel = await openMenu(user, "Connectors: 1 active");
+    const panel = await openMenu(user, "Connectors: 1 selected");
     const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
     const chosen = within(section).getByRole("switch", { name: /Product specs/ });
     expect(chosen).toBeChecked();
@@ -514,7 +520,7 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     );
   });
 
-  it("shows a chosen Pod that is unavailable for now switched on, counted, and free to switch off", async () => {
+  it("shows a chosen Pod that is unavailable for now switched on, counted as selected, and free to switch off", async () => {
     const user = userEvent.setup();
     const onToggle = vi.fn();
     render(
@@ -530,7 +536,8 @@ describe("ConnectorsMenu Knowledge Pods", () => {
         })}
       />,
     );
-    const panel = await openMenu(user, "Connectors: 1 active");
+    // The badge counts every chosen Pod, held ones included (#4698 review).
+    const panel = await openMenu(user, "Connectors: 2 selected");
     const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
     const held = within(section).getByRole("switch", { name: /New uploads/ });
     expect(held).toBeChecked();
@@ -652,5 +659,157 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     expect(screen.getByRole("switch", { name: /New uploads/ })).toHaveTextContent(
       "Noch nicht bereit",
     );
+  });
+});
+
+// #4698 review: one truthful state per provider while a list loads, fails or keeps old rows.
+describe("ConnectorsMenu catalog states (#4698 review)", () => {
+  const knowledgeMenu = (
+    overrides: Partial<NonNullable<ConnectorsMenuProps["knowledge"]>> = {},
+  ): NonNullable<ConnectorsMenuProps["knowledge"]> => ({
+    pods: [{ id: "capsule:specs", name: "Product specs", ready: true }],
+    selected: [],
+    loading: false,
+    failed: false,
+    limit: 16,
+    onToggle: vi.fn(),
+    ...overrides,
+  });
+
+  it("names a failed GitHub read beside the rows it kept, offers a new read and blocks new picks", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const onChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          github: {
+            pods: [
+              { id: "gh-one", name: "Docs repo", ready: true },
+              { id: "gh-two", name: "App repo", ready: true },
+            ],
+            boundPodId: "gh-one",
+            loading: false,
+            failed: true,
+            onChange,
+            onRetry,
+          },
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    const section = within(panel).getByRole("region", { name: "GitHub Pods" });
+    expect(within(section).getByRole("status")).toHaveTextContent(
+      "GitHub Pods could not be loaded.",
+    );
+    expect(within(section).getByRole("switch", { name: /App repo/ })).toBeDisabled();
+    const held = within(section).getByRole("switch", { name: /Docs repo/ });
+    expect(held).toBeEnabled();
+    await user.click(within(section).getByRole("button", { name: "Load again" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    await user.click(held);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("blocks a new Jira pick from a failed read while a held pick stays removable", async () => {
+    const user = userEvent.setup();
+    const onPodChange = vi.fn();
+    const onRetryPods = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          pods: [
+            { id: "pod-one", name: "Lab Jira", ready: true },
+            { id: "pod-three", name: "Ops Jira", ready: true },
+          ],
+          boundPodId: "pod-one",
+          podsFailed: true,
+          onRetryPods,
+          onPodChange,
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    const section = within(panel).getByRole("region", { name: "Jira Pods" });
+    expect(within(section).getByRole("status")).toHaveTextContent("Jira Pods could not be loaded.");
+    expect(within(section).getByRole("switch", { name: /Ops Jira/ })).toBeDisabled();
+    await user.click(within(section).getByRole("switch", { name: /Lab Jira/ }));
+    expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
+    await user.click(within(section).getByRole("button", { name: "Load again" }));
+    expect(onRetryPods).toHaveBeenCalledOnce();
+  });
+
+  it("shows a held administration grant switched on while the list loads, and lets it be cleared", async () => {
+    const user = userEvent.setup();
+    const onJiraAdministrationChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          pods: [],
+          boundPodId: "pod-one",
+          loading: true,
+          jiraAdministrationEnabled: true,
+          onJiraAdministrationChange,
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    const grant = within(panel).getByRole("switch", { name: /Administer the Jira instance/ });
+    expect(grant).toBeChecked();
+    expect(grant).toBeEnabled();
+    await user.click(grant);
+    expect(onJiraAdministrationChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("keeps a pending Knowledge Pod's row when the list resolves it, and its focus when cleared", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          knowledge: knowledgeMenu({ pods: [], held: ["capsule:specs"], loading: true, onToggle }),
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    const pending = within(panel).getByRole("switch", { name: /Knowledge Pod unavailable/ });
+    expect(pending).toHaveTextContent("Checking…");
+    rerender(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          knowledge: knowledgeMenu({ selected: ["capsule:specs"], onToggle }),
+        })}
+      />,
+    );
+    // The same element, now named: identity and focus survive the read.
+    expect(within(panel).getByRole("switch", { name: /Product specs/ })).toBe(pending);
+  });
+
+  it("moves focus to the next control when a cleared unavailable row leaves, and clears several at once", async () => {
+    const user = userEvent.setup();
+    let held = ["capsule:gone-one", "capsule:gone-two"];
+    const onToggle = vi.fn((key: string) => {
+      held = held.filter((entry) => entry !== key);
+    });
+    const view = (): ReactNode => (
+      <ConnectorsMenu {...props({ servers: [], knowledge: knowledgeMenu({ held, onToggle }) })} />
+    );
+    const { rerender } = render(view());
+    const panel = await openMenu(user);
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    const first = within(section).getByRole("switch", { name: "Knowledge Pod unavailable 1" });
+    first.focus();
+    await user.keyboard(" ");
+    rerender(view());
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const remaining = within(section).getByRole("switch", { name: "Knowledge Pod unavailable" });
+    expect(remaining).toHaveFocus();
+    held = ["capsule:gone-one", "capsule:gone-two"];
+    rerender(view());
+    await user.click(within(section).getByRole("button", { name: "Clear unavailable choices" }));
+    expect(onToggle).toHaveBeenCalledWith("capsule:gone-one", false);
+    expect(onToggle).toHaveBeenCalledWith("capsule:gone-two", false);
   });
 });
