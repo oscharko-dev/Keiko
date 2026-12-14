@@ -92,6 +92,7 @@ function selectedFor(tarball, overrides = {}) {
     target: "windows-x64",
     name: "@oscharko-dev/keiko-coding-runtime-win32-x64",
     opencodeVersion: WINDOWS_PORTABLE_RUNTIME_APPROVAL.upstreamVersion,
+    provenance: "compiled",
     tarball: basename(tarball),
     sizeBytes: lstatSync(tarball).size,
     sha256: sha256(readFileSync(tarball)),
@@ -108,6 +109,7 @@ function catalogFor(selected) {
         "windows-x64": {
           name,
           opencodeVersion,
+          provenance: "compiled",
           tarball: `${name.slice(1).replace("/", "-")}-1.1.9.tgz`,
           sizeBytes,
           sha256: digest,
@@ -403,6 +405,7 @@ describe("the reviewed package the bytes come from", () => {
     expect(selected).toMatchObject({
       target: "windows-x64",
       opencodeVersion: WINDOWS_PORTABLE_RUNTIME_APPROVAL.upstreamVersion,
+      provenance: "compiled",
     });
     expect(stepNodePackageUrl(selected)).toBe(
       `https://github.com/oscharko-dev/Keiko/releases/download/coding-runtime-${selected.version}/${selected.tarball}`,
@@ -417,6 +420,7 @@ describe("the reviewed package the bytes come from", () => {
     const entry = (version) => ({
       name: "@oscharko-dev/keiko-coding-runtime-win32-x64",
       opencodeVersion: "9.9.9",
+      provenance: "compiled",
       tarball: `oscharko-dev-keiko-coding-runtime-win32-x64-${version}.tgz`,
       sizeBytes: 10,
       sha256: "a".repeat(64),
@@ -432,6 +436,28 @@ describe("the reviewed package the bytes come from", () => {
     expect(selectStepNodePackage(document, "9.9.9").version).toBe("1.1.10");
   });
 
+  it("never stages from a signed package, even the newest that carries the same OpenCode", () => {
+    const entry = (version, provenance) => ({
+      name: "@oscharko-dev/keiko-coding-runtime-win32-x64",
+      opencodeVersion: "9.9.9",
+      provenance,
+      tarball: `oscharko-dev-keiko-coding-runtime-win32-x64-${version}.tgz`,
+      sizeBytes: 10,
+      sha256: "a".repeat(64),
+      integrity: `sha512-${"A".repeat(86)}==`,
+    });
+    const document = {
+      schemaVersion: 1,
+      releases: {
+        "1.1.11": { "windows-x64": entry("1.1.11", "signed") },
+        "1.1.9": { "windows-x64": entry("1.1.9", "compiled") },
+      },
+    };
+    expect(selectStepNodePackage(document, "9.9.9").version).toBe("1.1.9");
+    delete document.releases["1.1.9"];
+    expect(() => selectStepNodePackage(document, "9.9.9")).toThrow("no reviewed windows-x64");
+  });
+
   it("refuses a reviewed entry whose tarball name is a path, not a plain file name", () => {
     const name = "@oscharko-dev/keiko-coding-runtime-win32-x64/../escape";
     const document = {
@@ -441,6 +467,7 @@ describe("the reviewed package the bytes come from", () => {
           "windows-x64": {
             name,
             opencodeVersion: "9.9.9",
+            provenance: "compiled",
             tarball: `${name.slice(1).replace("/", "-")}-1.1.10.tgz`,
             sizeBytes: 10,
             sha256: "a".repeat(64),

@@ -6153,6 +6153,7 @@ function codingRunWindowFields(
   return {
     codingRuntimeControlPlane: withProcessCodingWakes(
       args,
+      shared.runtimeComposition.runtimeVersion?.opencode,
       primary,
       workbenchSlots,
       resolveCodingRun,
@@ -6444,6 +6445,7 @@ function claimContinuingCodingTask(
 
 function withProcessCodingWakes(
   args: UiHandlerRuntimeAssemblyArgs,
+  runtimeVersion: string | undefined,
   primary: WorkbenchSlotServices,
   other: readonly WorkbenchSlotServices[],
   resolveCodingRun: RunResolver | undefined,
@@ -6464,6 +6466,7 @@ function withProcessCodingWakes(
   const history = control.orchestrator.getHistory();
   const wakes = new CodingScheduledWakes({
     store: (): typeof retained => retained,
+    runtimeVersion,
     taskAdmissionPending: (taskId): boolean =>
       args.bundle.codingRunAdmission.owner(taskId) !== undefined,
     host: {

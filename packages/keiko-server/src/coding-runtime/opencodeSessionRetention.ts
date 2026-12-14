@@ -653,7 +653,7 @@ class Store {
   ): RetentionRefusal | undefined {
     if (manifest.taskId !== binding.taskId) return "integrity-failed";
     if (this.now() - manifest.retainedAtMs > this.limits.maxAgeMs) return "expired";
-    if (manifest.runtimeVersion !== binding.runtimeVersion) return "version-changed";
+    if (!retainedUnderRuntime(manifest, binding.runtimeVersion)) return "version-changed";
     if (
       manifest.workspaceKey !== binding.workspaceKey &&
       manifest.workspaceKey !== source?.workspaceKey
@@ -1361,4 +1361,17 @@ function rowCount(database: DatabaseSync, sql: string, ...parameters: string[]):
     throw new AuditRefused("retained-count-invalid");
   }
   return count;
+}
+
+/**
+ * Whether a retained entry belongs to the runtime this process activated: its exact OpenCode
+ * version, never only the contracts it shares (#4698 review). The one rule for every reader of a
+ * retained entry, the checkout and the scheduled wakes alike, so a wake is never due for an entry
+ * the checkout would refuse and remove. Without an activated runtime nothing belongs.
+ */
+export function retainedUnderRuntime(
+  manifest: Pick<RetainedSessionManifest, "runtimeVersion">,
+  runtimeVersion: string | undefined,
+): boolean {
+  return runtimeVersion !== undefined && manifest.runtimeVersion === runtimeVersion;
 }

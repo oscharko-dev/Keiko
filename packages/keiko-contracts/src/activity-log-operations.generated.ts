@@ -19342,6 +19342,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "package-superseded",
         ],
       },
+      keyId: {
+        type: "string",
+        dataClass: "digest",
+        required: false,
+        maxLength: 64,
+      },
+      approvalSha256: {
+        type: "string",
+        dataClass: "digest",
+        required: false,
+        maxLength: 64,
+      },
     },
     causal: "correlation",
     lifecycle: "end",

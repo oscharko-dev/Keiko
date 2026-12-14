@@ -295,6 +295,25 @@ describe("opencode-runtime-approval", () => {
     });
   });
 
+  // #4698 review: the diagnostic judges the document through the admission's own check, so a
+  // malformed nested body is the admission's refusal, never an exception from canonicalization.
+  it("names a malformed nested approval body in the --public-key diagnostic instead of throwing", () => {
+    const owner = deps();
+    const { publicKeyPem } = keygen(owner);
+    const packageDir = runtimePackage();
+    sign(packageDir, OPTIONS, owner);
+    const approvalFile = join(packageDir, "runtime", "opencode-runtime-approval.json");
+    const document = JSON.parse(readFileSync(approvalFile, "utf8"));
+    let nested = {};
+    for (let depth = 0; depth < 64; depth += 1) nested = { nested };
+    document.approval.payload = nested;
+    writeFileSync(approvalFile, JSON.stringify(document));
+    expect(verify(packageDir, { publicKeyPem }, owner)).toMatchObject({
+      ok: false,
+      diagnostic: "approval-malformed",
+    });
+  });
+
   it("refuses a package whose helper is not the shipping build's, though its signature holds", () => {
     const owner = deps();
     const { publicKeyPem } = keygen(owner);

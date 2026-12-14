@@ -107,17 +107,24 @@ The owner's steps:
    [the release publish workflow](../release/release-publish-workflow.md) (register entry, prerelease assets,
    `coding-runtime-publish.yml`), whose publisher repeats that admission on the exact tarball it
    submits; an approval that does not hold, or a payload that does not verify under it, refuses
-   the publication. The register entry names the signed release as its `opencodeVersion`, and the
+   the publication. The register entry names the signed release as its `opencodeVersion` and records
+   `"provenance": "signed"`; the publisher refuses an entry whose provenance differs from what the
+   receipt proves (a `signedApproval` or none), and the
    shipping checkout must be built (`npm run build:packages`) before packing, because the admission
    runs from its build. Root `optionalDependencies` never pin a signed package: a release pins only
-   a package that carries the build's own compiled OpenCode.
+   a package that carries the build's own compiled OpenCode, and the release gate
+   (`selectedCodingRuntimeFailures`) and the Windows step Node.js staging accept only entries
+   recorded as `"provenance": "compiled"`.
 5. On an installation, the operator installs the new runtime package version beside Keiko
    (`npm install -g <package>@<new version>`, or into the same prefix Keiko was installed to). npm
    may keep the release Keiko was built against under Keiko's own `node_modules`; Keiko judges
    every installed copy of the package through the same admission and runs the newest one that
-   verifies completely. A copy that does not verify never displaces one that does, and only the
-   copy that runs makes its signed version approved; another verified signed copy is logged as
-   `package-superseded`.
+   verifies completely. Copies are ranked first by the release their authenticated approval names
+   (the nearest copy on a tie) and fully verified only until one passes, so startup never hashes a
+   copy ranked below the one that runs. A copy that does not verify never displaces one that does,
+   and only the copy that runs makes its signed version approved; a signed copy ranked below it is
+   logged as `package-superseded`, one that was read and failed as `package-unverified`, each with
+   the signing key's id and the approval document's digest.
 
 Take the protocol surface digest from the upgrade report, never type it by hand. The script
 refuses a digest that differs from the pin's, and Keiko checks the live service against the pin's
@@ -280,5 +287,6 @@ The owner's release steps then follow: publishing the npm runtime packages, atte
 variants, and updating the npm-lane approvals. They happen only after the exact head passes its
 security, license, platform and package checks (#3898). Until the root package selects runtime
 packages built from the new pin, `release:publish` refuses a product release: each reviewed entry in
-`docs/release/coding-runtime-npm-packages.json` records the OpenCode it carries (`opencodeVersion`),
-and a selected package must carry the version `portable-runtime-approvals.json` approves (#4271).
+`docs/release/coding-runtime-npm-packages.json` records the OpenCode it carries (`opencodeVersion`)
+and how it is approved (`provenance`), and a selected package must be `compiled` and carry the
+version `portable-runtime-approvals.json` approves (#4271).

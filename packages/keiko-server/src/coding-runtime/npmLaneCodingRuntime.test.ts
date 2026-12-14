@@ -41,8 +41,15 @@ import {
 // A listed package root vanishes (or fails) between its existence check and its real path, the way
 // npm removes or replaces a copy while discovery enumerates the installed copies.
 const realpathFailures = vi.hoisted(() => new Map<string, string>());
+// A listed manifest stats as this error code (an install present but unreadable).
+const statFailures = vi.hoisted(() => new Map<string, string>());
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
+  const statSync = ((path: Parameters<typeof actual.statSync>[0], options?: unknown): unknown => {
+    const code = typeof path === "string" ? statFailures.get(path) : undefined;
+    if (code !== undefined) throw Object.assign(new Error(`${code}: stat failed`), { code });
+    return actual.statSync(path, options as never);
+  }) as typeof actual.statSync;
   const realpathSync = Object.assign(
     (path: Parameters<typeof actual.realpathSync>[0], options?: unknown): string => {
       const code = typeof path === "string" ? realpathFailures.get(path) : undefined;
@@ -51,7 +58,12 @@ vi.mock("node:fs", async (importOriginal) => {
     },
     { native: actual.realpathSync.native },
   );
-  return { ...actual, realpathSync, default: { ...actual, realpathSync } };
+  return {
+    ...actual,
+    realpathSync,
+    statSync,
+    default: { ...actual, realpathSync, statSync },
+  };
 });
 
 // A listed path reads as an I/O failure while its digest is taken (a permission error or a file
@@ -157,6 +169,7 @@ function discover(
 
 afterEach(() => {
   realpathFailures.clear();
+  statFailures.clear();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -551,6 +564,25 @@ describe("npm-lane OpenCode discovery", () => {
     } finally {
       realpathFailures.clear();
     }
+  });
+
+  // #4698 review: an unreadable manifest is a present install, not an absent package.
+  it("reports a copy whose manifest cannot be read and still judges the remaining copies", () => {
+    const install = globalInstall();
+    const nested = nestedDarwinCopy(install);
+    statFailures.set(join(nested, "package.json"), "EACCES");
+    const records: ServerDiagnosticRecord[] = [];
+    const discovery = discoverNpmLaneOpenCode({
+      env: install.env,
+      platform: "darwin",
+      arch: "arm64",
+      npmLaneApprovals: { "macos-arm64": install.approval },
+      diagnostics: { record: (record) => records.push(record) },
+      correlationId: "manifest-4698",
+    });
+    expect(discovery).toMatchObject({ outcome: "activated" });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ correlationId: "manifest-4698" });
   });
 
   // #4698 review: a digest says nothing about the mode; a copy that cannot start never runs.

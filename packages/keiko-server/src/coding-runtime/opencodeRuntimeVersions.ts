@@ -8,11 +8,11 @@
  * Beside the compiled pin, this process may hold runtimes admitted by an owner-signed approval
  * (#4679, `opencodeRuntimeAdmission.ts`): a newer OpenCode release whose admitted protocol surface
  * is the compiled pin's. Such a runtime answers to its own version on the wire and is treated, for
- * everything Keiko derived from the producer (persistence schema, tool schemas, retained
- * schedules), as the compiled pin it was qualified against.
+ * everything Keiko derived from the producer (persistence schema, tool schemas), as the compiled pin
+ * it was qualified against. A retained session still belongs only to the exact version that retained
+ * it (`retainedUnderRuntime`).
  */
 import {
-  OPENCODE_PINNED_VERSION,
   openCodeRuntimeVersionPin as compiledOpenCodeRuntimeVersionPin,
   type OpenCodeRuntimeVersionPin,
 } from "@oscharko-dev/keiko-contracts/runtime/opencode-runtime-pins";
@@ -66,9 +66,4 @@ export function isApprovedOpenCodeRuntimeVersion(version: unknown): version is s
  */
 export function openCodeContractVersion(version: string): string {
   return ADMITTED_RUNTIMES.get(version)?.qualifiedAgainst ?? version;
-}
-
-/** Whether `version` runs under the compiled pin's producer-derived contracts. */
-export function runsUnderPinnedContracts(version: string): boolean {
-  return openCodeContractVersion(version) === OPENCODE_PINNED_VERSION;
 }

@@ -80,6 +80,14 @@ export async function verifyDownloadedRuntime(entry, version, assetDir, deps = {
   if (receipt?.opencode?.version !== entry.opencodeVersion) {
     throw new Error(`${entry.target} receipt does not carry the pinned OpenCode version`);
   }
+  // The receipt names a signed approval exactly when the package carries one; the reviewed entry
+  // must say the same, or the release gate would treat a signed package as the build's own.
+  const receiptProvenance = receipt?.signedApproval === undefined ? "compiled" : "signed";
+  if (receiptProvenance !== entry.provenance) {
+    throw new Error(
+      `${entry.target} receipt is ${receiptProvenance}, but the reviewed entry is not`,
+    );
+  }
   return tarballPath;
 }
 

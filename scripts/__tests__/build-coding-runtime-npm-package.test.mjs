@@ -1270,6 +1270,7 @@ describe("windows-x64 package reproducibility", () => {
               "windows-x64": {
                 name,
                 opencodeVersion: catalogUpstreamVersion(),
+                provenance: "compiled",
                 tarball,
                 sizeBytes: bytes.length,
                 sha256: sha256Of(bytes),

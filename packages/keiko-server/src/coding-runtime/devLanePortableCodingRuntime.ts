@@ -42,6 +42,7 @@ import {
   isNewerOpenCodeVersion,
   npmLaneApprovalForPackage,
   settleSignedRuntimeAdmission,
+  type NpmLanePackageApproval,
   type OpenCodeRuntimeAdmissionRefusal,
   type SignedRuntimePackageVerdict,
 } from "./opencodeRuntimeAdmission.js";
@@ -233,17 +234,22 @@ export function discoverNpmLaneOpenCode(
   const log = input.activityLog ?? processServerLogSink();
   try {
     const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
-    const judged = packageRoots.map((packageRoot) =>
-      judgeNpmLaneRuntimePackage({
-        runtimeRoot: join(packageRoot, NPM_LANE_RUNTIME_DIR),
-        target,
-        compiled: approval,
-        log,
-        correlationId: input.correlationId,
-        diagnostics: input.diagnostics,
-        trustedKeys: input.runtimeApprovalTrustedKeys,
-        retiredTrees: input.npmLaneRetiredTrees,
-      }),
+    const judged = judgedInRankOrder(
+      packageRoots.map((packageRoot, nearness) =>
+        approvedCandidate(
+          {
+            runtimeRoot: join(packageRoot, NPM_LANE_RUNTIME_DIR),
+            target,
+            compiled: approval,
+            log,
+            correlationId: input.correlationId,
+            diagnostics: input.diagnostics,
+            trustedKeys: input.runtimeApprovalTrustedKeys,
+            retiredTrees: input.npmLaneRetiredTrees,
+          },
+          nearness,
+        ),
+      ),
     );
     const selected = selectedNpmLanePackage(judged);
     if (selected === undefined) return { outcome: "inactive" };
@@ -430,16 +436,18 @@ function npmLaneRuntimePackageRoots(
 
 /**
  * One lookup candidate's real package root, or none. Existence and the real path are two reads, so
- * npm may remove or replace a copy between them: a copy that vanished is simply not installed, and
- * any other failure is reported body-free while the remaining copies are still judged (#4698
- * review).
+ * npm may remove or replace a copy between them: a copy that is absent or vanished (`ENOENT`,
+ * `ENOTDIR`) is simply not installed, and any other failure, a permission error on the manifest
+ * included, is reported body-free while the remaining copies are still judged (#4698 review).
  */
 function installedPackageRoot(
   input: DevLaneOpenCodeDiscoveryInput,
   candidate: string,
 ): string | undefined {
   try {
-    if (!existsSync(join(candidate, "package.json"))) return undefined;
+    // A stat, not `existsSync`: an unreadable manifest is an install that is present but cannot be
+    // judged, which is evidence, never the same answer as a missing package (#4698 review).
+    statSync(join(candidate, "package.json"));
     return realpathSync(candidate);
   } catch (error) {
     if (!isNotFoundError(error)) reportDiscoveryFailure(input, error);
@@ -462,6 +470,13 @@ export interface NpmLanePackageJudgement {
   readonly signedPin: OpenCodeRuntimeVersionPin | undefined;
   /** The key whose signature held, taken from the bytes that were verified. */
   readonly signedKeyId?: string | undefined;
+  /** The digest of the approval document whose signature held. */
+  readonly approvalSha256?: string | undefined;
+  /**
+   * Whether the copy's payload was verified. A copy ranked below the one that runs is never read
+   * (`false`), so its outcome says nothing about its bytes.
+   */
+  readonly verified: boolean;
   /** Why an approval file the package carried does not hold; the compiled approval judged it. */
   readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
 }
@@ -479,6 +494,30 @@ export interface NpmLanePackageJudgementInput {
 }
 
 /**
+ * A package's approval, read and checked before any payload is hashed: the bounded approval file,
+ * its signature and its eligibility, which is what ranks the copy. `failed` is an approval step that
+ * threw; the copy is then judged refused without reading its payload.
+ */
+interface ApprovedCandidate {
+  readonly input: NpmLanePackageJudgementInput;
+  /** The copy's place in Node's lookup order: 0 is the nearest. */
+  readonly nearness: number;
+  readonly admitted: NpmLanePackageApproval | undefined;
+}
+
+function approvedCandidate(
+  input: NpmLanePackageJudgementInput,
+  nearness: number,
+): ApprovedCandidate {
+  try {
+    return { input, nearness, admitted: npmLaneApprovalForPackage(input) };
+  } catch (error) {
+    reportJudgementFailure(input, error);
+    return { input, nearness, admitted: undefined };
+  }
+}
+
+/**
  * The one admission of a runtime package, shared by discovery and the owner's publication check
  * (scripts/opencode-runtime-approval.mjs): the approval it carries (signed or compiled), then every
  * check the shipping build makes on the package — payload, license, SBOM, the secure-read helper
@@ -489,70 +528,106 @@ export interface NpmLanePackageJudgementInput {
 export function judgeNpmLaneRuntimePackage(
   input: NpmLanePackageJudgementInput,
 ): NpmLanePackageJudgement {
-  let signedPin: OpenCodeRuntimeVersionPin | undefined;
-  let approvalRefusal: OpenCodeRuntimeAdmissionRefusal | undefined;
+  return verifiedCandidate(approvedCandidate(input, 0));
+}
+
+/** The full verification of one ranked copy under the approval it was ranked by. */
+function verifiedCandidate(candidate: ApprovedCandidate): NpmLanePackageJudgement {
+  const { input, admitted } = candidate;
+  if (admitted === undefined) {
+    return { discovery: refused("payload-tampered"), signedPin: undefined, verified: true };
+  }
+  const identity = {
+    signedPin: admitted.signedPin,
+    signedKeyId: admitted.signedKeyId,
+    approvalSha256: admitted.approvalSha256,
+    approvalRefusal: admitted.approvalRefusal,
+  };
   try {
-    const admitted = npmLaneApprovalForPackage({
-      runtimeRoot: input.runtimeRoot,
-      target: input.target,
-      compiled: input.compiled,
-      log: input.log,
-      correlationId: input.correlationId,
-      diagnostics: input.diagnostics,
-      trustedKeys: input.trustedKeys,
-    });
-    ({ signedPin, approvalRefusal } = admitted);
     const discovery = discoverNpmLanePackage(
       input.runtimeRoot,
       input.target,
       admitted.approval,
       input.retiredTrees,
-      signedPin,
+      admitted.signedPin,
     );
-    return { discovery, signedPin, signedKeyId: admitted.signedKeyId, approvalRefusal };
+    return { discovery, ...identity, verified: true };
   } catch (error) {
-    emitServerDiagnostic(
-      input.diagnostics,
-      serverDiagnosticFromError({
-        correlationId: input.correlationId ?? randomUUID(),
-        operation: "coding.runtime.discover",
-        source: "coding.runtime.discovery",
-        error,
-        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-      }),
-    );
-    return { discovery: refused("payload-tampered"), signedPin, approvalRefusal };
+    reportJudgementFailure(input, error);
+    return { discovery: refused("payload-tampered"), ...identity, verified: true };
   }
 }
 
-function judgedVersion(judged: NpmLanePackageJudgement): string {
-  return judged.signedPin?.version ?? OPENCODE_PINNED_VERSION;
+function reportJudgementFailure(input: NpmLanePackageJudgementInput, error: unknown): void {
+  emitServerDiagnostic(
+    input.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: input.correlationId ?? randomUUID(),
+      operation: "coding.runtime.discover",
+      source: "coding.runtime.discovery",
+      error,
+      redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+    }),
+  );
+}
+
+function candidateVersion(candidate: ApprovedCandidate): string {
+  return candidate.admitted?.signedPin?.version ?? OPENCODE_PINNED_VERSION;
 }
 
 /**
- * The copy that runs: among the copies that verified completely, the newest OpenCode release (the
- * nearest one on a tie); without any, the nearest copy's refusal. Only verified copies compete, so
- * a planted copy can never displace a verified one, and a verified newer copy is never shadowed by
- * the older release npm keeps beside Keiko.
+ * Every copy judged in rank order: the newest OpenCode release its approval names first, the
+ * nearest copy on a tie. Copies are fully verified (payload, license, SBOM, helper, supervisor)
+ * only until one verifies completely; every copy ranked below it is left unread and recorded as
+ * `verified: false` (#4698 review: startup no longer hashes the payload tree of every installed
+ * copy). Ranking uses only the authenticated approval, so a planted copy can rank first but never
+ * run: it fails its own verification and the next copy is judged.
+ */
+function judgedInRankOrder(
+  candidates: readonly ApprovedCandidate[],
+): readonly (NpmLanePackageJudgement & { readonly nearness: number })[] {
+  const ranked = [...candidates].sort(
+    (left, right) =>
+      Number(isNewerOpenCodeVersion(candidateVersion(right), candidateVersion(left))) -
+        Number(isNewerOpenCodeVersion(candidateVersion(left), candidateVersion(right))) ||
+      left.nearness - right.nearness,
+  );
+  const judged: (NpmLanePackageJudgement & { readonly nearness: number })[] = [];
+  let running = false;
+  for (const candidate of ranked) {
+    if (running) {
+      judged.push({
+        discovery: refused("payload-unapproved"),
+        signedPin: candidate.admitted?.signedPin,
+        signedKeyId: candidate.admitted?.signedKeyId,
+        approvalSha256: candidate.admitted?.approvalSha256,
+        verified: false,
+        nearness: candidate.nearness,
+      });
+      continue;
+    }
+    const verified = verifiedCandidate(candidate);
+    running = verified.discovery.outcome === "activated";
+    judged.push({ ...verified, nearness: candidate.nearness });
+  }
+  return judged;
+}
+
+/**
+ * The copy that runs: the first in rank order that verified completely; without any, the nearest
+ * copy's refusal. Only verified copies run, so a planted copy can never displace a verified one,
+ * and a verified newer copy is never shadowed by the older release npm keeps beside Keiko.
  */
 function selectedNpmLanePackage(
-  judged: readonly NpmLanePackageJudgement[],
+  judged: readonly (NpmLanePackageJudgement & { readonly nearness: number })[],
 ): NpmLanePackageJudgement | undefined {
-  let selected: NpmLanePackageJudgement | undefined;
-  for (const candidate of judged) {
-    if (candidate.discovery.outcome !== "activated") continue;
-    if (
-      selected === undefined ||
-      isNewerOpenCodeVersion(judgedVersion(candidate), judgedVersion(selected))
-    ) {
-      selected = candidate;
-    }
-  }
-  return selected ?? judged[0];
+  const running = judged.find((candidate) => candidate.discovery.outcome === "activated");
+  if (running !== undefined) return running;
+  return [...judged].sort((left, right) => left.nearness - right.nearness)[0];
 }
 
 // Only the copy that runs makes its signed version approved; every other signed copy is recorded
-// with why it does not run.
+// with its own verdict and, when its signature held, the key and approval that verdict is about.
 function settleSignedAdmissions(
   judged: readonly NpmLanePackageJudgement[],
   selected: NpmLanePackageJudgement,
@@ -566,6 +641,9 @@ function settleSignedAdmissions(
       correlationId,
       pin: candidate.signedPin,
       verdict: signedVerdict(candidate, selected),
+      ...(candidate.signedKeyId === undefined || candidate.approvalSha256 === undefined
+        ? {}
+        : { approval: { keyId: candidate.signedKeyId, sha256: candidate.approvalSha256 } }),
     });
   }
 }
@@ -574,6 +652,7 @@ function signedVerdict(
   candidate: NpmLanePackageJudgement,
   selected: NpmLanePackageJudgement,
 ): SignedRuntimePackageVerdict {
+  if (!candidate.verified) return "superseded";
   if (candidate.discovery.outcome !== "activated") return "unverified";
   return candidate === selected ? "selected" : "superseded";
 }

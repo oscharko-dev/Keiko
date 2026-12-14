@@ -14,10 +14,11 @@ const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 const ARM = "@oscharko-dev/keiko-coding-runtime-darwin-arm64";
 const X64 = "@oscharko-dev/keiko-coding-runtime-darwin-x64";
 
-function entry(name, version, opencodeVersion) {
+function entry(name, version, opencodeVersion, provenance = "compiled") {
   return {
     name,
     opencodeVersion,
+    provenance,
     tarball: `${name.slice(1).replace("/", "-")}-${version}.tgz`,
     sizeBytes: 1,
     sha256: "a".repeat(64),
@@ -25,13 +26,13 @@ function entry(name, version, opencodeVersion) {
   };
 }
 
-function document(version, opencodeVersion) {
+function document(version, opencodeVersion, provenance = "compiled") {
   return {
     schemaVersion: 1,
     releases: {
       [version]: {
-        "macos-arm64": entry(ARM, version, opencodeVersion),
-        "macos-x64": entry(X64, version, opencodeVersion),
+        "macos-arm64": entry(ARM, version, opencodeVersion, provenance),
+        "macos-x64": entry(X64, version, opencodeVersion, provenance),
       },
     },
   };
@@ -58,6 +59,26 @@ describe("selected coding-runtime release gate", () => {
     expect(failures).toHaveLength(2);
     expect(failures[0]).toContain(`${ARM}@1.1.4 carries OpenCode 2.1.4`);
     expect(failures[1]).toContain(`${X64}@1.1.4 carries OpenCode 2.1.4`);
+  });
+
+  // #4698 review: a signed package carries an OpenCode approved against an earlier pin, with that
+  // pin's helper and supervisor, so a release never selects one even where the version matches.
+  it("refuses a selected signed runtime package that carries the approved OpenCode", () => {
+    const failures = selectedCodingRuntimeFailures(
+      manifest("1.1.5"),
+      document("1.1.5", "2.2.5", "signed"),
+      "2.2.5",
+    );
+    expect(failures).toHaveLength(2);
+    for (const failure of failures) expect(failure).toContain("is a signed runtime package");
+  });
+
+  it("refuses a reviewed entry without a known provenance as malformed", () => {
+    for (const provenance of [undefined, "", "unsigned"]) {
+      const reviewed = document("1.1.5", "2.2.5");
+      reviewed.releases["1.1.5"]["macos-arm64"].provenance = provenance;
+      expect(() => reviewedRelease(reviewed, "1.1.5")).toThrow("malformed");
+    }
   });
 
   // #4679: the OpenCode 2.5.1 pin lands before runtime 1.1.10 is published and selected, so a

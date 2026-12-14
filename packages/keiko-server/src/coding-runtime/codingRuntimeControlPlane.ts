@@ -367,6 +367,7 @@ function scheduledWakesField(
   if (input.runtimeHost === undefined || store === undefined) return {};
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => store,
+    runtimeVersion: input.runtimeVersion?.opencode,
     host: wakeHostBesideOtherWorkbenches(orchestrator.scheduledWakeHost(), input),
     activityLog: input.activityLog,
   });

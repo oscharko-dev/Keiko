@@ -5374,6 +5374,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
     const prompts = run.gateway.requests.length;
     const wakes = new CodingScheduledWakes({
       store: (): typeof store => store,
+      runtimeVersion: OPENCODE_PINNED_VERSION,
       activityLog: sink,
       host: wakeHost(run, sink, seen),
     });

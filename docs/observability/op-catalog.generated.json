@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c405f22882198b0bdb0826002da2a5fc776c2adb430514999afd2b309e74b968",
+    "catalogDigest": "00b13119d1ddfce1e4ef502ea4032f410d6c9498e3f611d3c2cbbdc386ad765e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -19639,8 +19639,8 @@
         "failureClasses": ["coding-runtime-scheduled-wake"],
         "proofIds": ["coding-runtime.schedule.control.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:242",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:437"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:247",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:442"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -19848,8 +19848,8 @@
         "failureClasses": ["coding-runtime-scheduled-wake"],
         "proofIds": ["coding-runtime.schedule.wake.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:163",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:363"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:168",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:368"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -20124,6 +20124,18 @@
               "package-unverified",
               "package-superseded"
             ]
+          },
+          "keyId": {
+            "type": "string",
+            "dataClass": "digest",
+            "required": false,
+            "maxLength": 64
+          },
+          "approvalSha256": {
+            "type": "string",
+            "dataClass": "digest",
+            "required": false,
+            "maxLength": 64
           }
         },
         "causal": "correlation",
@@ -20138,8 +20150,8 @@
         "failureClasses": ["coding-runtime-signed-admission"],
         "proofIds": ["coding-runtime.signed-runtime-admission.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:61",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:99"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:62",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:112"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -64823,7 +64835,7 @@
         "requiredProofOperations": ["coding-runtime.signed-runtime-admission"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["coding-runtime.signed-runtime-admission"],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -96636,6 +96648,18 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "approvalSha256",
+                  "type": "string",
+                  "dataClass": "digest",
+                  "required": false
+                },
+                {
+                  "name": "keyId",
+                  "type": "string",
+                  "dataClass": "digest",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -96648,7 +96672,7 @@
                   "required": false
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -143944,7 +143968,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7918",
+      "site": "packages/keiko-server/src/deps.ts:7921",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144671,7 +144695,7 @@
     {
       "op": "coding-runtime.schedule.control",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:245",
+      "site": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:250",
       "package": "keiko-server"
     },
     {
@@ -144683,7 +144707,7 @@
     {
       "op": "coding-runtime.schedule.wake",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:166",
+      "site": "packages/keiko-server/src/coding-runtime/codingScheduledWakes.ts:171",
       "package": "keiko-server"
     },
     {
@@ -144701,14 +144725,14 @@
     {
       "op": "coding-runtime.signed-runtime-admission",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:327",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:343",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.signed-runtime-admission",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:64",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:65",
       "package": "keiko-server"
     },
     {
@@ -145111,21 +145135,21 @@
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:259",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:265",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:359",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:365",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:518",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:566",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145593,7 +145617,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8564",
+      "site": "packages/keiko-server/src/deps.ts:8567",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

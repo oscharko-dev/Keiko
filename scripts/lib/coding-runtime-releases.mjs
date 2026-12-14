@@ -8,6 +8,13 @@ const CODING_RUNTIME_PACKAGE_PREFIX = "@oscharko-dev/keiko-coding-runtime-";
 const VERSION = /^\d+\.\d+\.\d+$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/u;
+/**
+ * How a reviewed package's OpenCode is approved: `compiled` carries the pin its Keiko build compiled
+ * in; `signed` carries a newer release admitted by an owner-signed approval qualified against an
+ * earlier pin (docs/coding-runtime/opencode-upgrade.md). The publisher checks it against the
+ * package's receipt, and a Keiko release selects only `compiled` packages.
+ */
+export const CODING_RUNTIME_PROVENANCES = Object.freeze(["compiled", "signed"]);
 
 function hasPinnedBytes(entry) {
   return (
@@ -23,7 +30,8 @@ function checkedEntry(target, entry, version) {
     typeof entry?.name === "string" &&
     entry.tarball === `${entry.name.slice(1).replace("/", "-")}-${version}.tgz` &&
     hasPinnedBytes(entry) &&
-    VERSION.test(entry.opencodeVersion ?? "");
+    VERSION.test(entry.opencodeVersion ?? "") &&
+    CODING_RUNTIME_PROVENANCES.includes(entry.provenance);
   if (!valid) throw new TypeError(`reviewed ${target} entry for ${version} is malformed`);
   return { target, ...entry };
 }
@@ -42,7 +50,8 @@ export function reviewedRelease(document, version) {
  * runtime packages its manifest pins, not the OpenCode the checkout approves, so a release cut
  * after an OpenCode upgrade but before the new runtime packages are published and selected would
  * ship the previous engine to every npm installation without a word. Every pinned runtime package
- * must be a reviewed version that carries the currently approved OpenCode. Returns the failures.
+ * must be a reviewed, compiled version that carries the currently approved OpenCode. Returns the
+ * failures.
  */
 export function selectedCodingRuntimeFailures(rootManifest, document, currentOpenCodeVersion) {
   const failures = [];
@@ -60,6 +69,14 @@ export function selectedCodingRuntimeFailures(rootManifest, document, currentOpe
     }
     if (entry === undefined) {
       failures.push(`${name}@${version} is not a reviewed runtime package`);
+    } else if (entry.provenance !== "compiled") {
+      // A signed package's approval is qualified against an earlier pin, and its helper and
+      // supervisor are that pin's; a release that pins it could fail its own compiled pins even
+      // where the OpenCode version matches (#4698 review).
+      failures.push(
+        `${name}@${version} is a signed runtime package: a release pins only a package that ` +
+          "carries its build's own compiled OpenCode (docs/coding-runtime/opencode-upgrade.md)",
+      );
     } else if (entry.opencodeVersion !== currentOpenCodeVersion) {
       failures.push(
         `${name}@${version} carries OpenCode ${entry.opencodeVersion}, but this release approves ` +

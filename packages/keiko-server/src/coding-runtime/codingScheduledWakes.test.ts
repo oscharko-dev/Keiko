@@ -44,7 +44,7 @@ import {
   type ScheduledWakeWorkbench,
 } from "./codingScheduledWakes.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
-import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
+import { listRetainedSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import { wakeHostBesideOtherWorkbenches } from "./codingRuntimeControlPlane.js";
 import {
@@ -155,7 +155,10 @@ function scriptedHost(
   };
 }
 
-function harness(): Harness {
+function harness(
+  options: { readonly runtimeVersion: string | undefined } = { runtimeVersion: VERSION },
+): Harness {
+  const { runtimeVersion } = options;
   const root = mkdtempSync(join(tmpdir(), "keiko-scheduled-wakes-"));
   roots.push(root);
   mkdirSync(join(root, "run"));
@@ -202,6 +205,7 @@ function harness(): Harness {
   };
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => store,
+    runtimeVersion,
     activityLog: sink,
     now: (): number => clock.value,
     host: scriptedHost(state, starts),
@@ -291,6 +295,7 @@ function pendingStartHarness(): PendingStartHarness {
   let movePrimary = false;
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => h.store,
+    runtimeVersion: VERSION,
     activityLog: h.sink,
     now: (): number => h.clock.value,
     host: {
@@ -370,6 +375,7 @@ describe("process-wide scheduled wakes", () => {
     };
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host,
@@ -488,6 +494,7 @@ describe("process-wide scheduled wakes", () => {
     }));
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: {
@@ -549,6 +556,7 @@ describe("process-wide scheduled wakes", () => {
     );
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: {
@@ -641,6 +649,7 @@ describe("process-wide scheduled wakes", () => {
     h.retain([{ id: "aut_peer", dueAt: NOW + MIN_WAKE_INTERVAL_MS }], "governed-assist", PEER_TASK);
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       now: (): number => h.clock.value,
       host,
     });
@@ -677,6 +686,7 @@ describe("process-wide scheduled wakes", () => {
     };
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host,
@@ -725,6 +735,7 @@ describe("process-wide scheduled wakes", () => {
     };
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host,
@@ -880,6 +891,7 @@ describe("process-wide scheduled wakes", () => {
     let recovering = true;
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: scriptedHost(h.state, h.starts, { recoveryPending: (): boolean => recovering }),
@@ -991,6 +1003,7 @@ async function openScheduleRoutes(
   const store = createInMemoryUiStore();
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => h.store,
+    runtimeVersion: VERSION,
     activityLog: h.sink,
     host,
     taskAdmissionPending,
@@ -1074,6 +1087,22 @@ describe("waking a task when its schedule is due", () => {
     expect(h.sink.events).toEqual([]);
   });
 
+  // #4698 review: a routine signed update from A to B must never wake A's entry, because the
+  // checkout under B refuses and removes it before the wake could run its scheduled work.
+  it("starts no wake for an entry retained under another activated runtime, and keeps the entry", async () => {
+    for (const runtimeVersion of [`${VERSION}-signed-b`, undefined]) {
+      const h = harness({ runtimeVersion });
+      h.retain([{ id: "aut_a", dueAt: NOW - 5_000 }]);
+
+      await h.wakes.tick();
+
+      expect(h.starts).toEqual([]);
+      expect(listRetainedSchedules(h.store, TASK, VERSION)?.schedules).toMatchObject([
+        { id: "aut_a" },
+      ]);
+    }
+  });
+
   it("starts the earliest due schedule's wake with its prompt and consent, and records it", async () => {
     const h = harness();
     h.retain([
@@ -1154,6 +1183,7 @@ describe("waking a task when its schedule is due", () => {
     } as never);
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: slotZero,
@@ -1394,6 +1424,7 @@ describe("waking a task when its schedule is due", () => {
     h.state.next = { ok: true, runId: "run-wake-3", mode: "governed-assist" };
     const failing = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: scriptedHost(h.state, [], {
@@ -1471,6 +1502,7 @@ describe("waking a task when its schedule is due", () => {
     });
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => damaged,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: scriptedHost(h.state, []),
@@ -1760,6 +1792,7 @@ describe("listing and controlling a task's schedules", () => {
     let failing = false;
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: scriptedHost(h.state, h.starts, {
@@ -1799,6 +1832,7 @@ describe("listing and controlling a task's schedules", () => {
     const h = harness();
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: scriptedHost(h.state, h.starts, {
@@ -1848,6 +1882,7 @@ describe("listing and controlling a task's schedules", () => {
     };
     const failing = new CodingScheduledWakes({
       store: (): RetainedSessionStore => store,
+      runtimeVersion: VERSION,
       activityLog: h.sink,
       host: scriptedHost(h.state, []),
     });

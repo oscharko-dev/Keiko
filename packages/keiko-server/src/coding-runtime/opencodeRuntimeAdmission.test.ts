@@ -47,7 +47,6 @@ import {
   isApprovedOpenCodeRuntimeVersion,
   openCodeContractVersion,
   openCodeRuntimeVersionPin,
-  runsUnderPinnedContracts,
 } from "./opencodeRuntimeVersions.js";
 
 // Lets a test make the helper's hashing throw mid-verification; every other read is the real one.
@@ -251,7 +250,6 @@ describe("owner-signed OpenCode runtime admission", () => {
         openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION)?.decidesNestedEffects,
     });
     expect(openCodeContractVersion(NEWER_VERSION)).toBe(OPENCODE_PINNED_VERSION);
-    expect(runsUnderPinnedContracts(NEWER_VERSION)).toBe(true);
     expect(admissionLines(log)).toMatchObject([
       { correlationId: "discover-1", outcome: "admitted" },
     ]);
@@ -268,7 +266,6 @@ describe("owner-signed OpenCode runtime admission", () => {
     expect(admissionLines(log)).toEqual([]);
     expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
     expect(openCodeContractVersion(NEWER_VERSION)).toBe(NEWER_VERSION);
-    expect(runsUnderPinnedContracts(NEWER_VERSION)).toBe(false);
   });
 
   it("refuses the bytes when the signed digests do not match the package", () => {
@@ -375,6 +372,41 @@ describe("owner-signed OpenCode runtime admission", () => {
         expect.objectContaining({ outcome: "refused", reason: "package-superseded" }),
       ]),
     );
+  });
+
+  // #4698 review: copies are ranked by their authenticated approval and verified only until one
+  // runs, so a copy ranked below it is never read; each verdict names the approval it is about.
+  it("never reads a copy ranked below the one that runs, and names each verdict's approval", () => {
+    const signer = owner();
+    const target = install();
+    nestedCopy(target, NEWER_EXECUTABLE);
+    const nestedApproval = join(
+      dirname(dirname(dirname(target.env.KEIKO_CLI_BIN_PATH ?? ""))),
+      "node_modules",
+      "@oscharko-dev",
+      PACKAGE_NAME.split("/")[1] ?? "",
+      "runtime",
+      OPENCODE_RUNTIME_APPROVAL_FILE,
+    );
+    write(nestedApproval, JSON.stringify(signed(signer.privateKeyPem)));
+    placeApproval(target, signed(signer.privateKeyPem));
+    // The lower-ranked copy's payload no longer verifies; it must not matter, and is not read.
+    write(join(target.runtimeRoot, "opencode-compatible", "planted.txt"), "planted");
+    const log = createBufferedServerLogSink();
+    expect(discover(target, [signer.key], log).outcome).toBe("activated");
+    const lines = admissionLines(log);
+    expect(lines).toEqual([
+      expect.objectContaining({ outcome: "admitted", keyId: signer.key.keyId }),
+      expect.objectContaining({
+        outcome: "refused",
+        reason: "package-superseded",
+        keyId: signer.key.keyId,
+      }),
+    ]);
+    for (const line of lines) {
+      const { approvalSha256 } = line as { readonly approvalSha256?: unknown };
+      expect(approvalSha256).toMatch(/^[a-f0-9]{64}$/u);
+    }
   });
 
   it("keeps a signed version approved only while the latest discovery verifies its package", () => {

@@ -53,6 +53,7 @@ function pinned(assetDir, target, bytes) {
   return {
     name,
     opencodeVersion: OPENCODE,
+    provenance: "compiled",
     tarball,
     sizeBytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -94,6 +95,8 @@ describe("coding-runtime package publisher", () => {
       { ...entry, sizeBytes: 0 },
       { ...entry, opencodeVersion: undefined },
       { ...entry, opencodeVersion: "latest" },
+      { ...entry, provenance: undefined },
+      { ...entry, provenance: "unsigned" },
     ]) {
       const releases = { [VERSION]: { "macos-arm64": broken } };
       expect(() => reviewedRelease({ schemaVersion: 1, releases }, VERSION)).toThrow("malformed");
@@ -155,6 +158,26 @@ describe("coding-runtime package publisher", () => {
         verifyCandidate: vi.fn(() => Promise.resolve()),
       }),
     ).rejects.toThrow("does not carry the pinned OpenCode version");
+  });
+
+  // #4698 review: the reviewed entry's provenance must match what the package's receipt proves.
+  it("refuses a verified tarball whose receipt and reviewed entry disagree on a signed approval", async () => {
+    const deps = { run: vi.fn(), verifyCandidate: vi.fn(() => Promise.resolve()) };
+    const assetDir = scratch();
+    const entry = { target: "macos-arm64", ...pinned(assetDir, "macos-arm64", Buffer.from("a")) };
+    await expect(
+      verifyDownloadedRuntime({ ...entry, provenance: "signed" }, VERSION, assetDir, deps),
+    ).rejects.toThrow("receipt is compiled, but the reviewed entry is not");
+    writeFileSync(
+      join(assetDir, receiptAssetName(entry.tarball)),
+      `${JSON.stringify({ opencode: { version: OPENCODE }, signedApproval: { keyId: "k" } })}\n`,
+    );
+    await expect(verifyDownloadedRuntime(entry, VERSION, assetDir, deps)).rejects.toThrow(
+      "receipt is signed, but the reviewed entry is not",
+    );
+    await expect(
+      verifyDownloadedRuntime({ ...entry, provenance: "signed" }, VERSION, assetDir, deps),
+    ).resolves.toBe(join(assetDir, entry.tarball));
   });
 
   it("answers what npm holds, nothing for an unpublished version, and fails on anything else", () => {

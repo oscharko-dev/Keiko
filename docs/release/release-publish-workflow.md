@@ -580,9 +580,10 @@ publishes only reviewed bytes.
 
 1. Pin the release. A reviewed change adds the version to
    `docs/release/coding-runtime-npm-packages.json`: for each target, the package name, the OpenCode
-   version it carries (`opencodeVersion`), the tarball name, its size, SHA-256 and npm integrity, all
-   from the `--pack` receipt. Only a change merged to `dev` extends this file. The publisher refuses a
-   tarball whose verified receipt names another OpenCode than its pin.
+   version it carries (`opencodeVersion`), its `provenance` (`compiled`, or `signed` when the receipt
+   names a `signedApproval`), the tarball name, its size, SHA-256 and npm integrity, all from the
+   `--pack` receipt. Only a change merged to `dev` extends this file. The publisher refuses a tarball
+   whose verified receipt names another OpenCode than its pin or another provenance than its entry.
 2. Attach the bytes. Create the GitHub prerelease `coding-runtime-<version>` (never marked latest)
    and upload the tarball of every target of the version and its receipt, each receipt renamed to
    `<tarball without .tgz>.receipt.json` (the name the publisher's `receiptAssetName` resolves).
