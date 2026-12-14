@@ -743,6 +743,7 @@ function gitDeliverySyncBody(input: GitDeliverySyncInput): string {
     ...(input.remote === undefined ? {} : { remote: input.remote }),
     ...(input.approval === undefined ? {} : { approval: input.approval }),
     ...(input.userInitiated === true ? { userInitiated: true } : {}),
+    ...(input.pullTarget === undefined ? {} : { pullTarget: input.pullTarget }),
   });
 }
 

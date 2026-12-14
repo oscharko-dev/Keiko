@@ -6,7 +6,10 @@ import {
   encodeControlPacket,
   validResponsePayloadLength,
 } from "./nativeRuntimeProcessProtocol.js";
-import type { RuntimeProcessTree } from "./runtimeProcessSupervisor.js";
+import type {
+  NativeRuntimeResourceLimitReason,
+  RuntimeProcessTree,
+} from "./runtimeProcessSupervisor.js";
 
 export interface NativeRuntimeHelperProcess {
   readonly stdin: Writable;
@@ -137,6 +140,13 @@ export interface NativeRuntimeTreeObserver {
 
 // A confined Windows launch response carries the sweeps' four counts; every other launch is empty.
 const LAUNCH_SWEEP_BYTES = 16;
+const REAP_PROOF_BYTES = 8;
+const RESOURCE_REAP_PROOF_BYTES = 12;
+const RESOURCE_REAP_REASONS: ReadonlyMap<number, NativeRuntimeResourceLimitReason> = new Map([
+  [1, "native-memory-bound"],
+  [2, "native-process-bound"],
+  [3, "native-resource-monitor-unavailable"],
+]);
 
 export class NativeRuntimeTree implements RuntimeProcessTree {
   public readonly treeId: string;
@@ -151,6 +161,7 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   private launched = false;
   private ended = false;
   private refusal: string | undefined;
+  private resourceLimit: NativeRuntimeResourceLimitReason | undefined;
   private rootExit: number | undefined;
   // The helper exited but its control pipe has not closed yet: a proof may still arrive.
   private draining = false;
@@ -252,14 +263,31 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
       this.launched = true;
       return;
     }
-    if (kind === 2 && packet.length === RESPONSE_HEADER_BYTES + 8) {
-      this.acceptRootExit(packet.readUInt32LE(RESPONSE_HEADER_BYTES));
-      this.proved = packet.readUInt32LE(RESPONSE_HEADER_BYTES + 4) === 0;
-      if (this.proved) this.resolveProofWaiters(true);
-      return;
-    }
+    if (kind === 2 && this.acceptReapPacket(packet.subarray(RESPONSE_HEADER_BYTES))) return;
     if (kind === 3 && packet.length === RESPONSE_HEADER_BYTES + 2) this.acceptRefusal(packet);
     this.finish(null);
+  }
+
+  private acceptReapPacket(payload: Buffer): boolean {
+    if (payload.length !== REAP_PROOF_BYTES && payload.length !== RESOURCE_REAP_PROOF_BYTES)
+      return false;
+    const activeProcesses = payload.readUInt32LE(4);
+    if (payload.length === RESOURCE_REAP_PROOF_BYTES) {
+      const reason = RESOURCE_REAP_REASONS.get(payload.readUInt32LE(REAP_PROOF_BYTES));
+      if (
+        this.supervisor === "linux" ||
+        !this.launched ||
+        this.proved ||
+        activeProcesses !== 0 ||
+        reason === undefined
+      )
+        return false;
+      this.resourceLimit = reason;
+    }
+    this.acceptRootExit(payload.readUInt32LE(0));
+    this.proved = activeProcesses === 0;
+    if (this.proved) this.resolveProofWaiters(true);
+    return true;
   }
 
   private acceptRefusal(packet: Buffer): void {
@@ -302,6 +330,10 @@ export class NativeRuntimeTree implements RuntimeProcessTree {
   /** The closed step at which the supervisor refused the tree, when it said so (#4068). */
   public failureReason(): string | undefined {
     return this.refusal;
+  }
+
+  public resourceLimitReason(): NativeRuntimeResourceLimitReason | undefined {
+    return this.resourceLimit;
   }
 
   private finish(code: number | null, awaitControlDrain = false): void {

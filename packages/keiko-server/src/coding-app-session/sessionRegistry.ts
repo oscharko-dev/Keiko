@@ -12,6 +12,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { MAX_TIMER_DELAY_MS } from "../abort-race.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { isBrowserApprovalId } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 
@@ -27,6 +28,13 @@ export interface AppSession {
   readonly issuedAtMs: number;
   readonly lastSeenAtMs: number;
   readonly rotationCount: number;
+}
+
+/** A proof generation stays usable only until its registry entry or hard deadline ends. */
+export interface SessionAdmissionAuthority {
+  readonly ownerId: string;
+  readonly signal: AbortSignal;
+  readonly isCurrent: () => boolean;
 }
 
 export const SESSION_PROOF_REFUSAL_REASONS = [
@@ -102,6 +110,10 @@ export interface SessionRegistry {
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
   ) => (() => void) | undefined;
+  readonly observeAdmissionAuthority: (
+    cookieToken: string | undefined,
+    observation?: SessionProofObservation,
+  ) => SessionAdmissionAuthority | undefined;
   /** Approval retries defer atomically while a browser operation still owns its current bearer. */
   readonly rotate: (
     sessionId: string,
@@ -161,6 +173,7 @@ interface StoredSession {
   activeOperationCount: number;
   readonly rotationCount: number;
   readonly approval?: SessionApprovalBinding;
+  admission?: AbortController | undefined;
 }
 
 interface SessionIssue {
@@ -411,9 +424,17 @@ function expireStoredSession(state: RegistryState, stored: StoredSession, nowMs:
     nowMs >= stored.approval.expiresAtMs
   )
     return expireApprovalSessions(state, nowMs);
-  const expired = state.sessions.delete(stored.sessionId) ? 1 : 0;
+  const expired = endSession(state, stored.sessionId) ? 1 : 0;
   recordObservedExpiry(state, expired, expiryReason(state, stored, nowMs));
   return expired;
+}
+
+function endSession(state: RegistryState, sessionId: string): boolean {
+  const stored = state.sessions.get(sessionId);
+  if (stored === undefined) return false;
+  state.sessions.delete(sessionId);
+  stored.admission?.abort();
+  return true;
 }
 
 function expiryReason(state: RegistryState, stored: StoredSession, nowMs: number): ExpiryReason {
@@ -444,7 +465,7 @@ function evictOldestIfFull(state: RegistryState): NonNullable<SessionMint["capac
   for (const stored of inactive.length > 0 ? inactive : candidates) {
     if (oldest === undefined || stored.lastSeenAtMs < oldest.lastSeenAtMs) oldest = stored;
   }
-  if (oldest !== undefined) state.sessions.delete(oldest.sessionId);
+  if (oldest !== undefined) endSession(state, oldest.sessionId);
   return { expiredSessionCount, evictedSessionClass: inactive.length > 0 ? "inactive" : "active" };
 }
 
@@ -456,7 +477,9 @@ function storeSession(state: RegistryState, issue: SessionIssue): SessionMint {
     activeOperationCount: issue.activeOperationCount ?? 0,
     ...(issue.approval === undefined ? {} : { approval: { ...issue.approval } }),
   };
+  const previous = state.sessions.get(issue.sessionId);
   state.sessions.set(issue.sessionId, stored);
+  previous?.admission?.abort();
   return { session: describe(stored), cookieToken: `${issue.sessionId}.${secret}` };
 }
 
@@ -594,6 +617,59 @@ function inspectOwnedSession(state: RegistryState, sessionId: string): AppSessio
   return describe(stored);
 }
 
+function sessionAdmissionDeadline(state: RegistryState, stored: StoredSession): number {
+  const lifetime = stored.issuedAtMs + state.absoluteTtlMs;
+  return Math.min(lifetime, stored.approval?.expiresAtMs ?? lifetime);
+}
+
+function admissionStillCurrent(state: RegistryState, stored: StoredSession): boolean {
+  const current = inspectOwnedSession(state, stored.sessionId);
+  return current !== undefined && state.sessions.get(stored.sessionId) === stored;
+}
+
+function observeAdmissionTermination(state: RegistryState, stored: StoredSession): AbortController {
+  const controller = new AbortController();
+  const deadline = sessionAdmissionDeadline(state, stored);
+  // One deadline timer per observed generation. The launch still proves authority synchronously,
+  // so a delayed timer cannot authorize native startup after expiry.
+  let timer: ReturnType<typeof setTimeout>;
+  const checkDeadline = (): void => {
+    const remaining = deadline - state.now();
+    if (!Number.isFinite(remaining) || remaining <= 0 || !admissionStillCurrent(state, stored)) {
+      controller.abort();
+      return;
+    }
+    const delay = Math.max(1, Math.min(MAX_TIMER_DELAY_MS, Math.ceil(remaining)));
+    timer = setTimeout(checkDeadline, delay);
+    timer.unref();
+  };
+  controller.signal.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(timer);
+    },
+    { once: true },
+  );
+  checkDeadline();
+  return controller;
+}
+
+function observeAdmissionAuthority(
+  state: RegistryState,
+  cookieToken: string | undefined,
+  observation: SessionProofObservation | undefined,
+): SessionAdmissionAuthority | undefined {
+  const verified = verifySession(state, cookieToken, false, observation);
+  const stored = verified === undefined ? undefined : state.sessions.get(verified.sessionId);
+  if (stored === undefined) return undefined;
+  const controller = (stored.admission ??= observeAdmissionTermination(state, stored));
+  return {
+    ownerId: stored.sessionId,
+    signal: controller.signal,
+    isCurrent: () => !controller.signal.aborted && admissionStillCurrent(state, stored),
+  };
+}
+
 function rotateSession(
   state: RegistryState,
   sessionId: string,
@@ -693,6 +769,8 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
       verifyForCookieRepair(state, cookieToken, observation),
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
       beginSessionOperation(state, cookieToken, observation),
+    observeAdmissionAuthority: (cookieToken, observation) =>
+      observeAdmissionAuthority(state, cookieToken, observation),
     rotate: (sessionId, options): SessionMint | undefined =>
       rotateSession(
         state,
@@ -701,7 +779,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
         options?.correlationId ?? UNKNOWN_CORRELATION_ID,
       ),
     revoke: (sessionId: string): void => {
-      state.sessions.delete(sessionId);
+      endSession(state, sessionId);
     },
     revokeApproval: (approvalId: string): number => revokeApprovalSessions(state, approvalId),
     expireApprovalsAt: (observedAtMs: number): number =>
@@ -717,7 +795,7 @@ function expireApprovalSessions(state: RegistryState, observedAtMs: number): num
   let expired = 0;
   for (const session of state.sessions.values()) {
     if (session.approval === undefined || observedAtMs < session.approval.expiresAtMs) continue;
-    state.sessions.delete(session.sessionId);
+    endSession(state, session.sessionId);
     expired += 1;
   }
   recordObservedExpiry(state, expired, "approval");
@@ -729,7 +807,7 @@ function revokeApprovalSessions(state: RegistryState, approvalId: string): numbe
   let revoked = 0;
   for (const session of state.sessions.values()) {
     if (session.approval?.approvalId !== approvalId) continue;
-    state.sessions.delete(session.sessionId);
+    endSession(state, session.sessionId);
     revoked += 1;
   }
   return revoked;

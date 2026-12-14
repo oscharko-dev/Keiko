@@ -67,14 +67,15 @@ static int fixture_close(int descriptor) { (void)descriptor; return 0; }
 static int monitor_connect(void) { return 42; }
 static int monitor_request(int descriptor, uint16_t kind, const char *handle) {
   (void)descriptor; (void)handle;
-  if (kind == KEIKO_MONITOR_STOP) stops++;
+  if (kind != KEIKO_MONITOR_STOP) return kind == KEIKO_MONITOR_ARM_BOUNDED;
+  stops++;
   return 1;
 }
 
 static int monitor_reply(int descriptor, struct keiko_monitor_reply *reply) {
   (void)descriptor;
   if (scenario == 6 && replies != 0) return 0;
-  reply->kind = replies++ == 0 ? KEIKO_MONITOR_ARMED :
+  reply->kind = replies++ == 0 ? KEIKO_MONITOR_BOUNDED_ARMED :
       scenario == 7 ? KEIKO_MONITOR_ROOT_OBSERVED : KEIKO_MONITOR_ZERO_LIVE;
   reply->live_processes = 0;
   return 1;

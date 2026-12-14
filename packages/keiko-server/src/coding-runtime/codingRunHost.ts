@@ -1,0 +1,268 @@
+import type {
+  CodingWorkbenchMcpAuthorizationStart,
+  CodingWorkbenchMcpAuthorizationState,
+  CodingWorkbenchMcpServer,
+  CodingWorkbenchRuntimePendingApprovalReview,
+  CodingWorkbenchRuntimePendingResearch,
+  CodingWorkbenchRuntimeResearchGrant,
+  CodingWorkbenchRuntimeSnapshot,
+  SkillDiscoveryResultV1,
+} from "@oscharko-dev/keiko-contracts";
+import type { CodingWorkbenchCommand } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { CodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
+import type { PrDescriptionDraftPreview } from "../gitDelivery/prDescriptionTypes.js";
+import type {
+  CodingRuntimeEventHubSubscriber,
+  CodingRuntimeEventHubSubscribeResult,
+} from "./codingRuntimeEventHub.js";
+import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
+import type { CodingRuntimeStartupObservation } from "./codingRuntimeManager.js";
+import type {
+  CodingRetainedRunRecords,
+  CodingRuntimeOrchestrator,
+} from "./codingRuntimeOrchestrator.js";
+import type {
+  CodingRuntimeAdmissionAuthority,
+  CodingRuntimeOrchestratorResult,
+  CodingRuntimeQuestionOperationResult,
+  CodingRuntimeStartResult,
+} from "./codingRuntimeOrchestratorTypes.js";
+import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
+import type { CodingRuntimeRevertState } from "./codingRuntimeRevert.js";
+import type { CodingRuntimeMentionables } from "./opencodeCommands.js";
+
+type RunRead<T> = T | Promise<T>;
+type RunMutation = (
+  runId: string,
+  input: unknown,
+  correlationId?: string,
+) => Promise<CodingRuntimeOrchestratorResult>;
+
+/** Workbench operations shared by a local runtime and a host reached over a transport. */
+export interface CodingRunOperations {
+  readonly start: (
+    input: unknown,
+    correlationId?: string,
+    abandoned?: AbortSignal,
+    authority?: CodingRuntimeAdmissionAuthority,
+  ) => Promise<CodingRuntimeStartResult>;
+  readonly status: (
+    observation?: CodingRuntimeStartupObservation,
+  ) => RunRead<CodingWorkbenchRuntimeSnapshot>;
+  readonly getSnapshot: (
+    runId: string,
+    signal?: AbortSignal,
+  ) => RunRead<CodingWorkbenchRuntimeSnapshot | undefined>;
+  readonly decideApproval: RunMutation;
+  readonly stop: RunMutation;
+  readonly takeover: RunMutation;
+  readonly retry: (
+    runId: string,
+    input: unknown,
+    correlationId?: string,
+    abandoned?: AbortSignal,
+    authority?: CodingRuntimeAdmissionAuthority,
+  ) => Promise<CodingRuntimeStartResult>;
+  readonly acknowledgeRecovery: RunMutation;
+  readonly pause: RunMutation;
+  readonly resume: RunMutation;
+  readonly revokeResearch: RunMutation;
+  readonly submitFollowUp: RunMutation;
+  readonly submitRevert: RunMutation;
+  readonly submitInboxAction: RunMutation;
+  readonly listInbox: (
+    runId: string,
+    correlationId?: string,
+  ) => Promise<CodingRuntimeInboxItems | undefined>;
+  readonly revertState: (runId: string) => Promise<CodingRuntimeRevertState | undefined>;
+  readonly listCommands: (
+    runId: string,
+    correlationId?: string,
+  ) => Promise<readonly CodingWorkbenchCommand[] | undefined>;
+  readonly listMentions: (
+    runId: string,
+    correlationId?: string,
+  ) => Promise<CodingRuntimeMentionables | undefined>;
+  readonly listMcpServers: (
+    runId: string,
+    correlationId?: string,
+  ) => Promise<readonly CodingWorkbenchMcpServer[] | undefined>;
+  readonly startMcpAuthorization: (
+    runId: string,
+    input: unknown,
+    correlationId?: string,
+  ) => Promise<CodingWorkbenchMcpAuthorizationStart>;
+  readonly mcpAuthorizationStatus: (
+    runId: string,
+    input: unknown,
+    cancel: boolean,
+    correlationId?: string,
+  ) => Promise<CodingWorkbenchMcpAuthorizationState>;
+  readonly listQuestions: (
+    runId: string,
+    input: unknown,
+    correlationId?: string,
+  ) => Promise<CodingRuntimeQuestionOperationResult>;
+  readonly answerQuestion: RunMutation;
+  readonly rejectQuestion: RunMutation;
+  readonly pendingResearchAsk: (
+    runId: string,
+  ) => RunRead<CodingWorkbenchRuntimePendingResearch | undefined>;
+  readonly researchGrant: (
+    runId: string,
+  ) => RunRead<CodingWorkbenchRuntimeResearchGrant | undefined>;
+  readonly approvedSkills: (runId: string) => RunRead<SkillDiscoveryResultV1 | undefined>;
+  readonly pendingApprovalReview: (
+    runId: string,
+  ) => RunRead<CodingWorkbenchRuntimePendingApprovalReview | undefined>;
+  readonly reviewDescriptionDraft: (
+    runId: string,
+    proposalId: string,
+    snapshotDigest: string,
+  ) => RunRead<PrDescriptionDraftPreview | undefined>;
+}
+
+/** Run replay and live events use the same cursor contract at every host location. */
+export interface CodingRunEvents {
+  readonly subscribe: (
+    runId: string,
+    cursor: string | undefined,
+    subscriber: CodingRuntimeEventHubSubscriber,
+    signal?: AbortSignal,
+  ) => RunRead<CodingRuntimeEventHubSubscribeResult>;
+}
+
+/** The BFF owns HTTP authorization, framing and client disconnects. */
+export interface CodingRunHost {
+  readonly operations: CodingRunOperations;
+  readonly events: CodingRunEvents;
+}
+
+interface RetainedCodingRunOperationsInput {
+  readonly runId: string;
+  readonly read: () => CodingRuntimeSnapshot | undefined;
+  readonly records: CodingRetainedRunRecords;
+  readonly retry: CodingRunOperations["retry"];
+  readonly purge?: ((runId: string) => void) | undefined;
+}
+
+const ACTOR_REQUIRED = { ok: false, failureCode: "invalid-intent" } as const;
+const unavailableRunMutation = (): Promise<typeof ACTOR_REQUIRED> =>
+  Promise.resolve(ACTOR_REQUIRED);
+const noActorRead = (): Promise<undefined> => Promise.resolve(undefined);
+const noActorProjection = (): undefined => undefined;
+
+const unavailableWithoutActor = {
+  start: (): Promise<CodingRuntimeStartResult> =>
+    Promise.resolve({ ok: false, failureCode: "runtime-unavailable" }),
+  decideApproval: unavailableRunMutation,
+  pause: unavailableRunMutation,
+  resume: unavailableRunMutation,
+  revokeResearch: unavailableRunMutation,
+  submitFollowUp: unavailableRunMutation,
+  submitRevert: unavailableRunMutation,
+  submitInboxAction: unavailableRunMutation,
+  listInbox: noActorRead,
+  revertState: noActorRead,
+  listCommands: noActorRead,
+  listMentions: noActorRead,
+  listMcpServers: noActorRead,
+  startMcpAuthorization: (): Promise<CodingWorkbenchMcpAuthorizationStart> =>
+    Promise.resolve({ outcome: "refused", reason: "unavailable" }),
+  mcpAuthorizationStatus: (): Promise<CodingWorkbenchMcpAuthorizationState> =>
+    Promise.resolve("unavailable"),
+  listQuestions: unavailableRunMutation,
+  answerQuestion: unavailableRunMutation,
+  rejectQuestion: unavailableRunMutation,
+  pendingResearchAsk: noActorProjection,
+  researchGrant: noActorProjection,
+  approvedSkills: noActorProjection,
+  pendingApprovalReview: noActorProjection,
+} satisfies Partial<CodingRunOperations>;
+
+/** The exact durable run remains readable after its actor retires. Live operations stay closed. */
+export function retainedCodingRunOperations({
+  runId,
+  read,
+  records,
+  retry,
+  purge,
+}: RetainedCodingRunOperationsInput): CodingRunOperations {
+  const recordFor = (requestedId: string): CodingRuntimeSnapshot | undefined => {
+    const record = requestedId === runId ? read() : undefined;
+    return record?.runId === runId ? record : undefined;
+  };
+  const end =
+    (kind: "stop" | "takeover"): RunMutation =>
+    (requestedId, input) => {
+      const record = recordFor(requestedId);
+      return Promise.resolve(
+        record === undefined ? ACTOR_REQUIRED : records.end(record, kind, input, purge),
+      );
+    };
+  return {
+    ...unavailableWithoutActor,
+    status: records.idle,
+    getSnapshot: (requestedId): CodingWorkbenchRuntimeSnapshot | undefined => {
+      const record = recordFor(requestedId);
+      return record === undefined ? undefined : records.snapshot(record);
+    },
+    retry: (...invocation) =>
+      recordFor(invocation[0]) === undefined ? unavailableRunMutation() : retry(...invocation),
+    acknowledgeRecovery: (requestedId, input): Promise<CodingRuntimeOrchestratorResult> => {
+      const record = recordFor(requestedId);
+      return Promise.resolve(
+        record === undefined ? ACTOR_REQUIRED : records.acknowledgeRecovery(record, input),
+      );
+    },
+    reviewDescriptionDraft: (
+      requestedId,
+      proposalId,
+      snapshotDigest,
+    ): PrDescriptionDraftPreview | undefined => {
+      const record = recordFor(requestedId);
+      return record === undefined
+        ? undefined
+        : records.reviewDescriptionDraft(record, proposalId, snapshotDigest);
+    },
+    stop: end("stop"),
+    takeover: end("takeover"),
+  };
+}
+
+/** One authoritative lookup for run-scoped transport and local runtime consumers. */
+export type RunResolver = (runId: string) => ResolvedCodingRun | undefined;
+
+export interface ResolvedCodingRun {
+  readonly host: CodingRunHost;
+  readonly orchestrator?: CodingWorkbenchRuntimeControl | undefined;
+  readonly record?: CodingRuntimeSnapshot | undefined;
+  readonly content?: Pick<CodingAppSessionChannel, "answerPage" | "toolDetail"> | undefined;
+}
+
+type SynchronousRunOperations =
+  | "status"
+  | "getSnapshot"
+  | "pendingResearchAsk"
+  | "researchGrant"
+  | "approvedSkills"
+  | "pendingApprovalReview"
+  | "reviewDescriptionDraft";
+
+/** Synchronous local reads and Workbench selection, history and maintenance operations. */
+export type CodingWorkbenchRuntimeControl = Omit<CodingRunOperations, SynchronousRunOperations> &
+  Pick<
+    CodingRuntimeOrchestrator,
+    | SynchronousRunOperations
+    | "admitWorkspaceSelection"
+    | "getHistory"
+    | "hasExecutingRun"
+    | "hasLiveRun"
+    | "pruneRetainedSessions"
+    | "refreshHistory"
+    | "scheduledWakeHost"
+    | "removeRepository"
+    | "shutdown"
+    | "workspaceSelectionBlock"
+    | "workspaceSelectionRefused"
+  >;

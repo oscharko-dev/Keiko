@@ -282,21 +282,6 @@ describe("runEditorBundleSizeCheck (integration against the real repo state)", (
     const { failures } = run({ ...committedBudget, firstLoadRuntimeValueImporters: [] });
     expect(failures.some((m) => m.includes("value-imported outside the allow-listed"))).toBe(true);
   });
-
-  it("requires a built static export when the static-export scan is requested", () => {
-    const failures = [];
-    runEditorBundleSizeCheck({
-      repoRoot,
-      budget: committedBudget,
-      requireStaticExport: true,
-      fail: (message) => failures.push(message),
-      log: () => undefined,
-    });
-    expect(
-      failures.length === 0 ||
-        failures.some((m) => m.includes("packages/keiko-ui/out/index.html does not exist")),
-    ).toBe(true);
-  });
 });
 
 // Fail-closed budget-file guard (review finding on #3220): a missing or malformed first-load
@@ -341,7 +326,7 @@ describe("runEditorBundleSizeCheck fail-closed ceiling guard (synthetic static e
     initialPageChunkGzipBytesCeiling: 4096,
   };
 
-  const buildFixtureRepo = () => {
+  const buildFixtureRepo = ({ staticExport = true } = {}) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-bundle-gate-"));
     mkdirSync(join(root, "packages", "keiko-editor", "dist"), { recursive: true });
     writeFileSync(
@@ -351,6 +336,7 @@ describe("runEditorBundleSizeCheck fail-closed ceiling guard (synthetic static e
       }),
     );
     mkdirSync(join(root, "packages", "keiko-ui", "src"), { recursive: true });
+    if (!staticExport) return root;
     const chunksDir = join(root, "packages", "keiko-ui", "out", "_next", "static", "chunks");
     mkdirSync(chunksDir, { recursive: true });
     writeFileSync(
@@ -361,8 +347,8 @@ describe("runEditorBundleSizeCheck fail-closed ceiling guard (synthetic static e
     return root;
   };
 
-  const runOnFixture = (budget) => {
-    const root = buildFixtureRepo();
+  const runOnFixture = (budget, options) => {
+    const root = buildFixtureRepo(options);
     const failures = [];
     try {
       runEditorBundleSizeCheck({
@@ -380,6 +366,12 @@ describe("runEditorBundleSizeCheck fail-closed ceiling guard (synthetic static e
 
   it("passes the synthetic export with a valid ceiling, proving the fixture reaches the guard", () => {
     expect(runOnFixture(fixtureBudget)).toEqual([]);
+  });
+
+  it("requires a built static export when the static-export scan is requested", () => {
+    expect(runOnFixture(fixtureBudget, { staticExport: false })).toEqual([
+      expect.stringContaining("packages/keiko-ui/out/index.html does not exist"),
+    ]);
   });
 
   const missingCeilingBudget = { ...fixtureBudget };

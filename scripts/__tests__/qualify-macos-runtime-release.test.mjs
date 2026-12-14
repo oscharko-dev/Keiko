@@ -18,6 +18,8 @@ import {
 import { RUNTIME_QUALIFICATION_SUITE } from "../runtime-activation-manifest.mjs";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const MONITOR_PATH =
+  "Contents/Library/SystemExtensions/com.oscharko.keiko.runtime-monitor.systemextension/Contents/MacOS/KeikoRuntimeMonitor";
 const roots = [];
 
 function sha256(value) {
@@ -76,6 +78,9 @@ function fixture(target = "macos-arm64") {
     const path = join(appRoot, "Contents", "MacOS", "KeikoSystemExtensionManager");
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, manager);
+    const monitor = join(appRoot, MONITOR_PATH);
+    mkdirSync(dirname(monitor), { recursive: true });
+    writeFileSync(monitor, "monitor\n");
   }
   const activation = {
     schemaVersion: 1,
@@ -114,6 +119,12 @@ afterEach(() => {
   for (const value of roots.splice(0)) rmSync(value, { recursive: true, force: true });
 });
 
+function qualificationResponse(_command, args) {
+  if (args[0] === "--activate-qualification-monitor") return "active";
+  if (args[0] === "--qualification-monitor") return "000000c800000001";
+  return "";
+}
+
 describe("macOS runtime qualification", () => {
   it.each(["macos-arm64", "macos-x64"])(
     "binds exact %s activation, helper bytes, and mandatory OpenCode",
@@ -139,7 +150,7 @@ describe("macOS runtime qualification", () => {
 
   it("qualifies the copied /Applications app and verifies the persisted receipt", () => {
     const value = fixture();
-    const runFn = vi.fn((_command, args) => (args[0] === "--activate" ? "active" : ""));
+    const runFn = vi.fn(qualificationResponse);
     const runQuietFn = vi.fn();
     const deps = {
       executionAppRootFn: () => value.executionAppRoot,
@@ -160,8 +171,71 @@ describe("macOS runtime qualification", () => {
       result: "passed",
     });
     expect(runQuietFn).toHaveBeenCalledTimes(2);
-    expect(runFn).toHaveBeenCalledTimes(2);
+    expect(runFn.mock.calls.map(([, args]) => args[0])).toEqual([
+      "--activate-qualification-monitor",
+      "--qualification-monitor",
+      "native/runtime-supervisor/macos/test-protocol.mjs",
+      "--qualification-monitor",
+    ]);
+    expect(runFn.mock.calls[0]?.[1]).toEqual([
+      "--activate-qualification-monitor",
+      join(value.executionAppRoot, MONITOR_PATH),
+    ]);
+    expect(runFn.mock.calls[1]?.[1]).toEqual([
+      "--qualification-monitor",
+      join(value.executionAppRoot, MONITOR_PATH),
+    ]);
+    expect(runFn.mock.calls[3]?.[1]).toEqual(runFn.mock.calls[1]?.[1]);
     qualifyMacosRuntimeRelease({ ...options, "verify-only": "true" }, deps);
+  });
+
+  it("refuses to activate an execution app whose nested monitor differs from the stage", () => {
+    const value = fixture();
+    writeFileSync(join(value.executionAppRoot, MONITOR_PATH), "altered\n");
+    const runFn = vi.fn(() => "active");
+    expect(() =>
+      qualifyMacosRuntimeRelease(
+        {
+          "source-commit-sha": COMMIT,
+          "stage-root": value.stageRoot,
+          target: value.target,
+        },
+        {
+          executionAppRootFn: () => value.executionAppRoot,
+          platform: "darwin",
+          runFn,
+          runQuietFn: vi.fn(),
+        },
+      ),
+    ).toThrow("system extension monitor bytes are invalid");
+    expect(runFn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a different monitor is already active", [""]],
+    ["the matching monitor changed during the tests", ["000000c800000001", "000000c800000002"]],
+  ])("does not write a passed receipt when %s", (_reason, observations) => {
+    const value = fixture();
+    let monitorObservation = 0;
+    const runFn = vi.fn((_command, args) => {
+      if (args[0] === "--activate-qualification-monitor") return "active";
+      if (args[0] === "--qualification-monitor") return observations[monitorObservation++];
+      return "";
+    });
+    expect(() =>
+      qualifyMacosRuntimeRelease(
+        { "source-commit-sha": COMMIT, "stage-root": value.stageRoot, target: value.target },
+        {
+          executionAppRootFn: () => value.executionAppRoot,
+          platform: "darwin",
+          runFn,
+          runQuietFn: vi.fn(),
+        },
+      ),
+    ).toThrow(/candidate monitor identity/u);
+    expect(readdirSync(dirname(value.activationPath))).toEqual(["runtime-activation.json"]);
+    expect(monitorObservation).toBe(observations.length);
+    expect(runFn).toHaveBeenCalledTimes(observations.length === 1 ? 2 : 4);
   });
 
   it.each([
@@ -232,7 +306,7 @@ describe("macOS runtime qualification", () => {
         {
           executionAppRootFn: () => value.executionAppRoot,
           platform: "darwin",
-          runFn: (_command, args) => (args[0] === "--activate" ? "active" : ""),
+          runFn: qualificationResponse,
           runQuietFn: vi.fn(),
         },
       ),
@@ -334,7 +408,7 @@ describe("macOS runtime qualification", () => {
   it("bridges a real qualification receipt into #3390 evidence when --qualification-receipts is set (audit F8)", () => {
     const value = fixture();
     const receiptsDir = root();
-    const runFn = vi.fn((_command, args) => (args[0] === "--activate" ? "active" : ""));
+    const runFn = vi.fn(qualificationResponse);
     const runQuietFn = vi.fn();
     qualifyMacosRuntimeRelease(
       {
@@ -379,7 +453,7 @@ describe("macOS runtime qualification", () => {
       {
         executionAppRootFn: () => value.executionAppRoot,
         platform: "darwin",
-        runFn: vi.fn((_command, args) => (args[0] === "--activate" ? "active" : "")),
+        runFn: vi.fn(qualificationResponse),
         runQuietFn: vi.fn(),
       },
     );
@@ -402,7 +476,7 @@ describe("macOS runtime qualification", () => {
         {
           executionAppRootFn: () => value.executionAppRoot,
           platform: "darwin",
-          runFn: vi.fn((_command, args) => (args[0] === "--activate" ? "active" : "")),
+          runFn: vi.fn(qualificationResponse),
           runQuietFn: vi.fn(),
         },
       ),

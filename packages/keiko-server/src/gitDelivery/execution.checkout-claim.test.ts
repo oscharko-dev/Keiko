@@ -131,7 +131,7 @@ describe("the Git kernel's branch switch takes the shared-checkout claim", () =>
   });
 
   it("refuses while a Workbench's run uses the checkout", async () => {
-    const unregister = registerWorkbenchRunCheckouts(new Map([[1, (): string => root]]));
+    const unregister = registerWorkbenchRunCheckouts((candidate) => candidate === root);
     try {
       const result = await switchTo("feature");
       // The kernel's taxonomy files a `conflict` as recovery-required: re-resolve and try again.
@@ -229,7 +229,7 @@ describe("a branch created from an unborn HEAD takes the shared-checkout claim",
     );
 
   it("refuses while a Workbench's run uses the checkout and leaves HEAD on the unborn branch", async () => {
-    const unregister = registerWorkbenchRunCheckouts(new Map([[1, (): string => root]]));
+    const unregister = registerWorkbenchRunCheckouts((candidate) => candidate === root);
     try {
       const result = await createFromUnborn();
       expect(errorCodeOf(result)).toBe("conflict");
@@ -260,7 +260,7 @@ describe("a branch created from an unborn HEAD takes the shared-checkout claim",
 
 describe("a branch created from a commit stays independent of the claim", () => {
   it("creates the branch while a Workbench's run uses the checkout and leaves HEAD alone", async () => {
-    const unregister = registerWorkbenchRunCheckouts(new Map([[1, (): string => root]]));
+    const unregister = registerWorkbenchRunCheckouts((candidate) => candidate === root);
     try {
       const head = git(["rev-parse", "HEAD"]);
       const result = await run({
@@ -312,7 +312,7 @@ describe("a governed recovery takes the shared-checkout claim", () => {
     );
 
   it("refuses while a Workbench's run uses the checkout and resets nothing", async () => {
-    const unregister = registerWorkbenchRunCheckouts(new Map([[1, (): string => root]]));
+    const unregister = registerWorkbenchRunCheckouts((candidate) => candidate === root);
     try {
       const result = await resetTo(before);
       expect(errorCodeOf(result)).toBe("conflict");

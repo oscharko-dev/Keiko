@@ -77,7 +77,6 @@ export function BranchSelector({
 }: BranchSelectorProps): ReactNode {
   const switchBlocked = switchBlockedReason !== undefined;
   const nothingToStartFrom = branches.length === 0 && !detachedWithCommit;
-  const tUi = useOptionalWidgetTranslate();
   const t = useOptionalWidgetTranslate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -215,7 +214,6 @@ export function BranchSelector({
       </button>
       <button
         type="button"
-        aria-label={t("gitClientWindow.ui.newBranch")}
         disabled={
           disabled || loading || nothingToStartFrom || busy || createBlockedReason !== undefined
         }
@@ -226,7 +224,7 @@ export function BranchSelector({
         }}
         onClick={(event) => onCreateBranch(event.currentTarget)}
       >
-        <PlusIcon size={11} style={HEADER_ACCENT_ICON_STYLE} /> {tUi("gitClientWindow.ui.new")}
+        <PlusIcon size={11} style={HEADER_ACCENT_ICON_STYLE} /> {t("gitClientWindow.ui.newBranch")}
       </button>
       {open ? (
         <div style={MENU_STYLE}>

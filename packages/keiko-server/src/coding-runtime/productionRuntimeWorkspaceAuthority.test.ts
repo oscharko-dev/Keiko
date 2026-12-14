@@ -60,6 +60,22 @@ function expectLaunchResolutionFailure(
 }
 
 describe("production runtime workspace authority", () => {
+  it("continues to prove the run's workspace after the selected workspace changes", () => {
+    const { input, request } = liveFixture();
+    const context = resolveProductionRuntimeContext(input, request);
+    const getActive = vi.fn(() => undefined);
+    const getBoundWorkspace = vi.fn((id: string) =>
+      id === request.workspaceId ? input.workspaceLifecycle.getBoundWorkspace() : undefined,
+    );
+    const reproof = { ...input, workspaceLifecycle: { getActive, getBoundWorkspace } };
+
+    expect(productionWorkspaceMatches(reproof, context)).toBe(true);
+    expect(getBoundWorkspace).toHaveBeenCalledWith(request.workspaceId, request.runId);
+    expect(getActive).not.toHaveBeenCalled();
+    expect(productionWorkspaceMatches(reproof, { ...context, workspaceId: "another-id" })).toBe(
+      false,
+    );
+  });
   // #3873: the envelope duration is an operator setting whose default the live Gemma qualification
   // re-sized (ADR-0137 D2). Keiko does not limit tokens (#4346): the envelope carries no prompt
   // allowance. Every expectation below derives
@@ -261,7 +277,7 @@ describe("production runtime workspace authority", () => {
     let verifiedHead = head;
     let commitResult: VerifiedCommitResult | undefined;
     const lifecycle = {
-      getActive: () => ({
+      getBoundWorkspace: () => ({
         instance: {
           workspaceId: "workspace-private",
           repositoryId: "repository-private",
@@ -380,7 +396,7 @@ describe("production runtime workspace authority", () => {
     const context = resolveProductionRuntimeContext(
       {
         workspaceLifecycle: {
-          getActive: () => ({ instance, binding: { activeRoot: workspace } }),
+          getBoundWorkspace: () => ({ instance, binding: { activeRoot: workspace } }),
         } as never,
         managedTaskWorkspaceRoot: managed,
         deploymentCeiling: "supervised-coding",
@@ -408,7 +424,7 @@ describe("production runtime workspace authority", () => {
     const managedContext = resolveProductionRuntimeContext(
       {
         workspaceLifecycle: {
-          getActive: () => ({ instance, binding: { activeRoot: workspace } }),
+          getBoundWorkspace: () => ({ instance, binding: { activeRoot: workspace } }),
         } as never,
         managedTaskWorkspaceRoot: managed,
         deploymentCeiling: "supervised-coding",
@@ -459,7 +475,7 @@ describe("production runtime workspace authority", () => {
     };
     const input: ProductionWorkspaceAuthorityInput = {
       workspaceLifecycle: {
-        getActive: () => ({ instance, binding: { activeRoot: workspace } }),
+        getBoundWorkspace: () => ({ instance, binding: { activeRoot: workspace } }),
       } as never,
       managedTaskWorkspaceRoot: managed,
       deploymentCeiling: "supervised-coding",
@@ -524,7 +540,7 @@ describe("production runtime workspace authority", () => {
     };
     const input = {
       workspaceLifecycle: {
-        getActive: () => ({ instance, binding: { activeRoot } }),
+        getBoundWorkspace: () => ({ instance, binding: { activeRoot } }),
       } as never,
       managedTaskWorkspaceRoot: managed,
       deploymentCeiling: "supervised-coding" as const,
@@ -818,8 +834,8 @@ function liveFixture() {
   };
   const input = {
     workspaceLifecycle: {
-      getActive: () => ({ instance, binding: { activeRoot } }),
-    } as never,
+      getBoundWorkspace: () => ({ instance, binding: { activeRoot } }) as never,
+    },
     managedTaskWorkspaceRoot: managed,
     deploymentCeiling: "supervised-coding" as const,
     readWorkspaceHead: () => head,

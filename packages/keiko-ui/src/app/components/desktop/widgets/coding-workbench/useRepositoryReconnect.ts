@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { ClientCodingWorkbenchReconnectOutcome } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -111,15 +111,18 @@ function useReconnectStatus(): {
   readonly setFailure: (failure: { origin: ReconnectOrigin; path: string } | null) => void;
   readonly reconnecting: boolean;
   readonly setReconnecting: (reconnecting: boolean) => void;
+  readonly inFlight: RefObject<Map<string, symbol>>;
 } {
   const [failure, setFailure] = useState<{ origin: ReconnectOrigin; path: string } | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const inFlight = useRef(new Map<string, symbol>());
   // A repository removed from Keiko, here or in another tab, has nothing left to reconnect: its
-  // notice and its "Remove repository…" button go with it (#4667).
+  // notice goes with it, and an earlier reconnect response cannot select that registration.
   useEffect(
     () =>
       subscribeProjectRemoved((removed) => {
         setFailure((current) => (current?.path === removed ? null : current));
+        if (inFlight.current.delete(removed)) setReconnecting(inFlight.current.size > 0);
       }),
     [],
   );
@@ -129,6 +132,7 @@ function useReconnectStatus(): {
     setFailure,
     reconnecting,
     setReconnecting,
+    inFlight,
   };
 }
 
@@ -136,20 +140,21 @@ function useReconnectStatus(): {
 function useReconnectRequest(
   reload: () => void,
   latest: { readonly current: string | null },
-  { setFailure, setReconnecting }: ReturnType<typeof useReconnectStatus>,
+  { inFlight, setFailure, setReconnecting }: ReturnType<typeof useReconnectStatus>,
 ): (path: string, apply: (path: string) => void, origin: ReconnectOrigin) => void {
   const mounted = useMounted();
-  const inFlight = useRef(new Set<string>());
   const settle = useCallback(
     (
       path: string,
+      request: symbol,
       failure: ReconnectFailure,
       apply: (path: string) => void,
       origin: ReconnectOrigin,
     ): void => {
-      inFlight.current.delete(path);
+      const current = inFlight.current.get(path) === request;
+      if (current) inFlight.current.delete(path);
       if (mounted.current) setReconnecting(inFlight.current.size > 0);
-      const outcome = reconnectOutcome(mounted.current, latest.current === path);
+      const outcome = reconnectOutcome(mounted.current, current && latest.current === path);
       if (failure !== null) {
         if (outcome !== "selector-gone") reportReconnectFailure(failure);
         if (outcome === "selected") setFailure({ origin, path });
@@ -161,25 +166,27 @@ function useReconnectRequest(
       if (outcome === "selected") applyReconnected(apply, path);
       reportReconnected(outcome);
     },
-    [mounted, latest, reload, setFailure, setReconnecting],
+    [inFlight, mounted, latest, reload, setFailure, setReconnecting],
   );
   return useCallback(
     (path: string, apply: (path: string) => void, origin: ReconnectOrigin): void => {
       if (inFlight.current.has(path)) return;
-      inFlight.current.add(path);
+      const request = Symbol();
+      inFlight.current.set(path, request);
       setReconnecting(true);
       void withReconnectDeadline(DEFAULT_GIT_CLIENT.reconnectRepository(path)).then(
         (response): void =>
           settle(
             path,
+            request,
             response.project.workspaceAvailable === true ? null : { error: undefined },
             apply,
             origin,
           ),
-        (error: unknown): void => settle(path, { error }, apply, origin),
+        (error: unknown): void => settle(path, request, { error }, apply, origin),
       );
     },
-    [settle, setReconnecting],
+    [inFlight, settle, setReconnecting],
   );
 }
 

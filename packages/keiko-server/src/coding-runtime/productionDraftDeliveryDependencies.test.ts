@@ -613,10 +613,12 @@ describe("production draft delivery dependencies", () => {
     });
     expect(f.readJson).not.toHaveBeenCalled();
   });
-  it("records a classified active-workspace proof failure without exposing its text", async () => {
+  it("records a classified run-workspace proof failure without exposing its text", async () => {
     const f = await fixture();
-    vi.spyOn(f.service.lifecycle, "getActive").mockImplementation(() => {
-      throw new Error("private path /private/repository");
+    Object.assign(f.service.lifecycle, {
+      getBoundWorkspace: (): never => {
+        throw new Error("private path /private/repository");
+      },
     });
     expect(await f.factory.resolveTarget(f.context)).toEqual({
       ok: false,

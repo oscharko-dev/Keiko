@@ -88,7 +88,11 @@ export function isRegisteredLocalRoot(store: Pick<UiStore, "listProjects">, root
  * registration and the managed workspaces share.
  */
 export function isSameDirectory(first: string, second: string): boolean {
-  if (first === second) return true;
+  return first === second || isSameProvenDirectory(first, second);
+}
+
+/** Compares two reachable directories by file identity, even when their spellings match. */
+export function isSameProvenDirectory(first: string, second: string): boolean {
   const firstIdentity = directoryIdentity(first, "no-match");
   if (firstIdentity === undefined) return false;
   const secondIdentity = directoryIdentity(second, "no-match");

@@ -21,6 +21,7 @@ import type {
 import type { CodingJiraPodRefusal } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeFailureCode } from "./codingRuntimeManager.js";
 import { isSupervisorRefusalFailureCode } from "./supervisorRefusal.js";
+import { isNativeRuntimeResourceLimitReason } from "./runtimeProcessSupervisor.js";
 
 /** A launch refused by a runtime backend, carrying the manager's structured failure code. */
 export class CodingRuntimeLaunchRejectedError extends Error {
@@ -199,6 +200,7 @@ export function classifyManagerStartFailure(
   failureCode: CodingRuntimeFailureCode,
 ): CodingWorkbenchRuntimeFailureCode {
   if (failureCode === "workspace-unqualified") return failureCode;
+  if (isNativeRuntimeResourceLimitReason(failureCode)) return failureCode;
   // #4068: a launch the Windows supervisor refused keeps the refusing step's name.
   return isSupervisorRefusalFailureCode(failureCode) ? failureCode : "runtime-failed";
 }

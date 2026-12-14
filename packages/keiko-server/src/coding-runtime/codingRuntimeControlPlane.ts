@@ -46,6 +46,7 @@ import type { ToolBridgeApprovalRejection } from "./opencodeV2ApprovalRequests.j
 import type { CodingSafeActivityProjection } from "./codingSafeActivityProjection.js";
 import type { CodingRuntimeIssueIntake } from "./codingRuntimeIssueIntake.js";
 import type { CodingRuntimeEditOutcomeObserver } from "./codingToolFacadePorts.js";
+import type { CodingSafeActivityRunScope } from "./codingSafeActivityRunDirectory.js";
 import type { SemanticSearchProvider } from "@oscharko-dev/keiko-workspace";
 import { workbenchCheckoutHeld } from "../workbench-checkout.js";
 
@@ -179,12 +180,11 @@ export interface CodingRuntimeHost {
       }
     | undefined;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;
-  // ADR-0043 D11-D14 (#3390): the currently active run's governed tool bridge, dispatched
-  // directly by the BFF's `/api/coding-sidecar/tool` route instead of a second loopback listener
-  // the Seatbelt egress profile denies. `resolve` returns `undefined` when no run is active; at
-  // most one run's bridge is ever current (the singleton-run governance gate).
+  readonly scopeSafeActivityProjection?: (() => CodingSafeActivityRunScope) | undefined;
+  // ADR-0043 D11-D14 (#3390): the authenticated run's governed tool bridge, served on the BFF's
+  // attested runtime listener. The unqualified/fixture path may have no bridge.
   readonly toolFacadeBridge?:
-    { readonly resolve: () => CodingRuntimeToolFacadeBridge | undefined } | undefined;
+    { readonly resolve: (runId?: string) => CodingRuntimeToolFacadeBridge | undefined } | undefined;
 }
 
 /**
@@ -215,11 +215,30 @@ export interface CodingRuntimeControlPlaneInput {
   /** The activated runtime's version facts, for the run's start line (#4359). */
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly historyStore?: UiStore | undefined;
+  readonly verificationDebt?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["verificationDebt"];
+  readonly settledFacts?: Parameters<typeof createCodingRuntimeOrchestrator>[0]["settledFacts"];
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
   /** The server's native session continuity service, shared with the runtime host. */
   readonly sessionContinuity?: CodingSessionContinuity | undefined;
   readonly issueIntake?: CodingRuntimeIssueIntake | undefined;
   readonly deploymentCeiling?: CodingWorkbenchMode | undefined;
   readonly snapshots: CodingRuntimeSnapshotStore;
+  readonly claimContinuingTask?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["claimContinuingTask"];
+  readonly claimRecoveryRetry?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["claimRecoveryRetry"];
+  readonly reserveStartingWorkspace?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["reserveStartingWorkspace"];
+  /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
+  readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
+  readonly startupReconciled?: boolean | undefined;
+  readonly isDetachedRecovery?: ((runId: string) => boolean) | undefined;
+  readonly externalWakes?: boolean | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
   readonly workspaceLifecycle: WorkspaceLifecycleService;
   readonly serverPrincipal: () => string | undefined;
@@ -231,6 +250,7 @@ export interface CodingRuntimeControlPlaneInput {
    */
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly activityLog?: ServerLogSink | undefined;
+  readonly eventHub?: CodingRuntimeEventHub | undefined;
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
   readonly repositoryInstructions?:
     Pick<CodingRuntimeRepositoryInstructionsPort, "loadForRun"> | undefined;
@@ -283,9 +303,9 @@ interface RuntimeEventReceiver {
 export function createCodingRuntimeControlPlane(
   input: CodingRuntimeControlPlaneInput,
 ): CodingRuntimeControlPlane {
-  const eventHub = new CodingRuntimeEventHub(
-    input.diagnostics ? { diagnostics: input.diagnostics } : {},
-  );
+  const eventHub =
+    input.eventHub ??
+    new CodingRuntimeEventHub(input.diagnostics ? { diagnostics: input.diagnostics } : {});
   const receiver: RuntimeEventReceiver = {};
   const manager =
     input.runtimeHost?.createManager((event) => {
@@ -305,30 +325,34 @@ export function createCodingRuntimeControlPlane(
   };
   attachVerifiedHeadNotifier(input.runtimeHost, orchestrator);
   attachEditOutcomeObserver(input.runtimeHost, orchestrator);
-  orchestrator.startupReconcileNow();
+  initializeRuntimeRecovery(input, orchestrator);
   const scheduledWakes = processWideDuties(input, orchestrator);
   return {
     orchestrator,
     eventHub,
     ...scheduledWakes,
     runtimeHostQualified: input.runtimeHost !== undefined,
-    ...(input.runtimeHost?.safeActivityProjection
-      ? { safeActivityProjection: input.runtimeHost.safeActivityProjection }
-      : {}),
     ...runtimeHostCapabilities(input.runtimeHost),
   };
 }
 
-// Slot 0 alone sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
+function initializeRuntimeRecovery(
+  input: CodingRuntimeControlPlaneInput,
+  orchestrator: CodingRuntimeOrchestrator,
+): void {
+  if (input.startupReconciled !== true) orchestrator.startupReconcileNow(input.startupSnapshots);
+}
+
+// The process bootstrap sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
 // snapshot is unsettled: live, or recovery-required and not yet acknowledged. Everything else
 // belongs to no run that could still use it.
 function processWideDuties(
   input: CodingRuntimeControlPlaneInput,
   orchestrator: CodingRuntimeOrchestrator,
 ): Pick<CodingRuntimeControlPlane, "codingScheduledWakes"> {
-  if ((input.workbenchSlot ?? 0) !== 0) return {};
+  if (input.startupReconciled === true || (input.workbenchSlot ?? 0) !== 0) return {};
   sweepOrphanedRunState(input);
-  return scheduledWakesField(input, orchestrator);
+  return input.externalWakes === true ? {} : scheduledWakesField(input, orchestrator);
 }
 
 /**
@@ -385,12 +409,22 @@ function sweepOrphanedRunState(input: CodingRuntimeControlPlaneInput): void {
   });
 }
 
-function controlPlaneHistory(
+function runContinuityDependencies(
   input: CodingRuntimeControlPlaneInput,
-): CodingRuntimeHistory | undefined {
-  return input.historyStore === undefined
-    ? undefined
-    : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog);
+): Pick<
+  Parameters<typeof createCodingRuntimeOrchestrator>[0],
+  "history" | "sessionContinuity" | "verificationDebt" | "settledFacts" | "retireRunControl"
+> {
+  return {
+    history:
+      input.historyStore === undefined
+        ? undefined
+        : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog),
+    sessionContinuity: input.sessionContinuity,
+    verificationDebt: input.verificationDebt,
+    settledFacts: input.settledFacts,
+    retireRunControl: input.retireRunControl,
+  };
 }
 
 // What the run host knows about the composed run: its effort roll-up and whether the tool profile
@@ -417,23 +451,21 @@ function createControlPlaneOrchestrator(
   launchResolver: CodingRuntimeLaunchResolver,
 ): CodingRuntimeOrchestrator {
   return createCodingRuntimeOrchestrator({
-    history: controlPlaneHistory(input),
-    sessionContinuity: input.sessionContinuity,
+    ...runContinuityDependencies(input),
     issueIntake: input.issueIntake,
     deploymentCeiling: input.deploymentCeiling,
     manager,
     approvalAuthority,
     eventHub,
     snapshots: input.snapshots,
+    isDetachedRecovery: input.isDetachedRecovery,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
     launchResolver,
     taskDispatcher: input.runtimeHost?.taskDispatcher ?? unavailableTaskDispatcher(),
     permissionPort: input.runtimeHost?.permissionPort ?? unavailablePermissionPort(),
     questionPort: input.runtimeHost?.questionPort ?? unavailableQuestionPort(),
-    ...(input.runtimeHost?.safeActivityProjection
-      ? { safeActivityProjection: input.runtimeHost.safeActivityProjection }
-      : {}),
+    safeActivityProjection: input.runtimeHost?.safeActivityProjection,
     serverPrincipal: input.serverPrincipal,
     ...(input.runtimeHost?.researchGrants
       ? { researchGrants: input.runtimeHost.researchGrants }
@@ -465,11 +497,18 @@ function parallelWorkbenchGuards(
   input: CodingRuntimeControlPlaneInput,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "taskHeldElsewhere" | "checkoutHeld"
+  | "taskHeldElsewhere"
+  | "checkoutHeld"
+  | "claimContinuingTask"
+  | "claimRecoveryRetry"
+  | "reserveStartingWorkspace"
 > {
   return {
     taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
     checkoutHeld: workbenchCheckoutHeld,
+    claimContinuingTask: input.claimContinuingTask,
+    claimRecoveryRetry: input.claimRecoveryRetry,
+    reserveStartingWorkspace: input.reserveStartingWorkspace,
   };
 }
 
@@ -563,6 +602,7 @@ function unavailablePermissionPort(): CodingRuntimePermissionPort {
 // (AGENTS.md §6's complexity <=10 ceiling), so the ONE decision — "was it supplied?" — is a single
 // loop over the closed key list instead of N branches.
 const RUNTIME_HOST_CAPABILITY_KEYS = [
+  "safeActivityProjection",
   "cancellationRegistry",
   "runtimeCapabilityAuthenticator",
   "gitDeliveryAuthority",
@@ -591,11 +631,10 @@ function runtimeHostCapabilities(
 }
 
 function unavailableLaunchResolver(): CodingRuntimeLaunchResolver {
-  return {
-    resolve: (): never => {
-      throw new CodingRuntimeLaunchRejectedError("host-unavailable");
-    },
+  const unavailable = (): never => {
+    throw new CodingRuntimeLaunchRejectedError("host-unavailable");
   };
+  return { prepare: unavailable, resolve: unavailable };
 }
 
 function unavailableApprovalAuthority(): CodingRuntimeApprovalAuthority {

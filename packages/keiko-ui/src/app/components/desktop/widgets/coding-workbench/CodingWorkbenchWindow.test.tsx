@@ -17,7 +17,7 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
-import type { ReactElement } from "react";
+import { useReducer, useRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -40,11 +40,17 @@ import type {
   WorkspaceInstance,
   WorkspaceTrustStatus,
 } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeActions } from "@/lib/useCodingWorkbenchRuntime";
+import type {
+  CodingWorkbenchRuntimeActions,
+  UseCodingWorkbenchRuntimeResult,
+} from "@/lib/useCodingWorkbenchRuntime";
+import { useCodingWorkbenchRuntimeMutations } from "@/lib/coding-workbench-runtime-hooks";
+import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import type { UseCodingWorkbenchApprovalReviewResult } from "@/lib/useCodingWorkbenchApprovalReview";
 import {
+  codingWorkbenchRuntimeReducer,
   codingWorkbenchSourceFromManaged,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeState,
@@ -4766,6 +4772,26 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
     });
 
+    it("explains an unavailable host-memory reading while Retry waits", async () => {
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      renderWorkbench({
+        ...state,
+        run: {
+          ...state.run,
+          value: { ...state.run.value, startupMemoryWait: "observation-unavailable" },
+        },
+        mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
+      });
+
+      const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+      expect(
+        within(panel).getByRole("status", { name: "Reconcile before retrying" }),
+      ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
+      expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
+      expect(await axe(document.body)).toHaveNoViolations();
+    });
+
     // U-22a: the card claimed the last action may have gone through even when the run never started
     // a tool. The activity feed says so; when it cannot, the fail-safe wording stays.
     function recoveryFeed(
@@ -4869,6 +4895,128 @@ describe("CodingWorkbenchWindow", () => {
       await user.click(screen.getByRole("button", { name: "Start a new task" }));
       expect(newTask).toHaveBeenCalledOnce();
       expect(liveActions.retry).not.toHaveBeenCalled();
+    });
+
+    function deferredRetry(): {
+      readonly response: Promise<CodingWorkbenchRuntimeSnapshot>;
+      readonly resolve: (value: CodingWorkbenchRuntimeSnapshot) => void;
+    } {
+      let resolve: (value: CodingWorkbenchRuntimeSnapshot) => void = () => undefined;
+      const response = new Promise<CodingWorkbenchRuntimeSnapshot>((complete) => {
+        resolve = complete;
+      });
+      return { response, resolve };
+    }
+
+    it.each([
+      {
+        locale: "en",
+        instructions: "Task instructions",
+        recovery: "Reconcile before retrying",
+        retry: "Retry as a fresh run",
+        status: "Starting a fresh run…",
+        cancel: "Cancel retry",
+        newTask: "Start a new task",
+        stop: "Stop run",
+      },
+      {
+        locale: "de",
+        instructions: "Aufgabenanweisungen",
+        recovery: "Vor erneutem Versuch abgleichen",
+        retry: "Als neuen Lauf wiederholen",
+        status: "Ein neuer Lauf wird gestartet …",
+        cancel: "Wiederholung abbrechen",
+        newTask: "Neue Aufgabe starten",
+        stop: "Lauf anhalten",
+      },
+    ] as const)("announces and cancels a deferred recovery retry in $locale", async (copy) => {
+      await loadLocaleMessages(copy.locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
+      const abandoned = deferredRetry();
+      const admitted = deferredRetry();
+      const retry = vi
+        .spyOn(runtimeApi, "retryCodingWorkbenchRuntime")
+        .mockReturnValueOnce(abandoned.response)
+        .mockReturnValueOnce(admitted.response);
+      const stop = vi.spyOn(runtimeApi, "stopCodingWorkbenchRuntime");
+      const newTask = vi.fn(() => Promise.resolve());
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
+      const base = actions();
+      runtimeHookMock.mockImplementation(
+        function useRetryRuntime(): UseCodingWorkbenchRuntimeResult {
+          const [state, dispatch] = useReducer(
+            codingWorkbenchRuntimeReducer,
+            {
+              ...recoveryState(true),
+              requestedMode: "governed-assist",
+            } satisfies CodingWorkbenchRuntimeState,
+            (initial): CodingWorkbenchRuntimeState =>
+              codingWorkbenchRuntimeReducer(initial, { kind: "pairing-set", pairing: "paired" }),
+          );
+          const stateRef = useRef(state);
+          stateRef.current = state;
+          const mutations = useCodingWorkbenchRuntimeMutations({
+            stateRef,
+            dispatch,
+            refreshRun: base.refreshRun,
+          });
+          return { state, actions: { ...base, ...mutations } };
+        },
+      );
+      try {
+        const user = userEvent.setup();
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        const card = screen.getByRole("region", { name: copy.recovery });
+        const newTaskButton = within(card).getByRole("button", { name: copy.newTask });
+        await user.type(screen.getByLabelText(copy.instructions), "Run the checks");
+        await user.click(within(card).getByRole("button", { name: copy.retry }));
+        await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+
+        const announced = within(card).getByRole("status", { name: copy.recovery });
+        expect(announced).toHaveTextContent(copy.status);
+        expect(announced).toBeVisible();
+        const cancel = within(card).getByRole("button", { name: copy.cancel });
+        expect(newTaskButton).toBeDisabled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
+        expect(screen.getAllByRole("button", { name: copy.cancel })).toEqual([cancel]);
+        expect(cancel).toHaveTextContent(copy.cancel);
+        expect(await axe(document.body)).toHaveNoViolations();
+        await user.dblClick(cancel);
+        expect(retry.mock.calls[0]?.[2]?.aborted).toBe(true);
+        expect(stop).not.toHaveBeenCalled();
+        expect(newTask).not.toHaveBeenCalled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
+        expect(newTaskButton).toBeEnabled();
+        expect(screen.getByLabelText(copy.instructions)).toHaveValue("Run the checks");
+
+        const successor = snapshot({ state: "running", runId: "run-2", revision: 2 });
+        await act(() => {
+          abandoned.resolve(successor);
+        });
+        expect(screen.getByRole("region", { name: copy.recovery })).toBeVisible();
+        expect(within(card).queryByText(copy.status)).not.toBeInTheDocument();
+        const retryButton = within(card).getByRole("button", { name: copy.retry });
+        expect(retryButton).toBeEnabled();
+        expect(retryButton).toHaveFocus();
+        await user.click(retryButton);
+        await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
+        await act(() => {
+          admitted.resolve(successor);
+        });
+        expect(screen.queryByText(copy.status)).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: copy.stop })).toBeEnabled();
+      } finally {
+        cleanup();
+        retry.mockRestore();
+        stop.mockRestore();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
     });
 
     it("retries only with the person's own description", async () => {

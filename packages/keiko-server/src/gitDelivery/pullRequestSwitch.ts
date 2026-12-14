@@ -10,13 +10,19 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   HumanWriteGateTimeoutError,
+  WorkspaceWriteWaitCancelledError,
   runHumanWorkspaceWrite,
 } from "../coding-runtime/nativeWriteGate.js";
+import {
+  withReservedCodingCheckout,
+  type ReserveCodingCheckout,
+} from "../coding-runtime/codingRunAdmission.js";
 import { recordWriteGateTimeout } from "../coding-runtime/opencodeRevert.js";
 import type { GitProcessResult } from "../gitRoutes.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import type { ChatGitWriteResult } from "./chatGitWritePlans.js";
+import { logGitDeliveryNoSpawnRefusal } from "./execution.js";
 import { UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
 
 /**
@@ -131,7 +137,9 @@ const UNTRACKED_IN_THE_WAY: Settled = {
  * ignores; only Keiko's own check of the ignored files names the stop as one.
  */
 async function overwriteStop(request: PullRequestSwitch): Promise<Settled> {
-  return (await request.ignoredInTheWay()) === true ? IGNORED_IN_THE_WAY : UNTRACKED_IN_THE_WAY;
+  return (await request.ignoredInTheWay(request.root)) === true
+    ? IGNORED_IN_THE_WAY
+    : UNTRACKED_IN_THE_WAY;
 }
 
 /** What the switch's Git run says about how it ended. */
@@ -155,15 +163,20 @@ async function settled(result: GitProcessResult, request: PullRequestSwitch): Pr
 }
 
 export interface PullRequestSwitch {
+  readonly reserveCheckoutMutation?: ReserveCodingCheckout | undefined;
   readonly root: string;
   readonly branch: string;
   readonly sha: string;
   readonly activityLog: ServerLogSink;
   readonly correlationId: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly current?: () => boolean;
+  /** Reproves the local switch conditions while both write guards are held. */
+  readonly checkCheckout?: (root: string) => Promise<ChatGitWriteResult | undefined>;
   /** Runs Git with the arguments, as the person's own Git would, hooks off. */
-  readonly run: (args: readonly string[]) => Promise<GitProcessResult>;
+  readonly run: (args: readonly string[], root: string) => Promise<GitProcessResult>;
   /** Whether the switch would write over an ignored file present now; undefined when unreadable. */
-  readonly ignoredInTheWay: () => Promise<boolean | undefined>;
+  readonly ignoredInTheWay: (root: string) => Promise<boolean | undefined>;
 }
 
 /**
@@ -175,41 +188,65 @@ export interface PullRequestSwitch {
 export async function switchToPullRequestBranch(
   request: PullRequestSwitch,
 ): Promise<ChatGitWriteResult> {
-  const switched = await withWorkbenchCheckoutClaim(request.root, request.correlationId, () =>
-    switchUnderClaim(request),
+  if (request.signal?.aborted === true) return refuseSwitchDispatch(request, "cancelled");
+  if (request.reserveCheckoutMutation === undefined) {
+    const switched = await withWorkbenchCheckoutClaim(request.root, request.correlationId, () =>
+      runPullRequestSwitch(request),
+    );
+    return switched === "refused" ? { outcome: "failed", reason: "conflict" } : switched;
+  }
+  return withReservedCodingCheckout<ChatGitWriteResult>(
+    request.root,
+    request.reserveCheckoutMutation,
+    (admitted, root) =>
+      admitted
+        ? runPullRequestSwitch({ ...request, root })
+        : refuseSwitchDispatch(request, "checkout-busy"),
   );
-  return switched === "refused" ? { outcome: "failed", reason: "conflict" } : switched;
 }
 
-/**
- * The switch itself. It refuses to overwrite a file Git ignores, and a timeout is reported as one,
- * not as a refusal by Git.
- */
-async function switchUnderClaim(request: PullRequestSwitch): Promise<ChatGitWriteResult> {
-  const { root, branch, sha, activityLog, correlationId } = request;
+type SwitchRefusal = NonNullable<Parameters<typeof logGitDeliveryNoSpawnRefusal>[3]>;
+
+function refuseSwitchDispatch(
+  request: PullRequestSwitch,
+  refusal: SwitchRefusal,
+): ChatGitWriteResult {
+  logGitDeliveryNoSpawnRefusal(
+    request.activityLog,
+    "branch-switch",
+    request.correlationId,
+    refusal,
+  );
+  return { outcome: "blocked", reason: refusal === "cancelled" ? "turn-aborted" : refusal };
+}
+
+async function switchWhileReserved(
+  request: PullRequestSwitch,
+): Promise<GitProcessResult | ChatGitWriteResult> {
+  const { root, branch, sha } = request;
+  const refusal = await request.checkCheckout?.(root);
+  if (request.signal?.aborted === true) return refuseSwitchDispatch(request, "cancelled");
+  if (request.current?.() === false) return refuseSwitchDispatch(request, "authority-denied");
+  if (refusal !== undefined) return refusal;
+  // `--no-overwrite-ignore`: Git's default replaces a file `.gitignore` names, which the dirty
+  // check never sees and Git keeps no copy of.
+  return request.run(
+    ["switch", "--no-track", "--no-overwrite-ignore", "--create", branch, "--end-of-options", sha],
+    root,
+  );
+}
+
+async function runPullRequestSwitch(request: PullRequestSwitch): Promise<ChatGitWriteResult> {
+  const { root, activityLog, correlationId } = request;
   const startedAt = performance.now();
   try {
-    // `--no-overwrite-ignore`: Git's default replaces a file `.gitignore` names, which the dirty
-    // check never sees and Git keeps no copy of.
-    const ran = await runHumanWorkspaceWrite(
-      root,
-      () =>
-        request.run([
-          "switch",
-          "--no-track",
-          "--no-overwrite-ignore",
-          "--create",
-          branch,
-          "--end-of-options",
-          sha,
-        ]),
-      undefined,
-      {
-        onTimeout: (_side, waitedMs) => {
-          recordWriteGateTimeout(activityLog, waitedMs, correlationId);
-        },
+    const ran = await runHumanWorkspaceWrite(root, () => switchWhileReserved(request), undefined, {
+      abortSignal: request.signal,
+      onTimeout: (_side, waitedMs) => {
+        recordWriteGateTimeout(activityLog, waitedMs, correlationId);
       },
-    );
+    });
+    if ("outcome" in ran) return ran;
     const outcome = await settled(ran, request);
     recordSwitch(activityLog, correlationId, {
       status: outcome.status,
@@ -219,12 +256,14 @@ async function switchUnderClaim(request: PullRequestSwitch): Promise<ChatGitWrit
     });
     return outcome.result;
   } catch (error) {
+    if (error instanceof WorkspaceWriteWaitCancelledError)
+      return refuseSwitchDispatch(request, "cancelled");
     if (!(error instanceof HumanWriteGateTimeoutError)) throw error;
     recordSwitch(activityLog, correlationId, {
       status: "failed",
       reason: "write-gate-timeout",
       startedAt,
     });
-    return { outcome: "failed", reason: "git-error" };
+    return refuseSwitchDispatch(request, "checkout-busy");
   }
 }

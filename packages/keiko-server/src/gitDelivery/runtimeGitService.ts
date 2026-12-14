@@ -262,6 +262,7 @@ const RUNTIME_GIT_OPERATION = defineActivityLogOperation({
         "not-fast-forward",
         "upstream-branch-missing",
         "authority-denied",
+        "checkout-busy",
         "auth-failed",
         "github-connection-required",
         "untrusted-host-key",
@@ -505,6 +506,7 @@ const SYNC_BLOCKS: ReadonlySet<GitSyncOutcome> = new Set([
   "ignored-file-overwrite",
   "not-fast-forward",
   "upstream-branch-missing",
+  "checkout-busy",
   "github-connection-required",
   "git-missing",
   "unsafe-repository",
@@ -856,15 +858,11 @@ export class RuntimeGitService {
     // runs inside one fixed 30 s tool budget.
     if (isRedemption(request))
       return this.redeem(context, request.operation, request.proposalId, guard.stageApproval);
+    if (request.operation === "branch") return this.branch(context, request.branchName);
     // One scan serves the facts and the status answer: a second raw read per status action
     // doubled its Git process count (#4491, W-4).
     const read = await readVerifiedCommitRead(context, execution);
-    const { facts, raw } = read;
-    if (request.operation === "status") return runtimeGitStatusOfRaw(raw);
-    if (request.operation === "branch")
-      // An unborn head passes its all-zero object id: the branch step re-points HEAD instead of
-      // branching from a commit (#4491).
-      return this.branch(context, request.branchName, verifiedHeadObjectId(facts));
+    if (request.operation === "status") return runtimeGitStatusOfRaw(read.raw);
     if (request.operation === "fetch" || request.operation === "pull")
       return this.sync(context, request.operation);
     if (request.operation === "diff")
@@ -898,11 +896,11 @@ export class RuntimeGitService {
       correlationId: context.correlationId,
       activityLog: this.options.execution?.activityLog,
       beforeRemoteDispatch: () => context.stillAuthorized(),
+      reserveCheckoutMutation: this.options.reserveCheckoutMutation,
+      adoptSuccessfulPull: () => this.recordWrittenHead(context),
     };
     const before = await buildSyncPreview(operation, root, undefined, seams);
     const result = await runSyncExecute(operation, root, undefined, seams, before);
-    if (operation === "pull" && result.outcome === "succeeded")
-      await this.recordWrittenHead(context);
 
     persistGitSyncResult(this.options.mutationDeps, {
       operation,
@@ -957,16 +955,18 @@ export class RuntimeGitService {
   private async branch(
     context: VerifiedCommitRunContext,
     branchName: string,
-    headSha: string,
   ): Promise<CodingRuntimeGitBranch> {
+    const execution = this.options.execution ?? {};
     let result: CodingRuntimeGitBranch;
     try {
       result = await runTaskBranch({
         context,
         mutationDeps: this.options.mutationDeps,
-        execution: this.options.execution ?? {},
+        execution,
         port: this.options.taskBranch,
-        headSha,
+        // An unborn head passes its all-zero object id: the branch step re-points HEAD (#4491).
+        headSha: async (checkoutContext): Promise<string> =>
+          verifiedHeadObjectId(await readVerifiedCommitFacts(checkoutContext, execution)),
         branchName,
       });
     } catch (error) {

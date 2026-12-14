@@ -4129,7 +4129,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.confirm.branchSwitch.action": "Branch wechseln",
   "gitClientWindow.confirm.pull.title": "Pull bestätigen",
   "gitClientWindow.confirm.pull.body":
-    "Remote-Änderungen in den Arbeitsbaum übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
+    "Änderungen von {upstream} in {branch} übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
   "gitClientWindow.confirm.pull.action": "Änderungen übernehmen",
   "gitClientWindow.confirm.cancel": "Abbrechen",
   "gitClientWindow.branch.createdPendingSwitch":
@@ -4720,6 +4720,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitDelivery.remediation.internal": "Wird intern behandelt",
   "gitDelivery.blockReason.authority-denied":
     "Die Laufzeitberechtigung erlaubt diese Aktion nicht mehr",
+  "gitDelivery.blockReason.checkout-busy":
+    "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
   "gitDelivery.blockReason.policy-pack-blocked": "Durch das Richtlinienpaket abgelehnt",
   "gitDelivery.blockReason.protected-branch": "Ziel ist ein geschützter Branch",
   "gitDelivery.blockReason.provider-capability-absent": "Erforderliche Provider-Fähigkeit fehlt",
@@ -7399,7 +7401,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.update": "Aktualisieren",
   "runtimeHub.ui.commands": "Befehle",
   "runtimeHub.ui.containers": "Container",
-  "gitClientWindow.ui.new": "Neu",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
   "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
   "gitClientWindow.ui.repositoryUnreadableNote":

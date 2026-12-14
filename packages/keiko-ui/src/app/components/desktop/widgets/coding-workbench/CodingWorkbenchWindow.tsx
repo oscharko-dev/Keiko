@@ -3,7 +3,10 @@
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { isCodingWorkbenchBuiltInAgent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isCodingWorkbenchBuiltInAgent,
+  type CodingWorkbenchStartupMemoryWaitReason,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { anyToolStarted } from "./codingWorkbenchRecovery";
 import type {
@@ -40,6 +43,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -115,6 +120,7 @@ import {
   type CodingWorkbenchRuntimeActions,
   type UseCodingWorkbenchRuntimeInput,
 } from "@/lib/useCodingWorkbenchRuntime";
+import { isCodingWorkbenchRunAdmission } from "@/lib/coding-workbench-runtime-hooks";
 import { useAutonomyModePolicy } from "../../hooks/useAutonomyModePolicy";
 import {
   codingWorkbenchVisibleIdentity,
@@ -222,6 +228,7 @@ import {
   runFailureFact,
   runStateFact,
   startBlockedReason,
+  startupMemoryWaitLabel,
   visibleAlertFailure,
   visibleStatusNotice,
 } from "./codingWorkbenchLabels";
@@ -2325,6 +2332,7 @@ function WorkbenchColumns(
     fork: history.fork,
     resumeMode,
   });
+  const pendingMutation = state.mutation.status === "pending" ? state.mutation.kind : null;
   const taskComposer = (
     <TaskStartSection
       taskIntent={taskIntent}
@@ -2342,11 +2350,9 @@ function WorkbenchColumns(
       runState={state.run.value?.state}
       canResume={operatorResumeAvailable(resumeMode, pausedRun?.pauseReason)}
       mutationPending={issuePending || state.mutation.status === "pending"}
-      stopPending={state.mutation.kind === "stop" && state.mutation.status === "pending"}
-      startBusy={
-        issuePending || (state.mutation.kind === "start" && state.mutation.status === "pending")
-      }
-      startCancellable={state.mutation.kind === "start" && state.mutation.status === "pending"}
+      stopPending={pendingMutation === "stop"}
+      startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
+      startCancellable={pendingMutation === "start"}
       startBlockedReason={startBlocker}
       projectMemoryEnabled={projectMemoryEnabled}
       onProjectMemoryEnabledChange={setProjectMemoryEnabled}
@@ -2448,13 +2454,13 @@ function WorkbenchColumns(
       failedCommandCount={failedCommandCount(activity.feed)}
       awaitingApproval={editorBridge.pendingReview !== null}
       questionPending={questions.questions.length > 0}
-      starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+      starting={pendingMutation === "start"}
       action={
         <CodingWorkbenchProgress
           state={state.run.value?.state}
           review={editorBridge.pendingReview !== null}
           questions={questions.questions.length}
-          starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+          starting={pendingMutation === "start"}
         />
       }
       answeredWithoutTools={answeredWithoutTools(
@@ -3843,44 +3849,44 @@ function RecoveryPanel({
   state,
   taskIntent,
   actions,
-  expectedRoot,
-  expectedBranch,
-  onNewTask,
-  newTaskPending,
-  anyToolStarted: toolStarted,
-  composerHandle,
+  ...presentation
 }: RecoveryPanelProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const wid = useWorkbenchDomId();
+  const titleId = useId();
   const snapshot = state.run.value;
+  const busy = state.mutation.status === "pending";
+  const retryPending = busy && state.mutation.kind === "retry";
+  const { retryButton, cancelRetry } = useRecoveryRetryControls(retryPending, actions.cancelStart);
   if (snapshot?.state !== "recovery-required") return null;
   const acknowledged = snapshot.recoveryAcknowledged === true;
   const intentEmpty = taskIntent.trim().length === 0;
-  const busy = state.mutation.status === "pending";
   return (
-    <section className={cx(styles.card, styles.recovery)} aria-labelledby={wid("recovery-title")}>
-      <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id="recovery-title">
+    <section className={cx(styles.card, styles.recovery)} aria-labelledby={titleId}>
+      <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id={titleId}>
         {t("codingWorkbench.recovery.title")}
       </PanelTitle>
-      <RecoverySummary toolStarted={toolStarted} />
       <RecoveryButtons
         actions={actions}
         acknowledged={acknowledged}
         busy={busy}
+        retryButton={retryButton}
         retryDisabled={busy || !state.canRetry || intentEmpty}
         retryIntent={taskIntent}
-        expectedRoot={expectedRoot}
-        expectedBranch={expectedBranch}
-        composerHandle={composerHandle}
+        expectedRoot={presentation.expectedRoot}
+        expectedBranch={presentation.expectedBranch}
+        composerHandle={presentation.composerHandle}
       />
-      <button
-        className={styles.button}
-        type="button"
-        disabled={busy || newTaskPending}
-        onClick={onNewTask}
-      >
-        {t("codingWorkbench.recovery.newTask")}
-      </button>
+      <RecoveryTaskActions
+        cancelRetry={cancelRetry}
+        onNewTask={presentation.onNewTask}
+        newTaskDisabled={busy || presentation.newTaskPending}
+      />
+      <RecoverySummary
+        titleId={titleId}
+        toolStarted={presentation.anyToolStarted}
+        retryPending={retryPending}
+        memoryWait={snapshot.startupMemoryWait}
+      />
       {acknowledged && intentEmpty ? (
         <p className={styles.summary}>{t("codingWorkbench.recovery.retryHint")}</p>
       ) : null}
@@ -3889,20 +3895,92 @@ function RecoveryPanel({
   );
 }
 
+function useRecoveryRetryControls(
+  retryPending: boolean,
+  cancelStart: () => void,
+): {
+  readonly retryButton: RefObject<HTMLButtonElement | null>;
+  readonly cancelRetry: (() => void) | undefined;
+} {
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (retryPending || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    retryButton.current?.focus();
+  }, [retryPending]);
+  const cancelRetry = (): void => {
+    restoreFocus.current = true;
+    cancelStart();
+  };
+  return { retryButton, cancelRetry: retryPending ? cancelRetry : undefined };
+}
+
 function RecoverySummary({
+  titleId,
   toolStarted,
+  retryPending,
+  memoryWait,
 }: {
+  readonly titleId: string;
   readonly toolStarted: boolean | undefined;
+  readonly retryPending: boolean;
+  readonly memoryWait: CodingWorkbenchStartupMemoryWaitReason | undefined;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const summary =
+    toolStarted === false
+      ? "codingWorkbench.recovery.summaryNoAction"
+      : "codingWorkbench.recovery.summary";
+  return (
+    <output className={styles.summary} aria-atomic="true" aria-labelledby={titleId}>
+      {retryPending
+        ? (startupMemoryWaitLabel(memoryWait, t) ?? t("codingWorkbench.recovery.retryPending"))
+        : t(summary)}
+    </output>
+  );
+}
+
+function RecoveryTaskActions({
+  cancelRetry,
+  onNewTask,
+  newTaskDisabled,
+}: {
+  readonly cancelRetry: (() => void) | undefined;
+  readonly onNewTask: () => void;
+  readonly newTaskDisabled: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
-    <p className={styles.summary}>
-      {t(
-        toolStarted === false
-          ? "codingWorkbench.recovery.summaryNoAction"
-          : "codingWorkbench.recovery.summary",
-      )}
-    </p>
+    <>
+      <button
+        className={styles.button}
+        type="button"
+        disabled={newTaskDisabled}
+        onClick={onNewTask}
+      >
+        {t("codingWorkbench.recovery.newTask")}
+      </button>
+      {/* Keep the cancel hit area after it disappears. A repeated click leaves focus on Retry. */}
+      <span
+        className={styles.cmpRecoveryCancelSlot}
+        onPointerDown={(event) => {
+          if (cancelRetry === undefined) event.preventDefault();
+        }}
+      >
+        <button
+          className={cx(
+            styles.button,
+            cancelRetry === undefined && styles.cmpRecoveryCancelUnavailable,
+          )}
+          type="button"
+          disabled={cancelRetry === undefined}
+          onClick={cancelRetry}
+        >
+          {t("codingWorkbench.recovery.cancelRetry")}
+        </button>
+      </span>
+    </>
   );
 }
 
@@ -3939,6 +4017,7 @@ type RecoveryButtonsProps = Pick<LiveSectionProps, "actions"> & {
   readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
   readonly acknowledged: boolean;
   readonly busy: boolean;
+  readonly retryButton: RefObject<HTMLButtonElement | null>;
   readonly retryDisabled: boolean;
   readonly retryIntent: string;
 };
@@ -3947,6 +4026,7 @@ function RecoveryButtons({
   actions,
   acknowledged,
   busy,
+  retryButton,
   retryDisabled,
   retryIntent,
   expectedRoot,
@@ -3958,6 +4038,7 @@ function RecoveryButtons({
     <>
       {acknowledged ? (
         <button
+          ref={retryButton}
           className={cx(styles.button, styles.buttonPrimary)}
           type="button"
           disabled={retryDisabled || expectedRoot === null}

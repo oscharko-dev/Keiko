@@ -1212,18 +1212,14 @@ function activateLocked(
     flagDrift(ctx, "activate", instance, nowMs, request.correlationId);
   }
   assertActivationIdentityCurrent(ctx, instance, nowMs, request.correlationId);
-  // Activating an existing workspace never registers its repository again (see the dep's contract).
-  ensureManagedWorkspaceIdentity(ctx, instance, false);
-  const owned = ownActivation(ctx, instance, request, nowMs);
-  const { next, type } = activateOrRefuse(ctx, owned, request, nowMs);
-  const lock = request.acquireLock ? owned.lock : null;
-  const persisted = ctx.deps.store.upsert({
-    ...next,
-    ...driftAfterLiveProof(next, next.lifecycleState, true),
-    lock,
-    lastVerifiedAt: isoFrom(nowMs),
-    updatedAt: isoFrom(nowMs),
-  });
+  const activate = (): PersistedActivation => persistActivation(ctx, instance, request, nowMs);
+  const {
+    instance: persisted,
+    binding,
+    type,
+  } = request.commitActivation === undefined
+    ? activate()
+    : request.commitActivation(instance, activate);
   emit(ctx, {
     operation: "activate",
     outcome: type === "resumed" ? "resumed" : "activated",
@@ -1234,10 +1230,34 @@ function activateLocked(
     correlationId: request.correlationId,
     ...(type === "resumed" ? { fromState: instance.lifecycleState } : {}),
     toState: "active",
-    ...(lock !== null ? { lockId: lock.lockId } : {}),
+    ...(persisted.lock !== null ? { lockId: persisted.lock.lockId } : {}),
     worktreeCount: 1,
   });
-  return { instance: persisted, binding: buildBinding(persisted) };
+  return { instance: persisted, binding };
+}
+
+interface PersistedActivation extends WorkspaceActivateResult {
+  readonly type: WorkspaceEventType;
+}
+
+function persistActivation(
+  ctx: ProvisioningCtx,
+  instance: WorkspaceInstance,
+  request: WorkspaceActivateRequest,
+  nowMs: number,
+): PersistedActivation {
+  // Activating an existing workspace never registers its repository again.
+  ensureManagedWorkspaceIdentity(ctx, instance, false);
+  const owned = ownActivation(ctx, instance, request, nowMs);
+  const { next, type } = activateOrRefuse(ctx, owned, request, nowMs);
+  const persisted = ctx.deps.store.upsert({
+    ...next,
+    ...driftAfterLiveProof(next, next.lifecycleState, true),
+    lock: request.acquireLock ? owned.lock : null,
+    lastVerifiedAt: isoFrom(nowMs),
+    updatedAt: isoFrom(nowMs),
+  });
+  return { instance: persisted, binding: buildBinding(persisted), type };
 }
 
 function activateImpl(

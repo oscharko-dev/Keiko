@@ -902,69 +902,42 @@ function detachActiveManagedBinding(
 
 type RemovalOutcome = RepositoryRemovalOutcome<CommittedRemoval>;
 
-// Every removal is judged against the removed repository's own run only: a run, an undo window or a
-// held runtime slot of another repository is none of its business. The write runs on the runtime's
-// serial lane, where no run starts meanwhile, and ends the repository's undo window only once it
-// committed. A write that returns `undefined` withdrew: it found Coding tasks it may not remove.
-function removeThroughRuntime(
+// Check the process-wide repository reservation before waiting on any related actor and again in
+// the same synchronous operation as the write. A retained undo window ends only after commit.
+// A write that returns `undefined` withdrew: it found Coding tasks it may not remove.
+async function removeThroughRuntime(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   repository: RemovedRepository,
   write: () => CommittedRemoval | undefined,
 ): Promise<RemovalOutcome> {
-  // Parallel Workbenches (owner decision 2026-12-12): the repository's run may be held by any open
-  // Workbench, so every Workbench's lane judges and holds the removal, not only the request's.
-  // A view without its own runtime inherits the graph's orchestrator; each lane is held once, since
-  // a lane asked again from inside its own hold would wait for itself.
-  const orchestrators = [
-    ...new Set(
-      (deps.workbenchSlotRoster?.() ?? [deps]).flatMap((view) =>
-        view.codingRuntimeOrchestrator === undefined ? [] : [view.codingRuntimeOrchestrator],
-      ),
-    ),
-  ];
-  const [first, ...rest] = orchestrators;
-  if (first !== undefined) {
-    return removeAcrossWorkbenches(first, rest, repository.owns, write, ctx.correlationId);
+  const occupied = (): boolean =>
+    (deps.codingRepositoryInUse?.(repository.owns, ctx.correlationId) ??
+      deps.workbenchWorkspaceInUse?.((instance) => repository.owns(instance.repositoryRoot))) ===
+    true;
+  if (occupied()) return { admitted: false, withdrawn: false };
+  const guard = { busy: false };
+  const guardedWrite = (): CommittedRemoval | undefined => {
+    guard.busy = occupied();
+    return guard.busy ? undefined : write();
+  };
+  const pending =
+    deps.removeCodingRepository?.(repository.owns, guardedWrite, ctx.correlationId) ??
+    deps.codingRuntimeOrchestrator?.removeRepository(
+      repository.owns,
+      guardedWrite,
+      ctx.correlationId,
+    );
+  if (pending !== undefined) {
+    const outcome = await pending;
+    return guard.busy ? { admitted: false, withdrawn: false } : outcome;
   }
   // Without a runtime there is no lane to wait for; the write runs now, and a throw still reaches
   // the caller's await.
-  const committed = write();
-  return Promise.resolve(
-    committed === undefined
-      ? { admitted: false, withdrawn: true }
-      : { admitted: true, committed, runtimeKept: false },
-  );
-}
-
-type RemovalOrchestrator = NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>;
-
-/**
- * Removes the repository on the first Workbench's lane with the next Workbench's removal as its
- * commit, so every lane is held, always in slot order, until the innermost write committed. A
- * refusal in any Workbench refuses the whole removal before anything is ended, and a run kept by
- * any Workbench is reported.
- */
-async function removeAcrossWorkbenches(
-  first: RemovalOrchestrator,
-  rest: readonly RemovalOrchestrator[],
-  owns: (projectPath: string) => boolean,
-  write: () => CommittedRemoval | undefined,
-  correlationId: string | undefined,
-): Promise<RemovalOutcome> {
-  const [next, ...after] = rest;
-  if (next === undefined) return first.removeRepository(owns, write, correlationId);
-  let inner: RemovalOutcome | undefined;
-  const outer = await first.removeRepository(
-    owns,
-    async () => {
-      inner = await removeAcrossWorkbenches(next, after, owns, write, correlationId);
-      return inner.admitted ? inner.committed : undefined;
-    },
-    correlationId,
-  );
-  if (!inner?.admitted) return inner ?? outer;
-  return outer.admitted ? { ...outer, runtimeKept: outer.runtimeKept || inner.runtimeKept } : outer;
+  const committed = guardedWrite();
+  return committed === undefined
+    ? { admitted: false, withdrawn: !guard.busy }
+    : { admitted: true, committed, runtimeKept: false };
 }
 
 // The registration a removal ends is a single-root one; a multi-root workspace is dissolved in the
@@ -977,6 +950,8 @@ function boundToMultiRootWorkspace(deps: UiHandlerDeps, projectPath: string): bo
 interface RemovedRepositoryScope {
   readonly projectPath: string;
   readonly workspaces: ReturnType<typeof workspacesOfRepository>;
+  readonly activeWorkspaceBound: boolean;
+  readonly ownsWorkspaceRepository: RemovedRepository["owns"];
   readonly githubRepositoryIds: readonly string[];
   readonly githubAccessGranted: boolean;
 }
@@ -992,6 +967,8 @@ function removedRepositoryScope(
   return {
     projectPath: repository.projectPath,
     workspaces: workspacesOfRepository(deps, repository, reportFailure),
+    activeWorkspaceBound: activeWorkspaceBelongsTo(deps, repository, reportFailure),
+    ownsWorkspaceRepository: repository.owns,
     githubRepositoryIds,
     githubAccessGranted: githubRepositoryIds.some(
       (id) => deps.store.readGitHubIssueReaderAuthorization(id)?.authorized === true,
@@ -999,7 +976,7 @@ function removedRepositoryScope(
   };
 }
 
-// The one write that ends the registration, its rows and the repository's GitHub reading together.
+// One write ends the registration, selections and GitHub reading together.
 // The removed chats' answers still being generated end only once the rows are committed away, so a
 // write that fails leaves both the chats and their answers; their images go right after.
 function commitProjectRemoval(
@@ -1012,6 +989,9 @@ function commitProjectRemoval(
   deps.store.deleteProject(
     scope.projectPath,
     () => (): void => {
+      // The database already ended its selections. An injected lifecycle can keep its own pointer.
+      // End that one only after commit, before any other cleanup can change it.
+      if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
       for (const chatId of deletedChatIds) interruptChatGenerations(deps, chatId);
       try {
         purge?.();
@@ -1019,7 +999,10 @@ function commitProjectRemoval(
         reportFailure(error, "attachment-purge");
       }
     },
-    { githubIssueReaderRepositoryIds: scope.githubRepositoryIds },
+    {
+      githubIssueReaderRepositoryIds: scope.githubRepositoryIds,
+      ownsTaskWorkspaceRepositoryRoot: scope.ownsWorkspaceRepository,
+    },
   );
 }
 
@@ -1060,30 +1043,9 @@ function writeProjectRemoval(
     },
   );
   const scope = removedRepositoryScope(deps, repository, reportFailure);
-  // Read while the repository is still registered, in every Workbench (owner decision 2026-12-12):
-  // an idle Workbench bound to it would otherwise register it again with its next start.
-  const boundWorkbenches = workbenchesBoundTo(deps, repository, reportFailure);
   commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure);
-  // Detached on the lane too, while every Workbench's lane is held: a run queued behind the
-  // removal must not start in the removed repository's workspace and register it again. Only the
-  // pointer is cleared.
-  for (const view of boundWorkbenches) detachActiveManagedBinding(reportFailure, view);
   const codingHistoryRemoved = taskChatIds.length > 0;
   return { scope, deletedChatIds, codingHistoryRemoved, attachmentsUnreadable };
-}
-
-/** Every Workbench whose active pointer names one of the repository's workspaces, each once. */
-function workbenchesBoundTo(
-  deps: UiHandlerDeps,
-  repository: RemovedRepository,
-  reportFailure: RemovalCleanupReporter,
-): readonly UiHandlerDeps[] {
-  const seen = new Set<unknown>();
-  return (deps.workbenchSlotRoster?.() ?? [deps]).filter((view) => {
-    if (seen.has(view.workspaceLifecycle)) return false;
-    seen.add(view.workspaceLifecycle);
-    return activeWorkspaceBelongsTo(view, repository, reportFailure);
-  });
 }
 
 function codingTaskChatIds(deps: UiHandlerDeps, projectPath: string): readonly string[] {

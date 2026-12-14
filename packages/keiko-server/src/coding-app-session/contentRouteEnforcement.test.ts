@@ -10,6 +10,12 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { UiHandlerDeps } from "../deps.js";
+import type {
+  CodingRunEvents,
+  CodingRunHost,
+  CodingRunOperations,
+  ResolvedCodingRun,
+} from "../coding-runtime/codingRunHost.js";
 import { API_ROUTES, type RouteContext, type HumanRouteTableEntry } from "../routes.js";
 import { CODING_RUNTIME_ROUTE_GROUP } from "../coding-runtime/codingRuntimeRoutes.js";
 import { createFakeSessionPairingPort, fakePairingRequestBody } from "./_support.js";
@@ -126,13 +132,23 @@ function canaryRuntimeDeps(channel: UiHandlerDeps["codingAppSessionChannel"]): U
     status: () => snapshot,
     getSnapshot: (runId: string) => (runId === "run-1" ? snapshot : undefined),
   };
-  const eventHub = {
-    subscribe: () => ({ ok: false as const, reason: "sweep" }),
+  const eventHub: CodingRunEvents = {
+    subscribe: (): ReturnType<CodingRunEvents["subscribe"]> => ({
+      ok: false as const,
+      reason: "subscriber-capacity" as const,
+      snapshotNeeded: true as const,
+    }),
+  };
+  const host: CodingRunHost = {
+    operations: orchestrator as unknown as CodingRunOperations,
+    events: eventHub,
   };
   return {
     codingRuntimeOrchestrator: orchestrator,
     codingRuntimeEventHub: eventHub,
     codingAppSessionChannel: channel,
+    resolveCodingRun: (runId: string): ResolvedCodingRun | undefined =>
+      runId === snapshot.runId ? { host } : undefined,
   } as unknown as UiHandlerDeps;
 }
 

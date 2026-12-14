@@ -84,6 +84,8 @@ export type SecureWorkspaceTextSnapshotResult =
   | { readonly ok: false; readonly reason: "snapshot-unavailable" };
 
 export interface SecureWorkspaceTextReadRequest {
+  /** Server-owned run identity; supplied by the run-scoped port, never the tool caller. */
+  readonly runId?: string | undefined;
   readonly relativePath: string;
   readonly signal?: AbortSignal | undefined;
   /**
@@ -144,6 +146,7 @@ export interface SecureWorkspaceNativeFileIO {
 }
 
 export interface SecureWorkspaceTextReadPort {
+  readonly forRun?: (runId: string) => SecureWorkspaceTextReadPort;
   readonly nativeFileIO?: SecureWorkspaceNativeFileIO;
   /**
    * The text of one workspace-relative file, or the closed reason it could not be read.
@@ -162,6 +165,13 @@ export interface SecureWorkspaceTextReadPort {
   ): Promise<SecureWorkspaceTextSnapshotResult>;
 }
 
+export function workspaceReadForRun(
+  port: SecureWorkspaceTextReadPort,
+  runId: string,
+): SecureWorkspaceTextReadPort {
+  return port.forRun?.(runId) ?? port;
+}
+
 /**
  * The whole-file digest `keiko_workspace_read` reports and every hash-bound edit is checked
  * against (#3612): one formula, owned by the read port both the tool result and the replacement
@@ -172,18 +182,18 @@ export function secureWorkspaceTextDigest(text: string): string {
 }
 
 /**
- * The secure read answered only while the run's exact workspace is the one the port resolves to,
- * checked before AND after the read (#3873 review). The port resolves its root at read time from the
- * global active pointer, so an operator who switches the active workspace mid-run must never hand a
- * run another workspace's file. `isRunWorkspace` is the caller's own exact-workspace check; a read
+ * The secure read answers only while the run's exact workspace is the one the port proves,
+ * checked before AND after the read (#3873 review). `isRunWorkspace` is an additional check; a read
  * it refuses answers with the caller's closed `refusal`. One bracket for every run-scoped read
  * through the host port: the auxiliary ports and the repository-instructions loader.
  */
 export function exactWorkspaceRead(
-  port: SecureWorkspaceTextReadPort,
+  source: SecureWorkspaceTextReadPort,
   isRunWorkspace: () => boolean,
   refusal: SecureWorkspaceTextReadFailure,
+  runId?: string,
 ): SecureWorkspaceTextReadPort {
+  const port = runId === undefined ? source : workspaceReadForRun(source, runId);
   const readSnapshot = port.readTextSnapshot?.bind(port);
   const nativeIO = port.nativeFileIO;
   return {
@@ -210,8 +220,10 @@ export function exactWorkspaceRead(
 }
 
 export interface SecureWorkspaceTextReadDeps {
-  /** Resolves the current active binding for every admitted read. */
-  readonly resolveWorkspaceRoot: () => string | undefined | Promise<string | undefined>;
+  /** Re-proves the selected run's binding for every admitted read. */
+  readonly resolveWorkspaceRoot: (
+    runId: string | undefined,
+  ) => string | undefined | Promise<string | undefined>;
   readonly artifact: SecureWorkspaceTextReadArtifact;
   readonly artifactVerifier: SecureWorkspaceTextReadArtifactVerifier;
   readonly processFactory: SecureWorkspaceTextReadProcessFactory;
@@ -238,6 +250,18 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   private readonly nativeWaiters: NativeSlotWaiter[] = [];
 
   public readonly nativeFileIO: SecureWorkspaceNativeFileIO;
+
+  public forRun(runId: string): SecureWorkspaceTextReadPort {
+    return {
+      readText: (request) => this.readText({ ...request, runId }),
+      readTextSnapshot: (request) => this.readTextSnapshot({ ...request, runId }),
+      nativeFileIO: {
+        readBytes: (request) => this.nativeFileIO.readBytes({ ...request, runId }),
+        stat: (request) => this.nativeFileIO.stat({ ...request, runId }),
+        list: (request) => this.nativeFileIO.list({ ...request, runId }),
+      },
+    };
+  }
 
   public constructor(private readonly deps: SecureWorkspaceTextReadDeps) {
     this.nativeFileIO = Object.freeze({
@@ -276,7 +300,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     operation: SecureWorkspaceNativeOperation,
     signal: AbortSignal,
   ): Promise<SecureWorkspaceNativeBytesResult> {
-    const material = await resolveVerifiedReadMaterial(this.deps);
+    const material = await resolveVerifiedReadMaterial(this.deps, request.runId);
     if (!material.ok) return material;
     if (material.verifiedArtifact.nativeProtocol !== "KSR3/KSS3")
       return { ok: false, reason: "native-io-unavailable" };
@@ -336,7 +360,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     root: string,
   ): Promise<Extract<SecureWorkspaceTextReadResult, { readonly ok: false }> | undefined> {
     if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
-    if ((await resolveLiveWorkspaceRoot(this.deps.resolveWorkspaceRoot)) !== root)
+    if ((await resolveLiveWorkspaceRoot(this.deps.resolveWorkspaceRoot, request.runId)) !== root)
       return { ok: false, reason: "workspace-unavailable" };
     if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
     return request.isCurrent?.() === false ? { ok: false, reason: "denied" } : undefined;
@@ -398,7 +422,10 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     }
     try {
       if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
-      if ((await resolveLiveWorkspaceRoot(this.deps.resolveWorkspaceRoot)) !== input.root)
+      if (
+        (await resolveLiveWorkspaceRoot(this.deps.resolveWorkspaceRoot, request.runId)) !==
+        input.root
+      )
         return { ok: false, reason: "workspace-unavailable" };
       if (callerCancelled(signal)) return processRunFailure(undefined, signal, request.signal);
       if (request.isCurrent?.() === false) return { ok: false, reason: "denied" };
@@ -460,7 +487,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     request: SecureWorkspaceTextReadRequest,
     snapshot: boolean,
   ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
-    const material = await resolveVerifiedReadMaterial(this.deps);
+    const material = await resolveVerifiedReadMaterial(this.deps, request.runId);
     if (!material.ok) return material;
     const { workspaceRoot, verifiedArtifact } = material;
     if (snapshot && verifiedArtifact.snapshotProtocol !== "KSR2/KSS2")
@@ -483,23 +510,36 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
       } catch (error) {
         return processRunFailure(error, signal, request.signal);
       }
-      if (snapshot && signal.aborted) {
-        response.fill(0);
-        return processRunFailure(undefined, signal, request.signal);
-      }
-      const answer = snapshot
-        ? decodeSnapshotHelperResponse(response)
-        : decodeHelperResponse(response, secureWorkspaceReadArtifactByteCap(verifiedArtifact));
-      if (answer.kind === "settled") return answer.result;
-      return await refinedAccessDenial(
-        workspaceRoot,
-        request.relativePath,
-        signal,
-        this.deps.lstat,
-      );
+      return await this.finishTextRead(request, material, { response, signal, snapshot });
     } finally {
       frame.fill(0);
     }
+  }
+
+  private async finishTextRead(
+    request: SecureWorkspaceTextReadRequest,
+    material: { workspaceRoot: string; verifiedArtifact: SecureWorkspaceTextReadArtifact },
+    read: { response: Uint8Array; signal: AbortSignal; snapshot: boolean },
+  ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
+    const { workspaceRoot, verifiedArtifact } = material;
+    const { response, signal, snapshot } = read;
+    if (snapshot && signal.aborted) {
+      response.fill(0);
+      return processRunFailure(undefined, signal, request.signal);
+    }
+    if (
+      request.runId !== undefined &&
+      (await resolveLiveWorkspaceRoot(this.deps.resolveWorkspaceRoot, request.runId)) !==
+        workspaceRoot
+    ) {
+      response.fill(0);
+      return { ok: false, reason: "workspace-unavailable" };
+    }
+    const answer = snapshot
+      ? decodeSnapshotHelperResponse(response)
+      : decodeHelperResponse(response, secureWorkspaceReadArtifactByteCap(verifiedArtifact));
+    if (answer.kind === "settled") return answer.result;
+    return refinedAccessDenial(workspaceRoot, request.relativePath, signal, this.deps.lstat);
   }
 }
 
@@ -595,9 +635,10 @@ async function refinedAccessDenial(
 
 async function resolveLiveWorkspaceRoot(
   resolve: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"],
+  runId: string | undefined,
 ): Promise<string | undefined> {
   try {
-    const root = await resolve();
+    const root = await resolve(runId);
     return isUsableWorkspaceRoot(root) ? root : undefined;
   } catch {
     return undefined;
@@ -682,7 +723,10 @@ function decodeSnapshotHelperResponse(
   }
 }
 
-async function resolveVerifiedReadMaterial(deps: SecureWorkspaceTextReadDeps): Promise<
+async function resolveVerifiedReadMaterial(
+  deps: SecureWorkspaceTextReadDeps,
+  runId: string | undefined,
+): Promise<
   | {
       readonly ok: true;
       readonly workspaceRoot: string;
@@ -691,7 +735,7 @@ async function resolveVerifiedReadMaterial(deps: SecureWorkspaceTextReadDeps): P
   | { readonly ok: false; readonly reason: "workspace-unavailable" | "artifact-unverified" }
 > {
   const platform = deps.platform ?? { os: process.platform, arch: process.arch };
-  const workspaceRoot = await resolveLiveWorkspaceRoot(deps.resolveWorkspaceRoot);
+  const workspaceRoot = await resolveLiveWorkspaceRoot(deps.resolveWorkspaceRoot, runId);
   if (workspaceRoot === undefined) return { ok: false, reason: "workspace-unavailable" };
   const verifiedArtifact = await resolveSecureWorkspaceReadArtifact(
     deps.artifact,
@@ -859,6 +903,7 @@ function captureNativeRequest(
   const exception = request.denyListException;
   return Object.freeze({
     relativePath,
+    ...(request.runId === undefined ? {} : { runId: request.runId }),
     ...(signal === undefined ? {} : { signal }),
     ...(exception === "repository-claude-skill" ? { denyListException: exception } : {}),
     ...(range === undefined ? {} : { range: Object.freeze({ ...range }) }),

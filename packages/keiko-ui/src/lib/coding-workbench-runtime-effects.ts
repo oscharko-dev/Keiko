@@ -22,10 +22,11 @@ import {
   useCodingAppSessionUnpairedObservations,
 } from "./coding-app-session-client";
 import { fetchWorkspaceManifestAccess } from "./workspace-manifest-api";
-import type {
-  CodingWorkbenchResourceStatus,
-  CodingWorkbenchRuntimeState,
-  CodingWorkbenchRuntimeStateAction,
+import {
+  pendingCodingWorkbenchAdmission,
+  type CodingWorkbenchResourceStatus,
+  type CodingWorkbenchRuntimeState,
+  type CodingWorkbenchRuntimeStateAction,
 } from "./coding-workbench-live-state";
 import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import { reportClientDiagnostic } from "./client-diagnostics";
@@ -197,13 +198,45 @@ export function useCodingWorkbenchRuntimeRefreshEffects({
       window.removeEventListener(GATEWAY_MODEL_CATALOG_UPDATED_EVENT, adoptCatalog);
     };
   }, [refreshRuntime, refreshSource]);
+  useRunStatusRefresh(state, refreshRun);
+  useRuntimeReadinessRetry(state.runtime.status, refreshRuntime);
+  useAnchoredReadinessReread(state, refreshRuntime);
+}
+
+function useRunStatusRefresh(
+  state: CodingWorkbenchRuntimeState,
+  refreshRun: (quiet?: boolean) => Promise<void>,
+): void {
   useEffect(() => {
     void refreshRun();
   }, [refreshRun]);
   useRunRereadOnReturn(refreshRun);
+  usePendingAdmissionMemoryRefresh(pendingCodingWorkbenchAdmission(state.mutation), refreshRun);
   usePostRunDescriptionRefresh(state.run.value, refreshRun);
-  useRuntimeReadinessRetry(state.runtime.status, refreshRuntime);
-  useAnchoredReadinessReread(state, refreshRuntime);
+}
+
+// Pending admission may precede the run event stream. Read through the existing coalescer and
+// wait for each response before scheduling again, until this exact Start or Retry settles.
+function usePendingAdmissionMemoryRefresh(
+  requestId: string | undefined,
+  refreshRun: (quiet?: boolean) => Promise<void>,
+): void {
+  useEffect(() => {
+    if (requestId === undefined) return;
+    let active = true;
+    let timer: number | undefined;
+    const schedule = (): void => {
+      if (!active) return;
+      timer = window.setTimeout(() => {
+        void refreshRun(true).then(schedule, schedule);
+      }, 1_000);
+    };
+    schedule();
+    return (): void => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [refreshRun, requestId]);
 }
 
 /** Waits before each re-read of a failed runtime readiness; after the last one the failure stays. */

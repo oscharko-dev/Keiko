@@ -16,7 +16,8 @@ import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
+import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { delimiter, dirname, join, win32 } from "node:path";
 
 import type {
@@ -65,10 +66,10 @@ import {
 } from "./devLanePortableCodingRuntime.js";
 import {
   codingSafeActivityTtlMs,
-  createCodingSafeActivityProjection,
   type CodingSafeActivityProjection,
   type CodingSafeActivitySignal,
 } from "./codingSafeActivityProjection.js";
+import { createCodingSafeActivityRunDirectory } from "./codingSafeActivityRunDirectory.js";
 import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
 import {
   createOperatorPluginsPort,
@@ -298,19 +299,24 @@ export function createProductionOpenCodeBackend(
 ): ProductionRuntimeBackendResolver {
   const toolProfile = input.gatewayReadiness.toolProfile ?? "direct";
   openCodeVisibleToolNames(toolProfile);
-  const safeActivityProjection =
-    input.safeActivityProjection ??
-    createCodingSafeActivityProjection({
-      diagnostics: input.diagnostics,
-      activityLog: input.activityLog ?? processServerLogSink(),
-      ttlMs:
-        input.runtimeMaxDurationMs === undefined
-          ? undefined
-          : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
-    });
+  const directory =
+    input.safeActivityProjection === undefined
+      ? createCodingSafeActivityRunDirectory({
+          diagnostics: input.diagnostics,
+          activityLog: input.activityLog ?? processServerLogSink(),
+          ttlMs:
+            input.runtimeMaxDurationMs === undefined
+              ? undefined
+              : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
+        })
+      : undefined;
+  const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
+  if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
   return Object.freeze({
     toolProfile,
+    startupMemoryAdmission: nativeHostMemoryAdmission(input),
     safeActivityProjection,
+    scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
       createOpenCodeRun(input, run, safeActivityProjection, toolProfile),
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
@@ -320,6 +326,18 @@ export function createProductionOpenCodeBackend(
         diagnostics: input.diagnostics,
       });
     },
+  });
+}
+
+function nativeHostMemoryAdmission(
+  input: ProductionOpenCodeBackendInput,
+): NativeRuntimeStartupMemoryAdmission | undefined {
+  if (input.portable.target === "linux-x64" || input.createSupervisor !== undefined)
+    return undefined;
+  return new NativeRuntimeStartupMemoryAdmission({
+    physicalBytes: totalmem(),
+    availableBytes: () => process.availableMemory(),
+    activityLog: input.activityLog ?? processServerLogSink(),
   });
 }
 
@@ -446,9 +464,8 @@ function createOpenCodeRun(
     const turnPort = createOpenCodeRuntimeTurnPort(composition.runPort);
     const questionPort = createOpenCodeRuntimeQuestionPort(composition.runPort);
     const permissionPort = createOpenCodeRuntimePermissionPort(composition.runPort);
-    openSafeActivity(run, safeActivityProjection);
     return {
-      manager: composition.manager,
+      manager: openActivityOnStart(composition.manager, run, safeActivityProjection),
       launch,
       turnPort,
       questionPort,
@@ -1002,7 +1019,12 @@ function configDocumentsFor(
     const global = readGlobalConfigDocuments(directory).documents;
     if (source === undefined) return global;
     const project = await readProjectConfigDocuments(
-      exactWorkspaceRead(source, run.workspaceIsCurrent, "workspace-unavailable"),
+      exactWorkspaceRead(
+        source,
+        run.workspaceIsCurrent,
+        "workspace-unavailable",
+        run.minted.authorityRef.runId,
+      ),
       signal,
     );
     return [...global, ...project.documents];
@@ -1038,7 +1060,12 @@ function operatorPluginsFor(
     readWorkspaceText: (relativePath, signal) =>
       source === undefined
         ? Promise.resolve({ ok: false, reason: "workspace-unavailable" })
-        : exactWorkspaceRead(source, run.workspaceIsCurrent, "workspace-unavailable").readText({
+        : exactWorkspaceRead(
+            source,
+            run.workspaceIsCurrent,
+            "workspace-unavailable",
+            run.minted.authorityRef.runId,
+          ).readText({
             relativePath,
             ...(signal === undefined ? {} : { signal }),
           }),
@@ -1095,6 +1122,20 @@ const MAX_SAFE_ACTIVITY_TOOL_CORRELATION_BYTES = 128 * 1_024;
 interface BoundedCorrelations<T> {
   readonly values: Map<string, T>;
   bytes: number;
+}
+
+function openActivityOnStart(
+  manager: QualifiedProductionRuntimeRun["manager"],
+  run: ProductionRuntimeBackendInput,
+  projection: CodingSafeActivityProjection,
+): QualifiedProductionRuntimeRun["manager"] {
+  const start = manager.start.bind(manager);
+  manager.start = (request): ReturnType<typeof start> => {
+    // The control plane starts the manager only after the run has a durable snapshot.
+    if (request.runId === run.minted.authorityRef.runId) openSafeActivity(run, projection);
+    return start(request);
+  };
+  return manager;
 }
 
 function openSafeActivity(
@@ -1623,6 +1664,7 @@ function runtimeSupervisor(
     return appSandboxSupervisor(input.portable, input, run, toolProfile);
   }
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: input.portable.nativeHelperPath,
@@ -1663,6 +1705,7 @@ function linuxNamespaceGatewaySupervisor(
   toolProfile: OpenCodeToolProfile,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     backend: createDevLaneRuntimeProcessBackend({
       identity: {
         platform: "linux",
@@ -1690,6 +1733,7 @@ function devLaneSupervisor(
   // (ADR-0043 D21).
   const supervisorPin = localLaneWindowsGatewayHelperPin(portable);
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: portable.nativeHelperPath,
@@ -1731,6 +1775,7 @@ function appSandboxSupervisor(
   toolProfile: OpenCodeToolProfile,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     backend: createDevLaneRuntimeProcessBackend({
       identity: {
         platform: "darwin",

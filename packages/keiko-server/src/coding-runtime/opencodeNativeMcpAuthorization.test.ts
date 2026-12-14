@@ -4,6 +4,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { deferred } from "../_support.js";
 import {
   createOpenCodeMcpAuthorizationRunPort,
   type McpAuthorizationRun,
@@ -35,6 +36,7 @@ function authorizationUrl(overrides: Readonly<Record<string, string>> = {}): str
 
 interface Fixture {
   readonly run: McpAuthorizationRun;
+  readonly stop: AbortController;
   readonly records: ServerLogEvent[];
   readonly client: {
     readonly mcpServers: ReturnType<typeof vi.fn>;
@@ -56,13 +58,14 @@ function fixture(
   },
   admitted: readonly string[] = [],
 ): Fixture {
+  const stop = new AbortController();
   const client = {
     mcpServers: vi.fn(() => Promise.resolve(listed)),
     connectMcpOAuth: vi.fn(() => Promise.resolve(attempt)),
     mcpOAuthStatus: vi.fn(() => Promise.resolve("complete" as const)),
     cancelMcpOAuth: vi.fn(() => Promise.resolve()),
   };
-  const run: McpAuthorizationRun = {
+  const run = {
     runId: RUN_ID,
     workspaceRoot: "/workspace",
     mcp: {
@@ -85,7 +88,8 @@ function fixture(
       ],
     ]),
     client,
-  };
+    mcpAuthorizationLifetime: stop,
+  } satisfies McpAuthorizationRun;
   const records: ServerLogEvent[] = [];
   const sink: ServerLogSink = { write: (event) => void records.push(event) };
   const authorized: string[] = [];
@@ -94,7 +98,7 @@ function fixture(
     activityLog: sink,
     onAuthorized: (_run, server) => authorized.push(server),
   });
-  return { run, records, client, authorized, port };
+  return { run, stop, records, client, authorized, port };
 }
 
 function lines(records: readonly ServerLogEvent[]): readonly Readonly<Record<string, unknown>>[] {
@@ -113,6 +117,44 @@ const NEEDS_AUTH: OpenCodeV2McpServer = {
 };
 
 describe("a native run's MCP servers and their authorization (#3903 AC3)", () => {
+  it("withdraws the start at Stop if a pending server list returns late", async () => {
+    const { port, client, stop, records } = fixture([NEEDS_AUTH]);
+    const listed = deferred<readonly OpenCodeV2McpServer[]>();
+    client.mcpServers.mockReturnValueOnce(listed.promise);
+    const starting = port.startMcpAuthorization(RUN_ID, "issues");
+    stop.abort();
+    listed.resolve([NEEDS_AUTH]);
+
+    await expect(starting).resolves.toEqual({ outcome: "refused", reason: "unavailable" });
+    expect(client.mcpServers).toHaveBeenCalledWith("/workspace", stop.signal);
+    expect(client.connectMcpOAuth).not.toHaveBeenCalled();
+    expect(lines(records)).toEqual([
+      expect.objectContaining({ action: "started", outcome: "unavailable" }),
+    ]);
+  });
+
+  it("ends an in-flight OAuth status read and declines late credential completion", async () => {
+    const { port, client, stop, authorized, records } = fixture([NEEDS_AUTH]);
+    await expect(port.startMcpAuthorization(RUN_ID, "issues")).resolves.toMatchObject({
+      outcome: "started",
+    });
+    const status = deferred<"complete">();
+    client.mcpOAuthStatus.mockReturnValueOnce(status.promise);
+    const waiting = port.mcpAuthorizationStatus(RUN_ID, "issues", ATTEMPT);
+    stop.abort();
+    status.resolve("complete");
+
+    await expect(waiting).resolves.toBe("unavailable");
+    expect(client.mcpOAuthStatus).toHaveBeenCalledWith(
+      INTEGRATION,
+      ATTEMPT,
+      "/workspace",
+      stop.signal,
+    );
+    expect(authorized).toEqual([]);
+    expect(lines(records).at(-1)).toMatchObject({ action: "status", outcome: "unavailable" });
+  });
+
   it("lists the admitted servers with their status, a server not connected yet as pending", async () => {
     const { port, records } = fixture([NEEDS_AUTH]);
     expect(await port.listMcpServers(RUN_ID, "cor-1")).toEqual([
@@ -149,7 +191,7 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
   );
 
   it("starts the runtime's own authorization and hands back its validated URL", async () => {
-    const { port, client, records } = fixture([NEEDS_AUTH]);
+    const { port, client, records, stop } = fixture([NEEDS_AUTH]);
     const start = await port.startMcpAuthorization(RUN_ID, "issues", "cor-2");
     expect(start).toEqual({
       outcome: "started",
@@ -157,7 +199,7 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
       authorizationUrl: authorizationUrl(),
       expiresAtMs: 1_792_911_782_987,
     });
-    expect(client.connectMcpOAuth).toHaveBeenCalledWith(INTEGRATION, "/workspace");
+    expect(client.connectMcpOAuth).toHaveBeenCalledWith(INTEGRATION, "/workspace", stop.signal);
     const [line] = lines(records);
     expect(line).toMatchObject({ action: "started", outcome: "ok" });
     expect(line?.serverSha256).toMatch(/^[0-9a-f]{64}$/u);
@@ -177,7 +219,7 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
     ],
     ["a pasted code", { mode: "code" as const }, "mode-unsupported"],
   ])("withdraws an attempt whose request names %s", async (_label, change, urlRefusal) => {
-    const { port, client, records } = fixture([NEEDS_AUTH], {
+    const { port, client, records, stop } = fixture([NEEDS_AUTH], {
       attemptId: ATTEMPT,
       url: authorizationUrl(),
       mode: "auto",
@@ -188,7 +230,12 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
       outcome: "refused",
       reason: "url-refused",
     });
-    expect(client.cancelMcpOAuth).toHaveBeenCalledWith(INTEGRATION, ATTEMPT, "/workspace");
+    expect(client.cancelMcpOAuth).toHaveBeenCalledWith(
+      INTEGRATION,
+      ATTEMPT,
+      "/workspace",
+      stop.signal,
+    );
     expect(lines(records)).toEqual([
       expect.objectContaining({ action: "started", outcome: "url-refused", urlRefusal }),
     ]);
@@ -229,11 +276,16 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
   });
 
   it("binds an attempt to its run and server and cancels it", async () => {
-    const { port, client } = fixture([NEEDS_AUTH]);
+    const { port, client, stop } = fixture([NEEDS_AUTH]);
     await port.startMcpAuthorization(RUN_ID, "issues");
     expect(await port.mcpAuthorizationStatus(RUN_ID, "docs", ATTEMPT)).toBe("unavailable");
     expect(await port.cancelMcpAuthorization(RUN_ID, "issues", ATTEMPT)).toBe("cancelled");
-    expect(client.cancelMcpOAuth).toHaveBeenCalledWith(INTEGRATION, ATTEMPT, "/workspace");
+    expect(client.cancelMcpOAuth).toHaveBeenCalledWith(
+      INTEGRATION,
+      ATTEMPT,
+      "/workspace",
+      stop.signal,
+    );
     expect(client.mcpOAuthStatus).not.toHaveBeenCalled();
   });
 

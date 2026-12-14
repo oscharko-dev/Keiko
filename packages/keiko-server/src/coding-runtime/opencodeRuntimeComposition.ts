@@ -99,6 +99,11 @@ import {
   type OpenCodeLifecyclePrepareRequest,
   type OpenCodeLifecyclePrepareResult,
 } from "./codingRuntimeManager.js";
+import {
+  releaseNativeToolWrites,
+  reserveNativeToolWrite,
+  type NativeWriteAdmission,
+} from "./nativeWriteGate.js";
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
 import { holdRunScheduler, startScheduledWakeTurn } from "./opencodeScheduledWakeTurn.js";
 import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
@@ -1007,6 +1012,7 @@ export interface OpenCodeRunPort {
 interface PreparedRun {
   mcpRecovery?: Promise<void> | undefined;
   nativeMutationTurnBound?: boolean | undefined;
+  readonly mcpAuthorizationLifetime: AbortController;
   readonly runId: string;
   readonly runRoot: string;
   readonly workspaceRoot: string;
@@ -2305,6 +2311,7 @@ function lifecycleAdapter(
         run.ready = false;
         run.revertReady = false;
         run.turnStartStop?.abort();
+        run.mcpAuthorizationLifetime.abort();
         onFailure();
       });
       return dispose === undefined
@@ -2314,6 +2321,7 @@ function lifecycleAdapter(
             // operator revert client. Failure and disposal invalidate that client separately.
             run.ready = false;
             run.turnStartStop?.abort();
+            run.mcpAuthorizationLifetime.abort();
             dispose();
           };
     },
@@ -2326,6 +2334,7 @@ function lifecycleAdapter(
       run.revertReady = false;
       // A turn still waiting for its index start must not post its prompt into a stopping run.
       run.turnStartStop?.abort();
+      run.mcpAuthorizationLifetime.abort();
     },
     dispose: (runId, signal, settlement): Promise<boolean> =>
       disposeRun(input, bridge, runs, runId, signal, settlement),
@@ -2354,6 +2363,7 @@ async function disposeRun(
     run.ready = false;
     run.revertReady = false;
     run.turnStartStop?.abort();
+    run.mcpAuthorizationLifetime.abort();
   }
   try {
     const drained = bridge.close(signal);
@@ -2365,6 +2375,7 @@ async function disposeRun(
     if (!currentDisposal(runs, run, signal)) return false;
     await run.runtimeAdapter?.close();
     if (!currentDisposal(runs, run, signal)) return false;
+    releaseNativeToolWrites(run);
     keepMcpCredentials(input, run);
     retainOnDispose(input, run, settlement);
     rmSync(run.runRoot, { recursive: true, force: true });
@@ -3127,6 +3138,7 @@ function preparedRun(
     launchMode: mode,
     observedPermissionIds: new Set(),
     commandPresentation: createOpenCodeCommandPresentation(),
+    mcpAuthorizationLifetime: new AbortController(),
     initialTurnBaselineStable: false,
     ready: false,
     revertReady: false,
@@ -5086,6 +5098,32 @@ function hasRequiredMcpIdentity(
   return classification.label !== "native-mcp" || request.mcpActionDigest !== undefined;
 }
 
+function admitNativeWorkspaceWrite(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  classification: OpenCodeNativeActionClassification,
+  prepare: () => boolean,
+): NativeWriteAdmission {
+  if (classification.label === "native-edit") {
+    const files = openCodeNativeEditFiles(request, run.workspaceRoot);
+    // A managed worktree operation and an edit with unproven targets need the whole checkout.
+    return reserveNativeToolWrite(run, files, prepare);
+  }
+  if (classification.actionClass === "command-execution")
+    return reserveNativeToolWrite(run, [], prepare);
+  return prepare() ? "admitted" : "authority-refused";
+}
+
+function nativeWriteRefusal(admission: NativeWriteAdmission): NativePolicySettlement | undefined {
+  if (admission === "admitted") return undefined;
+  if (admission === "workspace-busy")
+    return {
+      outcome: admission,
+      refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
+    };
+  return { outcome: admission };
+}
+
 async function settleNativePolicyOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
@@ -5114,11 +5152,21 @@ async function settleNativePolicyOutcome(
   );
   const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
-    return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
-  if (!prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof))
-    return { outcome: "authority-refused", ...carried };
+    return {
+      outcome: "authority-refused",
+      authority: { reason: admission.reason },
+      ...carried,
+    };
+  const write = admitNativeWorkspaceWrite(run, request, decision.classification, () =>
+    prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof),
+  );
+  const refused = nativeWriteRefusal(write);
+  if (refused !== undefined) return { ...refused, ...carried };
   noteAdmittedEditTargets(run, request);
-  noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
+  noteAdmittedEditEvidence(run, request, decision.classification, {
+    deps,
+    sessionRelation,
+  });
   noteAdmittedVerification(run, deps, request);
   noteApprovedExternalDirectory(run, request, outcome);
   return { outcome, authority: { charge: admission.charge }, ...carried };

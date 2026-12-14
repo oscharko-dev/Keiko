@@ -1,27 +1,32 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { withImmediateTransaction } from "./transaction.js";
+import { afterCommit, withImmediateTransaction } from "./transaction.js";
 
 describe("nested store transactions", () => {
   it("rolls back a failed inner write while allowing the caller to finish its transaction", () => {
     using db = new DatabaseSync(":memory:");
     db.exec("CREATE TABLE records (id TEXT PRIMARY KEY)");
+    const published: string[] = [];
     withImmediateTransaction(db, () => {
       db.exec("INSERT INTO records VALUES ('outer-before')");
+      afterCommit(db, () => published.push("outer-before"));
       expect(() =>
         withImmediateTransaction(db, () => {
           db.exec("INSERT INTO records VALUES ('inner')");
+          afterCommit(db, () => published.push("inner"));
           throw new TypeError("Rejected inner write");
         }),
       ).toThrow("Rejected inner write");
       expect(db.isTransaction).toBe(true);
       db.exec("INSERT INTO records VALUES ('outer-after')");
+      afterCommit(db, () => published.push("outer-after"));
     });
     expect(db.isTransaction).toBe(false);
     expect(db.prepare("SELECT id FROM records ORDER BY id").all()).toEqual([
       { id: "outer-after" },
       { id: "outer-before" },
     ]);
+    expect(published).toEqual(["outer-before", "outer-after"]);
   });
 
   it("rolls back successful nested writes when the caller fails", () => {

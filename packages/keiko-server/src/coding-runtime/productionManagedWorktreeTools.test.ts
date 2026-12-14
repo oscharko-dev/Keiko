@@ -6151,7 +6151,10 @@ function snapshotWorkspaceInput(
     binding: { activeRoot: f.root },
   };
   return {
-    workspaceLifecycle: { getActive: () => active } as unknown as WorkspaceLifecycleService,
+    workspaceLifecycle: {
+      getActive: () => active,
+      getBoundWorkspace: () => active,
+    } as unknown as WorkspaceLifecycleService,
     managedTaskWorkspaceRoot: dirname(dirname(f.root)),
     deploymentCeiling: "autonomous-delivery",
     readWorkspaceHead: () => "1".repeat(40),
