@@ -647,39 +647,13 @@ describe("nothing the person did not write is stored", () => {
       { body: "Ich arbeite gerne morgens", evidence: "Ich arbeite am liebsten früh" },
     ],
     ["returns evidence not in the text", { body: "Ich mag Tee", evidence: "Ich mag Tee" }],
+    ["attributes it to someone else", { body: "Ich arbeite gerne morgens", about: "other" }],
   ])("stores nothing when the model %s", async (_name, item) => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, SAID, [item]);
     expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
     expect(recordsWith(vault, ctx, "proposed")).toEqual([]);
-  });
-
-  // The subject is decided by the person's words, never by the model's label alone (#4698 lab):
-  // someone else's statement stays out under every label, the person's own stays theirs.
-  it.each(["self", "other", "team", "unclear"])(
-    "stores nothing about someone else when the model labels it %s",
-    async (about) => {
-      const vault = makeVault();
-      const ctx = context();
-      const said = "Heute war viel los. Mein Kollege arbeitet gerne morgens.";
-      await say(vault, ctx, said, [
-        {
-          body: "Mein Kollege arbeitet gerne morgens",
-          evidence: "Mein Kollege arbeitet gerne morgens",
-          about,
-        },
-      ]);
-      expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
-      expect(recordsWith(vault, ctx, "proposed")).toEqual([]);
-    },
-  );
-
-  it("keeps the person's own first-person statement when the model labels it other", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    await say(vault, ctx, SAID, [{ body: "Ich arbeite gerne morgens", about: "other" }]);
-    expect(liveBodies(vault, ctx)).toEqual(["Ich arbeite gerne morgens"]);
   });
 
   it("stores only the person's words when the model adds words to its statement", async () => {

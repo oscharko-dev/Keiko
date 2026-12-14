@@ -1452,58 +1452,10 @@ function teamDropReason(evidence: string): FactDropReason | null {
   return WE_RE.test(evidence) && TEAM_MARKER_RE.test(evidence) ? null : "not-self";
 }
 
-/**
- * Whose fact the claim is, decided on the person's own words (#4698 lab finding): the model's
- * subject label is a hint, never decisive alone. A claim the person makes in the first person
- * singular, naming no one else and speaking for no one else, is theirs whatever the label says (a
- * decision about a project is still the person's decision). A team label is honoured only for a
- * claim the team check admits. Any other claim keeps the label's refusal.
- */
-function admittedSubject(
-  about: string,
-  claim: string,
-  evidence: string,
-): { readonly subject: "self" | "team" } | { readonly reason: FactDropReason } {
-  const label = about.trim().toLowerCase();
-  if (label === "self") {
-    const reason = selfDropReason(claim);
-    return reason === null ? { subject: "self" } : { reason };
-  }
-  const team = label === "team" ? teamDropReason(claim) : "not-self";
-  if (team === null) return { subject: "team" };
-  // Both the words the model quoted and the claim they stand in must be the person's own: a quote
-  // about something else ("the feed finishes by 01:30") never becomes theirs because the sentence
-  // around it begins with "I".
-  return ownsWholeClaim(evidence) && ownsWholeClaim(claim) ? { subject: "self" } : { reason: team };
-}
-
-// Against the model's label, only the plainest shape counts as the person's own: one clause that
-// opens with "I"/"ich" and holds no second subject, so "I use Vim but the intern uses Emacs" or
-// "I like that the feed finishes by 01:30" stay refused. Anything else keeps the label's refusal.
-const OPENS_AS_SELF_RE = /^(?:ich|i)(?![\p{L}\p{N}])/iu;
-const SECOND_CLAUSE_RE = anyWordPattern(["dass", "that", "ob", "whether", "if", "wenn", "falls"]);
-const CLAIM_END_MARKS = new Set([".", "!", "…"]);
-
-function withoutClaimEnd(text: string): string {
-  let end = text.length;
-  while (end > 0 && CLAIM_END_MARKS.has(text.charAt(end - 1))) end -= 1;
-  return text.slice(0, end).trim();
-}
-
-function ownsWholeClaim(text: string): boolean {
-  const claim = withoutClaimEnd(claimClause(text).trim());
-  return (
-    OPENS_AS_SELF_RE.test(claim) &&
-    !CLAUSE_SPLIT_RE.test(claim) &&
-    !CONJUNCT_RE.test(claim) &&
-    !SECOND_CLAUSE_RE.test(claim) &&
-    speaksAsSelf(claim)
-  );
-}
-
-/** The claim is the person's own: first person singular, for no one else, naming no one else. */
-export function speaksAsSelf(claim: string): boolean {
-  return FIRST_PERSON_RE.test(claim) && selfDropReason(claim) === null;
+function subjectDropReason(about: string, evidence: string): FactDropReason | null {
+  const subject = about.trim().toLowerCase();
+  if (subject === "team") return teamDropReason(evidence);
+  return subject === "self" ? selfDropReason(evidence) : "not-self";
 }
 
 function selfDropReason(evidence: string): FactDropReason | null {
@@ -1855,11 +1807,10 @@ function admittedClaim(
   sentence: string,
   anchor: number,
 ): FactAdmission {
-  const owner = admittedSubject(fact.about, claim, fact.evidence);
-  if ("reason" in owner) return dropped(owner.reason);
-  const polarity = polarityDropReason(fact.body.trim(), claim);
-  if (polarity !== null) return dropped(polarity);
-  const { subject } = owner;
+  const reason =
+    subjectDropReason(fact.about, claim) ?? polarityDropReason(fact.body.trim(), claim);
+  if (reason !== null) return dropped(reason);
+  const subject = fact.about.trim().toLowerCase() === "team" ? "team" : "self";
   const subjectless = subject === "self" && !FIRST_PERSON_RE.test(claim);
   return {
     admitted: true,

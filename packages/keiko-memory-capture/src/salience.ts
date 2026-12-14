@@ -13,12 +13,7 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
-import {
-  admitProposedFact,
-  isMarkedAsQuoted,
-  mayResolvePreviousTurn,
-  speaksAsSelf,
-} from "./fact-admission.js";
+import { admitProposedFact, isMarkedAsQuoted, mayResolvePreviousTurn } from "./fact-admission.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -108,9 +103,9 @@ Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"tea
 
 evidence: the person's exact words for this one fact, copied character for character, one clause only.
 body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
-about: "self" for the person, "team" for their team or project as a whole.
+about: whose words these are, not their topic: "self" for the person's own first-person statement ("I chose X for project Y"), "team" for "we" or their team as a whole, "other" for anyone else, also what the person heard, read or saw of others, else "unclear".
 relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
-decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason text: copied exactly, the reason from the choice's own sentence; reason null if none. by "other" for a quote or someone else's reason; mood "asked" or "supposed" unless stated; polarity "negated" if denied. Reason for a numbered known decision: relation "update", related its number, option from it.
+decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason text: copied exactly, the reason from the choice's own sentence; reason null if none. by "other" for a quote or someone else's reason; mood "asked" or "supposed" unless stated; polarity "negated" if denied. Reason for a numbered known decision: relation "update" or "same", related its number, option from it.
 
 Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
 
@@ -850,9 +845,8 @@ function reasonForKnownDecision(
 }
 
 // The learned decision Keiko may change that a decision item names by number as one it updates or
-// restates, with the same option. Another option is a changed decision, which the ordinary path
-// judges. Whose words these are is decided on the sentence that holds the reason, never by the
-// model's subject label alone (#4698 lab finding): see `reasonDrop`.
+// restates, with the same option (#4698 lab: a restatement with a reason is "same", not a change).
+// Another option is a changed decision, which the ordinary path judges.
 function knownDecisionNamed(
   item: RawSalienceItem,
   turn: LearningTurn,
@@ -862,6 +856,7 @@ function knownDecisionNamed(
   if (decision === null || decision === "invalid" || known === undefined) return undefined;
   const named =
     (item.relation === "update" || item.relation === "same") &&
+    item.about === "self" &&
     mapType(item.type) === "decision" &&
     isChangeableOwnDecision(known) &&
     isQuotedFrom(decision.option, [known.body]);
@@ -987,10 +982,6 @@ function reasonDrop(
   const { evidence } = item;
   const sentence = turn.sentences.find((candidate) => isQuotedFrom(evidence, [candidate]));
   if (sentence === undefined || !isQuotedFrom(reason, [evidence])) return "decision-unanchored";
-  // The model's subject label is a hint, never decisive alone (#4698 lab finding): a reason it
-  // labels as not the person's own still counts when its sentence is the person's own first-person
-  // statement, naming no one else.
-  if (item.about !== "self" && !speaksAsSelf(sentence)) return "decision-reason-disowned";
   // What punctuation alone shows the model may not overrule: copied material and a question.
   const marked = markedSpanDrop(turn.input.userText, evidence, sentence);
   if (marked !== null) return marked;
