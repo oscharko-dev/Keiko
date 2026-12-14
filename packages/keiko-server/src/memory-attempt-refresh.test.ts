@@ -32,6 +32,7 @@ import {
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
 import {
+  memoryAsAssembled,
   memoryResultStillHeld,
   memoryWithdrawnFromTurn,
   withMemoryAttemptRefresh,
@@ -63,7 +64,8 @@ function accepted(id: string, body: string): MemoryRecord {
     id: id as MemoryId,
     schemaVersion: "1",
     scope: { kind: "user", userId: "local-operator" as UserId },
-    type: "semantic-fact",
+    // A standing type, so a profile line of it stands in the profile.
+    type: "preference",
     body,
     provenance: {
       sourceKind: "explicit-user-instruction",
@@ -360,17 +362,20 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     ).toMatchObject({ stage: "attempt", outcome: "left-out", leftOutCount: 1 });
   });
 
-  it("records why an attempt that could not leave a memory out was not sent", () => {
+  it("records why an attempt whose own memory block is missing was not sent", () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     accepted("mem-a", FIRST);
     const memory = memoryResult([entry("mem-a", FIRST)]);
     const base = turnRequest(memory);
-    // The memory's text reached the prompt outside its fence as well (a re-rendered copy).
-    const rendered = renderMemoryContextEntry(entry("mem-a", FIRST));
+    // This turn's exact block stands where Keiko does not compose it (an assistant message).
     const request = withMemoryAttemptRefresh(vault, memory, {
       ...base,
-      messages: [...base.messages, { role: "user", content: `Quoted:\n${rendered}` }],
+      messages: [
+        base.messages[0] ?? { role: "system", content: "" },
+        { role: "assistant", content: base.messages[1]?.content ?? "" },
+        { role: "user", content: DRAFT },
+      ],
     });
     forget("mem-a");
     expect(() => attempt(request)).toThrow(/could not leave it out safely/u);
@@ -381,7 +386,85 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
         "memory.recall.left-out.line",
         formatActivityLogProofLine(event ?? {}),
       ),
-    ).toMatchObject({ outcome: "refused", reason: "gone-text-remains", leftOutCount: 1 });
+    ).toMatchObject({ outcome: "refused", reason: "unknown-fence", leftOutCount: 1 });
+  });
+
+  // #4698 review: only Keiko's own blocks are rewritten; the person's text stays as it is.
+  it("keeps the person's quote of a gone memory and its block markers, and still sends", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-b", SECOND)]);
+    const rendered = renderMemoryContextEntry(entry("mem-a", FIRST));
+    const block = `${CONVERSATION_MEMORY_BLOCK_HEADER}\n${CONVERSATION_MEMORY_FENCE_START}\n${rendered}`;
+    const draft = `Earlier you wrote:\n${block}\nWhy?`;
+    const request = withMemoryAttemptRefresh(vault, memory, {
+      ...turnRequest(memory),
+      messages: [
+        { role: "system", content: "System." },
+        { role: "user", content: `An older question quoting ${rendered}` },
+        { role: "assistant", content: `I answered from ${rendered}` },
+        { role: "user", content: composeConversationPrompt(draft, [], memory.context.text) },
+      ],
+    });
+    forget("mem-a");
+    const sent = attempt(request);
+    expect(sent[1]?.content).toContain(rendered);
+    expect(sent[2]?.content).toContain(rendered);
+    const latest = sent[3]?.content ?? "";
+    // The person's quote is there, with its markers escaped by the composer.
+    expect(latest).toContain(`Earlier you wrote:\n${CONVERSATION_MEMORY_BLOCK_HEADER}`);
+    expect(latest.split(CONVERSATION_MEMORY_FENCE_START)).toHaveLength(2);
+    expect(latest).toContain(SECOND);
+    expect(latest.indexOf(rendered)).toBeLessThan(latest.indexOf(CONVERSATION_MEMORY_FENCE_START));
+  });
+
+  it("passes a call of the turn that carries no memory block unchanged", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const judge: GatewayCallRequest = {
+      ...turnRequest(memory),
+      messages: [
+        { role: "system", content: "Judge whether the answer is supported." },
+        { role: "user", content: "Claim and evidence." },
+      ],
+    };
+    const request = withMemoryAttemptRefresh(vault, memory, judge);
+    forget("mem-a");
+    expect(attempt(request)).toEqual(judge.messages);
+  });
+
+  it("judges a recalled entry and a profile line of the same memory each on its own", () => {
+    accepted("mem-a", FIRST);
+    superseded("mem-old", "The deploy window was Monday.", "mem-a");
+    const memory = memoryResult(
+      [entry("mem-a", FIRST, ["mem-old"])],
+      [profileLine("mem-a", FIRST)],
+    );
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    // Only the replaced value the recall rendered is gone: the profile line still holds.
+    forget("mem-old");
+    const sent = attempt(request);
+    expect(sent[0]?.content).toContain(FIRST);
+    expect(sent[1]?.content).not.toContain(FIRST);
+    const shown = memoryResultStillHeld(vault, memory);
+    expect(shown.context.memories).toEqual([]);
+    expect(shown.context.profile?.entries.map(({ memoryId }) => memoryId)).toEqual(["mem-a"]);
+  });
+
+  it("leaves a profile line out once its record no longer stands in the profile", () => {
+    accepted("mem-p", PROFILE);
+    const memory = memoryResult([], [profileLine("mem-p", PROFILE)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    // A sensitivity-only edit: the body, and so its version, stays the same.
+    const record = vault.getMemory("mem-p" as MemoryId);
+    if (record === undefined) throw new Error("Expected the profile record.");
+    vault.updateMemory(
+      "mem-p" as MemoryId,
+      { provenance: { ...record.provenance, sensitivity: "confidential" } },
+      Date.now(),
+    );
+    expect(attempt(request)[0]?.content).not.toContain(PROFILE);
+    expect(memoryResultStillHeld(vault, memory).context.profile?.entries).toEqual([]);
   });
 
   it("tells the turn's own fence from an opening quoted in the person's message", () => {
@@ -519,5 +602,28 @@ describe("the turn's memory result as its answer shows it", () => {
     expect(shown.context.profile?.entries).toEqual([]);
     forget("mem-b");
     expect(memoryResultStillHeld(vault, memory).context.text).toBe("");
+  });
+});
+
+describe("the memory result an assembled prompt carries", () => {
+  it("keeps only the recalled entries the prompt kept, and the profile only with its context", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    accepted("mem-p", PROFILE);
+    const kept = entry("mem-a", FIRST);
+    const memory = memoryResult([kept, entry("mem-b", SECOND)], [profileLine("mem-p", PROFILE)]);
+    const narrowed = memoryAsAssembled(memory, {
+      memoryEntries: [kept],
+      continuityIncluded: false,
+    });
+    expect(narrowed.context.memories).toEqual([kept]);
+    expect(narrowed.context.text).toContain(FIRST);
+    expect(narrowed.context.text).not.toContain(SECOND);
+    expect(narrowed.context.profile?.entries).toEqual([]);
+    const whole = memoryAsAssembled(memory, {
+      memoryEntries: memory.context.memories,
+      continuityIncluded: true,
+    });
+    expect(whole).toBe(memory);
   });
 });

@@ -66,10 +66,13 @@ export function renderConversationDocumentContextBlock(
   doc: ConversationDocumentContextWire,
 ): string {
   const truncatedFlag = doc.truncated ? "yes" : "no";
-  const header = `- [${doc.displayName}] (truncated: ${truncatedFlag}) ${String(doc.extractedBytes)} bytes`;
+  // A document never carries Keiko's memory or profile fences: only Keiko opens them (#4698).
+  const name = escapeConversationMemoryFenceMarkers(doc.displayName);
+  const header = `- [${name}] (truncated: ${truncatedFlag}) ${String(doc.extractedBytes)} bytes`;
   const marker =
     doc.truncated && doc.truncationMarker !== undefined ? `\n${doc.truncationMarker}` : "";
-  return `${header}\n${doc.text}${marker}\n${CONVERSATION_DOCUMENT_SEPARATOR}`;
+  const text = escapeConversationMemoryFenceMarkers(doc.text);
+  return `${header}\n${text}${marker}\n${CONVERSATION_DOCUMENT_SEPARATOR}`;
 }
 
 export function escapeConversationMemoryFenceMarkers(value: string): string {
@@ -111,13 +114,16 @@ export function renderConversationMemoryContextBlock(memoryContextText: string):
 }
 
 // Composes the user-message body: the labeled user block followed by the optional memory and
-// document-context blocks, in their fixed order. Returns the bare draft when neither memory nor
-// document context is present (the legacy single-string form).
+// document-context blocks, in their fixed order. Returns the bare draft (fence markers escaped) when
+// neither memory nor document context is present (the legacy single-string form).
 function composeUserMessageBody(
-  draft: string,
+  personDraft: string,
   documentContext: readonly ConversationDocumentContextWire[],
   memoryContextText?: string,
 ): string {
+  // The person's words never open or close Keiko's memory or profile fences: every fence in a
+  // composed message is Keiko's own, so a send boundary rewrites only Keiko's blocks (#4698).
+  const draft = escapeConversationMemoryFenceMarkers(personDraft);
   if (
     documentContext.length === 0 &&
     (memoryContextText === undefined || memoryContextText.length === 0)

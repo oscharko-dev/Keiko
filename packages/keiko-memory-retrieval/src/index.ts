@@ -85,6 +85,7 @@ export {
   STANDING_PROFILE_TYPES,
   compareStandingProfileOrder,
   isStandingFact,
+  standingProfileIneligibility,
   standingProfileSuccession,
   standingProfileWithout,
   selectStandingProfile,

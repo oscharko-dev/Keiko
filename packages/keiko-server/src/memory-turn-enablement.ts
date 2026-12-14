@@ -149,3 +149,19 @@ export function memoryAsDelivered(
     return { ...emptyMemoryResult(false), actions: memory.actions };
   return memoryResultStillHeld(deps.memoryVault, memory);
 }
+
+/**
+ * The memory result an answer shows (#4698 review). A precomputed result is what the turn's
+ * attempts already sent: it shows exactly that, whatever the switch says now. Only a fresh recall
+ * asks the live switch first.
+ */
+export async function answerMemoryResult(
+  deps: UiHandlerDeps,
+  memoryRequest: { readonly enabled: boolean } | undefined,
+  precomputed: ConversationMemoryResultWire | undefined,
+  recall: () => Promise<ConversationMemoryResultWire>,
+): Promise<ConversationMemoryResultWire> {
+  if (precomputed !== undefined) return memoryAsDelivered(deps, precomputed);
+  if (memoryRequestForRecall(deps, memoryRequest) === undefined) return emptyMemoryResult(false);
+  return recall();
+}

@@ -2,11 +2,16 @@
 // later and more than once: every outage retry, correction and tool round is a new provider
 // attempt (owner decision 2026-12-12, Keiko keeps waiting). A memory the person forgot or changed
 // in between must not ride along on a later attempt, and the turn must not give up because of it
-// (#4698 review). So each attempt asks, at its dispatch boundary, which of the turn's memories
-// still hold as the version retrieval rendered (`renderedMemoryHolds`, the rule Coding's send
-// boundaries use too), and leaves the others out of the memory and profile blocks before the
-// attempt is sent. A memory without a rendered version is never sent. The
-// answer's disclosure and use receipt follow the same decisions (`memoryResultStillHeld`).
+// (#4698 review). So each attempt asks, at its dispatch boundary, which of the turn's rendered
+// memory occurrences still hold as the version retrieval rendered (`renderedMemoryHolds`, the rule
+// Coding's send boundaries use too; a standing-profile line also still has to stand in the profile)
+// and leaves the others out of Keiko's memory and profile blocks before the attempt is sent. Only
+// Keiko's own fenced blocks are rewritten: the person's words and documents are composed with the
+// fence markers escaped, so every fence in the turn's composed messages is Keiko's, and nothing
+// else in the prompt is touched. A memory without a rendered version is never sent. The turn's
+// memory result is first narrowed to what the assembled prompt carries (`memoryAsAssembled`), so
+// the answer's disclosure and use receipt follow exactly the occurrences the attempts sent
+// (`memoryResultStillHeld`).
 
 import type {
   ConversationMemoryContextEntryWire,
@@ -17,7 +22,10 @@ import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import { renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
+import {
+  renderMemoryContextEntry,
+  standingProfileIneligibility,
+} from "@oscharko-dev/keiko-memory-retrieval";
 import {
   CONVERSATION_MEMORY_BLOCK_HEADER,
   CONVERSATION_MEMORY_FENCE_END,
@@ -33,14 +41,24 @@ import {
   logMemoryLeftOutOfAttempt,
   type MemoryAttemptRefusal,
 } from "./memory-enablement-log.js";
-import { renderedMemoryHolds } from "./memory-admission.js";
+import { renderedMemoryHolds, type MemoryPlacementRule } from "./memory-admission.js";
 import { UiStoreError } from "./store/errors.js";
 
 type Messages = GatewayCallRequest["messages"];
 
-/** A memory the turn's prompt carries, and the text it carries it as. */
+/** Where the prompt renders a memory: in the recalled block, or as a standing-profile line. */
+type MemoryPlacement = "recall" | "profile";
+
+/** One rendered occurrence of a memory, keyed by its placement: each is decided on its own. */
+type OccurrenceKey = `${MemoryPlacement}:${string}`;
+
+function occurrenceKey(placement: MemoryPlacement, memoryId: string): OccurrenceKey {
+  return `${placement}:${memoryId}`;
+}
+
+/** A memory occurrence the turn's prompt carries, and the text it carries it as. */
 interface CarriedMemory {
-  readonly memoryId: MemoryId;
+  readonly key: OccurrenceKey;
   readonly rendered: string;
 }
 
@@ -61,23 +79,61 @@ interface FenceParts {
 }
 
 /**
- * What the turn's attempts decided about one memory result: each memory's rendered version
- * (undefined when it had none or did not hold when the turn was first protected), and the memories
- * an attempt already left out.
+ * What the turn's attempts decided about one memory result, per rendered occurrence: its version
+ * (undefined when it had none or did not hold when the turn was first protected), and the
+ * occurrences an attempt already left out.
  */
 interface TurnMemoryDelivery {
-  readonly reads: Map<MemoryId, MemoryRenderedVersion | undefined>;
-  readonly leftOut: Set<MemoryId>;
+  readonly reads: Map<OccurrenceKey, MemoryRenderedVersion | undefined>;
+  readonly leftOut: Set<OccurrenceKey>;
   /** An attempt went out with no memory because Memory was switched off while the turn waited. */
   withdrawn: boolean;
 }
 
 const deliveries = new WeakMap<ConversationMemoryResultWire, TurnMemoryDelivery>();
 
-/** One attempt's refresh: the memories gone now and whose log line a refusal goes on. */
+/** One attempt's refresh: the occurrences gone now and whose log line a refusal goes on. */
 interface AttemptRefresh {
-  readonly gone: ReadonlySet<MemoryId>;
+  readonly gone: ReadonlySet<OccurrenceKey>;
   readonly correlationId: string | undefined;
+}
+
+/** A standing-profile line also needs its record to stand in the profile now (#4698 review). */
+const PLACEMENT_RULES: Readonly<Record<MemoryPlacement, MemoryPlacementRule | undefined>> = {
+  recall: undefined,
+  profile: (record, nowMs) => standingProfileIneligibility(record, nowMs) === undefined,
+};
+
+/**
+ * The turn's memory result as the assembled prompt carries it (#4698 review): only the recalled
+ * entries the prompt allocator kept, and the standing profile only when the prompt carries the
+ * turn's continuity context. The disclosure and use receipt start from this, never from a memory
+ * the model was not sent.
+ */
+export function memoryAsAssembled(
+  memory: ConversationMemoryResultWire,
+  assembled: {
+    readonly memoryEntries: readonly ConversationMemoryContextEntryWire[];
+    readonly continuityIncluded: boolean;
+  },
+): ConversationMemoryResultWire {
+  const included = new Set(assembled.memoryEntries);
+  const { context } = memory;
+  const memories = context.memories.filter((entry) => included.has(entry));
+  const profile = context.profile;
+  const dropProfile = !assembled.continuityIncluded && (profile?.entries.length ?? 0) > 0;
+  if (memories.length === context.memories.length && !dropProfile) return memory;
+  return {
+    ...memory,
+    context: {
+      ...context,
+      text: contextTextOf(context.text, memories),
+      memories,
+      ...(profile === undefined || !dropProfile
+        ? {}
+        : { profile: { ...profile, entries: [], tokens: 0 } }),
+    },
+  };
 }
 
 /**
@@ -124,13 +180,13 @@ function memoryFences(
 ): readonly MemoryFence[] {
   const fences: MemoryFence[] = [];
   const recalled = memory.context.memories.map((entry) =>
-    carriedAs(vault, delivery, entry, renderedEntry(entry)),
+    carriedAs(vault, delivery, "recall", entry, renderedEntry(entry)),
   );
   const heading = groupedLines(memory.context.text, isEarlierValueLine).header;
   if (recalled.length > 0) fences.push(recalledFence(recalled, heading));
   const profile = (memory.context.profile?.entries ?? []).flatMap((entry) => {
     const line = standingProfileLine(entry.text);
-    return line === undefined ? [] : [carriedAs(vault, delivery, entry, line)];
+    return line === undefined ? [] : [carriedAs(vault, delivery, "profile", entry, line)];
   });
   if (profile.length > 0) fences.push(profileFence(profile));
   return fences;
@@ -140,18 +196,20 @@ function renderedEntry(entry: ConversationMemoryContextEntryWire): string {
   return escapeConversationMemoryFenceMarkers(renderMemoryContextEntry(entry));
 }
 
-// The first protection of a memory result checks each memory against the version it was rendered
-// from, nearest to its retrieval; a later protection of the same result (a context-window retry)
-// keeps that first decision.
+// The first protection of a memory result checks each occurrence against the version it was
+// rendered from, nearest to its retrieval; a later protection of the same result (a context-window
+// retry) keeps that first decision.
 function carriedAs(
   vault: MemoryVaultStore,
   delivery: TurnMemoryDelivery,
+  placement: MemoryPlacement,
   entry: RenderedMemory,
   rendered: string,
 ): CarriedMemory {
-  const id = entry.memoryId as MemoryId;
-  if (!delivery.reads.has(id)) delivery.reads.set(id, heldVersion(vault, entry, Date.now()));
-  return { memoryId: id, rendered };
+  const key = occurrenceKey(placement, entry.memoryId);
+  if (!delivery.reads.has(key))
+    delivery.reads.set(key, heldVersion(vault, placement, entry, Date.now()));
+  return { key, rendered };
 }
 
 /** A recalled entry or a profile line, with the version retrieval rendered it from. */
@@ -162,12 +220,14 @@ interface RenderedMemory {
 
 function heldVersion(
   vault: MemoryVaultStore,
+  placement: MemoryPlacement,
   entry: RenderedMemory,
   nowMs: number,
 ): MemoryRenderedVersion | undefined {
   const { version } = entry;
   if (version === undefined) return undefined;
-  return renderedMemoryHolds(vault, undefined, entry.memoryId as MemoryId, version, nowMs)
+  const id = entry.memoryId as MemoryId;
+  return renderedMemoryHolds(vault, undefined, id, version, nowMs, PLACEMENT_RULES[placement])
     ? version
     : undefined;
 }
@@ -175,12 +235,20 @@ function heldVersion(
 function stillHeld(
   vault: MemoryVaultStore,
   delivery: TurnMemoryDelivery,
-  memoryId: MemoryId,
+  key: OccurrenceKey,
   nowMs: number,
 ): boolean {
-  if (delivery.withdrawn || delivery.leftOut.has(memoryId)) return false;
-  const version = delivery.reads.get(memoryId);
-  return version !== undefined && renderedMemoryHolds(vault, undefined, memoryId, version, nowMs);
+  if (delivery.withdrawn || delivery.leftOut.has(key)) return false;
+  const version = delivery.reads.get(key);
+  if (version === undefined) return false;
+  const [placement, memoryId] = splitKey(key);
+  const rule = PLACEMENT_RULES[placement];
+  return renderedMemoryHolds(vault, undefined, memoryId, version, nowMs, rule);
+}
+
+function splitKey(key: OccurrenceKey): readonly [MemoryPlacement, MemoryId] {
+  const separator = key.indexOf(":");
+  return [key.slice(0, separator) as MemoryPlacement, key.slice(separator + 1) as MemoryId];
 }
 
 function recalledFence(
@@ -235,19 +303,89 @@ function refreshedMessages(
   const gone = new Set(
     fences.flatMap((fence) =>
       fence.carried
-        .filter(({ memoryId }) => !stillHeld(vault, delivery, memoryId, nowMs))
-        .map(({ memoryId }) => memoryId),
+        .filter(({ key }) => !stillHeld(vault, delivery, key, nowMs))
+        .map(({ key }) => key),
     ),
   );
   if (gone.size === 0) return messages;
   const attempt: AttemptRefresh = { gone, correlationId };
-  const refresh = (content: string): string =>
-    fences.reduce((text, fence) => withoutGoneMemories(text, fence, attempt), content);
-  const refreshed = messages.map((message) => refreshedMessage(message, refresh));
-  assertGoneTextLeft(refreshed, fences, attempt);
-  for (const memoryId of gone) delivery.leftOut.add(memoryId);
+  let refreshed = messages;
+  for (const fence of fences) {
+    if (fence.carried.some(({ key }) => gone.has(key)))
+      refreshed = withoutGoneOccurrences(refreshed, fence, attempt);
+  }
+  for (const key of gone) delivery.leftOut.add(key);
   logMemoryLeftOutOfAttempt(gone.size, correlationId);
   return refreshed;
+}
+
+/**
+ * The messages with the fence's gone occurrences left out. The fence is rewritten only where Keiko
+ * composes it: the system messages and the turn's latest user message, whose person-written text
+ * has the fence markers escaped. There it must read at most once as this turn's fence (its heading
+ * and the occurrences it rendered), and never only somewhere else; otherwise the attempt fails
+ * closed. Every other text, the person's quotes and documents included, stays as it is.
+ */
+function withoutGoneOccurrences(
+  messages: Messages,
+  fence: MemoryFence,
+  attempt: AttemptRefresh,
+): Messages {
+  const latestUser = latestUserIndex(messages);
+  const owned = (index: number): boolean =>
+    index === latestUser || messages[index]?.role === "system";
+  let found = 0;
+  const refreshed = messages.map((message, index) => {
+    if (!owned(index)) return message;
+    // A message with text parts sends those parts; its content mirrors them for accounting, so
+    // the fence counts once per message, from the text that is sent.
+    found += fencesSentBy(message, fence);
+    return refreshedMessage(message, (text) => {
+      const located = locatedFences(text, fence);
+      return located.length === 1 ? withoutGone(text, fence, located[0], attempt) : text;
+    });
+  });
+  if (found > 1) throw refused("ambiguous-fence", attempt);
+  // A call that carries no such block at all (a grounded turn's judge, for one) has nothing to
+  // leave out. This turn's exact block standing anywhere else would go out unchanged: refuse.
+  if (found === 0 && fenceUnreadable(messages, fence, owned))
+    throw refused("unknown-fence", attempt);
+  return refreshed;
+}
+
+// No block of this turn read where Keiko composes it, yet one is there: its opening stands where
+// Keiko composes it (where only Keiko writes it, so it holds something this turn did not render),
+// or this turn's exact block stands somewhere Keiko does not rewrite.
+function fenceUnreadable(
+  messages: Messages,
+  fence: MemoryFence,
+  owned: (index: number) => boolean,
+): boolean {
+  return messages.some((message, index) =>
+    owned(index)
+      ? textsOf(message).some((text) => text.includes(fence.opening))
+      : fencesSentBy(message, fence) > 0,
+  );
+}
+
+function textsOf(message: ChatMessage): readonly string[] {
+  return [
+    message.content,
+    ...(message.contentParts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])),
+  ];
+}
+
+function fencesSentBy(message: ChatMessage, fence: MemoryFence): number {
+  const parts = message.contentParts?.filter((part) => part.type === "text");
+  if (parts === undefined || parts.length === 0)
+    return locatedFences(message.content, fence).length;
+  return parts.reduce((count, part) => count + locatedFences(part.text, fence).length, 0);
+}
+
+function latestUserIndex(messages: Messages): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1)
+    if (messages[index]?.role === "user") return index;
+  return -1;
 }
 
 function refreshedMessage(message: ChatMessage, refresh: (content: string) => string): ChatMessage {
@@ -262,21 +400,15 @@ function refreshedMessage(message: ChatMessage, refresh: (content: string) => st
   };
 }
 
-/**
- * The text with the gone memories left out of this fence. The fence is the one occurrence of its
- * opening whose inner text is exactly this turn's rendered memories, so an opening quoted in the
- * person's message or a document is never mistaken for it. A fence that keeps no memory leaves the
- * text whole, with the blank line that separated it. When no occurrence, or more than one, reads
- * as this turn's fence, the attempt fails closed.
- */
-function withoutGoneMemories(text: string, fence: MemoryFence, attempt: AttemptRefresh): string {
-  const located = locatedFences(text, fence);
-  if (located.length === 0) {
-    if (text.includes(fence.opening)) throw refused("unknown-fence", attempt);
-    return text;
-  }
-  const only = located[0];
-  if (located.length > 1 || only === undefined) throw refused("ambiguous-fence", attempt);
+// The text with the gone occurrences left out of its one located fence. A fence that keeps none
+// leaves the text whole, with the blank line that separated it.
+function withoutGone(
+  text: string,
+  fence: MemoryFence,
+  only: LocatedFence | undefined,
+  attempt: AttemptRefresh,
+): string {
+  if (only === undefined) return text;
   const kept = only.parts.items.filter((item) => keptText(fence, attempt.gone).has(item));
   const after = text.slice(only.end + fence.closing.length);
   if (kept.length === 0) {
@@ -313,35 +445,10 @@ function locatedFences(text: string, fence: MemoryFence): readonly LocatedFence[
   return located;
 }
 
-// Texts of memories that still hold. A gone memory rendered exactly like one that holds is the
-// same text, so it may stay.
-function keptText(fence: MemoryFence, gone: ReadonlySet<MemoryId>): ReadonlySet<string> {
-  return new Set(
-    fence.carried.filter(({ memoryId }) => !gone.has(memoryId)).map(({ rendered }) => rendered),
-  );
-}
-
-// A gone memory's text that still stands anywhere in the attempt reached the prompt some other
-// way than its fence: the attempt is not sent.
-function assertGoneTextLeft(
-  messages: Messages,
-  fences: readonly MemoryFence[],
-  attempt: AttemptRefresh,
-): void {
-  const texts = messages.flatMap((message) => [
-    message.content,
-    ...(message.contentParts ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])),
-  ]);
-  for (const fence of fences) {
-    const kept = keptText(fence, attempt.gone);
-    const left = fence.carried.some(
-      ({ memoryId, rendered }) =>
-        attempt.gone.has(memoryId) &&
-        !kept.has(rendered) &&
-        texts.some((text) => text.includes(rendered)),
-    );
-    if (left) throw refused("gone-text-remains", attempt);
-  }
+// Texts of occurrences that still hold. A gone occurrence rendered exactly like one that holds is
+// the same text, so it may stay.
+function keptText(fence: MemoryFence, gone: ReadonlySet<OccurrenceKey>): ReadonlySet<string> {
+  return new Set(fence.carried.filter(({ key }) => !gone.has(key)).map(({ rendered }) => rendered));
 }
 
 function withoutTrailingBlankLine(text: string): string {
@@ -358,11 +465,11 @@ function refused(reason: MemoryAttemptRefusal, attempt: AttemptRefresh): UiStore
 }
 
 /**
- * The turn's memory result as its attempts actually sent it (#4698 review): without the memories
- * an attempt left out, or that no longer held when the turn's request was protected. A memory
- * changed after the last attempt went out was still sent, so it stays: the answer's disclosure
- * and use receipt say what the model received, never more and never less. A result no attempt
- * refreshed is judged as it reads now.
+ * The turn's memory result as its attempts actually sent it (#4698 review): each recalled entry
+ * and each profile line on its own occurrence, without those an attempt left out or that no longer
+ * held when the turn's request was protected. A memory changed after the last attempt went out was
+ * still sent, so it stays: the answer's disclosure and use receipt say what the model received,
+ * never more and never less. A result no attempt refreshed is judged as it reads now.
  */
 export function memoryResultStillHeld(
   vault: MemoryVaultStore | undefined,
@@ -371,14 +478,16 @@ export function memoryResultStillHeld(
   if (vault === undefined) return memory;
   const delivery = deliveries.get(memory);
   const nowMs = Date.now();
-  const holds = (entry: RenderedMemory): boolean =>
-    delivery === undefined
-      ? heldVersion(vault, entry, nowMs) !== undefined
-      : sentByAttempts(delivery, entry.memoryId as MemoryId);
+  const holds =
+    (placement: MemoryPlacement) =>
+    (entry: RenderedMemory): boolean =>
+      delivery === undefined
+        ? heldVersion(vault, placement, entry, nowMs) !== undefined
+        : sentByAttempts(delivery, occurrenceKey(placement, entry.memoryId));
   const { context } = memory;
-  const memories = context.memories.filter(holds);
+  const memories = context.memories.filter(holds("recall"));
   const profile = context.profile;
-  const profileEntries = profile?.entries.filter(holds) ?? [];
+  const profileEntries = profile?.entries.filter(holds("profile")) ?? [];
   const sameProfile = profileEntries.length === (profile?.entries.length ?? 0);
   if (memories.length === context.memories.length && sameProfile) return memory;
   return {
@@ -392,9 +501,9 @@ export function memoryResultStillHeld(
   };
 }
 
-function sentByAttempts(delivery: TurnMemoryDelivery, memoryId: MemoryId): boolean {
-  if (delivery.withdrawn || delivery.leftOut.has(memoryId)) return false;
-  return delivery.reads.get(memoryId) !== undefined;
+function sentByAttempts(delivery: TurnMemoryDelivery, key: OccurrenceKey): boolean {
+  if (delivery.withdrawn || delivery.leftOut.has(key)) return false;
+  return delivery.reads.get(key) !== undefined;
 }
 
 // The retrieval's text with only the kept entries; no entry left leaves no text.

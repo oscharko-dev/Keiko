@@ -933,8 +933,11 @@ removed memory during prompt assembly or left it out of a provider attempt that 
 `memory.recall.left-out` records a Chat provider attempt (first send, outage retry, correction or
 tool round) whose memories no longer all hold as the turn read them: `outcome: "left-out"` with the
 count it left out of the memory and profile blocks before sending, or `outcome: "refused"` with a
-closed `reason` (`ambiguous-fence`, `unknown-fence`, `gone-text-remains`) when it could not leave
-them out safely and sent nothing.
+closed `reason` (`ambiguous-fence`, `unknown-fence`) when Keiko's own block did not read exactly once
+where Keiko composes it (the system messages and the turn's latest user message) and it sent
+nothing. Each recalled entry and each standing-profile line is decided on its own; a profile line
+also needs its record to stand in the profile now. The person's words and documents are composed with
+the fence markers escaped and are never rewritten.
 
 `memory.capture.decision` records the resulting capture or policy refusal without the wording. The
 closed refusal reasons include `operator-restriction`, `mode-restriction` and `unattested-recap`.

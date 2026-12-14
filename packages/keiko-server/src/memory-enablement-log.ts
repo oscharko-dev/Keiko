@@ -102,11 +102,7 @@ export function logWithdrawnRecall(
 // #4698 review: a provider attempt of a Chat turn left out memories that no longer hold as the
 // turn read them (forgotten, changed, expired, or a replaced value changed), or refused to send
 // because it could not leave them out safely. Counts and closed reasons only.
-export const MEMORY_ATTEMPT_REFUSALS = [
-  "ambiguous-fence",
-  "unknown-fence",
-  "gone-text-remains",
-] as const;
+export const MEMORY_ATTEMPT_REFUSALS = ["ambiguous-fence", "unknown-fence"] as const;
 export type MemoryAttemptRefusal = (typeof MEMORY_ATTEMPT_REFUSALS)[number];
 
 const MEMORY_RECALL_LEFT_OUT = defineActivityLogOperation({
