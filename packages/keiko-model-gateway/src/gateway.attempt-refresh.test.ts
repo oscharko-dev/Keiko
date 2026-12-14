@@ -145,15 +145,19 @@ describe("refreshing the messages of each provider attempt", () => {
     const response = await settleWhileTimePasses(
       gateway.chat({
         ...request,
-        beforePhysicalSend: () => {
-          gated.push(asked());
-          return Promise.resolve();
+        sendGate: {
+          held: (): boolean => {
+            gated.push(asked());
+            return false;
+          },
+          released: (): Promise<void> => Promise.resolve(),
         },
       }),
     );
     expect(response.content).toBe("Answered.");
-    // The gate runs before each send's refresh: first with none asked yet, then with one.
-    expect(gated).toEqual([0, 1]);
+    // The gate is read before each admission and again before each send's refresh: first with
+    // none asked yet, then with one.
+    expect(gated).toEqual([0, 0, 1, 1]);
     expect(sent).toHaveLength(2);
   });
 
