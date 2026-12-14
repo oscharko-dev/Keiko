@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "4e6cbb4f25ca484db89b58096b83d3b085398fcc31a0b5a539574f46975cab78",
+    "catalogDigest": "9fc345e987f9ef566a51a3333979bddedc2d3e0a413307743b9275722cf59c29",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -15940,8 +15940,8 @@
         "failureClasses": ["coding-runtime-pause-hold"],
         "proofIds": ["coding-runtime.pause-hold.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:136",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:384"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:150",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:407"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22739,8 +22739,8 @@
         "failureClasses": ["coding-sidecar-tool-facade-rejection"],
         "proofIds": ["coding-sidecar.tool-facade.rejected.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:62",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-tool-facade.ts:207"]
+        "registrationSite": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:63",
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-tool-facade.ts:208"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144936,7 +144936,7 @@
     {
       "op": "coding-runtime.pause-hold",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:139",
+      "site": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:153",
       "package": "keiko-server"
     },
     {
@@ -145393,7 +145393,7 @@
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:661",
+      "site": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:684",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145588,7 +145588,7 @@
     {
       "op": "coding-sidecar.tool-facade.rejected",
       "category": "gateway",
-      "site": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:65",
+      "site": "packages/keiko-server/src/coding-sidecar-tool-facade.ts:66",
       "package": "keiko-server"
     },
     {
