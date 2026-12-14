@@ -140,6 +140,8 @@ export interface CodingRuntimeProjectMemoryPort {
   readonly memoriesUsedInRun?: (runId: string) => CodingWorkbenchRunMemoriesUsed;
   /** The run ended: its list may now give way to newer runs', never while it is still live. */
   readonly runSettled?: (runId: string) => void;
+  /** The run left the run ledger: its list is dropped, so a purged run never lists memories. */
+  readonly runForgotten?: (runId: string) => void;
 }
 
 export interface CodingRuntimeApprovalAuthority {

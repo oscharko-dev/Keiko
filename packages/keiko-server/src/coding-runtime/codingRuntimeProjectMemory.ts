@@ -76,6 +76,11 @@ export class CodingRunMemoryLedger {
     this.#evict();
   }
 
+  /** The run left the run ledger (history purge or pruning): its list goes with it. */
+  forget(runId: string): void {
+    this.#forget(runId);
+  }
+
   run(runId: string): RunMemoryUse | undefined {
     return this.#runs.get(runId);
   }
@@ -240,6 +245,9 @@ export function createCodingRuntimeProjectMemoryPort(
     memoriesUsedInRun: (runId) => memoriesUsedInRun(input, ledger, runId),
     runSettled: (runId): void => {
       ledger.settle(runId);
+    },
+    runForgotten: (runId): void => {
+      ledger.forget(runId);
     },
   };
 }

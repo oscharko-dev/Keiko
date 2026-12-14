@@ -3563,13 +3563,17 @@ export class CodingRuntimeOrchestrator {
    * catalog can tell on its own; the live authority and budget belong to an invocation, not to this
    * view. A run that is not the current one has none.
    */
-  /** The memories this run used, start context and mid-run recalls; nothing while memory is off. */
-  memoriesUsed(runId: string): CodingWorkbenchRunMemoriesUsed {
-    return this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? { memories: [], partial: false };
-  }
-
   approvedSkills(runId: string): SkillDiscoveryResultV1 | undefined {
     return this.current()?.runId === runId ? this.deps.approvedSkills?.() : undefined;
+  }
+
+  /**
+   * The memories this run used, start context and mid-run recalls; nothing while memory is off.
+   * Unlike the live channels above this one is not limited to the current run: the ledger is
+   * keyed by run id and shared, and the route resolves the run before it asks.
+   */
+  memoriesUsed(runId: string): CodingWorkbenchRunMemoriesUsed {
+    return this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? { memories: [], partial: false };
   }
 
   decideApproval(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
@@ -7010,10 +7014,19 @@ export class CodingRuntimeOrchestrator {
         ...(verificationDebtCarried ? { verificationDebtCarried: true } : {}),
       },
     );
-    if (TERMINAL_STATES.has(state)) this.effort.forget(next.runId);
+    if (TERMINAL_STATES.has(state)) this.forgetTerminalRunState(next.runId);
     this.publishSettlement(next, state, failureCode);
     if (state === "succeeded") this.dispatchDescriptionIfEligible(next);
     this.retireSettledController(next.runId);
+  }
+
+  /**
+   * The one terminal transition every run passes, whatever runtime or path ended it: the run's
+   * effort counters go, and its memory list may now give way to newer runs' lists.
+   */
+  private forgetTerminalRunState(runId: string): void {
+    this.effort.forget(runId);
+    this.deps.projectMemory?.runSettled?.(runId);
   }
 
   private retireSettledController(runId: string): void {

@@ -473,7 +473,10 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
-type DispatchFailure = { readonly ok: false; readonly kind: TextToSpeechErrorKind };
+interface DispatchFailure {
+  readonly ok: false;
+  readonly kind: TextToSpeechErrorKind;
+}
 
 // The one dispatch both the buffered and the streamed call share: a transport failure or an answered
 // error status becomes the closed failure, so only an answered 2xx response reaches the caller.

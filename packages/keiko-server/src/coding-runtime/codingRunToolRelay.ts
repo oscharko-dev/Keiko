@@ -15,11 +15,16 @@ import {
   ManagedMcpError,
   noEffectError,
 } from "@oscharko-dev/keiko-mcp";
+import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 
-const MAX_LIVE_RUNS = 32;
+// Twice the most runs the parallel-session ceiling can hold at once, so a raised ceiling never
+// denies a live run its server; the bound still stops a leak of unclosed hosts.
+const MAX_LIVE_RUNS = MAX_PARALLEL_SESSION_LIMIT * 2;
 
 export type CodingRunToolAuthority = Pick<
   CodingJiraRunAuthority,
@@ -66,7 +71,11 @@ export interface CodingRunToolRelayOptions<
     },
   ) => Context;
   readonly log: ServerLogSink | undefined;
+  /** The operation and source a failed delivery receipt of this server is reported under. */
+  readonly receiptDiagnostic: { readonly operation: string; readonly source: string };
 }
+
+type ReceiptGuard = (receipt: () => void, correlationId: string) => () => void;
 
 type Host<Context extends ManagedMcpInvocationContext> = ReturnType<
   typeof createManagedMcpHost<Context>
@@ -127,6 +136,7 @@ function nativeConnection<Context extends CodingRunToolInvocationContext>(
   host: Host<Context>,
   current: (context: ManagedMcpInvocationContext) => boolean,
   signal: AbortSignal,
+  guard: ReceiptGuard,
 ): ExternalMcpConnection {
   return {
     signal,
@@ -144,7 +154,13 @@ function nativeConnection<Context extends CodingRunToolInvocationContext>(
         // This call's own receipt queue, settled by the relay after its last check.
         const onDelivered = context.onDelivered;
         const delivery: CodingRunToolDelivery =
-          onDelivered === undefined ? UNDELIVERED : { defer: onDelivered };
+          onDelivered === undefined
+            ? UNDELIVERED
+            : {
+                defer: (receipt): void => {
+                  onDelivered(guard(receipt, context.correlationId));
+                },
+              };
         const invocation = { ...(context as Context), delivery };
         const result = await host.call(name, args, invocation);
         if (!current(context)) throw denied();
@@ -288,10 +304,34 @@ export class CodingRunToolRelay<
       log: this.#options.log ?? deps.activityLog ?? { write: (): void => undefined },
     });
     const endpoint = createMcpRelayEndpoint(
-      nativeConnection(host, current, lifetime.signal),
+      nativeConnection(host, current, lifetime.signal, this.#receiptGuard(deps)),
       this.#options.tools,
     );
     return { binding, lifetime, host, endpoint };
+  }
+
+  /**
+   * Every receipt of every Keiko-owned run server runs through this guard: the result it records
+   * was already delivered, so a receipt that throws is reported and never changes the call's outcome.
+   */
+  #receiptGuard(deps: UiHandlerDeps): ReceiptGuard {
+    const { operation, source } = this.#options.receiptDiagnostic;
+    return (receipt, correlationId) => (): void => {
+      try {
+        receipt();
+      } catch (error) {
+        emitServerDiagnostic(
+          deps.diagnostics,
+          serverDiagnosticFromError({
+            correlationId: correlationIdOrUnknown(correlationId),
+            operation,
+            source,
+            error,
+            redact: () => "server-operation-failed",
+          }),
+        );
+      }
+    };
   }
 
   /** Ends one run's host; `true` when the run had one. */

@@ -1146,7 +1146,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
         );
         const pending =
           kind === "retry"
-            ? mutations.retry("Retry the test", EXPECTED_ROOT)
+            ? mutations.retry("Retry the test", EXPECTED_ROOT, { projectMemoryEnabled: true })
             : mutations.start("Start the test", {
                 projectMemoryEnabled: true,
                 expectedWorkspaceRoot: EXPECTED_ROOT,
@@ -1239,7 +1239,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
         await act(async () => {
           const pending =
             kind === "retry"
-              ? rendered.mutations.retry("try again", EXPECTED_ROOT)
+              ? rendered.mutations.retry("try again", EXPECTED_ROOT, { projectMemoryEnabled: true })
               : rendered.mutations.start("write the failing test first", {
                   projectMemoryEnabled: true,
                   expectedWorkspaceRoot: EXPECTED_ROOT,

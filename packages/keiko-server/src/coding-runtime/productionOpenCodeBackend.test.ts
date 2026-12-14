@@ -1099,6 +1099,19 @@ describe("production OpenCode backend composition", () => {
         ok: false,
         failureCode: "mcp-server-name-reserved",
       });
+      // The same refusal at start time, before the resolver consumes the one-use confirmation;
+      // recall steps aside instead, and a run without a Pod is never asked about names.
+      const knowledgePod = { scopes: [{ kind: "capsule" as const, capsuleId: "cap" }], digest };
+      expect(() => backend.refuseReservedServerNames?.({ ...input.request, knowledgePod })).toThrow(
+        CodingRuntimeMcpServerNameReservedError,
+      );
+      expect(() =>
+        backend.refuseReservedServerNames?.({
+          ...input.request,
+          memoryRecall: { scopes: [], digest },
+        }),
+      ).not.toThrow();
+      expect(() => backend.refuseReservedServerNames?.(input.request)).not.toThrow();
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

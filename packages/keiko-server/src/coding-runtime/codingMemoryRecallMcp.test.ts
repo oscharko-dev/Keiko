@@ -119,13 +119,32 @@ describe("MemoriaViva recall in a native Coding run", () => {
     }
   });
 
-  it("tells the ledger a run settled when the run closes, bound or not", async () => {
-    const settled: string[] = [];
-    const recall = recallFor({ ...projectMemory(), runSettled: (runId) => settled.push(runId) });
+  // The relay guards every delivery receipt centrally: the answer was already handed to the run,
+  // so a receipt that throws (here its own log line) is reported and never fails the call.
+  it("keeps a delivered recall successful when its receipt throws, and reports why", async () => {
+    let armed = false;
+    const recorded: { readonly operation?: string; readonly correlationId?: string }[] = [];
+    const recall = createCodingMemoryRecall({
+      write: (event: { readonly op?: string }): void => {
+        if (armed && event.op === "coding-runtime.memory-recall")
+          throw new Error("log store unavailable");
+      },
+    });
+    recall.attach({ diagnostics: { record: (entry) => recorded.push(entry) } } as UiHandlerDeps);
+    recall.useProjectMemory(projectMemory());
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = recall.connections(undefined, binding, authority());
     try {
-      await recall.closeRun("never-bound");
-      expect(settled).toEqual(["never-bound"]);
+      armed = true;
+      const answer = await ask(relay, "Which formatter does this repository use? Prettier?");
+      armed = false;
+      expect(answer.structuredContent).toMatchObject({ outcome: "succeeded", memoryCount: 1 });
+      expect(recorded).toEqual([
+        expect.objectContaining({ operation: "coding-runtime.memory-recall", correlationId: RUN }),
+      ]);
     } finally {
+      armed = false;
       await recall.close();
     }
   });

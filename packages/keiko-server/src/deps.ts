@@ -6101,6 +6101,7 @@ function sharedCodingRuntimeServices(
   const runControls = createCodingRunControlDirectory<CodingWorkbenchRuntimeControl>((runId) => {
     verificationDebt.forget(runId);
     localHost?.forget(runId);
+    projectMemory?.runForgotten?.(runId);
   });
   return {
     ...services,

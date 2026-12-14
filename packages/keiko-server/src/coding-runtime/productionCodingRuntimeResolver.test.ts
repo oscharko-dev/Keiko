@@ -35,6 +35,7 @@ import {
   CodingRuntimeAgentUnsupportedError,
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
+  CodingRuntimeMcpServerNameReservedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import { createCodingKnowledgePods } from "./codingKnowledgePodMcp.js";
@@ -982,6 +983,38 @@ describe("production coding runtime resolver", () => {
         expect(createRun).toHaveBeenCalledOnce();
       },
     );
+
+    it("refuses a reserved MCP server name before the confirmation is consumed or a run exists", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      let clash = true;
+      const refuseReservedServerNames = vi.fn(() => {
+        if (clash) throw new CodingRuntimeMcpServerNameReservedError();
+      });
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", refuseReservedServerNames },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+
+      expect(() => host.launchResolver.resolve(request)).toThrow(
+        CodingRuntimeMcpServerNameReservedError,
+      );
+      expect(createRun).not.toHaveBeenCalled();
+      // The person renamed their server: the same confirmation still starts the run.
+      clash = false;
+      host.launchResolver.resolve(request);
+      expect(createRun).toHaveBeenCalledOnce();
+      expect(refuseReservedServerNames).toHaveBeenCalledTimes(2);
+    });
 
     it.each(["native", "direct", "code-mode"] as const)(
       "launches an explicit default-agent request on the %s profile",

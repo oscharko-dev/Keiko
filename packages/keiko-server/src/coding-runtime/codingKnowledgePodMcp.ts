@@ -173,6 +173,10 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
     this.#log = log;
     this.#relay = new CodingRunToolRelay({
       serverName: CODING_KNOWLEDGE_SERVER_NAME,
+      receiptDiagnostic: {
+        operation: "coding-runtime.knowledge-pod",
+        source: "coding-knowledge-pod",
+      },
       tools: TOOLS,
       createTools: (deps): readonly ManagedMcpTool<KnowledgeContext>[] => [
         createKnowledgeDocumentsTool<KnowledgeContext>(deps),

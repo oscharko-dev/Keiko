@@ -2005,6 +2005,23 @@ describe("CodingRuntimeOrchestrator", () => {
     ]);
   });
 
+  // The run-memory ledger settles at the one terminal transition every run passes, not only where
+  // a recall server happened to be bound, so a run without recall still lets its list give way.
+  it("settles the run's memory list once the run ends, and not while it is live", async () => {
+    const settled: string[] = [];
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () => Promise.resolve({ text: "", includedMemoryIds: [] }),
+        runSettled: (runId) => settled.push(runId),
+      },
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(settled).toEqual([]);
+    await f.orchestrator.stop("run-1", { requestId: "run-1" });
+    expect(settled).toEqual(["run-1"]);
+  });
+
   it("keeps the initial turn available when project memory use cannot be recorded", async () => {
     const captured = captureActivityLog();
     const capturedDiag = captureDiagnostics();
@@ -4220,6 +4237,7 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(
       await f.orchestrator.retry("run-1", {
         ...start,
+        projectMemory: { enabled: true },
         requestId: "request-2",
         expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT, branch: "main" },
       }),
@@ -6146,7 +6164,7 @@ describe("CodingRuntimeOrchestrator", () => {
 
     const retry = f.orchestrator.retry(
       "run-1",
-      { ...start, requestId: "retry-abandoned" },
+      { ...start, projectMemory: { enabled: true }, requestId: "retry-abandoned" },
       undefined,
       client.signal,
     );
@@ -6165,7 +6183,11 @@ describe("CodingRuntimeOrchestrator", () => {
       recoveryAcknowledged: true,
     });
 
-    const next = await f.orchestrator.retry("run-1", { ...start, requestId: "retry-again" });
+    const next = await f.orchestrator.retry("run-1", {
+      ...start,
+      projectMemory: { enabled: true },
+      requestId: "retry-again",
+    });
     expect(successfulSnapshot(next).runId).toBe("run-2");
   });
 
@@ -6184,7 +6206,11 @@ describe("CodingRuntimeOrchestrator", () => {
     };
     Object.assign(f.launchResolver, { prepare });
 
-    const retry = f.orchestrator.retry("run-1", { ...start, requestId: "retry-lost-release" });
+    const retry = f.orchestrator.retry("run-1", {
+      ...start,
+      projectMemory: { enabled: true },
+      requestId: "retry-lost-release",
+    });
     try {
       await expect(Promise.race([entered.promise, retry])).resolves.toBeUndefined();
       const released = snapshotStore.releaseRecoveryForRetry("run-1", "2026-01-01T00:00:01.000Z");
@@ -6227,7 +6253,11 @@ describe("CodingRuntimeOrchestrator", () => {
       await finishDisposal.promise;
       return { ok: true, status: "stopped" };
     });
-    const retry = f.orchestrator.retry("run-1", { ...start, requestId: "retry-during-shutdown" });
+    const retry = f.orchestrator.retry("run-1", {
+      ...start,
+      projectMemory: { enabled: true },
+      requestId: "retry-during-shutdown",
+    });
     const pending = await Promise.race([waiting.promise, retry.then(() => undefined)]);
     if (pending === undefined) throw new Error("Missing startup wait");
     const finished = vi.fn();
@@ -6407,6 +6437,7 @@ describe("CodingRuntimeOrchestrator", () => {
       await expect(
         f.orchestrator.retry("run-1", {
           ...start,
+          projectMemory: { enabled: true },
           requestId: "retry-in-b",
           expectedWorkspace: { root: rootB },
         }),
@@ -6419,6 +6450,7 @@ describe("CodingRuntimeOrchestrator", () => {
       const retried = successfulSnapshot(
         await f.orchestrator.retry("run-1", {
           ...start,
+          projectMemory: { enabled: true },
           requestId: "retry-in-a",
           expectedWorkspace: { root: rootA },
         }),
@@ -8959,7 +8991,7 @@ describe("issue-bound runs (#3385)", () => {
     const caller = new AbortController();
     const retry = f.orchestrator.retry(
       "run-1",
-      { ...start, requestId: "cancel-issue-retry" },
+      { ...start, projectMemory: { enabled: true }, requestId: "cancel-issue-retry" },
       undefined,
       caller.signal,
     );
@@ -8976,6 +9008,7 @@ describe("issue-bound runs (#3385)", () => {
     }
     const next = await f.orchestrator.retry("run-1", {
       ...start,
+      projectMemory: { enabled: true },
       requestId: "retry-after-issue-cancel",
     });
     expect(successfulSnapshot(next).issueBinding).toEqual(ISSUE_BINDING);
@@ -9151,6 +9184,7 @@ describe("issue-bound runs (#3385)", () => {
         });
         const retry = f.orchestrator.retry("run-1", {
           ...start,
+          projectMemory: { enabled: true },
           requestId: "shutdown-issue-retry",
         });
         const entered = await Promise.race([
@@ -10466,7 +10500,11 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
       const replace = (requestId: string): Promise<CodingRuntimeStartResult> =>
         entry === "start"
           ? f.orchestrator.start({ ...start, requestId })
-          : f.orchestrator.retry("start-run-1", { ...start, requestId });
+          : f.orchestrator.retry("start-run-1", {
+              ...start,
+              projectMemory: { enabled: true },
+              requestId,
+            });
       failNext = true;
 
       const refused = await replace("request-2");

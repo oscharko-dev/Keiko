@@ -5097,7 +5097,13 @@ describe("CodingWorkbenchWindow", () => {
       );
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
-      expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo", [], "main");
+      expect(liveActions.retry).toHaveBeenCalledWith(
+        "Try again",
+        "/repo",
+        { projectMemoryEnabled: true },
+        [],
+        "main",
+      );
     });
   });
 

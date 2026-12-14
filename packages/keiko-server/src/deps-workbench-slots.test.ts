@@ -43,6 +43,7 @@ import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
 } from "./coding-runtime/codingRuntimeSnapshotStore.js";
+import type { CodingRuntimeProjectMemoryPort } from "./coding-runtime/codingRuntimeOrchestratorTypes.js";
 import { runtimeWorkspaceBindingFacts } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
 import { updateCodingHistory } from "./coding-runtime/codingHistoryRoutes.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
@@ -731,6 +732,7 @@ async function assertRetainedRetrySuccessor(
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
+    projectMemory: { enabled: true },
     expectedWorkspace: { root: state.root },
   });
   if (!result.ok || result.snapshot.runId === undefined) throw new Error(JSON.stringify(result));
@@ -799,6 +801,7 @@ async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<Exclusive
   const first = prior.retry(RETIRED_LOCAL_RUN, {
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
+    projectMemory: { enabled: true },
     expectedWorkspace: { root },
     requestId: "retry-first",
   });
@@ -815,6 +818,7 @@ async function assertRetryAdmissionIsExclusive(fixture: ExclusiveRetryFixture): 
   const duplicate = await fixture.prior.retry(RETIRED_LOCAL_RUN, {
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
+    projectMemory: { enabled: true },
     expectedWorkspace: { root: fixture.root },
     requestId: "retry-duplicate",
   });
@@ -1419,6 +1423,48 @@ describe("parallel Coding Workbench slots", () => {
     } finally {
       listCommands.mockRestore();
       stop.mockRestore();
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  // The shared run-memory ledger reaches a retained run through the run resolver, lists only that
+  // run, and forgets the run once it leaves the run ledger.
+  it("lists a retained run's memories from the shared ledger and forgets them with the run", async () => {
+    const directory = tmp("keiko-retained-run-memories-");
+    const uiDbPath = join(directory, "keiko-ui.db");
+    const runId = "run-retained-memories";
+    await seedInterruptedWorkbench(uiDbPath, runId);
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "2" }, false, uiDbPath);
+    try {
+      const orchestratorDeps = (
+        deps.codingRuntimeOrchestrator as unknown as {
+          deps: {
+            projectMemory?: CodingRuntimeProjectMemoryPort;
+            snapshots: { delete: (runId: string) => void };
+          };
+        }
+      ).deps;
+      const port = orchestratorDeps.projectMemory;
+      if (port === undefined) throw new Error("Missing project memory port");
+      const used = {
+        memories: [{ memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "start" as const }],
+        partial: false,
+      };
+      const listed = vi.spyOn(port, "memoriesUsedInRun").mockReturnValue(used);
+      const forgotten = vi.spyOn(port, "runForgotten");
+      const resolved = requireResolvedRun(deps, runId);
+      expect(resolved.orchestrator).toBeUndefined();
+      expect(await resolved.host.operations.memoriesUsed(runId)).toEqual(used);
+      expect(await resolved.host.operations.memoriesUsed("run-other")).toEqual({
+        memories: [],
+        partial: false,
+      });
+      expect(listed.mock.calls).toEqual([[runId]]);
+      // The run ledger the orchestrator writes is the tracked one: leaving it forgets the run.
+      orchestratorDeps.snapshots.delete(runId);
+      expect(forgotten).toHaveBeenCalledWith(runId);
+    } finally {
       await disposeComposedWorkbenches();
       rmSync(directory, { recursive: true, force: true });
     }

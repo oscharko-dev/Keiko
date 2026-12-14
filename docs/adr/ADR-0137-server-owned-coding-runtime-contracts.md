@@ -3594,3 +3594,26 @@ refused `replayed`, a reuse of only its action id or idempotency key is a `confl
 positive can only refuse a brand-new identity. Live and claimed identities always keep counting
 against the bound, and a run that is revoked drops its filter. A long run therefore no longer turns
 `busy` for good after its 2,048th governed edit.
+
+## Amendment — Knowledge Pods and MemoriaViva recall in a native run (2026-12-14, #4698)
+
+### D11 — Keiko-owned run servers are read-only, bound at start and named apart
+
+A native run may carry Keiko-owned MCP servers that read local Keiko state for it: `keiko-knowledge`
+(the Knowledge Pods the person selected) and `keiko-memory` (MemoriaViva recall within the run's
+repository scopes). The launch resolver binds them once, in `withBoundPods`, together with the Jira
+and GitHub Pods, and their digests join the start confirmation claim. Each run reads through its own
+relay entry and reader identity; nothing is shared between runs or Workbench slots except the
+run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
+"Memories used" list whichever Workbench serves it.
+
+- A configured server the run selected under a Pod's managed name refuses the start
+  (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
+  repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
+  is an offer the person did not pick per run.
+- Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded
+  only after the relay delivered the answer, and the relay guards every delivery receipt so a failed
+  receipt is reported and never changes the delivered result.
+- The run-memory ledger settles at the orchestrator's terminal transition and forgets a run that
+  leaves the run ledger. Memory text rides only the authenticated `GET /runs/:runId/memories`
+  channel (ADR-0141), never the snapshot, the SSE projection or the Activity Log.

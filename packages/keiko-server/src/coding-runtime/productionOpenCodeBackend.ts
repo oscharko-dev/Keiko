@@ -7,7 +7,9 @@ import {
   type CodingGitHubPodBinding,
   type CodingGitHubPods,
 } from "./codingGitHubPodMcp.js";
+import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubNativeCall.js";
 import {
+  CODING_KNOWLEDGE_SERVER_NAME,
   codingKnowledgeServerDefinition,
   type CodingKnowledgePodBinding,
   type CodingKnowledgePods,
@@ -336,6 +338,9 @@ export function createProductionOpenCodeBackend(
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
       createOpenCodeRun(input, run, safeActivityProjection, toolProfile),
+    refuseReservedServerNames: (request: ProductionRuntimeBackendInput["request"]): void => {
+      refuseReservedPodServerNames(input, request);
+    },
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
       sweepOrphanedOpenCodeRunState({
         stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
@@ -818,12 +823,31 @@ interface RunPods {
 
 type RunMcpServers = Pick<OpenCodeRuntimeCompositionInput, "mcpServers" | "mcpGrantedServers">;
 
-// A Pod's managed server replaces a configured server of the same name and is granted its reads:
-// the human's selection of the Pod is that grant. Managed servers carry Keiko's own `keiko-` names,
-// so a person's own server under a common name ("memory", "knowledge") stays beside them.
+// A Pod's managed server is granted its reads: the human's selection of the Pod is that grant.
+// Managed servers carry Keiko's own `keiko-` names, so a person's own server under a common name
+// ("memory", "knowledge") stays beside them; one under a managed name is refused, never hidden.
 /** Whether the run's configured, selected servers already hold this name (read for the run). */
 export function selectsServerNamed(selected: RunMcpServers, runId: string, name: string): boolean {
   return (selected.mcpServers?.(runId) ?? []).some((server) => server.name === name);
+}
+
+/**
+ * The start-time half of the reserved-name rule: the resolver asks before it consumes the one-use
+ * confirmation, so a refused start leaves the confirmation valid for the corrected configuration.
+ * Memory recall is absent on purpose: it steps aside for a configured `keiko-memory` instead.
+ */
+function refuseReservedPodServerNames(
+  input: ProductionOpenCodeBackendInput,
+  request: ProductionRuntimeBackendInput["request"],
+): void {
+  const reserved = [
+    ...(request.githubPod === undefined ? [] : [CODING_GITHUB_SERVER_NAME]),
+    ...(request.knowledgePod === undefined ? [] : [CODING_KNOWLEDGE_SERVER_NAME]),
+  ];
+  if (reserved.length === 0) return;
+  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, request.mcpServers) };
+  if (reserved.some((name) => selectsServerNamed(selected, request.runId, name)))
+    throw new CodingRuntimeMcpServerNameReservedError();
 }
 
 /**

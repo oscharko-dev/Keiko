@@ -212,6 +212,7 @@ describe("createStartMutation", () => {
       "task",
       stateWithRun(snapshot(), { canRetry: true }),
       "/work/shared",
+      RETRY_CONTEXT,
       [],
       "main",
     );

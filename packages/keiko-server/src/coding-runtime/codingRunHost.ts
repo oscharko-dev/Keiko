@@ -186,6 +186,17 @@ const unavailableWithoutActor = {
   pendingApprovalReview: noActorProjection,
 } satisfies Partial<CodingRunOperations>;
 
+/** A retained run's memories, from the shared ledger; nothing for another run or without one. */
+function retainedMemoriesUsed(
+  recordFor: (runId: string) => CodingRuntimeSnapshot | undefined,
+  memoriesUsed: RetainedCodingRunOperationsInput["memoriesUsed"],
+): CodingRunOperations["memoriesUsed"] {
+  return (runId): CodingWorkbenchRunMemoriesUsed =>
+    recordFor(runId) === undefined || memoriesUsed === undefined
+      ? NO_MEMORIES_USED
+      : memoriesUsed(runId);
+}
+
 /** The exact durable run remains readable after its actor retires. Live operations stay closed. */
 export function retainedCodingRunOperations({
   runId,
@@ -232,10 +243,7 @@ export function retainedCodingRunOperations({
         ? undefined
         : records.reviewDescriptionDraft(record, proposalId, snapshotDigest);
     },
-    memoriesUsed: (requestedId): CodingWorkbenchRunMemoriesUsed =>
-      recordFor(requestedId) === undefined || memoriesUsed === undefined
-        ? NO_MEMORIES_USED
-        : memoriesUsed(requestedId),
+    memoriesUsed: retainedMemoriesUsed(recordFor, memoriesUsed),
     stop: end("stop"),
     takeover: end("takeover"),
   };

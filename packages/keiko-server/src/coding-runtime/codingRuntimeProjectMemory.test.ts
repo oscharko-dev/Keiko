@@ -212,6 +212,22 @@ describe("CodingRunMemoryLedger", () => {
     expect(ledger.run("unknown")).toBeUndefined();
   });
 
+  it("forgets a run that left the run ledger, live or settled, and nothing else", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("live", scopes, ids(1), "start");
+    ledger.record("settled", scopes, ids(1), "recall");
+    ledger.settle("settled");
+    ledger.record("kept", scopes, ids(1), "start");
+
+    ledger.forget("live");
+    ledger.forget("settled");
+    ledger.forget("unknown");
+
+    expect(ledger.run("live")).toBeUndefined();
+    expect(ledger.run("settled")).toBeUndefined();
+    expect(ledger.run("kept")).toBeDefined();
+  });
+
   it("drops the least recently used run only past the hard ceiling of 256", () => {
     const ledger = new CodingRunMemoryLedger();
     for (let run = 1; run <= 257; run += 1)

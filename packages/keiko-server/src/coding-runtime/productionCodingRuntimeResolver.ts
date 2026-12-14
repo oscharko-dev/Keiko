@@ -243,6 +243,12 @@ export interface ProductionRuntimeBackendResolver {
    * server's own answer to which runs are. Called once at startup (audit 2026-10, finding 8).
    */
   readonly sweepOrphanedRunState?: ((isRetained: (runId: string) => boolean) => void) | undefined;
+  /**
+   * Refuses a start whose bound Pods would take the name of a configured server the run selected,
+   * BEFORE the one-use confirmation is consumed; the composed server list stays the backstop.
+   */
+  readonly refuseReservedServerNames?:
+    ((request: ProductionRuntimeBackendInput["request"]) => void) | undefined;
 }
 
 export interface ProductionCodingRuntimeResolverInput {
@@ -824,6 +830,7 @@ function launchResolver(
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
     const request = withBoundPods(input, requested, context, shared.toolProfile);
+    input.backend.refuseReservedServerNames?.(request);
     const nowIso = runtimeNow(input).toISOString();
     const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
     const authority = authorities.begin(request.runId);

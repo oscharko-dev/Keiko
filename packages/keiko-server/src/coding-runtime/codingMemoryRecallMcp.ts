@@ -283,6 +283,10 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
     this.#log = log;
     this.#relay = new CodingRunToolRelay({
       serverName: CODING_MEMORY_SERVER_NAME,
+      receiptDiagnostic: {
+        operation: "coding-runtime.memory-recall",
+        source: "coding-memory-recall",
+      },
       tools: TOOLS,
       createTools: (deps): readonly ManagedMcpTool<RecallContext>[] => [this.#tool(deps)],
       invocation: (binding, authority, context): RecallContext => ({
@@ -382,8 +386,6 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
   }
 
   closeRun(runId: string): Promise<void> {
-    // The run ended, bound or not: its memory list may now give way to newer runs'.
-    this.#port?.runSettled?.(runId);
     return closeBoundRun(this.#relay, this.#bound, runId, () => {
       recordCodingMemoryRecall(this.#log, runId, "unbind", undefined);
     });

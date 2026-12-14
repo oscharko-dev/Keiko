@@ -1399,6 +1399,32 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
 
+## Knowledge Pods, memory recall and signed runtime admission in a Coding run
+
+`coding-runtime.knowledge-pod` records one Knowledge Pod binding of a native run: `action` is `bind`
+or `unbind`, a refused bind names one closed `reason` (`unsupported-runtime`, `pod-unavailable`,
+`confirmation-unconfirmed`), and `count` is how many Pods the run was bound to, never their ids,
+names or documents.
+
+`coding-runtime.memory-recall` records the run's MemoriaViva recall server: `bind`, each answered
+`recall` with the `count` of memories it returned (never their ids or text), and `unbind`. A refused
+recall names `disabled`, `unavailable` or `invalid-question`; `name-taken` means a configured server
+the run selected already holds `keiko-memory`, so recall stepped aside for that run and the person's
+server stayed. Knowledge and GitHub Pods refuse the start instead (`mcp-server-name-reserved`), before
+the one-use start confirmation is consumed. The recall answer reaches the model fenced as
+`<untrusted-memory>` text; the memories count as used only once the relay delivered the answer, and a
+delivery receipt that throws is reported as a diagnostic under the server's own operation without
+changing the delivered result. The run's "Memories used" list lives in one ledger shared by every
+Workbench; it settles when the run reaches a terminal state and is dropped when the run leaves the
+run ledger.
+
+`coding-runtime.signed-runtime-admission` records whether a signed OpenCode runtime approval shipped
+in the runtime package was `admitted` or `refused`, with one closed `reason` for a refusal
+(`unreadable`, `document-malformed`, `key-untrusted`, `signature-invalid`, `approval-malformed`,
+`target-mismatch`, `qualification-mismatch`, `not-newer`, `package-unverified`,
+`package-superseded`). A refused approval always falls back to the compiled pin. Approvals carry no
+expiry; withdrawing one means removing its key in a Keiko release.
+
 ## Parallel Chats and Coding Workbenches (2026-12-12)
 
 A refused further Chat or Coding Workbench window is recorded as the client stage `chat window
