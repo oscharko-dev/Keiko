@@ -2120,6 +2120,8 @@ interface ToolSourceFormat {
   readonly identity: string;
   readonly approval: readonly string[];
   readonly assertOpen: readonly string[];
+  /** The facade reader's check, before each retry, that the invocation is still open. */
+  readonly retryOpenCheck: string;
   readonly subscribeAbort: readonly string[];
   readonly unsubscribeAbort: readonly string[];
   readonly result: string;
@@ -2143,6 +2145,7 @@ function toolSourceFormat(
         "    const identity = `${context.sessionID}:${context.callID || context.messageID}`;",
       approval: ["    await askForGovernedPermission(args, context, approvalProof);"],
       assertOpen: [],
+      retryOpenCheck: "",
       subscribeAbort: ['    context.abort.addEventListener("abort", abort, { once: true });'],
       unsubscribeAbort: ['      context.abort.removeEventListener("abort", abort);'],
       result: "      return { title: action, output: modelContent(result, text), metadata: {} };",
@@ -2159,6 +2162,7 @@ function toolSourceFormat(
       "    if (refusal !== undefined) return refusal;",
     ],
     assertOpen: [`    assertInvocationOpen(context, ${String(nativeCodeMode)});`],
+    retryOpenCheck: `, () => assertInvocationOpen(context, ${String(nativeCodeMode)})`,
     subscribeAbort: [],
     unsubscribeAbort: [],
     // `truncated` is the producer's own opt-out: a result that already says whether it was cut is
@@ -2266,7 +2270,9 @@ function toolSource(
     "    try {",
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    `      const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: \`Bearer \${capability}\`, "Content-Type": "application/json" }, body }${version === "v2" ? `, () => assertInvocationOpen(context, ${String(nativeCodeMode)})` : ""});`,
+    '      const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body }' +
+      format.retryOpenCheck +
+      ");",
     '      if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     '      if (!response.ok || response.type === "opaqueredirect" || response.body === null) throw new Error("keiko-tool-denied");',
     "      const reader = response.body.getReader();",

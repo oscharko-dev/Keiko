@@ -221,7 +221,10 @@ export class CodingRunPauseGate {
   // A retry keeps the generation its first attempt entered with. One the gate never handed out
   // proves nothing and is retired at once (fail closed): generation 0 is below every mark.
   private entryOf(carried: number | undefined): number {
-    if (carried === undefined) return (this.#entries += 1);
+    if (carried === undefined) {
+      this.#entries += 1;
+      return this.#entries;
+    }
     return Number.isSafeInteger(carried) && carried >= 1 && carried <= this.#entries ? carried : 0;
   }
 
