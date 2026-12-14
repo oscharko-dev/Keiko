@@ -35,6 +35,7 @@ import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import {
   auditDatabase,
   createRetainedSessionStore,
+  RETAINED_MEMORY_PROVENANCE_MAX,
   RETAINED_SESSION_LIMITS,
   type RetainedSessionLimits,
   retainedSessionKey,
@@ -233,6 +234,12 @@ function entryNames(f: Fixture): readonly string[] {
 function entryDirectory(f: Fixture, taskId = "task-1"): string {
   return join(f.storeRoot, retainedSessionKey(taskId));
 }
+
+function sha256Text(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+const USE = { memoryId: "mem-1", bodySha256: "a".repeat(64) };
 
 function sha256(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -948,6 +955,52 @@ describe("checking a retained entry out for a resuming run", () => {
     expect(checkout(f).result).toMatchObject({ ok: false, reason: "integrity-failed" });
   });
 
+  it("hands back the memory text a session holds, at the bound and with the longest ids", () => {
+    const f = fixture();
+    const memories = Array.from({ length: RETAINED_MEMORY_PROVENANCE_MAX }, (_, index) => ({
+      memoryId: `${String(index).padStart(4, "0")}${"m".repeat(252)}`,
+      bodySha256: sha256Text(String(index)),
+    }));
+    const provenance = { memories, complete: true };
+    f.store.retain({
+      binding: binding(),
+      sessionId: SESSION_ID,
+      directory: WORKSPACE,
+      sourceDatabase: f.source,
+      memoryProvenance: provenance,
+    });
+
+    expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
+  });
+
+  it.each([
+    ["an extra key", { memories: [], complete: true, extra: 1 }],
+    ["a non-boolean completeness", { memories: [], complete: "yes" }],
+    ["a memory with an extra key", { memories: [{ ...USE, body: "text" }], complete: true }],
+    ["a memory without a digest", { memories: [{ memoryId: "m" }], complete: true }],
+    ["a memory with a short digest", { memories: [{ ...USE, bodySha256: "ab" }], complete: true }],
+    ["an empty memory id", { memories: [{ ...USE, memoryId: "" }], complete: true }],
+    [
+      "a memory id past its bound",
+      { memories: [{ ...USE, memoryId: "m".repeat(257) }], complete: true },
+    ],
+    [
+      "more memories than the bound",
+      {
+        memories: Array.from({ length: RETAINED_MEMORY_PROVENANCE_MAX + 1 }, () => USE),
+        complete: true,
+      },
+    ],
+  ])("refuses a manifest whose memory provenance has %s", (_name, memoryProvenance) => {
+    const f = fixture();
+    retain(f);
+    const manifestPath = join(entryDirectory(f), "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, memoryProvenance }));
+
+    expect(checkout(f).result).toMatchObject({ ok: false, reason: "integrity-failed" });
+  });
+
   it("refuses a manifest with an extra field next to the valid ones", () => {
     const f = fixture();
     retain(f);
@@ -961,7 +1014,12 @@ describe("checking a retained entry out for a resuming run", () => {
   it("refuses a manifest larger than the bound and a database that is not a file", () => {
     const f = fixture();
     retain(f);
-    writeFileSync(join(entryDirectory(f), "manifest.json"), " ".repeat(5_000));
+    // Valid JSON padded past the bound: only the bound can refuse it.
+    const manifestPath = join(entryDirectory(f), "manifest.json");
+    writeFileSync(
+      manifestPath,
+      `${readFileSync(manifestPath, "utf8")}${" ".repeat(RETAINED_SESSION_LIMITS.maxManifestBytes)}`,
+    );
     expect(checkout(f).result).toMatchObject({ reason: "integrity-failed" });
 
     retain(f);

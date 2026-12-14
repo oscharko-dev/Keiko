@@ -20,6 +20,7 @@ const FRESH_SESSION_KEYS = {
   "runtime-changed": "codingWorkbench.runContext.freshSession.runtime-changed",
   "workspace-changed": "codingWorkbench.runContext.freshSession.workspace-changed",
   "previous-session-unusable": "codingWorkbench.runContext.freshSession.previous-session-unusable",
+  "memory-changed": "codingWorkbench.runContext.freshSession.memory-changed",
 } as const satisfies Record<CodingWorkbenchFreshSessionReason, NoticeKey>;
 
 /** The sentence that says why the run started a fresh session, or none when it continued. */

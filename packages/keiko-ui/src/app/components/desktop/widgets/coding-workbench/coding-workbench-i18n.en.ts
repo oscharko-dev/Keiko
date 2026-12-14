@@ -103,6 +103,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This run started a fresh session because the workspace changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
   "codingWorkbench.runContext.freshSession.previous-session-unusable":
     "This run started a fresh session because the previous run's session could not be reopened. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.memory-changed":
+    "This run started a fresh session because a memory the previous session used was forgotten, changed or is not used in this run. It continues from the task's history, and every change in the workspace stays.",
   "codingWorkbench.history.importedNotice":
     "“{title}” was imported from a file. Your next message continues it as a new task that keeps this conversation and does not change “{title}”.",
   "codingWorkbench.history.finish": "Complete task",

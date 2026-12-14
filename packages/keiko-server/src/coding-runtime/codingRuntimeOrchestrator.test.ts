@@ -13436,6 +13436,8 @@ describe("native session continuity requested by a start", () => {
     ["a changed runtime", "version-changed", "runtime-changed"],
     ["a changed workspace", "workspace-changed", "workspace-changed"],
     ["an unusable copy", "integrity-failed", "previous-session-unusable"],
+    ["a forgotten memory", "memory-withdrawn", "memory-changed"],
+    ["memory text it cannot name", "memory-provenance-unknown", "memory-changed"],
   ] as const)(
     "tells the person why a follow-up started a fresh session after %s",
     async (_name, reason, notice) => {

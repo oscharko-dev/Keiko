@@ -102,6 +102,13 @@ describe("the notice of a fresh session", () => {
     expect(freshSessionNotice({ kind: "fresh", reason: "model-route-changed" })).toBe(
       "runtime-changed",
     );
+    // #4698 review: a Forget, an edit or Memory off for this run wins over the earlier session.
+    expect(freshSessionNotice({ kind: "fresh", reason: "memory-withdrawn" })).toBe(
+      "memory-changed",
+    );
+    expect(freshSessionNotice({ kind: "fresh", reason: "memory-provenance-unknown" })).toBe(
+      "memory-changed",
+    );
     expect(freshSessionNotice({ kind: "resumed" })).toBeUndefined();
     expect(freshSessionNotice({ kind: "forked" })).toBeUndefined();
     expect(freshSessionNotice(undefined)).toBeUndefined();

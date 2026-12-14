@@ -47,6 +47,7 @@ import { createInMemoryRuntimeCapabilityStore } from "./runtimeCapabilityStore.j
 import type {
   CodingWorkbenchRuntimeEvent,
   McpServerDefinition,
+  MemoryScope,
 } from "@oscharko-dev/keiko-contracts";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -976,6 +977,8 @@ interface FixtureContinuity {
   readonly forkedSessionId?: string;
   /** The runtime answers the session listing with a server error: it cannot be asked at all. */
   readonly listFails?: boolean;
+  /** The scopes this run may read memory in, which a retained session's memory text must hold in. */
+  readonly memoryScopes?: readonly MemoryScope[];
 }
 
 function optionalSessionContinuity(control: StartBridgeControl | undefined): {
@@ -984,6 +987,7 @@ function optionalSessionContinuity(control: StartBridgeControl | undefined): {
     readonly workspaceId: string;
     readonly freshReasoningHistory?: boolean | undefined;
   };
+  readonly memoryContinuationScopes?: readonly MemoryScope[];
 } {
   return control?.continuity === undefined
     ? {}
@@ -993,6 +997,9 @@ function optionalSessionContinuity(control: StartBridgeControl | undefined): {
           workspaceId: control.continuity.workspaceId,
           freshReasoningHistory: control.continuity.freshReasoningHistory,
         },
+        ...(control.continuity.memoryScopes === undefined
+          ? {}
+          : { memoryContinuationScopes: control.continuity.memoryScopes }),
       };
 }
 
@@ -13247,6 +13254,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
             databaseBytes: 4096,
             messageCount: 4,
             ageMs: 60_000,
+            memoryProvenance: { memories: [], complete: true },
           }
         );
       },
@@ -13536,6 +13544,81 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     });
     expect(Array.isArray(failed?.frames)).toBe(true);
     expect(fixture.runtime.manager.health().status).toBe("stopped");
+  });
+
+  // #4698 review: OpenCode replays a retained session's earlier memory text, so the composition
+  // hands the run's memory scopes to the continuation and records what the retained session holds.
+  describe("memory text a retained session holds", () => {
+    const held = { memoryId: "mem-held", bodySha256: "a".repeat(64) };
+    const received = { memoryId: "mem-received", bodySha256: "b".repeat(64) };
+    const scope: MemoryScope = { kind: "global" };
+
+    function memoryWorld(holds: boolean): {
+      readonly world: ReturnType<typeof continuedWorld>;
+      readonly asked: (readonly MemoryScope[])[];
+    } {
+      const asked: (readonly MemoryScope[])[] = [];
+      const world = continuedWorld({
+        ...(holds ? {} : { sessions: [], messages: [] }),
+        checkout: {
+          ok: true,
+          sessionId: "ses_tool",
+          databaseBytes: 4096,
+          messageCount: 4,
+          ageMs: 60_000,
+          memoryProvenance: { memories: [held], complete: true },
+        },
+      });
+      world.continuity.service.useMemory({
+        provenanceOf: () => ({ memories: [received], complete: true }),
+        holds: (_memories, scopes): boolean => {
+          asked.push(scopes);
+          return holds;
+        },
+      });
+      world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+      return { world, asked };
+    }
+
+    it("continues while it holds and retains it together with what the run received", async () => {
+      const { world, asked } = memoryWorld(true);
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: { ...world.continuity, memoryScopes: [scope] },
+      });
+
+      await fixture.runtime.manager.stop(FIXTURE_RUN_ID, "succeeded");
+
+      expect(asked).toEqual([[scope]]);
+      expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({ kind: "resumed" });
+      expect(world.calls.retains[0]?.memoryProvenance).toEqual({
+        memories: [held, received],
+        complete: true,
+      });
+    });
+
+    it("starts fresh when it no longer holds, and says so", async () => {
+      const activityLog = createBufferedServerLogSink();
+      const { world } = memoryWorld(false);
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: { ...world.continuity, memoryScopes: [scope] },
+        activityLog,
+      });
+      try {
+        expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({
+          kind: "fresh",
+          reason: "memory-withdrawn",
+        });
+        expect(continuityLines(activityLog)).toMatchObject([
+          { action: "resume", outcome: "fresh", reason: "memory-withdrawn" },
+        ]);
+        // The run works in a fresh session: the retained one was never moved in.
+        expect(world.continuity.sessions).not.toContain("ses_tool");
+      } finally {
+        await fixture.stop();
+      }
+    });
   });
 
   it("retains the database of a run that succeeded, and only of one that did", async () => {

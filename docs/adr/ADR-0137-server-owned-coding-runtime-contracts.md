@@ -3625,3 +3625,16 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   row is projected at its one owner (`openCodeToolDetail`) with its state, question and closed
   `memoryRecallCount` only, so a Forget, an edit or Memory switched off takes the text off the screen
   everywhere; a server the run configured under the recall name keeps ordinary rows.
+- **A retained session continues only while its memory text still holds.** OpenCode replays a
+  session's earlier tool results and context, and its history cannot be scrubbed through public
+  surfaces. So the retained entry's manifest records the memory text the session holds, by memory
+  id and body digest (at most 128, merged across continuations; a cut run list or a run dropped
+  from the ledger makes it incomplete). A resume or fork, a scheduled wake included, continues only
+  when that provenance is complete and every named memory is still accepted, valid now, unchanged
+  and readable in the scopes the run's start chose, with Memory on. Otherwise the copy is removed
+  and the run starts a fresh session with the task's history context (`memory-withdrawn`,
+  `memory-provenance-unknown`; an entry retained before provenance existed counts as unknown).
+  Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
+  `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
+  context notice. A follow-up inside a session that is still running is not re-seeded; the check
+  applies where a session is continued.

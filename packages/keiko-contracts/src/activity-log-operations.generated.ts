@@ -19152,6 +19152,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "fork-boundary-unresolved",
           "fork-failed",
           "move-failed",
+          "memory-withdrawn",
+          "memory-provenance-unknown",
         ],
       },
       relocated: {

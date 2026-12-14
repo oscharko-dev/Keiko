@@ -1120,10 +1120,17 @@ describe("production OpenCode backend composition", () => {
       const managedRunId = `${input.request.runId}-managed`;
       const managed = backend.createRun({
         ...input,
-        request: { ...input.request, runId: managedRunId, memoryRecall: { scopes: [], digest } },
+        request: {
+          ...input.request,
+          runId: managedRunId,
+          memoryRecall: { scopes: [], digest },
+          memoryRecallScopes: [{ kind: "global" }],
+        },
         jiraAuthority: { ...authority, runId: managedRunId },
       });
       expect(compose.mock.calls.at(-1)?.[0].memoryRecallRows).toBe("managed");
+      // A retained session's memory text must still hold in the scopes this run's start chose.
+      expect(compose.mock.calls.at(-1)?.[0].memoryContinuationScopes).toEqual([{ kind: "global" }]);
       await managed.dispose?.();
     } finally {
       rmSync(root, { force: true, recursive: true });

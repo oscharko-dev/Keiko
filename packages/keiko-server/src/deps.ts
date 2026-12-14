@@ -6097,6 +6097,8 @@ function sharedCodingRuntimeServices(
       : createUiCodingRuntimeProjectMemory(args, services.peripherals.memoryVault);
   // Mid-run recall shares the start context's port, so one run memory list holds both.
   args.codingMemoryRecall?.useProjectMemory(projectMemory);
+  // A retained session continues only while the memory text it holds still holds (#4698 review).
+  args.codingSessionContinuity.useMemory(projectMemory?.sessionContinuity);
   const settledFacts: WorkbenchSlotSharedServices["settledFacts"] = new Map();
   const runControls = createCodingRunControlDirectory<CodingWorkbenchRuntimeControl>((runId) => {
     verificationDebt.forget(runId);

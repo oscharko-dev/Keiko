@@ -918,6 +918,7 @@ function nativeConnectorInputs(
   | "mcpServers"
   | "mcpGrantedServers"
   | "memoryRecallRows"
+  | "memoryContinuationScopes"
   | "mcpRelay"
   | "jiraWritePreflight"
   | "jiraWriteReview"
@@ -933,6 +934,8 @@ function nativeConnectorInputs(
   return {
     ...mcpServersFor(input, run, jira, pods),
     memoryRecallRows: memoryRecallRowsFor(input, run),
+    // The memory decision of the run's start, read once: the scopes recall was offered in.
+    memoryContinuationScopes: run.request.memoryRecallScopes ?? [],
     ...mcpRelayFor(input, jira, pods),
     ...jiraWritePreflightFor(jira),
     ...jiraWriteReviewFor(jira),
@@ -956,6 +959,7 @@ function nativeRunInputs(
   | "mcpServers"
   | "mcpGrantedServers"
   | "memoryRecallRows"
+  | "memoryContinuationScopes"
   | "mcpOAuthIssuer"
   | "mcpCredentials"
   | "mcpRelay"
