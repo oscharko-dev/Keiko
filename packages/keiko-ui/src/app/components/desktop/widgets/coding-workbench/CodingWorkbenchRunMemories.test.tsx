@@ -35,22 +35,22 @@ describe("CodingWorkbenchRunMemories (MemoriaViva in the Workbench)", () => {
   it("says when the list is cut, so the count is not read as the whole", async () => {
     const { container } = render(<RunMemoriesView memories={MEMORIES} partial />);
     await userEvent.click(screen.getByText("Memories used (2+)"));
-    expect(
-      screen.getByText("The run used more memories than this list keeps; these are the first 2."),
-    ).toBeVisible();
+    expect(screen.getByText("2 confirmed. The list may be incomplete.")).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
 
   // #4698 review: an empty list the server cannot vouch for never reads as "the run used none".
   it("says when Keiko no longer knows which memories the run used", async () => {
     const { container } = render(<RunMemoriesView memories={[]} unavailable />);
-    expect(screen.getByText("Keiko can no longer list the memories this run used.")).toBeVisible();
+    expect(screen.getByText("Keiko cannot tell whether this run used memories.")).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
 
   it("says when the run used memories the list cannot show", () => {
     render(<RunMemoriesView memories={[]} partial />);
-    expect(screen.getByText("This run used memories that this list cannot show.")).toBeVisible();
+    expect(
+      screen.getByText("This run may have used memories that this list cannot show."),
+    ).toBeVisible();
   });
 });
 
@@ -79,8 +79,29 @@ describe("the Memory disclosure while it is confirmed again", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "A memory this run used is no longer listed. It was forgotten or changed, or Memory was switched off.",
     );
-    expect(container.querySelector("details")).toBeNull();
+    // The disclosure stays, so focus in it is not lost; it says nothing is listed now.
+    await userEvent.click(screen.getByText("Memories used (0)"));
+    expect(screen.getByText("No memory used by this run is listed now.")).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("gives no count when a withdrawn list's use is unknown", () => {
+    render(<RunMemoriesView memories={[]} withdrawn unavailable />);
+    expect(screen.queryByText(/Memories used \(/u)).toBeNull();
+    expect(screen.getByText("Memories used")).toBeInTheDocument();
+  });
+
+  // #4698 review: a withdrawal that empties the list keeps the focused summary in place.
+  it("keeps focus on the summary when a confirmed withdrawal removes the last excerpt", async () => {
+    const memory = { memoryId: "mem-1", bodyExcerpt: "Uses pnpm.", via: "start" } as const;
+    const { container, rerender } = render(<RunMemoriesView memories={[memory]} />);
+    const summary = screen.getByText("Memories used (1)");
+    summary.focus();
+    const details = container.querySelector("details");
+    rerender(<RunMemoriesView memories={[]} withdrawn />);
+    expect(container.querySelector("details")).toBe(details);
+    expect(document.activeElement).toBe(summary);
+    expect(summary).toHaveTextContent("Memories used (0)");
   });
 
   it("treats only states that can still receive memory as live", () => {

@@ -85,11 +85,13 @@ interface RunMemories {
   readonly view: CodingWorkbenchRunMemoriesView;
   readonly failures: number;
   readonly confirmedAt: number;
-  /** The ids this run's last confirmed list showed, kept across keys of the same run. */
-  readonly shownIds: readonly string[];
-  /** The ids of this run's last complete list: the only base a withdrawal is read against. */
-  readonly completeIds: readonly string[];
+  /** This run's disclosure showed something (entries or a status line), kept across its keys. */
+  readonly shownSomething: boolean;
+  /** Every id a confirmed list of this run showed: the base a complete list is compared with. */
+  readonly seenIds: readonly string[];
   readonly withdrawn: boolean;
+  /** The last read found no paired session: nothing is read again until pairing changes the key. */
+  readonly unpaired: boolean;
 }
 
 /** One read's outcome: the confirmed view, `unpaired` (no session yet), or `undefined` (failed). */
@@ -101,9 +103,10 @@ const UNREAD: RunMemories = Object.freeze({
   view: NONE,
   failures: 0,
   confirmedAt: 0,
-  shownIds: [],
-  completeIds: [],
+  shownSomething: false,
+  seenIds: [],
   withdrawn: false,
+  unpaired: false,
 });
 
 /** The read state after `outcome` for `key`; ids and the withdrawal stay with the same run. */
@@ -118,29 +121,40 @@ function nextRunMemories(
   const run = {
     key,
     runId,
-    shownIds: kept.shownIds,
-    completeIds: kept.completeIds,
+    shownSomething: kept.shownSomething,
+    seenIds: kept.seenIds,
     withdrawn: kept.withdrawn,
   };
   if (outcome === undefined) {
     const failures = previous.key === key ? previous.failures + 1 : 1;
-    return { ...run, view: NONE, failures, confirmedAt: 0 };
+    return { ...run, view: NONE, failures, confirmedAt: 0, unpaired: false };
   }
-  // An unpaired read waits for pairing, whose redemption starts the next read: no retry.
-  if (outcome === "unpaired") return { ...run, view: NONE, failures: 0, confirmedAt: 0 };
-  const ids = outcome.memories.map(({ memoryId }) => memoryId);
-  // Only a complete list can say a memory left it: an unknown use or a cut list is not a
-  // withdrawal, and the ids last seen complete stay the comparison.
-  const complete = !outcome.unavailable && !outcome.partial;
-  const removed = complete && kept.completeIds.some((id) => !ids.includes(id));
+  // An unpaired read waits for pairing, whose redemption changes the key: no retry, no poll.
+  if (outcome === "unpaired") {
+    return { ...run, view: NONE, failures: 0, confirmedAt: 0, unpaired: true };
+  }
+  return { ...run, ...confirmedReadState(kept, outcome), failures: 0, confirmedAt: nowMs };
+}
+
+/**
+ * What a confirmed read decides about the withdrawal. Only a complete list can say a memory left it
+ * (an unknown use or a cut list is not a withdrawal); it is read against every id a complete list
+ * of this run showed, so a memory that comes back ends the notice (Memory switched off, then on).
+ */
+function confirmedReadState(
+  kept: RunMemories,
+  view: CodingWorkbenchRunMemoriesView,
+): Pick<RunMemories, "view" | "shownSomething" | "seenIds" | "withdrawn" | "unpaired"> {
+  const ids = view.memories.map(({ memoryId }) => memoryId);
+  const complete = !view.unavailable && !view.partial;
+  // Every shown entry is a base, a cut list's too; only a complete list can say one left.
+  const seenIds = [...new Set([...kept.seenIds, ...ids])];
   return {
-    ...run,
-    view: outcome,
-    failures: 0,
-    confirmedAt: nowMs,
-    shownIds: ids,
-    completeIds: complete ? ids : kept.completeIds,
-    withdrawn: kept.withdrawn || removed,
+    view,
+    shownSomething: kept.shownSomething || showsSomething(view),
+    seenIds,
+    withdrawn: complete ? seenIds.some((id) => !ids.includes(id)) : kept.withdrawn,
+    unpaired: false,
   };
 }
 
@@ -157,8 +171,19 @@ function useExpired(confirmedAt: number): boolean {
       },
       Math.max(remaining, 0),
     );
+    // A background tab's timer can be throttled or frozen past the deadline: the page checks the
+    // confirmation's real age the moment it is visible again, before any new read answers.
+    const returned = (): void => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() >= confirmedAt + RUN_MEMORIES_FRESH_MS
+      )
+        setExpiredAt(confirmedAt);
+    };
+    document.addEventListener("visibilitychange", returned);
     return (): void => {
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", returned);
     };
   }, [confirmedAt]);
   return expiredAt === confirmedAt;
@@ -254,7 +279,11 @@ export function useCodingWorkbenchRunMemories(input: {
   const [read, setRead] = useState<RunMemories>(UNREAD);
   const current = key !== undefined && read.key === key;
   const fresh = useFresh(read, key);
-  const tick = useRevalidationTick(current && (live || showsSomething(read.view)));
+  // Excerpts and live runs are confirmed again; a settled run's status line is stable and is read
+  // again only on its signals. Nothing polls while the window is unpaired.
+  const tick = useRevalidationTick(
+    current && !read.unpaired && (live || read.view.memories.length > 0),
+  );
   const retry = useRetryTick(current ? read.failures : 0);
   const visibleAgain = useVisibleAgain();
 
@@ -282,15 +311,19 @@ function disclosureState(
   const sameRun = runId !== undefined && read.runId === runId;
   return {
     ...(fresh ? read.view : NONE),
-    checking: !fresh && sameRun && read.shownIds.length > 0,
+    checking: !fresh && sameRun && read.shownSomething,
     withdrawn: sameRun && read.withdrawn,
   };
 }
 
-/** Whether the read for the current key is confirmed and inside its freshness window. */
+/**
+ * Whether the read for the current key is confirmed and may be shown: excerpts only inside their
+ * freshness window; a view without excerpts (none, or a status line) until the key changes.
+ */
 function useFresh(read: RunMemories, key: string | undefined): boolean {
   const expired = useExpired(read.confirmedAt);
-  return key !== undefined && read.key === key && !expired && read.confirmedAt > 0;
+  const withinBound = !expired || read.view.memories.length === 0;
+  return key !== undefined && read.key === key && read.confirmedAt > 0 && withinBound;
 }
 
 /** The view key: the run, the app session's redemptions and unpaired reads, the memory changes. */

@@ -611,13 +611,22 @@
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           The "Memories used" disclosure lists each memory's excerpt in body-small type with normal
-          reading line height; the origin ("At the start", "Asked during the run") stays caption
-          metadata. While the list is confirmed again (a memory changed in any tab, the page came
-          back into view, a read failed or the window is not paired yet) the section and its open
-          state stay, the excerpts leave, and one quiet line says Keiko is checking. Once the server
-          confirms that a memory the list showed is no longer listed, the same run-context notice
-          appears beside the disclosure: "A memory this run used is no longer listed. It was
-          forgotten or changed, or Memory was switched off." A failed read never shows it.
+          reading line height that grows with the reader's font; its summary and status lines use
+          the same size, because they can be the only account of a run's memory use. The origin ("At
+          the start", "Asked during the run") stays caption metadata. While the list is confirmed
+          again (a memory changed in any tab, the page came back into view, a read failed or the
+          window is not paired yet) the section and its open state stay, the excerpts leave, and one
+          quiet line says Keiko is checking. Once the server confirms that a memory the list showed
+          is no longer listed, the same run-context notice appears beside the disclosure: "A memory
+          this run used is no longer listed. It was forgotten or changed, or Memory was switched
+          off." A failed read never shows it, and a later complete list that shows the memory again
+          ends it. When the withdrawal empties the list, the disclosure and its summary stay, so
+          focus is not lost, and it says no memory is listed now. An unknown use reads "Keiko cannot
+          tell whether this run used memories"; a cut list counts only confirmed entries and says
+          the list may be incomplete. Excerpts are confirmed again on an interval and expire after a
+          bounded time, checked again the moment a page returns to view; a settled run's status line
+          without excerpts is read again only on a change, and nothing polls while the window is not
+          paired.
         </p>
       </section>
 

@@ -1852,12 +1852,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.memories.help":
     "Dieser Lauf hat diese Erinnerungen aus MemoriaViva genutzt. Ändern oder vergessen kannst du sie in MemoriaViva.",
   "codingWorkbench.memories.summaryPartial": "Genutzte Erinnerungen ({count}+)",
-  "codingWorkbench.memories.partial":
-    "Der Lauf hat mehr Erinnerungen genutzt, als diese Liste festhält; hier stehen die ersten {count}.",
+  "codingWorkbench.memories.partial": "{count} bestätigt. Die Liste ist vielleicht unvollständig.",
   "codingWorkbench.memories.unavailable":
-    "Keiko kann die Erinnerungen, die dieser Lauf genutzt hat, nicht mehr auflisten.",
+    "Keiko kann nicht feststellen, ob dieser Lauf Erinnerungen genutzt hat.",
   "codingWorkbench.memories.unlisted":
-    "Dieser Lauf hat Erinnerungen genutzt, die diese Liste nicht zeigen kann.",
+    "Dieser Lauf hat vielleicht Erinnerungen genutzt, die diese Liste nicht zeigen kann.",
+  "codingWorkbench.memories.noneListed":
+    "Keine Erinnerung, die dieser Lauf genutzt hat, ist jetzt aufgeführt.",
   "codingWorkbench.memories.summaryChecking": "Genutzte Erinnerungen",
   "codingWorkbench.memories.checking": "Keiko prüft, welche Erinnerungen dieser Lauf genutzt hat …",
   "codingWorkbench.memories.withdrawn":

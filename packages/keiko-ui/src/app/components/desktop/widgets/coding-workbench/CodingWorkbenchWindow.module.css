@@ -2511,8 +2511,9 @@ details[open] > .cmpCmdSummary {
   flex: 1 1 16rem;
   min-width: 0;
   color: var(--text-primary);
-  font-size: var(--text-body-sm);
-  line-height: var(--leading-normal);
+  /* Prose people read: the 13px small-body size as rem, so it follows the reader's text size. */
+  font-size: 0.8125rem;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -2520,6 +2521,14 @@ details[open] > .cmpCmdSummary {
   margin: var(--space-4) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-caption);
+}
+
+/* The Memory disclosure's summary and status lines can be the only account of a run's memory use:
+   readable body text that follows the reader's size, not a fixed caption (#4698 review). */
+.cmp-memory-summary,
+.cmp-memory-status {
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
 .cmp-skill-category,
