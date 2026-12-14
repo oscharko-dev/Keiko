@@ -278,12 +278,39 @@ describe("a run whose memory use is unknown", () => {
   });
 });
 
+// #4698 review: the ledger records a delivery before the fallible audit, so a failing audit never
+// leaves delivered text out of what the run's session is known to hold.
+describe("a delivery whose audit fails", () => {
+  it("is still recorded as what the run holds", async () => {
+    const port = createCodingRuntimeProjectMemoryPort({
+      vault: vaultWithProjectFact("/repo"),
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => {
+        if (value.startsWith("Workflow used")) throw new Error("audit transform failed");
+        return value;
+      },
+      isEnabled: () => true,
+    });
+    port.runBegan?.("run-audit");
+    const prepared = await port.getContextForRun({
+      runId: "run-audit",
+      taskIntent: "format the repository with Prettier",
+      scopes: codingRuntimeProjectMemoryScopes("/repo"),
+    });
+    expect(() => prepared.admit?.().recordUse?.()).toThrow("audit transform failed");
+    expect(port.sessionContinuity?.provenanceOf("run-audit").memories).toEqual([
+      { memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(PROJECT_FACT_BODY) },
+    ]);
+  });
+});
+
 describe("CodingRunMemoryLedger knowsUse", () => {
   const scopes = codingRuntimeProjectMemoryScopes("/repo");
 
   it("knows a begun or settled run, not a never-seen or dropped one", () => {
     const ledger = new CodingRunMemoryLedger();
     ledger.begin("begun");
+    ledger.begin("settled");
     ledger.settle("settled");
     ledger.record("dropped", scopes, new Map([["m-1" as MemoryId, "d".repeat(64)]]), "start");
     ledger.forget("dropped");
@@ -293,7 +320,7 @@ describe("CodingRunMemoryLedger knowsUse", () => {
     expect(ledger.knowsUse("dropped")).toBe(false);
   });
 
-  it("knows no untouched run once a dropped run's marker gave way", () => {
+  it("knows no run that began before a dropped run's marker gave way", () => {
     const ledger = new CodingRunMemoryLedger();
     ledger.begin("begun");
     for (let run = 0; run <= 1024; run += 1) {
@@ -308,12 +335,12 @@ describe("CodingRunMemoryLedger knowsUse", () => {
     expect(ledger.knowsUse("begun")).toBe(false);
   });
 
-  it("forgets the oldest begun run beyond 1024", () => {
+  it("forgets the oldest begun run beyond 4096", () => {
     const ledger = new CodingRunMemoryLedger();
-    for (let run = 0; run <= 1024; run += 1) ledger.begin(`run-${String(run)}`);
+    for (let run = 0; run <= 4096; run += 1) ledger.begin(`run-${String(run)}`);
     expect(ledger.knowsUse("run-0")).toBe(false);
     expect(ledger.knowsUse("run-1")).toBe(true);
-    expect(ledger.knowsUse("run-1024")).toBe(true);
+    expect(ledger.knowsUse("run-4096")).toBe(true);
   });
 });
 
@@ -427,6 +454,7 @@ describe("admitting memory text at the send boundary", () => {
   it("admits nothing once Memory is off or no memory holds", async () => {
     let enabled = true;
     const { vault, port } = setup(() => enabled);
+    port.runBegan?.("run-admit");
     const retrieved = await port.getContextForRun(request);
     enabled = false;
     expect(retrieved.admit?.()).toMatchObject({ text: "", includedMemoryIds: [] });
@@ -506,6 +534,7 @@ describe("whether a retained session's memory text still holds", () => {
 
   it("names what a run received, by id and digest, and nothing for a run without memory", async () => {
     const port = portFor(vaultWithProjectFact("/repo"));
+    port.runBegan?.("run-none");
     expect(port.sessionContinuity?.provenanceOf("run-none")).toEqual({
       memories: [],
       complete: true,
@@ -725,22 +754,47 @@ describe("CodingRunMemoryLedger", () => {
     ledger.forget("dropped");
     expect(ledger.provenance("dropped")).toEqual({ memories: [], complete: false });
 
+    ledger.begin("empty");
     ledger.record("empty", scopes, new Map(), "start");
     ledger.forget("empty");
     expect(ledger.provenance("empty")).toEqual({ memories: [], complete: true });
   });
 
-  it("reads every unknown run as unknown once a dropped run's marker gave way", () => {
+  // #4698 review: a marker giving way makes only the runs that began up to it unknown; a run that
+  // began later, memory-free, keeps its complete (empty) provenance.
+  it("reads a run as unknown only when it began before a dropped run's marker gave way", () => {
     const ledger = new CodingRunMemoryLedger();
+    ledger.begin("early-plain");
     for (let run = 0; run < 1024; run += 1) {
+      ledger.begin(`dropped-${String(run)}`);
       ledger.record(`dropped-${String(run)}`, scopes, ids(1), "start");
       ledger.forget(`dropped-${String(run)}`);
     }
-    expect(ledger.provenance("never-seen")).toEqual({ memories: [], complete: true });
+    expect(ledger.provenance("early-plain")).toEqual({ memories: [], complete: true });
+    expect(ledger.provenance("never-seen")).toEqual({ memories: [], complete: false });
+    ledger.begin("dropped-1024");
     ledger.record("dropped-1024", scopes, ids(1), "start");
     ledger.forget("dropped-1024");
+    ledger.begin("late-plain");
     expect(ledger.provenance("dropped-0")).toEqual({ memories: [], complete: false });
-    expect(ledger.provenance("never-seen")).toEqual({ memories: [], complete: false });
+    expect(ledger.provenance("early-plain")).toEqual({ memories: [], complete: false });
+    expect(ledger.provenance("late-plain")).toEqual({ memories: [], complete: true });
+    ledger.settle("late-plain");
+    expect(ledger.provenance("late-plain")).toEqual({ memories: [], complete: true });
+  });
+
+  // #4698 review: runs that settle without a receipt never push a real receipt out.
+  it("keeps a settled run's receipt while 256 later runs settle without one", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.begin("with-receipt");
+    ledger.record("with-receipt", scopes, ids(1), "start");
+    ledger.settle("with-receipt");
+    for (let run = 0; run < 300; run += 1) {
+      ledger.begin(`plain-${String(run)}`);
+      ledger.settle(`plain-${String(run)}`);
+    }
+    expect(ledger.run("with-receipt")).toBeDefined();
+    expect(ledger.provenance("with-receipt").memories).toHaveLength(1);
   });
 
   it("says whether a run that has not ended received a memory, never a settled one", () => {

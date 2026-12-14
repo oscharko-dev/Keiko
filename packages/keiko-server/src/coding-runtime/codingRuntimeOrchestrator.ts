@@ -6529,10 +6529,7 @@ export class CodingRuntimeOrchestrator {
         recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
         return undefined;
       }
-      carried = context.admit();
-      if (carried === undefined) {
-        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "empty");
-      }
+      carried = this.admittedOrNone(runId, context);
       return carried?.text;
     };
     const accepted = (): void => {
@@ -6546,6 +6543,29 @@ export class CodingRuntimeOrchestrator {
       }
     };
     return { text, accepted };
+  }
+
+  /**
+   * The first prompt's memory as the send boundary admits it, or none. Memory is optional context:
+   * a failed late check (a vault read or decrypt) sends the person's task without it, is reported
+   * body-free like the first lookup's failure, and credits nothing (#4698 review).
+   */
+  private admittedOrNone(
+    runId: string,
+    context: PreparedProjectMemory,
+  ): { readonly text: string; readonly recordUse: () => void } | undefined {
+    let carried: { readonly text: string; readonly recordUse: () => void } | undefined;
+    try {
+      carried = context.admit();
+    } catch (error) {
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+      return undefined;
+    }
+    if (carried === undefined) {
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "empty");
+    }
+    return carried;
   }
 
   private async resolveLaunch(
