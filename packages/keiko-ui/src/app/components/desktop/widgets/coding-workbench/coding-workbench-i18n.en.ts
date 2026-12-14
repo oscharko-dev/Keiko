@@ -1790,6 +1790,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The run used more memories than this list keeps; these are the first {count}.",
   "codingWorkbench.memories.unavailable": "Keiko can no longer list the memories this run used.",
   "codingWorkbench.memories.unlisted": "This run used memories that this list cannot show.",
+  "codingWorkbench.memories.summaryChecking": "Memories used",
+  "codingWorkbench.memories.checking": "Checking which memories this run used…",
+  "codingWorkbench.memories.withdrawn":
+    "A memory this run used is no longer listed. It was forgotten or changed, or Memory was switched off.",
   "codingWorkbench.memories.viaStart": "At the start",
   "codingWorkbench.memories.viaRecall": "Asked during the run",
   "codingWorkbench.mcp.status.connected": "Connected",

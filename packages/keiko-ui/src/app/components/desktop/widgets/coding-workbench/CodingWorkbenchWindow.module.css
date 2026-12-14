@@ -2506,11 +2506,13 @@ details[open] > .cmpCmdSummary {
   overflow-wrap: anywhere;
 }
 
+/* The excerpt is the content people read; the origin badge beside it stays caption metadata. */
 .cmp-memory-text {
   flex: 1 1 16rem;
   min-width: 0;
   color: var(--text-primary);
-  font-size: var(--text-caption);
+  font-size: var(--text-body-sm);
+  line-height: var(--leading-normal);
   overflow-wrap: anywhere;
 }
 

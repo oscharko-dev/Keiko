@@ -126,7 +126,10 @@ function buildOmissionAudits(
       eventId: randomUUID(),
       occurredAt,
       initiatorSurface: "workflow",
-      summary: `Workflow question left out ${String(omitted.length)} memories.`,
+      summary:
+        omitted.length === 1
+          ? "Workflow question left out 1 memory."
+          : `Workflow question left out ${String(omitted.length)} memories.`,
       workflowRunId: options.runId,
       scopes,
       omittedCounts: [...counts].map(([reason, count]) => ({ reason, count })),

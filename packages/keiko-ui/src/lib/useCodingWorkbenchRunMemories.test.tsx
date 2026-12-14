@@ -434,7 +434,13 @@ describe("useCodingWorkbenchRunMemories", () => {
       useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "running|" }),
     );
     await waitFor(() =>
-      expect(result.current).toEqual({ memories: [PRETTIER], partial: true, unavailable: false }),
+      expect(result.current).toEqual({
+        memories: [PRETTIER],
+        partial: true,
+        unavailable: false,
+        checking: false,
+        withdrawn: false,
+      }),
     );
   });
 
@@ -444,7 +450,157 @@ describe("useCodingWorkbenchRunMemories", () => {
       useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
     );
     await waitFor(() =>
-      expect(result.current).toEqual({ memories: [], partial: false, unavailable: true }),
+      expect(result.current).toEqual({
+        memories: [],
+        partial: false,
+        unavailable: true,
+        checking: false,
+        withdrawn: false,
+      }),
+    );
+  });
+
+  // #4698 review (threads 4908988977, 4908988981, 4909747930, 4908998068, 4909220098, 4909966208).
+  it("reads again when another tab announces a memory change, without any id or text", async () => {
+    fetchMock.mockResolvedValue({ session: "active", memories: [] });
+    renderHook(() => useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      // Any other message is ignored: the next announcement, delivered after them, reads once more.
+      otherTab.postMessage({ ids: ["mem-1"] });
+      otherTab.postMessage("anything else");
+      otherTab.postMessage("invalidated");
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      otherTab.close();
+    }
+  });
+
+  it("confirms a settled empty list once when the page becomes visible again", async () => {
+    fetchMock.mockResolvedValue({ session: "active", memories: [] });
+    renderHook(() => useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps confirming a live run's empty list, so a recall the feed never showed still appears", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [] });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "running|", live: true }),
+      );
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [RECALLED] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.current.memories).toEqual([RECALLED]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for pairing after an unpaired read: no retry and no failure report", async () => {
+    vi.useFakeTimers();
+    const diagnostics: string[] = [];
+    setClientDiagnosticWriter((message) => {
+      diagnostics.push(message);
+    });
+    try {
+      fetchMock.mockResolvedValue({ session: "unpaired" });
+      renderHook(() => useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }));
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS * 2);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(diagnostics.join("\n")).not.toContain("run memories read failed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the section while a shown list is confirmed again, with its excerpts hidden", async () => {
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
+    );
+    await waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+    let answer: (value: unknown) => void = () => undefined;
+    fetchMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    expect(result.current).toMatchObject({ memories: [], checking: true, withdrawn: false });
+    act(() => {
+      answer({ session: "active", memories: [PRETTIER] });
+    });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ memories: [PRETTIER], checking: false }),
+    );
+  });
+
+  it("says a memory was withdrawn only once the server confirmed the shorter list", async () => {
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER, RECALLED] });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
+    );
+    await waitFor(() => expect(result.current.memories).toHaveLength(2));
+    fetchMock.mockRejectedValueOnce(new Error("network down"));
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "removed", ids: [PRETTIER.memoryId] });
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    // A failed read is not a withdrawal.
+    expect(result.current).toMatchObject({ checking: true, withdrawn: false });
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [RECALLED] });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ memories: [RECALLED], withdrawn: true }),
+    );
+  });
+
+  it("never reads an unknown use or a cut list as a withdrawal", async () => {
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER, RECALLED] });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
+    );
+    await waitFor(() => expect(result.current.memories).toHaveLength(2));
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [], unavailable: true });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(result.current.unavailable).toBe(true));
+    expect(result.current.withdrawn).toBe(false);
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [RECALLED], partial: true });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(result.current.partial).toBe(true));
+    expect(result.current.withdrawn).toBe(false);
+    // The comparison stays the last complete list: a later complete list without one of its
+    // memories is a withdrawal.
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [RECALLED] });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ memories: [RECALLED], withdrawn: true }),
     );
   });
 });
