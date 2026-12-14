@@ -13342,7 +13342,12 @@ describe("native session continuity requested by a start", () => {
       expect(w.f.orchestrator.getSnapshot("run-2")?.requestedMode).toBe("supervised-coding");
       expect(w.continuity.take("run-2")).toEqual({ kind: "resume", taskId: "task-prior" });
       expect(w.spies.begin).toHaveBeenCalledWith(
-        expect.objectContaining({ taskIntent: "Check the build", conversationId: "task-prior" }),
+        expect.objectContaining({
+          taskIntent: "Check the build",
+          conversationId: "task-prior",
+          // No accepted grant carries project Memory to a wake (#4698 review).
+          projectMemory: { enabled: false },
+        }),
         expect.anything(),
         "run-2",
         { scheduled: true },

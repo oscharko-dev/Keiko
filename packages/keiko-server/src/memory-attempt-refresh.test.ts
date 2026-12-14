@@ -395,16 +395,25 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     ]);
     const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
     forget("mem-old");
-    // The answer's disclosure follows the same rule, before and after an attempt.
-    const shown = (): readonly string[] =>
-      memoryResultStillHeld(vault, memory).context.memories.map(({ memoryId }) => memoryId);
-    expect(shown()).toEqual(["mem-b"]);
     expect(attempt(request)[1]?.content).not.toContain(FIRST);
-    expect(shown()).toEqual(["mem-b"]);
+    // The answer's disclosure follows what the attempt sent.
+    expect(
+      memoryResultStillHeld(vault, memory).context.memories.map(({ memoryId }) => memoryId),
+    ).toEqual(["mem-b"]);
   });
 });
 
 describe("the turn's memory result as its answer shows it", () => {
+  it("keeps a memory changed after the last attempt went out with it", () => {
+    accepted("mem-a", FIRST);
+    const memory = memoryResult([entry("mem-a", FIRST)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    expect(attempt(request)[1]?.content).toContain(FIRST);
+    forget("mem-a");
+    // The model received it: the disclosure and the receipt say so.
+    expect(memoryResultStillHeld(vault, memory)).toBe(memory);
+  });
+
   it("keeps a result whose memories all hold", () => {
     accepted("mem-a", FIRST);
     const memory = memoryResult([entry("mem-a", FIRST)]);

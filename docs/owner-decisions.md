@@ -387,6 +387,17 @@ move more expensive.
 The rule governs new work. It does not order the existing memory code in the chat path to be moved;
 a change that touches such code may move it, and should when that is cheap.
 
+## One Memory switch, no per-run Memory control (2026-12-14)
+
+The Coding Workbench shows no per-run Memory control. The global Memory switch is the one control a
+person uses to stop recall and learning; it is checked again at every send boundary, so switching it
+off takes effect for the next message a running task sends. The server keeps the per-run
+`projectMemory` selection and its enforcement: a run's start selection is frozen, a Retry restates
+it and may not widen it, and a scheduled wake resumes without memory. Code kept only to show a
+per-run control again is removed, not retained. A private window mode for Chat and the Coding
+Workbench, in which Memory neither reads nor learns, may later reuse the per-run selection
+(ADR-0146 D4e).
+
 ## Existing memory proposals remain deletable (2026-12-05)
 
 Existing proposals in private, project, workspace, workflow and global scopes keep their

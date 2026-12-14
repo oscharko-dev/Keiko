@@ -489,15 +489,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The agent analyzes and writes a plan without changing workspace files.",
   "codingWorkbench.composer.agent.custom.description":
     "A primary agent this repository defines; it works within the selected mode.",
-  "codingWorkbench.composer.projectMemory.label": "MemoriaViva",
-  "codingWorkbench.composer.projectMemory.help":
-    "MemoriaViva uses only the active project memory in Coding Workbench.",
-  "codingWorkbench.composer.projectMemory.help.enabled":
-    "Project Memory is active for the next coding run.",
-  "codingWorkbench.composer.projectMemory.help.disabled":
-    "Project Memory is disabled for the next coding run.",
-  "codingWorkbench.composer.projectMemory.enable": "Enable project memory for this run",
-  "codingWorkbench.composer.projectMemory.disable": "Disable project memory for this run",
   "codingWorkbench.composer.help":
     "Pause the run to send this follow-up. Queuing is unavailable for this run.",
   "codingWorkbench.composer.taskSeedWaiting":
