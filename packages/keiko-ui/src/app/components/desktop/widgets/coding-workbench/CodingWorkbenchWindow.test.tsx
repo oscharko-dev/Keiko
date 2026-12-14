@@ -5089,7 +5089,8 @@ describe("CodingWorkbenchWindow", () => {
     });
 
     // R6 (#4698): after a reload the composer is filled from the run's frozen selection, so a
-    // memory-off run's Retry keeps memory off and a narrowed MCP choice stays narrowed.
+    // narrowed MCP choice stays narrowed. Project Memory is no composer control: the Retry mutation
+    // takes it from the run itself (coding-workbench-runtime-mutations.test.ts).
     it("fills the composer from the recovered run's selection before Retry", async () => {
       const user = userEvent.setup();
       const state = recoveryState(true);
@@ -5116,9 +5117,54 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).toHaveBeenCalledWith(
         "Try again",
         "/repo",
-        { projectMemoryEnabled: false, mcpServers: ["docs"] },
+        { projectMemoryEnabled: true, mcpServers: ["docs"] },
         [],
       );
+    });
+
+    // #4698 audit: the fill belongs to the recovered run. Once New task leaves it, a new start states
+    // a fresh composer's selection (memory on, every MCP server), never the recovered run's.
+    it("leaves a recovered run's selection behind with New task", async () => {
+      const user = userEvent.setup();
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      const liveActions = actions();
+      const newTask = vi.fn((): Promise<void> => {
+        taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+        runtimeHookMock.mockReturnValue({
+          state: liveState({ canStart: true }),
+          actions: liveActions,
+        });
+        return Promise.resolve();
+      });
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
+      renderWorkbench(
+        {
+          ...state,
+          run: {
+            ...state.run,
+            value: {
+              ...state.run.value,
+              startSelection: {
+                projectMemory: { enabled: false },
+                jiraPodId: null,
+                githubPodId: null,
+                knowledgeScopes: [],
+                connectorScopes: [],
+                mcpServers: ["docs"],
+              },
+            },
+          },
+        },
+        liveActions,
+      );
+      await user.click(screen.getByRole("button", { name: "Start a new task" }));
+      await user.type(screen.getByLabelText("Task instructions"), "Something new");
+      await user.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(liveActions.start).toHaveBeenCalledWith("Something new", {
+        projectMemoryEnabled: true,
+        expectedWorkspaceRoot: "/repo",
+      });
     });
 
     // #4681: a retry states the branch the window shows a shared Local checkout on, like a start.

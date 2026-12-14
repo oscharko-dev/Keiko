@@ -191,6 +191,8 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
    * Retry uses; the person may then narrow it before retrying.
    */
   readonly seed: (selection: CodingWorkbenchRunStartSelection) => void;
+  /** Returns the menu to a fresh composer's selection, once the recovered run is left (#4698). */
+  readonly reset: () => void;
 } {
   const servers = useMcpServerChoices();
   const { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked } =
@@ -226,6 +228,25 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
     knowledgeScopes: knowledge.knowledgeScopes,
     connectorScopes: jiraAdministrationEnabled ? ["issue-tracker.admin"] : undefined,
     mcpServers,
-    seed: selectionSeeder({ setPicked, setAdministrationPodId, github, knowledge, setMcpServers }),
+    ...seeding({ setPicked, setAdministrationPodId, github, knowledge, setMcpServers }),
   };
+}
+
+// A fresh composer's selection: no Pod, no scope, every enabled MCP server (owner decision
+// 2026-11-02). Project Memory is not a menu control and is not set here.
+const FRESH_START_SELECTION: CodingWorkbenchRunStartSelection = {
+  projectMemory: { enabled: true },
+  jiraPodId: null,
+  githubPodId: null,
+  knowledgeScopes: [],
+  connectorScopes: [],
+  mcpServers: "all-enabled",
+};
+
+function seeding(setters: ConnectorSetters): {
+  readonly seed: (selection: CodingWorkbenchRunStartSelection) => void;
+  readonly reset: () => void;
+} {
+  const seed = selectionSeeder(setters);
+  return { seed, reset: (): void => seed(FRESH_START_SELECTION) };
 }

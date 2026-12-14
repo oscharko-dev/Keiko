@@ -199,6 +199,16 @@ export function runSelectionOf(
   };
 }
 
+/** A Retry's selection: the composer's, with the predecessor's own Project Memory choice (#4698). */
+function retrySelectionOf(
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+  context: CodingWorkbenchRunContextSelection,
+): CodingWorkbenchRunStartSelection {
+  const composed = runSelectionOf(context);
+  const frozen = snapshot.startSelection?.projectMemory;
+  return frozen === undefined ? composed : { ...composed, projectMemory: frozen };
+}
+
 /**
  * What the Workbench showed when the person submitted (#4681): the root, and the branch its binding
  * named for that root, so the server refuses a start once another window switched a shared Local
@@ -570,10 +580,11 @@ export function createRetryMutation(
           requestedMode: current.requestedMode,
           expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
           runtimePreference: current.runtimePreference,
-          // The Retry states its whole selection, as the composer shows it after it was filled
-          // from the predecessor's: a Pod or scope the person removed is gone, memory off stays
-          // off. The server refuses anything wider than the predecessor was admitted with.
-          selection: runSelectionOf(context),
+          // The Retry states its whole selection: the Pods and scopes as the composer shows them
+          // after it was filled from the predecessor's (a Pod the person removed is gone), and
+          // Project Memory as the predecessor itself chose it, since the composer has no Memory
+          // control. The server refuses anything wider than the predecessor was admitted with.
+          selection: retrySelectionOf(snapshot, context),
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),
           ...(references.length === 0 ? {} : { references }),

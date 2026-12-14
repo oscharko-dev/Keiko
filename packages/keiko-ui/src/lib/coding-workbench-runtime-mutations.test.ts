@@ -602,6 +602,35 @@ describe("createRetryMutation", () => {
     }
   });
 
+  // #4698 audit: the composer has no Memory control, so a Retry takes Project Memory from the run it
+  // retries, never from the window: a memory-off run retries memory off, a memory-on run on.
+  it.each([false, true])(
+    "retries with the predecessor's own Project Memory choice (%s)",
+    async (enabled) => {
+      await createRetryMutation(
+        "retry it",
+        stateWithRun(
+          snapshot({
+            startSelection: {
+              projectMemory: { enabled },
+              jiraPodId: null,
+              githubPodId: null,
+              knowledgeScopes: [],
+              connectorScopes: [],
+              mcpServers: "all-enabled",
+            },
+          }),
+          { canRetry: true },
+        ),
+        EXPECTED_ROOT,
+        { projectMemoryEnabled: !enabled },
+      ).run(SIGNAL);
+      expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toMatchObject({
+        selection: { projectMemory: { enabled } },
+      });
+    },
+  );
+
   it("states a removed Pod as none and every enabled MCP server as all-enabled", async () => {
     await createRetryMutation(
       "retry it",

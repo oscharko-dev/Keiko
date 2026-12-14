@@ -274,7 +274,6 @@ import { useTaskComposerActions } from "./useCodingWorkbenchTaskActions";
 import { useSelectionMismatchRecovery } from "./useSelectionMismatchRecovery";
 import { useRefreshOnWindowReturn } from "../cards/git-client/useRepositoryStatusRefresh";
 import { useCodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
-import { useProjectMemoryChoice } from "./useProjectMemoryChoice";
 import { CodingWorkbenchIssueIntake } from "./CodingWorkbenchIssueIntake";
 import { CodingWorkbenchJiraIssueHint } from "./CodingWorkbenchJiraIssueHint";
 import {
@@ -543,35 +542,41 @@ function useClearTaskIntentOnMutationSuccess(
 }
 
 /**
- * The answer to each draft-consuming request (start, follow-up, retry) once it settles: accepted when
- * it completed, refused when it failed or was cancelled. The composer's added files follow it, so a
- * file leaves with the request that carried it, whatever happens to the draft's text meanwhile.
- */
-/**
- * A recovered run's Retry uses the selection the run was admitted with (#4698). The composer is
- * filled from it once per recovered run, so the person sees what the Retry reads (memory off stays
- * off after a reload) and can narrow it before retrying; the server refuses anything wider.
+ * Fills the connector menu once from a recovered run's frozen selection while the window shows that
+ * run, so the composer shows what its Retry uses and the person may narrow it (#4698 R6). The fill
+ * belongs to that run: once the window leaves it (New task, a Retry's successor, another run), the
+ * menu returns to a fresh composer's selection, so a later new task never inherits it unseen.
  */
 function useComposerFilledFromRecovery(
   snapshot: CodingWorkbenchRuntimeSnapshot | null,
-  fill: (selection: CodingWorkbenchRunStartSelection) => void,
+  visible: boolean,
+  connectors: {
+    readonly seed: (selection: CodingWorkbenchRunStartSelection) => void;
+    readonly reset: () => void;
+  },
 ): void {
   const filledFor = useRef<string | null>(null);
-  const latestFill = useRef(fill);
-  latestFill.current = fill;
+  const latest = useRef(connectors);
+  latest.current = connectors;
   const recovered =
-    snapshot?.state === "recovery-required" && snapshot.startSelection !== undefined
+    visible && snapshot?.state === "recovery-required" && snapshot.startSelection !== undefined
       ? snapshot
       : null;
   const runId = recovered?.runId ?? null;
   const selection = recovered?.startSelection;
   useEffect(() => {
-    if (runId === null || selection === undefined || filledFor.current === runId) return;
+    if (filledFor.current === runId) return;
+    if (filledFor.current !== null) latest.current.reset();
     filledFor.current = runId;
-    latestFill.current(selection);
+    if (selection !== undefined) latest.current.seed(selection);
   }, [runId, selection]);
 }
 
+/**
+ * The answer to each draft-consuming request (start, follow-up, retry) once it settles: accepted when
+ * it completed, refused when it failed or was cancelled. The composer's added files follow it, so a
+ * file leaves with the request that carried it, whatever happens to the draft's text meanwhile.
+ */
 function useDraftSettlement(mutation: CodingWorkbenchMutationState): DraftSettlement {
   const [settlement, setSettlement] = useState<DraftSettlement>({ seq: 0, accepted: false });
   const previousRef = useRef(mutation);
@@ -2335,7 +2340,6 @@ function WorkbenchColumns(
   const composerHandle = useRef<ComposerHandle | null>(null);
   const addLineReference = useAddLineReference(taskIntent, onTaskIntentChange, composerHandle);
   const draftSettlement = useDraftSettlement(state.mutation);
-  const [projectMemoryEnabled, setProjectMemoryEnabled] = useProjectMemoryChoice(repositoryRoot);
   const connectors = useCodingWorkbenchConnectors();
   const issueIntake = useCodingWorkbenchIssueIntake(
     repositoryRoot ?? "",
@@ -2454,10 +2458,7 @@ function WorkbenchColumns(
     pausedRun?.effectiveMode,
   );
   const resumeModes = pausedRun?.effectiveMode ? resumableModes(pausedRun.effectiveMode) : [];
-  useComposerFilledFromRecovery(state.run.value, (selection) => {
-    setProjectMemoryEnabled(selection.projectMemory.enabled);
-    connectors.seed(selection);
-  });
+  useComposerFilledFromRecovery(state.run.value, history.visibleRun, connectors);
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
   // The branch the window shows the root on: a start or retry states it (#4681).
@@ -2469,7 +2470,9 @@ function WorkbenchColumns(
     expectedRoot: repositoryRoot,
     expectedBranch,
     promptDelivery,
-    projectMemoryEnabled,
+    // The global Memory switch is the only Memory control (owner decision 2026-12-14): a new run
+    // states memory on, and a Retry takes its run's own choice (`createRetryMutation`).
+    projectMemoryEnabled: true,
     jiraPodId: connectors.jiraPodId,
     githubPodId: connectors.githubPodId,
     knowledgeScopes: connectors.knowledgeScopes,
