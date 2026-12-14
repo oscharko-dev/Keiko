@@ -947,6 +947,34 @@ describe("readiness attention facts", () => {
   });
 });
 
+// R6 (#4698): a Retry refused for reaching more than its run had names the field to remove.
+describe("visibleAlert for a widened Retry selection", () => {
+  it("names the field in the person's language", () => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      mutation: {
+        status: "error",
+        kind: "retry",
+        requestId: "request-1",
+        error: {
+          code: "CODING_RUNTIME_RETRY_SELECTION_WIDENED",
+          message: "Runtime request was rejected.",
+          retryable: false,
+          widenedSelectionField: "jiraPodId",
+        },
+      },
+    };
+    const en: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("en", key, values);
+    const de: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("de", key, values);
+    expect(visibleAlert(state, en, false)).toContain(
+      "This Retry would use more than the interrupted run had: Jira Pod.",
+    );
+    expect(visibleAlert(state, de, false)).toContain("als der unterbrochene Lauf hatte: Jira Pod.");
+  });
+});
+
 describe("visibleAlert mutation failures (F-09a)", () => {
   // Values-aware echo translator: pins that the alert carries the machine facts (code,
   // correlation id) through the catalog placeholders without re-stating locale text.

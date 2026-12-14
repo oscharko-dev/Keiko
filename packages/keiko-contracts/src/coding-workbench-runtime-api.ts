@@ -1432,9 +1432,6 @@ export function validateCodingWorkbenchRuntimeInboxChannelPayload(
   return result(value, errors);
 }
 
-/** The retry route has the same fresh, transient intent shape as start. */
-export type CodingWorkbenchRuntimeRetryRequest = CodingWorkbenchRuntimeStartRequest;
-
 export interface CodingWorkbenchRuntimeStopRequest {
   readonly requestId: string;
 }
@@ -1652,6 +1649,17 @@ export interface CodingWorkbenchRuntimeSnapshot {
    */
   readonly descriptionStatus?: WorkbenchDescriptionStatus | undefined;
   readonly conversationId?: string | undefined;
+  /**
+   * The task workspace the server bound this run to at its start: the same opaque id the task
+   * workspace API reports. A window freezes a run's root only from a binding with this id, so a
+   * run never opens files in another task's checkout (#4698).
+   */
+  readonly workspaceId?: string | undefined;
+  /**
+   * The selection the run was admitted with, so the Workbench shows what a Retry uses and fills its
+   * composer from it (#4698). Absent for a run admitted before selections were frozen.
+   */
+  readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
 }
 
 export type CodingWorkbenchRuntimeStatus = CodingWorkbenchRuntimeSnapshot;
@@ -1981,24 +1989,27 @@ function validateStartPromptInputs(value: Record<string, unknown>, errors: strin
   validateForkRequest(value, errors);
 }
 
-// A retry uses the start's request shape, and it must state the person's Project Memory choice:
-// a retry starts a fresh run, and a missing choice would read as "enabled" and include memories the
-// person switched off in the composer.
+/** The MCP servers a run may reach: every enabled one, or exactly the listed names. */
+export type CodingWorkbenchMcpServerSelection = "all-enabled" | readonly string[];
+
 /**
  * What a run was admitted with that a person consented to: Project Memory and the Pods, Knowledge
- * scopes, connector scopes and MCP servers it may reach. Frozen at admission and persisted with the
- * run, so a Retry inherits it instead of re-reading whatever the composer shows now.
+ * scopes, connector scopes and MCP servers it may reach (#4698). Every field is stated and nothing
+ * means something by being absent: `null` is no Pod, `[]` no scope, `"all-enabled"` every enabled
+ * MCP server. Frozen at admission and persisted with the run, projected on its snapshot so the
+ * Workbench shows it, and stated whole by a Workbench Retry.
  */
 export interface CodingWorkbenchRunStartSelection {
   readonly projectMemory: CodingWorkbenchRuntimeProjectMemoryRequest;
-  readonly jiraPodId?: string | undefined;
-  readonly githubPodId?: string | undefined;
-  readonly knowledgeScopes?: readonly CodingWorkbenchKnowledgeScope[] | undefined;
-  readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
-  readonly mcpServers?: readonly string[] | undefined;
+  readonly jiraPodId: string | null;
+  readonly githubPodId: string | null;
+  readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[];
+  readonly connectorScopes: readonly CodingWorkbenchConnectorScope[];
+  readonly mcpServers: CodingWorkbenchMcpServerSelection;
 }
 
-const RUN_START_SELECTION_KEYS = [
+/** The selection fields, in order: the closed vocabulary a refused Retry names its field from. */
+export const CODING_WORKBENCH_RUN_SELECTION_FIELDS = [
   "projectMemory",
   "jiraPodId",
   "githubPodId",
@@ -2006,34 +2017,61 @@ const RUN_START_SELECTION_KEYS = [
   "connectorScopes",
   "mcpServers",
 ] as const;
+export type CodingWorkbenchRunSelectionField =
+  (typeof CODING_WORKBENCH_RUN_SELECTION_FIELDS)[number];
 
-/** The selection an admitted start request froze. Memory is on unless the request turned it off. */
+/** The selection an admitted start request froze; an absent start field is its stated default. */
 export function codingWorkbenchRunStartSelection(
   request: CodingWorkbenchRuntimeStartRequest,
 ): CodingWorkbenchRunStartSelection {
-  const selection: Record<string, unknown> = {
+  return {
     projectMemory: { enabled: request.projectMemory?.enabled !== false },
+    jiraPodId: request.jiraPodId ?? null,
+    githubPodId: request.githubPodId ?? null,
+    knowledgeScopes: request.knowledgeScopes ?? [],
+    connectorScopes: request.connectorScopes ?? [],
+    mcpServers: request.mcpServers ?? "all-enabled",
   };
-  for (const key of RUN_START_SELECTION_KEYS.slice(1)) {
-    if (request[key] !== undefined) selection[key] = request[key];
-  }
-  return selection as unknown as CodingWorkbenchRunStartSelection;
 }
 
-/** Validates a persisted selection with the very field rules a start request passes. */
+/** The start request fields that admit exactly `selection`. */
+export function codingWorkbenchRunSelectionFields(
+  selection: CodingWorkbenchRunStartSelection,
+): Pick<CodingWorkbenchRuntimeStartRequest, CodingWorkbenchRunSelectionField> {
+  return {
+    projectMemory: { enabled: selection.projectMemory.enabled },
+    ...(selection.jiraPodId === null ? {} : { jiraPodId: selection.jiraPodId }),
+    ...(selection.githubPodId === null ? {} : { githubPodId: selection.githubPodId }),
+    ...(selection.knowledgeScopes.length === 0
+      ? {}
+      : { knowledgeScopes: selection.knowledgeScopes }),
+    ...(selection.connectorScopes.length === 0
+      ? {}
+      : { connectorScopes: selection.connectorScopes }),
+    ...(selection.mcpServers === "all-enabled" ? {} : { mcpServers: selection.mcpServers }),
+  };
+}
+
+function validateNullablePodId(value: unknown, path: string, errors: string[]): void {
+  if (value !== null && !isChatJiraPodId(value)) errors.push(`${path} is invalid`);
+}
+
+/** Validates an explicit selection with the very field rules a start request passes. */
 export function parseCodingWorkbenchRunStartSelection(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRunStartSelection> {
   if (!isRecord(value)) return invalid("start selection must be an object");
-  const errors = exactKeys(value, RUN_START_SELECTION_KEYS, "startSelection");
-  if (value.projectMemory === undefined) errors.push("startSelection.projectMemory is required");
+  const errors = exactKeys(value, CODING_WORKBENCH_RUN_SELECTION_FIELDS, "startSelection");
+  for (const key of CODING_WORKBENCH_RUN_SELECTION_FIELDS) {
+    if (value[key] === undefined) errors.push(`startSelection.${key} is required`);
+  }
+  if (errors.length > 0) return { ok: false, errors };
   validateProjectMemoryRequest(value.projectMemory, errors);
-  validateJiraPodId(value.jiraPodId, errors);
-  if (value.githubPodId !== undefined && !isChatJiraPodId(value.githubPodId))
-    errors.push("githubPodId is invalid");
-  validateStartConnectorScopes(value.connectorScopes, value.jiraPodId, errors);
+  validateNullablePodId(value.jiraPodId, "jiraPodId", errors);
+  validateNullablePodId(value.githubPodId, "githubPodId", errors);
+  validateStartConnectorScopes(value.connectorScopes, value.jiraPodId ?? undefined, errors);
   validateKnowledgeScopes(value.knowledgeScopes, errors);
-  validateMcpServerSelection(value.mcpServers, errors);
+  if (value.mcpServers !== "all-enabled") validateMcpServerSelection(value.mcpServers, errors);
   return result(value, errors);
 }
 
@@ -2047,60 +2085,106 @@ function selectionEntryKey(entry: unknown): string {
   );
 }
 
-function narrowsList(body: readonly unknown[], frozen: readonly unknown[] | undefined): boolean {
-  const allowed = new Set((frozen ?? []).map(selectionEntryKey));
+function narrowsList(body: readonly unknown[], frozen: readonly unknown[]): boolean {
+  const allowed = new Set(frozen.map(selectionEntryKey));
   return body.every((entry) => allowed.has(selectionEntryKey(entry)));
 }
 
-/** The first selection field the body widens or changes, or `undefined` when it only narrows. */
-function contradictedSelectionField(
-  body: CodingWorkbenchRuntimeStartRequest,
+// "all-enabled" reaches every enabled server, so any list narrows it; the start admission still
+// checks each listed name against the registry, as for every start.
+function narrowsMcpServers(
+  body: CodingWorkbenchMcpServerSelection,
+  frozen: CodingWorkbenchMcpServerSelection,
+): boolean {
+  if (frozen === "all-enabled") return true;
+  return body !== "all-enabled" && narrowsList(body, frozen);
+}
+
+/** The first field `body` widens or changes against `frozen`, or `undefined` when it only narrows. */
+export function widenedCodingWorkbenchRunSelectionField(
+  body: CodingWorkbenchRunStartSelection,
   frozen: CodingWorkbenchRunStartSelection,
-): string | undefined {
-  if (body.projectMemory?.enabled === true && !frozen.projectMemory.enabled) return "projectMemory";
+): CodingWorkbenchRunSelectionField | undefined {
+  if (body.projectMemory.enabled && !frozen.projectMemory.enabled) return "projectMemory";
   for (const key of ["jiraPodId", "githubPodId"] as const) {
-    if (body[key] !== undefined && body[key] !== frozen[key]) return key;
+    if (body[key] !== null && body[key] !== frozen[key]) return key;
   }
-  for (const key of ["knowledgeScopes", "connectorScopes", "mcpServers"] as const) {
-    const list = body[key];
-    if (list !== undefined && !narrowsList(list, frozen[key])) return key;
+  for (const key of ["knowledgeScopes", "connectorScopes"] as const) {
+    if (!narrowsList(body[key], frozen[key])) return key;
   }
-  return undefined;
+  return narrowsMcpServers(body.mcpServers, frozen.mcpServers) ? undefined : "mcpServers";
+}
+
+/** A Retry body: the start's fresh intent, and either the whole selection or none of its fields. */
+export interface CodingWorkbenchRuntimeRetryRequest extends Omit<
+  CodingWorkbenchRuntimeStartRequest,
+  CodingWorkbenchRunSelectionField
+> {
+  readonly selection?: CodingWorkbenchRunStartSelection | undefined;
+}
+
+interface ParsedRetryRequest {
+  readonly request: CodingWorkbenchRuntimeStartRequest;
+  readonly selection: CodingWorkbenchRunStartSelection | undefined;
 }
 
 /**
- * The shape of a Retry body: a start request whose selection fields may be left out. Whether those
- * it states only narrow the predecessor's frozen selection is `resolveCodingWorkbenchRuntimeRetryRequest`'s
- * question, which needs the predecessor.
+ * The shape of a Retry body. A body that carries `selection` states the run's whole selection and
+ * none of the start's separate selection fields; a body without it states none of them either, and
+ * the Retry inherits the predecessor's frozen selection whole. Nothing is ever read from a field's
+ * absence.
  */
 export function parseCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
-): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStartRequest> {
-  return parseCodingWorkbenchRuntimeStartRequest(value);
+): CodingWorkbenchValidationResult<ParsedRetryRequest> {
+  if (!isRecord(value)) return invalid("retry request must be an object");
+  const { selection: rawSelection, ...rest } = value;
+  const stated = CODING_WORKBENCH_RUN_SELECTION_FIELDS.filter((key) => rest[key] !== undefined);
+  if (stated.length > 0) {
+    return invalid(`a retry states its selection only as selection: ${stated.join(", ")}`);
+  }
+  const request = parseCodingWorkbenchRuntimeStartRequest(rest);
+  if (!request.ok) return request;
+  if (rawSelection === undefined)
+    return { ok: true, value: { request: request.value, selection: undefined } };
+  const selection = parseCodingWorkbenchRunStartSelection(rawSelection);
+  if (!selection.ok) return selection;
+  return { ok: true, value: { request: request.value, selection: selection.value } };
 }
 
+/** How a Retry body resolves against its predecessor's frozen selection. */
+export type CodingWorkbenchRuntimeRetryResolution =
+  | { readonly ok: true; readonly value: CodingWorkbenchRuntimeStartRequest }
+  | { readonly ok: false; readonly kind: "invalid"; readonly errors: readonly string[] }
+  | {
+      readonly ok: false;
+      readonly kind: "selection-widened";
+      readonly field: CodingWorkbenchRunSelectionField;
+    }
+  | { readonly ok: false; readonly kind: "selection-unknown" };
+
 /**
- * A recovery Retry starts from the predecessor's frozen selection: a field the body leaves out is
- * inherited, a field it states may only narrow it (memory off, fewer scopes), and anything wider or
- * different is refused as contradicting the snapshot. A predecessor admitted before selections were
- * frozen has none to inherit, so its Retry must still state the Project Memory choice.
+ * A recovery Retry starts from the predecessor's frozen selection: a body without `selection`
+ * inherits it whole, and a stated selection may only narrow it (memory off, a Pod removed, fewer
+ * scopes or servers). A wider or different field is refused and named. A predecessor admitted
+ * before selections were frozen has nothing to inherit, so its Retry must state its selection.
  */
 export function resolveCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
   frozen: CodingWorkbenchRunStartSelection | undefined,
-): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStartRequest> {
-  const parsed = parseCodingWorkbenchRuntimeStartRequest(value);
-  if (!parsed.ok) return parsed;
+): CodingWorkbenchRuntimeRetryResolution {
+  const parsed = parseCodingWorkbenchRuntimeRetryRequest(value);
+  if (!parsed.ok) return { ok: false, kind: "invalid", errors: parsed.errors };
+  const { request, selection } = parsed.value;
   if (frozen === undefined) {
-    return parsed.value.projectMemory === undefined
-      ? invalid("a retry must state projectMemory")
-      : parsed;
+    return selection === undefined
+      ? { ok: false, kind: "selection-unknown" }
+      : { ok: true, value: { ...request, ...codingWorkbenchRunSelectionFields(selection) } };
   }
-  const contradicted = contradictedSelectionField(parsed.value, frozen);
-  if (contradicted !== undefined) {
-    return invalid(`body contradicts the run's start snapshot: ${contradicted}`);
-  }
-  return { ok: true, value: { ...frozen, ...parsed.value } };
+  const chosen = selection ?? frozen;
+  const field = widenedCodingWorkbenchRunSelectionField(chosen, frozen);
+  if (field !== undefined) return { ok: false, kind: "selection-widened", field };
+  return { ok: true, value: { ...request, ...codingWorkbenchRunSelectionFields(chosen) } };
 }
 
 export function parseCodingWorkbenchRuntimeFollowUpRequest(
@@ -2309,6 +2393,8 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "ciReadiness",
   "descriptionStatus",
   "conversationId",
+  "workspaceId",
+  "startSelection",
 ] as const;
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
@@ -2336,6 +2422,12 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   validateSnapshotReasons(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
+  if (value.workspaceId !== undefined)
+    validateSafeId(value.workspaceId, "workspaceId", errors, 128);
+  if (value.startSelection !== undefined) {
+    const selection = parseCodingWorkbenchRunStartSelection(value.startSelection);
+    if (!selection.ok) errors.push(...selection.errors);
+  }
   validateContextUsage(value.contextUsage, errors);
   validateIssueBinding(value.issueBinding, errors);
   validateSnapshotVerifiedCommit(value, errors);

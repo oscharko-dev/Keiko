@@ -6,6 +6,7 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRunSelectionField,
   CodingWorkbenchRuntimeStartFailureCode,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
@@ -137,6 +138,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "knowledge-pod-unavailable",
   "knowledge-pod-runtime-unsupported",
   "mcp-server-name-reserved",
+  "retry-selection-widened",
   "start-abandoned",
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
@@ -210,6 +212,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "knowledge-pod-unavailable": "unavailable",
   "knowledge-pod-runtime-unsupported": "conflict",
   "mcp-server-name-reserved": "conflict",
+  "retry-selection-widened": "conflict",
   "active-run-conflict": "conflict",
   "recovery-required": "conflict",
   "task-drift": "conflict",
@@ -338,6 +341,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "knowledge-pod-unavailable",
   "knowledge-pod-runtime-unsupported",
   "mcp-server-name-reserved",
+  "retry-selection-widened",
 ]);
 
 function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): number {
@@ -350,6 +354,7 @@ function failureResult(
   correlationId?: string,
   issueBindingFailure?: CodingWorkbenchIssueBindingFailure,
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
+  widenedSelectionField?: CodingWorkbenchRunSelectionField,
 ): RouteResult {
   const status = failureStatus(failureCode);
   return {
@@ -365,6 +370,7 @@ function failureResult(
       ),
       ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
       ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+      ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
     },
   };
 }
@@ -597,6 +603,7 @@ async function mutateReadBody(
       correlationId,
       result.issueBindingFailure,
       result.modelRefusalReason,
+      result.widenedSelectionField,
     );
   } finally {
     // Transfer inactivity protection to a successful run before dropping the request's lease.

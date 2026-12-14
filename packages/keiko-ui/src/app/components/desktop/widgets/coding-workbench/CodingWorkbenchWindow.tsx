@@ -71,6 +71,8 @@ import type {
   CodingWorkbenchRuntimePendingPermission,
   CodingWorkbenchAgent,
   CodingWorkbenchRuntimeStateName,
+  CodingWorkbenchRunStartSelection,
+  CodingWorkbenchRuntimeSnapshot,
   ModelCapability,
 } from "@oscharko-dev/keiko-contracts";
 import {
@@ -544,6 +546,31 @@ function useClearTaskIntentOnMutationSuccess(
  * it completed, refused when it failed or was cancelled. The composer's added files follow it, so a
  * file leaves with the request that carried it, whatever happens to the draft's text meanwhile.
  */
+/**
+ * A recovered run's Retry uses the selection the run was admitted with (#4698). The composer is
+ * filled from it once per recovered run, so the person sees what the Retry reads (memory off stays
+ * off after a reload) and can narrow it before retrying; the server refuses anything wider.
+ */
+function useComposerFilledFromRecovery(
+  snapshot: CodingWorkbenchRuntimeSnapshot | null,
+  fill: (selection: CodingWorkbenchRunStartSelection) => void,
+): void {
+  const filledFor = useRef<string | null>(null);
+  const latestFill = useRef(fill);
+  latestFill.current = fill;
+  const recovered =
+    snapshot?.state === "recovery-required" && snapshot.startSelection !== undefined
+      ? snapshot
+      : null;
+  const runId = recovered?.runId ?? null;
+  const selection = recovered?.startSelection;
+  useEffect(() => {
+    if (runId === null || selection === undefined || filledFor.current === runId) return;
+    filledFor.current = runId;
+    latestFill.current(selection);
+  }, [runId, selection]);
+}
+
 function useDraftSettlement(mutation: CodingWorkbenchMutationState): DraftSettlement {
   const [settlement, setSettlement] = useState<DraftSettlement>({ seq: 0, accepted: false });
   const previousRef = useRef(mutation);
@@ -993,6 +1020,7 @@ function liveWorkspaceIdentity(
 ): CodingWorkbenchRunWorkspace {
   return {
     root: liveWorkspaceRootOf(workspace),
+    workspaceId: workspace.readFailed ? null : (workspace.activeBinding?.workspaceId ?? null),
     baseBranch: workspace.activeInstance?.baseBranch ?? null,
     taskBranch: workspace.activeInstance?.taskBranch ?? null,
     workspace: state.workspace.value,
@@ -1035,6 +1063,7 @@ function useRunWorkspaceBinding(
 ): CodingWorkbenchRunWorkspaceBinding {
   return useCodingWorkbenchRunWorkspace({
     runId: state.run.value?.runId,
+    runWorkspaceId: state.run.value?.workspaceId,
     live: liveWorkspaceIdentity(activeWorkspace, state),
     // An unreadable binding is as unsettled as a switching one: it proves nothing about where the
     // pointer now points, so it must not be read as a divergence from the run's workspace.
@@ -2428,6 +2457,10 @@ function WorkbenchColumns(
   useEffect(() => {
     setProjectMemoryEnabled(true);
   }, [repositoryRoot]);
+  useComposerFilledFromRecovery(state.run.value, (selection) => {
+    setProjectMemoryEnabled(selection.projectMemory.enabled);
+    connectors.seed(selection);
+  });
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
   // The branch the window shows the root on: a start or retry states it (#4681).

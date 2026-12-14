@@ -138,7 +138,7 @@ export interface CodingRuntimeSnapshot {
   readonly recoveryAcknowledgedAt?: string | undefined;
   readonly predecessorRunId?: string | undefined;
   readonly taskDigest: string;
-  /** Private workspace identity. Legacy rows may retain only its digest if the workspace was removed. */
+  /** The run's workspace identity, also the public snapshot's `workspaceId`. Legacy rows may retain only its digest if the workspace was removed. */
   readonly workspaceId?: string;
   readonly workspaceDigest: string;
   readonly operatorDigest: string;

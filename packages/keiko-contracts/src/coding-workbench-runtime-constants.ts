@@ -174,6 +174,8 @@ export type CodingWorkbenchRuntimeFailureCode =
  * so the Workbench can ask the person to refresh or remove the Pod instead of checking their files.
  * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
  * Keiko's own managed servers: it is refused, never hidden behind the managed one.
+ * `retry-selection-widened` refuses a recovery Retry whose stated selection reaches more than its
+ * predecessor was admitted with; the refusal names the field (#4698).
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
   | "workspace-location-unsupported"
@@ -182,7 +184,8 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "expected-workspace-missing"
   | "knowledge-pod-unavailable"
   | "knowledge-pod-runtime-unsupported"
-  | "mcp-server-name-reserved";
+  | "mcp-server-name-reserved"
+  | "retry-selection-widened";
 
 /** What a refused start answers with: a run failure code, or a start-only refusal (#4068). */
 export type CodingWorkbenchRuntimeStartFailureCode =

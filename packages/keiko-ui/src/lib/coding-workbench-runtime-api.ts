@@ -7,6 +7,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRunSelectionField,
   CodingWorkbenchRuntimeApprovalDecisionRequest,
   CodingWorkbenchRuntimeApprovalReviewChannelPayload,
   CodingWorkbenchRuntimeFollowUpRequest,
@@ -80,7 +81,11 @@ import {
 } from "./coding-app-session-client";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { reportCodingWorkbenchRequestTimeout } from "./coding-workbench-request-timeout";
-import { runtimeIssueFailure, runtimeModelRefusal } from "./coding-workbench-issue-errors";
+import {
+  runtimeIssueFailure,
+  runtimeModelRefusal,
+  runtimeWidenedSelectionField,
+} from "./coding-workbench-issue-errors";
 import { secureRandomId } from "./secure-random";
 
 const RUNTIME_ROOT = "/api/coding-workbench/runtime";
@@ -176,12 +181,14 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly correlationId?: string;
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  readonly widenedSelectionField?: CodingWorkbenchRunSelectionField;
 }
 
 export function codingWorkbenchRuntimeApiError(error: unknown): CodingWorkbenchRuntimeApiError {
   if (error instanceof ApiError) {
     const issueBindingFailure = runtimeIssueFailure(error);
     const modelRefusalReason = runtimeModelRefusal(error);
+    const widenedSelectionField = runtimeWidenedSelectionField(error);
     return {
       code: error.code,
       message: error.message,
@@ -190,6 +197,7 @@ export function codingWorkbenchRuntimeApiError(error: unknown): CodingWorkbenchR
       ...(error.correlationId === undefined ? {} : { correlationId: error.correlationId }),
       ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
       ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+      ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
     };
   }
   if (isDeadlineError(error)) {
@@ -352,6 +360,8 @@ function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
   if (failure !== undefined) Object.assign(error, { issueBindingFailure: failure });
   const modelRefusalReason = runtimeModelRefusal(envelope);
   if (modelRefusalReason !== undefined) Object.assign(error, { modelRefusalReason });
+  const widenedSelectionField = runtimeWidenedSelectionField(envelope);
+  if (widenedSelectionField !== undefined) Object.assign(error, { widenedSelectionField });
   if (
     typeof envelope === "object" &&
     envelope !== null &&

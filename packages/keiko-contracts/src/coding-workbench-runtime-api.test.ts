@@ -72,8 +72,18 @@ const TERMINAL_RUN_CAUSES = [
 ] as const;
 
 // A retry states the person's Project Memory choice, as the Workbench's composer does.
-function withMemoryChoice<T extends object>(input: T): T & { projectMemory: { enabled: boolean } } {
-  return { projectMemory: { enabled: true }, ...input };
+// A Workbench Retry states its whole selection (R6, #4698).
+const SELECTION = {
+  projectMemory: { enabled: true },
+  jiraPodId: null,
+  githubPodId: null,
+  knowledgeScopes: [],
+  connectorScopes: [],
+  mcpServers: "all-enabled",
+} as const;
+
+function withSelection<T extends object>(input: T): T & { selection: typeof SELECTION } {
+  return { selection: SELECTION, ...input };
 }
 
 describe("Coding Workbench runtime API contracts", () => {
@@ -175,7 +185,7 @@ describe("Coding Workbench runtime API contracts", () => {
       ok: true,
       value: beforeMessage,
     });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(beforeMessage))).toMatchObject({
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(beforeMessage))).toMatchObject({
       ok: true,
     });
   });
@@ -223,14 +233,17 @@ describe("Coding Workbench runtime API contracts", () => {
     };
 
     expect(parseCodingWorkbenchRuntimeStartRequest(start)).toEqual({ ok: true, value: start });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(start))).toEqual({
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(start))).toEqual({
       ok: true,
-      value: withMemoryChoice(start),
+      value: { request: start, selection: SELECTION },
     });
-    // A retry body has the start's shape; whether its selection only narrows the predecessor's
-    // frozen one is resolveCodingWorkbenchRuntimeRetryRequest's question (R6, #4698).
+    // A retry body without a selection inherits its predecessor's frozen one, so it needs one to
+    // inherit (R6, #4698); a separate selection field is never read from a retry.
     expect(parseCodingWorkbenchRuntimeRetryRequest(start).ok).toBe(true);
     expect(resolveCodingWorkbenchRuntimeRetryRequest(start, undefined).ok).toBe(false);
+    expect(
+      parseCodingWorkbenchRuntimeRetryRequest({ ...start, projectMemory: { enabled: true } }).ok,
+    ).toBe(false);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" })).toMatchObject({
       ok: false,
     });
@@ -344,7 +357,7 @@ describe("Coding Workbench runtime API contracts", () => {
         value: { ...start, agent },
       });
       expect(
-        parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice({ ...start, agent })),
+        parseCodingWorkbenchRuntimeRetryRequest(withSelection({ ...start, agent })),
       ).toMatchObject({
         ok: true,
       });
@@ -1226,9 +1239,9 @@ describe("Coding Workbench issue binding contract (#3385)", () => {
         ok: true,
         value: request,
       });
-      expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(request)), issueRef).toEqual({
+      expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(request)), issueRef).toEqual({
         ok: true,
-        value: withMemoryChoice(request),
+        value: { request, selection: SELECTION },
       });
     }
   });
@@ -2389,8 +2402,7 @@ describe("Coding Workbench slash commands and first-prompt references", () => {
     ).toBe(true);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" }).ok).toBe(false);
     expect(
-      parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice({ ...start, references, command }))
-        .ok,
+      parseCodingWorkbenchRuntimeRetryRequest(withSelection({ ...start, references, command })).ok,
     ).toBe(true);
   });
 

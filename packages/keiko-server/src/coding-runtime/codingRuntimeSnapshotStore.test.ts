@@ -475,6 +475,10 @@ describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
     const s = store();
     const startSelection = {
       projectMemory: { enabled: false },
+      jiraPodId: null,
+      githubPodId: null,
+      knowledgeScopes: [],
+      connectorScopes: [],
       mcpServers: ["docs"],
     } as const;
     s.create({ ...snapshot(), startSelection });
@@ -488,7 +492,17 @@ describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
     const db = new DatabaseSync(":memory:");
     runMigrations(db);
     const s = createCodingRuntimeSnapshotStore(db);
-    s.create({ ...snapshot(), startSelection: { projectMemory: { enabled: true } } });
+    s.create({
+      ...snapshot(),
+      startSelection: {
+        projectMemory: { enabled: true },
+        jiraPodId: null,
+        githubPodId: null,
+        knowledgeScopes: [],
+        connectorScopes: [],
+        mcpServers: "all-enabled",
+      },
+    });
     db.prepare(
       "UPDATE coding_runtime_snapshots SET start_selection = ? WHERE run_id = 'run-1'",
     ).run(JSON.stringify({ projectMemory: { enabled: true }, taskIntent: "smuggled" }));

@@ -382,6 +382,8 @@ function snapshot(
     state: "idle",
     revision: 1,
     updatedAt: AT,
+    // A run is bound to a task workspace by the server; fixtures default to the one they show.
+    ...(overrides.runId === undefined ? {} : { workspaceId: "workspace-1" }),
     ...overrides,
   } as CodingWorkbenchRuntimeSnapshot;
 }
@@ -5086,6 +5088,39 @@ describe("CodingWorkbenchWindow", () => {
       );
     });
 
+    // R6 (#4698): after a reload the composer is filled from the run's frozen selection, so a
+    // memory-off run's Retry keeps memory off and a narrowed MCP choice stays narrowed.
+    it("fills the composer from the recovered run's selection before Retry", async () => {
+      const user = userEvent.setup();
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      const liveActions = renderWorkbench({
+        ...state,
+        run: {
+          ...state.run,
+          value: {
+            ...state.run.value,
+            startSelection: {
+              projectMemory: { enabled: false },
+              jiraPodId: null,
+              githubPodId: null,
+              knowledgeScopes: [],
+              connectorScopes: [],
+              mcpServers: ["docs"],
+            },
+          },
+        },
+      });
+      await user.type(screen.getByLabelText("Task instructions"), "Try again");
+      await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
+      expect(liveActions.retry).toHaveBeenCalledWith(
+        "Try again",
+        "/repo",
+        { projectMemoryEnabled: false, mcpServers: ["docs"] },
+        [],
+      );
+    });
+
     // #4681: a retry states the branch the window shows a shared Local checkout on, like a start.
     it("retries with the branch the window shows the checkout on", async () => {
       const user = userEvent.setup();
@@ -6017,7 +6052,14 @@ describe("CodingWorkbenchWindow run workspace attribution", () => {
     return liveState({
       ...(run === null
         ? {}
-        : { run: { status: "ready" as const, value: snapshot(run), error: null } }),
+        : {
+            run: {
+              status: "ready" as const,
+              // Runs in these scenarios are submitted from workspace A unless they say otherwise.
+              value: snapshot({ workspaceId: WORKSPACE_A.id, ...run }),
+              error: null,
+            },
+          }),
       workspace: {
         status: "ready",
         error: null,
@@ -9184,7 +9226,14 @@ describe("run-scoped reference roots", () => {
   });
   const noRun: CodingWorkbenchRuntimeState["run"] = { status: "ready", error: null, value: null };
   const boundTo = (root: string | null): Pick<CodingWorkbenchRunWorkspaceBinding, "bound"> => ({
-    bound: { root, baseBranch: null, taskBranch: null, workspace: null, trust: null },
+    bound: {
+      root,
+      workspaceId: null,
+      baseBranch: null,
+      taskBranch: null,
+      workspace: null,
+      trust: null,
+    },
   });
   const unbound: Pick<CodingWorkbenchRunWorkspaceBinding, "bound"> = { bound: null };
 

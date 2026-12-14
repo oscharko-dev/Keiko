@@ -10,6 +10,7 @@ import type {
   CodingWorkbenchPromptReference,
   CodingWorkbenchRuntimeApprovalDecision,
   CodingWorkbenchRuntimeResearchGrant,
+  CodingWorkbenchRunStartSelection,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
 } from "@oscharko-dev/keiko-contracts";
@@ -181,6 +182,20 @@ function runContextFields(
     ...(context.knowledgeScopes === undefined ? {} : { knowledgeScopes: context.knowledgeScopes }),
     ...(context.connectorScopes === undefined ? {} : { connectorScopes: context.connectorScopes }),
     ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
+  };
+}
+
+/** The composer's selection with every field stated; nothing means something by being absent. */
+export function runSelectionOf(
+  context: CodingWorkbenchRunContextSelection,
+): CodingWorkbenchRunStartSelection {
+  return {
+    projectMemory: { enabled: context.projectMemoryEnabled },
+    jiraPodId: context.jiraPodId ?? null,
+    githubPodId: context.githubPodId ?? null,
+    knowledgeScopes: context.knowledgeScopes ?? [],
+    connectorScopes: context.connectorScopes ?? [],
+    mcpServers: context.mcpServers ?? "all-enabled",
   };
 }
 
@@ -555,9 +570,10 @@ export function createRetryMutation(
           requestedMode: current.requestedMode,
           expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
           runtimePreference: current.runtimePreference,
-          // The replacement run reads exactly what the composer shows: memory switched off stays
-          // off, and the chosen Pods come along.
-          ...runContextFields(context),
+          // The Retry states its whole selection, as the composer shows it after it was filled
+          // from the predecessor's: a Pod or scope the person removed is gone, memory off stays
+          // off. The server refuses anything wider than the predecessor was admitted with.
+          selection: runSelectionOf(context),
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),
           ...(references.length === 0 ? {} : { references }),

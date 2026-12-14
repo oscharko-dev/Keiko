@@ -98,6 +98,8 @@ export class CodingRuntimeOrchestratorState {
         ? { verificationGapDetail: snapshot.verificationGapDetail }
         : {}),
       ...(snapshot.stopCause ? { stopCause: snapshot.stopCause } : {}),
+      ...(snapshot.workspaceId === undefined ? {} : { workspaceId: snapshot.workspaceId }),
+      ...(snapshot.startSelection === undefined ? {} : { startSelection: snapshot.startSelection }),
       ...contextUsageProjection(this.deps.contextUsage?.(snapshot.runId)),
       ...this.stateBoundDetail(snapshot),
       ...snapshotDetail(snapshot),

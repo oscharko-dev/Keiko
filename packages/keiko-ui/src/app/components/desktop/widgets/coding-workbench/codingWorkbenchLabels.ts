@@ -1115,6 +1115,17 @@ export function visibleAlert(
         { branch: checkoutBranchChangedTo },
       );
     }
+    // #4698: a Retry that would reach more than its run was admitted with names what to remove.
+    if (mutationError.widenedSelectionField !== undefined) {
+      return actionFailureAlert(
+        "codingWorkbench.alert.startRefusedRetryWidened",
+        mutationError,
+        t,
+        {
+          field: t(`codingWorkbench.runSelectionField.${mutationError.widenedSelectionField}`),
+        },
+      );
+    }
     return actionFailureAlert(
       startRefusalSummaryKey(mutationError.code, mutationError.modelRefusalReason),
       mutationError,
