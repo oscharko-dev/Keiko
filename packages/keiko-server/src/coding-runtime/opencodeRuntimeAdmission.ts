@@ -273,7 +273,12 @@ export interface OpenCodeRuntimeAdmissionInput {
   readonly trustedKeys?: readonly OpenCodeRuntimeApprovalTrustedKey[] | undefined;
 }
 
-function readApprovalDocument(path: string): unknown {
+/**
+ * The one bounded reader of a runtime approval document: no link followed, a regular file only,
+ * the size bound enforced on the bytes read. `undefined` when no approval exists. The owner's
+ * script reuses it for its optional key diagnostic, so both follow the same file-shape rules.
+ */
+export function readOpenCodeRuntimeApprovalDocument(path: string): unknown {
   let descriptor: number;
   try {
     // No link is followed, and the bound is enforced on the bytes actually read.
@@ -308,7 +313,9 @@ type ApprovalDocument =
 
 function approvalDocument(input: OpenCodeRuntimeAdmissionInput): ApprovalDocument {
   try {
-    const document = readApprovalDocument(join(input.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE));
+    const document = readOpenCodeRuntimeApprovalDocument(
+      join(input.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE),
+    );
     return document === undefined ? { kind: "absent" } : { kind: "read", document };
   } catch (error) {
     // A link, an oversized file or text that is not JSON approves nothing. Why it could not be
@@ -328,7 +335,7 @@ function approvalDocument(input: OpenCodeRuntimeAdmissionInput): ApprovalDocumen
 }
 
 type VerifiedBody =
-  | { readonly ok: true; readonly body: OpenCodeRuntimeApprovalBody }
+  | { readonly ok: true; readonly body: OpenCodeRuntimeApprovalBody; readonly keyId: string }
   | { readonly ok: false; readonly reason: OpenCodeRuntimeAdmissionRefusal };
 
 // The body is validated BEFORE its signature is checked: the fixed-depth body parser bounds what
@@ -347,13 +354,17 @@ function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): 
   const body = parseOpenCodeRuntimeApprovalBody(trust.approval);
   if (body === undefined) return { ok: false, reason: "approval-malformed" };
   const refusal = bodyRefusal(body, input.target, input.compiled);
-  return refusal === undefined ? { ok: true, body } : { ok: false, reason: refusal };
+  return refusal === undefined
+    ? { ok: true, body, keyId: trust.keyId }
+    : { ok: false, reason: refusal };
 }
 
 /** The approval a package is judged by, and the pin a signed admission asks to remember. */
 export interface NpmLanePackageApproval {
   readonly approval: NpmLaneRuntimeApproval;
   readonly signedPin?: OpenCodeRuntimeVersionPin | undefined;
+  /** The trusted key whose signature held, from the very bytes that were verified. */
+  readonly signedKeyId?: string | undefined;
   /** Why an approval file the package carried does not hold (it is also logged). */
   readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
 }
@@ -379,7 +390,7 @@ export function npmLaneApprovalForPackage(
     recordAdmission(input.log, input.correlationId, verified.reason);
     return { approval: input.compiled, approvalRefusal: verified.reason };
   }
-  const { body } = verified;
+  const { body, keyId } = verified;
   const compiledPin = openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION);
   return {
     approval: {
@@ -400,6 +411,7 @@ export function npmLaneApprovalForPackage(
         ? {}
         : { decidesNestedEffects: compiledPin.decidesNestedEffects }),
     },
+    signedKeyId: keyId,
   };
 }
 

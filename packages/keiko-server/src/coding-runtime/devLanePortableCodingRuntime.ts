@@ -460,6 +460,8 @@ export interface NpmLanePackageJudgement {
   readonly discovery: DevLaneOpenCodeDiscovery;
   /** Present when the package carried an owner-signed approval that held. */
   readonly signedPin: OpenCodeRuntimeVersionPin | undefined;
+  /** The key whose signature held, taken from the bytes that were verified. */
+  readonly signedKeyId?: string | undefined;
   /** Why an approval file the package carried does not hold; the compiled approval judged it. */
   readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
 }
@@ -507,7 +509,7 @@ export function judgeNpmLaneRuntimePackage(
       input.retiredTrees,
       signedPin,
     );
-    return { discovery, signedPin, approvalRefusal };
+    return { discovery, signedPin, signedKeyId: admitted.signedKeyId, approvalRefusal };
   } catch (error) {
     emitServerDiagnostic(
       input.diagnostics,

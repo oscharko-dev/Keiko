@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -248,6 +249,50 @@ describe("opencode-runtime-approval", () => {
       "Approval refused by the shipping build: key-untrusted",
       "Diagnostic only (not a publication check): --public-key signature-holds",
     ]);
+  });
+
+  // #4698 review: the key id comes from the admission that held, never a second read of a file a
+  // package refresh may have removed or replaced in between.
+  it("reports the key id of the admission that held, though the file then changes", () => {
+    const owner = deps();
+    const { publicKeyPem, keyId } = keygen(owner);
+    const packageDir = runtimePackage();
+    sign(packageDir, OPTIONS, owner);
+    const approvalFile = join(packageDir, "runtime", "opencode-runtime-approval.json");
+    const build = {
+      ...owner,
+      trustedKeys: [trustedKey(publicKeyPem)],
+      runtime: {
+        ...runtime,
+        judgeNpmLaneRuntimePackage: (input) => {
+          const judged = runtime.judgeNpmLaneRuntimePackage(input);
+          rmSync(approvalFile);
+          return judged;
+        },
+      },
+    };
+    expect(verify(packageDir, {}, build)).toEqual({ ok: true, keyId, version: NEWER });
+  });
+
+  it("reads the --public-key diagnostic's document through the admission's bounded reader", () => {
+    const owner = deps();
+    const { publicKeyPem } = keygen(owner);
+    const packageDir = runtimePackage();
+    sign(packageDir, OPTIONS, owner);
+    const approvalFile = join(packageDir, "runtime", "opencode-runtime-approval.json");
+    const moved = join(packageDir, "elsewhere.json");
+    writeFileSync(moved, readFileSync(approvalFile));
+    rmSync(approvalFile);
+    symlinkSync(moved, approvalFile);
+    // A linked approval is never followed: refused by the admission and by the diagnostic alike.
+    expect(verify(packageDir, { publicKeyPem }, owner)).toMatchObject({
+      ok: false,
+      diagnostic: expect.stringMatching(/^approval-unreadable \(/u),
+    });
+    rmSync(approvalFile);
+    expect(verify(packageDir, { publicKeyPem }, owner)).toMatchObject({
+      diagnostic: "approval-absent",
+    });
   });
 
   it("refuses a package whose helper is not the shipping build's, though its signature holds", () => {

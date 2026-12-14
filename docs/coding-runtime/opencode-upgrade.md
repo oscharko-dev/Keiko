@@ -72,24 +72,44 @@ The owner's steps:
    in the login keychain and prints only the public half, which a reviewed change adds to the
    trusted keys.
 2. For each release, in a scratch checkout on a scratch branch: follow steps 1 to 4 of section 2. The
-   report must show an unchanged protocol surface digest; a changed one needs a regular upgrade. Run
-   the real-binary suites, then build the runtime packages. This checkout now carries the new pin,
-   so it cannot sign: its build refuses the release it just staged.
-3. Sign and verify in a second, separate checkout of the Keiko version that installations run (its
-   release tag), built with `npm ci && npm run build:packages`. Its pin is the one the approval is
+   report must show an unchanged protocol surface digest; a changed one needs a regular upgrade.
+   Then build the runtime packages with `node scripts/build-coding-runtime-npm-package.mjs`. This
+   checkout now carries the new pin, so it cannot sign: its build refuses the release it just staged.
+3. Qualify the release against the unchanged shipping build, never against the scratch build. In a
+   second, separate checkout of the Keiko version that installations run (its release tag), built
+   with `npm ci && npm run build:packages`, run the real-binary suites of section 2, step 4 with
+   `KEIKO_OPENCODE_REAL_BINARY` and `KEIKO_OPENCODE_REAL_RESOURCE_ROOT` pointing at the new
+   payload and **no** write flag: the shipping build's own fixtures, launch profile, hooks, tool
+   semantics, persistence guard and retention contract then judge the new binary. An unchanged HTTP
+   digest does not prove any of those; a new SQLite table, for example, keeps the digest and is
+   still refused by the shipping retention guard. Every suite must pass unchanged. A release that
+   needs a Keiko adapter, fixture or persistence change is not a signed update: it takes the
+   regular release path of section 2.
+4. Sign, verify and pack in that same shipping checkout, built as above. Its pin is the one the approval is
    qualified against. For each package, pass the absolute path of the package staged in the scratch
    checkout:
    `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex>`.
-   Then run the publication check `verify /absolute/path/to/scratch/<package-dir>` in the same
-   checkout on the final package, and publish it with a new version only when it passes. `verify`
-   runs the shipping build's own package admission (`judgeNpmLaneRuntimePackage`, the one discovery
+   Then run the publication check `verify /absolute/path/to/scratch/<package-dir>`. `verify` runs
+   the shipping build's own package admission (`judgeNpmLaneRuntimePackage`, the one discovery
    runs): the signature against the keys compiled into that build, then the OpenCode payload,
-   license and SBOM, and the secure-read helper, Windows supervisor and native directory against
-   that build's compiled pins. A package with a rebuilt or missing helper fails here, not after
-   installation. `--public-key <pem-file>` only prints a diagnostic line about that key's signature
-   and never makes the check pass: a key the shipping release does not trust is refused there as
-   `key-untrusted`, so a new key first ships in a Keiko release.
-4. On an installation, the operator installs the new runtime package version beside Keiko
+   license and SBOM, the execute bits, and the secure-read helper, Windows supervisor and native
+   directory against that build's compiled pins. A package with a rebuilt or missing helper fails
+   here, not after installation. `--public-key <pem-file>` only prints a diagnostic line about that
+   key's signature and never makes the check pass: a key the shipping release does not trust is
+   refused there as `key-untrusted`, so a new key first ships in a Keiko release. Sign **before**
+   packing: `node scripts/build-coding-runtime-npm-package.mjs --pack <target> <new version>
+<package-dir> <artifact-dir>` admits `runtime/opencode-runtime-approval.json` as the one extra
+   file of a signed package, runs the same admission on it, and writes a receipt that names the
+   signed release and its key (`signedApproval.keyId`) and binds the approval file's digest. The
+   tarballs then take the governed publication path of
+   [the release publish workflow](../release/release-publish-workflow.md) (register entry, prerelease assets,
+   `coding-runtime-publish.yml`), whose publisher repeats that admission on the exact tarball it
+   submits; an approval that does not hold, or a payload that does not verify under it, refuses
+   the publication. The register entry names the signed release as its `opencodeVersion`, and the
+   shipping checkout must be built (`npm run build:packages`) before packing, because the admission
+   runs from its build. Root `optionalDependencies` never pin a signed package: a release pins only
+   a package that carries the build's own compiled OpenCode.
+5. On an installation, the operator installs the new runtime package version beside Keiko
    (`npm install -g <package>@<new version>`, or into the same prefix Keiko was installed to). npm
    may keep the release Keiko was built against under Keiko's own `node_modules`; Keiko judges
    every installed copy of the package through the same admission and runs the newest one that

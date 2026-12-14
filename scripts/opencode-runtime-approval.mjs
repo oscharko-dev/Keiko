@@ -23,7 +23,10 @@
 //                          and the secure-read helper, Windows supervisor and native directory
 //                          against this build's compiled pins. Run it from a build of the shipping
 //                          Keiko version. `--public-key` only adds a diagnostic line about that
-//                          key's signature; it never makes the check pass.
+//                          key's signature; it never makes the check pass. The package must keep
+//                          the packer's execute bits on OpenCode and the secure-read helper (macOS):
+//                          an extracted copy with normalized modes is refused as
+//                          payload-not-executable.
 //
 // The private key never leaves the keychain except into this process's memory while signing, and
 // nothing here prints it.
@@ -218,14 +221,23 @@ export function sign(packageDir, options, deps) {
   return { path: out, keyId: document.trust.keyId, version: body.upstream.version };
 }
 
-function approvalDocumentOf(packageDir) {
-  return JSON.parse(readFileSync(join(packageDir, ...APPROVAL_PATH), "utf8"));
-}
-
-/** Whether `publicKeyPem` signed the package's approval: a diagnostic, never a publication pass. */
+/**
+ * Whether `publicKeyPem` signed the package's approval: a diagnostic, never a publication pass. The
+ * document is read by the admission's own bounded reader, so it follows the same file-shape rules.
+ */
 function signatureDiagnostic(packageDir, publicKeyPem, deps) {
+  let document;
+  try {
+    document = deps.admission.readOpenCodeRuntimeApprovalDocument(
+      join(packageDir, ...APPROVAL_PATH),
+    );
+  } catch (error) {
+    // A link, a non-regular file, an oversized or non-JSON document: named by its class, no body.
+    return `approval-unreadable (${error?.code ?? error?.name ?? "error"})`;
+  }
+  if (document === undefined) return "approval-absent";
   const key = { keyId: deps.trust.openCodeRuntimeApprovalKeyId(publicKeyPem), publicKeyPem };
-  const trust = deps.trust.verifyOpenCodeRuntimeApproval(approvalDocumentOf(packageDir), [key]);
+  const trust = deps.trust.verifyOpenCodeRuntimeApproval(document, [key]);
   return trust.ok ? "signature-holds" : trust.reason;
 }
 
@@ -256,8 +268,8 @@ export function verify(packageDir, options, deps) {
   if (judged.discovery.outcome !== "activated") {
     return { ok: false, reason: judged.discovery.reason, ...diagnostic };
   }
-  const { keyId } = approvalDocumentOf(packageDir).trust;
-  return { ok: true, keyId, version: judged.signedPin.version, ...diagnostic };
+  // The key id of the admission that held, never a second read of a file that may have changed.
+  return { ok: true, keyId: judged.signedKeyId, version: judged.signedPin.version, ...diagnostic };
 }
 
 function flags(args) {

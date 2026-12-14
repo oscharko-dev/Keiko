@@ -329,7 +329,12 @@ separate `receipt.json`. It checks the package name, version, architecture, nine
 original six plus the pinned ripgrep executable, its MIT text and its component SBOM; ten on
 Windows, which adds `runtime/native/keiko-runtime-supervisor.exe`), executable permissions (macOS
 only: a Windows package carries none), helper, supervisor, OpenCode and ripgrep bytes, licenses and
-SBOMs before sealing the artifacts.
+SBOMs before sealing the artifacts. A package signed for a newer OpenCode release (#4679,
+[opencode-upgrade.md](../coding-runtime/opencode-upgrade.md)) carries
+`runtime/opencode-runtime-approval.json` as its one extra file; `--pack` and `--verify` then run
+the shipping build's own admission (`judgeNpmLaneRuntimePackage`) on it, take the OpenCode identity
+from the signed approval that held, keep every helper pin compiled, and record the signing key as
+`signedApproval.keyId` in the receipt. An approval that does not hold refuses the candidate.
 It verifies the actual archive's ordinary-file inventory, permissions and bounded file bodies
 without extracting files into the filesystem. Changing both a tarball and its receipt's integrity
 cannot authorize unapproved bytes. The artifact directory must be empty; prepared candidates are
