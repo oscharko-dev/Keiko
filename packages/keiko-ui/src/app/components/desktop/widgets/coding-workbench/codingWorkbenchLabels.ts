@@ -1095,6 +1095,31 @@ function startRefusalSummaryKey(
   );
 }
 
+function mutationFailureAlert(
+  mutationError: CodingWorkbenchClientError,
+  t: CodingWorkbenchTranslate,
+  checkoutBranchChangedTo: string | null,
+): string {
+  // U-39 (#4491): a start refused for the selection, where the same repository's checkout moved
+  // to another branch outside Keiko, says so instead of naming another repository.
+  if (checkoutBranchChangedTo !== null && mutationError.code === SELECTION_MISMATCH_ERROR_CODE) {
+    return actionFailureAlert("codingWorkbench.alert.startRefusedBranchChanged", mutationError, t, {
+      branch: checkoutBranchChangedTo,
+    });
+  }
+  // #4698: a Retry that would reach more than its run was admitted with names what to remove.
+  if (mutationError.widenedSelectionField !== undefined) {
+    return actionFailureAlert("codingWorkbench.alert.startRefusedRetryWidened", mutationError, t, {
+      field: t(`codingWorkbench.runSelectionField.${mutationError.widenedSelectionField}`),
+    });
+  }
+  return actionFailureAlert(
+    startRefusalSummaryKey(mutationError.code, mutationError.modelRefusalReason),
+    mutationError,
+    t,
+  );
+}
+
 export function visibleAlert(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
@@ -1104,34 +1129,7 @@ export function visibleAlert(
   checkoutBranchChangedTo: string | null = null,
 ): string | null {
   const mutationError = shownMutationError(state);
-  if (mutationError) {
-    // U-39 (#4491): a start refused for the selection, where the same repository's checkout moved
-    // to another branch outside Keiko, says so instead of naming another repository.
-    if (checkoutBranchChangedTo !== null && mutationError.code === SELECTION_MISMATCH_ERROR_CODE) {
-      return actionFailureAlert(
-        "codingWorkbench.alert.startRefusedBranchChanged",
-        mutationError,
-        t,
-        { branch: checkoutBranchChangedTo },
-      );
-    }
-    // #4698: a Retry that would reach more than its run was admitted with names what to remove.
-    if (mutationError.widenedSelectionField !== undefined) {
-      return actionFailureAlert(
-        "codingWorkbench.alert.startRefusedRetryWidened",
-        mutationError,
-        t,
-        {
-          field: t(`codingWorkbench.runSelectionField.${mutationError.widenedSelectionField}`),
-        },
-      );
-    }
-    return actionFailureAlert(
-      startRefusalSummaryKey(mutationError.code, mutationError.modelRefusalReason),
-      mutationError,
-      t,
-    );
-  }
+  if (mutationError) return mutationFailureAlert(mutationError, t, checkoutBranchChangedTo);
   const refreshAlert = refreshFailureAlert(state, t);
   if (refreshAlert !== null) return refreshAlert;
   if (!setupVisible && authorityError !== null) return authorityError;

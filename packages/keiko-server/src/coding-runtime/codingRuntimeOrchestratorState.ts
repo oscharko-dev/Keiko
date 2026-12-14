@@ -98,8 +98,7 @@ export class CodingRuntimeOrchestratorState {
         ? { verificationGapDetail: snapshot.verificationGapDetail }
         : {}),
       ...(snapshot.stopCause ? { stopCause: snapshot.stopCause } : {}),
-      ...(snapshot.workspaceId === undefined ? {} : { workspaceId: snapshot.workspaceId }),
-      ...(snapshot.startSelection === undefined ? {} : { startSelection: snapshot.startSelection }),
+      ...admissionFacts(snapshot),
       ...contextUsageProjection(this.deps.contextUsage?.(snapshot.runId)),
       ...this.stateBoundDetail(snapshot),
       ...snapshotDetail(snapshot),
@@ -196,5 +195,15 @@ export function codingRuntimeIdleSnapshot(now: Date): PublicSnapshot {
     state: "idle",
     revision: 0,
     updatedAt: now.toISOString(),
+  };
+}
+
+/** What the run was admitted with that its Workbench reads back (#4698): workspace and selection. */
+function admissionFacts(
+  snapshot: CodingRuntimeSnapshot,
+): Pick<PublicSnapshot, "workspaceId" | "startSelection"> {
+  return {
+    ...(snapshot.workspaceId === undefined ? {} : { workspaceId: snapshot.workspaceId }),
+    ...(snapshot.startSelection === undefined ? {} : { startSelection: snapshot.startSelection }),
   };
 }

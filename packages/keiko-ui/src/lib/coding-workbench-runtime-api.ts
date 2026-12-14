@@ -184,20 +184,32 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly widenedSelectionField?: CodingWorkbenchRunSelectionField;
 }
 
+/** The closed refusal facts a refused runtime request may name; each crosses only when known. */
+function runtimeRefusalFacts(
+  error: ApiError,
+): Pick<
+  CodingWorkbenchRuntimeApiError,
+  "issueBindingFailure" | "modelRefusalReason" | "widenedSelectionField"
+> {
+  const issueBindingFailure = runtimeIssueFailure(error);
+  const modelRefusalReason = runtimeModelRefusal(error);
+  const widenedSelectionField = runtimeWidenedSelectionField(error);
+  return {
+    ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
+    ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+    ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+  };
+}
+
 export function codingWorkbenchRuntimeApiError(error: unknown): CodingWorkbenchRuntimeApiError {
   if (error instanceof ApiError) {
-    const issueBindingFailure = runtimeIssueFailure(error);
-    const modelRefusalReason = runtimeModelRefusal(error);
-    const widenedSelectionField = runtimeWidenedSelectionField(error);
     return {
       code: error.code,
       message: error.message,
       retryable:
         error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500,
       ...(error.correlationId === undefined ? {} : { correlationId: error.correlationId }),
-      ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
-      ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
-      ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+      ...runtimeRefusalFacts(error),
     };
   }
   if (isDeadlineError(error)) {

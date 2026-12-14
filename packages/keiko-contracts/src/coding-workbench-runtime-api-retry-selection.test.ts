@@ -5,6 +5,7 @@ import {
   parseCodingWorkbenchRuntimeStartRequest,
   resolveCodingWorkbenchRuntimeRetryRequest,
   validateCodingWorkbenchRuntimeSnapshot,
+  type CodingWorkbenchKnowledgeScope,
   type CodingWorkbenchRunStartSelection,
   type CodingWorkbenchRuntimeRetryResolution,
   type CodingWorkbenchRuntimeStartRequest,
@@ -39,7 +40,10 @@ function value(result: CodingWorkbenchRuntimeRetryResolution): CodingWorkbenchRu
   return result.value;
 }
 
-const capsule = (capsuleId: string): Record<string, string> => ({ kind: "capsule", capsuleId });
+const capsule = (capsuleId: string): CodingWorkbenchKnowledgeScope => ({
+  kind: "capsule",
+  capsuleId,
+});
 
 // R6 (#4698): one explicit frozen start selection, inherited by a Retry that may only narrow it.
 // Nothing in it means something by being absent.

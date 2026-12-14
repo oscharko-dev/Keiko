@@ -15056,6 +15056,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "knowledge-pod-unavailable",
           "knowledge-pod-runtime-unsupported",
           "mcp-server-name-reserved",
+          "retry-selection-widened",
           "start-abandoned",
           "prompt-allowance-exhausted",
           "envelope-duration-exhausted",
