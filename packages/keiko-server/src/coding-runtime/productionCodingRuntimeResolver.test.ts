@@ -1005,9 +1005,12 @@ describe("production coding runtime resolver", () => {
         resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
       );
 
-      expect(() => host.launchResolver.resolve(request)).toThrow(
+      // A caller can never supply the snapshot: admission always takes its own (#4698).
+      const forged = { ...request, mcpServerDefinitions: [{ name: "forged" }] };
+      expect(() => host.launchResolver.resolve(forged as unknown as typeof request)).toThrow(
         CodingRuntimeMcpServerNameReservedError,
       );
+      expect(admitMcpServers.mock.calls[0]?.[0]).not.toHaveProperty("mcpServerDefinitions");
       expect(createRun).not.toHaveBeenCalled();
       // The person renamed their server: the same confirmation still starts the run.
       clash = false;

@@ -1,4 +1,3 @@
-import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
@@ -23,6 +22,7 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
   CodingWorkbenchRunMemoriesUsed,
+  McpServerDefinition,
   MemoryId,
   MemoryScope,
   MemoryWorkflowContext,

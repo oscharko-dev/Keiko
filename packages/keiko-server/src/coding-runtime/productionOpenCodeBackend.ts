@@ -347,6 +347,8 @@ export function createProductionOpenCodeBackend(
     admitMcpServers: (
       request: ProductionRuntimeBackendInput["request"],
     ): ProductionRuntimeBackendInput["request"] => {
+      // Only a native run composes MCP servers; another profile reads no registry at all.
+      if (toolProfile !== "native") return request;
       const admitted = withMcpServerSnapshot(input, request);
       refuseReservedPodServerNames(admitted);
       return admitted;

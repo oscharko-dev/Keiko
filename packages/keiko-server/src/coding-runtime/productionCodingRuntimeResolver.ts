@@ -817,6 +817,14 @@ function launchContext(
     : preparation.consume(request);
 }
 
+/** The MCP snapshot is the backend's to take at admission, never a caller's to supply (#4698). */
+function unadmitted(
+  requested: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  const { mcpServerDefinitions: _supplied, ...request } = requested;
+  return request;
+}
+
 function launchResolver(
   input: ProductionCodingRuntimeResolverInput,
   authorities: RuntimeRunAuthorities,
@@ -834,7 +842,7 @@ function launchResolver(
     refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
-    const bound = withBoundPods(input, requested, context, shared.toolProfile);
+    const bound = withBoundPods(input, unadmitted(requested), context, shared.toolProfile);
     const request = input.backend.admitMcpServers?.(bound) ?? bound;
     const nowIso = runtimeNow(input).toISOString();
     const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
