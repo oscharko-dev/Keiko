@@ -10255,6 +10255,31 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
     }
   });
 
+  // #4698 review: a turn whose every acknowledgement was lost may still be stored, so its context's
+  // receipt stays possible; a definite refusal stored nothing and records nothing.
+  it.each([
+    ["every acknowledgement was lost", ["lose", "lose"], 1],
+    ["the runtime refused the prompt", ["refuse"], 0],
+  ] as const)("settles the context's receipt when %s", async (_case, answers, uncertainCalls) => {
+    const { control } = acknowledgementControl([...answers]);
+    const fixture = await startBridgeFixture(promptFacade, undefined, control);
+    const presented = vi.fn();
+    const uncertain = vi.fn();
+    try {
+      await expect(
+        fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task", {
+          resolve: () => "Prefer the blue inventory badges.",
+          presented,
+          uncertain,
+        }),
+      ).resolves.toBe(false);
+      expect(presented).not.toHaveBeenCalled();
+      expect(uncertain).toHaveBeenCalledTimes(uncertainCalls);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("never resends a prompt the runtime refused", async () => {
     const { control, promptBodies, diagnostics, posts } = acknowledgementControl(["refuse"]);
     const fixture = await startBridgeFixture(promptFacade, undefined, control);

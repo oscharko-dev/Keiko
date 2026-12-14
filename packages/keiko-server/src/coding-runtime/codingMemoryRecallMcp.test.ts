@@ -133,12 +133,39 @@ describe("MemoriaViva recall in a native Coding run", () => {
 
   // #4698 review: an answer whose response ended unfinished may still have reached the run. Nothing
   // is credited, the run's provenance can no longer name all its memory text, and the line says so.
+  function expectRecallSettled(
+    port: ReturnType<typeof projectMemory>,
+    sink: ReturnType<typeof createBufferedServerLogSink>,
+    expected: {
+      readonly listed: number;
+      readonly partial: boolean;
+      readonly possible: true | undefined;
+      readonly completeness: "complete" | "unknown";
+    },
+  ): void {
+    const used = port.memoriesUsedInRun?.(RUN);
+    expect(used?.memories.length).toBe(expected.listed);
+    expect(used?.partial).toBe(expected.partial);
+    // An unfinished response names the version it carried as possibly held (#4698 review).
+    const provenance = port.sessionContinuity?.provenanceOf(RUN);
+    expect(provenance?.complete).toBe(true);
+    expect(provenance?.memories).toHaveLength(1);
+    expect(provenance?.memories[0]?.possible).toBe(expected.possible);
+    const recalls = sink.events.filter((event) => event.op === "coding-runtime.memory-recall");
+    expect(recalls.at(-1)?.extra).toMatchObject({
+      action: "recall",
+      outcome: "completed",
+      completeness: expected.completeness,
+      count: 1,
+    });
+  }
+
   it.each([
-    [true, true],
-    [false, false],
-  ])(
-    "credits a recall only once its response finished sending (sent: %s)",
-    async (sent, credited) => {
+    { sent: true, listed: 1, partial: false, possible: undefined, completeness: "complete" },
+    { sent: false, listed: 0, partial: true, possible: true, completeness: "unknown" },
+  ] as const)(
+    "credits a recall only once its response finished sending (sent: $sent)",
+    async ({ sent, ...settled }) => {
       const sink = createBufferedServerLogSink();
       const port = projectMemory();
       port.runBegan?.(RUN);
@@ -155,17 +182,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
           sent,
         );
         expect(answer.structuredContent).toMatchObject({ outcome: "succeeded", memoryCount: 1 });
-        const used = port.memoriesUsedInRun?.(RUN);
-        expect(used?.memories.length).toBe(credited ? 1 : 0);
-        expect(used?.partial).toBe(!credited);
-        expect(port.sessionContinuity?.provenanceOf(RUN).complete).toBe(credited);
-        const recalls = sink.events.filter((event) => event.op === "coding-runtime.memory-recall");
-        expect(recalls.at(-1)?.extra).toMatchObject({
-          action: "recall",
-          outcome: "completed",
-          completeness: credited ? "complete" : "unknown",
-          count: 1,
-        });
+        expectRecallSettled(port, sink, settled);
       } finally {
         await recall.close();
       }

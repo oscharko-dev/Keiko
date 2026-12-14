@@ -2179,6 +2179,89 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(retrievedUse).not.toHaveBeenCalled();
   });
 
+  // #4698 review: a resend reuses the input's id, so its acknowledgement does not say which send the
+  // runtime stored. Memory counts as delivered only when every send carried the same text; otherwise,
+  // and when no acknowledgement arrives at all, the run only possibly holds it.
+  it.each([
+    ["sends that carried different memory text", "accepted", true],
+    ["a send whose acknowledgement never arrived", "uncertain", false],
+  ] as const)("keeps memory possible, never credited, after %s", async (_case, outcome, resend) => {
+    const used = vi.fn();
+    const possible = vi.fn();
+    let forgotten = resend;
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            admit: () =>
+              forgotten
+                ? { text: "", includedMemoryIds: [] }
+                : {
+                    text: "Prefer the blue inventory badges.",
+                    includedMemoryIds: ["memory-1" as MemoryId],
+                    recordUse: used,
+                    recordPossibleUse: possible,
+                  },
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    if (resend) {
+      // A first send without the memory, then a resend with it: the runtime may hold either.
+      expect(resolveCodingRuntimeInitialContext(deferred) ?? "").not.toContain("blue inventory");
+      forgotten = false;
+    }
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory");
+    if (typeof deferred !== "object") throw new Error("Expected a presented context.");
+    if (outcome === "accepted") deferred.presented();
+    else deferred.uncertain?.();
+    expect(used).not.toHaveBeenCalled();
+    expect(possible).toHaveBeenCalledOnce();
+  });
+
+  it("credits memory when every send of the input carried the same text", async () => {
+    const used = vi.fn();
+    const possible = vi.fn();
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            admit: () => ({
+              text: "Prefer the blue inventory badges.",
+              includedMemoryIds: ["memory-1" as MemoryId],
+              recordUse: used,
+              recordPossibleUse: possible,
+            }),
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    resolveCodingRuntimeInitialContext(deferred);
+    resolveCodingRuntimeInitialContext(deferred);
+    presentCodingRuntimeInitialContext(deferred);
+    expect(used).toHaveBeenCalledOnce();
+  });
+
   // #4698 review: the use is recorded only after the runtime accepted the prompt that carried the
   // memory, so a receipt that fails cannot take the memory back out of a prompt already sent; the
   // run goes on and the failure is evidence.

@@ -6427,6 +6427,7 @@ export class CodingRuntimeOrchestrator {
           history,
         ]),
       presented: projectMemory.accepted,
+      uncertain: projectMemory.uncertain,
     };
   }
 
@@ -6528,14 +6529,26 @@ export class CodingRuntimeOrchestrator {
   private projectMemoryForNativePrompt(
     runId: string,
     context: PreparedProjectMemory,
-  ): { readonly text: () => string | undefined; readonly accepted: () => void } {
+  ): {
+    readonly text: () => string | undefined;
+    readonly accepted: () => void;
+    readonly uncertain: () => void;
+  } {
     let withdrawn = false;
     let carried: CarriedProjectMemory | undefined;
     let recorded = false;
+    // The memory text of every send a retry replaced: one acknowledgement answers for all of them,
+    // because a resend reuses the input's id (#4698 review).
+    const replaced: (string | undefined)[] = [];
+    let built = false;
     const text = (): string | undefined => {
-      // A send that carried memory is being replaced by a retry: its acknowledgement may still be
-      // the one the runtime accepts, so the run possibly holds that text (#4698 review).
-      if (!recorded) this.markPossiblyDelivered(runId, carried);
+      if (built) {
+        // A send that carried memory is being replaced by a retry: its acknowledgement may still
+        // be the one the runtime accepts, so the run possibly holds that text (#4698 review).
+        if (!recorded) this.markPossiblyDelivered(runId, carried);
+        replaced.push(carried?.text);
+      }
+      built = true;
       carried = undefined;
       if (withdrawn) return undefined;
       if (this.deps.projectMemory?.isEnabled?.() === false) {
@@ -6546,17 +6559,34 @@ export class CodingRuntimeOrchestrator {
       carried = this.admittedOrNone(runId, context);
       return carried?.text;
     };
-    const accepted = (): void => {
-      if (recorded || carried === undefined) return;
+    const settle = (certain: boolean): void => {
+      // The acknowledgement answered this input: a later build is a new send, not a retry of it.
+      const settled = carried;
+      replaced.length = 0;
+      built = false;
+      if (recorded || settled === undefined) return;
       recorded = true;
-      try {
-        carried.recordUse();
-      } catch (error) {
-        recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
-        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
-      }
+      if (certain) this.recordCarried(runId, settled);
+      else this.markPossiblyDelivered(runId, settled);
     };
-    return { text, accepted };
+    // The acknowledgement names the input, not which of its sends the runtime stored: the memory
+    // counts as delivered only when every send it may have stored carried the same text.
+    const accepted = (): void => {
+      settle(replaced.every((earlier) => earlier === carried?.text));
+    };
+    const uncertain = (): void => {
+      settle(false);
+    };
+    return { text, accepted, uncertain };
+  }
+
+  private recordCarried(runId: string, carried: CarriedProjectMemory): void {
+    try {
+      carried.recordUse();
+    } catch (error) {
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+    }
   }
 
   /**

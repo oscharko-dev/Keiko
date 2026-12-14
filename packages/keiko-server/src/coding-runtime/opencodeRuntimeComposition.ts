@@ -204,6 +204,7 @@ import {
 import {
   presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
+  uncertainCodingRuntimeInitialContext,
   type CodingRuntimeInitialContext,
 } from "./productionCodingRuntimeHost.js";
 import { createOpenCodeInboxRunPort, type OpenCodeInboxRunPort } from "./opencodeInbox.js";
@@ -1926,6 +1927,10 @@ async function postTurnPrompt(
     if (inputs !== undefined) acceptPromptInputs(activityLog, run, inputs);
     return run.ready;
   } catch (error) {
+    // A send the runtime may have stored keeps its context's receipt possible (#4698 review).
+    if (classifyOpenCodeV2PromptFailure(error) !== "not-submitted") {
+      uncertainCodingRuntimeInitialContext(preparedContext);
+    }
     releaseUnsentTurnInputs(run, inputs, attempts.count, error);
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     run.runtimeAdapter.cancelTurn();

@@ -474,6 +474,102 @@ describe("admitting memory text at the send boundary", () => {
     },
   );
 
+  // The receipt names every record the delivery rendered, the earlier values included, so a session
+  // that holds a replaced value never continues once that value alone was forgotten (#4698 review).
+  it("records the earlier values a delivery rendered and refuses continuation once one is gone", async () => {
+    const { vault, port } = setup();
+    const [oldId] = supersede(vault, 1);
+    if (oldId === undefined) throw new Error("Expected a replaced value.");
+    const retrieved = await port.getContextForRun({ ...askingBefore, runId: "run-earlier" });
+    expect(retrieved.text).toContain("formatted with tool 0");
+    admittedProjectMemoryContext(retrieved).recordUse?.();
+    const provenance = port.sessionContinuity?.provenanceOf("run-earlier");
+    expect(provenance?.complete).toBe(true);
+    expect(provenance?.memories).toContainEqual({
+      memoryId: oldId,
+      bodySha256: sha256Hex("This repository formatted with tool 0."),
+      role: "earlier",
+    });
+    const continuity = port.sessionContinuity;
+    if (continuity === undefined || provenance === undefined)
+      throw new Error("Expected continuity.");
+    expect(continuity.holds(provenance.memories, scopes)).toBe(true);
+    expect(continuity.heldByLiveRun([oldId])).toBe("certain");
+    // The earlier value is history under the memory that replaced it, never a listed memory.
+    expect(
+      port.memoriesUsedInRun?.("run-earlier").memories.map(({ memoryId }) => memoryId),
+    ).not.toContain(oldId);
+    vault.updateMemory(oldId, { status: "forgotten" }, NOW);
+    expect(vault.getMemory(PROJECT_FACT_ID)?.status).toBe("accepted");
+    expect(continuity.holds(provenance.memories, scopes)).toBe(false);
+  });
+
+  // An uncertain delivery names the versions it carried as possibly held, never as unnamed text; a
+  // later receipt of the same versions makes them certain (#4698 review).
+  it("keeps an uncertain delivery's versions possible until an identical receipt arrives", async () => {
+    const { port } = setup();
+    const { sessionContinuity: continuity, memoriesUsedInRun: listOf, recallForRun } = port;
+    if (continuity === undefined || listOf === undefined || recallForRun === undefined)
+      throw new Error("Expected the full port.");
+    const admitted = admittedProjectMemoryContext(
+      await recallForRun({ ...request, runId: "run-possible" }),
+    );
+    admitted.recordPossibleUse?.();
+    const possible = continuity.provenanceOf("run-possible");
+    expect(possible.complete).toBe(true);
+    expect(possible.memories.map(({ memoryId }) => memoryId).sort()).toEqual(
+      [PROJECT_FACT_ID, SECOND_ID].sort(),
+    );
+    expect(possible.memories.every((use) => use.possible === true)).toBe(true);
+    expect(listOf("run-possible")).toMatchObject({ memories: [], partial: true });
+    expect(continuity.heldByLiveRun([SECOND_ID])).toBe("possible");
+    admitted.recordUse?.();
+    const certain = continuity.provenanceOf("run-possible");
+    expect(certain.memories.some((use) => use.possible === true)).toBe(false);
+    expect(listOf("run-possible").partial).toBe(false);
+    expect(continuity.heldByLiveRun([SECOND_ID])).toBe("certain");
+  });
+
+  // The list reads only memories it can show: a version the run only possibly holds is never read,
+  // so neither its cost nor an unreadable record reaches the list (#4698 review).
+  it("reads only the memories the run's list can show", async () => {
+    const { vault, port } = setup();
+    const continuity = port.sessionContinuity;
+    if (continuity === undefined) throw new Error("Expected continuity.");
+    const retrieved = await port.recallForRun?.({ ...request, runId: "run-listed" });
+    if (retrieved === undefined) throw new Error("Expected a recall path.");
+    admittedProjectMemoryContext(retrieved).recordUse?.([PROJECT_FACT_ID]);
+    continuity.inherit(
+      "run-listed",
+      scopes,
+      { memories: [{ memoryId: SECOND_ID, bodySha256: sha256Hex(SECOND_BODY) }], complete: true },
+      "possible",
+    );
+    const read = vi.spyOn(vault, "getAcceptedMemoriesByIds");
+    const listed = port.memoriesUsedInRun?.("run-listed");
+    expect(listed?.memories.map(({ memoryId }) => memoryId)).toEqual([PROJECT_FACT_ID]);
+    expect(read.mock.calls.flatMap(([ids]) => ids)).toEqual([PROJECT_FACT_ID]);
+  });
+
+  // A delivery that carried no memory leaves nothing the run may hold (#4698 review).
+  it("records nothing for an uncertain delivery that carried no memory", async () => {
+    const { vault, port } = setup();
+    port.runBegan?.("run-empty");
+    const retrieved = await port.recallForRun?.({ ...request, runId: "run-empty" });
+    if (retrieved === undefined) throw new Error("Expected a recall path.");
+    vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, NOW);
+    vault.updateMemory(SECOND_ID, { status: "forgotten" }, NOW);
+    const admitted = admittedProjectMemoryContext(retrieved);
+    expect(admitted.includedMemoryIds).toEqual([]);
+    admitted.recordPossibleUse?.();
+    retrieved.recordPossibleUse?.([]);
+    expect(port.sessionContinuity?.provenanceOf("run-empty")).toEqual({
+      memories: [],
+      complete: true,
+    });
+    expect(port.memoriesUsedInRun?.("run-empty")).toMatchObject({ memories: [], partial: false });
+  });
+
   it("admits a memory whose replaced value it never rendered, whatever became of that value", async () => {
     const { vault, port } = setup();
     const [oldId] = supersede(vault, 1);
