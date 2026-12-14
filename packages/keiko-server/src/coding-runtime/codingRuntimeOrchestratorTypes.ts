@@ -3,7 +3,10 @@ import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
-import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
+import type {
+  CodingSessionContinuity,
+  SessionMemoryContinuity,
+} from "./codingSessionContinuity.js";
 import type {
   CodingWorkbenchAgent,
   CodingWorkbenchMode,
@@ -147,6 +150,8 @@ export interface CodingRuntimeProjectMemoryPort {
   readonly runSettled?: (runId: string) => void;
   /** The run left the run ledger: its list is dropped, so a purged run never lists memories. */
   readonly runForgotten?: (runId: string) => void;
+  /** Memory's side of native session continuity: what a run received, and whether it still holds. */
+  readonly sessionContinuity?: SessionMemoryContinuity | undefined;
 }
 
 export interface CodingRuntimeApprovalAuthority {

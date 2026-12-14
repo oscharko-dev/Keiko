@@ -10,6 +10,7 @@ import {
   vaultWithProjectFact,
 } from "./test-support/projectMemory.js";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   CodingRunMemoryLedger,
   codingRuntimeProjectMemoryScopes,
@@ -194,6 +195,144 @@ describe("memories a Coding run used", () => {
   });
 });
 
+// #4698 review: OpenCode replays a retained session's earlier memory text, so a continuation asks
+// whether every memory the session holds may still reach the model, and says when it may not.
+describe("whether a retained session's memory text still holds", () => {
+  const scopes = codingRuntimeProjectMemoryScopes("/repo");
+  const NOW = 1_700_000_000_500;
+  const held = [{ memoryId: PROJECT_FACT_ID as string, bodySha256: sha256Hex(PROJECT_FACT_BODY) }];
+
+  function portFor(
+    vault: ReturnType<typeof vaultWithProjectFact>,
+    enabled: () => boolean = () => true,
+  ): ReturnType<typeof createCodingRuntimeProjectMemoryPort> {
+    return createCodingRuntimeProjectMemoryPort({
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+      isEnabled: enabled,
+      now: () => NOW,
+    });
+  }
+
+  it("holds an unchanged, accepted and valid memory within the run's scopes", () => {
+    const continuity = portFor(vaultWithProjectFact("/repo")).sessionContinuity;
+    expect(continuity?.holds(held, scopes)).toBe(true);
+    expect(continuity?.holds([], scopes)).toBe(true);
+  });
+
+  it("no longer holds a forgotten memory", () => {
+    const vault = vaultWithProjectFact("/repo");
+    vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, NOW);
+    expect(portFor(vault).sessionContinuity?.holds(held, scopes)).toBe(false);
+  });
+
+  it("no longer holds a memory edited since the session received it", () => {
+    const vault = vaultWithProjectFact("/repo");
+    vault.updateMemory(PROJECT_FACT_ID, { body: "Use Biome, not Prettier." }, NOW);
+    expect(portFor(vault).sessionContinuity?.holds(held, scopes)).toBe(false);
+  });
+
+  it("no longer holds a memory whose validity ended", () => {
+    const vault = vaultWithProjectFact("/repo");
+    vault.updateMemory(
+      PROJECT_FACT_ID,
+      { validity: { validFrom: 1_700_000_000_000, validUntil: NOW + 1 } },
+      NOW,
+    );
+    expect(portFor(vault).sessionContinuity?.holds(held, scopes)).toBe(true);
+    vault.updateMemory(
+      PROJECT_FACT_ID,
+      { validity: { validFrom: 1_700_000_000_000, validUntil: NOW } },
+      NOW,
+    );
+    expect(portFor(vault).sessionContinuity?.holds(held, scopes)).toBe(false);
+  });
+
+  it("no longer holds outside the run's scopes or while Memory is switched off", () => {
+    const vault = vaultWithProjectFact("/repo");
+    const continuity = portFor(vault).sessionContinuity;
+    expect(continuity?.holds(held, codingRuntimeProjectMemoryScopes("/elsewhere"))).toBe(false);
+    expect(portFor(vault, () => false).sessionContinuity?.holds(held, scopes)).toBe(false);
+  });
+
+  it("names what a run received, by id and digest, and nothing for a run without memory", async () => {
+    const port = portFor(vaultWithProjectFact("/repo"));
+    expect(port.sessionContinuity?.provenanceOf("run-none")).toEqual({
+      memories: [],
+      complete: true,
+    });
+    const prepared = await port.getContextForRun({
+      runId: "run-used",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    prepared.recordUse?.();
+    expect(port.sessionContinuity?.provenanceOf("run-used")).toEqual({
+      memories: held,
+      complete: true,
+    });
+  });
+
+  it("names the version the retrieval read, even when the memory is edited right after", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const port = portFor(vault);
+    const pending = port.getContextForRun({
+      runId: "run-raced",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    const edited = Promise.resolve().then(() => {
+      vault.updateMemory(PROJECT_FACT_ID, { body: "Use Biome, not Prettier." }, NOW);
+    });
+    const prepared = await pending;
+    await edited;
+    expect(prepared.text).toContain(PROJECT_FACT_BODY);
+    prepared.recordUse?.();
+    expect(port.sessionContinuity?.provenanceOf("run-raced")).toEqual({
+      memories: held,
+      complete: true,
+    });
+    expect(port.sessionContinuity?.holds(held, scopes)).toBe(false);
+  });
+
+  it("cannot name a run's memory text when a delivered memory has no digest", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const unreadable = new Proxy(vault, {
+      get: (target, key, receiver): unknown =>
+        key === "getMemory" ? (): undefined => undefined : Reflect.get(target, key, receiver),
+    });
+    const port = portFor(unreadable);
+    const prepared = await port.getContextForRun({
+      runId: "run-unnamed",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    expect(prepared.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+    prepared.recordUse?.();
+    expect(port.sessionContinuity?.provenanceOf("run-unnamed")).toEqual({
+      memories: [],
+      complete: false,
+    });
+    expect(port.memoriesUsedInRun?.("run-unnamed").memories).toEqual([]);
+  });
+
+  it("tells the run's memory list that it continued with fresh context, even with Memory off", () => {
+    let enabled = true;
+    const port = portFor(vaultWithProjectFact("/repo"), () => enabled);
+    expect(port.memoriesUsedInRun?.("run-fresh")).toEqual({ memories: [], partial: false });
+    port.sessionContinuity?.continuedFresh("run-fresh");
+    expect(port.memoriesUsedInRun?.("run-fresh")).toEqual({
+      memories: [],
+      partial: false,
+      freshContext: true,
+    });
+    enabled = false;
+    expect(port.memoriesUsedInRun?.("run-fresh")).toMatchObject({ freshContext: true });
+    expect(port.memoriesUsedInRun?.("another-run")).not.toHaveProperty("freshContext");
+  });
+});
+
 describe("CodingRunMemoryLedger", () => {
   const scopes = codingRuntimeProjectMemoryScopes("/repo");
   // Each memory with the digest of the body the run received.
@@ -310,6 +449,42 @@ describe("CodingRunMemoryLedger", () => {
     expect(ledger.run("live")).toBeUndefined();
     expect(ledger.run("settled")).toBeUndefined();
     expect(ledger.run("kept")).toBeDefined();
+  });
+
+  it("cannot name what a cut list or a dropped run received", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("cut", scopes, ids(250), "recall");
+    expect(ledger.provenance("cut")).toMatchObject({ complete: false });
+    expect(ledger.provenance("cut").memories).toHaveLength(200);
+
+    ledger.record("dropped", scopes, ids(1), "start");
+    ledger.forget("dropped");
+    expect(ledger.provenance("dropped")).toEqual({ memories: [], complete: false });
+
+    ledger.record("empty", scopes, new Map(), "start");
+    ledger.forget("empty");
+    expect(ledger.provenance("empty")).toEqual({ memories: [], complete: true });
+  });
+
+  it("reads every unknown run as unknown once a dropped run's marker gave way", () => {
+    const ledger = new CodingRunMemoryLedger();
+    for (let run = 0; run < 1024; run += 1) {
+      ledger.record(`dropped-${String(run)}`, scopes, ids(1), "start");
+      ledger.forget(`dropped-${String(run)}`);
+    }
+    expect(ledger.provenance("never-seen")).toEqual({ memories: [], complete: true });
+    ledger.record("dropped-1024", scopes, ids(1), "start");
+    ledger.forget("dropped-1024");
+    expect(ledger.provenance("dropped-0")).toEqual({ memories: [], complete: false });
+    expect(ledger.provenance("never-seen")).toEqual({ memories: [], complete: false });
+  });
+
+  it("keeps how many runs continued fresh bounded, the oldest giving way", () => {
+    const ledger = new CodingRunMemoryLedger();
+    for (let run = 0; run <= 256; run += 1) ledger.markContinuedFresh(`run-${String(run)}`);
+    expect(ledger.continuedFresh("run-0")).toBe(false);
+    expect(ledger.continuedFresh("run-1")).toBe(true);
+    expect(ledger.continuedFresh("run-256")).toBe(true);
   });
 
   it("drops the least recently used run only past the hard ceiling of 256", () => {

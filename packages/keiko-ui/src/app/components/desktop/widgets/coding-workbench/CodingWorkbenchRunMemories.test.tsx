@@ -35,6 +35,20 @@ describe("CodingWorkbenchRunMemories (MemoriaViva in the Workbench)", () => {
     ).toBeVisible();
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it("says calmly that the run continued with fresh context, also with no memory listed", async () => {
+    const notice =
+      "This task continues with fresh context: a memory the earlier session used was forgotten, changed or is not used in this run.";
+    const alone = render(<RunMemoriesView memories={[]} freshContext />);
+    expect(screen.getByRole("status")).toHaveTextContent(notice);
+    expect(await axe(alone.container)).toHaveNoViolations();
+    alone.unmount();
+
+    const { container } = render(<RunMemoriesView memories={MEMORIES} freshContext />);
+    expect(screen.getByRole("status")).toHaveTextContent(notice);
+    expect(screen.getByText("Memories used (2)")).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });
 
 describe("runMemoriesRefreshSignal", () => {

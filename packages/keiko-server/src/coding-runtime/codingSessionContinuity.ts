@@ -1,5 +1,7 @@
 import { join } from "node:path";
 
+import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
+
 import { causeChain, keikoStackFrames, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   activityLogEvent,
@@ -10,10 +12,15 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   createRetainedSessionStore,
+  RETAINED_MEMORY_PROVENANCE_MAX,
   retainedSessionKey,
+  type RetainedMemoryProvenance,
+  type RetainedMemoryUse,
   type RetainedSessionStore,
   type RetentionAuditCheck,
 } from "./opencodeSessionRetention.js";
+
+export type { RetainedMemoryProvenance, RetainedMemoryUse } from "./opencodeSessionRetention.js";
 
 /**
  * Native session continuity of the Coding Workbench (S02/S03, #3904, ADR-0137 D10).
@@ -74,7 +81,9 @@ export type ContinuityReason =
   | "scratch-session-failed"
   | "fork-boundary-unresolved"
   | "fork-failed"
-  | "move-failed";
+  | "move-failed"
+  | "memory-withdrawn"
+  | "memory-provenance-unknown";
 
 export type ContinuityOutcome =
   /** The run has a fresh session; the task's history context applies as before. */
@@ -82,9 +91,65 @@ export type ContinuityOutcome =
   | { readonly kind: "resumed" }
   | { readonly kind: "forked" };
 
+export const NO_MEMORY_PROVENANCE: RetainedMemoryProvenance = Object.freeze({
+  memories: [],
+  complete: true,
+});
+
+const UNKNOWN_MEMORY_PROVENANCE: RetainedMemoryProvenance = Object.freeze({
+  memories: [],
+  complete: false,
+});
+
+/** What Memory tells continuity: what a run received, and whether that text may continue. */
+export interface SessionMemoryContinuity {
+  /** The memory text a run received, as far as Keiko can name it. */
+  readonly provenanceOf: (runId: string) => RetainedMemoryProvenance;
+  /** Every memory still reads, unchanged and valid, within these scopes, with Memory switched on. */
+  readonly holds: (
+    memories: readonly RetainedMemoryUse[],
+    scopes: readonly MemoryScope[],
+  ) => boolean;
+  /** The run continues with a fresh session because earlier memory text could not continue. */
+  readonly continuedFresh: (runId: string) => void;
+}
+
+/** Both sessions' memories; an incomplete side, or more than the bound, makes the whole unknown. */
+export function mergedMemoryProvenance(
+  first: RetainedMemoryProvenance,
+  second: RetainedMemoryProvenance,
+): RetainedMemoryProvenance {
+  if (!first.complete || !second.complete) return UNKNOWN_MEMORY_PROVENANCE;
+  const byUse = new Map<string, RetainedMemoryUse>();
+  for (const use of [...first.memories, ...second.memories]) {
+    byUse.set(`${use.memoryId}\u0000${use.bodySha256}`, use);
+  }
+  if (byUse.size > RETAINED_MEMORY_PROVENANCE_MAX) return UNKNOWN_MEMORY_PROVENANCE;
+  return { memories: [...byUse.values()], complete: true };
+}
+
+/**
+ * Why a retained session may not continue for a run that may use memory in `scopes` (none when
+ * the run may not use memory): its memory text is unknown, or no longer holds.
+ */
+export function memoryContinuationRefusal(
+  memory: SessionMemoryContinuity | undefined,
+  provenance: RetainedMemoryProvenance | undefined,
+  scopes: readonly MemoryScope[],
+): "memory-withdrawn" | "memory-provenance-unknown" | undefined {
+  if (provenance?.complete !== true) return "memory-provenance-unknown";
+  if (provenance.memories.length === 0) return undefined;
+  if (memory === undefined || scopes.length === 0) return "memory-withdrawn";
+  return memory.holds(provenance.memories, scopes) ? undefined : "memory-withdrawn";
+}
+
 export interface CodingSessionContinuity {
   /** Absent when retention is switched off; every continuation then falls back to a fresh run. */
   readonly store: RetainedSessionStore | undefined;
+  /** Memory's side of continuity; absent while the server has no memory vault. */
+  readonly memory: () => SessionMemoryContinuity | undefined;
+  /** Binds Memory once the server's memory port exists. */
+  useMemory(memory: SessionMemoryContinuity | undefined): void;
   /** The Coding History task a run belongs to, once its history was begun. */
   readonly taskOfRun: (runId: string) => string | undefined;
   declare(runId: string, intent: ContinuityIntent): void;
@@ -108,6 +173,7 @@ export function createCodingSessionContinuity(
 ): CodingSessionContinuity {
   const intents = new Map<string, ContinuityIntent>();
   const outcomes = new Map<string, ContinuityOutcome>();
+  let memory: SessionMemoryContinuity | undefined;
   const bounded = <Value>(table: Map<string, Value>, runId: string, value: Value): void => {
     table.delete(runId);
     table.set(runId, value);
@@ -118,6 +184,10 @@ export function createCodingSessionContinuity(
   };
   return {
     store: input.store,
+    memory: () => memory,
+    useMemory: (bound): void => {
+      memory = bound;
+    },
     taskOfRun: input.taskOfRun,
     declare: (runId, intent): void => {
       bounded(intents, runId, intent);
@@ -270,6 +340,10 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         "fork-boundary-unresolved",
         "fork-failed",
         "move-failed",
+        // #4698 review: the retained session's memory text no longer holds for this run, or Keiko
+        // cannot name it; the run continues with a fresh session.
+        "memory-withdrawn",
+        "memory-provenance-unknown",
       ],
     },
     // A fork continued a task retained in the workspace its run's own one was provisioned from,

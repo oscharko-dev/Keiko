@@ -71,6 +71,7 @@ import type {
   UpdatePortableTarget,
   CodingWorkbenchActionClass,
   McpServerDefinition,
+  MemoryScope,
   VerificationKind,
 } from "@oscharko-dev/keiko-contracts";
 import type { McpRemoteOAuth } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -747,6 +748,11 @@ export interface OpenCodeRuntimeCompositionInput {
    * or a server the run selected under that name (`configured`, ordinary rows). Absent: `managed`.
    */
   readonly memoryRecallRows?: "managed" | "configured" | undefined;
+  /**
+   * The scopes the run may use memory in, as its start decided (none when it may not): a retained
+   * session's memory text continues only if it still holds within them (#4698 review).
+   */
+  readonly memoryContinuationScopes?: readonly MemoryScope[] | undefined;
   /** The platform deciding whether a local MCP server has an env-scrubbing launcher; default this process's. */
   readonly mcpPlatform?: NodeJS.Platform | undefined;
   readonly portable: VerifiedPortableInput;
@@ -2448,6 +2454,9 @@ function retainOnDispose(
       workspaceRoot: run.workspaceRoot,
       sessionId: run.sessionId,
       mode: run.mode,
+      ...(run.continuation === undefined
+        ? {}
+        : { inheritedMemoryProvenance: run.continuation.memoryProvenance }),
     },
     settlement?.terminalStatus,
   );
@@ -2924,6 +2933,7 @@ function continuationContext(
       : { continuationRouteDigest: input.contextGeometry.continuationRouteDigest }),
     activityLog: input.activityLog,
     ...(continuity.forkSource === undefined ? {} : { forkSource: continuity.forkSource }),
+    memoryScopes: input.memoryContinuationScopes ?? [],
   };
 }
 

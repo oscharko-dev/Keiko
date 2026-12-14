@@ -925,12 +925,19 @@ export interface CodingWorkbenchRunMemoriesChannelPayload {
   readonly memories?: readonly CodingWorkbenchRunMemoryEntry[] | undefined;
   /** True when the run used more memories than the list keeps: the list is not the whole count. */
   readonly partial?: true | undefined;
+  /**
+   * True when the run continued its task with a fresh session because memory text the earlier
+   * session held was forgotten, changed or is no longer allowed for this run (#4698 review).
+   */
+  readonly freshContext?: true | undefined;
 }
 
 /** The memories a run used as the server reads them now, and whether the list is cut. */
 export interface CodingWorkbenchRunMemoriesUsed {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial: boolean;
+  /** The run continued with a fresh session because earlier memory text could not continue. */
+  readonly freshContext?: boolean | undefined;
 }
 
 /** The managed MCP server through which a run recalls MemoriaViva mid-run. */
@@ -971,20 +978,29 @@ export function parseCodingWorkbenchRunMemoriesChannelPayload(
 function unpairedRunMemoriesPayload(
   payload: Record<string, unknown>,
 ): CodingWorkbenchRunMemoriesChannelPayload | undefined {
-  return payload.memories === undefined && payload.partial === undefined
+  return payload.memories === undefined &&
+    payload.partial === undefined &&
+    payload.freshContext === undefined
     ? { session: "unpaired" }
     : undefined;
+}
+
+function absentOrTrue(flag: unknown): boolean {
+  return flag === undefined || flag === true;
 }
 
 // `partial` is only ever `true`, and only beside a list it qualifies.
 function activeRunMemoriesPayload(
   payload: Record<string, unknown>,
 ): CodingWorkbenchRunMemoriesChannelPayload | undefined {
-  const { memories, partial } = payload;
-  if (partial !== undefined && partial !== true) return undefined;
-  if (memories === undefined) return partial === undefined ? { session: "active" } : undefined;
+  const { memories, partial, freshContext } = payload;
+  if (!absentOrTrue(partial) || !absentOrTrue(freshContext)) return undefined;
+  const fresh = freshContext === true ? { freshContext: true as const } : {};
+  if (memories === undefined) {
+    return partial === undefined ? { session: "active", ...fresh } : undefined;
+  }
   if (!Array.isArray(memories) || !memories.every(isRunMemoryEntry)) return undefined;
-  return { session: "active", memories, ...(partial === true ? { partial: true } : {}) };
+  return { session: "active", memories, ...(partial === true ? { partial: true } : {}), ...fresh };
 }
 
 const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;

@@ -1853,6 +1853,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Lauf hat mehr Erinnerungen genutzt, als diese Liste festhält; hier stehen die ersten {count}.",
   "codingWorkbench.memories.viaStart": "Zum Start",
   "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
+  "codingWorkbench.memories.freshContext":
+    "Diese Aufgabe läuft mit frischem Kontext weiter: Eine Erinnerung aus der vorherigen Sitzung wurde vergessen, geändert oder wird in diesem Lauf nicht genutzt.",
   "codingWorkbench.mcp.status.connected": "Verbunden",
   "codingWorkbench.mcp.status.needsAuthorization": "Autorisierung erforderlich",
   "codingWorkbench.mcp.status.failed": "Nicht verbunden",

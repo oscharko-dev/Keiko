@@ -92,7 +92,8 @@ export const RETAINED_SESSION_LIMITS: RetainedSessionLimits = Object.freeze({
   maxEntries: 32,
   /** An entry older than this is removed unread. */
   maxAgeMs: 14 * 24 * 60 * 60 * 1000,
-  maxManifestBytes: 4096,
+  /** Room for a session's memory provenance (#4698 review): 128 ids of up to 256 characters. */
+  maxManifestBytes: 64 * 1024,
   maxMessages: 3000,
 });
 
@@ -170,6 +171,28 @@ export interface RetainedSessionBinding {
  */
 export type RetainedScheduleModes = Readonly<Record<string, CodingWorkbenchMode>>;
 
+/** One memory whose text a retained session may hold: its id and the digest of the body it got. */
+export interface RetainedMemoryUse {
+  readonly memoryId: string;
+  readonly bodySha256: string;
+}
+
+/**
+ * Which memory text a retained session may hold (#4698 review). OpenCode replays a session's earlier
+ * tool results and context to the model, and its history cannot be scrubbed through public
+ * surfaces, so a session whose memory text no longer holds never continues: the run falls back to a
+ * fresh session. `complete: false` means Keiko cannot name every such memory, which never continues
+ * either; an entry retained before this record existed reads as that.
+ */
+export interface RetainedMemoryProvenance {
+  readonly memories: readonly RetainedMemoryUse[];
+  readonly complete: boolean;
+}
+
+/** A session holds at most this many named memories; beyond it its provenance is incomplete. */
+export const RETAINED_MEMORY_PROVENANCE_MAX = 128;
+const MEMORY_ID_MAX_CHARS = 256;
+
 export interface RetainedSessionManifest extends RetainedSessionBinding {
   readonly schemaVersion: typeof MANIFEST_SCHEMA_VERSION;
   readonly sessionId: string;
@@ -180,6 +203,8 @@ export interface RetainedSessionManifest extends RetainedSessionBinding {
   readonly retainedByRunId?: string | undefined;
   /** Absent when the session holds no schedule. */
   readonly scheduleModes?: RetainedScheduleModes | undefined;
+  /** The memory text the session may hold; absent on an entry retained before it was recorded. */
+  readonly memoryProvenance?: RetainedMemoryProvenance | undefined;
 }
 
 export type RetainResult =
@@ -209,6 +234,8 @@ export type CheckoutResult =
       readonly ageMs: number;
       /** Present when the session was retained at its fork source's location, not the asker's. */
       readonly sourceDirectory?: string;
+      /** The memory text the session may hold; absent when the entry never recorded it. */
+      readonly memoryProvenance?: RetainedMemoryProvenance;
     }
   | {
       readonly ok: false;
@@ -250,6 +277,8 @@ export interface RetainedSessionStore {
      * it, and a schedule it held keeps the narrower of the two. Absent records the narrowest mode.
      */
     readonly scheduleConsentMode?: CodingWorkbenchMode | undefined;
+    /** The memory text the session may hold; absent records it as unknown. */
+    readonly memoryProvenance?: RetainedMemoryProvenance | undefined;
   }): RetainResult;
   /**
    * Validates the task's entry against the run that asks for it and, when it matches, places a
@@ -560,16 +589,7 @@ class Store {
     }
     const consent = input.scheduleConsentMode ?? "governed-assist";
     const scheduleModes = consentLedger(database, previousModes, consent, consent);
-    const manifest: RetainedSessionManifest = {
-      schemaVersion: MANIFEST_SCHEMA_VERSION,
-      ...input.binding,
-      sessionId: input.sessionId,
-      databaseBytes: hashed.bytes,
-      databaseSha256: hashed.sha256,
-      retainedAtMs: this.now(),
-      ...(input.retainedByRunId === undefined ? {} : { retainedByRunId: input.retainedByRunId }),
-      ...(scheduleModes === undefined ? {} : { scheduleModes }),
-    };
+    const manifest = manifestOf(input, hashed, this.now(), scheduleModes);
     writeFileSync(join(staging, MANIFEST_FILE), JSON.stringify(manifest), { mode: 0o600 });
     this.protectPrivatePath(join(staging, MANIFEST_FILE));
     return {
@@ -633,6 +653,9 @@ class Store {
       messageCount: verdict.messageCount,
       ageMs: Math.max(0, this.now() - manifest.retainedAtMs),
       ...(relocated === undefined ? {} : { sourceDirectory: relocated.directory }),
+      ...(manifest.memoryProvenance === undefined
+        ? {}
+        : { memoryProvenance: manifest.memoryProvenance }),
     };
   }
 
@@ -833,6 +856,25 @@ function compareKeys(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
+function manifestOf(
+  input: Parameters<RetainedSessionStore["retain"]>[0],
+  hashed: { readonly bytes: number; readonly sha256: string },
+  retainedAtMs: number,
+  scheduleModes: RetainedScheduleModes | undefined,
+): RetainedSessionManifest {
+  return {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    ...input.binding,
+    sessionId: input.sessionId,
+    databaseBytes: hashed.bytes,
+    databaseSha256: hashed.sha256,
+    retainedAtMs,
+    ...(input.retainedByRunId === undefined ? {} : { retainedByRunId: input.retainedByRunId }),
+    ...(scheduleModes === undefined ? {} : { scheduleModes }),
+    ...(input.memoryProvenance === undefined ? {} : { memoryProvenance: input.memoryProvenance }),
+  };
+}
+
 function parseManifest(value: unknown): RetainedSessionManifest | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const keys = Object.keys(value)
@@ -844,14 +886,50 @@ function parseManifest(value: unknown): RetainedSessionManifest | undefined {
   const candidate = value as RetainedSessionManifest;
   return validBinding(candidate) &&
     validManifestEvidence(candidate) &&
-    validRetentionRunId(candidate.retainedByRunId) &&
-    validScheduleModes(candidate.scheduleModes)
+    validOptionalFields(candidate)
     ? candidate
     : undefined;
 }
 
+function validOptionalFields(candidate: RetainedSessionManifest): boolean {
+  return (
+    validRetentionRunId(candidate.retainedByRunId) &&
+    validScheduleModes(candidate.scheduleModes) &&
+    validMemoryProvenance(candidate.memoryProvenance)
+  );
+}
+
+/** Exactly `{ complete, memories }`, each use exactly `{ bodySha256, memoryId }`, within the bound. */
+function validMemoryProvenance(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const provenance = value as Record<string, unknown>;
+  const { memories, complete } = provenance;
+  return (
+    Object.keys(provenance).length === 2 &&
+    typeof complete === "boolean" &&
+    Array.isArray(memories) &&
+    memories.length <= RETAINED_MEMORY_PROVENANCE_MAX &&
+    memories.every(validMemoryUse)
+  );
+}
+
+function validMemoryUse(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const use = value as Record<string, unknown>;
+  return (
+    Object.keys(use).length === 2 &&
+    typeof use.memoryId === "string" &&
+    use.memoryId.length > 0 &&
+    use.memoryId.length <= MEMORY_ID_MAX_CHARS &&
+    typeof use.bodySha256 === "string" &&
+    SHA256.test(use.bodySha256)
+  );
+}
+
 const OPTIONAL_MANIFEST_KEYS = new Set([
   "continuationRouteDigest",
+  "memoryProvenance",
   "retainedByRunId",
   "scheduleModes",
 ]);

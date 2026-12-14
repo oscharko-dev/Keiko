@@ -2,14 +2,19 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
 import { isCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 
 import {
+  memoryContinuationRefusal,
+  mergedMemoryProvenance,
+  NO_MEMORY_PROVENANCE,
   recordSessionContinuity,
   type CodingSessionContinuity,
   type ContinuityIntent,
   type ContinuityReason,
   type ForkBoundary,
+  type RetainedMemoryProvenance,
   type SessionContinuityRecord,
 } from "./codingSessionContinuity.js";
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
@@ -51,6 +56,11 @@ export interface SessionContinuationContext {
    * only a task retained in the run's own workspace.
    */
   readonly forkSource?: (() => RetainedSessionSource | undefined) | undefined;
+  /**
+   * The scopes the run may use memory in, as its start decided; none when it may not. A retained
+   * session's memory text continues only if it still holds within them (#4698 review).
+   */
+  readonly memoryScopes?: readonly MemoryScope[] | undefined;
 }
 
 export interface ContinuedRunLocation {
@@ -73,6 +83,8 @@ export interface RunContinuation {
   baselineIds?: ReadonlySet<string> | undefined;
   /** The fork source's location, where the retained session still is until it is moved. */
   readonly sourceDirectory?: string | undefined;
+  /** The memory text the seeded database holds, admitted for this run; carried into its retain. */
+  readonly memoryProvenance: RetainedMemoryProvenance;
 }
 
 const BENIGN_REASONS: ReadonlySet<ContinuityReason> = new Set([
@@ -80,6 +92,8 @@ const BENIGN_REASONS: ReadonlySet<ContinuityReason> = new Set([
   "disabled",
   "not-native-profile",
   "no-retained-state",
+  "memory-withdrawn",
+  "memory-provenance-unknown",
 ]);
 
 export function runtimeDatabasePath(runRoot: string): string {
@@ -165,6 +179,8 @@ export function seedContinuation(
     recordFallBack(context, location, intent, checkout.reason);
     return undefined;
   }
+  const memoryProvenance = continuableMemory(context, location, intent, checkout.memoryProvenance);
+  if (memoryProvenance === undefined) return undefined;
   try {
     holdRetainedSchedules(runtimeDatabasePath(location.runRoot), intent);
   } catch (error) {
@@ -182,7 +198,30 @@ export function seedContinuation(
     messageCount,
     ageMs,
     ...(sourceDirectory === undefined ? {} : { sourceDirectory }),
+    memoryProvenance,
   };
+}
+
+/**
+ * OpenCode sends a session's earlier tool results and context to the model again, and its history
+ * cannot be scrubbed through public surfaces. So a retained session whose memory text no longer
+ * holds for this run (forgotten, edited, expired, moved, Memory off or not chosen for this run), or
+ * whose memory text Keiko cannot name, is not continued: the copy is removed and the run starts with
+ * a fresh session and the task's history context, and the person is told why (#4698 review).
+ */
+function continuableMemory(
+  context: SessionContinuationContext,
+  location: ContinuedRunLocation,
+  intent: ContinuityIntent,
+  provenance: RetainedMemoryProvenance | undefined,
+): RetainedMemoryProvenance | undefined {
+  const memory = context.service.memory();
+  const refusal = memoryContinuationRefusal(memory, provenance, context.memoryScopes ?? []);
+  if (refusal === undefined && provenance !== undefined) return provenance;
+  rmSync(runtimeDatabasePath(location.runRoot), { force: true });
+  memory?.continuedFresh(location.runId);
+  recordFallBack(context, location, intent, refusal ?? "memory-provenance-unknown");
+  return undefined;
 }
 
 /**
@@ -531,6 +570,8 @@ export interface SettledContinuedRun {
   readonly sessionId: string | undefined;
   /** The run's effective mode when it settled: the consent its new schedules are recorded with. */
   readonly mode?: string | undefined;
+  /** The memory text the run's seeded database held; absent when the run started fresh. */
+  readonly inheritedMemoryProvenance?: RetainedMemoryProvenance | undefined;
 }
 
 /**
@@ -564,6 +605,18 @@ export function retainSettledRun(
     outcome: "skipped",
     reason: reason ?? "no-task",
   });
+}
+
+/**
+ * The memory text the retained session may hold: what its seeded database held and what this run
+ * received. Without a memory vault no memory text can have reached the run.
+ */
+function retainedMemoryProvenance(
+  context: SessionContinuationContext,
+  run: SettledContinuedRun,
+): RetainedMemoryProvenance {
+  const received = context.service.memory()?.provenanceOf(run.runId) ?? NO_MEMORY_PROVENANCE;
+  return mergedMemoryProvenance(run.inheritedMemoryProvenance ?? NO_MEMORY_PROVENANCE, received);
 }
 
 /** Removes a task's entry; a removal that fails is one `failed` line, never a failed disposal. */
@@ -603,6 +656,27 @@ function skipReason(
   return taskId === undefined ? "no-task" : undefined;
 }
 
+/** What a settled run hands the store: its binding, its database and the memory text it holds. */
+function retainInput(
+  context: SessionContinuationContext,
+  run: SettledContinuedRun,
+  taskId: string,
+): Parameters<NonNullable<CodingSessionContinuity["store"]>["retain"]>[0] {
+  return {
+    binding: bindingOf(
+      context,
+      { runId: run.runId, runRoot: run.runRoot, workspaceRoot: run.workspaceRoot },
+      taskId,
+    ),
+    sessionId: run.sessionId ?? "",
+    directory: run.workspaceRoot,
+    sourceDatabase: runtimeDatabasePath(run.runRoot),
+    retainedByRunId: run.runId,
+    ...(isCodingWorkbenchMode(run.mode) ? { scheduleConsentMode: run.mode } : {}),
+    memoryProvenance: retainedMemoryProvenance(context, run),
+  };
+}
+
 function attemptRetain(
   context: SessionContinuationContext,
   store: NonNullable<CodingSessionContinuity["store"]>,
@@ -611,18 +685,7 @@ function attemptRetain(
   line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
 ): void {
   try {
-    const result = store.retain({
-      binding: bindingOf(
-        context,
-        { runId: run.runId, runRoot: run.runRoot, workspaceRoot: run.workspaceRoot },
-        taskId,
-      ),
-      sessionId: run.sessionId ?? "",
-      directory: run.workspaceRoot,
-      sourceDatabase: runtimeDatabasePath(run.runRoot),
-      retainedByRunId: run.runId,
-      ...(isCodingWorkbenchMode(run.mode) ? { scheduleConsentMode: run.mode } : {}),
-    });
+    const result = store.retain(retainInput(context, run, taskId));
     if (result.ok) {
       recordSessionContinuity(context.activityLog, {
         ...line,

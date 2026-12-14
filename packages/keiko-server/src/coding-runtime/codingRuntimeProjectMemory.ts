@@ -12,6 +12,11 @@ import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
+import {
+  NO_MEMORY_PROVENANCE,
+  type RetainedMemoryProvenance,
+  type RetainedMemoryUse,
+} from "./codingSessionContinuity.js";
 import type {
   CodingRuntimeProjectMemoryContext,
   CodingRuntimeProjectMemoryPort,
@@ -34,6 +39,8 @@ const RUN_LEDGER_RUNS_HARD_MAX = 256;
 // run as live; this bounds how many such ids are kept.
 const RUN_LEDGER_SETTLED_MAX = 256;
 const RUN_LEDGER_MEMORIES_MAX = 200;
+// Ids of runs dropped while they held uses, so their retained session never reads as memory-free.
+const RUN_LEDGER_DROPPED_MAX = 1024;
 const RUN_MEMORY_EXCERPT_CHARS = 280;
 
 /** How a run received one memory: the path, and the digest of the body it received. */
@@ -47,6 +54,8 @@ interface RunMemoryUse {
   readonly scopes: readonly MemoryScope[];
   readonly used: Map<MemoryId, ReceivedMemory>;
   partial: boolean;
+  /** Memory text reached the run that could not be named by its digest (#4698 review). */
+  unnamed: boolean;
 }
 
 /**
@@ -58,19 +67,28 @@ export class CodingRunMemoryLedger {
   readonly #runs = new Map<string, RunMemoryUse>();
   /** Settled run ids in the order they settled; the oldest gives way first. */
   readonly #settled = new Set<string>();
+  /** Runs dropped while they held uses: what they received can no longer be named. */
+  readonly #droppedWithUse = new Set<string>();
+  /** A dropped run gave way beyond the bound: any run the ledger no longer knows is unknown. */
+  #droppedBeyondBound = false;
+  /** Runs that continued with a fresh session because earlier memory text could not continue. */
+  readonly #continuedFresh = new Set<string>();
 
   record(
     runId: string,
     scopes: readonly MemoryScope[],
     received: ReadonlyMap<MemoryId, string>,
     via: CodingWorkbenchRunMemoryVia,
+    unnamed = false,
   ): void {
-    if (received.size === 0) return;
+    if (received.size === 0 && !unnamed) return;
     const run: RunMemoryUse = this.#runs.get(runId) ?? {
       scopes: [...scopes],
       used: new Map<MemoryId, ReceivedMemory>(),
       partial: false,
+      unnamed: false,
     };
+    if (unnamed) run.unnamed = true;
     this.#runs.delete(runId);
     this.#runs.set(runId, run);
     for (const [memoryId, bodySha256] of received) {
@@ -111,6 +129,28 @@ export class CodingRunMemoryLedger {
     return this.#runs.get(runId);
   }
 
+  /**
+   * The memory text the run received, by id and body digest. A run whose list was cut, or that was
+   * dropped while it held uses, cannot name all of it: its provenance is incomplete.
+   */
+  provenance(runId: string): RetainedMemoryProvenance {
+    if (this.#droppedWithUse.has(runId)) return { memories: [], complete: false };
+    const run = this.#runs.get(runId);
+    if (run === undefined) {
+      return this.#droppedBeyondBound ? { memories: [], complete: false } : NO_MEMORY_PROVENANCE;
+    }
+    const memories = [...run.used].map(([memoryId, { bodySha256 }]) => ({ memoryId, bodySha256 }));
+    return { memories, complete: !run.partial && !run.unnamed };
+  }
+
+  markContinuedFresh(runId: string): void {
+    boundedAdd(this.#continuedFresh, runId, RUN_LEDGER_SETTLED_MAX);
+  }
+
+  continuedFresh(runId: string): boolean {
+    return this.#continuedFresh.has(runId);
+  }
+
   #evict(): void {
     while (this.#settled.size > RUN_LEDGER_SETTLED_MAX) {
       const oldestSettled = this.#settled.values().next();
@@ -130,9 +170,30 @@ export class CodingRunMemoryLedger {
   }
 
   #forget(runId: string): void {
+    const run = this.#runs.get(runId);
+    if (run !== undefined && (run.used.size > 0 || run.unnamed)) {
+      // Past the bound the oldest marker gives way, so absence no longer proves "no memory".
+      if (boundedAdd(this.#droppedWithUse, runId, RUN_LEDGER_DROPPED_MAX)) {
+        this.#droppedBeyondBound = true;
+      }
+    }
     this.#runs.delete(runId);
     this.#settled.delete(runId);
   }
+}
+
+/** Adds the id as the newest; the oldest ids give way beyond the bound. True when one gave way. */
+function boundedAdd(ids: Set<string>, runId: string, max: number): boolean {
+  ids.delete(runId);
+  ids.add(runId);
+  let evicted = false;
+  while (ids.size > max) {
+    const oldest = ids.values().next();
+    if (oldest.done === true) break;
+    ids.delete(oldest.value);
+    evicted = true;
+  }
+  return evicted;
 }
 
 export function codingRuntimeProjectMemoryScopes(
@@ -197,7 +258,11 @@ function memoriesUsedInRun(
   runId: string,
 ): CodingWorkbenchRunMemoriesUsed {
   const run = ledger.run(runId);
-  if (input.isEnabled?.() === false || run === undefined) return { memories: [], partial: false };
+  // Body-free and true whatever Memory is now: why this run started without its earlier session.
+  const fresh = ledger.continuedFresh(runId) ? { freshContext: true } : {};
+  if (input.isEnabled?.() === false || run === undefined) {
+    return { memories: [], partial: false, ...fresh };
+  }
   const { scopes } = run;
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
   for (const [memoryId, { via, bodySha256 }] of run.used) {
@@ -209,7 +274,7 @@ function memoriesUsedInRun(
     const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
     entries.push({ memoryId, bodyExcerpt, via });
   }
-  return { memories: entries, partial: run.partial };
+  return { memories: entries, partial: run.partial, ...fresh };
 }
 
 /**
@@ -260,6 +325,10 @@ function withUseReceipt(
           return digest === undefined ? [] : [[memoryId, digest] as const];
         }),
       );
+      // Text that reached the run without a digest (gone between retrieval and digest) is never
+      // credited, but the run's provenance can no longer name all its memory text.
+      const unnamed = received.size < new Set(delivered).size;
+      if (unnamed) used.ledger.record(used.runId, used.scopes, new Map(), used.via, true);
       if (received.size === 0) return;
       used.port.onMemoryUsed?.({
         memoryIds: [...received.keys()],
@@ -319,5 +388,31 @@ export function createCodingRuntimeProjectMemoryPort(
     runForgotten: (runId): void => {
       ledger.forget(runId);
     },
+    sessionContinuity: {
+      provenanceOf: (runId) => ledger.provenance(runId),
+      holds: (memories, scopes) => memoriesStillHold(input, memories, scopes),
+      continuedFresh: (runId): void => {
+        ledger.markContinuedFresh(runId);
+      },
+    },
   };
+}
+
+/**
+ * Whether memory text a retained session holds may reach the model again (#4698 review): Memory is
+ * on, and every memory still reads as accepted, valid now and unchanged within the run's scopes.
+ */
+function memoriesStillHold(
+  input: ProjectMemoryPortInput,
+  memories: readonly RetainedMemoryUse[],
+  scopes: readonly MemoryScope[],
+): boolean {
+  if (input.isEnabled?.() === false) return false;
+  const nowMs = input.now?.() ?? Date.now();
+  return memories.every(({ memoryId, bodySha256 }) => {
+    const record = input.vault.getMemory(memoryId as MemoryId, scopes);
+    if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return false;
+    const { validFrom, validUntil } = record.validity;
+    return validFrom <= nowMs && (validUntil === undefined || validUntil > nowMs);
+  });
 }

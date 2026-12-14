@@ -1165,8 +1165,12 @@ export const handleCodingRuntimeSkills = runChannelProjection(
 export const handleCodingRuntimeMemories = runChannelProjection(
   unpairedCodingWorkbenchRunMemoriesChannelPayload,
   async ({ operations, runId }) => {
-    const { memories, partial } = await operations.memoriesUsed(runId);
-    return { memories, ...(partial ? { partial: true as const } : {}) };
+    const { memories, partial, freshContext } = await operations.memoriesUsed(runId);
+    return {
+      memories,
+      ...(partial ? { partial: true as const } : {}),
+      ...(freshContext === true ? { freshContext: true as const } : {}),
+    };
   },
 );
 

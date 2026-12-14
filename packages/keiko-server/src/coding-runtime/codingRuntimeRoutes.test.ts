@@ -953,6 +953,16 @@ describe("coding runtime routes", () => {
         cut,
       ),
     ).toEqual({ status: 200, body: { session: "active", memories: [entry], partial: true } });
+    const fresh = runtime({ codingAppSessionChannel: session.channel });
+    Object.assign(fresh.codingRuntimeOrchestrator as object, {
+      memoriesUsed: () => ({ memories: [], partial: false, freshContext: true }),
+    });
+    expect(
+      await handleCodingRuntimeMemories(
+        context("", { runId: "run-1" }, route, session.cookie),
+        fresh,
+      ),
+    ).toEqual({ status: 200, body: { session: "active", memories: [], freshContext: true } });
     expect(
       await handleCodingRuntimeMemories(
         context("", { runId: "run-404" }, route, session.cookie),

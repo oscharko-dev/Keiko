@@ -1789,6 +1789,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The run used more memories than this list keeps; these are the first {count}.",
   "codingWorkbench.memories.viaStart": "At the start",
   "codingWorkbench.memories.viaRecall": "Asked during the run",
+  "codingWorkbench.memories.freshContext":
+    "This task continues with fresh context: a memory the earlier session used was forgotten, changed or is not used in this run.",
   "codingWorkbench.mcp.status.connected": "Connected",
   "codingWorkbench.mcp.status.needsAuthorization": "Needs authorization",
   "codingWorkbench.mcp.status.failed": "Not connected",

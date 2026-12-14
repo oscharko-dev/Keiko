@@ -732,6 +732,7 @@ function continuation(sessionId: string, intent: RunContinuation["intent"]): Run
     databaseBytes: 1,
     messageCount: 1,
     ageMs: 0,
+    memoryProvenance: { memories: [], complete: true },
   };
 }
 
