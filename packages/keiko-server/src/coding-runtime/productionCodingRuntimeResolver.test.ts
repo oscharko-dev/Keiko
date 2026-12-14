@@ -1051,6 +1051,11 @@ describe("production coding runtime resolver", () => {
       [["search", "gone"], undefined, "refused"],
       [["search"], { mcpServers: { search: SEARCH_IDENTITY } }, ["search"]],
       [["search"], { mcpServers: { search: "0".repeat(64) } }, "refused"],
+      // A predecessor that recorded nothing proves no server: any server, chosen by name or as
+      // every enabled one, is chosen again with fresh consent; none still starts.
+      [["search"], "unrecorded", "refused"],
+      [undefined, "unrecorded", "refused"],
+      [[], "unrecorded", []],
     ] as const)(
       "admits the MCP servers %j (predecessor %j) as %j",
       (selection, predecessor, admitted) => {
@@ -1480,6 +1485,7 @@ describe("production coding runtime resolver", () => {
         false,
       ],
       ["no recorded identity", { mcpServers: {} }, false],
+      ["a predecessor that recorded nothing", "unrecorded", false],
     ] as const)(
       "lets an administrative Retry keep its grant only for %s",
       (_label, predecessor, admitted) => {
@@ -1526,7 +1532,7 @@ describe("production coding runtime resolver", () => {
       host.launchResolver.resolve({
         ...request,
         jiraPodId: POD,
-        retryPredecessorIdentities: { mcpServers: {} },
+        retryPredecessorIdentities: "unrecorded",
       });
       expect(createRun.mock.calls[0]?.[0].request.jiraPod).toEqual(BOUND);
     });

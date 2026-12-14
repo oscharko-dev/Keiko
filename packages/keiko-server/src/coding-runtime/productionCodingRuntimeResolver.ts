@@ -183,6 +183,7 @@ import {
   retryKeepsJiraAdministration,
   unavailableRunMcpServers,
   type CodingJiraPodResolution,
+  type CodingRunRetryPredecessor,
 } from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
@@ -2479,9 +2480,18 @@ function refuseUnavailableMcpServers(request: ProductionRuntimeBackendInput["req
   const unavailable = unavailableRunMcpServers(
     definitions,
     request.mcpServers,
-    request.retryPredecessorIdentities?.mcpServers,
+    predecessorMcpServers(request.retryPredecessorIdentities),
   );
   if (unavailable.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
+}
+
+/** The predecessor's admitted servers for the one MCP refusal rule; absent for a new start. */
+function predecessorMcpServers(
+  predecessor: CodingRunRetryPredecessor | undefined,
+): Readonly<Record<string, string>> | "unrecorded" | undefined {
+  return predecessor === undefined || predecessor === "unrecorded"
+    ? predecessor
+    : predecessor.mcpServers;
 }
 
 function launchRequest(

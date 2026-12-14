@@ -1,7 +1,11 @@
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
-import type { CodingJiraPodBinding, CodingRunAdmittedIdentities } from "./codingJiraPodBinding.js";
+import type {
+  CodingJiraPodBinding,
+  CodingRunAdmittedIdentities,
+  CodingRunRetryPredecessor,
+} from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type {
   CodingSessionContinuity,
@@ -119,10 +123,11 @@ export interface CodingRuntimeLaunchResolver {
     /**
      * When this start retries a run: what that run was admitted with (#4698 review). A chosen MCP
      * server whose definition differs now is refused (`mcp-server-unavailable`), and a Jira
-     * administration grant for another credential identity is refused (`jira-pod-unavailable`).
-     * Absent for a new start and for a predecessor that recorded none.
+     * administration grant for another credential identity is refused (`pod-changed`).
+     * `"unrecorded"` when the predecessor recorded nothing: it inherits no grant and no server
+     * identity (`CodingRunRetryPredecessor`). Absent only for a new start.
      */
-    readonly retryPredecessorIdentities?: CodingRunAdmittedIdentities | undefined;
+    readonly retryPredecessorIdentities?: CodingRunRetryPredecessor | undefined;
     readonly workspaceId: string;
     readonly workspaceRoot: string;
     readonly serverPrincipal: string;

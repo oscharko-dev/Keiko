@@ -6528,6 +6528,32 @@ describe("CodingRuntimeOrchestrator", () => {
       );
     });
 
+    // #4698 lab audit: a predecessor whose row recorded no admission (NULL `admitted_identities`)
+    // is stated as "unrecorded", never read as "not a Retry", so the launch inherits nothing from
+    // it; a recorded one is handed over as recorded, and a new start states no predecessor.
+    it("states an unrecorded predecessor explicitly and a recorded one as recorded", async () => {
+      const f = await acknowledgedRecovery();
+      expect(f.rows.get("run-1")?.admittedIdentities).toBeUndefined();
+      expect(f.launchResolver.resolve.mock.calls[0]?.[0]).not.toHaveProperty(
+        "retryPredecessorIdentities",
+      );
+
+      await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ retryPredecessorIdentities: "unrecorded" }),
+      );
+
+      const recorded = await acknowledgedRecovery();
+      const identities = { mcpServers: { docs: "a".repeat(64) }, jiraPod: "b".repeat(64) };
+      const row = recorded.rows.get("run-1");
+      if (row === undefined) throw new Error("expected the recovered row");
+      recorded.rows.set("run-1", { ...row, admittedIdentities: identities });
+      await recorded.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+      expect(recorded.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ retryPredecessorIdentities: identities }),
+      );
+    });
+
     it("inherits the predecessor's whole selection when the body states none", async () => {
       const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
 

@@ -109,7 +109,7 @@ import {
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
-import type { CodingRunAdmittedIdentities } from "./codingJiraPodBinding.js";
+import type { CodingRunRetryPredecessor } from "./codingJiraPodBinding.js";
 import {
   DRAFT_DELIVERY_RECOVERY_MAX_PREDECESSORS,
   draftDeliveryLineageRecord,
@@ -6657,11 +6657,13 @@ export class CodingRuntimeOrchestrator {
   }
 
   /** The configured servers the run a Retry continues admitted; a new start has none to keep. */
+  // A Retry always states its predecessor: a row that recorded no admission is `"unrecorded"`,
+  // never read as "not a Retry", so it inherits nothing implicitly (#4698 lab audit).
   private retryPredecessorIdentities(
     recovery: ReleasedRecovery,
-  ): CodingRunAdmittedIdentities | undefined {
+  ): CodingRunRetryPredecessor | undefined {
     if (recovery.continuation !== "retry") return undefined;
-    return this.deps.snapshots.get(recovery.runId)?.admittedIdentities;
+    return this.deps.snapshots.get(recovery.runId)?.admittedIdentities ?? "unrecorded";
   }
 
   private async resolveLaunch(
@@ -6673,7 +6675,7 @@ export class CodingRuntimeOrchestrator {
     correlationId?: string,
     options: {
       readonly preparationSignal?: AbortSignal | undefined;
-      readonly retryPredecessorIdentities?: CodingRunAdmittedIdentities | undefined;
+      readonly retryPredecessorIdentities?: CodingRunRetryPredecessor | undefined;
     } = {},
   ): Promise<
     | { readonly ok: true; readonly launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]> }
@@ -6746,7 +6748,7 @@ export class CodingRuntimeOrchestrator {
       retryPredecessorIdentities,
     }: {
       readonly abandoned: AbortSignal | undefined;
-      readonly retryPredecessorIdentities: CodingRunAdmittedIdentities | undefined;
+      readonly retryPredecessorIdentities: CodingRunRetryPredecessor | undefined;
     },
   ): Parameters<CodingRuntimeLaunchResolver["resolve"]>[0] {
     return {
@@ -7817,8 +7819,8 @@ function abandonedField(abandoned: AbortSignal | undefined): { readonly abandone
   return abandoned === undefined ? {} : { abandoned };
 }
 
-function retryPredecessorIdentitiesField(identities: CodingRunAdmittedIdentities | undefined): {
-  readonly retryPredecessorIdentities?: CodingRunAdmittedIdentities;
+function retryPredecessorIdentitiesField(identities: CodingRunRetryPredecessor | undefined): {
+  readonly retryPredecessorIdentities?: CodingRunRetryPredecessor;
 } {
   return identities === undefined ? {} : { retryPredecessorIdentities: identities };
 }

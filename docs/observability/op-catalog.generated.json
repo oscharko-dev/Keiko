@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "6dbe73381ffa8d70b73838ea0ea40f6e04c0d9ab70f89d78c5af682c9aa48b0a",
+    "catalogDigest": "ff0743d11b18df518d67ef75f6540f6e43644c93c4d72315c4c0531a51e8f7a9",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12291,7 +12291,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1210",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:7584"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:7586"
         ]
       },
       {
@@ -13963,8 +13963,8 @@
         "failureClasses": ["coding-runtime-jira-pod"],
         "proofIds": ["coding-runtime.jira-pod.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:329",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:459"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:346",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:476"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144409,7 +144409,7 @@
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1893",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1894",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144629,7 +144629,7 @@
     {
       "op": "coding-runtime.jira-pod",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:332",
+      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:349",
       "package": "keiko-server"
     },
     {
@@ -144871,7 +144871,7 @@
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2186",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2187",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
