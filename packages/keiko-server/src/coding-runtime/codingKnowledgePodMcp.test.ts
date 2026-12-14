@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodingRuntimeMcpServerNameReservedError } from "./launchFailure.js";
 import { deleteCapsule } from "@oscharko-dev/keiko-local-knowledge";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -112,6 +112,73 @@ describe("Knowledge Pods in a native Coding run", () => {
       const items = inventory.structuredContent?.items as readonly Record<string, unknown>[];
       expect(items).toHaveLength(1);
       expect(inventory.structuredContent).toMatchObject({ outcome: "succeeded" });
+    } finally {
+      await pods.closeRun(RUN);
+    }
+  });
+
+  // #4698 review: a managed tool of a paused run waits at the run's pause gate like a governed
+  // tool; every other message (handshake, listing, cancellation) passes at once.
+  it("holds a tool call of a paused run until Resume and lets listings through", async () => {
+    const f = await unboundPods();
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const [specs] = f.capsuleIds;
+    if (specs === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId: specs }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    let resume: (outcome: "resumed" | "ended") => void = () => undefined;
+    const heldWhilePaused = vi.fn(
+      () =>
+        new Promise<"resumed" | "ended">((resolve) => {
+          resume = resolve;
+        }),
+    );
+    const relay = pods.connections(undefined, binding, authority({ heldWhilePaused }));
+    try {
+      const listed = await invoke(relay, "tools/list", {});
+      expect(listed.tools?.map(({ name }) => name)).toEqual(["knowledge.documents"]);
+      expect(heldWhilePaused).not.toHaveBeenCalled();
+      let settled = false;
+      const call = invoke(relay, "tools/call", {
+        name: "knowledge.documents",
+        arguments: { view: "inventory" },
+      }).finally(() => {
+        settled = true;
+      });
+      await vi.waitFor(() => {
+        expect(heldWhilePaused).toHaveBeenCalledOnce();
+      });
+      expect(settled).toBe(false);
+      resume("resumed");
+      await expect(call).resolves.toMatchObject({
+        structuredContent: { outcome: "succeeded" },
+      });
+    } finally {
+      await pods.closeRun(RUN);
+    }
+  });
+
+  it("refuses a tool call the paused run has no room left to hold", async () => {
+    const f = await unboundPods();
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const [specs] = f.capsuleIds;
+    if (specs === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId: specs }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = pods.connections(
+      undefined,
+      binding,
+      authority({ heldWhilePaused: () => Promise.resolve("full") }),
+    );
+    try {
+      await expect(
+        invoke(relay, "tools/call", {
+          name: "knowledge.documents",
+          arguments: { view: "inventory" },
+        }),
+      ).rejects.toThrow();
     } finally {
       await pods.closeRun(RUN);
     }

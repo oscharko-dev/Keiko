@@ -640,6 +640,12 @@ export interface CodingRuntimeManager {
   declineApproval?(request: CodingRuntimeApprovalDeclineRequest): boolean;
   pause(runId: string): CodingRuntimePauseResult;
   resume(runId: string, requestedMode?: CodingWorkbenchMode): CodingRuntimePauseResult;
+  /**
+   * Keeps the run's paused calls held at its pause gate across a Resume until the returned release
+   * runs (#4698 review): a replacement task interrupts its predecessor before any held call of the
+   * predecessor may go on. Absent for a runtime without a pause gate.
+   */
+  keepPauseHold?(runId: string): () => void;
   stop(runId: string, resultStatus?: CodingRuntimeTerminalStatus): Promise<CodingRuntimeStopResult>;
   /**
    * Ends a settled healthy run without terminating its native runtime (#3904 AC3): every run

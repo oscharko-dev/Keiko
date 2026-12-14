@@ -90,6 +90,11 @@ interface RuntimeOperationCoordinatorDeps {
   ) => Promise<CodingRuntimeOrchestratorResult>;
   readonly settleTask: (runId: string, outcome: CodingRuntimeTaskOutcome) => void;
   /**
+   * Returns a run a refused replacement resumed to its pause (#4698 review), so the paused task's
+   * held calls stay held. A run that is no longer running is left as it is.
+   */
+  readonly repauseAfterRefusedReplacement?: ((runId: string) => void) | undefined;
+  /**
    * The settled run whose runtime is held for the post-completion undo window (#3904 AC3). Only
    * undo and restore, and the counts behind them, are admitted for it.
    */
@@ -375,36 +380,63 @@ export class CodingRuntimeOperationCoordinator {
       if (admitted.delivery !== undefined) {
         return this.deliverFollowUp(runId, operation, admitted, correlationId);
       }
-      const refusedResume = await this.resumeForFollowUp(operation);
-      if (refusedResume !== undefined) return refusedResume;
-      const live = this.deps.current() ?? operation.current;
-      const dispatched = await this.dispatchFollowUp(
-        runId,
-        operation,
-        live,
-        admitted,
-        correlationId,
-      );
-      if (!dispatched.result.ok) {
-        settleGenerationReservation(dispatched.generation, false);
-        operation.reservation.release();
-        return failure(followUpDispatchRefusal(dispatched.result));
-      }
-      settleGenerationReservation(dispatched.generation, true);
-      const acceptedAgent = operation.value.agent;
-      if (isCodingWorkbenchAgent(acceptedAgent)) this.deps.recordRunAgent?.(runId, acceptedAgent);
-      // Committed at the revision the replacement was dispatched against, not the one it was
-      // admitted at: a resume moved the run N -> N+1 before this advance to N+2, and a record kept at
-      // N would already be evicted by the next admission, dispatching the same requestId twice
-      // (CodeRabbit review, PR #3452).
-      operation.reservation.commit(live.revision);
-      this.observeTaskCompletion(
-        runId,
-        dispatched.result.completion,
-        reservedGeneration(dispatched.generation),
-      );
-      return this.deps.advanceRevision(live, "task-submitted");
+      if (operation.current.state !== "paused")
+        return this.submitTask(runId, operation, admitted, correlationId);
+      return this.replacePausedTask(runId, operation, admitted, correlationId);
     });
+  }
+
+  /**
+   * A follow-up into a pause replaces the paused task (#4698 review): the predecessor's calls stay
+   * held at the run's pause gate while the replacement is validated and the predecessor is
+   * interrupted, so no held call of the old task runs once the run resumes. A refused replacement
+   * returns the run to its pause, leaving the predecessor held as the person left it.
+   */
+  private async replacePausedTask(
+    runId: string,
+    operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
+    admitted: AdmittedFollowUp,
+    correlationId: string | undefined,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const keep = this.deps.manager.keepPauseHold?.(runId);
+    try {
+      const result = await this.submitTask(runId, operation, admitted, correlationId);
+      if (!result.ok) this.deps.repauseAfterRefusedReplacement?.(runId);
+      return result;
+    } finally {
+      keep?.();
+    }
+  }
+
+  private async submitTask(
+    runId: string,
+    operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
+    admitted: AdmittedFollowUp,
+    correlationId: string | undefined,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const refusedResume = await this.resumeForFollowUp(operation);
+    if (refusedResume !== undefined) return refusedResume;
+    const live = this.deps.current() ?? operation.current;
+    const dispatched = await this.dispatchFollowUp(runId, operation, live, admitted, correlationId);
+    if (!dispatched.result.ok) {
+      settleGenerationReservation(dispatched.generation, false);
+      operation.reservation.release();
+      return failure(followUpDispatchRefusal(dispatched.result));
+    }
+    settleGenerationReservation(dispatched.generation, true);
+    const acceptedAgent = operation.value.agent;
+    if (isCodingWorkbenchAgent(acceptedAgent)) this.deps.recordRunAgent?.(runId, acceptedAgent);
+    // Committed at the revision the replacement was dispatched against, not the one it was
+    // admitted at: a resume moved the run N -> N+1 before this advance to N+2, and a record kept at
+    // N would already be evicted by the next admission, dispatching the same requestId twice
+    // (CodeRabbit review, PR #3452).
+    operation.reservation.commit(live.revision);
+    this.observeTaskCompletion(
+      runId,
+      dispatched.result.completion,
+      reservedGeneration(dispatched.generation),
+    );
+    return this.deps.advanceRevision(live, "task-submitted");
   }
 
   // A follow-up into a pause is the operator's own "continue with this": the run resumes first, and

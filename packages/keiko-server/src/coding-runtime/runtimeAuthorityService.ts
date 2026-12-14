@@ -75,7 +75,11 @@ import {
 import { COMMAND_RUN_MAX_DURATION_MS } from "../command-wall-time.js";
 import { verifyRuntimeReapReceipt, type RuntimeReapReceipt } from "./runtimeProcessSupervisor.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
-import { CODING_RUN_PAUSE_HOLD_MAX_MS } from "./codingRunPauseHold.js";
+import {
+  CodingRunPauseGate,
+  type CodingRunPauseCall,
+  type CodingRunPausePass,
+} from "./codingRunPauseHold.js";
 import type { CiRepairBudgetBlockReason } from "./codingRuntimeCiRepairBudgetTypes.js";
 
 // Child tool mutations may only ever run against a RUNNING run; operator admissions (follow-up
@@ -759,8 +763,12 @@ export class CodingRuntimeAuthorityService {
     revision: 0,
     updatedAt: "1970-01-01T00:00:00.000Z",
   };
-  /** Calls held while their run is paused, woken by every state change (`whilePaused`). */
-  private readonly pauseWaiters = new Set<() => void>();
+  /** The ONE pause gate of this authority's run, woken by every state change (#4698 R10). */
+  /** A Resume that keeps the paused calls held until a replacement took over (`keepPauseHold`). */
+  private keptPauseHold: { readonly runId: string; readonly token: symbol } | undefined;
+  private readonly pauseGate = new CodingRunPauseGate(
+    () => this.activityLog ?? processServerLogSink(),
+  );
 
   private get runtimeState(): CodingWorkbenchRuntimeState {
     return this.heldRuntimeState;
@@ -769,7 +777,7 @@ export class CodingRuntimeAuthorityService {
   // Every state change passes here, so a call held in a pause wakes on Resume, Stop or any exit.
   private set runtimeState(next: CodingWorkbenchRuntimeState) {
     this.heldRuntimeState = next;
-    for (const wake of this.pauseWaiters) wake();
+    this.pauseGate.wake();
   }
 
   public constructor(
@@ -1190,76 +1198,61 @@ export class CodingRuntimeAuthorityService {
   }
 
   /**
-   * The ONE pause hold for a run's model and tool calls (#4698 R10). A call whose capability names
-   * the active run while that run is paused waits here, booking nothing, until the run leaves the
-   * pause. Answers `not-held` when the run was not paused (or the capability is unknown), `resumed`
-   * when the run is running again, so the ordinary admission that follows decides, and `ended`
-   * when the pause ended any other way (Stop, a terminal state, the run released, the caller left):
-   * the caller then refuses the call without counting it as a failed turn. A pause is the
-   * person's choice, never a failure.
+   * The ONE pause gate for a run's work (#4698 R10 and review): every new model call, governed
+   * tool call and managed MCP invocation enters it before its body is read and waits there while
+   * the run is paused, booking nothing. Resume lets the call go on through its ordinary admission;
+   * Stop, a terminal state, the run released, its time limit or the caller leaving ends it, and the
+   * caller then answers an interruption, never a failed turn. A pause is the person's choice, never
+   * a failure. Answers `undefined` when the capability names no live run of this authority.
    */
-  public async whilePaused(
+  public enterPause(
     capability: string,
-    signal: AbortSignal,
+    call: CodingRunPauseCall,
     now: () => number = Date.now,
-  ): Promise<"not-held" | "resumed" | "ended"> {
+  ): CodingRunPausePass | "full" | undefined {
     const authenticated = this.capabilities.authenticate(capability, now());
-    if (!authenticated.ok) return "not-held";
+    if (!authenticated.ok) return undefined;
     const { runId } = authenticated.binding;
     // The run's own time limit bounds the hold: a pause never extends the authority the person
-    // accepted, so the hold ends when the run's envelope runs out (`CODING_RUN_PAUSE_HOLD_MAX_MS`).
-    const held = (): boolean =>
-      !signal.aborted &&
-      this.runtimeState.state === "paused" &&
-      this.runtimeState.runId === runId &&
-      !this.envelopeDurationExhausted(runId, now()) &&
-      this.capabilities.authenticate(capability, now()).ok;
-    if (!held()) return "not-held";
-    await this.heldUntilWoken(held, signal, this.runtimeDeadline(runId), now);
-    return !signal.aborted &&
-      this.runtimeState.state === "running" &&
-      this.runtimeState.runId === runId
-      ? "resumed"
-      : "ended";
+    // accepted, so the hold ends when the run's envelope runs out.
+    return this.pauseGate.enter(
+      runId,
+      {
+        holds: () =>
+          (this.runtimeState.state === "paused" || this.keptPauseHold?.runId === runId) &&
+          this.runtimeState.runId === runId &&
+          !this.envelopeDurationExhausted(runId, now()) &&
+          this.capabilities.authenticate(capability, now()).ok,
+        resumed: () => this.runtimeState.state === "running" && this.runtimeState.runId === runId,
+        deadlineMs: this.runtimeDeadline(runId),
+        now,
+      },
+      call,
+    );
   }
 
-  private heldUntilWoken(
-    held: () => boolean,
-    signal: AbortSignal,
-    deadlineMs: number | undefined,
-    now: () => number,
-  ): Promise<void> {
-    return new Promise<void>((resolve) => {
-      const timer: { deadline?: NodeJS.Timeout } = {};
-      const release = (): void => {
-        this.pauseWaiters.delete(wake);
-        signal.removeEventListener("abort", wake);
-        clearTimeout(timer.deadline);
-        resolve();
-      };
-      const wake = (): void => {
-        if (!held()) release();
-      };
-      // The run's deadline ends the hold outright (a timer may fire a moment early); a run without
-      // a recorded deadline is still held no longer than the longest run may live.
-      timer.deadline = setTimeout(
-        release,
-        Math.max(0, (deadlineMs ?? now() + CODING_RUN_PAUSE_HOLD_MAX_MS) - now()),
-      );
-      timer.deadline.unref();
-      this.pauseWaiters.add(wake);
-      signal.addEventListener("abort", wake, { once: true });
-    });
+  /**
+   * Keeps this run's calls held at its pause gate across a Resume until the returned release runs
+   * (#4698 review): a replacement task interrupts its predecessor first. Idempotent release.
+   */
+  public keepPauseHold(runId: string): () => void {
+    const token = Symbol("pause-hold");
+    this.keptPauseHold = { runId, token };
+    return (): void => {
+      if (this.keptPauseHold?.token !== token) return;
+      this.keptPauseHold = undefined;
+      this.pauseGate.wake();
+    };
   }
 
   /** Wakes every held call so each re-checks its run; the run was released (#4698 R10). */
   public wakeHeldCalls(): void {
-    for (const wake of this.pauseWaiters) wake();
+    this.pauseGate.wake();
   }
 
-  /** How many calls the pause holds now; for the Activity Log and tests. */
+  /** How many calls the pause holds now; for tests. */
   public heldByPause(): number {
-    return this.pauseWaiters.size;
+    return this.pauseGate.held;
   }
 
   /** Server-private lifetime boundary already accepted at minting; never a new grant or TTL. */

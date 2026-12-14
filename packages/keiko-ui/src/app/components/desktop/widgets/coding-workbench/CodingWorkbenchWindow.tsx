@@ -2719,6 +2719,7 @@ function WorkbenchColumns(
               <Timeline
                 active={runIsActive}
                 generating={generatingRunState(state.run.value?.state)}
+                modelHeld={state.run.value?.state === "paused"}
                 events={timeline.events}
                 activity={timeline.activity}
                 questions={questions}

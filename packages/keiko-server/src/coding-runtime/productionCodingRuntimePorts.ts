@@ -444,6 +444,8 @@ function buildProductionRuntimeManager(
       context.lifetimes.manager(request.runId)?.declineApproval?.(request) ?? false,
     pause: (runId) => pauseProductionRuntime(context, runId),
     resume: (runId, requestedMode) => resumeProductionRuntime(context, runId, requestedMode),
+    keepPauseHold: (runId) =>
+      context.lifetimes.authority(runId)?.keepPauseHold(runId) ?? ((): void => undefined),
     stop: (runId, resultStatus) => stopProductionRuntime(runs, context, runId, resultStatus),
     hold: (runId, resultStatus) => holdProductionRuntime(runs, context, runId, resultStatus),
     takeover: (runId) => settleProductionRuntime(context, runId, "takeover"),

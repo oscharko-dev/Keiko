@@ -114,6 +114,12 @@ import {
   type OpenCodeToolProfile,
   type OpenCodeGatewayHandlerCoverage,
 } from "./coding-runtime/opencodeToolSchemas.js";
+import {
+  pauseEndedSettled,
+  requestDisconnect,
+  type CodingRunPauseEnter,
+  type CodingRunPausePass,
+} from "./coding-runtime/codingRunPauseHold.js";
 import type { OpenCodeOptionalToolName } from "./coding-runtime/opencodeLaunchProfile.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
@@ -599,6 +605,8 @@ type CodingSidecarGatewayRejectionReason =
   | "spend-pricing-unavailable"
   | "spend-budget-exceeded"
   | "skill-unavailable"
+  | "pause-ended"
+  | "pause-busy"
   | "unclassified-rejection";
 
 const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
@@ -649,6 +657,8 @@ const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
         "spend-pricing-unavailable",
         "spend-budget-exceeded",
         "skill-unavailable",
+        "pause-ended",
+        "pause-busy",
         "unclassified-rejection",
       ],
     },
@@ -1033,29 +1043,31 @@ type GatewayRejectionEvidence = Partial<{
   readonly maxInputMessages: number;
 }>;
 
-function gatewayRejectionErrorKind(
-  reason: CodingSidecarGatewayRejectionReason,
-):
+type GatewayRejectionErrorKind =
   | "invalid-request"
   | "validation-failed"
   | "permission-denied"
   | "authority-denied"
-  | "unavailable" {
-  if (reason === "capability-missing" || reason === "capability-invalid") {
-    return "permission-denied";
-  }
-  if (
-    reason === "origin-not-allowed" ||
-    reason === "runtime-model-call-denied" ||
-    reason === "spend-budget-exceeded" ||
-    reason.startsWith("tool-contract-")
-  ) {
-    return "authority-denied";
-  }
-  if (reason.includes("unavailable") || reason === "spend-ledger-unavailable") {
-    return "unavailable";
-  }
-  return reason === "unclassified-rejection" ? "validation-failed" : "invalid-request";
+  | "unavailable";
+
+const GATEWAY_REJECTION_ERROR_KINDS: ReadonlyMap<string, GatewayRejectionErrorKind> = new Map([
+  ["capability-missing", "permission-denied"],
+  ["capability-invalid", "permission-denied"],
+  ["origin-not-allowed", "authority-denied"],
+  ["runtime-model-call-denied", "authority-denied"],
+  ["pause-ended", "authority-denied"],
+  ["spend-budget-exceeded", "authority-denied"],
+  ["pause-busy", "unavailable"],
+  ["unclassified-rejection", "validation-failed"],
+]);
+
+function gatewayRejectionErrorKind(
+  reason: CodingSidecarGatewayRejectionReason,
+): GatewayRejectionErrorKind {
+  const fixed = GATEWAY_REJECTION_ERROR_KINDS.get(reason);
+  if (fixed !== undefined) return fixed;
+  if (reason.startsWith("tool-contract-")) return "authority-denied";
+  return reason.includes("unavailable") ? "unavailable" : "invalid-request";
 }
 
 /** Body-free: `reason` is closed, `runId` and every `extra` field are counts/ids, never text. */
@@ -2502,12 +2514,11 @@ function budgetValidationError(
   return undefined;
 }
 
-async function readChatCompletionRequest(
-  ctx: RouteContext,
-  maxRequestBytes: number,
+// The body was read once at the route's intake, before the run's pause gate (#4698 review).
+function chatCompletionRequestOf(
+  body: Record<string, unknown> | RouteResult,
   parse: typeof parseChatRequest,
-): Promise<CodingSidecarGatewayChatCompletionRequest | RouteResult> {
-  const body = await readJsonObject(ctx.req, maxRequestBytes);
+): CodingSidecarGatewayChatCompletionRequest | RouteResult {
   if (isRouteResult(body)) {
     return body;
   }
@@ -3221,10 +3232,8 @@ function emitGatewayStreamFailureDiagnostic(
 
 interface RuntimeCapabilityAuthenticator {
   readonly authenticate: (capability: string, audience: "model-gateway" | "tool-facade") => unknown;
-  /** Holds a model call while its run is paused, until Resume or Stop (#4698 R10). */
-  readonly whilePaused?:
-    | ((capability: string, signal: AbortSignal) => Promise<"not-held" | "resumed" | "ended">)
-    | undefined;
+  /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+  readonly enterPause?: CodingRunPauseEnter | undefined;
   /** Admits one model call of the run (liveness and limits other than tokens); books nothing. */
   readonly admitModelCall?:
     ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
@@ -5991,26 +6000,162 @@ export async function handleCodingSidecarGatewayChatCompletions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult | typeof STREAMING> {
-  // KEIKO-0681: fail-closed concurrency bulkhead. Reject with a JSON 429 BEFORE any SSE header,
-  // BEFORE authentication, and BEFORE any upstream connection so a burst of requests cannot fan
-  // out unbounded upstream connections. Defense-in-depth on top of the singleton-run governance
-  // gate in codingRuntimeOrchestrator.ts.
-  if (activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()) {
-    return {
-      status: 429,
-      body: errorBody(
-        "TOO_MANY_CODING_GATEWAY_REQUESTS",
-        "Too many concurrent coding-sidecar gateway requests; retry shortly.",
-        ctx.correlationId,
-      ),
-    };
-  }
-  activeCodingGatewayRequests += 1;
+  // The caller's disconnect is one signal from the route's entry (#4698 review): a sidecar that
+  // left while its body was read is never held or served after Resume.
+  const disconnect = requestDisconnect(ctx.req, ctx.res);
+  const slot: GatewaySlot = { release: acquireGatewaySlot() };
+  let pass: CodingRunPausePass | undefined;
   try {
-    return await runHandleCodingSidecarGatewayChatCompletions(ctx, deps);
+    if (slot.release === undefined) return tooManyGatewayRequests(ctx);
+    const intake = await intakeGatewayRequest(ctx, deps);
+    if (isRouteResult(intake)) return intake;
+    pass = intake.pass;
+    const gated = await passGatewayPause(ctx, intake, slot, disconnect.signal);
+    if (isRouteResult(gated)) return gated;
+    const admitted = gated === "resumed" ? admitGatewayRoute(ctx, deps) : intake;
+    if (isRouteResult(admitted)) return admitted;
+    return await runHandleCodingSidecarGatewayChatCompletions(ctx, deps, admitted, intake.body);
   } finally {
-    activeCodingGatewayRequests -= 1;
+    pass?.release();
+    slot.release?.();
+    disconnect.detach();
   }
+}
+
+// KEIKO-0681: fail-closed concurrency bulkhead. Reject with a JSON 429 BEFORE any SSE header,
+// BEFORE authentication, and BEFORE any upstream connection so a burst of requests cannot fan out
+// unbounded upstream connections. It bounds the intake (authentication and the body read) and the
+// productive dispatch; a call its paused run holds gives its place back while it waits (#4698
+// review), bounded by the run's own pause gate instead.
+interface GatewaySlot {
+  release: (() => void) | undefined;
+}
+
+function acquireGatewaySlot(): (() => void) | undefined {
+  if (activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()) return undefined;
+  activeCodingGatewayRequests += 1;
+  let held = true;
+  return (): void => {
+    if (!held) return;
+    held = false;
+    activeCodingGatewayRequests -= 1;
+  };
+}
+
+function tooManyGatewayRequests(ctx: RouteContext): RouteResult {
+  return {
+    status: 429,
+    headers: { "retry-after": "1" },
+    body: errorBody(
+      "TOO_MANY_CODING_GATEWAY_REQUESTS",
+      "Too many concurrent coding-sidecar gateway requests; retry shortly.",
+      ctx.correlationId,
+    ),
+  };
+}
+
+/** The run, its profile and its continuation route, as admitted now. */
+interface GatewayRouteAdmission {
+  readonly authentication: AuthenticatedGatewayRequest;
+  readonly runProfile: AvailableGatewayProfile;
+}
+
+interface GatewayIntake extends GatewayRouteAdmission {
+  readonly body: Record<string, unknown> | RouteResult;
+  readonly pass: CodingRunPausePass | undefined;
+}
+
+function admitGatewayRoute(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): RouteResult | GatewayRouteAdmission {
+  const authentication = authenticateGatewayRequest(ctx, deps);
+  if (isRouteResult(authentication)) return authentication;
+  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
+  if (!isAvailableGatewayProfile(runProfile))
+    return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
+  const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
+  if (routeRefusal !== undefined) return routeRefusal;
+  return { authentication, runProfile };
+}
+
+// Only an authenticated request is read, and a run's call enters its pause gate BEFORE the body is
+// buffered, so a paused run parks a bounded number of requests (#4698 review).
+async function intakeGatewayRequest(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult | GatewayIntake> {
+  const admitted = admitGatewayRoute(ctx, deps);
+  if (isRouteResult(admitted)) return admitted;
+  const { authentication, runProfile } = admitted;
+  const entered = authentication.runtimeAuthenticated
+    ? runtimeCapabilityAuthenticator(deps)?.enterPause?.(authentication.capability, {
+        kind: "model",
+        correlationId: correlationIdOrUnknown(ctx.correlationId),
+      })
+    : undefined;
+  if (entered === "full") return pauseRefusal(ctx, authentication.runId, "pause-busy");
+  try {
+    const body = await readJsonObject(ctx.req, runProfile.result.runMetadata.maxRequestBytes);
+    return { authentication, runProfile, body, pass: entered };
+  } catch (error) {
+    entered?.release();
+    throw error;
+  }
+}
+
+/**
+ * A model call that reaches a paused run waits for the run to leave the pause, booking nothing and
+ * holding no gateway slot (#4698 R10 and review). Resume sends it back through the whole admission
+ * (the run, its live gateway profile and route); a pause that ends any other way (Stop, the run
+ * gone, the sidecar leaving) ends the call as an interruption, never a failed turn.
+ */
+async function passGatewayPause(
+  ctx: RouteContext,
+  intake: GatewayIntake,
+  slot: GatewaySlot,
+  signal: AbortSignal,
+): Promise<RouteResult | "not-held" | "resumed"> {
+  const { pass } = intake;
+  if (pass?.holdsNow() !== true) return "not-held";
+  slot.release?.();
+  slot.release = undefined;
+  const outcome = await pass.wait(signal);
+  if (outcome === "ended") {
+    await pauseEndedSettled(signal);
+    return pauseRefusal(ctx, intake.authentication.runId, "pause-ended");
+  }
+  slot.release = acquireGatewaySlot();
+  if (slot.release === undefined) return tooManyGatewayRequests(ctx);
+  return outcome === "resumed" ? "resumed" : "not-held";
+}
+
+function pauseRefusal(
+  ctx: RouteContext,
+  runId: string,
+  reason: "pause-ended" | "pause-busy",
+): RouteResult {
+  const answer: RouteResult =
+    reason === "pause-busy"
+      ? {
+          status: 429,
+          headers: { "retry-after": "1" },
+          body: errorBody(
+            "CODING_RUN_PAUSE_BUSY",
+            "The paused run holds its most calls; retry shortly.",
+            ctx.correlationId,
+          ),
+        }
+      : {
+          status: 403,
+          body: errorBody(
+            "CODING_RUN_PAUSE_ENDED",
+            "The run's pause ended without Resume.",
+            ctx.correlationId,
+          ),
+        };
+  logGatewayRejection(ctx, runId, answer.status, reason);
+  return answer;
 }
 
 function logChatRequestRejection(
@@ -6100,43 +6245,40 @@ function validateReasoningContinuation(
   return undefined;
 }
 
-async function readRoutedChatRequest(
-  ctx: RouteContext,
+function routedChatRequest(
+  body: Record<string, unknown> | RouteResult,
   deps: UiHandlerDeps,
   runProfile: AvailableGatewayProfile,
   authentication: AuthenticatedGatewayRequest,
-): Promise<{
+): {
   readonly parsed: CodingSidecarGatewayChatCompletionRequest | RouteResult;
   readonly resolved: AvailableGatewayProfile;
-}> {
+} {
   let resolved = runProfile;
-  const parsed = await readChatCompletionRequest(
-    ctx,
-    runProfile.result.runMetadata.maxRequestBytes,
-    (body) => {
-      resolved = agentModelProfile(
-        deps,
-        { model: typeof body.model === "string" ? body.model : undefined },
-        runProfile,
-        authentication,
-      );
-      return parseChatRequest(
-        body,
-        authentication.runtimeAuthenticated &&
-          requiresReasoningContinuation(resolved.config, resolved.result.modelAlias),
-      );
-    },
-  );
+  const parsed = chatCompletionRequestOf(body, (body) => {
+    resolved = agentModelProfile(
+      deps,
+      { model: typeof body.model === "string" ? body.model : undefined },
+      runProfile,
+      authentication,
+    );
+    return parseChatRequest(
+      body,
+      authentication.runtimeAuthenticated &&
+        requiresReasoningContinuation(resolved.config, resolved.result.modelAlias),
+    );
+  });
   return { parsed, resolved };
 }
 
-async function readValidatedChatRequest(
+function validatedChatRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  runProfile: AvailableGatewayProfile,
-  authentication: AuthenticatedGatewayRequest,
-): Promise<RouteResult | ValidatedChatRequest> {
-  const { parsed, resolved } = await readRoutedChatRequest(ctx, deps, runProfile, authentication);
+  admitted: GatewayRouteAdmission,
+  body: Record<string, unknown> | RouteResult,
+): RouteResult | ValidatedChatRequest {
+  const { runProfile, authentication } = admitted;
+  const { parsed, resolved } = routedChatRequest(body, deps, runProfile, authentication);
   const estimatedPromptTokens = isRouteResult(parsed) ? 0 : promptTokenEstimate(parsed, resolved);
   const validationError = validationErrorForChatRequest(
     parsed,
@@ -6197,15 +6339,11 @@ function validateRunContinuationRoute(
 async function runHandleCodingSidecarGatewayChatCompletions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
+  admitted: GatewayRouteAdmission,
+  body: Record<string, unknown> | RouteResult,
 ): Promise<RouteResult | typeof STREAMING> {
-  const authentication = authenticateGatewayRequest(ctx, deps);
-  if (isRouteResult(authentication)) return authentication;
-  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
-  if (!isAvailableGatewayProfile(runProfile))
-    return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
-  const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
-  if (routeRefusal !== undefined) return routeRefusal;
-  const validated = await readValidatedChatRequest(ctx, deps, runProfile, authentication);
+  const { authentication } = admitted;
+  const validated = validatedChatRequest(ctx, deps, admitted, body);
   if (isRouteResult(validated)) return validated;
   const { parsed, estimatedPromptTokens, resolved } = validated;
   logValidatedRequestBounds(
@@ -6591,62 +6729,6 @@ function executeBudgetedGatewayChat(
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];
   },
-): Promise<RouteResult | typeof STREAMING> {
-  return heldWhilePaused(ctx, deps, authentication.capability).then((held) =>
-    held === "ended"
-      ? endedWhilePaused(ctx, authentication.runId)
-      : admitAndExecuteGatewayChat(
-          ctx,
-          deps,
-          binding,
-          parsed,
-          authentication,
-          estimatedPromptTokens,
-          profile,
-        ),
-  );
-}
-
-/**
- * A model call that reaches a paused run waits for the run to leave the pause, booking nothing
- * (#4698 R10): Resume admits it through the ordinary admission. A pause that ends any other way
- * (Stop, the run gone, the sidecar dropping the request) ends the call without a failed turn.
- */
-async function heldWhilePaused(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  capability: string,
-): Promise<"not-held" | "resumed" | "ended"> {
-  const hold = runtimeCapabilityAuthenticator(deps)?.whilePaused;
-  if (hold === undefined) return "not-held";
-  const client = new AbortController();
-  const abort = (): void => {
-    client.abort();
-  };
-  ctx.res.once("close", abort);
-  try {
-    return await hold(capability, client.signal);
-  } finally {
-    ctx.res.off("close", abort);
-  }
-}
-
-// A call held in a pause that ended without Resume: nothing was admitted or booked, and the
-// refusal is never reported as the run's failed turn.
-function endedWhilePaused(ctx: RouteContext, runId: string): RouteResult {
-  const answer = forbiddenGatewayRequest();
-  logGatewayRejection(ctx, runId, answer.status, "runtime-model-call-denied");
-  return answer;
-}
-
-function admitAndExecuteGatewayChat(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  binding: PinnedGatewayBinding,
-  parsed: CodingSidecarGatewayChatCompletionRequest,
-  authentication: { readonly capability: string; readonly runId: string },
-  estimatedPromptTokens: number,
-  profile: Parameters<typeof executeBudgetedGatewayChat>[6],
 ): Promise<RouteResult | typeof STREAMING> {
   const promptTokenReservation = admitGatewayModelCall(
     deps,

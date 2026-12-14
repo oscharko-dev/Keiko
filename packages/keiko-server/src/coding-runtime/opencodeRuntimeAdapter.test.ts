@@ -587,6 +587,23 @@ describe("generated V2 governed ask", () => {
     await expect(tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(message);
   });
 
+  // #4698 review: a pause that ended without Resume answers 410; both the ask and the call end with
+  // the one closed interruption, never as an invalid result or a denied tool.
+  it("ends an ask or a call whose pause ended without Resume with the closed pause-ended reason", async () => {
+    const ask = governedTool(() => new Response(null, { status: 410 }));
+    await expect(ask.tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(
+      "keiko-run-pause-ended",
+    );
+    const responses = [
+      new Response('{"status":"approved"}', { status: 200 }),
+      new Response(null, { status: 410 }),
+    ];
+    const call = governedTool(() => responses.shift() ?? new Response(null, { status: 500 }));
+    await expect(call.tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(
+      "keiko-run-pause-ended",
+    );
+  });
+
   it("still fails a refused ask as denied, and proceeds with the call once approved", async () => {
     const denied = governedTool(() => new Response(null, { status: 403 }));
     await expect(denied.tools.execute(VERIFY_CALL, new AbortController().signal)).rejects.toThrow(

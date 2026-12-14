@@ -2095,6 +2095,9 @@ function v2GovernedAskSource(): readonly string[] {
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
     `  const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(outlastingPauseHold(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS))}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });`,
+    // A pause that ended without Resume answers 410 with a closed code (#4698 review): the ask ends
+    // as an interruption, never as an invalid refusal result.
+    '  if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     "  if (response.status === 409) return refusalResult(response);",
     '  if (!response.ok || response.type === "opaqueredirect") throw new Error("keiko-tool-denied");',
     "}",
@@ -2262,6 +2265,7 @@ function toolSource(
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
     '      const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body });',
+    '      if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     '      if (!response.ok || response.type === "opaqueredirect" || response.body === null) throw new Error("keiko-tool-denied");',
     "      const reader = response.body.getReader();",
     "      const chunks = [];",

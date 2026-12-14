@@ -2709,9 +2709,8 @@ export class CodingRuntimeOrchestrator {
       taskDispatcher: deps.taskDispatcher,
       resumePaused: (current): Promise<CodingRuntimeOrchestratorResult> =>
         this.resumePausedForFollowUp(current),
-      settleTask: (runId, outcome): void => {
-        this.queueTaskSettlement(runId, outcome);
-      },
+      settleTask: this.queueTaskSettlement.bind(this),
+      repauseAfterRefusedReplacement: this.repauseAfterRefusedReplacement.bind(this),
       held: (): CodingRuntimeSnapshot | undefined => this.heldSnapshot(),
       questionPort: deps.questionPort,
       manager: deps.manager,
@@ -3373,6 +3372,14 @@ export class CodingRuntimeOrchestrator {
         ? this.transition(current, "paused")
         : this.fail(runtimePauseFailureCode(paused.failureCode));
     });
+  }
+
+  // Called inside the operation coordinator's serial section (#4698 review): a replacement the run
+  // refused after the follow-up resumed it returns the run to its pause.
+  private repauseAfterRefusedReplacement(runId: string): void {
+    const current = this.current();
+    if (current?.runId !== runId || current.state !== "running") return;
+    if (this.deps.manager.pause(runId).ok) this.transition(current, "paused");
   }
 
   resume(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {

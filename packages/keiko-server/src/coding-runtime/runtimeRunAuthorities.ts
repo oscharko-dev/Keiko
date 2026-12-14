@@ -1,4 +1,5 @@
 import type { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
+import type { CodingRunPauseCall, CodingRunPausePass } from "./codingRunPauseHold.js";
 import { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 import {
   capabilitiesForRun,
@@ -49,16 +50,14 @@ export class RuntimeRunAuthorities {
       : { ok: false, reason: "invalid" };
   }
 
-  /** Holds a call of a paused run until it leaves the pause (`CodingRuntimeAuthorityService`). */
-  public async whilePaused(
+  /** Enters the pause gate of the run a capability names (`CodingRuntimeAuthorityService`). */
+  public enterPause(
     capability: string,
-    signal: AbortSignal,
-  ): Promise<"not-held" | "resumed" | "ended"> {
+    call: CodingRunPauseCall,
+  ): CodingRunPausePass | "full" | undefined {
     const result = this.capabilities.authenticate(capability, Date.now());
-    if (!result.ok) return "not-held";
-    return (
-      (await this.active.get(result.binding.runId)?.whilePaused(capability, signal)) ?? "not-held"
-    );
+    if (!result.ok) return undefined;
+    return this.active.get(result.binding.runId)?.enterPause(capability, call);
   }
 
   public soleRun(): string | undefined {

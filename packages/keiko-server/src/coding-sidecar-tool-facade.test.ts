@@ -24,6 +24,10 @@ import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { API_ROUTES, matchRoute, type RouteContext, type HandlerOutcome } from "./routes.js";
 import { mockRequest, mockResponse } from "./_support.js";
 import { handleCodingSidecarToolFacade } from "./coding-sidecar-tool-facade.js";
+import {
+  CodingRunPauseGate,
+  type CodingRunPauseEnter,
+} from "./coding-runtime/codingRunPauseHold.js";
 import { invalidBranchNameToolResult } from "./coding-runtime/codingToolFacade.js";
 import { CODING_TOOL_MAX_REQUEST_BODY_BYTES } from "./coding-runtime/codingToolIpc.js";
 import {
@@ -39,6 +43,7 @@ function captureServerLog(): BufferedServerLogSink {
 
 afterEach(() => {
   resetServerLogger();
+  vi.useRealTimers();
 });
 
 function toolFacadeContext(
@@ -62,6 +67,45 @@ function toolFacadeContext(
     res: mockResponse().res,
     params: {},
     url: new URL("http://127.0.0.1/api/coding-sidecar/tool"),
+  };
+}
+
+// A real pause gate over a run whose state the test controls.
+function controllablePauseGate(): {
+  readonly gate: CodingRunPauseGate;
+  readonly enterPause: CodingRunPauseEnter;
+  readonly resume: () => void;
+} {
+  let paused = true;
+  const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+  return {
+    gate,
+    enterPause: (_capability, call) =>
+      gate.enter(
+        "run-gated-0001",
+        { holds: () => paused, resumed: () => !paused, deadlineMs: undefined, now: Date.now },
+        call,
+      ),
+    resume: (): void => {
+      paused = false;
+      gate.wake();
+    },
+  };
+}
+
+function pausedRunDeps(
+  handle: CodingRuntimeToolFacadeBridge["handle"],
+  enterPause: CodingRunPauseEnter,
+): UiHandlerDeps {
+  return {
+    ...depsWith(bridge(handle)),
+    runtimeCapabilityAuthenticator: {
+      authenticate: (capability, audience) =>
+        capability === "tool-of-paused-run" && audience === "tool-facade"
+          ? { ok: true, binding: { runId: "run-paused" } }
+          : { ok: false },
+      enterPause,
+    },
   };
 }
 
@@ -167,40 +211,78 @@ describe("coding-sidecar tool facade route", () => {
     expect(log.lines().join("\n")).not.toContain("tool-bound-to-this-run");
   });
 
-  // #4698 R10: a tool call that reaches a paused run waits for Resume or Stop, never failing.
-  it("holds a tool call of a paused run until the run leaves the pause, then dispatches it", async () => {
+  // #4698 R10 and review: a tool call that reaches a paused run waits at the run's pause gate for
+  // Resume; the bridge learns how long it was held (a held Web Search keeps its grant for as long).
+  it("holds a tool call of a paused run until Resume, then dispatches it with its held time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
-    let release: () => void = () => undefined;
-    const whilePaused = vi.fn(
-      (_capability: string, _signal: AbortSignal) =>
-        new Promise<"resumed">((resolve) => {
-          release = (): void => {
-            resolve("resumed");
-          };
-        }),
-    );
-    const deps: UiHandlerDeps = {
-      ...depsWith(bridge(handle)),
-      runtimeCapabilityAuthenticator: {
-        authenticate: (capability, audience) =>
-          capability === "tool-of-paused-run" && audience === "tool-facade"
-            ? { ok: true, binding: { runId: "run-paused" } }
-            : { ok: false },
-        whilePaused,
-      },
-    };
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
     const pending = handleCodingSidecarToolFacade(
       toolFacadeContext({ bearer: "tool-of-paused-run" }),
       deps,
     );
     await vi.waitFor(() => {
-      expect(whilePaused).toHaveBeenCalledOnce();
+      expect(run.gate.held).toBe(1);
     });
-    expect(whilePaused.mock.calls[0]?.[0]).toBe("tool-of-paused-run");
     expect(handle).not.toHaveBeenCalled();
-    release();
+    vi.setSystemTime(Date.now() + 5_000);
+    run.resume();
     await expect(pending).resolves.toMatchObject({ status: 200 });
     expect(handle).toHaveBeenCalledOnce();
+    const [dispatched] = handle.mock.calls[0] as unknown as [{ readonly heldMs?: number }];
+    expect(dispatched.heldMs).toBeGreaterThanOrEqual(5_000);
+    expect(run.gate.places).toBe(0);
+  });
+
+  it("lets a native read's later packets of a paused run through at once", async () => {
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    for (const phase of ["readBytes", "stat", "list", "close"]) {
+      await handleCodingSidecarToolFacade(
+        toolFacadeContext({
+          bearer: "tool-of-paused-run",
+          body: JSON.stringify({ action: "native-read-invocation", phase }),
+        }),
+        deps,
+      );
+    }
+    expect(handle).toHaveBeenCalledTimes(4);
+    expect(run.gate.held).toBe(0);
+    expect(run.gate.places).toBe(0);
+  });
+
+  it("answers a tool call whose pause ended without Resume with the closed pause-ended code", async () => {
+    const log = captureServerLog();
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    const ctx = toolFacadeContext({ bearer: "tool-of-paused-run" });
+    const pending = handleCodingSidecarToolFacade(ctx, deps);
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(1);
+    });
+    ctx.res.emit("close");
+    await expect(pending).resolves.toMatchObject({
+      status: 410,
+      body: { error: { code: "CODING_RUN_PAUSE_ENDED" } },
+    });
+    expect(handle).not.toHaveBeenCalled();
+    expect(log.events.map((event) => event.extra?.reason)).toContain("pause-ended");
+  });
+
+  it("refuses a paused run's tool call beyond its parking bound as a retryable busy answer", async () => {
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    const deps = pausedRunDeps(handle, () => "full");
+    await expect(
+      handleCodingSidecarToolFacade(toolFacadeContext({ bearer: "tool-of-paused-run" }), deps),
+    ).resolves.toMatchObject({
+      status: 429,
+      headers: { "retry-after": "1" },
+      body: { error: { code: "CODING_RUN_PAUSE_BUSY" } },
+    });
+    expect(handle).not.toHaveBeenCalled();
   });
 
   it("rejects a browser-origin request with 403 before reaching the bridge, and logs one body-free rejected line", async () => {

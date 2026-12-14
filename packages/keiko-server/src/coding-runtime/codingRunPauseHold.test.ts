@@ -1,0 +1,204 @@
+import { EventEmitter } from "node:events";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import {
+  CODING_RUN_PAUSE_ENDED_SETTLE_MS,
+  CODING_RUN_PAUSE_GATE_MAX_CALLS,
+  CodingRunPauseGate,
+  pauseEndedSettled,
+  requestDisconnect,
+  type CodingRunPauseState,
+} from "./codingRunPauseHold.js";
+
+const CALL = { kind: "tool", correlationId: "call-00001" } as const;
+
+function pausedRun(): {
+  readonly state: CodingRunPauseState;
+  readonly set: (next: "paused" | "running" | "stopping") => void;
+} {
+  let current: "paused" | "running" | "stopping" = "paused";
+  return {
+    state: {
+      holds: () => current === "paused",
+      resumed: () => current === "running",
+      deadlineMs: undefined,
+      now: Date.now,
+    },
+    set: (next): void => {
+      current = next;
+    },
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("CodingRunPauseGate", () => {
+  it("holds a paused run's call until Resume and records the hold body-free", async () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const sink = createBufferedServerLogSink();
+    const gate = new CodingRunPauseGate(() => sink);
+    const run = pausedRun();
+    const pass = gate.enter("run-00001", run.state, CALL);
+    if (pass === "full") throw new Error("expected a place");
+    expect(pass.holdsNow()).toBe(true);
+    const outcome = pass.wait(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(gate.held).toBe(1);
+    run.set("running");
+    gate.wake();
+    await expect(outcome).resolves.toBe("resumed");
+    expect(pass.heldMs()).toBe(5_000);
+    expect(gate.places).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    const [event] = sink.events;
+    if (event === undefined) throw new Error("expected the hold's line");
+    const line = expectActivityLogProof(
+      "coding-runtime.pause-hold.emitted-line",
+      formatActivityLogProofLine(event),
+    );
+    expect(line).toMatchObject({
+      op: "coding-runtime.pause-hold",
+      correlationId: "call-00001",
+      parentCorrelationId: "run-00001",
+      runId: "run-00001",
+      callKind: "tool",
+      outcome: "resumed",
+      heldMs: 5_000,
+    });
+  });
+
+  it("lets a running run's call through without a line, and ends a held call on Stop or when its caller leaves", async () => {
+    const sink = createBufferedServerLogSink();
+    const gate = new CodingRunPauseGate(() => sink);
+    const run = pausedRun();
+    run.set("running");
+    const free = gate.enter("run-00001", run.state, CALL);
+    if (free === "full") throw new Error("expected a place");
+    await expect(free.wait(new AbortController().signal)).resolves.toBe("not-held");
+    expect(sink.events).toHaveLength(0);
+
+    run.set("paused");
+    const stopped = gate.enter("run-00001", run.state, CALL);
+    const leaving = gate.enter("run-00001", run.state, CALL);
+    if (stopped === "full" || leaving === "full") throw new Error("expected places");
+    const caller = new AbortController();
+    const left = leaving.wait(caller.signal);
+    caller.abort();
+    await expect(left).resolves.toBe("ended");
+    const ended = stopped.wait(new AbortController().signal);
+    run.set("stopping");
+    gate.wake();
+    await expect(ended).resolves.toBe("ended");
+    expect(gate.places).toBe(0);
+    expect(sink.events.map((event) => event.extra?.outcome)).toEqual(["ended", "ended"]);
+  });
+
+  it("answers a caller that already left as ended without holding it", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const pass = gate.enter("run-00001", pausedRun().state, CALL);
+    if (pass === "full") throw new Error("expected a place");
+    await expect(pass.wait(AbortSignal.abort())).resolves.toBe("ended");
+    expect(gate.held).toBe(0);
+  });
+
+  it("parks at most the gate's bound of a paused run's calls, and frees a place on release", () => {
+    const sink = createBufferedServerLogSink();
+    const gate = new CodingRunPauseGate(() => sink);
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    expect(passes).not.toContain("full");
+    expect(gate.enter("run-00001", run.state, CALL)).toBe("full");
+    expect(sink.events.at(-1)?.extra).toMatchObject({ outcome: "refused-full", parkedCalls: 32 });
+    const [first] = passes;
+    if (first === undefined || first === "full") throw new Error("expected a pass");
+    first.release();
+    first.release();
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS - 1);
+    expect(gate.enter("run-00001", run.state, CALL)).not.toBe("full");
+    // A running run's calls are bounded by their own route, never by the pause gate.
+    run.set("running");
+    expect(gate.enter("run-00001", run.state, CALL)).not.toBe("full");
+  });
+
+  it("ends a hold at the run's deadline", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const pass = gate.enter("run-00001", { ...run.state, deadlineMs: 60_000 }, CALL);
+    if (pass === "full") throw new Error("expected a place");
+    const outcome = pass.wait(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(gate.held).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(outcome).resolves.toBe("ended");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+function fakeExchange(): {
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+} {
+  const req = Object.assign(new EventEmitter(), { destroyed: false }) as unknown as IncomingMessage;
+  const res = Object.assign(new EventEmitter(), {
+    destroyed: false,
+    writableEnded: false,
+    writableFinished: false,
+  }) as unknown as ServerResponse;
+  return { req, res };
+}
+
+describe("requestDisconnect", () => {
+  it("is already aborted for a caller that left before it was registered", () => {
+    const { req, res } = fakeExchange();
+    Object.assign(req, { destroyed: true });
+    expect(requestDisconnect(req, res).signal.aborted).toBe(true);
+  });
+
+  it("aborts when the caller leaves later, and not once detached", () => {
+    const first = fakeExchange();
+    const live = requestDisconnect(first.req, first.res);
+    expect(live.signal.aborted).toBe(false);
+    first.res.emit("close");
+    expect(live.signal.aborted).toBe(true);
+
+    const second = fakeExchange();
+    const detached = requestDisconnect(second.req, second.res);
+    detached.detach();
+    second.req.emit("aborted");
+    expect(detached.signal.aborted).toBe(false);
+  });
+});
+
+describe("pauseEndedSettled", () => {
+  it("waits for the caller to leave, at most the settle bound", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const caller = new AbortController();
+    let settled = false;
+    void pauseEndedSettled(caller.signal).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(settled).toBe(false);
+    caller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+
+    let bounded = false;
+    void pauseEndedSettled(new AbortController().signal).then(() => {
+      bounded = true;
+    });
+    await vi.advanceTimersByTimeAsync(CODING_RUN_PAUSE_ENDED_SETTLE_MS);
+    expect(bounded).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

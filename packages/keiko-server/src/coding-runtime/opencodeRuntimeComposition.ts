@@ -910,6 +910,8 @@ export interface OpenCodeToolBridge {
      * settle the SAME in-flight facade call through the one existing abort path.
      */
     readonly signal?: AbortSignal;
+    /** How long the run's pause held this call at the route (#4698 review); 0 when it was not. */
+    readonly heldMs?: number;
   }): Promise<OpenCodeToolBridgeResponse>;
 }
 
@@ -4823,7 +4825,13 @@ function handleDirectToolRequest(
     return handleNativeReadTransport(read, input.signal, deps, runs, nativeRead);
   const permission = parseV2PermissionRequest(body);
   if (permission !== undefined) {
-    return handleV2PermissionRequest(permission, input.signal, deps, approvals, runs);
+    return handleV2PermissionRequest(
+      askRebasedForPause(permission, input.heldMs ?? 0),
+      input.signal,
+      deps,
+      approvals,
+      runs,
+    );
   }
   const nativePolicy = parseNativePolicyBody(body);
   if (nativePolicy !== undefined) {
@@ -4837,6 +4845,7 @@ function handleDirectToolRequest(
       webSearch,
       run?.ready === true && run.mode === "autonomous-delivery",
       input.signal,
+      input.heldMs ?? 0,
     );
   }
   const admission = gate.admit(
@@ -5987,6 +5996,31 @@ function branchAskRefusal(
     codingToolGitPresentation(refusal),
   );
   return { status: 409, body: JSON.stringify(refusal), rejection: "branch-name-refused" };
+}
+
+/**
+ * The runtime stamps its governed ask before the run's pause holds it at the route (#4698 review).
+ * Its stamp is moved on by exactly the time the server itself held the ask, so a long pause never
+ * reads as an elapsed ask; the server still owns the approval window, which starts at admission.
+ * An ask that was not held, or carries no well-formed stamp, is passed on unchanged and judged as
+ * before.
+ */
+export function askRebasedForPause(
+  value: Readonly<Record<string, unknown>>,
+  heldMs: number,
+): Readonly<Record<string, unknown>> {
+  if (heldMs <= 0) return value;
+  const properties = v2Record(value.properties);
+  const metadata = v2Record(properties?.metadata);
+  const stamp = typeof metadata?.expiresAt === "string" ? Date.parse(metadata.expiresAt) : NaN;
+  if (properties === undefined || metadata === undefined || !Number.isFinite(stamp)) return value;
+  return {
+    ...value,
+    properties: {
+      ...properties,
+      metadata: { ...metadata, expiresAt: new Date(stamp + heldMs).toISOString() },
+    },
+  };
 }
 
 async function handleV2PermissionRequest(

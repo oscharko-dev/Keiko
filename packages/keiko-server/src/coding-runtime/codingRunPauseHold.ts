@@ -1,3 +1,10 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 
 /**
@@ -8,10 +15,288 @@ import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/
 export const CODING_RUN_PAUSE_HOLD_MAX_MS = MAX_RUNTIME_MAX_DURATION_MINUTES * 60_000;
 
 /**
+ * How many calls of one run may stand at its pause gate at once, read or held (#4698 review). The
+ * gate is passed before a call's body is buffered, so a paused run and its subagents can park at
+ * most this many requests; one more is refused as busy, which the runtime retries.
+ */
+export const CODING_RUN_PAUSE_GATE_MAX_CALLS = 32;
+
+/**
+ * How long a call whose pause ended without Resume (Stop, the run gone) waits for its caller to
+ * leave before it is answered (#4698 review): the runtime's own abort of a stopping session then
+ * ends the call as an interruption, never as a failed tool or model call.
+ */
+export const CODING_RUN_PAUSE_ENDED_SETTLE_MS = 30_000;
+
+/**
  * The ONE rule for every runtime-side client bound on a call the pause may hold (tool clients,
  * the policy and approval asks, the model provider's header wait): it outlasts the longest hold
  * plus the server's own bound for the call, so the server, never the client, ends the call.
  */
 export function outlastingPauseHold(serverBoundMs: number): number {
   return serverBoundMs + CODING_RUN_PAUSE_HOLD_MAX_MS;
+}
+
+export type CodingRunPauseOutcome = "not-held" | "resumed" | "ended";
+export type CodingRunPauseCallKind = "model" | "tool" | "relay";
+
+/** The call standing at the gate, for the Activity Log only (body-free). */
+export interface CodingRunPauseCall {
+  readonly kind: CodingRunPauseCallKind;
+  readonly correlationId: string;
+}
+
+/** What the gate asks the run it guards; the run authority answers. */
+export interface CodingRunPauseState {
+  /** Whether a NEW unit of work of this run must wait now: the run is paused and still live. */
+  readonly holds: () => boolean;
+  /** Whether the run is running again, so the held work may go on. */
+  readonly resumed: () => boolean;
+  /** When the run's own time limit runs out; the hold never outlives it. */
+  readonly deadlineMs: number | undefined;
+  /** The run authority's clock. */
+  readonly now: () => number;
+}
+
+/** One call standing at a run's pause gate, from before its body is read until it may go on. */
+export interface CodingRunPausePass {
+  /**
+   * Waits while the run is paused. `resumed`: the run runs again, and the call goes through its
+   * ordinary admission. `ended`: the pause ended any other way, or the caller left. A call that met
+   * no pause answers `not-held`. Each call waits at most once and releases its place either way.
+   */
+  readonly wait: (signal: AbortSignal) => Promise<CodingRunPauseOutcome>;
+  /** How long `wait` held the call; 0 before it waited or when it was not held. */
+  readonly heldMs: () => number;
+  /** Whether the run is paused now, so `wait` would hold the call. */
+  readonly holdsNow: () => boolean;
+  /** Gives the place back without waiting (a refused request, a lifecycle packet). Idempotent. */
+  readonly release: () => void;
+}
+
+/**
+ * Enters the pause gate of the run a runtime capability names: a pass, `full` when the paused run
+ * already parks its bound of calls (a retryable busy answer), or `undefined` when the capability
+ * names no live run (the call's ordinary authentication then refuses it).
+ */
+export type CodingRunPauseEnter = (
+  capability: string,
+  call: CodingRunPauseCall,
+) => CodingRunPausePass | "full" | undefined;
+
+const CODING_RUNTIME_PAUSE_HOLD_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.pause-hold",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRunPauseHold.recordHold",
+  fields: {
+    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    callKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["model", "tool", "relay"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["resumed", "ended", "refused-full"],
+    },
+    heldMs: { type: "integer", dataClass: "duration", required: true },
+    parkedCalls: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-pause-hold"],
+  proofIds: ["coding-runtime.pause-hold.emitted-line"],
+  releaseImpact: "patch",
+});
+
+/**
+ * The ONE pause gate of a run (#4698 R10 and review): every NEW unit of a run's work (a model call,
+ * each physical provider send, a governed tool call, a managed MCP invocation) passes it before it
+ * takes any resource, is validated, or is given a lifetime. While the run is paused the work waits
+ * here, booking nothing; Resume lets it go on through its ordinary admission, and any other exit
+ * ends it. The run authority owns one gate and wakes it on every state change.
+ */
+export class CodingRunPauseGate {
+  readonly #waiters = new Set<() => void>();
+  #places = 0;
+
+  public constructor(private readonly log: () => ServerLogSink) {}
+
+  /**
+   * Takes a place at the gate before the call's body is read. While the run is paused at most
+   * `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls stand here; one more answers `full`. A call of a running
+   * run always enters: its own bounds (the gateway bulkhead, the tool bridge's in-flight permits)
+   * apply as before.
+   */
+  public enter(
+    runId: string,
+    state: CodingRunPauseState,
+    call: CodingRunPauseCall,
+  ): CodingRunPausePass | "full" {
+    if (state.holds() && this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS) {
+      this.record(runId, call, "refused-full", 0);
+      return "full";
+    }
+    this.#places += 1;
+    let placed = true;
+    const held = { ms: 0 };
+    const release = (): void => {
+      if (!placed) return;
+      placed = false;
+      this.#places -= 1;
+    };
+    return {
+      release,
+      holdsNow: state.holds,
+      heldMs: () => held.ms,
+      wait: async (signal): Promise<CodingRunPauseOutcome> => {
+        try {
+          return await this.waitFor(runId, state, signal, call, held);
+        } finally {
+          release();
+        }
+      },
+    };
+  }
+
+  /** Wakes every held call so each re-checks its run. */
+  public wake(): void {
+    for (const wake of this.#waiters) wake();
+  }
+
+  /** How many calls stand at the gate now, read or held; for tests. */
+  public get places(): number {
+    return this.#places;
+  }
+
+  /** How many calls the pause holds now. */
+  public get held(): number {
+    return this.#waiters.size;
+  }
+
+  private async waitFor(
+    runId: string,
+    state: CodingRunPauseState,
+    signal: AbortSignal,
+    call: CodingRunPauseCall,
+    held: { ms: number },
+  ): Promise<CodingRunPauseOutcome> {
+    const holds = (): boolean => !signal.aborted && state.holds();
+    if (!holds()) return signal.aborted ? "ended" : "not-held";
+    const startedMs = state.now();
+    await this.heldUntilWoken(holds, signal, state);
+    const outcome = !signal.aborted && state.resumed() ? "resumed" : "ended";
+    held.ms = Math.max(0, state.now() - startedMs);
+    this.record(runId, call, outcome, held.ms);
+    return outcome;
+  }
+
+  private heldUntilWoken(
+    holds: () => boolean,
+    signal: AbortSignal,
+    { deadlineMs, now }: CodingRunPauseState,
+  ): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer: { deadline?: NodeJS.Timeout } = {};
+      const release = (): void => {
+        this.#waiters.delete(wake);
+        signal.removeEventListener("abort", wake);
+        clearTimeout(timer.deadline);
+        resolve();
+      };
+      const wake = (): void => {
+        if (!holds()) release();
+      };
+      // The run's deadline ends the hold outright (a timer may fire a moment early); a run without
+      // a recorded deadline is still held no longer than the longest run may live.
+      const endsAtMs = deadlineMs ?? now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
+      timer.deadline = setTimeout(release, Math.max(0, endsAtMs - now()));
+      timer.deadline.unref();
+      this.#waiters.add(wake);
+      signal.addEventListener("abort", wake, { once: true });
+    });
+  }
+
+  private record(
+    runId: string,
+    call: CodingRunPauseCall,
+    outcome: "resumed" | "ended" | "refused-full",
+    heldMs: number,
+  ): void {
+    this.log().write(
+      activityLogEvent(
+        CODING_RUNTIME_PAUSE_HOLD_OPERATION,
+        {
+          correlationId: call.correlationId,
+          parentCorrelationId: runId,
+          level: outcome === "resumed" ? "info" : "warn",
+        },
+        {
+          runId,
+          callKind: call.kind,
+          outcome,
+          heldMs,
+          parkedCalls: this.#places,
+          completeness: "complete",
+          loss: "none",
+        },
+      ),
+    );
+  }
+}
+
+/**
+ * A request's disconnect as one signal, registered at the route's entry and checked against the
+ * request's state at once (#4698 review): a caller that left before the listener existed is never
+ * held or served after Resume.
+ */
+export function requestDisconnect(
+  req: IncomingMessage,
+  res: ServerResponse,
+): { readonly signal: AbortSignal; readonly detach: () => void } {
+  const controller = new AbortController();
+  const left = (): void => {
+    controller.abort();
+  };
+  const closed = (): void => {
+    if (!res.writableFinished) left();
+  };
+  req.once("aborted", left);
+  res.once("close", closed);
+  if (req.destroyed || res.destroyed || (res.writableEnded && !res.writableFinished)) left();
+  return {
+    signal: controller.signal,
+    detach: (): void => {
+      req.removeListener("aborted", left);
+      res.removeListener("close", closed);
+    },
+  };
+}
+
+/**
+ * After a pause ended without Resume, waits until the caller leaves or the settle bound passes
+ * (#4698 review), so a stopping runtime's own abort, not Keiko's refusal, ends the call.
+ */
+export function pauseEndedSettled(
+  signal: AbortSignal,
+  settleMs = CODING_RUN_PAUSE_ENDED_SETTLE_MS,
+): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, settleMs);
+    timer.unref();
+    signal.addEventListener("abort", done, { once: true });
+  });
 }

@@ -4777,6 +4777,47 @@ describe("CodingRuntimeOrchestrator", () => {
       ).resolves.toMatchObject({ ok: true, snapshot: { revision: 5 } });
     });
 
+    // #4698 review: the predecessor's held calls stay held until the replacement took over, and a
+    // refused replacement returns the run to its pause instead of releasing the old task.
+    it.each([
+      ["accepted", true, "running"],
+      ["refused", false, "paused"],
+    ] as const)(
+      "keeps the paused task's calls held across a %s replacement",
+      async (_label, accepted, finalState) => {
+        const f = fixture();
+        const order: string[] = [];
+        Object.assign(f.manager, {
+          keepPauseHold: vi.fn(() => {
+            order.push("hold");
+            return (): void => {
+              order.push("release");
+            };
+          }),
+        });
+        f.taskDispatcher.replace.mockImplementationOnce(() => {
+          order.push("replace");
+          return Promise.resolve(
+            accepted
+              ? { ok: true as const, completion: new Promise<"succeeded">(() => undefined) }
+              : { ok: false as const },
+          );
+        });
+        await f.orchestrator.start(start);
+        await f.orchestrator.ingest(taskSubmitted());
+        const paused = await f.orchestrator.pause("run-1", { requestId: "run-1" });
+        f.manager.pause.mockClear();
+        await f.orchestrator.submitFollowUp("run-1", {
+          requestId: `follow-up-${_label}`,
+          expectedRevision: successfulSnapshot(paused).revision,
+          taskIntent: "do this instead",
+        });
+        expect(order).toEqual(["hold", "replace", "release"]);
+        expect(f.manager.pause).toHaveBeenCalledTimes(accepted ? 0 : 1);
+        expect(f.orchestrator.getSnapshot("run-1")?.state).toBe(finalState);
+      },
+    );
+
     it("hands a paused run's follow-up agent to the replacement dispatch", async () => {
       const f = fixture();
       await f.orchestrator.start(start);

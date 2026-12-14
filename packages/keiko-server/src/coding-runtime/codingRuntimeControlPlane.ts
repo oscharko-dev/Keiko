@@ -1,3 +1,4 @@
+import type { CodingRunPauseEnter } from "./codingRunPauseHold.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
@@ -129,10 +130,8 @@ export interface CodingRuntimeHost {
         ) => unknown;
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
-        /** Holds a model or tool call while its run is paused, until Resume or Stop (#4698 R10). */
-        readonly whilePaused?:
-          | ((capability: string, signal: AbortSignal) => Promise<"not-held" | "resumed" | "ended">)
-          | undefined;
+        /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+        readonly enterPause?: CodingRunPauseEnter | undefined;
         readonly unavailableOptionalTools?:
           ((runId: string) => ReadonlySet<OpenCodeOptionalToolName> | undefined) | undefined;
       }
@@ -205,6 +204,8 @@ export interface CodingRuntimeToolFacadeBridge {
     readonly headers: Headers;
     readonly body: string;
     readonly signal?: AbortSignal;
+    /** How long the run's pause held this call at the route (#4698 review). */
+    readonly heldMs?: number;
   }): Promise<{
     readonly status: number;
     readonly body: string;

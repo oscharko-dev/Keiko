@@ -2,6 +2,7 @@
 // shared machinery behind the Knowledge Pods and MemoriaViva recall servers. Each run gets its own
 // host with fixed read tools, bound to the run's authority and lifetime. OpenCode sees an ordinary
 // MCP server: nothing here depends on its internals.
+import { pauseEndedSettled } from "./codingRunPauseHold.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
   ExternalMcpConnection,
@@ -28,7 +29,7 @@ const MAX_LIVE_RUNS = MAX_PARALLEL_SESSION_LIMIT * 2;
 
 export type CodingRunToolAuthority = Pick<
   CodingJiraRunAuthority,
-  "runId" | "signal" | "currentScopes"
+  "runId" | "signal" | "currentScopes" | "heldWhilePaused"
 >;
 
 /**
@@ -127,6 +128,45 @@ function authorityCurrent(
     authority.runId === correlationId &&
     authority.signal?.aborted !== true &&
     authority.currentScopes(phase) !== undefined
+  );
+}
+
+/**
+ * A new tool invocation of a paused run waits for Resume like a governed tool call (#4698 review);
+ * every other message (the handshake, listings, cancellation and other notifications) passes at
+ * once, so cleanup and cancellation keep flowing. A pause that ends without Resume first lets the
+ * stopping runtime's own abort end the call, then refuses it.
+ */
+async function heldWhilePaused(
+  authority: CodingRunToolAuthority,
+  request: Request,
+  context: ManagedMcpInvocationContext,
+): Promise<void> {
+  const hold = authority.heldWhilePaused;
+  if (hold === undefined || !(await startsToolCall(request))) return;
+  const outcome = await hold(context.signal, context.correlationId);
+  if (outcome === "full") throw denied();
+  if (outcome !== "ended") return;
+  await pauseEndedSettled(context.signal);
+  throw denied();
+}
+
+// The relay already buffered and bounded the body; a body that is not JSON starts no tool call
+// here, and the endpoint refuses it on its own.
+async function startsToolCall(request: Request): Promise<boolean> {
+  if (request.method !== "POST") return false;
+  let body: unknown;
+  try {
+    body = JSON.parse(await request.clone().text());
+  } catch {
+    return false;
+  }
+  const messages: readonly unknown[] = Array.isArray(body) ? body : [body];
+  return messages.some(
+    (message) =>
+      typeof message === "object" &&
+      message !== null &&
+      (message as { readonly method?: unknown }).method === "tools/call",
   );
 }
 
@@ -265,6 +305,7 @@ export class CodingRunToolRelay<
       context.beforeEffect() &&
       !this.#closed &&
       authorityCurrent(authority, context.correlationId, "discovery");
+    await heldWhilePaused(authority, request, context);
     if (!beforeEffect()) throw denied();
     const entry = runEntry();
     await entry.host.admit(context.correlationId);

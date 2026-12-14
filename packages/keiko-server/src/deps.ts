@@ -36,6 +36,7 @@ import {
   createNativeHistoryCapture,
   createTaskBranchHistoryFollow,
 } from "./coding-runtime/codingRuntimeHistory.js";
+import type { CodingRunPauseEnter } from "./coding-runtime/codingRunPauseHold.js";
 import type { CodingRuntimeConversation } from "./coding-runtime/codingRuntimeContextUsage.js";
 import { createCodingJiraPods, type CodingJiraPods } from "./coding-runtime/codingJiraPodMcp.js";
 import {
@@ -1089,10 +1090,8 @@ export interface UiHandlerDeps
           capability: string,
           audience: "model-gateway" | "tool-facade",
         ) => unknown;
-        // Holds a model or tool call while its run is paused, until Resume or Stop (#4698 R10).
-        readonly whilePaused?:
-          | ((capability: string, signal: AbortSignal) => Promise<"not-held" | "resumed" | "ended">)
-          | undefined;
+        /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+        readonly enterPause?: CodingRunPauseEnter | undefined;
         // Admits one model call of the run before provider dispatch; books no tokens (#4346).
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;

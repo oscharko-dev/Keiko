@@ -184,6 +184,38 @@ describe("the admitted web search integration (#3903 AC3)", () => {
       expect(lines).not.toContain(secret);
   });
 
+  it("keeps a grant bound to a search the run's pause held for as long as it was held, once", async () => {
+    let nowMs = 0;
+    const { fetchImpl } = fixture(answer(TEXT));
+    const search = createNativeWebSearch({
+      config: { endpoint: new URL("https://search.example.test/mcp"), apiKey: "operator-key" },
+      activityLog: createBufferedServerLogSink(),
+      fetchImpl,
+      now: () => nowMs,
+    });
+    search.grant("run-1", "held search");
+    nowMs = 2 * 60 * 60_000;
+    // Unheld, the grant ran out long ago.
+    await expect(search.search("run-1", "held search", undefined)).resolves.toMatchObject({
+      reason: "ungranted",
+    });
+    search.grant("run-1", "held search");
+    nowMs += 2 * 60 * 60_000;
+    // Held by the pause for those two hours, the search keeps its grant, and spends it.
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ status: "completed" });
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ reason: "ungranted" });
+    // A hold shorter than the time since the grant ran out does not revive it.
+    search.grant("run-1", "held search");
+    nowMs += 3 * 60 * 60_000;
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ reason: "ungranted" });
+  });
+
   it("hands back a provider's echo of the key without it, and records that it did", async () => {
     const sink = createBufferedServerLogSink();
     const echoed = `Title: Leak operator-key\nURL: https://example.test/one?k=operator-key\nText: operator-key`;
