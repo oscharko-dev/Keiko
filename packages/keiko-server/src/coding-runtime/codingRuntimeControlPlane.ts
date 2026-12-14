@@ -1,3 +1,4 @@
+import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
 import type { CodingRunPauseEnter } from "./codingRunPauseHold.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
@@ -132,6 +133,8 @@ export interface CodingRuntimeHost {
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
         /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
         readonly enterPause?: CodingRunPauseEnter | undefined;
+        /** The same gate by run id, for the MCP relay's run-bound binding (#4698 review). */
+        readonly enterRunPause?: McpRelayPauseEntry | undefined;
         readonly unavailableOptionalTools?:
           ((runId: string) => ReadonlySet<OpenCodeOptionalToolName> | undefined) | undefined;
       }

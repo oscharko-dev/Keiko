@@ -758,11 +758,61 @@ describe("CodingRuntimeAuthorityService", () => {
       AT,
     );
     expect(authority.heldByPause()).toBe(1);
-    release();
-    release();
+    release(true);
+    release(true);
     await expect(late).resolves.toBe("resumed");
     expect(authority.heldByPause()).toBe(0);
   });
+
+  // #4698 review: the replaced task's call whose connection the interrupt left open must not
+  // resume when the replacement takes over; a refused replacement leaves it held as before.
+  it.each([
+    [true, "ended"],
+    [false, "still held"],
+  ] as const)(
+    "ends the replaced task's open calls when a replacement takes over (%s)",
+    async (replaced, predecessorOutcome) => {
+      const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+      const authority = new CodingRuntimeAuthorityService(
+        new EditorAgentAuthorityRegistry(),
+        () => "run-1",
+        () => "nonce-1",
+        undefined,
+        capabilities,
+      );
+      const AT = (): number => Date.parse(NOW);
+      const minted = mint(authority, intent, false);
+      if (!minted.ok) throw new Error("expected mint");
+      expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+      expect(authority.transition("run-1", "running", NOW)).toBe(true);
+      expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+      const predecessor = whilePaused(
+        authority,
+        minted.toolFacadeCapability,
+        new AbortController().signal,
+        AT,
+      );
+      const release = authority.keepPauseHold("run-1");
+      if (replaced) {
+        expect(authority.resume("run-1", "supervised-coding", NOW)).toMatchObject({ ok: true });
+        const replacement = whilePaused(
+          authority,
+          minted.toolFacadeCapability,
+          new AbortController().signal,
+          AT,
+        );
+        release(true);
+        await expect(predecessor).resolves.toBe(predecessorOutcome);
+        await expect(replacement).resolves.toBe("resumed");
+      } else {
+        release(false);
+        await Promise.resolve();
+        expect(authority.heldByPause()).toBe(1);
+        authority.wakeHeldCalls();
+        expect(authority.heldByPause()).toBe(1);
+      }
+    },
+  );
 
   it("refuses a paused run's call beyond the gate's bound as busy", () => {
     const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });

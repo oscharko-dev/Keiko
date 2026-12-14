@@ -13906,6 +13906,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "binding-revoked",
           "server-hung-recycled",
           "reconnect-backoff",
+          "pause-busy",
+          "pause-ended",
         ],
       },
       method: {

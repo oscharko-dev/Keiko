@@ -208,6 +208,17 @@ describe("the admitted web search integration (#3903 AC3)", () => {
     await expect(
       search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
     ).resolves.toMatchObject({ reason: "ungranted" });
+    // A sibling grant and an unheld search of the same run while the call is held do not prune
+    // the held call's grant: after Resume every held call wakes together.
+    search.grant("run-1", "held search");
+    nowMs += 2 * 60 * 60_000;
+    search.grant("run-1", "sibling search");
+    await expect(search.search("run-1", "sibling search", undefined)).resolves.toMatchObject({
+      status: "completed",
+    });
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ status: "completed" });
     // A hold shorter than the time since the grant ran out does not revive it.
     search.grant("run-1", "held search");
     nowMs += 3 * 60 * 60_000;

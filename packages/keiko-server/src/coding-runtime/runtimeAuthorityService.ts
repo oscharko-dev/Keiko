@@ -765,7 +765,7 @@ export class CodingRuntimeAuthorityService {
   };
   /** The ONE pause gate of this authority's run, woken by every state change (#4698 R10). */
   /** A Resume that keeps the paused calls held until a replacement took over (`keepPauseHold`). */
-  private keptPauseHold: { readonly runId: string; readonly token: symbol } | undefined;
+  private readonly keptPauseHolds = new Map<symbol, string>();
   private readonly pauseGate = new CodingRunPauseGate(
     () => this.activityLog ?? processServerLogSink(),
   );
@@ -1212,17 +1212,34 @@ export class CodingRuntimeAuthorityService {
   ): CodingRunPausePass | "full" | undefined {
     const authenticated = this.capabilities.authenticate(capability, now());
     if (!authenticated.ok) return undefined;
-    const { runId } = authenticated.binding;
+    return this.enterRunPause(
+      authenticated.binding.runId,
+      call,
+      () => this.capabilities.authenticate(capability, now()).ok,
+      now,
+    );
+  }
+
+  /**
+   * The same gate for a caller that proved the run by a run-bound credential of its own (the MCP
+   * relay's binding); `live` says whether that run is still this authority's.
+   */
+  public enterRunPause(
+    runId: string,
+    call: CodingRunPauseCall,
+    live: () => boolean,
+    now: () => number = Date.now,
+  ): CodingRunPausePass | "full" {
     // The run's own time limit bounds the hold: a pause never extends the authority the person
     // accepted, so the hold ends when the run's envelope runs out.
     return this.pauseGate.enter(
       runId,
       {
         holds: () =>
-          (this.runtimeState.state === "paused" || this.keptPauseHold?.runId === runId) &&
+          (this.runtimeState.state === "paused" || this.keepsPauseHold(runId)) &&
           this.runtimeState.runId === runId &&
           !this.envelopeDurationExhausted(runId, now()) &&
-          this.capabilities.authenticate(capability, now()).ok,
+          live(),
         resumed: () => this.runtimeState.state === "running" && this.runtimeState.runId === runId,
         deadlineMs: this.runtimeDeadline(runId),
         now,
@@ -1233,16 +1250,25 @@ export class CodingRuntimeAuthorityService {
 
   /**
    * Keeps this run's calls held at its pause gate across a Resume until the returned release runs
-   * (#4698 review): a replacement task interrupts its predecessor first. Idempotent release.
+   * (#4698 review): a replacement task interrupts its predecessor first. Releasing with `replaced`
+   * ends every call that entered the gate before the hold began, so no call of the replaced task
+   * resumes, even one whose connection the interrupt left open. Idempotent release; several holds
+   * may overlap, and the gate holds until the last is released.
    */
-  public keepPauseHold(runId: string): () => void {
+  public keepPauseHold(runId: string): (replaced: boolean) => void {
     const token = Symbol("pause-hold");
-    this.keptPauseHold = { runId, token };
-    return (): void => {
-      if (this.keptPauseHold?.token !== token) return;
-      this.keptPauseHold = undefined;
+    const mark = this.pauseGate.mark();
+    this.keptPauseHolds.set(token, runId);
+    return (replaced): void => {
+      if (!this.keptPauseHolds.delete(token)) return;
+      if (replaced) this.pauseGate.supersede(mark);
       this.pauseGate.wake();
     };
+  }
+
+  private keepsPauseHold(runId: string): boolean {
+    for (const held of this.keptPauseHolds.values()) if (held === runId) return true;
+    return false;
   }
 
   /** Wakes every held call so each re-checks its run; the run was released (#4698 R10). */

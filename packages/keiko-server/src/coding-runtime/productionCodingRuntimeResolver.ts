@@ -176,7 +176,6 @@ import {
 } from "./codingRuntimeContextUsage.js";
 import { admittedRunMcpServers } from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
-import type { CodingRunPauseOutcome } from "./codingRunPauseHold.js";
 import {
   createCodingRuntimeRunEffortRegistry,
   type CodingRuntimeRunEffortRegistry,
@@ -705,6 +704,7 @@ function runtimeCapabilityAuthenticatorFor(
   return {
     authenticate: (capability, audience) => authorities.authenticate(capability, audience),
     enterPause: (capability, call) => authorities.enterPause(capability, call),
+    enterRunPause: (runId, call) => authorities.enterRunPause(runId, call),
     admitModelCall: (capability, estimatedPromptTokens): ModelCallAdmission => {
       const admitted = admitRunModelCall(authorities, runs, capability);
       if (!admitted.ok) return admitted;
@@ -1749,14 +1749,6 @@ function backendJiraAuthority({
     signal: controller.signal,
     currentScopes: (phase) => runtimeJiraScopes(input, context, minted, authority, phase),
     currentInputAuthority: () => runtimeJiraInputAuthority(input, context, minted, authority),
-    heldWhilePaused: async (signal, correlationId): Promise<CodingRunPauseOutcome | "full"> => {
-      const pass = authority.enterPause(minted.toolFacadeCapability, {
-        kind: "relay",
-        correlationId,
-      });
-      if (pass === undefined || pass === "full") return pass ?? "not-held";
-      return pass.wait(signal);
-    },
   };
 }
 

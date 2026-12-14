@@ -4858,8 +4858,8 @@ describe("CodingRuntimeOrchestrator", () => {
         Object.assign(f.manager, {
           keepPauseHold: vi.fn(() => {
             order.push("hold");
-            return (): void => {
-              order.push("release");
+            return (replaced: boolean): void => {
+              order.push(`release:${String(replaced)}`);
             };
           }),
         });
@@ -4880,7 +4880,7 @@ describe("CodingRuntimeOrchestrator", () => {
           expectedRevision: successfulSnapshot(paused).revision,
           taskIntent: "do this instead",
         });
-        expect(order).toEqual(["hold", "replace", "release"]);
+        expect(order).toEqual(["hold", "replace", `release:${String(accepted)}`]);
         expect(f.manager.pause).toHaveBeenCalledTimes(accepted ? 0 : 1);
         expect(f.orchestrator.getSnapshot("run-1")?.state).toBe(finalState);
       },

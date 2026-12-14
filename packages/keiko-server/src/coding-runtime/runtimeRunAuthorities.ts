@@ -60,6 +60,15 @@ export class RuntimeRunAuthorities {
     return this.active.get(result.binding.runId)?.enterPause(capability, call);
   }
 
+  /** Enters the pause gate of a live run by its id, for the MCP relay's run-bound binding. */
+  public enterRunPause(
+    runId: string,
+    call: CodingRunPauseCall,
+  ): CodingRunPausePass | "full" | undefined {
+    const authority = this.active.get(runId);
+    return authority?.enterRunPause(runId, call, () => this.active.get(runId) === authority);
+  }
+
   public soleRun(): string | undefined {
     return this.active.size === 1 ? this.active.keys().next().value : undefined;
   }

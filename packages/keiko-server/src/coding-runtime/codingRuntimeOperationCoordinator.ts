@@ -399,12 +399,14 @@ export class CodingRuntimeOperationCoordinator {
     correlationId: string | undefined,
   ): Promise<CodingRuntimeOrchestratorResult> {
     const keep = this.deps.manager.keepPauseHold?.(runId);
+    let replaced = false;
     try {
       const result = await this.submitTask(runId, operation, admitted, correlationId);
+      replaced = result.ok;
       if (!result.ok) this.deps.repauseAfterRefusedReplacement?.(runId);
       return result;
     } finally {
-      keep?.();
+      keep?.(replaced);
     }
   }
 

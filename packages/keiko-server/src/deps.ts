@@ -61,6 +61,7 @@ import {
   createMcpCredentialRelay,
   egressMcpRelayUpstream,
   type McpCredentialRelay,
+  type McpRelayPauseEntry,
   type McpRelayUpstream,
 } from "./mcp/mcpCredentialRelay.js";
 import {
@@ -1092,6 +1093,8 @@ export interface UiHandlerDeps
         ) => unknown;
         /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
         readonly enterPause?: CodingRunPauseEnter | undefined;
+        /** The same gate by run id, for the MCP relay's run-bound binding (#4698 review). */
+        readonly enterRunPause?: McpRelayPauseEntry | undefined;
         // Admits one model call of the run before provider dispatch; books no tokens (#4346).
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;

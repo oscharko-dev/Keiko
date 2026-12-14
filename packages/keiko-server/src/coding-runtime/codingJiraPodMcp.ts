@@ -1,5 +1,4 @@
 import type { CodingWorkbenchConnectorScope } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
-import type { CodingRunPauseOutcome } from "./codingRunPauseHold.js";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
@@ -135,13 +134,6 @@ export interface CodingJiraRunAuthority {
     phase: "discovery" | "effect",
   ) => readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly currentInputAuthority?: () => CodingJiraInputAuthority | undefined;
-  /**
-   * Holds a new tool invocation of the run while it is paused, through the run's ONE pause gate
-   * (#4698 review): `full` when the paused run already parks its bound of calls.
-   */
-  readonly heldWhilePaused?:
-    | ((signal: AbortSignal, correlationId: string) => Promise<CodingRunPauseOutcome | "full">)
-    | undefined;
   /** Composed with the actual model geometry and provider-reported context usage. */
   readonly catalogFits?: Parameters<typeof createCodingJiraCatalog>[0]["fits"] | undefined;
   /** What the accounting behind `catalogFits` stands on, for a refusal's body-free line. */

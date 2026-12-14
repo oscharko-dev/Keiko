@@ -6127,7 +6127,8 @@ async function passGatewayPause(
   }
   slot.release = acquireGatewaySlot();
   if (slot.release === undefined) return tooManyGatewayRequests(ctx);
-  return outcome === "resumed" ? "resumed" : "not-held";
+  // The call met the pause, so it is admitted again whatever Resume raced it (#4698 review).
+  return "resumed";
 }
 
 function pauseRefusal(

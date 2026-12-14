@@ -126,6 +126,8 @@ const CODING_RUNTIME_PAUSE_HOLD_OPERATION = defineActivityLogOperation({
 export class CodingRunPauseGate {
   readonly #waiters = new Set<() => void>();
   #places = 0;
+  #entries = 0;
+  #supersededBelow = 0;
 
   public constructor(private readonly log: () => ServerLogSink) {}
 
@@ -145,8 +147,39 @@ export class CodingRunPauseGate {
       return "full";
     }
     this.#places += 1;
+    const entry = (this.#entries += 1);
+    // A call that entered before a replacement took the run over belongs to the replaced task:
+    // it never resumes, whatever the run does next.
+    const superseded = (): boolean => entry <= this.#supersededBelow;
+    const own: CodingRunPauseState = {
+      ...state,
+      holds: () => !superseded() && state.holds(),
+      resumed: () => !superseded() && state.resumed(),
+    };
+    return this.pass(runId, own, call, superseded);
+  }
+
+  /** The mark of every call that entered so far; `supersede(mark)` ends those calls. */
+  public mark(): number {
+    return this.#entries;
+  }
+
+  /** Ends every call that entered up to `mark`, held or not yet waiting, and wakes the held ones. */
+  public supersede(mark: number): void {
+    this.#supersededBelow = Math.max(this.#supersededBelow, mark);
+    this.wake();
+  }
+
+  private pass(
+    runId: string,
+    state: CodingRunPauseState,
+    call: CodingRunPauseCall,
+    superseded: () => boolean,
+  ): CodingRunPausePass {
     let placed = true;
-    const held = { ms: 0 };
+    // Once the caller saw the hold, the call met the pause even if Resume came before `wait`: it
+    // then goes through its ordinary admission again, never on what it read before the pause.
+    const held = { ms: 0, observed: false };
     const release = (): void => {
       if (!placed) return;
       placed = false;
@@ -154,11 +187,15 @@ export class CodingRunPauseGate {
     };
     return {
       release,
-      holdsNow: state.holds,
+      holdsNow: (): boolean => {
+        const holds = state.holds();
+        if (holds) held.observed = true;
+        return holds || superseded();
+      },
       heldMs: () => held.ms,
       wait: async (signal): Promise<CodingRunPauseOutcome> => {
         try {
-          return await this.waitFor(runId, state, signal, call, held);
+          return await this.waitFor(runId, state, signal, call, held, superseded);
         } finally {
           release();
         }
@@ -186,12 +223,13 @@ export class CodingRunPauseGate {
     state: CodingRunPauseState,
     signal: AbortSignal,
     call: CodingRunPauseCall,
-    held: { ms: number },
+    held: { ms: number; observed: boolean },
+    superseded: () => boolean,
   ): Promise<CodingRunPauseOutcome> {
     const holds = (): boolean => !signal.aborted && state.holds();
-    if (!holds()) return signal.aborted ? "ended" : "not-held";
     const startedMs = state.now();
-    await this.heldUntilWoken(holds, signal, state);
+    if (holds()) await this.heldUntilWoken(holds, signal, state);
+    else if (!held.observed && !signal.aborted && !superseded()) return "not-held";
     const outcome = !signal.aborted && state.resumed() ? "resumed" : "ended";
     held.ms = Math.max(0, state.now() - startedMs);
     this.record(runId, call, outcome, held.ms);

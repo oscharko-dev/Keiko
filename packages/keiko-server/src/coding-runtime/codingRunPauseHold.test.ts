@@ -40,6 +40,42 @@ afterEach(() => {
 });
 
 describe("CodingRunPauseGate", () => {
+  // #4698 review: a caller that saw the hold is admitted again even when Resume came before it
+  // started waiting; it never goes on as if it had met no pause.
+  it("answers resumed to a call that saw the pause, however quickly Resume followed", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const pass = gate.enter("run-00001", run.state, CALL);
+    if (pass === "full") throw new Error("expected a place");
+    expect(pass.holdsNow()).toBe(true);
+    run.set("running");
+    await expect(pass.wait(new AbortController().signal)).resolves.toBe("resumed");
+    const unseen = gate.enter("run-00001", run.state, CALL);
+    if (unseen === "full") throw new Error("expected a place");
+    await expect(unseen.wait(new AbortController().signal)).resolves.toBe("not-held");
+    expect(gate.places).toBe(0);
+  });
+
+  it("ends the calls that entered before a supersede mark and lets later ones resume", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const before = gate.enter("run-00001", run.state, CALL);
+    const notYetWaiting = gate.enter("run-00001", run.state, CALL);
+    const mark = gate.mark();
+    const after = gate.enter("run-00001", run.state, CALL);
+    if (before === "full" || notYetWaiting === "full" || after === "full")
+      throw new Error("expected places");
+    const heldBefore = before.wait(new AbortController().signal);
+    const heldAfter = after.wait(new AbortController().signal);
+    run.set("running");
+    gate.supersede(mark);
+    await expect(heldBefore).resolves.toBe("ended");
+    await expect(heldAfter).resolves.toBe("resumed");
+    expect(notYetWaiting.holdsNow()).toBe(true);
+    await expect(notYetWaiting.wait(new AbortController().signal)).resolves.toBe("ended");
+    expect(gate.places).toBe(0);
+  });
+
   it("holds a paused run's call until Resume and records the hold body-free", async () => {
     vi.useFakeTimers({ now: 1_000 });
     const sink = createBufferedServerLogSink();

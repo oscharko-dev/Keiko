@@ -1391,6 +1391,7 @@
     "keiko-model-gateway/embedding",
     "keiko-model-gateway/gateway",
     "keiko-model-gateway/gateway-attempt-admission",
+    "keiko-model-gateway/gateway-physical-send",
     "keiko-model-gateway/gateway-prompt-admission",
     "keiko-model-gateway/generated-json",
     "keiko-model-gateway/http",

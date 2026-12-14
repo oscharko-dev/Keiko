@@ -645,7 +645,7 @@ export interface CodingRuntimeManager {
    * runs (#4698 review): a replacement task interrupts its predecessor before any held call of the
    * predecessor may go on. Absent for a runtime without a pause gate.
    */
-  keepPauseHold?(runId: string): () => void;
+  keepPauseHold?(runId: string): (replaced: boolean) => void;
   stop(runId: string, resultStatus?: CodingRuntimeTerminalStatus): Promise<CodingRuntimeStopResult>;
   /**
    * Ends a settled healthy run without terminating its native runtime (#3904 AC3): every run

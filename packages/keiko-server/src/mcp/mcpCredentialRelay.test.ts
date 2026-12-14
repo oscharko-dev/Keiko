@@ -18,8 +18,18 @@ import {
   serveMcpRelayRequest,
   type McpCredentialRelay,
   type McpRelayMethod,
+  type McpRelayPauseEntry,
   type McpRelayUpstream,
 } from "./mcpCredentialRelay.js";
+import { CodingRunPauseGate } from "../coding-runtime/codingRunPauseHold.js";
+
+// A run that is never paused: every exchange passes its gate at once.
+const RUNNING: McpRelayPauseEntry = () => ({
+  wait: () => Promise.resolve("not-held"),
+  heldMs: () => 0,
+  holdsNow: () => false,
+  release: () => undefined,
+});
 
 const SECRET = "static-secret-canary";
 // A generated credential of exactly the admitted minimum length. Assembled at run time, so no
@@ -157,6 +167,7 @@ async function startRelay(
       redirect: "manual",
       signal: request.signal,
     }),
+  enterPause: McpRelayPauseEntry = RUNNING,
 ): Promise<string> {
   const server = createServer((request, response) => {
     const relayId = (request.url ?? "").slice(MCP_RELAY_PATH_PREFIX.length);
@@ -164,7 +175,7 @@ async function startRelay(
       request,
       response,
       { relayId, method: request.method as McpRelayMethod },
-      { relay, upstream, activityLog, correlationId: "request-correlation" },
+      { relay, upstream, enterPause, activityLog, correlationId: "request-correlation" },
     );
   });
   return listen(server);
@@ -792,5 +803,107 @@ describe("telling the upstream whether its response finished sending", () => {
     expect(told).toEqual([]);
     client.abort();
     await expect.poll(() => told).toEqual([false]);
+  });
+});
+
+// #4698 review: every relayed server, managed or configured, passes the run's ONE pause gate at
+// the relay route, before its body is read.
+describe("the run's pause gate at the relay", () => {
+  const TOOL_CALL = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t"}}';
+
+  function pausable(): {
+    readonly enterPause: McpRelayPauseEntry;
+    readonly gate: CodingRunPauseGate;
+    readonly set: (state: "paused" | "running" | "released") => void;
+  } {
+    const { sink: log } = sink();
+    const gate = new CodingRunPauseGate(() => log);
+    let state: "paused" | "running" | "released" = "paused";
+    return {
+      gate,
+      set: (next): void => {
+        state = next;
+        gate.wake();
+      },
+      enterPause: (runId, call) =>
+        gate.enter(
+          runId,
+          {
+            holds: () => state === "paused",
+            resumed: () => state === "running",
+            deadlineMs: undefined,
+            now: Date.now,
+          },
+          call,
+        ),
+    };
+  }
+
+  async function relayedWith(enterPause: McpRelayPauseEntry): Promise<{
+    readonly upstream: Upstream;
+    readonly post: (body: string) => Promise<Response>;
+    readonly relay: McpCredentialRelay;
+  }> {
+    const upstream = await startUpstream();
+    const relay = createMcpCredentialRelay();
+    const binding = relay.bind({
+      runId: RUN_ID,
+      url: `${upstream.base}/mcp`,
+      headers: { Authorization: `Bearer ${SECRET}` },
+      secrets: [SECRET],
+    });
+    if (binding === undefined) throw new Error("fixture-bind-failed");
+    const origin = await startRelay(relay, sink().sink, undefined, enterPause);
+    const post = (body: string): Promise<Response> =>
+      fetch(`${origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          [MCP_RELAY_CAPABILITY_HEADER]: binding.capability,
+        },
+        body,
+      });
+    return { upstream, post, relay };
+  }
+
+  it("holds a tool invocation of a paused run until Resume and lets other messages pass", async () => {
+    const paused = pausable();
+    const { upstream, post } = await relayedWith(paused.enterPause);
+    expect((await post(INITIALIZE)).status).toBe(200);
+    expect(paused.gate.places).toBe(0);
+    const call = post(TOOL_CALL);
+    await expect.poll(() => paused.gate.held).toBe(1);
+    expect(upstream.seen.map(({ body }) => body)).toEqual([INITIALIZE]);
+    paused.set("running");
+    expect((await call).status).toBe(200);
+    expect(upstream.seen.map(({ body }) => body)).toEqual([INITIALIZE, TOOL_CALL]);
+    expect(paused.gate.places).toBe(0);
+  });
+
+  it("refuses a tool invocation whose pause ended without Resume", async () => {
+    const paused = pausable();
+    const { upstream, post, relay } = await relayedWith(paused.enterPause);
+    const call = post(TOOL_CALL);
+    await expect.poll(() => paused.gate.held).toBe(1);
+    relay.releaseRun(RUN_ID);
+    paused.set("released");
+    expect((await call).status).not.toBe(200);
+    expect(upstream.seen).toEqual([]);
+    expect(paused.gate.places).toBe(0);
+  });
+
+  it("answers busy before reading the body once the paused run parks its bound", async () => {
+    const { upstream, post } = await relayedWith(() => "full");
+    const answered = await post(TOOL_CALL);
+    expect(answered.status).toBe(429);
+    expect(upstream.seen).toEqual([]);
+  });
+
+  it("fails closed for a tool invocation of a run without a live authority", async () => {
+    const { upstream, post } = await relayedWith(() => undefined);
+    expect((await post(INITIALIZE)).status).toBe(200);
+    expect((await post(TOOL_CALL)).status).toBe(401);
+    expect(upstream.seen.map(({ body }) => body)).toEqual([INITIALIZE]);
   });
 });
