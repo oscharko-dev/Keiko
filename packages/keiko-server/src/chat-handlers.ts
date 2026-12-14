@@ -131,6 +131,7 @@ import {
   retrieveMemoryWithZeroBudget,
   semanticRetrievalGateForText,
   type ConversationRetrievalSignals,
+  retrievalRequestSignals,
 } from "./memory-retrieval-signals.js";
 import { memoriesUsedInAnswer } from "./memory-answer-use.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
@@ -1544,15 +1545,7 @@ interface ChatMemoryRetrieval {
 function retrievalSignalFields(
   signals: ConversationRetrievalSignals,
 ): Partial<Parameters<typeof retrieveMemoryContext>[0]> {
-  return {
-    ...(signals.semanticById !== undefined ? { semanticById: signals.semanticById } : {}),
-    ...(signals.semanticMinScore !== undefined
-      ? { semanticMinScore: signals.semanticMinScore }
-      : {}),
-    ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
-    ...(signals.embeddingById.size > 0 ? { embeddingById: signals.embeddingById } : {}),
-    ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
-  };
+  return retrievalRequestSignals(signals);
 }
 
 async function retrieveChatMemory(

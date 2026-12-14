@@ -25,7 +25,10 @@ export const DEFAULT_MMR_LAMBDA = 0.7;
 // the list (1/(60+rank)), so an absolute width would hold all of it and change nothing.
 export const MMR_RELEVANCE_BAND = 0.1;
 // A true duplicate of a chosen memory holds no seat: its relevance is already in the context, so it
-// neither raises the band nor keeps a place ahead of a novel memory.
+// neither raises the band nor keeps a place ahead of a novel memory. Similarity alone never makes a
+// duplicate (#4698 lab: "starts at 02:20" and "starts at 02:50" lie at cosine 0.994): a candidate
+// this close to a chosen memory is a duplicate only when the caller's same-fact rule, the one the
+// save path merges by, says both state one fact. Without that rule nothing is a duplicate.
 export const MMR_DUPLICATE_COSINE = 0.95;
 
 // Cosine in [0,1], clamped like the rest of the stack (negative => 0). Length-mismatch / zero vector
@@ -53,15 +56,24 @@ export interface MmrItem {
   readonly score: number;
 }
 
+/** Whether two memories state one fact: the save path's rule, supplied by the caller. */
+export type MmrSameFact = (a: MemoryId, b: MemoryId) => boolean;
+
+interface MmrState {
+  readonly remaining: MmrItem[];
+  readonly maxSimilarity: number[];
+  readonly duplicate: boolean[];
+}
+
 // Index in `remaining` of the highest MMR value. Strict `>` so ties keep the earlier (higher-ranked)
 // candidate, since `remaining` preserves the input order — that makes the result deterministic.
 function bestMmrIndex(
-  remaining: readonly MmrItem[],
-  maxSimilarity: readonly number[],
+  state: MmrState,
   seat: { readonly lambda: number; readonly band: number },
 ): number {
+  const { remaining, maxSimilarity } = state;
   const { lambda } = seat;
-  const floor = seatFloor(remaining, maxSimilarity) - seat.band;
+  const floor = seatFloor(state) - seat.band;
   let bestPos = 0;
   let bestValue = -Infinity;
   for (let i = 0; i < remaining.length; i += 1) {
@@ -86,11 +98,11 @@ function relevanceBand(ranked: readonly MmrItem[]): number {
 
 // The score of the most relevant remaining candidate that is not a true duplicate of a chosen one;
 // the band below it is eligible for the next place. When only duplicates remain, all compete.
-function seatFloor(remaining: readonly MmrItem[], maxSimilarity: readonly number[]): number {
+function seatFloor(state: MmrState): number {
   let top = -Infinity;
-  for (let i = 0; i < remaining.length; i += 1) {
-    const cand = remaining[i];
-    if (cand === undefined || (maxSimilarity[i] ?? 0) >= MMR_DUPLICATE_COSINE) continue;
+  for (let i = 0; i < state.remaining.length; i += 1) {
+    const cand = state.remaining[i];
+    if (cand === undefined || state.duplicate[i] === true) continue;
     if (cand.score > top) top = cand.score;
   }
   return top;
@@ -101,17 +113,21 @@ function seatFloor(remaining: readonly MmrItem[], maxSimilarity: readonly number
 // so the same order, with one cosine per remaining candidate and pick (#4228). Recomputing made a
 // window of a few hundred admitted memories cost millions of cosines per question.
 function raiseBySelected(
-  remaining: readonly MmrItem[],
-  maxSimilarity: number[],
+  state: MmrState,
   embeddingById: ReadonlyMap<MemoryId, Float32Array>,
-  selectedVector: Float32Array,
+  chosen: { readonly memoryId: MemoryId; readonly vector: Float32Array },
+  sameFact: MmrSameFact | undefined,
 ): void {
+  const { remaining, maxSimilarity, duplicate } = state;
   for (let i = 0; i < remaining.length; i += 1) {
     const cand = remaining[i];
     const vec = cand === undefined ? undefined : embeddingById.get(cand.memoryId);
-    if (vec === undefined) continue;
-    const sim = cosineSimilarity(vec, selectedVector);
+    if (cand === undefined || vec === undefined) continue;
+    const sim = cosineSimilarity(vec, chosen.vector);
     if (sim > (maxSimilarity[i] ?? 0)) maxSimilarity[i] = sim;
+    if (sim >= MMR_DUPLICATE_COSINE && sameFact?.(cand.memoryId, chosen.memoryId) === true) {
+      duplicate[i] = true;
+    }
   }
 }
 
@@ -121,22 +137,30 @@ export function reorderByMmr<T extends MmrItem>(
   ranked: readonly T[],
   embeddingById: ReadonlyMap<MemoryId, Float32Array>,
   lambda: number = DEFAULT_MMR_LAMBDA,
+  sameFact?: MmrSameFact,
 ): readonly T[] {
   if (ranked.length <= 2 || embeddingById.size === 0 || lambda >= 1) {
     return [...ranked];
   }
   const remaining = [...ranked];
-  const maxSimilarity: number[] = remaining.map(() => 0);
+  const state: MmrState = {
+    remaining,
+    maxSimilarity: remaining.map(() => 0),
+    duplicate: remaining.map(() => false),
+  };
   const selected: T[] = [];
   const seat = { lambda, band: relevanceBand(ranked) };
   while (remaining.length > 0) {
-    const pos = bestMmrIndex(remaining, maxSimilarity, seat);
+    const pos = bestMmrIndex(state, seat);
     const chosen = remaining.splice(pos, 1)[0];
-    maxSimilarity.splice(pos, 1);
+    state.maxSimilarity.splice(pos, 1);
+    state.duplicate.splice(pos, 1);
     if (chosen === undefined) break;
     selected.push(chosen);
-    const vec = embeddingById.get(chosen.memoryId);
-    if (vec !== undefined) raiseBySelected(remaining, maxSimilarity, embeddingById, vec);
+    const vector = embeddingById.get(chosen.memoryId);
+    if (vector !== undefined) {
+      raiseBySelected(state, embeddingById, { memoryId: chosen.memoryId, vector }, sameFact);
+    }
   }
   return selected;
 }

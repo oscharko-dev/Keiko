@@ -359,6 +359,21 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
       for (const [body] of TWIN_BODIES) expect(idOfBody(store, body)).toBeTypeOf("string");
     });
 
+    // The two twins state two values, so the save path's same-fact rule keeps them apart: the
+    // reorder asks that rule with the bodies, and both stay supplied (#4698 lab).
+    it("asks the caller's same-fact rule with the bodies and supplies both different values", () => {
+      const store = storeWithTwins();
+      const asked: string[][] = [];
+      const supplied = recall(store, QUESTION_A_PLAIN, {
+        sameFact: (a, b) => {
+          asked.push([a, b]);
+          return false;
+        },
+      });
+      for (const [body] of TWIN_BODIES) expect(supplied).toContain(idOfBody(store, body));
+      expect(asked).toContainEqual(expect.arrayContaining([...TWIN_BODIES.map(([body]) => body)]));
+    });
+
     it("control: both twins are supplied when the diversity reorder is inert (lambda 1)", () => {
       const store = storeWithTwins();
       const supplied = recall(store, QUESTION_A_PLAIN, { mmrLambda: 1 });

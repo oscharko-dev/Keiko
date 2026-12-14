@@ -73,6 +73,7 @@ import {
   buildConversationRetrievalSignals,
   conversationFusionMode,
   semanticRetrievalGateForText,
+  retrievalRequestSignals,
 } from "../memory-retrieval-signals.js";
 import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import {
@@ -913,13 +914,7 @@ async function runMemoryRetrieval(
       budgetTokens: Math.max(1, Math.ceil((ctx.maxBytesPerExcerpt * MEMORY_MAX_ENTRIES) / 4)),
       ...(queryText !== undefined ? { queryText } : {}),
       fusion: conversationFusionMode(ctx.deps),
-      ...(signals.semanticById !== undefined ? { semanticById: signals.semanticById } : {}),
-      ...(signals.semanticMinScore !== undefined
-        ? { semanticMinScore: signals.semanticMinScore }
-        : {}),
-      ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
-      ...(signals.embeddingById.size > 0 ? { embeddingById: signals.embeddingById } : {}),
-      ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
+      ...retrievalRequestSignals(signals),
     },
     vaultAsQueryPort(vault),
   );

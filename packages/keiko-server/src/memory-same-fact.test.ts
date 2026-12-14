@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+
+import { retrievalRequestSignals } from "./memory-retrieval-signals.js";
+import { statesOneFact } from "./memory-same-fact.js";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts";
+
+// #4698 lab: two values of one question lie at cosine 0.994 with the lab's embedding model. The one
+// "same fact" rule keeps them two facts, on the save path and in recall alike.
+describe("statesOneFact", () => {
+  it.each([
+    [
+      "The batch window for project Atlas starts at 02:20",
+      "The batch window for project Atlas starts at 02:50",
+    ],
+    ["I use tabs in Go and spaces in Python", "I use spaces in Go and tabs in Python"],
+    ["Bevorzugt Tabellen", "Bevorzugt keine Tabellen"],
+  ])("keeps two different values apart: %s / %s", (a, b) => {
+    expect(statesOneFact(a, b)).toBe(false);
+  });
+
+  it("calls a restatement one fact", () => {
+    expect(statesOneFact("Bevorzugt Tabellen", "Bevorzugt Tabellen.")).toBe(true);
+  });
+});
+
+describe("retrievalRequestSignals", () => {
+  const embeddingById = new Map([["m-1" as MemoryId, Float32Array.from([1, 0])]]);
+
+  it("hands the diversity vectors over only together with the one same-fact rule", () => {
+    const fields = retrievalRequestSignals({ strengthById: new Map(), embeddingById });
+    expect(fields.embeddingById).toBe(embeddingById);
+    expect(fields.sameFact).toBe(statesOneFact);
+  });
+
+  it("passes neither without vectors, so a vault without embeddings ranks byte-identically", () => {
+    expect(retrievalRequestSignals({ strengthById: new Map(), embeddingById: new Map() })).toEqual(
+      {},
+    );
+  });
+});

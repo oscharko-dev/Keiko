@@ -65,7 +65,13 @@ export {
 } from "./ranking.js";
 
 // ─── Diversity (MMR) ─────────────────────────────────────────────────────────
-export { cosineSimilarity, reorderByMmr, DEFAULT_MMR_LAMBDA, type MmrItem } from "./diversity.js";
+export {
+  cosineSimilarity,
+  reorderByMmr,
+  DEFAULT_MMR_LAMBDA,
+  type MmrItem,
+  type MmrSameFact,
+} from "./diversity.js";
 
 // ─── Context assembly ────────────────────────────────────────────────────────
 export {

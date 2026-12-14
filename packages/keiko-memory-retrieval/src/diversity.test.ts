@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import { reorderByMmr, DEFAULT_MMR_LAMBDA, type MmrItem } from "./diversity.js";
 import { memoryId } from "./_support.js";
 
+// The save path's same-fact rule, as the caller supplies it: here every pair states one fact.
+const ALWAYS_SAME = (): boolean => true;
+
 function item(id: string, score: number): MmrItem {
   return { memoryId: memoryId(id), score };
 }
@@ -38,7 +41,7 @@ describe("reorderByMmr (#204, O-F3)", () => {
       [memoryId("dup2"), DUP2],
       [memoryId("novel"), NOVEL],
     ]);
-    const order = reorderByMmr(ranked, vecs, 0.7).map((i) => String(i.memoryId));
+    const order = reorderByMmr(ranked, vecs, 0.7, ALWAYS_SAME).map((i) => String(i.memoryId));
     expect(order[0]).toBe("dup1");
     expect(order[1]).toBe("novel");
     expect(order[2]).toBe("dup2");
@@ -66,7 +69,7 @@ describe("reorderByMmr (#204, O-F3)", () => {
       [memoryId("dup1"), DUP],
       [memoryId("dup2"), DUP2],
     ]);
-    const order = reorderByMmr(ranked, vecs, 0.7).map((i) => String(i.memoryId));
+    const order = reorderByMmr(ranked, vecs, 0.7, ALWAYS_SAME).map((i) => String(i.memoryId));
     expect(order[0]).toBe("dup1");
     // noemb (novel, penalty 0) is pulled ahead of dup2 (near-identical to dup1).
     expect(order[1]).toBe("noemb");
@@ -167,7 +170,28 @@ describe("reorderByMmr (#204, O-F3)", () => {
       [memoryId("a-again"), DUP2],
       [memoryId("novel"), NOVEL],
     ]);
-    const order = reorderByMmr(ranked, vecs, DEFAULT_MMR_LAMBDA).map((i) => String(i.memoryId));
+    const order = reorderByMmr(ranked, vecs, DEFAULT_MMR_LAMBDA, ALWAYS_SAME).map((i) =>
+      String(i.memoryId),
+    );
     expect(order).toEqual(["a", "novel", "a-again"]);
+  });
+
+  // #4698 lab: "batch window starts at 02:20" and "... at 02:50" lie at cosine 0.994 and are two
+  // facts. Similarity alone never makes a duplicate, so both keep their seats; the same pair under a
+  // same-fact rule that calls them one fact gives the second no seat.
+  it("keeps two different values of one question seated however close their vectors lie", () => {
+    const ranked = [item("0220", 1), item("0250", 0.99), item("novel", 0.8)];
+    const vecs = new Map([
+      [memoryId("0220"), DUP],
+      [memoryId("0250"), DUP2],
+      [memoryId("novel"), NOVEL],
+    ]);
+    const differentFacts = (): boolean => false;
+    for (const sameFact of [undefined, differentFacts]) {
+      const order = reorderByMmr(ranked, vecs, DEFAULT_MMR_LAMBDA, sameFact).map((i) =>
+        String(i.memoryId),
+      );
+      expect(order).toEqual(["0220", "0250", "novel"]);
+    }
   });
 });

@@ -13,6 +13,7 @@ import {
   MMR_RELEVANCE_BAND,
   reorderByMmr,
   type MmrItem,
+  type MmrSameFact,
 } from "./diversity.js";
 
 // Seeded property of the incremental MMR re-ordering (#4228): keeping each candidate's highest
@@ -28,6 +29,7 @@ interface Case {
   readonly ranked: readonly MmrItem[];
   readonly vectors: ReadonlyMap<MemoryId, Float32Array>;
   readonly lambda: number;
+  readonly sameFact: MmrSameFact;
 }
 
 // How many picks the seat rule narrowed, so the property proves the band is active (vacuity).
@@ -37,12 +39,18 @@ function referenceMmr(
   ranked: readonly MmrItem[],
   vectors: ReadonlyMap<MemoryId, Float32Array>,
   lambda: number,
+  sameFact: MmrSameFact,
 ): readonly MmrItem[] {
   if (ranked.length <= 2 || vectors.size === 0 || lambda >= 1) return [...ranked];
   const scores = ranked.map((item) => item.score);
   const band = MMR_RELEVANCE_BAND * (Math.max(...scores) - Math.min(...scores));
   const remaining = [...ranked];
   const selected: MmrItem[] = [];
+  const similarTo = (cand: MmrItem, chosen: MmrItem): number => {
+    const vec = vectors.get(cand.memoryId);
+    const other = vectors.get(chosen.memoryId);
+    return vec === undefined || other === undefined ? 0 : cosineSimilarity(vec, other);
+  };
   const similarity = (cand: MmrItem): number => {
     const vec = vectors.get(cand.memoryId);
     let max = 0;
@@ -56,7 +64,14 @@ function referenceMmr(
   while (remaining.length > 0) {
     let bestPos = 0;
     let bestValue = -Infinity;
-    const seated = remaining.filter((cand) => similarity(cand) < MMR_DUPLICATE_COSINE);
+    const seated = remaining.filter(
+      (cand) =>
+        !selected.some(
+          (chosen) =>
+            similarTo(cand, chosen) >= MMR_DUPLICATE_COSINE &&
+            sameFact(cand.memoryId, chosen.memoryId),
+        ),
+    );
     const floor = Math.max(...seated.map((cand) => cand.score)) - band;
     if (remaining.some((cand) => cand.score < floor)) excluded.count += 1;
     remaining.forEach((cand, index) => {
@@ -88,7 +103,11 @@ function generateCase(random: Random): Case {
       );
     }
   }
-  return { ranked, vectors, lambda: random.pick(LAMBDAS) };
+  // The same-fact rule groups memories by a drawn fact number: close vectors of different facts and
+  // of one fact both occur, so both branches of the duplicate rule are exercised.
+  const fact = new Map(ranked.map((item) => [item.memoryId, random.integer(0, 3)] as const));
+  const sameFact: MmrSameFact = (a, b) => fact.get(a) === fact.get(b);
+  return { ranked, vectors, lambda: random.pick(LAMBDAS), sameFact };
 }
 
 describe("reorderByMmr (property)", () => {
@@ -100,10 +119,12 @@ describe("reorderByMmr (property)", () => {
       name,
       runs: RUNS,
       generate: generateCase,
-      property: ({ ranked, vectors, lambda }) => {
-        const actual = reorderByMmr(ranked, vectors, lambda).map((item) => item.memoryId);
+      property: ({ ranked, vectors, lambda, sameFact }) => {
+        const actual = reorderByMmr(ranked, vectors, lambda, sameFact).map((item) => item.memoryId);
         const before = excluded.count;
-        const expected = referenceMmr(ranked, vectors, lambda).map((item) => item.memoryId);
+        const expected = referenceMmr(ranked, vectors, lambda, sameFact).map(
+          (item) => item.memoryId,
+        );
         if (excluded.count > before) narrowed += 1;
         expect(actual).toEqual(expected);
         if (actual.some((id, index) => id !== ranked[index]?.memoryId)) reordered += 1;

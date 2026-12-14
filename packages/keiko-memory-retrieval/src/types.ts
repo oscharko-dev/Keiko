@@ -189,6 +189,10 @@ export interface MemoryRetrievalRequest {
   // relevance vs novelty (1 = pure relevance / inert, lower = more diverse); defaults to 0.7.
   readonly embeddingById?: ReadonlyMap<MemoryId, Float32Array>;
   readonly mmrLambda?: number;
+  // Whether two memory bodies state one fact: the save path's rule (#4698 lab). Diversity treats a
+  // candidate very close to a chosen memory as a duplicate only when this says so; absent, nothing
+  // is a duplicate, because similarity alone never decides it.
+  readonly sameFact?: (a: string, b: string) => boolean;
   // Signal-fusion strategy (#204, O-F2). Defaults to "weighted-sum" (the legacy ranking; with edges
   // supplied, a tied group straddling the graph cut is left out of the high-rank set in both modes);
   // "rrf" opts into rank-based Reciprocal Rank Fusion.
