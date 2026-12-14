@@ -564,8 +564,12 @@ The operator's `KEIKO_MEMORY` setting and the person's persisted **Allow memory*
 recall and learning in private and project scopes (#4214). The operator resolves at startup. An
 absent value permits the person's choice, while an invalid value fails closed. An unreadable
 personal setting fails closed. Chat still requires its own opt-in and remains off by default.
-Coding Workbench also honors its existing per-run project-memory control. Git change description
-and the native Workflow route have no active memory input.
+Coding Workbench has no per-run Memory control in its window: the global Memory switch is the one
+control a person uses (owner decision, 2026-12-14). The server keeps the per-run `projectMemory`
+selection and enforces it: a run's start selection is frozen, a Retry restates it and may not widen
+it, a scheduled wake resumes without memory, and every send boundary admits memory again under the
+global switch. A later private window mode can set that selection without a new server path. Git
+change description and the native Workflow route have no active memory input.
 
 Disabling memory suppresses pending learning, cancels an active learning pass and prevents new
 marks. An invalid operator value or an unreadable personal setting disables memory too, but keeps

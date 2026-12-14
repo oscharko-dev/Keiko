@@ -116,8 +116,6 @@ function renderComposer(taskIntent: string, runId?: string): void {
       stopPending={false}
       startBusy={false}
       startBlockedReason={null}
-      projectMemoryEnabled
-      onProjectMemoryEnabledChange={vi.fn()}
       autonomyMode="supervised-coding"
       autonomyLabel="Supervised workspace"
       activeRunMode={null}

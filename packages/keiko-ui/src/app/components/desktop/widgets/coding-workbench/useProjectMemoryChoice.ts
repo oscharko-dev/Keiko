@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * The composer's Project Memory switch for the next run. It starts on and returns to on when the
- * Workbench moves to another repository. A root that merely resolves (null to the first root after
- * a reload) is not a move: a recovered run's frozen choice filled in meanwhile stays as it is, so a
- * memory-off run's Retry keeps memory off (#4698).
+ * The Project Memory choice the next start or Retry states. The composer has no per-run Memory
+ * control (owner decision, 2026-12-14): the global Memory switch is the control, so a new run
+ * states memory on. The choice changes only when a recovered run's frozen selection fills the
+ * composer, so a memory-off run's Retry keeps memory off and is not refused as a widening. It
+ * returns to on when the Workbench moves to another repository; a root that merely resolves (null
+ * to the first root after a reload) is not a move (#4698).
  */
 export function useProjectMemoryChoice(
   repositoryRoot: string | null,

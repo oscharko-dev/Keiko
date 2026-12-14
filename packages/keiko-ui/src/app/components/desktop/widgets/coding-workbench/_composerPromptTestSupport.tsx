@@ -84,8 +84,6 @@ export function props(
     startBusy: false,
     startCancellable: false,
     startBlockedReason: null,
-    projectMemoryEnabled: true,
-    onProjectMemoryEnabledChange: vi.fn(),
     autonomyMode: "supervised-coding",
     autonomyLabel: "Supervised workspace",
     activeRunMode: null,

@@ -2505,8 +2505,6 @@ function WorkbenchColumns(
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startCancellable={pendingMutation === "start"}
       startBlockedReason={startBlocker}
-      projectMemoryEnabled={projectMemoryEnabled}
-      onProjectMemoryEnabledChange={setProjectMemoryEnabled}
       connectors={connectors.menu}
       autonomyMode={confirmedMode(state)}
       autonomyLabel={confirmedModeLabel(state, t)}

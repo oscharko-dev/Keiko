@@ -101,8 +101,6 @@ function composerProps(
     startBusy: false,
     startCancellable: false,
     startBlockedReason: null,
-    projectMemoryEnabled: true,
-    onProjectMemoryEnabledChange: vi.fn(),
     autonomyMode: "supervised-coding",
     autonomyLabel: "Supervised workspace",
     activeRunMode: null,
@@ -156,13 +154,15 @@ describe("Coding Workbench composer", () => {
   });
 
   // Repository and branch selection belong to the window above the composer. This pin keeps the
-  // composer itself free of duplicate context controls and the hidden MemoriaViva toggle.
+  // composer itself free of duplicate context controls. Memory has no per-run control: the global
+  // Memory switch is the one control (owner decision, 2026-12-14).
   it("does not render the repository, branch or MemoriaViva chips in the composer", () => {
     renderComposer("idle", composerActions());
     expect(screen.queryByLabelText("Coding context")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Choose repository" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Manage branch/u })).toBeNull();
     expect(screen.queryByText("MemoriaViva")).toBeNull();
+    expect(screen.queryByRole("button", { name: /memory/iu })).toBeNull();
   });
 
   it("shows Start while idle and calls the start handler", async () => {

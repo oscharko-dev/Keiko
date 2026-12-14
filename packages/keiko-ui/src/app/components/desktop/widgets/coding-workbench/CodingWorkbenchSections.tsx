@@ -210,10 +210,6 @@ interface TaskStartSectionProps {
   /** A start is on its way and has no run yet, so it can still be given up. */
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
-  /** Retained so `ProjectMemoryToggle` can be re-mounted (currently hidden per owner directive)
-   * without a signature change; the composer's context row is not rendered at all right now. */
-  readonly projectMemoryEnabled: boolean;
-  readonly onProjectMemoryEnabledChange: (enabled: boolean) => void;
   readonly autonomyMode: CodingWorkbenchMode | null;
   readonly autonomyLabel: string;
   /**
@@ -848,37 +844,6 @@ export function TaskStartSection(input: TaskStartSectionProps): ReactNode {
 }
 
 // The composer keeps its input controls separate from the window's repository and branch selectors.
-// The MemoriaViva toggle remains hidden.
-// `ProjectMemoryToggle` is kept below (unused) so re-enabling MemoriaViva is a one-line change: add
-// a wrapper that renders `<ProjectMemoryToggle input={input} t={t} />` above `TaskComposerBox`.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- retained for MemoriaViva re-enable
-function ProjectMemoryToggle({ input, t }: ControlProps): ReactNode {
-  const enabled = input.projectMemoryEnabled;
-  return (
-    <button
-      className={`${styles.composerContextChip} ${styles.composerMemoryChip}`}
-      type="button"
-      data-enabled={enabled ? "true" : "false"}
-      aria-pressed={enabled}
-      aria-label={t(
-        enabled
-          ? "codingWorkbench.composer.projectMemory.disable"
-          : "codingWorkbench.composer.projectMemory.enable",
-      )}
-      title={t(
-        enabled
-          ? "codingWorkbench.composer.projectMemory.help.enabled"
-          : "codingWorkbench.composer.projectMemory.help.disabled",
-      )}
-      disabled={input.configurationLocked}
-      onClick={(): void => input.onProjectMemoryEnabledChange(!enabled)}
-    >
-      <BrainIcon size={14} />
-      <span>{t("codingWorkbench.composer.projectMemory.label")}</span>
-    </button>
-  );
-}
-
 function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode {
   const wid = useWorkbenchDomId();
   const followUpHelpId = useId();
