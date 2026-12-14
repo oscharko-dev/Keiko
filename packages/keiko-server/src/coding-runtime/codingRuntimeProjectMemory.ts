@@ -725,9 +725,10 @@ async function retrievedForRun(
     via === "start"
       ? CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS
       : CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS,
-    // A recall answers one question: only memories it is about (the strict floor, as Chat asks).
-    // The start context keeps the standing policy, so pinned rules and corrections still arrive.
-    { strictRelevanceFloor: via === "recall" },
+    // A recall answers one question: only memories it is about (the strict floor, as Chat asks),
+    // with a bounded audit however often the model asks. The start context keeps the standing
+    // policy, so pinned rules and corrections still arrive, and records the omission inventory.
+    { onDemand: via === "recall" },
   );
   if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
   const { runId, scopes } = request;
