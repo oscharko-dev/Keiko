@@ -929,7 +929,7 @@ events. Refused prompts retain measured bounds, and generated/reused drafts shar
 `invalid`. The latter disables memory and carries warn level. `memory.switch.person.changed`
 records the previous and current personal settings after a successful write. Both operations carry
 only closed values. `memory.recall.withdrawn` records the deciding switch and whether the server
-removed memory during prompt assembly or refused a provider attempt carrying prepared memory.
+removed memory during prompt assembly or left it out of a provider attempt that went on without it.
 `memory.recall.left-out` records a Chat provider attempt (first send, outage retry, correction or
 tool round) whose memories no longer all hold as the turn read them: `outcome: "left-out"` with the
 count it left out of the memory and profile blocks before sending, or `outcome: "refused"` with a

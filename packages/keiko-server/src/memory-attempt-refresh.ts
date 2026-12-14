@@ -69,6 +69,8 @@ interface FenceParts {
 interface TurnMemoryDelivery {
   readonly reads: Map<MemoryId, ReadMemoryVersion | undefined>;
   readonly leftOut: Set<MemoryId>;
+  /** An attempt went out with no memory because Memory was switched off while the turn waited. */
+  withdrawn: boolean;
 }
 
 const deliveries = new WeakMap<ConversationMemoryResultWire, TurnMemoryDelivery>();
@@ -81,15 +83,16 @@ interface AttemptRefresh {
 
 /**
  * The request with a per-attempt refresh of its memory text, or the request itself when it
- * carries no memory or Keiko has no vault. `before` runs first at every attempt (the turn's own
- * Memory-off check, so that refusal wins over any refresh). The refresh composes with any refresh
- * the request already had.
+ * carries no memory or Keiko has no vault. `memoryOff` is asked first at every attempt: Memory
+ * switched off while the turn waited leaves all of the turn's memory out of that attempt, and the
+ * answer goes on without it (#4698 review). The refresh composes with any refresh the request
+ * already had.
  */
 export function withMemoryAttemptRefresh(
   vault: MemoryVaultStore | undefined,
   memory: ConversationMemoryResultWire,
   request: GatewayCallRequest,
-  before: () => void = (): void => undefined,
+  memoryOff: () => boolean = (): boolean => false,
 ): GatewayCallRequest {
   if (vault === undefined) return request;
   const delivery = deliveryOf(memory);
@@ -100,8 +103,8 @@ export function withMemoryAttemptRefresh(
   return {
     ...request,
     refreshAttemptMessages: (messages): Messages => {
-      before();
       const current = previous === undefined ? messages : previous(messages);
+      if (memoryOff()) delivery.withdrawn = true;
       return refreshedMessages(vault, fences, delivery, current, correlationId);
     },
   };
@@ -110,7 +113,7 @@ export function withMemoryAttemptRefresh(
 function deliveryOf(memory: ConversationMemoryResultWire): TurnMemoryDelivery {
   const known = deliveries.get(memory);
   if (known !== undefined) return known;
-  const delivery: TurnMemoryDelivery = { reads: new Map(), leftOut: new Set() };
+  const delivery: TurnMemoryDelivery = { reads: new Map(), leftOut: new Set(), withdrawn: false };
   deliveries.set(memory, delivery);
   return delivery;
 }
@@ -168,7 +171,7 @@ function stillHeld(
   memoryId: MemoryId,
   nowMs: number,
 ): boolean {
-  if (delivery.leftOut.has(memoryId)) return false;
+  if (delivery.withdrawn || delivery.leftOut.has(memoryId)) return false;
   const read = delivery.reads.has(memoryId)
     ? delivery.reads.get(memoryId)
     : heldVersion(vault, memoryId, nowMs);
@@ -359,7 +362,11 @@ export function memoryResultStillHeld(
   memory: ConversationMemoryResultWire,
 ): ConversationMemoryResultWire {
   if (vault === undefined) return memory;
-  const delivery = deliveries.get(memory) ?? { reads: new Map(), leftOut: new Set() };
+  const delivery = deliveries.get(memory) ?? {
+    reads: new Map(),
+    leftOut: new Set(),
+    withdrawn: false,
+  };
   const nowMs = Date.now();
   const holds = (memoryId: string): boolean =>
     stillHeld(vault, delivery, memoryId as MemoryId, nowMs);
@@ -389,4 +396,9 @@ function contextTextOf(
   const parts = groupedLines(text, isEarlierValueLine);
   const items = parts.items.filter((item) => kept.has(item));
   return items.length === 0 ? "" : [...parts.header, ...items].join("\n");
+}
+
+/** Whether an attempt of this turn went out without memory because Memory was switched off. */
+export function memoryWithdrawnFromTurn(memory: ConversationMemoryResultWire): boolean {
+  return deliveries.get(memory)?.withdrawn === true;
 }

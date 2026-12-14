@@ -17,10 +17,13 @@ import {
   memoryTurnEnabled,
 } from "./memory-enablement.js";
 import { logWithdrawnRecall } from "./memory-enablement-log.js";
-import { memoryResultStillHeld, withMemoryAttemptRefresh } from "./memory-attempt-refresh.js";
+import {
+  memoryResultStillHeld,
+  memoryWithdrawnFromTurn,
+  withMemoryAttemptRefresh,
+} from "./memory-attempt-refresh.js";
 import { logExplicitMemoryRemember } from "./memory-explicit-statement-log.js";
-import { guardedModelPort, withAttemptCheck } from "./gateway-attempt-check.js";
-import { UiStoreError } from "./store/errors.js";
+import { guardedModelPort } from "./gateway-attempt-check.js";
 
 interface MemoryTurn {
   readonly content: string;
@@ -56,24 +59,16 @@ export function protectMemoryPromptRequest(
 ): GatewayCallRequest {
   if (memory.context.memories.length === 0 && !memory.context.profile?.entries.length)
     return request;
-  const check = (): void => {
+  // Memory switched off while the answer waited leaves the turn's memory out of the next attempt;
+  // the answer goes on without it and says so (#4698 review, owner decision 2026-12-12).
+  const memoryOff = (): boolean => {
     const reason = memoryCaptureDisabledReason(deps);
-    if (reason === undefined) return;
+    if (reason === undefined) return false;
     logWithdrawnRecall("provider", reason, request.logContext?.correlationId);
-    throw new UiStoreError(
-      "INVALID_REQUEST",
-      "Memory was switched off. Send your message again.",
-      409,
-    );
+    return true;
   };
-  check();
   // Every attempt reads which of the turn's memories still hold and sends only those (#4698).
-  return withMemoryAttemptRefresh(
-    deps.memoryVault,
-    memory,
-    withAttemptCheck(request, check),
-    check,
-  );
+  return withMemoryAttemptRefresh(deps.memoryVault, memory, request, memoryOff);
 }
 
 export function withMemoryPromptAdmission(
@@ -147,5 +142,8 @@ export function memoryAsDelivered(
   deps: UiHandlerDeps,
   memory: ConversationMemoryResultWire,
 ): ConversationMemoryResultWire {
+  // An answer an attempt sent without memory shows the calm "disabled for the last request" note.
+  if (memoryWithdrawnFromTurn(memory) || memoryCaptureDisabledReason(deps) !== undefined)
+    return { ...emptyMemoryResult(false), actions: memory.actions };
   return memoryResultStillHeld(deps.memoryVault, memory);
 }
