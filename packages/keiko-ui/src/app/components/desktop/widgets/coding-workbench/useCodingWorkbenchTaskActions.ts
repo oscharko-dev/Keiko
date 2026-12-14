@@ -54,8 +54,6 @@ export interface TaskActionsInput {
 
 export interface TaskActions {
   readonly composer: TaskComposerActions;
-  /** The composer's context selection, which a start and a recovery retry both carry. */
-  readonly runContext: CodingWorkbenchRunContextSelection;
 }
 
 /** What the composer selected for the next run: Project Memory, Pods and MCP servers. */
@@ -174,5 +172,5 @@ export function useTaskComposerActions(input: TaskActionsInput): TaskActions {
       });
     },
   };
-  return { composer, runContext: selectedRunContext(input) };
+  return { composer };
 }

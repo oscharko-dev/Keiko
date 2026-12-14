@@ -96,40 +96,6 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(result.current.connectorScopes).toBeUndefined();
   });
 
-  // R6 (#4698): a recovered run's frozen selection fills the menu, so its Retry states it.
-  it("fills the menu from a recovered run's selection, keeping its grant while the list loads", async () => {
-    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
-    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
-    act(() => {
-      result.current.seed({
-        projectMemory: { enabled: false },
-        jiraPodId: READY_POD,
-        githubPodId: null,
-        knowledgeScopes: [{ kind: "capsule", capsuleId: "specs" }],
-        connectorScopes: ["issue-tracker.admin"],
-        mcpServers: ["wiki"],
-      });
-    });
-    await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
-    expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
-    expect(result.current.mcpServers).toEqual(["wiki"]);
-    expect(result.current.knowledgeScopes).toEqual([{ kind: "capsule", capsuleId: "specs" }]);
-    act(() => {
-      result.current.seed({
-        projectMemory: { enabled: true },
-        jiraPodId: null,
-        githubPodId: null,
-        knowledgeScopes: [],
-        connectorScopes: [],
-        mcpServers: "all-enabled",
-      });
-    });
-    expect(result.current.jiraPodId).toBeUndefined();
-    expect(result.current.connectorScopes).toBeUndefined();
-    expect(result.current.mcpServers).toBeUndefined();
-    expect(result.current.knowledgeScopes).toBeUndefined();
-  });
-
   it("never restores an administration opt-in after the selected Pod lost readiness", async () => {
     let pods = [pod(READY_POD, "Acme Jira")];
     const list = vi.fn(() => Promise.resolve(pods));
@@ -403,91 +369,11 @@ describe("the connector menu state", () => {
   });
 });
 
-// #4698 audit: a Retry states its whole selection, so a Pod list that cannot say the Pod is gone
-// (never read, still loading, failed, or showing it not ready) must never narrow it.
-describe("a Jira or GitHub Pod pick filled from a recovered run", () => {
+// #4698: a list that failed or shows a Pod not ready never admits a new pick of that Pod.
+describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
   const GITHUB_POD = "9b0f3a52-1c7e-4d8a-b6f2-5e4c3a2b1d0f";
-  const SELECTION = {
-    projectMemory: { enabled: true },
-    jiraPodId: READY_POD,
-    githubPodId: GITHUB_POD,
-    knowledgeScopes: [],
-    connectorScopes: [],
-    mcpServers: "all-enabled",
-  } as const;
-  const never = (): Promise<never> =>
-    new Promise(() => {
-      /* never answers: the list stays loading */
-    });
-  function later<T>(items: T): () => Promise<T> {
-    return (): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(items), 60_000));
-  }
-  function answered<T>(items: T): () => Promise<T> {
-    return (): Promise<T> => Promise.resolve(items);
-  }
-  const refused = (): Promise<never> => Promise.reject(new Error("Synthetic listing unavailable"));
   const gitHubPod = (connectionCurrent: boolean): GitHubPodView =>
     ({ id: GITHUB_POD, displayName: "Acme GitHub", connectionCurrent }) as unknown as GitHubPodView;
-  const states: readonly (readonly [
-    string,
-    () => Promise<AtlassianConnectorMetadata[]>,
-    () => Promise<readonly GitHubPodView[]>,
-  ])[] = [
-    ["never read", never, never],
-    ["loading", later([pod(READY_POD, "Acme")]), later([gitHubPod(true)])],
-    ["failed", refused, refused],
-    [
-      "not ready",
-      answered([pod(READY_POD, "Acme", { verificationStatus: "unverified" })]),
-      answered([gitHubPod(false)]),
-    ],
-  ];
-
-  it.each(states)("keeps both Pods in the request while the list is %s", async (_s, jira, gh) => {
-    github.list.mockImplementation(gh);
-    const { result } = renderHook(() => useCodingWorkbenchConnectors(jira));
-    act(() => result.current.seed(SELECTION));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(result.current.jiraPodId).toBe(READY_POD);
-    expect(result.current.githubPodId).toBe(GITHUB_POD);
-    expect(result.current.menu.boundPodId).toBe(READY_POD);
-    expect(result.current.menu.github?.boundPodId).toBe(GITHUB_POD);
-  });
-
-  it("reads the GitHub list at once, so a filled pick is judged by a read list", async () => {
-    github.list.mockResolvedValue([]);
-    const { result } = renderHook(() =>
-      useCodingWorkbenchConnectors(() => Promise.resolve([pod(READY_POD, "Acme")])),
-    );
-    act(() => result.current.seed(SELECTION));
-    await waitFor(() => expect(github.list).toHaveBeenCalled());
-    await waitFor(() => expect(result.current.githubPodId).toBeUndefined());
-    expect(result.current.jiraPodId).toBe(READY_POD);
-  });
-
-  it("keeps a dropped GitHub pick dropped when a later read lists the Pod again", async () => {
-    github.list.mockResolvedValueOnce([]).mockResolvedValue([gitHubPod(true)]);
-    const { result } = renderHook(() => useCodingWorkbenchConnectors(answered([])));
-    act(() => result.current.seed(SELECTION));
-    await waitFor(() => expect(result.current.githubPodId).toBeUndefined());
-    act(() => result.current.menu.onOpen?.());
-    await waitFor(() => expect(result.current.menu.github?.pods).toHaveLength(1));
-    expect(result.current.githubPodId).toBeUndefined();
-  });
-
-  it("drops a held administration grant once a read shows its Pod not ready", async () => {
-    const { result } = renderHook(() =>
-      useCodingWorkbenchConnectors(() =>
-        Promise.resolve([pod(READY_POD, "Acme", { verificationStatus: "unverified" })]),
-      ),
-    );
-    act(() => result.current.seed({ ...SELECTION, connectorScopes: ["issue-tracker.admin"] }));
-    expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
-    await waitFor(() => expect(result.current.connectorScopes).toBeUndefined());
-    expect(result.current.jiraPodId).toBe(READY_POD);
-  });
 
   it("never takes a new pick from a list that failed or shows the Pod not ready", async () => {
     github.list.mockResolvedValue([gitHubPod(false)]);

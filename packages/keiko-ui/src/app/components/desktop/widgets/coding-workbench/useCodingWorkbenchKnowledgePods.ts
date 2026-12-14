@@ -55,13 +55,6 @@ function knowledgePodChoice(
   };
 }
 
-/** The picker key of one Knowledge scope: the inverse of `knowledgeScopesOf`. */
-function knowledgePodKeyOf(scope: CodingWorkbenchKnowledgeScope): string {
-  return scope.kind === "capsule-set"
-    ? `${CAPSULE_SET}${scope.capsuleSetId}`
-    : `${CAPSULE}${scope.capsuleId}`;
-}
-
 /** The start request's selection for the switched-on Pods; an unknown key adds nothing. */
 export function knowledgeScopesOf(
   selected: readonly string[],
@@ -90,8 +83,6 @@ export function useCodingWorkbenchKnowledgePods(): {
   readonly menu: KnowledgePodSelectionMenu;
   readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   readonly reload: () => void;
-  /** Shows exactly these Pods switched on: a recovered run's frozen selection (#4698). */
-  readonly seed: (scopes: readonly CodingWorkbenchKnowledgeScope[]) => void;
 } {
   const catalog = useKnowledgeCatalog(NO_BOUND_SCOPES);
   const [picked, setPicked] = useState<readonly string[]>([]);
@@ -134,8 +125,5 @@ export function useCodingWorkbenchKnowledgePods(): {
     },
     knowledgeScopes: shown.length === 0 ? undefined : knowledgeScopesOf(shown),
     reload: catalog.refreshOnPickerOpen,
-    seed: (scopes): void => {
-      setPicked(scopes.map(knowledgePodKeyOf));
-    },
   };
 }

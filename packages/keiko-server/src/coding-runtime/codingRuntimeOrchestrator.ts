@@ -105,6 +105,7 @@ import type {
 import {
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
+  retryHasNothingToInherit,
   type CodingRuntimeRecoveryReleases,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
@@ -2867,10 +2868,9 @@ export class CodingRuntimeOrchestrator {
       const prior = this.deps.snapshots.get(runId);
       if (!isAcknowledgedRecovery(prior)) return this.fail("invalid-intent");
       // Nothing to inherit: a closed, permanent refusal the Workbench answers with "new task".
-      if (prior.startSelectionUnreadable === true)
+      if (retryHasNothingToInherit(prior) || prior.startSelection === undefined)
         return { ok: false, failureCode: "retry-predecessor-unreadable" };
-      // The Retry starts from what its predecessor was admitted with, its mode included; the body
-      // may only narrow it.
+      // The Retry inherits what its predecessor was admitted with; its mode may only narrow.
       const resolved = resolveCodingWorkbenchRuntimeRetryRequest(
         input,
         prior.startSelection,

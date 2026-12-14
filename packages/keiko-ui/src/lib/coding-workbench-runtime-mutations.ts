@@ -10,7 +10,6 @@ import type {
   CodingWorkbenchPromptReference,
   CodingWorkbenchRuntimeApprovalDecision,
   CodingWorkbenchRuntimeResearchGrant,
-  CodingWorkbenchRunStartSelection,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
 } from "@oscharko-dev/keiko-contracts";
@@ -164,7 +163,7 @@ function startPromptInputs(options: CodingWorkbenchStartOptions): {
   };
 }
 
-/** The selected run context as request fields; a retry states it exactly like a start. */
+/** The selected run context as a start request's fields; a Retry states none of them. */
 function runContextFields(
   context: CodingWorkbenchRunContextSelection,
 ): Pick<
@@ -186,20 +185,6 @@ function runContextFields(
   };
 }
 
-/** The composer's selection with every field stated; nothing means something by being absent. */
-export function runSelectionOf(
-  context: CodingWorkbenchRunContextSelection,
-): CodingWorkbenchRunStartSelection {
-  return {
-    projectMemory: { enabled: context.projectMemoryEnabled },
-    jiraPodId: context.jiraPodId ?? null,
-    githubPodId: context.githubPodId ?? null,
-    knowledgeScopes: context.knowledgeScopes ?? [],
-    connectorScopes: context.connectorScopes ?? [],
-    mcpServers: context.mcpServers ?? "all-enabled",
-  };
-}
-
 /**
  * A Retry's mode: the shown mode, never broader than the mode its run was last allowed (#4698
  * review): the server's `allowedMode` as `lastAllowedCodingRunMode` reads it (a Resume may have
@@ -211,16 +196,6 @@ function retryModeOf(
   started: CodingWorkbenchMode | undefined,
 ): CodingWorkbenchMode {
   return started !== undefined && isCodingWorkbenchModeWidening(started, shown) ? started : shown;
-}
-
-/** A Retry's selection: the composer's, with the predecessor's own Project Memory choice (#4698). */
-function retrySelectionOf(
-  snapshot: CodingWorkbenchRuntimeSnapshot,
-  context: CodingWorkbenchRunContextSelection,
-): CodingWorkbenchRunStartSelection {
-  const composed = runSelectionOf(context);
-  const frozen = snapshot.startSelection?.projectMemory;
-  return frozen === undefined ? composed : { ...composed, projectMemory: frozen };
 }
 
 /**
@@ -568,19 +543,37 @@ export function createInboxMutation(
   };
 }
 
+/**
+ * What a Retry is bound to when the person clicks it (#4698 review): the run the window showed,
+ * the repository and branch it showed that run on, and the draft's `@` files and added files.
+ */
+export interface CodingWorkbenchRetryTarget {
+  readonly runId: string;
+  readonly expectedWorkspaceRoot: string;
+  readonly expectedWorkspaceBranch?: string | null | undefined;
+  readonly references?: readonly CodingWorkbenchPromptReference[] | undefined;
+}
+
+/**
+ * A Retry of the run the person clicked it on (#4698 review). It states no selection, so the server
+ * inherits the retried run's whole frozen selection as that run was admitted: its Pods, scopes, MCP
+ * servers and Project Memory choice. The composer's connector menu belongs to an ordinary Start and
+ * never reaches a Retry. A queued Retry whose run is no longer the one shown is refused, never sent
+ * for another run.
+ */
 export function createRetryMutation(
   taskIntent: string,
   current: CodingWorkbenchRuntimeState,
-  expectedWorkspaceRoot: string,
-  context: CodingWorkbenchRunContextSelection,
-  references: readonly CodingWorkbenchPromptReference[] = [],
-  expectedWorkspaceBranch?: string | null,
+  target: CodingWorkbenchRetryTarget,
 ): CodingWorkbenchMutationCommand {
   const snapshot = current.run.value;
   const runId = snapshot?.runId;
   if (!runId || snapshot === null || !current.canRetry)
     throw codingWorkbenchRuntimeActionError("Recovery must be acknowledged before retry.");
+  if (runId !== target.runId)
+    throw codingWorkbenchRuntimeActionError("The run shown changed before the retry was sent.");
   const id = newCodingWorkbenchRuntimeRequestId();
+  const references = target.references ?? [];
   return {
     requestId: id,
     expected: { runId, revision: snapshot.revision },
@@ -592,13 +585,11 @@ export function createRetryMutation(
           requestId: id,
           taskIntent,
           requestedMode: retryModeOf(current.requestedMode, lastAllowedCodingRunMode(snapshot)),
-          expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
+          expectedWorkspace: expectedWorkspaceOf(
+            target.expectedWorkspaceRoot,
+            target.expectedWorkspaceBranch,
+          ),
           runtimePreference: current.runtimePreference,
-          // The Retry states its whole selection: the Pods and scopes as the composer shows them
-          // after it was filled from the predecessor's (a Pod the person removed is gone), and
-          // Project Memory as the predecessor itself chose it, since the composer has no Memory
-          // control. The server refuses anything wider than the predecessor was admitted with.
-          selection: retrySelectionOf(snapshot, context),
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),
           ...(references.length === 0 ? {} : { references }),

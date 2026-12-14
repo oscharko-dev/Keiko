@@ -12,7 +12,10 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
-import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
+import {
+  retryHasNothingToInherit,
+  type CodingRuntimeSnapshot,
+} from "./codingRuntimeSnapshotStore.js";
 
 /**
  * The content-free auxiliary facts an ingested runtime event forwards onto its SSE frame. These
@@ -209,8 +212,9 @@ function admissionFacts(
     allowedMode: lastAllowedCodingRunMode(snapshot),
     ...(snapshot.workspaceId === undefined ? {} : { workspaceId: snapshot.workspaceId }),
     ...(snapshot.startSelection === undefined ? {} : { startSelection: snapshot.startSelection }),
-    // The same fact `retry` refuses on, so the Workbench never offers a Retry that must fail.
-    ...(snapshot.startSelectionUnreadable === true
+    // The same fact `retry` refuses on, so the Workbench never offers a Retry that must fail. Only
+    // a recovered run offers a Retry, so only it states why it offers none.
+    ...(snapshot.state === "recovery-required" && retryHasNothingToInherit(snapshot)
       ? { retryUnavailable: "start-selection-unreadable" as const }
       : {}),
   };

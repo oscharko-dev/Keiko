@@ -25,13 +25,9 @@ function admitted(extra: Record<string, unknown> = {}): CodingWorkbenchRunStartS
 }
 
 function retry(
-  frozen: CodingWorkbenchRunStartSelection | undefined,
-  selection?: Partial<CodingWorkbenchRunStartSelection>,
+  frozen: CodingWorkbenchRunStartSelection,
+  body: Record<string, unknown> = start,
 ): CodingWorkbenchRuntimeRetryResolution {
-  const body =
-    selection === undefined
-      ? start
-      : { ...start, selection: { ...(frozen ?? admitted()), ...selection } };
   return resolveCodingWorkbenchRuntimeRetryRequest(body, frozen, "governed-assist");
 }
 
@@ -45,7 +41,7 @@ const capsule = (capsuleId: string): CodingWorkbenchKnowledgeScope => ({
   capsuleId,
 });
 
-// R6 (#4698): one explicit frozen start selection, inherited by a Retry that may only narrow it.
+// R6 (#4698): one explicit frozen start selection, inherited whole by a Retry, which states none.
 // Nothing in it means something by being absent.
 describe("the frozen start selection of a run", () => {
   it("states every field, the start's defaults included", () => {
@@ -117,98 +113,36 @@ describe("a Retry resolved against its predecessor's selection", () => {
     });
   });
 
-  it("drops a removed Pod, scope and grant: null and [] mean none", () => {
+  it("inherits Pods, grants and the empty MCP choice exactly as frozen", () => {
     const frozen = admitted({
       jiraPodId: "11111111-1111-4111-8111-111111111111",
       githubPodId: "33333333-3333-4333-8333-333333333333",
       connectorScopes: ["issue-tracker.admin"],
-      knowledgeScopes: [capsule("c-1")],
+      mcpServers: [],
     });
-
-    const narrowed = value(
-      retry(frozen, {
-        jiraPodId: null,
-        githubPodId: null,
-        connectorScopes: [],
-        knowledgeScopes: [],
-      }),
-    );
-    expect(narrowed).not.toHaveProperty("jiraPodId");
-    expect(narrowed).not.toHaveProperty("githubPodId");
-    expect(narrowed).not.toHaveProperty("connectorScopes");
-    expect(narrowed).not.toHaveProperty("knowledgeScopes");
-  });
-
-  it("narrows every enabled MCP server to the one the person picked, and to none", () => {
-    const frozen = admitted();
-    expect(value(retry(frozen, { mcpServers: ["docs"] }))).toMatchObject({ mcpServers: ["docs"] });
-    expect(value(retry(frozen, { mcpServers: [] }))).toMatchObject({ mcpServers: [] });
-    expect(value(retry(frozen, { mcpServers: "all-enabled" }))).not.toHaveProperty("mcpServers");
-  });
-
-  it("keeps a memory-off run's memory off when the Retry turns it off too", () => {
-    const frozen = admitted({ projectMemory: { enabled: false } });
-    expect(value(retry(frozen, { projectMemory: { enabled: false } }))).toMatchObject({
-      projectMemory: { enabled: false },
+    expect(value(retry(frozen))).toMatchObject({
+      jiraPodId: "11111111-1111-4111-8111-111111111111",
+      githubPodId: "33333333-3333-4333-8333-333333333333",
+      connectorScopes: ["issue-tracker.admin"],
+      mcpServers: [],
     });
+    expect(value(retry(admitted()))).not.toHaveProperty("mcpServers");
   });
 
+  // #4698 review: a different selection is a new task's decision, so a Retry body that states any
+  // selection, narrower or wider, is refused as invalid; nothing it states is read.
   it.each([
-    [
-      "memory on after a run with memory off",
-      { projectMemory: { enabled: true } },
-      "projectMemory",
-    ],
-    [
-      "a Jira Pod the run did not have",
-      { jiraPodId: "22222222-2222-4222-8222-222222222222" },
-      "jiraPodId",
-    ],
-    [
-      "a GitHub Pod the run did not have",
-      { githubPodId: "44444444-4444-4444-8444-444444444444" },
-      "githubPodId",
-    ],
-    [
-      "a Knowledge scope it was not admitted with",
-      { knowledgeScopes: [capsule("c-9")] },
-      "knowledgeScopes",
-    ],
-    ["another MCP server", { mcpServers: ["shell"] }, "mcpServers"],
-    ["every MCP server after a narrowed run", { mcpServers: "all-enabled" }, "mcpServers"],
-  ] as const)("refuses a selection that widens the snapshot: %s", (_name, selection, field) => {
-    const frozen = admitted({
-      projectMemory: { enabled: false },
-      knowledgeScopes: [capsule("c-1")],
-      mcpServers: ["docs"],
-    });
-
-    expect(retry(frozen, selection)).toEqual({ ok: false, kind: "selection-widened", field });
-  });
-
-  it("refuses an administration grant the run did not have", () => {
-    const frozen = admitted({ jiraPodId: "11111111-1111-4111-8111-111111111111" });
-    expect(retry(frozen, { connectorScopes: ["issue-tracker.admin"] })).toEqual({
+    ["a whole selection", { selection: { projectMemory: { enabled: false } } }],
+    ["Project Memory", { projectMemory: { enabled: false } }],
+    ["a Jira Pod", { jiraPodId: "22222222-2222-4222-8222-222222222222" }],
+    ["a GitHub Pod", { githubPodId: "44444444-4444-4444-8444-444444444444" }],
+    ["Knowledge scopes", { knowledgeScopes: [capsule("c-1")] }],
+    ["connector scopes", { connectorScopes: [] }],
+    ["MCP servers", { mcpServers: [] }],
+  ])("refuses a Retry body that states %s", (_name, stated) => {
+    expect(retry(admitted(), { ...start, ...stated })).toMatchObject({
       ok: false,
-      kind: "selection-widened",
-      field: "connectorScopes",
-    });
-  });
-
-  it("never reads a separate selection field on a retry", () => {
-    expect(
-      resolveCodingWorkbenchRuntimeRetryRequest(
-        { ...start, projectMemory: { enabled: false } },
-        admitted(),
-        "governed-assist",
-      ),
-    ).toMatchObject({ ok: false, kind: "invalid" });
-  });
-
-  it("needs a stated selection when the predecessor froze none", () => {
-    expect(retry(undefined)).toEqual({ ok: false, kind: "selection-unknown" });
-    expect(value(retry(undefined, { projectMemory: { enabled: false } }))).toMatchObject({
-      projectMemory: { enabled: false },
+      kind: "invalid",
     });
   });
 

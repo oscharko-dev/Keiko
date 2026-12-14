@@ -374,16 +374,10 @@ describe("sending to a paused run and to a running turn", () => {
   });
 });
 
-describe("the run context a recovery retry carries", () => {
-  it("is exactly the composer's selection a start carries", async () => {
+describe("the run context a start carries", () => {
+  it("is exactly the composer's selection", async () => {
     const knowledgeScopes = [{ kind: "capsule", capsuleId: "cap-1" }] as const;
     const { result, actions } = setup({
-      projectMemoryEnabled: false,
-      jiraPodId: "jira-1",
-      knowledgeScopes,
-      mcpServers: ["docs"],
-    });
-    expect(result.current.runContext).toEqual({
       projectMemoryEnabled: false,
       jiraPodId: "jira-1",
       knowledgeScopes,
@@ -393,6 +387,11 @@ describe("the run context a recovery retry carries", () => {
       result.current.composer.onStart("do it", undefined);
     });
     await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
-    expect(vi.mocked(actions.start).mock.calls[0]?.[1]).toMatchObject(result.current.runContext);
+    expect(vi.mocked(actions.start).mock.calls[0]?.[1]).toMatchObject({
+      projectMemoryEnabled: false,
+      jiraPodId: "jira-1",
+      knowledgeScopes,
+      mcpServers: ["docs"],
+    });
   });
 });

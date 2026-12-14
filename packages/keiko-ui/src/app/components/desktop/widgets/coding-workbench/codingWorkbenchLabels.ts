@@ -1115,11 +1115,9 @@ function mutationFailureAlert(
       branch: checkoutBranchChangedTo,
     });
   }
-  // #4698: a Retry that would reach more than its run was admitted with names what to remove.
+  // #4698: a Retry states no selection, so the one thing it can widen is its access mode.
   if (mutationError.widenedSelectionField !== undefined) {
-    return actionFailureAlert("codingWorkbench.alert.startRefusedRetryWidened", mutationError, t, {
-      field: t(`codingWorkbench.runSelectionField.${mutationError.widenedSelectionField}`),
-    });
+    return actionFailureAlert("codingWorkbench.alert.startRefusedRetryWidened", mutationError, t);
   }
   return actionFailureAlert(
     startRefusalSummaryKey(mutationError.code, mutationError.modelRefusalReason),

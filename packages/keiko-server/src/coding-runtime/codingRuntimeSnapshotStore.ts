@@ -186,6 +186,17 @@ export interface CodingRuntimeSnapshot {
   readonly admittedIdentities?: CodingRunAdmittedIdentities | undefined;
 }
 
+/**
+ * The one rule for whether a Retry has a selection to inherit (#4698 review): a row whose frozen
+ * selection cannot be read, or that never froze one (written before schema V98), has nothing, so
+ * its Retry is refused and the Workbench offers none.
+ */
+export function retryHasNothingToInherit(
+  snapshot: Pick<CodingRuntimeSnapshot, "startSelection" | "startSelectionUnreadable">,
+): boolean {
+  return snapshot.startSelectionUnreadable === true || snapshot.startSelection === undefined;
+}
+
 export interface CodingRuntimeSnapshotTransition {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;

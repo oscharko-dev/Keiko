@@ -1434,7 +1434,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.retryUnavailable":
     "Dieser Lauf lässt sich nicht erneut versuchen: Keiko kann nicht mehr lesen, womit er gestartet wurde. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.recovery.retryHint":
-    "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Oder starte eine neue Aufgabe.",
+    "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Eine Wiederholung nutzt die Konnektoren und die Memory-Wahl, mit denen dieser Lauf gestartet wurde; für eine andere Auswahl starte eine neue Aufgabe.",
   "codingWorkbench.header.notReady": "Nicht startbereit",
   "codingWorkbench.header.readyEvaluation": "Start — ungeprüfte Evaluations-Runtime",
   "codingWorkbench.runState.idle": "Bereit zum Starten",
@@ -1919,14 +1919,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
     "Es wurde nichts gestartet ({code}). Diese Coding-Runtime kann keine Knowledge Pods lesen. Entferne die Pods aus dieser Aufgabe oder wähle eine Runtime, die sie unterstützt, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedRetryWidened":
-    "Nichts wurde gestartet ({code}). Dieser erneute Versuch würde mehr verwenden, als der unterbrochene Lauf hatte: {field}. Ein erneuter Versuch kann nur behalten oder entfernen, was dieser Lauf verwendet hat. Entferne es oder starte eine neue Aufgabe.",
-  "codingWorkbench.runSelectionField.projectMemory": "Project Memory",
-  "codingWorkbench.runSelectionField.jiraPodId": "Jira Pod",
-  "codingWorkbench.runSelectionField.githubPodId": "GitHub Pod",
-  "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
-  "codingWorkbench.runSelectionField.connectorScopes": "Jira-Administration",
-  "codingWorkbench.runSelectionField.mcpServers": "MCP-Server",
-  "codingWorkbench.runSelectionField.requestedMode": "Zugriffsmodus",
+    "Nichts wurde gestartet ({code}). Dieser erneute Versuch verlangt einen weiteren Zugriffsmodus, als dem unterbrochenen Lauf zuletzt erlaubt war. Wiederhole ihn in diesem oder einem engeren Modus, oder starte eine neue Aufgabe.",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
     "Nichts wurde gestartet ({code}). Keiko kann nicht mehr lesen, womit der unterbrochene Lauf gestartet wurde, deshalb lässt er sich nicht erneut versuchen. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.alert.startRefusedMcpServerUnavailable":

@@ -434,8 +434,7 @@ async function handleApprovalCommand(route: Route, fixture: RuntimeFixtureState)
 }
 
 function retryIntentOf(value: unknown): ReturnType<typeof parseCodingWorkbenchRuntimeStartRequest> {
-  const parsed = parseCodingWorkbenchRuntimeRetryRequest(value);
-  return parsed.ok ? { ok: true, value: parsed.value.request } : parsed;
+  return parseCodingWorkbenchRuntimeRetryRequest(value);
 }
 
 async function handleRecoveryCommand(

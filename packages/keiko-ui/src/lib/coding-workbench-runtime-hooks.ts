@@ -1,7 +1,4 @@
-import type {
-  CodingWorkbenchRunContextSelection,
-  CodingWorkbenchStartOptions,
-} from "./coding-workbench-runtime-actions";
+import type { CodingWorkbenchStartOptions } from "./coding-workbench-runtime-actions";
 import { ApiError } from "./api";
 import { newClientCorrelationId } from "./bff-correlation";
 import { reportGatewayProfileRefresh, reportClientDiagnostic } from "./client-diagnostics";
@@ -18,7 +15,6 @@ import type {
   CodingWorkbenchRuntimeSnapshot,
 } from "@oscharko-dev/keiko-contracts";
 import type {
-  CodingWorkbenchPromptReference,
   CodingWorkbenchRuntimeInboxAction,
   CodingWorkbenchRuntimeRevertAction,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -52,6 +48,7 @@ import {
   runBoundTarget,
   type CodingWorkbenchFollowUpInputs,
   type CodingWorkbenchMutationCommand,
+  type CodingWorkbenchRetryTarget,
 } from "./coding-workbench-runtime-mutations";
 import { requestGatewayModelCatalogRefresh } from "@/app/components/desktop/widgets/shared/gatewaySetupBus";
 import {
@@ -100,14 +97,8 @@ export interface RuntimeMutationActions {
   readonly decideApproval: (decision: CodingWorkbenchRuntimeApprovalDecision) => Promise<void>;
   readonly stop: () => Promise<void>;
   readonly takeover: () => Promise<void>;
-  /** `references` are the draft's `@` files and added files, as a start carries them. */
-  readonly retry: (
-    taskIntent: string,
-    expectedWorkspaceRoot: string,
-    context: CodingWorkbenchRunContextSelection,
-    references?: readonly CodingWorkbenchPromptReference[],
-    expectedWorkspaceBranch?: string | null,
-  ) => Promise<void>;
+  /** Retries the run the target names, bound to it at the click (#4698 review). */
+  readonly retry: (taskIntent: string, target: CodingWorkbenchRetryTarget) => Promise<void>;
   readonly acknowledgeRecovery: () => Promise<void>;
   readonly pause: () => Promise<void>;
   readonly resume: (requestedMode: CodingWorkbenchMode) => Promise<void>;
@@ -830,23 +821,8 @@ export function useCodingWorkbenchRuntimeMutations(
     [enqueueMutation, input.stateRef],
   );
   const retry = useCallback(
-    (
-      taskIntent: string,
-      expectedWorkspaceRoot: string,
-      context: CodingWorkbenchRunContextSelection,
-      references?: readonly CodingWorkbenchPromptReference[],
-      expectedWorkspaceBranch?: string | null,
-    ): Promise<void> =>
-      enqueueMutation("retry", (current) =>
-        createRetryMutation(
-          taskIntent,
-          current,
-          expectedWorkspaceRoot,
-          context,
-          references,
-          expectedWorkspaceBranch,
-        ),
-      ),
+    (taskIntent: string, target: CodingWorkbenchRetryTarget): Promise<void> =>
+      enqueueMutation("retry", (current) => createRetryMutation(taskIntent, current, target)),
     [enqueueMutation],
   );
   const stop = useCallback((): Promise<void> => runBoundMutation("stop"), [runBoundMutation]);

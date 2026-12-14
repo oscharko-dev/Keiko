@@ -947,9 +947,9 @@ describe("readiness attention facts", () => {
   });
 });
 
-// R6 (#4698): a Retry refused for reaching more than its run had names the field to remove.
-describe("visibleAlert for a widened Retry selection", () => {
-  it("names the field in the person's language", () => {
+// #4698 review: a Retry states no selection, so a widening refusal is about its access mode.
+describe("visibleAlert for a Retry that widens its access mode", () => {
+  it("says so in the person's language", () => {
     const state: CodingWorkbenchRuntimeState = {
       ...createInitialCodingWorkbenchRuntimeState(),
       mutation: {
@@ -960,7 +960,7 @@ describe("visibleAlert for a widened Retry selection", () => {
           code: "CODING_RUNTIME_RETRY_SELECTION_WIDENED",
           message: "Runtime request was rejected.",
           retryable: false,
-          widenedSelectionField: "jiraPodId",
+          widenedSelectionField: "requestedMode",
         },
       },
     };
@@ -969,9 +969,11 @@ describe("visibleAlert for a widened Retry selection", () => {
     const de: CodingWorkbenchTranslate = (key, values) =>
       translateCodingWorkbench("de", key, values);
     expect(visibleAlert(state, en, false)).toContain(
-      "This Retry would use more than the interrupted run had: Jira Pod.",
+      "This Retry asks for a broader access mode than the interrupted run was last allowed.",
     );
-    expect(visibleAlert(state, de, false)).toContain("als der unterbrochene Lauf hatte: Jira Pod.");
+    expect(visibleAlert(state, de, false)).toContain(
+      "einen weiteren Zugriffsmodus, als dem unterbrochenen Lauf zuletzt erlaubt war.",
+    );
   });
 });
 

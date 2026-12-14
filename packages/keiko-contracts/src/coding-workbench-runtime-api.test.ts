@@ -42,7 +42,6 @@ import {
   parseCodingWorkbenchRuntimeResumeRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeRetryRequest,
-  resolveCodingWorkbenchRuntimeRetryRequest,
   parseCodingWorkbenchRuntimeStartRequest,
   parseCodingWorkbenchRuntimeStopRequest,
   parseCodingWorkbenchRuntimeTakeoverRequest,
@@ -185,7 +184,7 @@ describe("Coding Workbench runtime API contracts", () => {
       ok: true,
       value: beforeMessage,
     });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(beforeMessage))).toMatchObject({
+    expect(parseCodingWorkbenchRuntimeRetryRequest(beforeMessage)).toMatchObject({
       ok: true,
     });
   });
@@ -233,16 +232,10 @@ describe("Coding Workbench runtime API contracts", () => {
     };
 
     expect(parseCodingWorkbenchRuntimeStartRequest(start)).toEqual({ ok: true, value: start });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(start))).toEqual({
-      ok: true,
-      value: { request: start, selection: SELECTION },
-    });
-    // A retry body without a selection inherits its predecessor's frozen one, so it needs one to
-    // inherit (R6, #4698); a separate selection field is never read from a retry.
-    expect(parseCodingWorkbenchRuntimeRetryRequest(start).ok).toBe(true);
-    expect(resolveCodingWorkbenchRuntimeRetryRequest(start, undefined, "governed-assist").ok).toBe(
-      false,
-    );
+    // A retry body states no selection: it inherits its predecessor's frozen one whole (R6, #4698
+    // review), and a selection or a separate selection field is never read from a retry.
+    expect(parseCodingWorkbenchRuntimeRetryRequest(start)).toEqual({ ok: true, value: start });
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(start)).ok).toBe(false);
     expect(
       parseCodingWorkbenchRuntimeRetryRequest({ ...start, projectMemory: { enabled: true } }).ok,
     ).toBe(false);
@@ -358,9 +351,7 @@ describe("Coding Workbench runtime API contracts", () => {
         ok: true,
         value: { ...start, agent },
       });
-      expect(
-        parseCodingWorkbenchRuntimeRetryRequest(withSelection({ ...start, agent })),
-      ).toMatchObject({
+      expect(parseCodingWorkbenchRuntimeRetryRequest({ ...start, agent })).toMatchObject({
         ok: true,
       });
     }
@@ -1241,9 +1232,9 @@ describe("Coding Workbench issue binding contract (#3385)", () => {
         ok: true,
         value: request,
       });
-      expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(request)), issueRef).toEqual({
+      expect(parseCodingWorkbenchRuntimeRetryRequest(request), issueRef).toEqual({
         ok: true,
-        value: { request, selection: SELECTION },
+        value: request,
       });
     }
   });
@@ -2403,9 +2394,9 @@ describe("Coding Workbench slash commands and first-prompt references", () => {
       "/init takes no arguments",
     ).toBe(true);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" }).ok).toBe(false);
-    expect(
-      parseCodingWorkbenchRuntimeRetryRequest(withSelection({ ...start, references, command })).ok,
-    ).toBe(true);
+    expect(parseCodingWorkbenchRuntimeRetryRequest({ ...start, references, command }).ok).toBe(
+      true,
+    );
   });
 
   it("refuses start references outside the follow-up's bounds, and a command beside an issue", () => {

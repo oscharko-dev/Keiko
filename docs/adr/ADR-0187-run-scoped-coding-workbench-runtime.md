@@ -155,16 +155,14 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   records. V98 freezes each run's start selection (Project Memory, Pods, Knowledge and connector
   scopes, MCP servers) at admission. The selection states every field: `null` is no Pod, `[]` no
   scope, `"all-enabled"` every enabled MCP server, so nothing is read from a field's absence. The
-  run snapshot projects it, and the Workbench fills its composer from it for a recovered run. A
-  recovery Retry either states the whole selection, which may only narrow the frozen one (memory
-  off, a Pod removed, fewer scopes or servers, a list instead of every enabled server), or states
-  none of it and inherits it whole; a Retry never carries a separate selection field. A wider
-  field is refused with `retry-selection-widened`, which names the field. A frozen `"all-enabled"` admits any
-  listed server, because it also reaches servers enabled after the run started; the start admission
-  still checks every listed name against the registry. The V98 selection shape was introduced and
-  made explicit within one unreleased change, so no stored row uses another shape. A new start in place of a
-  recovery is a new admission with its own consent. A selection that no longer validates refuses
-  the Retry with `retry-predecessor-unreadable`, and the run snapshot states
+  run snapshot projects it. A recovery Retry states no selection and inherits the frozen one whole,
+  as that run was admitted; a Retry body that states a selection, or any selection field, is refused
+  as invalid. A different selection is a new task's decision: the Workbench's connector menu belongs
+  to an ordinary Start, a recovered run never fills it, and its Retry is bound to the run shown when
+  the person clicks it (#4698 review). The V98 selection shape was introduced and made explicit
+  within one unreleased change, so no stored row uses another shape. A new start in place of a
+  recovery is a new admission with its own consent. A selection that no longer validates, or a row that never froze one (written before V98), refuses
+  the Retry with `retry-predecessor-unreadable`, and the recovered run's snapshot states
   `retryUnavailable: "start-selection-unreadable"` so the Workbench offers a new task instead of a
   Retry. The autonomy mode is capped the same way: a Retry keeps or narrows the mode its predecessor
   was last allowed, and a broader one is refused with `retry-selection-widened` naming
@@ -177,11 +175,11 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   narrower of the shown mode and `allowedMode`. The configured MCP servers a run admitted are kept by
   name and definition digest (V100 `admitted_identities`); a server chosen by name that is disabled
   or gone, or for a Retry changed since its predecessor admitted it, refuses the start with
-  `mcp-server-unavailable`, and a runtime with no MCP surface records that it admitted none. The same record keeps a digest of the bound Jira Pod's credential identity (Pod, authentication generation, verification revision); a Retry that keeps the Jira administration grant binds only that identity, so another account, a replaced token or a predecessor that recorded none refuses the start as `pod-changed`. A Retry always states its predecessor: a row that recorded no admission (NULL `admitted_identities`, written before V100) is `unrecorded`, never read as a new start, so its Retry inherits no grant and no server identity: a Jira administration grant is refused as `pod-changed`, and every configured MCP server it would admit, by name or as every enabled one, is refused as `mcp-server-unavailable` until the person selects again. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
+  `mcp-server-unavailable`, and a runtime with no MCP surface records that it admitted none. The same record keeps a digest of the bound Jira Pod's credential identity (Pod, authentication generation, verification revision); a Retry that keeps the Jira administration grant binds only that identity, so another account, a replaced token or a predecessor that recorded none refuses the start as `pod-changed`. The server always states a Retry's predecessor to the launch: a row that recorded no admission (NULL `admitted_identities`, written before V100) is `unrecorded`, never read as a new start, so its Retry inherits no grant and no server identity: a Jira administration grant is refused as `pod-changed`, and every configured MCP server it would admit, by name or as every enabled one, is refused as `mcp-server-unavailable` until the person selects again. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
   read without failure that no longer names a Pod drops it. While a list loads, after a failed
   read or while a Pod is not ready, the pick stays chosen and shown as unavailable, and the start
   admission refuses it with `jira-pod-unavailable`, `github-pod-unavailable` or
-  `knowledge-pod-unavailable`, so a Retry never narrows unseen. A Jira administration grant follows
+  `knowledge-pod-unavailable`, so a start never narrows unseen. A Jira administration grant follows
   the same rule: a failed read keeps it shown and removable, and only a read without failure that
   shows its Pod unusable drops it, so it never returns unseen. Every new pick, the grant included,
   needs a list read without failure that offers the Pod ready (`admitsNewPick`).
