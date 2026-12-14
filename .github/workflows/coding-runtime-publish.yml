@@ -79,6 +79,13 @@ jobs:
           esac
           commit="$(node scripts/publish-coding-runtime-npm-packages.mjs --shipping-commit "$RUNTIME_VERSION")"
           if [ -n "$commit" ]; then
+            # Nothing of the shipping commit is installed or built unless dev already reviewed it.
+            case "$commit" in
+              *[!0-9a-f]*) echo "shipping commit must be 40 lowercase hex" >&2; exit 1 ;;
+              *) ;;
+            esac
+            test "${#commit}" -eq 40
+            git merge-base --is-ancestor "$commit" HEAD
             git worktree add --detach .coding-runtime-shipping "$commit"
             cd .coding-runtime-shipping
             npm ci --ignore-scripts

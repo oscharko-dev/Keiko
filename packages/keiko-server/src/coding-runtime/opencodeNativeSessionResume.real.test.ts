@@ -41,7 +41,7 @@ import {
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { projectOpenCodeV2ProtocolSurface } from "./opencodeProtocolSurface.js";
-import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import { openCodeContractVersion, openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import { createCodingSessionContinuity } from "./codingSessionContinuity.js";
 import {
   bindContinuedSession,
@@ -67,7 +67,10 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
-import { realBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of native session continuity (S02, S03, #3904, ADR-0137 D10). The pinned
@@ -76,14 +79,17 @@ import { realBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary
  * runtime database is retained through Keiko's store, a second runtime is started on a copy of it,
  * and the session is resumed or forked through Keiko's own binding. Run with
  * KEIKO_OPENCODE_REAL_BINARY and KEIKO_OPENCODE_REAL_RESOURCE_ROOT set; otherwise it is skipped.
- * KEIKO_OPENCODE_REAL_VERSION selects another admitted version, such as the published 2.0.10 lane;
- * its actual protocol digest and persistence schema must match that version's own contracts.
+ * KEIKO_OPENCODE_REAL_VERSION selects another compiled version, such as the published 2.0.10 lane;
+ * its actual protocol digest and persistence schema must match that version's own contracts. A
+ * candidate supplied through test-support/opencode-real-binary-identity.ts is judged by the pin's.
  * KEIKO_OPENCODE_REAL_TOOL_PROFILE selects the governed mapped profiles on Linux; their existing
  * namespace gateway wrapper is used, while the unqualified native Linux profile stays refused.
  * On Windows it selects the mapped profile too, and the runtime starts without a wrapper.
  */
 const RUNTIME_VERSION =
   process.env.KEIKO_OPENCODE_REAL_VERSION ?? realBinaryOpenCodeIdentity().version;
+// The contracts and fixtures that judge the runtime: a supplied candidate is judged by the pin's.
+const CONTRACT_VERSION = openCodeContractVersion(RUNTIME_VERSION);
 const TOOL_PROFILE = fixtureToolProfile();
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
@@ -512,7 +518,11 @@ async function withRuntime(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(RUNTIME_VERSION);
+    if (process.env.KEIKO_OPENCODE_REAL_VERSION === undefined) {
+      await assertRealBinaryOpenCodeIdentity(client);
+    } else {
+      expect((await client.info()).version).toBe(RUNTIME_VERSION);
+    }
     await body({
       client,
       gateway: world.gateway,
@@ -1459,13 +1469,13 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
         if (process.env.KEIKO_WRITE_OPENCODE_PERSISTENCE_FIXTURE === "1") {
           writeFileSync(
             new URL(
-              `./opencodePersistenceSchema.opencode-${RUNTIME_VERSION}.fixture.json`,
+              `./opencodePersistenceSchema.opencode-${CONTRACT_VERSION}.fixture.json`,
               import.meta.url,
             ),
             `${JSON.stringify(sortedSchema(persistenceSchema(source)), null, 2)}\n`,
           );
         }
-        const contract = OPENCODE_PERSISTENCE_SCHEMAS[RUNTIME_VERSION];
+        const contract = OPENCODE_PERSISTENCE_SCHEMAS[CONTRACT_VERSION];
         expect(contract).toBeDefined();
         expect(persistenceSchema(source)).toEqual(
           Object.fromEntries(

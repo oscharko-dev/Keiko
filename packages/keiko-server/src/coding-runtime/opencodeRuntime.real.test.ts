@@ -19,7 +19,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 import { OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256 } from "./opencodeProtocolSurface.js";
-import { OPENCODE_PINNED_VERSION, openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -94,8 +94,9 @@ const RUN_ID = "run-2254";
 const TREE_BINDING_ID = "f".repeat(64);
 const MODEL_CAPABILITY = "m".repeat(43);
 const TOOL_CAPABILITY = "t".repeat(43);
+// The raw schema of the runtime under test: the pin's, or a supplied candidate's own.
 const PROTOCOL_SCHEMA_SHA256 =
-  openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION)?.rawSchemaSha256 ?? "";
+  openCodeRuntimeVersionPin(realBinaryOpenCodeIdentity().version)?.rawSchemaSha256 ?? "";
 const PROTOCOL_HANDSHAKE_DIGEST = OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256;
 const PROTOCOL_HANDSHAKE_ALGORITHM = "keiko-opencode-protocol-surface-v2" as const;
 // Structural sentinel required only by the manager's test seam; it is not a native release receipt.
