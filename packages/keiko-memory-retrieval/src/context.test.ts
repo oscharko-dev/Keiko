@@ -176,6 +176,11 @@ describe("assembleContextBlock — empty / clean cases", () => {
       "Ich nehme Kork für den Boden (reason: Kork leiser ist)",
       "Ich mag Tabellen",
     ]);
+    // #4698 review: the version names what the model reads, so a changed reason is a new version.
+    expect(result.contextBlock.memories.map((entry) => entry.bodySha256)).toEqual([
+      sha256Hex("Ich nehme Kork für den Boden (reason: Kork leiser ist)"),
+      sha256Hex("Ich mag Tabellen"),
+    ]);
   });
 
   it("uses ranked order and produces a header + bullet per included memory", () => {
@@ -323,9 +328,19 @@ describe("earlier values in the assembled block (#4223)", () => {
   const ranked = records.map((record) => ({ ...included(record.id), inclusionReason: "match" }));
   const earlierValuesOf = (record: {
     readonly id: string;
-  }): readonly { readonly memoryId: MemoryId; readonly body: string }[] =>
+  }): readonly {
+    readonly memoryId: MemoryId;
+    readonly body: string;
+    readonly sourceSha256: string;
+  }[] =>
     record.id === "first"
-      ? [{ memoryId: memoryId("first-before"), body: "one two three four" }]
+      ? [
+          {
+            memoryId: memoryId("first-before"),
+            body: "one two three four",
+            sourceSha256: sha256Hex("one two three four"),
+          },
+        ]
       : [];
 
   it("never shortens or drops an excerpt to make room for history, at any budget", () => {
@@ -359,7 +374,9 @@ describe("an earlier value longer than the room left (#4223)", () => {
       {
         budgetTokens: 40,
         maxIncluded: 1,
-        earlierValuesOf: () => [{ memoryId: memoryId("now-before"), body: long }],
+        earlierValuesOf: () => [
+          { memoryId: memoryId("now-before"), body: long, sourceSha256: sha256Hex(long) },
+        ],
       },
     );
     const [entry] = result.contextBlock.memories;

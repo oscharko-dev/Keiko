@@ -12,7 +12,7 @@ import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
-import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import { memorySourceSha256 } from "@oscharko-dev/keiko-memory-retrieval";
 import { memoryHoldsNow, renderedMemoryHolds } from "../memory-admission.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
@@ -507,7 +507,7 @@ function runMemoryEntry(
   via: CodingWorkbenchRunMemoryVia,
 ): CodingWorkbenchRunMemoryEntry | undefined {
   const record = input.vault.getMemory(memoryId, scopes);
-  if (record?.status !== "accepted" || sha256Hex(record.body) !== bodySha256) return undefined;
+  if (record?.status !== "accepted" || memorySourceSha256(record) !== bodySha256) return undefined;
   const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
   return { memoryId, bodyExcerpt, via };
 }

@@ -78,7 +78,13 @@ export function readStandingProfileForUser(
 
 export function standingProfileWire(profile: StandingProfile): ConversationStandingProfileWire {
   return {
-    entries: profile.entries.map((entry) => ({ memoryId: String(entry.id), text: entry.text })),
+    entries: profile.entries.map((entry) => ({
+      memoryId: String(entry.id),
+      text: entry.text,
+      // The line shows the body only, but carries the memory's one version: a decision whose reason
+      // changed leaves the profile too, so no send boundary needs a second digest rule.
+      version: { bodySha256: entry.sourceSha256, earlier: [] },
+    })),
     tokens: profile.tokens,
     droppedCount: (profile.dropped["entry-cap"] ?? 0) + (profile.dropped["token-cap"] ?? 0),
   };

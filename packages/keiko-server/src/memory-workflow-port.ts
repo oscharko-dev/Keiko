@@ -14,6 +14,7 @@ import {
   renderMemoryContextEntry,
   retrieveMemoryContext,
 } from "@oscharko-dev/keiko-memory-retrieval";
+import { renderedVersionOf } from "./memory-admission.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { recordMemoryAudit, recordMemoryAudits } from "./memory-audit-handler.js";
@@ -211,7 +212,7 @@ function createWorkflowContextGetter(
       entries: result.contextBlock.memories.map((item) => ({
         memoryId: item.memoryId,
         text: renderMemoryContextEntry(item),
-        version: { bodySha256: item.bodySha256, earlier: item.earlierValueVersions ?? [] },
+        version: renderedVersionOf(item),
       })),
     });
   };

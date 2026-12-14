@@ -232,6 +232,8 @@ export interface MemoryValueVersion {
 export interface EarlierMemoryValue {
   readonly memoryId: MemoryId;
   readonly body: string;
+  /** `memorySourceSha256` of the superseded record. */
+  readonly sourceSha256: string;
 }
 
 export interface MemoryContextBlock {

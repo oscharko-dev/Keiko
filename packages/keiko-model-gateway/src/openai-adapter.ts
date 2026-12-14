@@ -474,7 +474,9 @@ export interface AdapterDeps {
   readonly now?: (() => number) | undefined;
   /**
    * The clock a tool offer's lifetime is read on: the gateway call's own, which leaves out the time
-   * a caller held the call's sends (#4698 review). Absent, `now`.
+   * a caller held the call's sends (#4698 review). Absent, `now`. A held call has no second offer
+   * deadline on purpose: the run's fixed wall-clock envelope, pause included, is the one bound on
+   * how long a held call may last (owner decision 2026-12-14).
    */
   readonly catalogNow?: (() => number) | undefined;
   // Activity-log sink (ADR-0019: a local port, see `observability.ts`). Unset means no-op.
