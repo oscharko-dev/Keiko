@@ -438,6 +438,65 @@ describe("retrieveMemoryContext — AC4 stale suppression", () => {
   });
 });
 
+describe("retrieveMemoryContext — expired rows read as fields only", () => {
+  // #4698 review: expired rows are only omitted, so a port that offers their fields alone never
+  // opens their bodies; a row whose body could not be read never fails a healthy recall.
+  it("omits expired rows from their fields and never reads their bodies", () => {
+    const live = buildRecord({
+      id: "live",
+      type: "preference",
+      body: "prefer vitest for unit tests",
+    });
+    const expiredOnlyReads: unknown[] = [];
+    const port: MemoryQueryPort = {
+      listByScope: (_scope, options) => {
+        if (options?.expiredOnly === true) {
+          expiredOnlyReads.push(options);
+          throw new Error("an expired row's body cannot be read");
+        }
+        return [live];
+      },
+      listExpiredByScope: () => [
+        {
+          id: memoryId("exp"),
+          type: "preference",
+          status: "accepted",
+          validity: { validFrom: 0, validUntil: now - 1 },
+        },
+        {
+          id: memoryId("old"),
+          type: "preference",
+          status: "superseded",
+          validity: { validFrom: 0, validUntil: now - 1 },
+        },
+        {
+          id: memoryId("fact"),
+          type: "correction",
+          status: "accepted",
+          validity: { validFrom: 0, validUntil: now - 1 },
+        },
+      ],
+    };
+    const result = retrieveMemoryContext(
+      baseRequest({ queryText: "vitest unit tests", budgetTokens: 500, types: ["preference"] }),
+      port,
+    );
+    expect(expiredOnlyReads).toEqual([]);
+    expect(result.included.map((i) => i.memoryId)).toEqual([memoryId("live")]);
+    expect(result.omitted).toContainEqual({
+      memoryId: memoryId("exp"),
+      reason: "suppressed-by-status",
+      suppressionDetail: "expired",
+    });
+    expect(result.omitted).toContainEqual({
+      memoryId: memoryId("old"),
+      reason: "suppressed-by-status",
+      suppressionDetail: "superseded",
+    });
+    expect(result.omitted).toContainEqual({ memoryId: memoryId("fact"), reason: "type-filtered" });
+  });
+});
+
 describe("retrieveMemoryContext — no-memory short-circuit", () => {
   it("does not fetch any scopes when maxIncluded is 0", () => {
     const { port, calledScopes } = portReturning({

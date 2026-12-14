@@ -29,6 +29,7 @@ export {
   type MemoryContextBlockEntry,
   type MemoryValueVersion,
   type MemoryQueryPort,
+  type MemoryValidityView,
   type MemoryRetrievalRequest,
   type MemoryRetrievalResult,
   type OmittedMemory,

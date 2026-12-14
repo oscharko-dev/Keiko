@@ -35,6 +35,15 @@ import type {
 export interface MemoryQueryPort {
   /** Fetch memories visible at the given scope. Cross-scope queries forbidden. */
   listByScope(scope: MemoryScope, options?: ListByScopeOptions): readonly MemoryRecord[];
+  /**
+   * The records of a scope whose validity ended, as fields only (#4698 review): retrieval reads
+   * them only to omit each with its reason, so it never opens their bodies, and a record whose
+   * body cannot be read never fails a recall it takes no part in.
+   */
+  listExpiredByScope?(
+    scope: MemoryScope,
+    options?: ListByScopeOptions,
+  ): readonly MemoryValidityView[];
   /** Fetch outgoing edges for graph-proximity scoring. */
   listOutgoingEdges?(memoryId: MemoryId): readonly MemoryEdge[];
   /** Fetch incoming edges. */
@@ -48,6 +57,14 @@ export interface MemoryQueryPort {
   listEdgesForMemories?(
     memoryIds: readonly MemoryId[],
   ): ReadonlyMap<MemoryId, readonly MemoryEdge[]>;
+}
+
+/** What retrieval reads of a record it only omits: its identity, kind, status and validity. */
+export interface MemoryValidityView {
+  readonly id: MemoryId;
+  readonly type: MemoryRecord["type"];
+  readonly status: MemoryRecord["status"];
+  readonly validity: MemoryRecord["validity"];
 }
 
 export interface ListByScopeOptions {
