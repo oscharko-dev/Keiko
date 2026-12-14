@@ -332,13 +332,38 @@ describe("tool-shaped markup the answer quotes as code", () => {
     expect(detectTextualToolCall(text, TOOLS)).toBeUndefined();
   });
 
+  // #4698 review (4908304505): CommonMark code spans may cross a line break inside their
+  // paragraph and pair runs of equal length, so a multi-line inline example stays literal.
+  it("keeps a multi-line inline code example literal, by CommonMark's span rules", () => {
+    for (const answer of [
+      '`\n<shell command="npm test --workspace keiko" />\n`',
+      'Write it as `<shell\ncommand="npm test --workspace keiko" />` in the prompt.',
+      'Use ``<shell command="a`b" />`` with a backtick inside.',
+      'Run:\n```bash\n~~~\n```\nand `<shell\ncommand="ls" />` is the shape.',
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+  });
+
   it("still detects a bare call and a triple-backtick tool fence beside quoted code", () => {
     expect(detectTextualToolCall('<shell command="ls" />', TOOLS)).toBe("named-element");
     expect(
       detectTextualToolCall('`ls`\n<shell command="npm test --workspace keiko" />', TOOLS),
     ).toBe("named-element");
+    // Backticks in other paragraphs pair with nothing across the blank lines.
     expect(
-      detectTextualToolCall('`\n<shell command="npm test --workspace keiko" />\n`', TOOLS),
+      detectTextualToolCall('`\n\n<shell command="npm test --workspace keiko" />\n\n`', TOOLS),
+    ).toBe("named-element");
+    // A backtick fence's tilde line opens nothing, so the call after the fence still counts.
+    expect(
+      detectTextualToolCall(
+        '```\n~~~\n```\n<shell command="npm test --workspace keiko-server --run all" />',
+        TOOLS,
+      ),
+    ).toBe("named-element");
+    // A backtick run without a partner of its length is literal and quotes nothing.
+    expect(
+      detectTextualToolCall('``\n<shell command="npm test --workspace keiko-server" />\n`', TOOLS),
     ).toBe("named-element");
     expect(
       detectTextualToolCall(
