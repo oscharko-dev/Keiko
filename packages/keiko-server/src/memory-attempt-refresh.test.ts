@@ -451,6 +451,38 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     expect(attempt(request)).toEqual(judge.messages);
   });
 
+  it.each([
+    ["forgotten", (): boolean => (forget("mem-a"), false)],
+    ["switched off", (): boolean => true],
+  ] as const)(
+    "leaves the answer's delivery as sent when a memory is %s before a fence-free judge (#4698)",
+    (_case, change) => {
+      accepted("mem-a", FIRST);
+      const memory = memoryResult([entry("mem-a", FIRST)]);
+      let off = false;
+      const answer = withMemoryAttemptRefresh(vault, memory, turnRequest(memory), () => off);
+      expect(attempt(answer)[1]?.content).toContain(FIRST);
+      off = change();
+      const judgeMessages: GatewayCallRequest["messages"] = [
+        { role: "system", content: "Judge whether the answer is supported." },
+        { role: "user", content: "Claim and evidence." },
+      ];
+      const judge = withMemoryAttemptRefresh(
+        vault,
+        memory,
+        { ...turnRequest(memory), messages: judgeMessages },
+        () => off,
+      );
+      expect(attempt(judge)).toEqual(judgeMessages);
+      expect(memoryWithdrawnFromTurn(memory)).toBe(false);
+      expect(memoryResultStillHeld(vault, memory)).toBe(memory);
+      // A later answer attempt that carries the memory still leaves it out.
+      expect(attempt(answer)[1]?.content).not.toContain(FIRST);
+      expect(memoryResultStillHeld(vault, memory).context.memories).toEqual([]);
+      expect(memoryWithdrawnFromTurn(memory)).toBe(off);
+    },
+  );
+
   it("judges a recalled entry and a profile line of the same memory each on its own", () => {
     accepted("mem-a", FIRST);
     superseded("mem-old", "The deploy window was Monday.", "mem-a");

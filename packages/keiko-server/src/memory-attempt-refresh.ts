@@ -99,6 +99,17 @@ interface AttemptRefresh {
   readonly correlationId: string | undefined;
 }
 
+/**
+ * What one attempt sends: whether Memory is off now, and whether the attempt carries the turn's
+ * memory at all. Only an attempt that carries it changes what the turn delivered (#4698 review): a
+ * grounded turn's judge sends its own proof prompt with no memory block, so Memory switched off or
+ * a memory withdrawn before the judge leaves the answer's delivery as the answer sent it.
+ */
+interface AttemptSend {
+  readonly off: boolean;
+  readonly carries: boolean;
+}
+
 /** A standing-profile line also needs its record to stand in the profile now (#4698 review). */
 const PLACEMENT_RULES: Readonly<Record<MemoryPlacement, MemoryPlacementRule | undefined>> = {
   recall: undefined,
@@ -160,8 +171,8 @@ export function withMemoryAttemptRefresh(
     ...request,
     refreshAttemptMessages: (messages): Messages => {
       const current = previous === undefined ? messages : previous(messages);
-      if (memoryOff()) delivery.withdrawn = true;
-      return refreshedMessages(vault, fences, delivery, current, correlationId);
+      const send: AttemptSend = { off: memoryOff(), carries: carriesTurnMemory(current, fences) };
+      return refreshedMessages(vault, fences, delivery, current, { send, correlationId });
     },
   };
 }
@@ -293,13 +304,14 @@ function refreshedMessages(
   fences: readonly MemoryFence[],
   delivery: TurnMemoryDelivery,
   messages: Messages,
-  correlationId: string | undefined,
+  options: { readonly send: AttemptSend; readonly correlationId: string | undefined },
 ): Messages {
+  const { send, correlationId } = options;
   const nowMs = Date.now();
   const gone = new Set(
     fences.flatMap((fence) =>
       fence.carried
-        .filter(({ key }) => !stillHeld(vault, delivery, key, nowMs))
+        .filter(({ key }) => send.off || !stillHeld(vault, delivery, key, nowMs))
         .map(({ key }) => key),
     ),
   );
@@ -310,9 +322,26 @@ function refreshedMessages(
     if (fence.carried.some(({ key }) => gone.has(key)))
       refreshed = withoutGoneOccurrences(refreshed, fence, attempt);
   }
+  if (!send.carries) return refreshed;
+  if (send.off) delivery.withdrawn = true;
   for (const key of gone) delivery.leftOut.add(key);
   logMemoryLeftOutOfAttempt(gone.size, correlationId);
   return refreshed;
+}
+
+// Whether the attempt carries one of the turn's fences where Keiko composes it.
+function carriesTurnMemory(messages: Messages, fences: readonly MemoryFence[]): boolean {
+  const owned = keikoComposed(messages);
+  return messages.some(
+    (message, index) => owned(index) && fences.some((fence) => fencesSentBy(message, fence) > 0),
+  );
+}
+
+// The messages where Keiko composes a memory fence: the system messages and the turn's latest user
+// message. One rule for rewriting a fence and for telling whether an attempt carries one.
+function keikoComposed(messages: Messages): (index: number) => boolean {
+  const latestUser = latestUserIndex(messages);
+  return (index) => index === latestUser || messages[index]?.role === "system";
 }
 
 /**
@@ -327,9 +356,7 @@ function withoutGoneOccurrences(
   fence: MemoryFence,
   attempt: AttemptRefresh,
 ): Messages {
-  const latestUser = latestUserIndex(messages);
-  const owned = (index: number): boolean =>
-    index === latestUser || messages[index]?.role === "system";
+  const owned = keikoComposed(messages);
   let found = 0;
   const refreshed = messages.map((message, index) => {
     if (!owned(index)) return message;
