@@ -7,6 +7,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 
+import { holdRequestReceiveDeadline } from "../runtime-loopback.js";
 import { PausePlacePool, type PlaceTicket } from "./codingRunPausePlaces.js";
 
 /**
@@ -36,6 +37,14 @@ export const CODING_RUN_PAUSE_GATE_MAX_CALLS = 32;
  * work message waiting for a main place.
  */
 export const CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS = 8;
+
+/**
+ * How many calls of one paused run may wait for a place with their request's receive deadline held
+ * (#4698 review). Such a call is authenticated and its body is unread; while it waits, the 30 s
+ * receive deadline of the loopback listeners (`applyRequestReceiveDeadline`) does not end its
+ * socket. A call beyond this bound still waits, never refused, under the ordinary deadline.
+ */
+export const CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS = 32;
 export const CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES = 4096;
 
 /**
@@ -105,7 +114,11 @@ export interface CodingRunPausePass {
    * or the run no longer holds. `false` when the caller left first. Never a refusal: a busy gate
    * reaches neither the model nor a policy decision (#4698 lab audit).
    */
-  readonly ready: (signal: AbortSignal, probe?: CodingRunPauseLifecycleProbe) => Promise<boolean>;
+  readonly ready: (
+    signal: AbortSignal,
+    probe?: CodingRunPauseLifecycleProbe,
+    request?: IncomingMessage,
+  ) => Promise<boolean>;
   /** Whether the call still waits for its place, so `ready` would hold it. */
   readonly queued: () => boolean;
   /**
@@ -190,6 +203,7 @@ export class CodingRunPauseGate {
   readonly #waiters = new Set<() => void>();
   readonly #main = new PausePlacePool(CODING_RUN_PAUSE_GATE_MAX_CALLS);
   readonly #lifecycle = new PausePlacePool(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+  #receiveHolds = 0;
   #entries = 0;
   #supersededBelow = 0;
 
@@ -262,11 +276,13 @@ export class CodingRunPauseGate {
       generation,
       release,
       queued: () => !main.held && !lane.held && !main.released,
-      ready: async (signal, probe): Promise<boolean> => {
+      ready: async (signal, probe, request): Promise<boolean> => {
         if (main.released) return false;
         if (main.held || lane.held) return true;
         held.observed = true;
-        const placed = await this.placeFor(state, signal, { main, lane, superseded }, probe);
+        const placed = await this.placeHoldingReceive(request, () =>
+          this.placeFor(state, signal, { main, lane, superseded }, probe),
+        );
         held.queuedMs = Math.max(0, state.now() - enteredMs);
         this.record(runId, call, "queued", held.queuedMs);
         return placed;
@@ -320,6 +336,36 @@ export class CodingRunPauseGate {
     if (!main.released && !this.#main.tryTake(main, unbounded()))
       await this.#main.wait(main, signal, endsInMs(), { unbounded, retired: superseded });
     return main.held;
+  }
+
+  private async placeHoldingReceive(
+    request: IncomingMessage | undefined,
+    place: () => Promise<boolean>,
+  ): Promise<boolean> {
+    const endHold = this.holdReceive(request);
+    try {
+      return await place();
+    } finally {
+      endHold();
+    }
+  }
+
+  // The waiting call's request keeps its socket past the receive deadline, within the run's bound;
+  // the wait ends with the run's pause (Resume, Stop, the run gone or its deadline), so does the hold.
+  private holdReceive(request: IncomingMessage | undefined): () => void {
+    if (request === undefined || this.#receiveHolds >= CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS)
+      return () => undefined;
+    this.#receiveHolds += 1;
+    const resume = holdRequestReceiveDeadline(request);
+    return (): void => {
+      this.#receiveHolds -= 1;
+      resume();
+    };
+  }
+
+  /** How many waiting calls hold their request's receive deadline now; for tests. */
+  public get receiveHolds(): number {
+    return this.#receiveHolds;
   }
 
   /** Wakes every held call so each re-checks its run; a waiting call whose run no longer holds goes on. */

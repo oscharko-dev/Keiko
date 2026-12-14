@@ -6267,7 +6267,7 @@ async function placedAtGate(
 ): Promise<RouteResult | "placed" | "waited"> {
   if (pass?.queued() !== true) return "placed";
   leaveGatewaySlot(slot);
-  if (!(await pass.ready(signal))) return pauseRefusal(ctx, runId);
+  if (!(await pass.ready(signal, undefined, ctx.req))) return pauseRefusal(ctx, runId);
   return (await retakeGatewaySlot(slot, signal)) ? "waited" : pauseRefusal(ctx, runId);
 }
 

@@ -628,14 +628,13 @@ function withDefaultLocalRuntimeStateEnv(
   return next;
 }
 
-// Conservative request/header timeouts on the loopback BFF (defense in depth, L2/L3): even on
-// 127.0.0.1 a slow or stuck client must not hold a connection indefinitely. headersTimeout must be
-// at or below requestTimeout so an incomplete request line/header set is cut first.
-const REQUEST_TIMEOUT_MS = 30_000;
+// Conservative header timeout on the loopback BFF (defense in depth, L2/L3): even on 127.0.0.1 a
+// slow or stuck client must not hold a connection indefinitely. The 30 s request receive deadline is
+// the server's own (`applyRequestReceiveDeadline`, applied by `createUiServer`): Node's
+// `requestTimeout` stays off here, or it would end a call the pause gate holds (#4698 review).
 const HEADERS_TIMEOUT_MS = 10_000;
 
 function applyServerTimeouts(server: Server): void {
-  server.requestTimeout = REQUEST_TIMEOUT_MS;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
 }
 

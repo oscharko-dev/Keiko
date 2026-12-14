@@ -417,7 +417,7 @@ async function pausedRequestBody(
       declaredBytes: declaredBodyBytes(request),
       settlesOnly: async (): Promise<boolean> => !startsToolCall(await read()),
     };
-    if (pass !== undefined && !(await pass.ready(signal, probe)))
+    if (pass !== undefined && !(await pass.ready(signal, probe, request)))
       throw new RelayRefusal(409, "cancelled");
     const body = await read();
     if (!startsToolCall(body)) return body;

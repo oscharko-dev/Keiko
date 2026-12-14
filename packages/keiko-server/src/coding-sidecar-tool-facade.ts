@@ -459,7 +459,7 @@ export async function handleCodingSidecarToolFacade(
         return isRouteResult(parsed) || !startsNewWork(parsed);
       },
     };
-    if (entered !== undefined && !(await entered.ready(disconnect.signal, probe)))
+    if (entered !== undefined && !(await entered.ready(disconnect.signal, probe, ctx.req)))
       return pauseEndedAnswer(ctx, runId);
     return await readAndDispatchToolCall(ctx, read, entered, { bridge, runId }, disconnect.signal);
   } finally {

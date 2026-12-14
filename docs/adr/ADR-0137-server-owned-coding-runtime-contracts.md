@@ -516,7 +516,17 @@ answer hands the call its gate generation (`x-keiko-call-generation`), the reade
 every retry, and the gate places the retry under that generation, so a replaced task's retry that
 arrives after the replacement took over is ended like its first attempt; a generation the gate
 never handed out is retired. The reader sends a retry only while the caller's signal is open and,
-for a V2 governed tool and its ask, while the invocation is still open. Because a retry is the same
+for a V2 governed tool and its ask, while the invocation is still open. Keiko's loopback listeners
+(the runtime loopback and the UI listener) receive under one rule, `applyRequestReceiveDeadline` in
+`runtime-loopback.ts`, in place of Node's `requestTimeout`: a request is received whole within 30 s
+of its arrival or answered 408 and closed, and headers keep Node's 10 s. While a call waits for its
+gate place with its body unread, the gate holds that deadline (`holdRequestReceiveDeadline`) for at
+most `CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS` (32) calls per run; a call beyond that waits under the
+ordinary deadline, never refused. The hold ends with the wait (Resume, Stop, the run gone, its
+deadline or the caller leaving), and the request then gets a fresh 30 s to be received. A call a
+replacement retired ends without a place and reads no body. A gateway call that waited for its place
+met the pause and passes the whole admission again; a pause that begins again while it retakes its
+gateway slot holds it again; and its waits end when its run ends. Because a retry is the same
 call, a busy answer is not a tool outcome: the tool facade settles no Workbench row for it, and the
 call's one terminal outcome comes from the attempt that is answered (or from the run's end).
 A held model call gives its gateway slot back while it waits, takes one again when it may go on

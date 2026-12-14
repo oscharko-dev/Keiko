@@ -15,12 +15,96 @@ import { errorBody } from "./route-error.js";
 export const KEIKO_RUNTIME_PORT_ENV = "KEIKO_RUNTIME_PORT";
 
 /**
- * The ingress budgets of the BFF's loopback listeners (the CLI's UI listener uses the same): a
- * client gets 10 seconds for its headers and 30 for its request before a run is authenticated.
- * Execution and streamed responses keep the runtime's own budgets.
+ * The ingress budgets of the BFF's loopback listeners (the UI listener uses the same): a client gets
+ * 10 seconds for its headers and 30 for its request. Execution and streamed responses keep the
+ * runtime's own budgets.
  */
 export const RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS = 10_000;
 export const RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS = 30_000;
+
+interface ReceiveDeadline {
+  readonly ms: number;
+  timer: NodeJS.Timeout | undefined;
+  holds: number;
+}
+
+const receiveDeadlines = new WeakMap<IncomingMessage, ReceiveDeadline>();
+
+/**
+ * The ONE receive deadline of every request on Keiko's loopback listeners (#4698 review), in place
+ * of Node's `requestTimeout`, which a request cannot step out of. A request must be received whole
+ * (its message complete, read or not) within `receiveMs` of its arrival, or it is answered 408 and
+ * its socket ends, exactly as Node does; the headers keep Node's own `headersTimeout`. The only
+ * exception is `holdRequestReceiveDeadline`, which the pause gate takes for an authenticated call it
+ * holds with its body unread.
+ */
+export function applyRequestReceiveDeadline(
+  server: Server,
+  receiveMs = RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS,
+  headersMs = RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS,
+): Server {
+  server.headersTimeout = headersMs;
+  server.requestTimeout = 0;
+  server.prependListener("request", (req: IncomingMessage) => {
+    armReceiveDeadline(req, receiveMs);
+  });
+  return server;
+}
+
+function armReceiveDeadline(req: IncomingMessage, receiveMs: number): void {
+  if (req.complete) return;
+  const deadline: ReceiveDeadline = { ms: receiveMs, timer: undefined, holds: 0 };
+  receiveDeadlines.set(req, deadline);
+  const received = (): void => {
+    clearTimeout(deadline.timer);
+    deadline.timer = undefined;
+    receiveDeadlines.delete(req);
+  };
+  req.once("end", received);
+  req.once("close", received);
+  startReceiveDeadline(req, deadline);
+}
+
+function startReceiveDeadline(req: IncomingMessage, deadline: ReceiveDeadline): void {
+  clearTimeout(deadline.timer);
+  deadline.timer = setTimeout(() => {
+    deadline.timer = undefined;
+    expireReceive(req);
+  }, deadline.ms);
+  deadline.timer.unref();
+}
+
+// What Node does when its own request timeout runs out: a 408 when nothing was written yet, then
+// the socket ends.
+function expireReceive(req: IncomingMessage): void {
+  if (req.complete) return;
+  const { socket } = req;
+  if (socket.writable && socket.bytesWritten === 0)
+    socket.write("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+  socket.destroy();
+}
+
+/**
+ * Suspends the receive deadline of `req` while the pause gate holds the authenticated call it
+ * carries, its body unread; the returned function ends the hold and gives the request a fresh,
+ * whole deadline to be received in. A request the deadline does not watch (already received, or
+ * served by a listener without the rule) is left as it is. Idempotent.
+ */
+export function holdRequestReceiveDeadline(req: IncomingMessage): () => void {
+  const deadline = receiveDeadlines.get(req);
+  if (deadline === undefined) return () => undefined;
+  deadline.holds += 1;
+  clearTimeout(deadline.timer);
+  deadline.timer = undefined;
+  let held = true;
+  return (): void => {
+    if (!held) return;
+    held = false;
+    deadline.holds -= 1;
+    if (deadline.holds === 0 && receiveDeadlines.get(req) === deadline)
+      startReceiveDeadline(req, deadline);
+  };
+}
 
 export type RuntimeLoopbackHandler = (req: IncomingMessage, res: ServerResponse) => void;
 export type RuntimeLoopbackFaultHandler = (error: Error) => void;
@@ -63,8 +147,7 @@ export async function listenRuntimeLoopback(): Promise<RuntimeLoopbackListener> 
   const server = createServer((req, res) => {
     current(req, res);
   });
-  server.headersTimeout = RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS;
-  server.requestTimeout = RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS;
+  applyRequestReceiveDeadline(server);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, UI_HOST, () => {

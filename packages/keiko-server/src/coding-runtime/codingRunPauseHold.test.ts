@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
+import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -11,12 +13,14 @@ import {
   CODING_RUN_PAUSE_GATE_MAX_CALLS,
   CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES,
   CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS,
+  CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS,
   CodingRunPauseGate,
   declaredBodyBytes,
   pauseEndedSettled,
   requestDisconnect,
   type CodingRunPauseState,
 } from "./codingRunPauseHold.js";
+import { applyRequestReceiveDeadline } from "../runtime-loopback.js";
 
 const CALL = { kind: "tool", correlationId: "call-00001" } as const;
 
@@ -209,6 +213,85 @@ describe("CodingRunPauseGate", () => {
     run.set("running");
     gate.wake();
     expect(gate.enter("run-00001", run.state, CALL).queued()).toBe(false);
+  });
+
+  // #4698 review: a call that waits for its place with its body unread holds its request's receive
+  // deadline, within a bound per run; the hold ends with the wait, also when the run stops.
+  it("holds the receive deadline of at most its bound of waiting calls, until the run stops", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const waiting = Array.from({ length: CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS + 2 }, () =>
+      gate
+        .enter("run-00001", run.state, CALL)
+        .ready(new AbortController().signal, undefined, new EventEmitter() as IncomingMessage),
+    );
+    await Promise.resolve();
+    expect(gate.receiveHolds).toBe(CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS);
+    run.set("stopping");
+    gate.wake();
+    await Promise.all(waiting);
+    expect(gate.receiveHolds).toBe(0);
+    for (const pass of passes) pass.release();
+  });
+
+  // #4698 review: end to end on a listener with the receive deadline, a held call's large body is
+  // not cut while the run's pause holds it, and is read whole after Resume.
+  it("keeps a held call's large unread body through a long pause and reads it after Resume", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const receiveMs = 200;
+    const server = applyRequestReceiveDeadline(
+      createHttpServer((req, res) => {
+        const pass = gate.enter("run-00001", run.state, CALL);
+        void pass.ready(new AbortController().signal, undefined, req).then((placed) => {
+          let received = 0;
+          req.on("data", (chunk: Buffer) => {
+            received += chunk.length;
+          });
+          req.on("end", () => {
+            pass.release();
+            res.end(`${String(placed)}:${String(received)}`);
+          });
+        });
+      }),
+      receiveMs,
+    );
+    await new Promise<void>((listening) => {
+      server.listen(0, "127.0.0.1", () => {
+        listening();
+      });
+    });
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const bytes = 8 * 1024 * 1024;
+      const answer = fetch(`http://127.0.0.1:${String(port)}/held`, {
+        method: "POST",
+        body: "x".repeat(bytes),
+      });
+      await vi.waitFor(() => {
+        expect(gate.receiveHolds).toBe(1);
+      });
+      await new Promise<void>((later) => setTimeout(later, receiveMs * 4));
+      run.set("running");
+      gate.wake();
+      const response = await answer;
+      await expect(response.text()).resolves.toBe(`true:${String(bytes)}`);
+      expect(gate.receiveHolds).toBe(0);
+    } finally {
+      for (const pass of passes) pass.release();
+      server.closeAllConnections();
+      await new Promise<void>((closed) => {
+        server.close(() => {
+          closed();
+        });
+      });
+    }
   });
 
   // #4698 review: a replacement retires the waiting calls of the task it replaced. They end without

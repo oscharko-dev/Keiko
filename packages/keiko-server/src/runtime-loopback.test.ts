@@ -1,11 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
+import { createServer as createHttpServer, type Server } from "node:http";
+import { connect } from "node:net";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildCspHeader } from "./csp.js";
 import {
+  applyRequestReceiveDeadline,
+  holdRequestReceiveDeadline,
   listenRuntimeLoopback,
   RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS,
   RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS,
@@ -145,7 +148,10 @@ describe("runtime loopback listener", () => {
     expect(RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS).toBe(10_000);
     expect(RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS).toBe(30_000);
     expect(runtime.server.headersTimeout).toBe(RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS);
-    expect(runtime.server.requestTimeout).toBe(RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS);
+    // The request budget is the listener's own receive deadline (pinned below), which the pause
+    // gate can hold for an authenticated call; Node's own one could not be held, so it is off.
+    expect(runtime.server.requestTimeout).toBe(0);
+    expect(runtime.server.listeners("request").length).toBeGreaterThan(0);
   });
 
   it("hands a listener fault to its owner, and one raised before attach as soon as it attaches", () => {
@@ -202,5 +208,123 @@ describe("runtime loopback listener", () => {
     await new Promise<void>((settled) => setImmediate(settled));
     expect(faults).toEqual([early]);
     await expect(fetch(at(runtime.port, "/api/coding-sidecar/tool"))).rejects.toThrow();
+  });
+});
+
+// #4698 review: the ONE receive deadline of the loopback listeners, in place of Node's
+// requestTimeout. Measured with a short deadline; the listeners use 30 s.
+describe("the request receive deadline", () => {
+  const RECEIVE_MS = 300;
+  let listener: Server | undefined;
+
+  afterEach(async () => {
+    const open = listener;
+    listener = undefined;
+    if (open === undefined) return;
+    open.closeAllConnections();
+    await new Promise<void>((closed) => {
+      open.close(() => {
+        closed();
+      });
+    });
+  });
+
+  async function serving(
+    handler: (
+      req: import("node:http").IncomingMessage,
+      res: import("node:http").ServerResponse,
+    ) => void,
+  ): Promise<number> {
+    const created = createHttpServer(handler);
+    applyRequestReceiveDeadline(created, RECEIVE_MS);
+    listener = created;
+    await new Promise<void>((listening) => {
+      created.listen(0, UI_HOST, () => {
+        listening();
+      });
+    });
+    return (created.address() as AddressInfo).port;
+  }
+
+  // Sends the headers and `sent` of `declared` body bytes, then waits for the server's answer.
+  function slowRequest(port: number, declared: number, sent: number): Promise<string> {
+    return new Promise<string>((answered) => {
+      const socket = connect(port, UI_HOST);
+      let reply = "";
+      socket.on("data", (chunk: Buffer) => {
+        reply += chunk.toString("latin1");
+      });
+      socket.on("close", () => {
+        answered(reply);
+      });
+      socket.on("error", () => undefined);
+      socket.write(
+        `POST /slow HTTP/1.1\r\nHost: ${UI_HOST}\r\nContent-Length: ${String(declared)}\r\n\r\n` +
+          "x".repeat(sent),
+      );
+    });
+  }
+
+  it("keeps Node's header budget and turns Node's request budget off for its own", async () => {
+    await serving(() => undefined);
+    expect(listener?.headersTimeout).toBe(RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS);
+    expect(listener?.requestTimeout).toBe(0);
+  });
+
+  it("answers 408 and ends a request whose body does not arrive in time", async () => {
+    const port = await serving(() => undefined);
+    const reply = await slowRequest(port, 100, 10);
+    expect(reply).toMatch(/^HTTP\/1\.1 408 /u);
+  });
+
+  it("leaves a request alone once it was received whole, however long it is served", async () => {
+    const port = await serving((_req, res) => {
+      setTimeout(() => {
+        res.end("served");
+      }, RECEIVE_MS * 3);
+    });
+    const response = await fetch(`http://${UI_HOST}:${String(port)}/ok`, {
+      method: "POST",
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
+    await expect(response.text()).resolves.toBe("served");
+  });
+
+  it("lets a held request with a large unread body outlast the deadline, then be read whole", async () => {
+    const bytes = 8 * 1024 * 1024;
+    const port = await serving((req, res) => {
+      const resume = holdRequestReceiveDeadline(req);
+      setTimeout(() => {
+        resume();
+        let received = 0;
+        req.on("data", (chunk: Buffer) => {
+          received += chunk.length;
+        });
+        req.on("end", () => {
+          res.end(String(received));
+        });
+      }, RECEIVE_MS * 4);
+    });
+    const response = await fetch(`http://${UI_HOST}:${String(port)}/held`, {
+      method: "POST",
+      body: "x".repeat(bytes),
+    });
+    await expect(response.text()).resolves.toBe(String(bytes));
+  });
+
+  it("gives a held request a fresh, whole deadline once the hold ends", async () => {
+    let resumed = false;
+    const port = await serving((req) => {
+      const resume = holdRequestReceiveDeadline(req);
+      setTimeout(() => {
+        resumed = true;
+        resume();
+      }, RECEIVE_MS * 2);
+    });
+    const reply = await slowRequest(port, 100, 10);
+    // Cut only after the hold ended: the deadline ran out while held never.
+    expect(resumed).toBe(true);
+    expect(reply).toMatch(/^HTTP\/1\.1 408 /u);
   });
 });
