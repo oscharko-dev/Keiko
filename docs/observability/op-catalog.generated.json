@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5e2b66bf47b6f06ac4d3da1b2ee9c0025c848c3b9a650e5ab4b953da49b2857a",
+    "catalogDigest": "4e6cbb4f25ca484db89b58096b83d3b085398fcc31a0b5a539574f46975cab78",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49804,7 +49804,7 @@
         "failureClasses": ["memory-capture-novelty"],
         "proofIds": ["memory.capture.novelty-gate.line"],
         "registrationSite": "packages/keiko-server/src/memory-embedding.ts:204",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1129"]
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1125"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -147649,7 +147649,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1375",
+      "site": "packages/keiko-server/src/memory-salience.ts:1369",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148188,7 +148188,7 @@
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:1271",
+      "site": "packages/keiko-server/src/memory-embedding.ts:1266",
       "package": "keiko-server"
     },
     {

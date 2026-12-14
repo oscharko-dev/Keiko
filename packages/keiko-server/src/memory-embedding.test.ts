@@ -784,18 +784,6 @@ describe("insertSalienceMemoryWithNoveltyGate (#204, O-F1)", () => {
     expectInserted(outcome, replacement.id);
   });
 
-  it("stores nothing for a claim of sameness that nothing confirms (#4212)", async () => {
-    const deps = makeDeps();
-    const vault = makeVault();
-    const claim = makeRecord("the user prefers postgres", "id-claim");
-
-    const outcome = await insertSalienceMemoryWithNoveltyGate(deps, vault, claim, {
-      onlyConfirm: true,
-    });
-    expect(outcome).toEqual({ kind: "unconfirmed" });
-    expect(vault.getMemory(claim.id)).toBeUndefined();
-  });
-
   it.each(["forget", "reject"] as const)(
     "keeps a different model space independent of a prior %s",
     async (refusal) => {

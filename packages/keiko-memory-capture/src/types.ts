@@ -146,11 +146,9 @@ export interface SalienceInput {
 export type SalienceDropReason =
   FactDropReason | DecisionDropReason | "unknown-type" | "denied-content";
 
-// How a learned candidate stands to what is already stored. "same-unconfirmed" is stored only as a
-// confirmation of a semantic duplicate, never as a new record.
+// How a learned candidate stands to what is already stored.
 export type LearnedFactRelation =
   | { readonly kind: "new" }
-  | { readonly kind: "same-unconfirmed" }
   | { readonly kind: "supersede"; readonly memoryId: MemoryId; readonly basis: FactChangeBasis };
 
 export type SalienceOutcome =

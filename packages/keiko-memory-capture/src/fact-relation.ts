@@ -11,6 +11,7 @@ import {
 import {
   anyWordPattern,
   factWords,
+  factWordSequence,
   hasWord,
   isNegated,
   isNumberWord,
@@ -74,10 +75,7 @@ export interface KnownFact {
 export type FactRelationDecision =
   | { readonly kind: "new" }
   | { readonly kind: "confirm"; readonly factId: string }
-  | { readonly kind: "supersede"; readonly factId: string; readonly basis: FactChangeBasis }
-  // The model calls it the same fact and the lexical check cannot tell. Only a semantic duplicate
-  // can confirm it; otherwise nothing is stored.
-  | { readonly kind: "same-unconfirmed" };
+  | { readonly kind: "supersede"; readonly factId: string; readonly basis: FactChangeBasis };
 
 const MAX_SLOT_WORDS = 2;
 const COMPARATOR_RE = anyWordPattern([
@@ -436,7 +434,18 @@ export function statesPreference(body: string): boolean {
 // Whether two bodies state one fact. A changed value or a reversed preference is never the same
 // fact, however alike the two read.
 export function statesSameFact(a: string, b: string): boolean {
-  return compareFacts(a, b) === "same";
+  return compareFacts(a, b) === "same" && sameWordSequence(a, b);
+}
+
+// One fact needs the same words in the same order after normalization, repeats included (#4698): a
+// word set alone calls "Anna reports to Berta" and "Berta reports to Anna" the same.
+function sameWordSequence(a: string, b: string): boolean {
+  const wordsA = factWordSequence(a);
+  const wordsB = factWordSequence(b);
+  return (
+    wordsA.length === wordsB.length &&
+    wordsA.every((word, index) => sameFactWord(wordsB[index] ?? "", word))
+  );
 }
 
 // Reads alike and states something else: a semantic duplicate must not swallow it.
@@ -466,11 +475,6 @@ function sharesWord(a: string, b: string): boolean {
   return factWords(a).some((word) => hasWord(wordsB, word));
 }
 
-function sharesContentWord(a: string, b: string): boolean {
-  const wordsB = factWords(b);
-  return factWords(a).some((word) => !isPredicateWord(word) && hasWord(wordsB, word));
-}
-
 function deterministicRelation(
   body: string,
   evidence: string,
@@ -479,7 +483,11 @@ function deterministicRelation(
   const adds = addsRatherThanReplaces(evidence) || addsRatherThanReplaces(body);
   for (const fact of known) {
     const comparison = compareFacts(body, fact.body);
-    if (comparison === "same") return { kind: "confirm", factId: fact.id };
+    if (comparison === "same") {
+      // Same words in another order ("Anna reports to Berta") are another fact, not a confirmation.
+      if (sameWordSequence(body, fact.body)) return { kind: "confirm", factId: fact.id };
+      continue;
+    }
     if (replacesByComparison(comparison, adds)) {
       return { kind: "supersede", factId: fact.id, basis: comparison };
     }
@@ -578,9 +586,8 @@ function relationOf(input: FactRelationInput): FactRelationDecision {
   if (label === "update" || label === "contradiction") {
     return labelledChange(body, changeEvidence(evidence, remark), related) ?? { kind: "new" };
   }
-  if (label === "same" && sharesContentWord(body, related.body)) {
-    return { kind: "same-unconfirmed" };
-  }
+  // A "same" label the words do not prove is a new fact (#4698): keeping a fact twice is visible and
+  // deletable, a dropped value is lost.
   return { kind: "new" };
 }
 

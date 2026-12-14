@@ -2072,9 +2072,11 @@ describe("learning leaves body-free evidence", () => {
     const [, combined, restated] = settled(datedSink);
     expect(combined).toMatchObject({ reasonAddedCount: 1 });
     expect(restated).toMatchObject({ reasonAddedCount: 0 });
+    // A "same" label the words do not prove keeps both facts (#4698): the dated restatement is a
+    // fact of its own beside the decision, never a dropped value.
     const live = recordsWith(datedVault, datedCtx, "accepted");
-    expect(live).toHaveLength(1);
-    expect(live[0]?.validity.validUntil).toBeDefined();
+    expect(live.map((record) => record.body).sort()).toEqual([decided, laterEnd].sort());
+    expect(live.every((record) => record.validity.validUntil !== undefined)).toBe(true);
   });
 
   it("logs every reason capture can report", () => {

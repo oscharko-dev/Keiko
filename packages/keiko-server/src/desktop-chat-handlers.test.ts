@@ -2585,6 +2585,51 @@ describe("desktop chat routes", () => {
     memoryVault.close();
   });
 
+  // #4698 review: a committed regenerated answer records the memory it used, like any answer.
+  it("records the memory a committed regenerated answer used", async () => {
+    const memoryDir = join(tmp, "memory-vault-regenerate-use");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    const body = "Use pnpm for installs in this repository.";
+    const recalled = insertAcceptedMemory(memoryVault, body);
+    await restartWithDeps(deps(fakeModel(`As you noted: ${body}`), { memoryVault }));
+    const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+    const message = (role: "user" | "assistant", content: string, timestamp: number): ChatMessage =>
+      store.createMessage({
+        chatId: chat.id,
+        role,
+        content,
+        timestamp,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+    message("user", "What should I use for installs in this repository?", 1);
+    const assistant = message("assistant", "stale answer", 2);
+    expect(memoryVault.getAccessStats([recalled.id]).get(recalled.id)?.lastUsedAt ?? 0).toBe(0);
+
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        assistantMessageId: assistant.id,
+        memory: { enabled: true, budgetTokens: 4000, context: {} },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(await res.json())).toContain(recalled.id);
+    expect(memoryVault.getAccessStats([recalled.id]).get(recalled.id)?.lastUsedAt).toBeGreaterThan(
+      0,
+    );
+    memoryVault.close();
+  });
+
   // ADR-0173 D5: the regenerate path builds a fresh model.call site distinct from the send path
   // (chat-handlers.ts persistRegeneratedChatTurn) — it must thread the request correlation id too.
   it("threads the request correlation id into the regenerate model gateway call", async () => {

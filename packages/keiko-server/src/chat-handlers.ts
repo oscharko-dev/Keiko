@@ -4901,9 +4901,13 @@ function validateRegenerateCommit(
 function commitRegeneratedChatTurn(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatRegenerate,
-  memory: ConversationMemoryResultWire,
-  response: NormalizedResponse,
+  delivered: {
+    readonly memory: ConversationMemoryResultWire;
+    readonly response: NormalizedResponse;
+    readonly correlationId: string | undefined;
+  },
 ): RouteResult {
+  const { memory, response } = delivered;
   const { chat, modelId, memoryRequest } = prepared;
   const redactedContent = currentContentRedactor(deps)(response.content) as string;
   assertUsableAssistantContent(redactedContent, modelId);
@@ -4915,6 +4919,16 @@ function commitRegeneratedChatTurn(
     Date.now(),
   );
   const updatedChat = commitChatAfterTurn(deps, chat, memoryRequest, modelId);
+  // The replacement answer's memory use counts like any committed answer's (#4698 review): the
+  // same guarded post-commit effect, on the memory it was actually sent.
+  runPostCommitMemoryEffect(
+    deps,
+    delivered.correlationId ?? UNKNOWN_CORRELATION_ID,
+    "chat.regeneration.memory.answer-use",
+    () => {
+      recordConversationMemoryUse(deps, memory, redactedContent, prepared.memoryContext);
+    },
+  );
   return {
     status: 200,
     body: {
@@ -4993,7 +5007,11 @@ async function persistRegeneratedChatTurn(
     );
     if (isRouteResult(response)) return response;
     if (requestSignalAborted(signal)) return requestCancelledResult();
-    return commitRegeneratedChatTurn(deps, prepared, response.memory, response.response);
+    return commitRegeneratedChatTurn(deps, prepared, {
+      memory: response.memory,
+      response: response.response,
+      correlationId,
+    });
   } catch (error) {
     return signal.aborted
       ? requestCancelledResult()

@@ -349,6 +349,120 @@ describe("captureSalientFromTurn", () => {
     expect(new Date(live[0]?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
   });
 
+  it("keeps both facts when a paraphrase labelled same names an end date (#4698)", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const config = salienceConfig("gpt-test", false);
+    const vector = Float32Array.from({ length: 3072 }, (_, i) => ((i + 1) % 7) / 7);
+    let answer = "";
+    const deps = makeDeps({
+      memoryVault: vault,
+      configPresent: true,
+      codingRuntimeDeploymentCeiling: "autonomous-delivery",
+      config: {
+        ...config,
+        providers: [
+          ...config.providers,
+          { ...config.providers[0], modelId: "text-embedding-3-large" } as never,
+        ],
+      },
+      modelPortFactory: () => fakeModel(answer),
+      localKnowledgeEmbeddingRequest: () =>
+        Promise.resolve({
+          ok: true as const,
+          value: { vector, modelId: "text-embedding-3-large" },
+        }),
+    });
+    const say = async (content: string, item: Record<string, unknown>): Promise<void> => {
+      answer = JSON.stringify([{ about: "self", type: "fact", ...item }]);
+      await captureSalientFromTurn(
+        deps,
+        { content, memory: { enabled: true, mode: "autonomous-delivery" } },
+        ctx,
+        "gpt-test",
+        "Gern.",
+      );
+    };
+    await say("Ich arbeite bei Acme.", {
+      body: "Ich arbeite bei Acme",
+      evidence: "Ich arbeite bei Acme",
+    });
+    // The words do not prove one fact, so the dated paraphrase is a second fact (#4698).
+    const paraphrase = "Ich arbeite in der Firma Acme";
+    await say(`${paraphrase} bis Dezember 2027.`, {
+      body: paraphrase,
+      evidence: paraphrase,
+      relation: "same",
+      related: 1,
+    });
+
+    const live = readMemories(vault, ctx).filter((record) => record.status === "accepted");
+    expect(live.map((record) => record.body).sort()).toEqual(
+      ["Ich arbeite bei Acme", paraphrase].sort(),
+    );
+    const dated = live.find((record) => record.body === paraphrase);
+    const kept = live.find((record) => record.body === "Ich arbeite bei Acme");
+    expect(new Date(dated?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
+    expect(kept?.validity.validUntil).toBeUndefined();
+  });
+
+  it.each([
+    ["a new time", "Ich starte den Lauf um 02:20", "Ich starte den Lauf täglich um 02:50", false],
+    ["a negation", "Ich nutze PostgreSQL für Atlas", "Ich nutze nicht PostgreSQL für Atlas", true],
+    ["another team", "Ich arbeite in Team A", "Ich arbeite in Team B", false],
+  ] as const)(
+    "never confirms %s labelled same, so no value is lost (#4698)",
+    async (_case, first, second, replacedByWords) => {
+      const vault = makeVault();
+      const ctx = context();
+      const config = salienceConfig("gpt-test", false);
+      const vector = Float32Array.from({ length: 3072 }, (_, i) => ((i + 1) % 7) / 7);
+      let answer = "";
+      const deps = makeDeps({
+        memoryVault: vault,
+        configPresent: true,
+        codingRuntimeDeploymentCeiling: "autonomous-delivery",
+        config: {
+          ...config,
+          providers: [
+            ...config.providers,
+            { ...config.providers[0], modelId: "text-embedding-3-large" } as never,
+          ],
+        },
+        modelPortFactory: () => fakeModel(answer),
+        localKnowledgeEmbeddingRequest: () =>
+          Promise.resolve({
+            ok: true as const,
+            value: { vector, modelId: "text-embedding-3-large" },
+          }),
+      });
+      const say = async (body: string, item: Record<string, unknown>): Promise<void> => {
+        answer = JSON.stringify([{ about: "self", type: "fact", body, evidence: body, ...item }]);
+        await captureSalientFromTurn(
+          deps,
+          { content: `${body}.`, memory: { enabled: true, mode: "autonomous-delivery" } },
+          ctx,
+          "gpt-test",
+          "Gern.",
+        );
+      };
+      await say(first, {});
+      await say(second, { relation: "same", related: 1 });
+
+      const bodiesWith = (status: MemoryRecord["status"]): string[] =>
+        conversationMemoryScopes(ctx)
+          .flatMap((scope) =>
+            vault.listMemoriesByScope(scope, { status: [status], includeExpired: true }),
+          )
+          .map((record) => record.body)
+          .sort();
+      // A negation the words prove replaces the fact and keeps it as an earlier value; anything
+      // else the words do not prove is stored beside it.
+      expect(bodiesWith("accepted")).toEqual(replacedByWords ? [second] : [first, second].sort());
+      expect(bodiesWith("superseded")).toEqual(replacedByWords ? [first] : []);
+    },
+  );
+
   it.each([
     [17, 2026],
     [19, undefined],

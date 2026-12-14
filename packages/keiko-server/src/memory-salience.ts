@@ -577,9 +577,6 @@ function noveltyOptions(
     if (applied.superseded !== undefined) onDecision("superseded", applied.superseded);
     return applied.record;
   };
-  if (relation.kind === "same-unconfirmed") {
-    return { ...common, onlyConfirm: true, replaceDuplicate };
-  }
   if (relation.kind === "new") return { ...common, replaceDuplicate };
   return {
     ...common,
@@ -875,9 +872,6 @@ function notInserted(
     case "merged":
       recordRelation(outcome, settle.decision, trace);
       return { action: null, disposition: "merged" };
-    case "unconfirmed":
-      recordRelation(outcome, "unconfirmed-dropped", trace);
-      return { action: null, disposition: "none" };
     case "stale":
       recordRelation(outcome, "refused", trace);
       return { action: null, disposition: "none" };
