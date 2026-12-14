@@ -2446,7 +2446,8 @@ export class OpenAiAdapter implements ProviderAdapter {
   }
 
   // Every HTTP request this adapter sends is one physical send, a compatibility re-dispatch
-  // included: each passes the caller's gate and message refresh right before it goes out.
+  // included: each passes the caller's gate and message refresh right before it goes out. A held
+  // gate ends the attempt before the send; the gateway waits and admits it again.
   private async dispatch(
     request: ProviderGatewayRequest,
     config: ModelProviderConfig,
@@ -2455,8 +2456,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     bounds?: StreamReadBounds,
     includeUsage = true,
   ): Promise<DispatchedResponse> {
-    const sent = await physicalSendRequest(request);
-    return this.sendHttp(sent, config, secrets, stream, bounds, includeUsage);
+    const sent = physicalSendRequest(request);
+    return await this.sendHttp(sent, config, secrets, stream, bounds, includeUsage);
   }
 
   private async sendHttp(

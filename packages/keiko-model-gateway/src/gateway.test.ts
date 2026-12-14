@@ -96,16 +96,20 @@ describe("Gateway.chat", () => {
     });
     await gateway.chat({
       ...REQUEST,
-      beforePhysicalSend: () => {
-        order.push("gate");
-        return Promise.resolve();
+      sendGate: {
+        held: (): boolean => {
+          order.push("gate");
+          return false;
+        },
+        released: (): Promise<void> => Promise.resolve(),
       },
       refreshAttemptMessages: (messages) => {
         order.push("refresh");
         return messages.map((message) => ({ ...message, content: "refreshed" }));
       },
     });
-    expect(order).toEqual(["gate", "refresh", "send"]);
+    // Read before admission, then right before the send.
+    expect(order).toEqual(["gate", "gate", "refresh", "send"]);
     expect(sent).toEqual(["refreshed"]);
   });
 

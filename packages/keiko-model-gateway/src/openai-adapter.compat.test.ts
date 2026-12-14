@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Gateway } from "./gateway.js";
+import { Gateway, type GatewayCallRequest } from "./gateway.js";
+import { SendHeldError, type GatewaySendGate } from "./gateway-physical-send.js";
 import { OpenAiAdapter, resetChatCompatibilityMemoForTests } from "./openai-adapter.js";
 import { gatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
@@ -980,9 +981,12 @@ describe("OpenAI-compatible chat compatibility", () => {
             modelId: ALIAS.modelId,
             messages: [{ role: "user", content: "Context: stale" }],
             maxOutputTokens: 256,
-            beforePhysicalSend: () => {
-              order.push("gate");
-              return Promise.resolve();
+            sendGate: {
+              held: (): boolean => {
+                order.push("gate");
+                return false;
+              },
+              released: (): Promise<void> => Promise.resolve(),
             },
             refreshAttemptMessages: (messages) => {
               refreshed += 1;
@@ -1002,54 +1006,34 @@ describe("OpenAI-compatible chat compatibility", () => {
       ]);
     });
 
-    it("sends nothing while the caller's gate holds, and nothing once it refuses", async () => {
+    // A held gate ends the send before anything goes out, a re-dispatch included: the adapter never
+    // waits while its attempt holds provider admission; the gateway waits and admits it again.
+    it("sends nothing while the caller's gate holds, a re-dispatch included", async () => {
       const bodies: Record<string, unknown>[] = [];
       const adapter = new OpenAiAdapter({
         requestId: "physical-send-gate",
         costClass: "low",
         fetchImpl: gpt5Deployment(bodies, false),
       });
-      let release: (() => void) | undefined;
-      const held = adapter.call(
-        {
-          modelId: ALIAS.modelId,
-          messages: [{ role: "user", content: "Synthetic prompt" }],
-          maxOutputTokens: 256,
-          beforePhysicalSend: () =>
-            new Promise<void>((resolve) => {
-              release = resolve;
-            }),
-        },
-        ALIAS,
-      );
-      await Promise.resolve();
-      expect(bodies).toEqual([]);
-      release?.();
-      // The re-dispatch waits at the gate again; release it too.
-      for (let guard = 0; guard < 50 && bodies.length < 2; guard += 1) {
-        await new Promise((resolve) => setImmediate(resolve));
-        release?.();
-      }
-      await expect(held).resolves.toMatchObject({ content: "Synthetic answer." });
-
-      const refusedBodies: Record<string, unknown>[] = [];
-      const refused = new OpenAiAdapter({
-        requestId: "physical-send-refused",
-        costClass: "low",
-        fetchImpl: gpt5Deployment(refusedBodies, false),
+      const gate = (held: () => boolean): GatewaySendGate => ({
+        held,
+        released: (): Promise<void> => Promise.resolve(),
       });
+      const request = (sendGate: GatewaySendGate): GatewayCallRequest => ({
+        modelId: ALIAS.modelId,
+        messages: [{ role: "user", content: "Synthetic prompt" }],
+        maxOutputTokens: 256,
+        sendGate,
+      });
+      await expect(adapter.call(request(gate(() => true)), ALIAS)).rejects.toBeInstanceOf(
+        SendHeldError,
+      );
+      expect(bodies).toEqual([]);
+      // Held between the first send and its compatibility re-dispatch.
       await expect(
-        refused.call(
-          {
-            modelId: ALIAS.modelId,
-            messages: [{ role: "user", content: "Synthetic prompt" }],
-            maxOutputTokens: 256,
-            beforePhysicalSend: () => Promise.reject(new Error("run paused and ended")),
-          },
-          ALIAS,
-        ),
-      ).rejects.toThrow("run paused and ended");
-      expect(refusedBodies).toEqual([]);
+        adapter.call(request(gate(() => bodies.length > 0)), ALIAS),
+      ).rejects.toBeInstanceOf(SendHeldError);
+      expect(bodies).toHaveLength(1);
     });
 
     it("retries once with the other field and keeps it for the endpoint", async () => {
