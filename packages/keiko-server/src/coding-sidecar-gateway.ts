@@ -126,6 +126,10 @@ import {
   type CodingRunPauseEnter,
   type CodingRunPausePass,
 } from "./coding-runtime/codingRunPauseHold.js";
+import type {
+  CodingRunLiveness,
+  CodingRunLivenessWatch,
+} from "./coding-runtime/codingRunLiveness.js";
 import type { OpenCodeOptionalToolName } from "./coding-runtime/opencodeLaunchProfile.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
@@ -3241,6 +3245,8 @@ interface RuntimeCapabilityAuthenticator {
   readonly authenticate: (capability: string, audience: "model-gateway" | "tool-facade") => unknown;
   /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
   readonly enterPause?: CodingRunPauseEnter | undefined;
+  /** Whether the run's authority still stands, for the call's waits (#4698 review). */
+  readonly watchRun?: CodingRunLivenessWatch | undefined;
   /** Admits one model call of the run (liveness and limits other than tokens); books nothing. */
   readonly admitModelCall?:
     ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
@@ -6039,12 +6045,13 @@ export async function handleCodingSidecarGatewayChatCompletions(
   const disconnect = requestDisconnect(ctx.req, ctx.res);
   const slot: GatewaySlot = { release: acquireGatewaySlot() };
   let pass: CodingRunPausePass | undefined;
+  let liveness: CodingRunLiveness | undefined;
   try {
     if (slot.release === undefined) return tooManyGatewayRequests(ctx);
     const intake = await intakeGatewayRequest(ctx, deps, slot, disconnect.signal);
     if (isRouteResult(intake)) return intake;
-    pass = intake.pass;
-    const gated = await passGatewayPause(ctx, intake, slot, disconnect.signal);
+    ({ pass, liveness } = intake);
+    const gated = await passGatewayPause(ctx, intake, slot);
     if (isRouteResult(gated)) return gated;
     const admitted = gated === "resumed" ? admitGatewayRoute(ctx, deps) : intake;
     if (isRouteResult(admitted)) return admitted;
@@ -6057,6 +6064,7 @@ export async function handleCodingSidecarGatewayChatCompletions(
     );
   } finally {
     pass?.release();
+    liveness?.release();
     slot.release?.();
     disconnect.detach();
   }
@@ -6170,6 +6178,27 @@ interface GatewayRouteAdmission {
 interface GatewayIntake extends GatewayRouteAdmission {
   readonly body: Record<string, unknown> | RouteResult;
   readonly pass: CodingRunPausePass | undefined;
+  /** Whether the call waited for its place at the paused run's gate (it met the pause). */
+  readonly waited: boolean;
+  /** The caller's disconnect, joined by the run's end once the run is known (#4698 review). */
+  readonly signal: AbortSignal;
+  readonly liveness: CodingRunLiveness | undefined;
+}
+
+// A wait of an authenticated call (for a gate place, a pause, a gateway slot) ends when its caller
+// leaves or its run ends, whichever comes first (#4698 review).
+function runBoundSignal(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  signal: AbortSignal,
+): { readonly signal: AbortSignal; readonly liveness: CodingRunLiveness | undefined } {
+  const liveness = authentication.runtimeAuthenticated
+    ? runtimeCapabilityAuthenticator(deps)?.watchRun?.(authentication.runId)
+    : undefined;
+  return {
+    signal: liveness === undefined ? signal : AbortSignal.any([signal, liveness.signal]),
+    liveness,
+  };
 }
 
 function admitGatewayRoute(
@@ -6203,31 +6232,43 @@ async function intakeGatewayRequest(
         correlationId: correlationIdOrUnknown(ctx.correlationId),
       })
     : undefined;
+  const bound = runBoundSignal(deps, authentication, signal);
   let handedOver = false;
   try {
-    const refused = await placedAtGate(ctx, entered, slot, signal, authentication.runId);
-    if (refused !== undefined) return refused;
+    const placed = await placedAtGate(ctx, entered, slot, bound.signal, authentication.runId);
+    if (isRouteResult(placed)) return placed;
     const body = await readJsonObject(ctx.req, runProfile.result.runMetadata.maxRequestBytes);
     handedOver = true;
-    return { authentication, runProfile, body, pass: entered };
+    return {
+      authentication,
+      runProfile,
+      body,
+      pass: entered,
+      waited: placed === "waited",
+      ...bound,
+    };
   } finally {
-    if (!handedOver) entered?.release();
+    if (!handedOver) {
+      entered?.release();
+      bound.liveness?.release();
+    }
   }
 }
 
 // Beyond the paused run's bound a call waits for its place, its body unread and holding no gateway
-// slot; it is never refused as busy (#4698 lab audit). Only a caller that left ends it.
+// slot; it is never refused as busy (#4698 lab audit). Only a caller that left, or the run's end,
+// ends it. A call that waited met the pause: it is admitted again before it goes on (#4698 review).
 async function placedAtGate(
   ctx: RouteContext,
   pass: CodingRunPausePass | undefined,
   slot: GatewaySlot,
   signal: AbortSignal,
   runId: string,
-): Promise<RouteResult | undefined> {
-  if (pass?.queued() !== true) return undefined;
+): Promise<RouteResult | "placed" | "waited"> {
+  if (pass?.queued() !== true) return "placed";
   leaveGatewaySlot(slot);
   if (!(await pass.ready(signal))) return pauseRefusal(ctx, runId);
-  return (await retakeGatewaySlot(slot, signal)) ? undefined : pauseRefusal(ctx, runId);
+  return (await retakeGatewaySlot(slot, signal)) ? "waited" : pauseRefusal(ctx, runId);
 }
 
 /**
@@ -6240,16 +6281,22 @@ async function passGatewayPause(
   ctx: RouteContext,
   intake: GatewayIntake,
   slot: GatewaySlot,
-  signal: AbortSignal,
 ): Promise<RouteResult | "not-held" | "resumed"> {
-  const { pass } = intake;
-  if (pass?.holdsNow() !== true) return "not-held";
-  leaveGatewaySlot(slot);
-  const outcome = await pass.wait(signal);
-  if (outcome === "ended" || !(await retakeGatewaySlot(slot, signal))) {
-    await pauseEndedSettled(signal);
-    return pauseRefusal(ctx, intake.authentication.runId);
-  }
+  const { pass, signal } = intake;
+  if (pass === undefined) return "not-held";
+  if (!pass.holdsNow()) return intake.waited ? "resumed" : "not-held";
+  // The first hold gives the call's gate place back; a pause that begins again while the call
+  // retook its gateway slot holds it again, without a place, until the run leaves the pause.
+  let wait = pass.wait;
+  do {
+    leaveGatewaySlot(slot);
+    const outcome = await wait(signal);
+    wait = pass.waitSend;
+    if (outcome === "ended" || !(await retakeGatewaySlot(slot, signal))) {
+      await pauseEndedSettled(signal);
+      return pauseRefusal(ctx, intake.authentication.runId);
+    }
+  } while (pass.holdsNow());
   // The call met the pause, so it is admitted again whatever Resume raced it (#4698 review).
   return "resumed";
 }

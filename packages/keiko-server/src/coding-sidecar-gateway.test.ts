@@ -94,6 +94,7 @@ import {
   MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV,
 } from "./coding-sidecar-gateway.js";
 import {
+  CODING_RUN_PAUSE_GATE_MAX_CALLS,
   CodingRunPauseGate,
   type CodingRunPauseEnter,
 } from "./coding-runtime/codingRunPauseHold.js";
@@ -111,6 +112,7 @@ import {
   opencodeGatewayOfferLifetimeMs,
 } from "./coding-runtime/opencodeToolSchemas.js";
 import { proposalIdPattern } from "./gitDelivery/proposalId.js";
+import type { CodingRunLiveness } from "./coding-runtime/codingRunLiveness.js";
 import {
   createServerLogger,
   setServerLogger,
@@ -1399,6 +1401,168 @@ describe("coding-sidecar gateway", () => {
     expect(admitModelCall).toHaveBeenCalledOnce();
     expect(chat).toHaveBeenCalledOnce();
     expect(run.gate.places).toBe(0);
+  });
+
+  // #4698 review: a call that waited for its gate place met the pause, so after Resume it is
+  // admitted afresh (its run, live profile and route), never on what it read before the pause.
+  it("admits afresh a call that waited for its place at a full paused gate", async () => {
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const run = controllablePauseGate();
+    const authenticate = vi.fn(() => ({
+      ok: true,
+      binding: { runId: "run-gated-0001", modelProfileId: "coding" },
+    }));
+    const base = runtimeGatewayDeps(authenticate, () => chat);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+      },
+    } as unknown as UiHandlerDeps;
+    const places = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      run.enterPause("capability", { kind: "model", correlationId: "corr-filler" }),
+    );
+    const pending = handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "queued" }],
+        tools: modelVisibleTools(),
+      }),
+      deps,
+    );
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(1);
+    });
+    const authenticatedWhileQueued = authenticate.mock.calls.length;
+    run.resume();
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+    expect(authenticate.mock.calls.length).toBeGreaterThan(authenticatedWhileQueued);
+    for (const place of places) place?.release();
+  });
+
+  // #4698 review: a run paused again while its resumed call waited for a gateway slot holds that
+  // call again once it has the slot; nothing is sent while the run is paused.
+  it("holds a resumed call again when its run is paused while it waits for a gateway slot", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const paused = controllablePauseGate();
+    const running = controllablePauseGate();
+    running.resume();
+    let freeSlot: () => void = () => undefined;
+    const slotHeld = new Promise<void>((resolve) => {
+      freeSlot = resolve;
+    });
+    const sent: string[] = [];
+    const chat = vi.fn(async (request: GatewayRequest) => {
+      const content = request.messages.at(-1)?.content;
+      if (content === "holds the slot") await slotHeld;
+      sent.push(String(content));
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    const held = handleCodingSidecarGatewayChatCompletions(ask("paused call"), deps);
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(1);
+    });
+    enterPause.mockImplementation(running.enterPause);
+    const occupying = handleCodingSidecarGatewayChatCompletions(ask("holds the slot"), deps);
+    await vi.waitFor(() => {
+      expect(chat).toHaveBeenCalledOnce();
+    });
+    paused.resume();
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(0);
+    });
+    paused.pause();
+    freeSlot();
+    await expect(occupying).resolves.toMatchObject({ status: 200 });
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(1);
+    });
+    expect(sent).toEqual(["holds the slot"]);
+    paused.resume();
+    await expect(held).resolves.toMatchObject({ status: 200 });
+    expect(sent).toEqual(["holds the slot", "paused call"]);
+  });
+
+  // #4698 review: the wait for a gateway slot is bound to the run, not only to the connection: a run
+  // that ends while its resumed call waits for a slot ends that call at once.
+  it("ends a call's wait for a gateway slot when its run ends", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const paused = controllablePauseGate();
+    const running = controllablePauseGate();
+    running.resume();
+    let freeSlot: () => void = () => undefined;
+    const slotHeld = new Promise<void>((resolve) => {
+      freeSlot = resolve;
+    });
+    const chat = vi.fn(async (request: GatewayRequest) => {
+      if (request.messages.at(-1)?.content === "holds the slot") await slotHeld;
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const runEnded = new AbortController();
+    const release = vi.fn();
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause,
+        watchRun: (): CodingRunLiveness => ({
+          admits: () => true,
+          signal: runEnded.signal,
+          release,
+        }),
+      },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    const held = handleCodingSidecarGatewayChatCompletions(ask("paused call"), deps);
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(1);
+    });
+    enterPause.mockImplementation(running.enterPause);
+    const occupying = handleCodingSidecarGatewayChatCompletions(ask("holds the slot"), deps);
+    await vi.waitFor(() => {
+      expect(chat).toHaveBeenCalledOnce();
+    });
+    paused.resume();
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(0);
+    });
+    runEnded.abort();
+    await expect(held).resolves.toMatchObject({
+      status: 403,
+      body: { error: { code: "CODING_RUN_PAUSE_ENDED" } },
+    });
+    expect(chat).toHaveBeenCalledOnce();
+    freeSlot();
+    await expect(occupying).resolves.toMatchObject({ status: 200 });
+    expect(release).toHaveBeenCalled();
   });
 
   it("serves another request while a paused run's call is held, even at one gateway slot", async () => {
