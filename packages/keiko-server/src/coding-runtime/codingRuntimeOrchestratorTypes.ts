@@ -1,3 +1,4 @@
+import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
@@ -109,6 +110,12 @@ export interface CodingRuntimeLaunchResolver {
     readonly jiraPod?: CodingJiraPodBinding | undefined;
     /** The MCP servers the human selected for the run; absent offers every enabled server. */
     readonly mcpServers?: readonly string[] | undefined;
+    /**
+     * The operator's MCP server definitions, read ONCE at start admission (#4698): the reserved-name
+     * check, the one-use confirmation, sandbox paths, issuer validation and the relay binding all
+     * read this one immutable snapshot. The backend sets it, the orchestrator never.
+     */
+    readonly mcpServerDefinitions?: readonly McpServerDefinition[] | undefined;
     readonly workspaceId: string;
     readonly workspaceRoot: string;
     readonly serverPrincipal: string;

@@ -1105,16 +1105,16 @@ describe("production OpenCode backend composition", () => {
       // The same refusal at start time, before the resolver consumes the one-use confirmation;
       // recall steps aside instead, and a run without a Pod is never asked about names.
       const knowledgePod = { scopes: [{ kind: "capsule" as const, capsuleId: "cap" }], digest };
-      expect(() => backend.refuseReservedServerNames?.({ ...input.request, knowledgePod })).toThrow(
+      expect(() => backend.admitMcpServers?.({ ...input.request, knowledgePod })).toThrow(
         CodingRuntimeMcpServerNameReservedError,
       );
       expect(() =>
-        backend.refuseReservedServerNames?.({
+        backend.admitMcpServers?.({
           ...input.request,
           memoryRecall: { scopes: [], digest },
         }),
       ).not.toThrow();
-      expect(() => backend.refuseReservedServerNames?.(input.request)).not.toThrow();
+      expect(() => backend.admitMcpServers?.(input.request)).not.toThrow();
       // Without a server of the person's own under that name, the rows are Keiko's recall.
       servers = [own(CODING_KNOWLEDGE_SERVER_NAME)];
       const managedRunId = `${input.request.runId}-managed`;
@@ -1132,6 +1132,43 @@ describe("production OpenCode backend composition", () => {
       // A retained session's memory text must still hold in the scopes this run's start chose.
       expect(compose.mock.calls.at(-1)?.[0].memoryContinuationScopes).toEqual([{ kind: "global" }]);
       await managed.dispose?.();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  // #4698 review: the registry is read once at start admission; every later launch step reads that
+  // snapshot, so a settings change or other launches can never give one run other definitions.
+  it("reads the MCP registry once at admission and launches the run with that snapshot", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-snapshot-")));
+    try {
+      const own = (name: string): McpServerDefinition => ({
+        name,
+        description: undefined,
+        enabled: true,
+        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+        tools: {},
+      });
+      const input = runInput(root);
+      let servers = [own("wiki")];
+      const registry = vi.fn(() => servers);
+      const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+        mcpServers: registry,
+      });
+      const admitted = backend.admitMcpServers?.(input.request);
+      if (admitted === undefined) throw new Error("expected an admitting backend");
+      expect(admitted.mcpServerDefinitions?.map(({ name }) => name)).toEqual(["wiki"]);
+      expect(Object.isFrozen(admitted.mcpServerDefinitions)).toBe(true);
+      // The operator changes the settings between admission and launch.
+      servers = [own("other")];
+      const run = backend.createRun({ ...input, request: admitted });
+      const composed = compose.mock.calls.at(-1)?.[0];
+      expect(composed?.mcpServers?.(input.request.runId).map(({ name }) => name)).toEqual(["wiki"]);
+      expect(registry).toHaveBeenCalledOnce();
+      await run.dispose?.();
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

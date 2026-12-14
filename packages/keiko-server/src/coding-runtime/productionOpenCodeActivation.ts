@@ -325,21 +325,6 @@ export function productionOpenCodeLoopbackEndpoints(
       };
 }
 
-const MEMOIZED_RUNS_MAX = 8;
-
-/** One value per run id, the few most recent runs only. */
-function memoizedPerRun<Value>(load: (runId: string) => Value): (runId: string) => Value {
-  const loaded = new Map<string, Value>();
-  return (runId) => {
-    const held = loaded.get(runId);
-    if (held !== undefined) return held;
-    const value = load(runId);
-    if (loaded.size >= MEMOIZED_RUNS_MAX) loaded.delete(loaded.keys().next().value ?? "");
-    loaded.set(runId, value);
-    return value;
-  };
-}
-
 // The operator's decisions on the workspace's Markdown items (#3903) and its AGENTS.md (#3900 AC3).
 function repositoryOptions(env: NodeJS.ProcessEnv): {
   readonly repositoryItemsEnabled: boolean;
@@ -444,16 +429,14 @@ function activatedPorts(
       // #3903 AC2: the operator's digest-pinned plugins, read at each native run's prepare.
       operatorPluginRegistry: () => loadOperatorPluginRegistry(input.runtimeStateDir),
       ...mcpOAuthPorts(input),
-      // #3903 (C04): the operator's MCP server registry, read once for each native run at its
-      // launch; the run's sandbox and its runtime binding see the same load.
-      mcpServers: memoizedPerRun(
-        (correlationId: string): readonly McpServerDefinition[] =>
-          loadMcpServerRegistry({
-            stateDir: input.runtimeStateDir,
-            activityLog: input.activityLog ?? processServerLogSink(),
-            correlationId,
-          }).servers,
-      ),
+      // #3903 (C04): the operator's MCP server registry. The backend reads it once per run at start
+      // admission into the run's request, so every launch step sees that one snapshot (#4698).
+      mcpServers: (correlationId: string): readonly McpServerDefinition[] =>
+        loadMcpServerRegistry({
+          stateDir: input.runtimeStateDir,
+          activityLog: input.activityLog ?? processServerLogSink(),
+          correlationId,
+        }).servers,
       gatewayUrl: endpoints.gatewayUrl,
       resolveGatewayRunMetadata:
         input.resolveGatewayRunMetadata ??

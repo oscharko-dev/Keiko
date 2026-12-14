@@ -244,11 +244,16 @@ export interface ProductionRuntimeBackendResolver {
    */
   readonly sweepOrphanedRunState?: ((isRetained: (runId: string) => boolean) => void) | undefined;
   /**
-   * Refuses a start whose bound Pods would take the name of a configured server the run selected,
-   * BEFORE the one-use confirmation is consumed; the composed server list stays the backstop.
+   * Admits the run's MCP servers at start, BEFORE the one-use confirmation is consumed (#4698): reads
+   * the operator's registry once into the request as an immutable snapshot that every later launch
+   * step reads, and refuses a start whose bound Pods would take the name of a configured server the
+   * run selected. The composed server list stays the backstop.
    */
-  readonly refuseReservedServerNames?:
-    ((request: ProductionRuntimeBackendInput["request"]) => void) | undefined;
+  readonly admitMcpServers?:
+    | ((
+        request: ProductionRuntimeBackendInput["request"],
+      ) => ProductionRuntimeBackendInput["request"])
+    | undefined;
 }
 
 export interface ProductionCodingRuntimeResolverInput {
@@ -829,8 +834,8 @@ function launchResolver(
     refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
-    const request = withBoundPods(input, requested, context, shared.toolProfile);
-    input.backend.refuseReservedServerNames?.(request);
+    const bound = withBoundPods(input, requested, context, shared.toolProfile);
+    const request = input.backend.admitMcpServers?.(bound) ?? bound;
     const nowIso = runtimeNow(input).toISOString();
     const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
     const authority = authorities.begin(request.runId);

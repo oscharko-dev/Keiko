@@ -3611,6 +3611,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
   repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
   is an offer the person did not pick per run.
+- The operator's MCP server registry is read once per run, at start admission, into an immutable
+  snapshot on the run's request (#4698). The reserved-name check, sandbox read roots, issuer
+  validation, the relay binding and the composed server list all read that snapshot, so a settings
+  change or another launch never gives one run two different definitions. Connection generations
+  and revocation stay live checks.
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Retrieval decides validity before its bounded read (one window of records valid

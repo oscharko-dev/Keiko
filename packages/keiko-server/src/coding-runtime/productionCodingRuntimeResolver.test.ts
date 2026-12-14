@@ -990,12 +990,13 @@ describe("production coding runtime resolver", () => {
         backendRun(input.request.runId),
       );
       let clash = true;
-      const refuseReservedServerNames = vi.fn(() => {
+      const admitMcpServers = vi.fn((admitted: ProductionRuntimeBackendInput["request"]) => {
         if (clash) throw new CodingRuntimeMcpServerNameReservedError();
+        return { ...admitted, mcpServerDefinitions: [] };
       });
       const host = createProductionCodingRuntimeHost(
         resolverFor(fixture, createRun, confirmations.consumer, undefined, {
-          backend: { createRun, toolProfile: "native", refuseReservedServerNames },
+          backend: { createRun, toolProfile: "native", admitMcpServers },
         }),
       );
       if (host === undefined) throw new Error("expected qualified host");
@@ -1012,7 +1013,9 @@ describe("production coding runtime resolver", () => {
       clash = false;
       host.launchResolver.resolve(request);
       expect(createRun).toHaveBeenCalledOnce();
-      expect(refuseReservedServerNames).toHaveBeenCalledTimes(2);
+      expect(admitMcpServers).toHaveBeenCalledTimes(2);
+      // The admitted snapshot is what the run is launched with (#4698).
+      expect(createRun.mock.calls[0]?.[0].request.mcpServerDefinitions).toEqual([]);
     });
 
     it.each(["native", "direct", "code-mode"] as const)(
