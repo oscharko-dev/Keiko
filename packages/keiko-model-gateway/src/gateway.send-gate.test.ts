@@ -144,6 +144,119 @@ async function settleWhileTimePasses<T>(work: Promise<T>, stepMs = 1_000): Promi
   return settled;
 }
 
+interface HoldScenario {
+  readonly reply: Reply;
+  /** `retriesFailedAttempt` of each caller admission, in order. */
+  readonly announced: readonly (true | undefined)[];
+  /** Whether each provider request carried `max_completion_tokens`. */
+  readonly fields: readonly boolean[];
+}
+
+const answered = (stream: boolean): Response => (stream ? streamedAnswer() : bufferedAnswer());
+
+function holdScenarios(stream: boolean): [string, HoldScenario][] {
+  return [
+    [
+      "a compatibility re-dispatch",
+      {
+        reply: (body) => ("max_tokens" in body ? outputFieldRejection() : answered(stream)),
+        announced: [undefined, true],
+        fields: [false, true],
+      },
+    ],
+    [
+      "a retry after an overload",
+      {
+        reply: (_body, sent) => (sent === 1 ? overloaded() : answered(stream)),
+        announced: [undefined, true],
+        fields: [false, false],
+      },
+    ],
+    [
+      "a retry whose send is re-dispatched",
+      {
+        reply: (body, sent) =>
+          sent === 1
+            ? overloaded()
+            : "max_tokens" in body
+              ? outputFieldRejection()
+              : answered(stream),
+        announced: [undefined, true, true],
+        fields: [false, false, true],
+      },
+    ],
+    [
+      "a retry after a re-dispatch failed",
+      {
+        reply: (body, sent) =>
+          "max_tokens" in body
+            ? outputFieldRejection()
+            : sent === 2
+              ? overloaded()
+              : answered(stream),
+        announced: [undefined, true, true],
+        fields: [false, true, true],
+      },
+    ],
+  ];
+}
+
+const HOLD_SCENARIOS: [string, (stream: boolean) => HoldScenario][] = holdScenarios(false).map(
+  ([name], index) => [
+    name,
+    (stream: boolean): HoldScenario => {
+      const scenario = holdScenarios(stream)[index];
+      if (scenario === undefined) throw new Error("hold scenario missing");
+      return scenario[1];
+    },
+  ],
+);
+
+// Runs the scenario with its gate held at the `holdAt`-th read (never when undefined) until the
+// call waits for it, and reports what the caller heard and the provider received.
+async function runHeldAt(
+  scenarioOf: (stream: boolean) => HoldScenario,
+  stream: boolean,
+  holdAt: number | undefined,
+): Promise<{
+  readonly announced: (true | undefined)[];
+  readonly fields: boolean[];
+  readonly reads: number;
+}> {
+  const scenario = scenarioOf(stream);
+  const { gateway, bodies } = gatewayAnswering(scenario.reply);
+  let reads = 0;
+  let held = false;
+  const gate: GatewaySendGate = {
+    held: (): boolean => {
+      reads += 1;
+      if (reads === holdAt) held = true;
+      return held;
+    },
+    released: (): Promise<void> =>
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          held = false;
+          resolve();
+        }, TWO_HOURS_MS);
+      }),
+  };
+  const announced: (true | undefined)[] = [];
+  const call: GatewayCallRequest = {
+    ...request(stream, gate),
+    outagePolicy: "outage-window",
+    attemptAdmission: (input) => {
+      announced.push(input.retriesFailedAttempt);
+      return { settle: (): void => undefined };
+    },
+  };
+  const work = stream
+    ? readAll(gateway.chatStream(call))
+    : gateway.chat(call).then((response) => response.content);
+  await expect(settleWhileTimePasses(work, 60_000)).resolves.toBe("Answered.");
+  return { announced, fields: bodies.map((body) => "max_completion_tokens" in body), reads };
+}
+
 describe("a caller's send gate held for hours", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -379,5 +492,31 @@ describe("a caller's send gate held for hours", () => {
     await expect(settleWhileTimePasses(work, 60_000)).resolves.toBe("Answered.");
     expect(reads).toBeGreaterThan(4);
     expect(announced).toEqual([undefined, true]);
+  });
+
+  // #4698 review: whatever an attempt has already announced, reserved or re-dispatched lives on the
+  // attempt, so a hold at ANY gate read (before an admission or before any send, a compatibility
+  // re-dispatch included) leaves every announcement exactly as the unheld call makes it.
+  describe.each([
+    ["buffered", false],
+    ["streamed", true],
+  ])("a %s call held at any gate read", (_case, stream) => {
+    it.each(HOLD_SCENARIOS)(
+      "announces %s exactly as the unheld call does",
+      async (_name, scenarioOf) => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        const scenario = scenarioOf(stream);
+        const unheld = await runHeldAt(scenarioOf, stream, undefined);
+        expect(unheld.announced).toEqual(scenario.announced);
+        expect(unheld.fields).toEqual(scenario.fields);
+        for (let read = 1; read <= unheld.reads; read += 1) {
+          const held = await runHeldAt(scenarioOf, stream, read);
+          // Guard against vacuity: the held read made the call wait and read the gate again.
+          expect(held.reads, `hold at read ${String(read)}`).toBeGreaterThan(unheld.reads);
+          expect(held.announced, `hold at read ${String(read)}`).toEqual(scenario.announced);
+          expect(held.fields, `hold at read ${String(read)}`).toEqual(scenario.fields);
+        }
+      },
+    );
   });
 });

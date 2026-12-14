@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { schemaMismatchGuidance } from "./toolSchemaCorrection.js";
 import { Gateway, type GatewayCallRequest, type GatewaySpendReservation } from "./gateway.js";
+import type { GatewaySendGate } from "./gateway-physical-send.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import { countGatewayPromptTokens } from "./prompt-token-accounting.js";
 import { createGatewayToolCatalogBridge, GatewayToolCatalogError } from "./toolCatalogBridge.js";
@@ -989,3 +990,98 @@ it.each([false, true])(
     }
   },
 );
+
+// #4698 review: a schema correction announced, reserved and logged as scheduled lives on the
+// attempt, so a caller's send gate held at ANY read (before an admission or before a send) leaves the
+// correction announced on the corrected attempt's send only and logged as scheduled once.
+describe("Gateway tool-schema repair under a held send gate (#4698 review)", () => {
+  const invalidStreamedCall = (): Response =>
+    streamedToolCall("call-stream-held", "keiko_changeset_edit", {
+      changeset: {
+        edits: [],
+        deletions: [],
+        renames: [],
+        files: INVALID_ARGUMENT_SECRET,
+        selectedFiles: [],
+      },
+    });
+
+  async function correctedHeldAt(
+    stream: boolean,
+    holdAt: number | undefined,
+  ): Promise<{
+    readonly announced: (true | undefined)[];
+    readonly states: unknown[];
+    readonly sent: number;
+    readonly reads: number;
+  }> {
+    const events: ModelGatewayLogEvent[] = [];
+    let sent = 0;
+    let reads = 0;
+    let held = false;
+    const gate: GatewaySendGate = {
+      held: (): boolean => {
+        reads += 1;
+        if (reads === holdAt) held = true;
+        return held;
+      },
+      released: (): Promise<void> => {
+        held = false;
+        return Promise.resolve();
+      },
+    };
+    const fetchImpl: typeof fetch = () => {
+      sent += 1;
+      if (sent > 1)
+        return Promise.resolve(
+          stream ? streamedFrame({ content: "corrected" }, "stop") : successfulResponse(),
+        );
+      return Promise.resolve(stream ? invalidStreamedCall() : invalidArguments("call-held-1"));
+    };
+    const gateway = new Gateway(config(), {
+      fetchImpl,
+      clock: clock(),
+      random: (): number => 1,
+      log: { write: (event): void => void events.push(event) },
+    });
+    const announced: (true | undefined)[] = [];
+    const call: GatewayCallRequest = {
+      ...request(),
+      sendGate: gate,
+      attemptAdmission: (input) => {
+        announced.push(input.correctsUnusableAttempt);
+        return { settle: (): void => undefined };
+      },
+    };
+    if (stream) {
+      let content = "";
+      for await (const chunk of gateway.chatStream({ ...call, stream: true })) {
+        if (chunk.type === "done") content = chunk.response.content;
+      }
+      expect(content).toBe("corrected");
+    } else {
+      await expect(gateway.chat(call)).resolves.toMatchObject({ content: "corrected" });
+    }
+    const states = events
+      .filter((event) => event.op === "gateway.tool-catalog.repair")
+      .map((event) => event.extra?.state);
+    return { announced, states, sent, reads };
+  }
+
+  it.each([
+    ["buffered", false],
+    ["streamed", true],
+  ])("announces and logs a %s correction once wherever the gate holds", async (_case, stream) => {
+    const unheld = await correctedHeldAt(stream, undefined);
+    expect(unheld.announced).toEqual([undefined, true]);
+    expect(unheld.states.filter((state) => state === "scheduled")).toHaveLength(1);
+    expect(unheld.sent).toBe(2);
+    for (let read = 1; read <= unheld.reads; read += 1) {
+      const held = await correctedHeldAt(stream, read);
+      expect(held.reads, `hold at read ${String(read)}`).toBeGreaterThan(unheld.reads);
+      expect(held.announced, `hold at read ${String(read)}`).toEqual([undefined, true]);
+      expect(held.states, `hold at read ${String(read)}`).toEqual(unheld.states);
+      expect(held.sent, `hold at read ${String(read)}`).toBe(2);
+    }
+  });
+});
