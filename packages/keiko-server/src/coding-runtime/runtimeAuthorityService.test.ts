@@ -725,6 +725,71 @@ describe("CodingRuntimeAuthorityService", () => {
     expect(authority.heldByPause()).toBe(0);
   });
 
+  // #4698 review: relayed work asks the run's authority affirmatively before it is dispatched and
+  // ends with it; a registered binding or a call that met no pause proves nothing.
+  it("watches a run's authority: admits only while it runs, ends its work once it no longer holds", () => {
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    const AT = (): number => Date.parse(NOW);
+    let live = true;
+    // A starting run holds its authority (its runtime may connect) but admits no work yet.
+    const watch = authority.watchRun("run-1", () => live, AT);
+    expect(watch.admits()).toBe(false);
+    expect(watch.signal.aborted).toBe(false);
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(watch.admits()).toBe(true);
+    expect(authority.watchRun("run-other", () => true, AT).admits()).toBe(false);
+    // A pause admits no new work, but its work in flight goes on.
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    expect(watch.admits()).toBe(false);
+    expect(watch.signal.aborted).toBe(false);
+    expect(authority.resume("run-1", "supervised-coding", NOW)).toMatchObject({ ok: true });
+    expect(watch.admits()).toBe(true);
+    // The run released: the next check ends the work.
+    live = false;
+    authority.wakeHeldCalls();
+    expect(watch.signal.aborted).toBe(true);
+    expect(watch.admits()).toBe(false);
+    // A run that leaves its live states ends its watches at that state change.
+    live = true;
+    const other = authority.watchRun("run-1", () => live, AT);
+    expect(other.admits()).toBe(true);
+    expect(authority.transition("run-1", "stopping", NOW)).toBe(true);
+    expect(other.signal.aborted).toBe(true);
+  });
+
+  it("ends a run's watched work at its own time limit", async () => {
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    try {
+      const authority = new CodingRuntimeAuthorityService(
+        new EditorAgentAuthorityRegistry(),
+        () => "run-1",
+        () => "nonce-1",
+      );
+      const minted = mint(authority, intent, false);
+      if (!minted.ok) throw new Error("expected mint");
+      expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+      expect(authority.transition("run-1", "running", NOW)).toBe(true);
+      const watch = authority.watchRun("run-1", () => true);
+      const deadlineMs = authority.runtimeDeadline("run-1");
+      if (deadlineMs === undefined) throw new Error("expected a run deadline");
+      await vi.advanceTimersByTimeAsync(deadlineMs - Date.now() - 1);
+      expect(watch.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(watch.signal.aborted).toBe(true);
+      expect(watch.admits()).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a paused run's calls held across a Resume until its replacement took over", async () => {
     const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
     const authority = new CodingRuntimeAuthorityService(

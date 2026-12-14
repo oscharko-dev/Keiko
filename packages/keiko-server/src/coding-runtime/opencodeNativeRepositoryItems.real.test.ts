@@ -1933,6 +1933,11 @@ async function startRelayListener(
       {
         relay,
         enterPause: NEVER_PAUSED,
+        watchRun: () => ({
+          admits: () => true,
+          signal: new AbortController().signal,
+          release: () => undefined,
+        }),
         upstream: (url, init) =>
           fetch(url, {
             method: init.method,

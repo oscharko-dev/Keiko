@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3f5ae5d44926ba55cb5a7169357ac56e717302d46e184a273a02f19f9fa8d285",
+    "catalogDigest": "5e2b66bf47b6f06ac4d3da1b2ee9c0025c848c3b9a650e5ab4b953da49b2857a",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -11647,8 +11647,8 @@
         "failureClasses": ["coding-runtime-authority-mint"],
         "proofIds": ["coding-runtime.authority.mint-failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:178",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:907"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:179",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:912"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -11733,8 +11733,8 @@
         "failureClasses": ["coding-runtime-authority-mint"],
         "proofIds": ["coding-runtime.authority.minted.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:222",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:952"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:223",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:957"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -11865,8 +11865,8 @@
         "failureClasses": ["coding-runtime-authority-revalidation"],
         "proofIds": ["coding-runtime.authority.revalidation-refused.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:349",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1613"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:350",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1640"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12378,8 +12378,8 @@
         "failureClasses": ["coding-runtime-description-authority"],
         "proofIds": ["coding-runtime.description-authority.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:290",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1090"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:291",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:1095"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -14471,7 +14471,8 @@
               "binding-revoked",
               "server-hung-recycled",
               "reconnect-backoff",
-              "pause-ended"
+              "pause-ended",
+              "run-not-live"
             ]
           },
           "method": {
@@ -14552,8 +14553,8 @@
         "failureClasses": ["coding-runtime-mcp-relay"],
         "proofIds": ["coding-runtime.mcp-relay.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:193",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpCredentialRelay.ts:283"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:198",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpCredentialRelay.ts:288"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144436,25 +144437,25 @@
     {
       "op": "coding-runtime.authority.mint-failed",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:181",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:182",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.authority.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:225",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:226",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.authority.revalidation-refused",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:352",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:353",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1897",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1898",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144473,7 +144474,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7940",
+      "site": "packages/keiko-server/src/deps.ts:7943",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144498,7 +144499,7 @@
     {
       "op": "coding-runtime.description-authority",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:293",
+      "site": "packages/keiko-server/src/coding-runtime/runtimeAuthorityService.ts:294",
       "package": "keiko-server"
     },
     {
@@ -144730,7 +144731,7 @@
     {
       "op": "coding-runtime.mcp-relay",
       "category": "security",
-      "site": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:196",
+      "site": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:201",
       "package": "keiko-server"
     },
     {
@@ -144916,7 +144917,7 @@
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2190",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2191",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146108,7 +146109,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2039",
+      "site": "packages/keiko-server/src/deps.ts:2042",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146121,7 +146122,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8586",
+      "site": "packages/keiko-server/src/deps.ts:8589",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146147,7 +146148,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1867",
+      "site": "packages/keiko-server/src/deps.ts:1870",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146222,7 +146223,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1938",
+      "site": "packages/keiko-server/src/deps.ts:1941",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147468,7 +147469,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2989",
+      "site": "packages/keiko-server/src/deps.ts:2992",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148118,7 +148119,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5351",
+      "site": "packages/keiko-server/src/deps.ts:5354",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148309,7 +148310,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3862",
+      "site": "packages/keiko-server/src/deps.ts:3865",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

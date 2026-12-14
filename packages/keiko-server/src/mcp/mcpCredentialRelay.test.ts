@@ -26,6 +26,11 @@ import {
   CodingRunPauseGate,
 } from "../coding-runtime/codingRunPauseHold.js";
 
+import {
+  CodingRunLivenessWatches,
+  type CodingRunLivenessWatch,
+} from "../coding-runtime/codingRunLiveness.js";
+
 // A run that is never paused: every exchange passes its gate at once.
 const RUNNING: McpRelayPauseEntry = () => ({
   ready: () => Promise.resolve(true),
@@ -34,6 +39,13 @@ const RUNNING: McpRelayPauseEntry = () => ({
   waitSend: () => Promise.resolve("resumed"),
   heldMs: () => 0,
   holdsNow: () => false,
+  release: () => undefined,
+});
+
+// The relay fixtures' runs hold their authority throughout unless a test says otherwise.
+const ALWAYS_LIVE: CodingRunLivenessWatch = () => ({
+  admits: () => true,
+  signal: new AbortController().signal,
   release: () => undefined,
 });
 
@@ -174,6 +186,7 @@ async function startRelay(
       signal: request.signal,
     }),
   enterPause: McpRelayPauseEntry = RUNNING,
+  watchRun: CodingRunLivenessWatch = ALWAYS_LIVE,
 ): Promise<string> {
   const server = createServer((request, response) => {
     const relayId = (request.url ?? "").slice(MCP_RELAY_PATH_PREFIX.length);
@@ -181,7 +194,7 @@ async function startRelay(
       request,
       response,
       { relayId, method: request.method as McpRelayMethod },
-      { relay, upstream, enterPause, activityLog, correlationId: "request-correlation" },
+      { relay, upstream, enterPause, watchRun, activityLog, correlationId: "request-correlation" },
     );
   });
   return listen(server);
@@ -845,12 +858,17 @@ describe("the run's pause gate at the relay", () => {
     };
   }
 
-  async function relayedWith(enterPause: McpRelayPauseEntry): Promise<{
+  async function relayedWith(
+    enterPause: McpRelayPauseEntry,
+    watchRun: CodingRunLivenessWatch = ALWAYS_LIVE,
+    answer?: Parameters<typeof startUpstream>[0],
+  ): Promise<{
     readonly upstream: Upstream;
     readonly post: (body: string) => Promise<Response>;
+    readonly send: (method: "GET" | "DELETE") => Promise<Response>;
     readonly relay: McpCredentialRelay;
   }> {
-    const upstream = await startUpstream();
+    const upstream = await startUpstream(answer);
     const relay = createMcpCredentialRelay();
     const binding = relay.bind({
       runId: RUN_ID,
@@ -859,7 +877,15 @@ describe("the run's pause gate at the relay", () => {
       secrets: [SECRET],
     });
     if (binding === undefined) throw new Error("fixture-bind-failed");
-    const origin = await startRelay(relay, sink().sink, undefined, enterPause);
+    const origin = await startRelay(relay, sink().sink, undefined, enterPause, watchRun);
+    const send = (method: "GET" | "DELETE"): Promise<Response> =>
+      fetch(`${origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`, {
+        method,
+        headers: {
+          accept: "text/event-stream",
+          [MCP_RELAY_CAPABILITY_HEADER]: binding.capability,
+        },
+      });
     const post = (body: string): Promise<Response> =>
       fetch(`${origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`, {
         method: "POST",
@@ -870,7 +896,7 @@ describe("the run's pause gate at the relay", () => {
         },
         body,
       });
-    return { upstream, post, relay };
+    return { upstream, post, send, relay };
   }
 
   it("holds a tool invocation of a paused run until Resume and lets other messages pass", async () => {
@@ -937,5 +963,110 @@ describe("the run's pause gate at the relay", () => {
     expect((await post(INITIALIZE)).status).toBe(200);
     expect((await post(TOOL_CALL)).status).toBe(401);
     expect(upstream.seen.map(({ body }) => body)).toEqual([INITIALIZE]);
+  });
+
+  // #4698 review: a binding stays registered until the runtime is disposed, so the relay asks the
+  // run's authority affirmatively before productive work and ends that work with the authority; the
+  // run's registration alone, or a call that met no pause, proves nothing. Cleanup stays independent.
+  describe("the run's authority behind relayed work", () => {
+    const TOOL_CALL = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t"}}';
+    type RunState = "running" | "paused" | "stopping" | "expired";
+
+    function watchedRun(initial: RunState): {
+      readonly watchRun: CodingRunLivenessWatch;
+      readonly watches: CodingRunLivenessWatches;
+      readonly set: (state: RunState) => void;
+    } {
+      const watches = new CodingRunLivenessWatches();
+      let state = initial;
+      return {
+        watches,
+        set: (next): void => {
+          state = next;
+          watches.check();
+        },
+        watchRun: () =>
+          watches.watch({
+            admits: () => state === "running",
+            holds: () => state === "running" || state === "paused",
+            deadlineMs: undefined,
+            now: Date.now,
+          }),
+      };
+    }
+
+    it.each(["stopping", "expired", "paused"] as const)(
+      "refuses a tool invocation that met no pause while the run is %s, and relays cleanup",
+      async (state) => {
+        // A paused run's gate answers `not-held` here (the hold ended at once): the affirmative check
+        // still refuses, so a call that never observed the pause cannot slip through.
+        const run = watchedRun(state);
+        const { upstream, post, send } = await relayedWith(RUNNING, run.watchRun);
+        const cancel =
+          '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}';
+        expect((await post(TOOL_CALL)).status).toBe(409);
+        expect((await post(cancel)).status).toBe(200);
+        expect((await send("DELETE")).status).toBe(200);
+        expect(upstream.seen.map(({ method, body }) => [method, body])).toEqual([
+          ["POST", cancel],
+          ["DELETE", ""],
+        ]);
+        expect(run.watches.open).toBe(0);
+      },
+    );
+
+    it("relays a tool invocation of a running run", async () => {
+      const run = watchedRun("running");
+      const { upstream, post } = await relayedWith(RUNNING, run.watchRun);
+      expect((await post(TOOL_CALL)).status).toBe(200);
+      expect(upstream.seen.map(({ body }) => body)).toEqual([TOOL_CALL]);
+      expect(run.watches.open).toBe(0);
+    });
+
+    it("ends a tool invocation in flight once the run no longer holds its authority", async () => {
+      const run = watchedRun("running");
+      let aborted = false;
+      const { upstream, post } = await relayedWith(RUNNING, run.watchRun, (request, response) => {
+        // The server answers only after the run stopped; the relay must not wait for it.
+        request.socket.once("close", () => {
+          aborted = true;
+          response.destroy();
+        });
+      });
+      const call = post(TOOL_CALL);
+      await expect.poll(() => upstream.seen.length).toBe(1);
+      run.set("stopping");
+      expect((await call).status).not.toBe(200);
+      await expect.poll(() => aborted).toBe(true);
+      expect(run.watches.open).toBe(0);
+    });
+
+    it("keeps a tool invocation in flight while the run pauses", async () => {
+      const run = watchedRun("running");
+      let answer: (() => void) | undefined;
+      const { upstream, post } = await relayedWith(RUNNING, run.watchRun, (_request, response) => {
+        answer = (): void => {
+          response
+            .writeHead(200, { "content-type": "application/json" })
+            .end('{"jsonrpc":"2.0","id":2,"result":{}}');
+        };
+      });
+      const call = post(TOOL_CALL);
+      await expect.poll(() => upstream.seen.length).toBe(1);
+      run.set("paused");
+      answer?.();
+      expect((await call).status).toBe(200);
+    });
+
+    it("opens a run's stream only while it holds its authority, paused included", async () => {
+      const run = watchedRun("paused");
+      const { send } = await relayedWith(RUNNING, run.watchRun);
+      expect((await send("GET")).status).toBe(200);
+      run.set("stopping");
+      expect((await send("GET")).status).toBe(409);
+      const { send: without } = await relayedWith(RUNNING, () => undefined);
+      expect((await without("GET")).status).toBe(401);
+      expect((await without("DELETE")).status).toBe(200);
+    });
   });
 });

@@ -539,6 +539,18 @@ every call that entered until that moment, before the replacement is submitted; 
 replacement returns the run to its pause. Each hold leaves one body-free
 `coding-runtime.pause-hold` line (call kind, outcome, held time).
 
+**Relayed work asks the run's authority, and ends with it** (#4698 review). An MCP relay binding
+stays registered until the runtime is disposed, so neither the binding nor a call that met no
+pause proves the run still stands behind the work. The run authority answers ONE liveness rule
+(`watchRun`, `CodingRunLivenessWatches`): a relayed `tools/call` is dispatched only while its run
+admits new work (running or awaiting a decision, within its time limit, still this authority's
+run), checked after any wait at the gate, and is bound from then on to a signal that ends it once
+the run no longer holds its authority (Stop, a terminal state, the run released, its time limit;
+a pause holds it). A session's event stream (GET) opens only while the run holds its authority and
+ends with it. Protocol cleanup (a cancel, any message other than `tools/call`, a session DELETE)
+stays independent of that rule. A refused invocation records `run-not-live` on
+`coding-runtime.mcp-relay`; a relay without run authorities refuses it as `binding-revoked`.
+
 **A paused run says what it is waiting for.** `paused` covers two different situations and the
 operator has to be able to tell them apart, so the snapshot carries an optional `pauseReason` from a
 closed vocabulary. Absent means an operator paused the run from the Workbench, which is what

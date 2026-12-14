@@ -722,6 +722,7 @@ function runtimeCapabilityAuthenticatorFor(
     authenticate: (capability, audience) => authorities.authenticate(capability, audience),
     enterPause: (capability, call) => authorities.enterPause(capability, call),
     enterRunPause: (runId, call) => authorities.enterRunPause(runId, call),
+    watchRun: (runId) => authorities.watchRun(runId),
     admitModelCall: (capability, estimatedPromptTokens): ModelCallAdmission => {
       const admitted = admitRunModelCall(authorities, runs, capability);
       if (!admitted.ok) return admitted;

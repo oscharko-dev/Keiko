@@ -27,6 +27,7 @@ export async function handleCodingSidecarMcpRelay(
       // Without the run authorities no tool invocation is relayed (fail closed).
       enterPause: (runId, call) =>
         deps.runtimeCapabilityAuthenticator?.enterRunPause?.(runId, call),
+      watchRun: (runId) => deps.runtimeCapabilityAuthenticator?.watchRun?.(runId),
       activityLog: processServerLogSink(),
       correlationId: correlationIdOrUnknown(ctx.correlationId),
     },

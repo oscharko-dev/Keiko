@@ -13907,6 +13907,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "server-hung-recycled",
           "reconnect-backoff",
           "pause-ended",
+          "run-not-live",
         ],
       },
       method: {
