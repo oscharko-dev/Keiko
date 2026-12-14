@@ -2462,9 +2462,9 @@ describe("memory handlers", () => {
     const vault = makeVault();
     vault.insertMemory(makeMemory("unpinned-chat", "unwanted"));
     const deps = makeDeps({ memoryVault: vault });
-    expect(forgetMemoryFromStatement(deps, vault, memoryId("unpinned-chat"), "corr-chat")).toBe(
-      "forgotten",
-    );
+    expect(forgetMemoryFromStatement(deps, vault, memoryId("unpinned-chat"), "corr-chat")).toEqual({
+      forgotten: [memoryId("unpinned-chat")],
+    });
     expect(vault.getMemory(memoryId("unpinned-chat"))).toBeUndefined();
   });
 
@@ -2813,7 +2813,7 @@ describe("memory handlers", () => {
           "corr-chat",
         ),
       );
-      expect(value).toBe("forgotten");
+      expect(value).toEqual({ forgotten: [memoryId("chat-forget-1")] });
       expectChatLine(events, {
         outcome: "forgotten",
         ...CHAT_BY_ID,
@@ -2830,7 +2830,10 @@ describe("memory handlers", () => {
       const { value, events } = await withLog(() =>
         forgetMemoryFromStatement(makeDeps({ memoryVault: vault }), vault, third, "corr-chat"),
       );
-      expect(value).toBe("forgotten");
+      // Every version the forget removed, the chosen one and the values it replaced (#4698 review).
+      const removed = typeof value === "string" ? [] : value.forgotten;
+      expect(removed).toHaveLength(3);
+      expect(removed).toContain(third);
       expectChatLine(events, {
         outcome: "forgotten",
         ...CHAT_BY_ID,
@@ -2875,7 +2878,7 @@ describe("memory handlers", () => {
           "corr-chat",
         ),
       );
-      expect(value).toBe("forgotten");
+      expect(value).toEqual({ forgotten: [memoryId("chat-archived")] });
       expect(vault.getMemory(memoryId("chat-archived"))).toBeUndefined();
       expect(vault.listTombstonesByScope({ kind: "global" })[0]?.originalStatus).toBe("archived");
       expectChatLine(events, {

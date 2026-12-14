@@ -2404,6 +2404,51 @@ function forgetByWords(
   );
 }
 
+// #4698 review: a Chat forget by ID can remove the chosen record and the older versions with it. A
+// live Coding run that received an older version keeps it, so the warning asks about every removed
+// version, not the chosen one alone.
+describe("the live-run warning of a Chat forget", () => {
+  it("asks about every version the forget removed", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const older = "I prefer tabs over spaces";
+    const newer = "I prefer spaces over tabs";
+    await say(vault, ctx, older, [stated(older)]);
+    await say(vault, ctx, newer, [stated(newer)]);
+    maintain(vault);
+    const [old] = recordsWith(vault, ctx, "superseded");
+    const [current] = recordsWith(vault, ctx, "accepted");
+    if (old === undefined || current === undefined) throw new Error("expected both versions");
+    const asked: string[] = [];
+    const deps: UiHandlerDeps = {
+      ...makeDeps(vault, []),
+      // Only the older version reached a running task.
+      memoryHeldByLiveCodingRun: (memoryIds) => {
+        asked.push(...memoryIds);
+        return memoryIds.includes(String(old.id)) ? "certain" : undefined;
+      },
+    };
+    const actions = await collectMemoryActions(
+      deps,
+      {
+        content: "Forget that I prefer spaces over tabs",
+        memory: { enabled: true },
+      } as SendDesktopChatRequest,
+      ctx,
+    );
+    expect(actions).toEqual([
+      {
+        kind: "forget",
+        memoryId: String(current.id),
+        requiresConfirmation: false,
+        forgotten: true,
+        liveCodingSessionKeeps: "certain",
+      },
+    ]);
+    expect([...asked].sort()).toEqual([String(current.id), String(old.id)].sort());
+  });
+});
+
 describe("what a forget covers (#4223)", () => {
   const first = "Ich bevorzuge Tabs über Spaces";
 
