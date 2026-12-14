@@ -256,16 +256,26 @@ function buildEnumClause(
   return { clauses: [`${column} IN (${values.map(() => "?").join(",")})`], params: values };
 }
 
+/**
+ * The one "valid at `?`" condition every current-memory read uses: started (`valid_from <= now`) and
+ * not ended. A memory that starts later is neither current nor expired, so it takes no place in
+ * either bounded window. Bind the time twice.
+ */
+function validAtSql(alias = ""): string {
+  const column = alias === "" ? "" : `${alias}.`;
+  return `(${column}valid_from <= ? AND (${column}valid_until IS NULL OR ${column}valid_until > ?))`;
+}
+
 function buildExpiryClause(
   options: Pick<ListMemoriesOptions, "includeExpired" | "expiredOnly">,
   nowMs: number,
 ): ListClauseBuild | undefined {
-  // The exact complement of the live clause below, so the two windows never overlap or miss a row.
+  // Ended at `nowMs`; with the current window below no row is in both, and none that ended is missed.
   if (options.expiredOnly === true) {
     return { clauses: ["(valid_until IS NOT NULL AND valid_until <= ?)"], params: [nowMs] };
   }
   if (options.includeExpired === true) return undefined;
-  return { clauses: ["(valid_until IS NULL OR valid_until > ?)"], params: [nowMs] };
+  return { clauses: [validAtSql()], params: [nowMs, nowMs] };
 }
 
 function buildRetentionPolicyClause(policyKey: string | undefined): ListClauseBuild | undefined {
@@ -724,7 +734,7 @@ export function prepareStandingProfileReader(
     FROM memories m LEFT JOIN memory_access a ON a.memory_id = m.id
     WHERE m.scope_kind = 'user' AND m.scope_coordinate = ?
       AND m.status = 'accepted' AND m.sensitivity = 'public'
-      AND m.valid_from <= ? AND (m.valid_until IS NULL OR m.valid_until > ?)
+      AND ${validAtSql("m")}
       AND m.confidence > ?
       AND (m.pinned = 1 OR m.retention_policy_key = ? OR m.type IN (SELECT value FROM json_each(?)))
     ORDER BY m.pinned DESC, confirmations DESC, m.created_at DESC, keiko_profile_id_key(m.id) ASC

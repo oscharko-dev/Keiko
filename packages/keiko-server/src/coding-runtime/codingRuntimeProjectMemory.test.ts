@@ -305,18 +305,22 @@ describe("whether a retained session's memory text still holds", () => {
       taskIntent: "Which formatter does this repository use? Prettier?",
       scopes,
     };
-    (await port.recallForRun?.(request))?.recordUse?.();
+    const recallAndUse = async (): Promise<void> => {
+      const recalled = await port.recallForRun?.(request);
+      recalled?.recordUse?.();
+    };
+    await recallAndUse();
     const edited = "This repository formats with Prettier and a 100 column width.";
     vault.updateMemory(PROJECT_FACT_ID, { body: edited }, NOW);
-    (await port.recallForRun?.(request))?.recordUse?.();
+    await recallAndUse();
 
-    const provenance = port.sessionContinuity?.provenanceOf("run-twice");
-    expect(provenance).toEqual({
-      memories: [...held, { memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(edited) }],
+    const versions = [...held, { memoryId: PROJECT_FACT_ID, bodySha256: sha256Hex(edited) }];
+    expect(port.sessionContinuity?.provenanceOf("run-twice")).toEqual({
+      memories: versions,
       complete: true,
     });
     // The old text is still in the session: it does not hold, so a follow-up starts fresh.
-    expect(port.sessionContinuity?.holds(provenance?.memories ?? [], scopes)).toBe(false);
+    expect(port.sessionContinuity?.holds(versions, scopes)).toBe(false);
     // The person's list shows the version the run holds now.
     expect(port.memoriesUsedInRun?.("run-twice").memories).toMatchObject([
       { memoryId: PROJECT_FACT_ID, bodyExcerpt: edited },
