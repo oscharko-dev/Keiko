@@ -4,7 +4,11 @@ import { newClientCorrelationId } from "./bff-correlation";
 import { reportClientDiagnostic } from "./client-diagnostics";
 
 interface MemoryVaultViewChange {
-  readonly kind: "updated" | "edited" | "removed" | "cleared" | "invalidated";
+  /**
+   * `changed-elsewhere`: another tab changed memory; nothing is known gone, so a view hides content
+   * it can no longer vouch for, keeps its rows, focus and open dialogs, and reads again.
+   */
+  readonly kind: "updated" | "edited" | "removed" | "cleared" | "invalidated" | "changed-elsewhere";
   readonly ids: readonly string[];
 }
 
@@ -27,7 +31,7 @@ function crossTabChannel(): BroadcastChannel | undefined {
   (crossTab as BroadcastChannel & { readonly unref?: () => void }).unref?.();
   crossTab.onmessage = (event: MessageEvent<unknown>): void => {
     if (event.data !== CROSS_TAB_INVALIDATED) return;
-    deliverMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    deliverMemoryVaultViewChange({ kind: "changed-elsewhere", ids: [] });
   };
   return crossTab;
 }
@@ -59,7 +63,8 @@ export function notifyCompletedChatMemoryChanges(
 }
 
 export function notifyMemoryVaultViewChange(change: MemoryVaultViewChange): void {
-  const wholeView = change.kind === "cleared" || change.kind === "invalidated";
+  const wholeView =
+    change.kind !== "updated" && change.kind !== "edited" && change.kind !== "removed";
   if (change.ids.length === 0 && !wholeView) return;
   crossTabChannel()?.postMessage(CROSS_TAB_INVALIDATED);
   deliverMemoryVaultViewChange(change);

@@ -142,6 +142,34 @@ describe("EditMemoryDialog — rendering", () => {
     expect(input).toHaveValue("My unsaved replacement");
   });
 
+  // #4698 review: a change another tab announces names nothing, so it never unmounts the dialog.
+  it("keeps the open form and its typed draft when another tab announces a memory change", async () => {
+    const record = makeRecord();
+    const refresh = deferred<MemoryDetailResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockReturnValueOnce(refresh.promise);
+    const user = userEvent.setup();
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "Correct this memory" }));
+    const input = screen.getByRole("textbox", { name: "What Keiko knows" });
+    await user.clear(input);
+    await user.type(input, "My unsaved replacement");
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    } finally {
+      otherTab.close();
+    }
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveValue("My unsaved replacement");
+    await act(async () => refresh.resolve({ memory: record }));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("My unsaved replacement");
+  });
+
   it("keeps the draft and explains a conflicting content edit from another view", async () => {
     const previous = makeRecord();
     const edited = { ...previous, body: "Other window edit", updatedAt: previous.updatedAt + 1 };

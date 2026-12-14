@@ -13,10 +13,9 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
-import {
-  liveCodingSessionSentenceKey,
-  type LiveCodingSessionMemoryHold,
-} from "@/lib/live-coding-session";
+import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
+import { LiveCodingSessionWarning } from "@/app/components/desktop/LiveCodingSessionWarning";
+import statusStyles from "@/app/components/desktop/MemoryDeletionStatus.module.css";
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 
 interface ConfirmDeleteAllProps {
@@ -156,34 +155,41 @@ function useClearMemoryWindow(t: ReturnType<typeof useOptionalWidgetTranslate>):
 export function DeleteAllMemories(): ReactNode {
   const t = useOptionalWidgetTranslate();
   const { state, preview, error, busy, requestPreview, clear, cancel } = useClearMemoryWindow(t);
+  const deleted = state === "deleted" || liveSessionHoldOf(state) !== undefined;
   return (
-    <div className="mc-view-actions">
-      <button
-        type="button"
-        className="lk-btn lk-btn-danger"
-        aria-busy={busy}
-        aria-disabled={busy}
-        onClick={() => void requestPreview()}
-      >
-        {t("memoria.deleteAll")}
-      </button>
-      {preview !== null && (
-        <ConfirmDeleteAll
-          count={preview.count}
-          onCancel={cancel}
-          onConfirm={() => void clear(preview.revision)}
-        />
-      )}
-      {error !== null && (
-        <p role="alert" className="lk-alert">
-          {error}
-        </p>
-      )}
-      {(state === "deleted" || liveSessionHoldOf(state) !== undefined) && (
-        <DeletedAllOutput hold={liveSessionHoldOf(state)} t={t} />
-      )}
-      {state === "empty" && <output>{t("memoria.nothingToDelete")}</output>}
-    </div>
+    <>
+      <div className="mc-view-actions">
+        <button
+          type="button"
+          className="lk-btn lk-btn-danger"
+          aria-busy={busy}
+          aria-disabled={busy}
+          onClick={() => void requestPreview()}
+        >
+          {t("memoria.deleteAll")}
+        </button>
+        {preview !== null && (
+          <ConfirmDeleteAll
+            count={preview.count}
+            onCancel={cancel}
+            onConfirm={() => void clear(preview.revision)}
+          />
+        )}
+        {error !== null && (
+          <p role="alert" className="lk-alert">
+            {error}
+          </p>
+        )}
+      </div>
+      {/* Mounted before any deletion, below the action strip, so the outcome is announced and
+        enlarged text wraps without moving the controls (#4698 review). */}
+      <div role="status" aria-live="polite" className={statusStyles.region}>
+        {deleted ? <DeletedAllOutput hold={liveSessionHoldOf(state)} t={t} /> : null}
+        {state === "empty" ? (
+          <p className={statusStyles.text}>{t("memoria.nothingToDelete")}</p>
+        ) : null}
+      </div>
+    </>
   );
 }
 
@@ -194,11 +200,10 @@ function DeletedAllOutput({
   readonly hold: LiveCodingSessionMemoryHold | undefined;
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
-  const sentence = liveCodingSessionSentenceKey(hold, true);
   return (
-    <output>
-      {t("memoria.deletedAll")}
-      {sentence === undefined ? null : ` ${t(sentence)}`}
-    </output>
+    <>
+      <p className={statusStyles.text}>{t("memoria.deletedAll")}</p>
+      <LiveCodingSessionWarning hold={hold} many translate={t} />
+    </>
   );
 }

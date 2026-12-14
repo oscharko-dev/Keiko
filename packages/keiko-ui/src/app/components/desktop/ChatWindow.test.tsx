@@ -4038,8 +4038,8 @@ describe("ChatWindow memory controls", () => {
 
   // #4698 review: a confirmed Forget says when a running Coding task keeps the memory.
   it.each([
-    ["certain", "keeps"],
-    ["possible", "may keep"],
+    ["certain", "already received"],
+    ["possible", "may have received"],
   ] as const)(
     "announces after a confirmed forget that a running Coding task %s the memory",
     async (held, verb) => {
@@ -4067,7 +4067,7 @@ describe("ChatWindow memory controls", () => {
       await user.click(screen.getByRole("button", { name: /forget permanently/i }));
       expect(
         await screen.findByText(
-          `MemoriaViva forget action completed. A coding task that is running ${verb} what it already received from this memory until its run ends. Its next continuation starts with a fresh session.`,
+          `MemoriaViva forget action completed. A running coding task ${verb} this memory. Until its run ends, it ${verb === "already received" ? "can" : "may"} still use that text in its next model requests. Stop the task in its Workbench if it must not use it.`,
         ),
       ).toBeInTheDocument();
     },
@@ -6493,7 +6493,7 @@ describe("ChatWindow MemoryActionCard rejected kind (#28)", () => {
         forgotten: true,
         liveCodingSessionKeeps: "certain",
       },
-      "A coding task that is running keeps what it already received from this memory until its run ends. Its next continuation starts with a fresh session.",
+      "A running coding task already received this memory. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
     ],
     [
       {
@@ -6503,7 +6503,7 @@ describe("ChatWindow MemoryActionCard rejected kind (#28)", () => {
         forgotten: true,
         liveCodingSessionKeeps: "possible",
       },
-      "A coding task that is running may keep what it already received from this memory until its run ends. Its next continuation starts with a fresh session.",
+      "A running coding task may have received this memory. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
     ],
     [
       { kind: "rejected", reason: "ambiguous-forget", explicitStatement: true },

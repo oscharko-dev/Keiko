@@ -5913,15 +5913,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.loadingMemory": "Erinnerung wird geladen…",
   "memoria.retry": "Erneut versuchen",
   "memoria.removedTitle": "Erinnerung entfernt",
-  "memoria.removedBody": "Die Erinnerung ist gelöscht und Keiko nutzt sie nicht mehr.",
+  "memoria.removedBody":
+    "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
   "memory.liveCodingSessionKeeps":
-    "Eine laufende Coding-Aufgabe behält, was sie aus dieser Erinnerung schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
   "memory.liveCodingSessionKeepsMany":
-    "Eine laufende Coding-Aufgabe behält, was sie aus diesen Erinnerungen schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
   "memory.liveCodingSessionMayKeep":
-    "Eine laufende Coding-Aufgabe behält möglicherweise, was sie aus dieser Erinnerung schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
   "memory.liveCodingSessionMayKeepMany":
-    "Eine laufende Coding-Aufgabe behält möglicherweise, was sie aus diesen Erinnerungen schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
