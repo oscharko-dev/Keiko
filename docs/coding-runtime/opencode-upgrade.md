@@ -191,7 +191,11 @@ Run them in a clean checkout of the branch that carries the bump.
    tables, then regenerate the documentation sections with
    `KEIKO_WRITE_OPENCODE_SERVICE_INVENTORY_DOC=1`.
 6. Classify every table of the new persistence schema in `opencodePersistenceContract.ts`, and add
-   a retention check when a new table can hold state a retained copy must not carry.
+   a retention check when a new table can hold state a retained copy must not carry. Declare the
+   `kv` and `space` rows the release keeps only for its process or re-derives at start in
+   `OPENCODE_PROCESS_LIFETIME_ROWS` (2.5.1 added the MCP tool cache `mcp/tools/<digest>`); any
+   other row of those tables refuses a retained copy as `kv-rows` or `space-rows`, so a run the
+   retention suites cannot retain names the key to classify.
 7. Run every `opencode*.real.test.ts` suite again without the write flags. They cover the native
    tools, boundaries, revert, prompt inputs, retention and offline search. The previous runtime is
    not started under the new profile: one OpenCode runs everywhere (#4359), so an installation that

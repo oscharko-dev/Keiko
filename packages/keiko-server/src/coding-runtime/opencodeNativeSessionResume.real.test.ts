@@ -1386,7 +1386,7 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
             expect(bytes.includes("THIRD-QUESTION")).toBe(false);
             // The fork's database passes the same audit a retained entry must, once it loses the
             // runtime's process rows exactly as a retained copy does.
-            dropProcessLifetimeRows(compact);
+            dropProcessLifetimeRows(compact, RUNTIME_VERSION);
             expect(
               auditDatabase(compact, {
                 sessionId: bound.sessionId,

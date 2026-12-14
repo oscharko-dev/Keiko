@@ -42,11 +42,11 @@ import {
   RETAINED_SCHEDULE_MAX,
   UNADMITTED_AUTOMATION_PREDICATE,
 } from "./opencodeAutomationRows.js";
-import { SCHEDULER_LEASE_KEY } from "./opencodeScheduleLease.js";
 import { openCodeContractVersion } from "./opencodeRuntimeVersions.js";
 import {
   OPENCODE_PERSISTENCE_SCHEMAS,
   OPENCODE_PERSISTENCE_TABLE_CLASSES,
+  OPENCODE_PROCESS_LIFETIME_ROWS,
   type OpenCodePersistenceTableClass,
 } from "./opencodePersistenceContract.js";
 
@@ -544,7 +544,7 @@ class Store {
       return { ok: false, reason: "schema-unknown", check: "copy-unreadable" };
     }
     this.protectPrivatePath(database);
-    dropProcessLifetimeRows(database);
+    dropProcessLifetimeRows(database, input.binding.runtimeVersion);
     const audit = auditDatabase(database, {
       sessionId: input.sessionId,
       directory: input.directory,
@@ -993,21 +993,26 @@ function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boo
 }
 
 /**
- * Rows the runtime keeps for its own process, never for the session, that the staged copy drops:
- * - the scheduler lease: Keiko's own hold (`opencodeScheduleLease.ts`) or a runtime's lease left
- *   behind when its process was ended; every checkout writes Keiko's hold afresh;
- * - the sync epoch (2.5.1 `space`, server space `""`, key `epoch`): the database's identity for
- *   client sync, which a runtime that finds none creates again at start.
- * Every other `kv` or `space` row still refuses the copy.
+ * Drops the rows the runtime keeps for its own process or re-derives at start, as the pinned
+ * version that governs `runtimeVersion` declares them (`OPENCODE_PROCESS_LIFETIME_ROWS`). An
+ * unknown version drops nothing, and its audit refuses the copy; every undeclared `kv` or `space`
+ * row still refuses it.
  */
-export function dropProcessLifetimeRows(path: string): void {
+export function dropProcessLifetimeRows(path: string, runtimeVersion: string): void {
+  const rows = OPENCODE_PROCESS_LIFETIME_ROWS[openCodeContractVersion(runtimeVersion)];
+  if (rows === undefined) return;
   const database = new DatabaseSync(path);
   try {
     if (hasTable(database, "kv")) {
-      database.prepare("DELETE FROM kv WHERE key = ?").run(SCHEDULER_LEASE_KEY);
+      const exact = database.prepare("DELETE FROM kv WHERE key = ?");
+      for (const key of rows.kvKeys) exact.run(key);
+      // substr, not LIKE: a prefix is matched literally, never as a pattern.
+      const prefixed = database.prepare("DELETE FROM kv WHERE substr(key, 1, ?) = ?");
+      for (const prefix of rows.kvKeyPrefixes) prefixed.run(prefix.length, prefix);
     }
     if (hasTable(database, "space")) {
-      database.prepare("DELETE FROM space WHERE space = '' AND key = 'epoch'").run();
+      const space = database.prepare("DELETE FROM space WHERE space = ? AND key = ?");
+      for (const row of rows.spaceKeys) space.run(row.space, row.key);
     }
   } finally {
     database.close();

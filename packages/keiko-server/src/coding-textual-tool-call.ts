@@ -309,25 +309,40 @@ interface FenceOpener {
   readonly label: string;
 }
 
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u;
-
-// A CommonMark fence opener: three or more backticks or tildes indented at most three spaces; a
-// backtick fence's info string holds no backtick.
-function fenceOpener({ line, at }: Line): FenceOpener | undefined {
-  const match = FENCE_OPEN.exec(line);
-  const run = match?.[1];
-  const info = match?.[2] ?? "";
-  if (run === undefined) return undefined;
-  const marker = run.startsWith("`") ? "`" : "~";
-  if (marker === "`" && info.includes("`")) return undefined;
-  const label = asciiLower(/^[A-Za-z_]*/u.exec(info.trim())?.[0] ?? "");
-  return { start: at, bodyStart: at + line.length + 1, marker, width: run.length, label };
+interface FenceRun {
+  readonly marker: "`" | "~";
+  readonly width: number;
+  /** The rest of the line after the run. */
+  readonly rest: string;
 }
 
+// The run of three or more backticks or tildes a line starts with, indented at most three spaces.
+// Read by index, not by a regular expression, so a long line costs one pass.
+function fenceRun(line: string): FenceRun | undefined {
+  let index = 0;
+  while (index < 3 && line.charAt(index) === " ") index += 1;
+  const char = line.charAt(index);
+  if (char !== "`" && char !== "~") return undefined;
+  let end = index;
+  while (line.charAt(end) === char) end += 1;
+  const width = end - index;
+  return width < 3 ? undefined : { marker: char, width, rest: line.slice(end) };
+}
+
+// A CommonMark fence opener: a fence run; a backtick fence's info string holds no backtick.
+function fenceOpener({ line, at }: Line): FenceOpener | undefined {
+  const run = fenceRun(line);
+  if (run === undefined) return undefined;
+  if (run.marker === "`" && run.rest.includes("`")) return undefined;
+  const label = asciiLower(/^[A-Za-z_]*/u.exec(run.rest.trim())?.[0] ?? "");
+  const { marker, width } = run;
+  return { start: at, bodyStart: at + line.length + 1, marker, width, label };
+}
+
+// A closing fence: a run of the opener's marker at least as long, followed only by blanks.
 function closesFence(line: string, open: FenceOpener): boolean {
-  const run = FENCE_CLOSE.exec(line)?.[1];
-  return run?.startsWith(open.marker) === true && run.length >= open.width;
+  const run = fenceRun(line);
+  return run?.marker === open.marker && run.width >= open.width && run.rest.trim().length === 0;
 }
 
 function fenceBlock(text: string, open: FenceOpener, end: number, bodyEnd: number): FencedBlock {

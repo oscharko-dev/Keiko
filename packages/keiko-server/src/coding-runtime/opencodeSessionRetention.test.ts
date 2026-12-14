@@ -509,6 +509,31 @@ describe("retaining a settled run's session state", () => {
     }
   });
 
+  // Lab finding on #4698: OpenCode 2.5.1 caches each MCP server's tool list in `kv` under
+  // `mcp/tools/<digest>`, so every run that used an MCP server was refused. The pinned version
+  // declares that cache re-derivable; any undeclared `kv` row still refuses the copy.
+  it("drops the declared MCP tool cache from the copy and refuses every undeclared kv row", () => {
+    const kv = (key: string): string =>
+      `INSERT INTO kv (key, value, time_created, time_updated) VALUES ('${key}', '{}', 1, 1);`;
+    const cache = `${kv(`mcp/tools/${"a".repeat(64)}`)} ${kv("mcp/tools/b")} ${kv("automation:leader")}`;
+    const f = fixture({ alter: cache });
+    expect(retain(f)).toMatchObject({ ok: true, messageCount: 3 });
+    const copy = new DatabaseSync(join(entryDirectory(f), "opencode.db"), { readOnly: true });
+    try {
+      expect(copy.prepare("SELECT COUNT(*) AS n FROM kv").get()).toEqual({ n: 0 });
+    } finally {
+      copy.close();
+    }
+    // A prefix is literal: neither a look-alike nor a LIKE pattern passes.
+    for (const key of ["mcp/toolsX", "mcp_tools/a", "other/mcp/tools/a", "mcp/resources/a"]) {
+      expect(retain(fixture({ alter: `${cache} ${kv(key)}` }))).toMatchObject({
+        ok: false,
+        reason: "schema-unknown",
+        check: "kv-rows",
+      });
+    }
+  });
+
   // #4546: a turn that ran subagents leaves their sessions under the run's session. The task keeps
   // its native session all the same; only the run's own session's messages are counted.
   it("retains the run's session with the subagent sessions its turns spawned", () => {
