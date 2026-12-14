@@ -364,7 +364,8 @@ test("window help @smoke — an open guide follows the interface language", asyn
   await expect(guide).toHaveAccessibleName(/^Help · Files/u);
   await expect(figure).toHaveAttribute("src", "/help/en/files-step1.png");
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  // The guide links to the Settings guide under the same name, so the rail is named here.
+  await page.locator(".rail").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.locator('.window[data-window-id^="settings"]');
   await settings.getByRole("button", { name: "General", exact: true }).click();
   await settings.getByRole("combobox", { name: "Interface language" }).click();
