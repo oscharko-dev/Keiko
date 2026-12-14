@@ -24,6 +24,7 @@ export const RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS = 30_000;
 
 interface ReceiveDeadline {
   readonly ms: number;
+  readonly res: ServerResponse;
   timer: NodeJS.Timeout | undefined;
   holds: number;
 }
@@ -45,15 +46,15 @@ export function applyRequestReceiveDeadline(
 ): Server {
   server.headersTimeout = headersMs;
   server.requestTimeout = 0;
-  server.prependListener("request", (req: IncomingMessage) => {
-    armReceiveDeadline(req, receiveMs);
+  server.prependListener("request", (req: IncomingMessage, res: ServerResponse) => {
+    armReceiveDeadline(req, res, receiveMs);
   });
   return server;
 }
 
-function armReceiveDeadline(req: IncomingMessage, receiveMs: number): void {
+function armReceiveDeadline(req: IncomingMessage, res: ServerResponse, receiveMs: number): void {
   if (req.complete) return;
-  const deadline: ReceiveDeadline = { ms: receiveMs, timer: undefined, holds: 0 };
+  const deadline: ReceiveDeadline = { ms: receiveMs, res, timer: undefined, holds: 0 };
   receiveDeadlines.set(req, deadline);
   const received = (): void => {
     clearTimeout(deadline.timer);
@@ -69,17 +70,17 @@ function startReceiveDeadline(req: IncomingMessage, deadline: ReceiveDeadline): 
   clearTimeout(deadline.timer);
   deadline.timer = setTimeout(() => {
     deadline.timer = undefined;
-    expireReceive(req);
+    expireReceive(req, deadline.res);
   }, deadline.ms);
   deadline.timer.unref();
 }
 
-// What Node does when its own request timeout runs out: a 408 when nothing was written yet, then
-// the socket ends.
-function expireReceive(req: IncomingMessage): void {
+// What Node does when its own request timeout runs out: a 408 unless this request's response
+// already began (also on a kept-alive or pipelined socket), then the socket ends.
+function expireReceive(req: IncomingMessage, res: ServerResponse): void {
   if (req.complete) return;
   const { socket } = req;
-  if (socket.writable && socket.bytesWritten === 0)
+  if (socket.writable && !res.headersSent)
     socket.write("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
   socket.destroy();
 }

@@ -237,6 +237,31 @@ describe("CodingRunPauseGate", () => {
     for (const pass of passes) pass.release();
   });
 
+  // #4698 review: reading a lane message's small body never holds the receive deadline, so a body
+  // that never arrives cannot keep its socket past the deadline or the run.
+  it("holds the receive deadline only while a call waits for a place, never while a lane body is read", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const holdsWhileRead: number[] = [];
+    const reading = gate.enter("run-00001", run.state, CALL).ready(
+      new AbortController().signal,
+      {
+        declaredBytes: 10,
+        settlesOnly: () => {
+          holdsWhileRead.push(gate.receiveHolds);
+          return Promise.resolve(true);
+        },
+      },
+      new EventEmitter() as IncomingMessage,
+    );
+    await expect(reading).resolves.toBe(true);
+    expect(holdsWhileRead).toEqual([0]);
+    for (const pass of passes) pass.release();
+  });
+
   // #4698 review: end to end on a listener with the receive deadline, a held call's large body is
   // not cut while the run's pause holds it, and is read whole after Resume.
   it("keeps a held call's large unread body through a long pause and reads it after Resume", async () => {

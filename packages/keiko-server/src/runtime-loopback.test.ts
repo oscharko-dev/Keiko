@@ -277,6 +277,29 @@ describe("the request receive deadline", () => {
     expect(reply).toMatch(/^HTTP\/1\.1 408 /u);
   });
 
+  // #4698 review: like Node, the 408 also answers a later request on a kept-alive socket.
+  it("answers 408 to a stalled second request on a kept-alive socket", async () => {
+    const port = await serving((req, res) => {
+      if (req.url === "/first") res.end("first");
+    });
+    const reply = await new Promise<string>((answered) => {
+      const socket = connect(port, UI_HOST);
+      let text = "";
+      socket.on("data", (chunk: Buffer) => {
+        text += chunk.toString("latin1");
+      });
+      socket.on("close", () => {
+        answered(text);
+      });
+      socket.on("error", () => undefined);
+      socket.write(
+        `GET /first HTTP/1.1\r\nHost: ${UI_HOST}\r\n\r\n` +
+          `POST /second HTTP/1.1\r\nHost: ${UI_HOST}\r\nContent-Length: 100\r\n\r\nxx`,
+      );
+    });
+    expect(reply).toMatch(/^HTTP\/1\.1 200 [\s\S]*HTTP\/1\.1 408 /u);
+  });
+
   it("leaves a request alone once it was received whole, however long it is served", async () => {
     const port = await serving((_req, res) => {
       setTimeout(() => {

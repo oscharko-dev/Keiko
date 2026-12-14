@@ -280,8 +280,11 @@ export class CodingRunPauseGate {
         if (main.released) return false;
         if (main.held || lane.held) return true;
         held.observed = true;
-        const placed = await this.placeHoldingReceive(request, () =>
-          this.placeFor(state, signal, { main, lane, superseded }, probe),
+        const placed = await this.placeFor(
+          state,
+          signal,
+          { main, lane, superseded, request },
+          probe,
         );
         held.queuedMs = Math.max(0, state.now() - enteredMs);
         this.record(runId, call, "queued", held.queuedMs);
@@ -315,16 +318,19 @@ export class CodingRunPauseGate {
       readonly main: PlaceTicket;
       readonly lane: PlaceTicket;
       readonly superseded: () => boolean;
+      readonly request: IncomingMessage | undefined;
     },
     probe: CodingRunPauseLifecycleProbe | undefined,
   ): Promise<boolean> {
-    const { main, lane, superseded } = tickets;
+    const { main, lane, superseded, request } = tickets;
     const endsInMs = (): number =>
       (state.deadlineMs ?? state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS) - state.now();
     const unbounded = (): boolean => !state.holds();
     if (probe !== undefined && lifecycleSized(probe.declaredBytes)) {
       if (!this.#lifecycle.tryTake(lane, false))
-        await this.#lifecycle.wait(lane, signal, endsInMs(), NEVER_OUTSIDE_BOUND);
+        await this.whileReceiveHeld(request, () =>
+          this.#lifecycle.wait(lane, signal, endsInMs(), NEVER_OUTSIDE_BOUND),
+        );
       if (!lane.held) return false;
       if (await probe.settlesOnly()) return lane.held;
       // A read message that starts work gives its lane place back at once, so the lane stays free
@@ -334,17 +340,21 @@ export class CodingRunPauseGate {
     // A replaced task's call takes no main place: it ends without reading its body.
     if (superseded()) return false;
     if (!main.released && !this.#main.tryTake(main, unbounded()))
-      await this.#main.wait(main, signal, endsInMs(), { unbounded, retired: superseded });
+      await this.whileReceiveHeld(request, () =>
+        this.#main.wait(main, signal, endsInMs(), { unbounded, retired: superseded }),
+      );
     return main.held;
   }
 
-  private async placeHoldingReceive(
+  // Only a wait for a place holds the receive deadline; reading a lane message's small body never
+  // does, so no body read outlives the deadline or the run (#4698 review).
+  private async whileReceiveHeld(
     request: IncomingMessage | undefined,
-    place: () => Promise<boolean>,
-  ): Promise<boolean> {
+    wait: () => Promise<void>,
+  ): Promise<void> {
     const endHold = this.holdReceive(request);
     try {
-      return await place();
+      await wait();
     } finally {
       endHold();
     }
