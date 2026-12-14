@@ -960,6 +960,98 @@ describe("OpenAI-compatible chat compatibility", () => {
       );
     }
 
+    // #4698 review: a compatibility re-dispatch is a second physical send inside one attempt; it
+    // passes the caller's gate and message refresh like the first send did.
+    it("passes every physical send, a re-dispatch included, through the caller's gate and refresh", async () => {
+      const bodies: Record<string, unknown>[] = [];
+      const order: string[] = [];
+      let refreshed = 0;
+      const adapter = new OpenAiAdapter({
+        requestId: "physical-send",
+        costClass: "low",
+        fetchImpl: (url, init): Promise<Response> => {
+          order.push("send");
+          return gpt5Deployment(bodies, false)(url, init);
+        },
+      });
+      await expect(
+        adapter.call(
+          {
+            modelId: ALIAS.modelId,
+            messages: [{ role: "user", content: "Context: stale" }],
+            maxOutputTokens: 256,
+            beforePhysicalSend: () => {
+              order.push("gate");
+              return Promise.resolve();
+            },
+            refreshAttemptMessages: (messages) => {
+              refreshed += 1;
+              order.push("refresh");
+              return refreshed === 1
+                ? messages
+                : messages.map((message) => ({ ...message, content: "Context: current" }));
+            },
+          },
+          ALIAS,
+        ),
+      ).resolves.toMatchObject({ content: "Synthetic answer." });
+      expect(order).toEqual(["gate", "refresh", "send", "gate", "refresh", "send"]);
+      expect(bodies.map((body) => JSON.stringify(body.messages))).toEqual([
+        JSON.stringify([{ role: "user", content: "Context: stale" }]),
+        JSON.stringify([{ role: "user", content: "Context: current" }]),
+      ]);
+    });
+
+    it("sends nothing while the caller's gate holds, and nothing once it refuses", async () => {
+      const bodies: Record<string, unknown>[] = [];
+      const adapter = new OpenAiAdapter({
+        requestId: "physical-send-gate",
+        costClass: "low",
+        fetchImpl: gpt5Deployment(bodies, false),
+      });
+      let release: (() => void) | undefined;
+      const held = adapter.call(
+        {
+          modelId: ALIAS.modelId,
+          messages: [{ role: "user", content: "Synthetic prompt" }],
+          maxOutputTokens: 256,
+          beforePhysicalSend: () =>
+            new Promise<void>((resolve) => {
+              release = resolve;
+            }),
+        },
+        ALIAS,
+      );
+      await Promise.resolve();
+      expect(bodies).toEqual([]);
+      release?.();
+      // The re-dispatch waits at the gate again; release it too.
+      for (let guard = 0; guard < 50 && bodies.length < 2; guard += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+        release?.();
+      }
+      await expect(held).resolves.toMatchObject({ content: "Synthetic answer." });
+
+      const refusedBodies: Record<string, unknown>[] = [];
+      const refused = new OpenAiAdapter({
+        requestId: "physical-send-refused",
+        costClass: "low",
+        fetchImpl: gpt5Deployment(refusedBodies, false),
+      });
+      await expect(
+        refused.call(
+          {
+            modelId: ALIAS.modelId,
+            messages: [{ role: "user", content: "Synthetic prompt" }],
+            maxOutputTokens: 256,
+            beforePhysicalSend: () => Promise.reject(new Error("run paused and ended")),
+          },
+          ALIAS,
+        ),
+      ).rejects.toThrow("run paused and ended");
+      expect(refusedBodies).toEqual([]);
+    });
+
     it("retries once with the other field and keeps it for the endpoint", async () => {
       const bodies: Record<string, unknown>[] = [];
       const events: ModelGatewayLogEvent[] = [];

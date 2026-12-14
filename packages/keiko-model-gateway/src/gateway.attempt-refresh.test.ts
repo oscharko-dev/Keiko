@@ -137,6 +137,26 @@ describe("refreshing the messages of each provider attempt", () => {
     expect(sent).toEqual([["Question\n\nContext: stale"], ["Question\n\nContext: current"]]);
   });
 
+  it("awaits the caller's gate before each attempt's send, then refreshes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { gateway, sent } = overloadedOnce(bufferedAnswer);
+    const { request, asked } = refreshingRequest(false);
+    const gated: number[] = [];
+    const response = await settleWhileTimePasses(
+      gateway.chat({
+        ...request,
+        beforePhysicalSend: () => {
+          gated.push(asked());
+          return Promise.resolve();
+        },
+      }),
+    );
+    expect(response.content).toBe("Answered.");
+    // The gate runs before each send's refresh: first with none asked yet, then with one.
+    expect(gated).toEqual([0, 1]);
+    expect(sent).toHaveLength(2);
+  });
+
   it("fails the attempt before dispatch when the refresh refuses", async () => {
     const { gateway, sent } = overloadedOnce(bufferedAnswer);
     await expect(
