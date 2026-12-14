@@ -5909,6 +5909,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.retry": "Erneut versuchen",
   "memoria.removedTitle": "Erinnerung entfernt",
   "memoria.removedBody": "Die Erinnerung ist gelöscht und Keiko nutzt sie nicht mehr.",
+  "memory.liveCodingSessionKeeps":
+    "Eine laufende Coding-Aufgabe behält, was sie aus dieser Erinnerung schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
+  "memory.liveCodingSessionKeepsMany":
+    "Eine laufende Coding-Aufgabe behält, was sie aus diesen Erinnerungen schon erhalten hat, bis ihr Lauf endet. Ihre nächste Fortsetzung beginnt mit einer neuen Sitzung.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",

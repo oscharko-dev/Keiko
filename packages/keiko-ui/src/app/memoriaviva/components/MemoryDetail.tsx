@@ -158,11 +158,14 @@ function RecordContent({
 
 function EmptyMemoryDetail({
   removed,
+  liveSessionKeeps,
   onBack,
   controlRef,
   t,
 }: {
   readonly removed: boolean;
+  /** A running Coding task still holds the deleted memory's text: never promise more. */
+  readonly liveSessionKeeps: boolean;
   readonly onBack: MemoryDetailProps["onBack"];
   readonly controlRef: (node: BackControlElement) => void;
   readonly t: I18nTranslate;
@@ -175,6 +178,7 @@ function EmptyMemoryDetail({
         </p>
         <p role="status" aria-live="polite" className="lk-empty-body">
           {t(removed ? "memoria.removedBody" : "memoria.notFoundBody")}
+          {removed && liveSessionKeeps ? ` ${t("memory.liveCodingSessionKeeps")}` : null}
         </p>
         <p>
           <BackToMemoriaControl onBack={onBack} controlRef={controlRef} t={t} />
@@ -203,6 +207,7 @@ export function MemoryDetail({
   // empty state then confirms the removal and offers a way back instead of a
   // dead-end "Memory not found" (uiux-fix F005).
   const [removed, setRemoved] = useState(false);
+  const [liveSessionKeeps, setLiveSessionKeeps] = useState(false);
   const articleRef = useRef<HTMLElement>(null);
   const restoreRemovedFocus = useRef(false);
   const removedBackControlRef = useRef<BackControlElement>(null);
@@ -221,7 +226,8 @@ export function MemoryDetail({
   }, [id]);
 
   const handleRecordChange = useCallback(
-    (updated: MemoryRecord | null): void => {
+    (updated: MemoryRecord | null, liveCodingSessionKeeps = false): void => {
+      setLiveSessionKeeps(updated === null && liveCodingSessionKeeps);
       if (updated === null) showRemovedRecord();
       else if (removedIdRef.current !== id) {
         // The saved record is the newest truth: a read that started before it (correctMemory
@@ -346,6 +352,7 @@ export function MemoryDetail({
     return (
       <EmptyMemoryDetail
         removed={removed}
+        liveSessionKeeps={liveSessionKeeps}
         onBack={onBack}
         controlRef={setRemovedBackControlRef}
         t={t}

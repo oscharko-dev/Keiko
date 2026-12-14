@@ -14,6 +14,7 @@
 //
 // Every response is redacted through `deps.redactor` before serialisation to honour D9.
 
+import { liveCodingSessionKeeps } from "./memory-live-coding-session.js";
 import type {
   MemoryWindowClearPreviewWire,
   PersonalMemoryProfileEntryWire,
@@ -1952,12 +1953,16 @@ function logMemoryWindowForgetEarlyExit(result: RouteResult, correlationId: stri
   return result;
 }
 
-function formatForgetBody(memoryIds: readonly MemoryId[]): Record<string, unknown> {
+function formatForgetBody(
+  deps: UiHandlerDeps,
+  memoryIds: readonly MemoryId[],
+): Record<string, unknown> {
   return {
     forgotten: true,
     memoryIds,
     count: memoryIds.length,
     ...(memoryIds.length === 1 ? { memoryId: memoryIds[0] } : {}),
+    ...liveCodingSessionKeeps(deps, memoryIds),
   };
 }
 
@@ -2205,7 +2210,7 @@ export async function handleForgetMemory(
   try {
     const result = forgetFromMemoryWindow(deps, vault, selector, reason, correlationId);
     if (isRouteResult(result)) return result;
-    return { status: 200, body: formatForgetBody(result.memoryIds) };
+    return { status: 200, body: formatForgetBody(deps, result.memoryIds) };
   } catch (err) {
     return memoryMutationErrorBody(
       deps,
@@ -2239,7 +2244,7 @@ export async function handleForgetMemories(
   try {
     const result = forgetFromMemoryWindow(deps, vault, input.selector, input.reason, correlationId);
     if (isRouteResult(result)) return result;
-    return { status: 200, body: formatForgetBody(result.memoryIds) };
+    return { status: 200, body: formatForgetBody(deps, result.memoryIds) };
   } catch (err) {
     return memoryMutationErrorBody(
       deps,
@@ -2272,6 +2277,7 @@ export async function handleDeleteMemory(
         memoryId: id,
         memoryIds: result.memoryIds,
         count: result.memoryIds.length,
+        ...liveCodingSessionKeeps(deps, result.memoryIds),
       },
     };
   } catch (err) {

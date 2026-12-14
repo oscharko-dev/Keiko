@@ -141,6 +141,15 @@ export class CodingRunMemoryLedger {
     return { memories, complete: !run.partial && !run.unnamed };
   }
 
+  /** Whether a run that has not settled received one of these memories. */
+  liveRunHolds(memoryIds: readonly string[]): boolean {
+    for (const [runId, run] of this.#runs) {
+      if (this.#settled.has(runId)) continue;
+      if (memoryIds.some((memoryId) => run.used.has(memoryId as MemoryId))) return true;
+    }
+    return false;
+  }
+
   #evict(): void {
     while (this.#settled.size > RUN_LEDGER_SETTLED_MAX) {
       const oldestSettled = this.#settled.values().next();
@@ -376,6 +385,7 @@ export function createCodingRuntimeProjectMemoryPort(
     },
     sessionContinuity: {
       provenanceOf: (runId) => ledger.provenance(runId),
+      heldByLiveRun: (memoryIds) => ledger.liveRunHolds(memoryIds),
       holds: (memories, scopes) => memoriesStillHold(input, memories, scopes),
     },
   };

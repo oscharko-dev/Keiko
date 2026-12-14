@@ -107,6 +107,8 @@ const UNKNOWN_MEMORY_PROVENANCE: RetainedMemoryProvenance = Object.freeze({
 export interface SessionMemoryContinuity {
   /** The memory text a run received, as far as Keiko can name it. */
   readonly provenanceOf: (runId: string) => RetainedMemoryProvenance;
+  /** Whether a run that has not ended received one of these memories. */
+  readonly heldByLiveRun: (memoryIds: readonly string[]) => boolean;
   /** Every memory still reads, unchanged and valid, within these scopes, with Memory switched on. */
   readonly holds: (
     memories: readonly RetainedMemoryUse[],

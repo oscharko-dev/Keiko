@@ -1740,7 +1740,8 @@ export interface UseChatSessionResult {
   readonly setMemoryBudgetTokens: (next: number) => void;
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly clearLatestMemory: () => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  /** True when a running Coding task keeps what it already received from the memory. */
+  readonly forgetMemoryAction: (memoryId: string) => Promise<boolean>;
 }
 
 function acknowledgedGroundedRefreshChat(
@@ -3909,8 +3910,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [memoryBudgetTokens, memoryEnabled, memoryMode],
   );
 
-  const forgetMemoryAction = useCallback(async (memoryId: string): Promise<void> => {
-    await forgetMemory(memoryId as MemoryId);
+  const forgetMemoryAction = useCallback(async (memoryId: string): Promise<boolean> => {
+    const forgotten = await forgetMemory(memoryId as MemoryId);
     setLatestMemory((previous) =>
       previous === undefined
         ? previous
@@ -3921,6 +3922,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             ),
           },
     );
+    return forgotten.liveCodingSessionKeeps === true;
   }, []);
 
   // Single update site so the ref + state never drift. The ref is the source

@@ -464,6 +464,19 @@ describe("CodingRunMemoryLedger", () => {
     expect(ledger.provenance("never-seen")).toEqual({ memories: [], complete: false });
   });
 
+  it("says whether a run that has not ended received a memory, never a settled one", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("live", scopes, ids(1, "live"), "recall");
+    ledger.record("settled", scopes, ids(1, "settled"), "start");
+    ledger.settle("settled");
+
+    expect(ledger.liveRunHolds(["live-0"])).toBe(true);
+    expect(ledger.liveRunHolds(["other", "live-0"])).toBe(true);
+    expect(ledger.liveRunHolds(["settled-0"])).toBe(false);
+    expect(ledger.liveRunHolds(["unknown"])).toBe(false);
+    expect(ledger.liveRunHolds([])).toBe(false);
+  });
+
   it("drops the least recently used run only past the hard ceiling of 256", () => {
     const ledger = new CodingRunMemoryLedger();
     for (let run = 1; run <= 257; run += 1)

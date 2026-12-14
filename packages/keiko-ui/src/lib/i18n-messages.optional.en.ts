@@ -5621,6 +5621,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.retry": "Retry",
   "memoria.removedTitle": "Memory removed",
   "memoria.removedBody": "The memory is deleted and Keiko will not use it again.",
+  "memory.liveCodingSessionKeeps":
+    "A coding task that is running keeps what it already received from this memory until its run ends. Its next continuation starts with a fresh session.",
+  "memory.liveCodingSessionKeepsMany":
+    "A coding task that is running keeps what it already received from these memories until its run ends. Its next continuation starts with a fresh session.",
   "memoria.notFoundTitle": "Memory not found",
   "memoria.notFoundBody": "This memory may have been deleted. Open a memory from the list instead.",
   "memoria.articleLabel": "Memory record: {preview}",

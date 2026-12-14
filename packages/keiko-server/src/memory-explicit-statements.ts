@@ -2,6 +2,7 @@
 // at once in every mode (ADR-0146 D4b). Everything destructive goes through the one forget
 // implementation in memory-handlers.ts.
 
+import { liveCodingSessionKeeps } from "./memory-live-coding-session.js";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import type {
   ConversationMemoryActionWire,
@@ -101,8 +102,11 @@ function statementRefused(reason: string): ConversationMemoryActionWire {
   return { kind: "rejected", reason, explicitStatement: true };
 }
 
-function forgotAction(memoryId: string): ConversationMemoryActionWire {
-  return { kind: "forget", memoryId, requiresConfirmation: false, forgotten: true };
+function forgotAction(
+  memoryId: string,
+  held: ReturnType<typeof liveCodingSessionKeeps> = {},
+): ConversationMemoryActionWire {
+  return { kind: "forget", memoryId, requiresConfirmation: false, forgotten: true, ...held };
 }
 
 export function forgetActionFromOutcome(
@@ -115,7 +119,7 @@ export function forgetActionFromOutcome(
   // The forget leaves its own line on the Activity Log.
   const result = forgetMemoryFromStatement(deps, deps.memoryVault, memoryId, correlationId);
   return result === "forgotten"
-    ? forgotAction(String(memoryId))
+    ? forgotAction(String(memoryId), liveCodingSessionKeeps(deps, [String(memoryId)]))
     : statementRefused("forget-not-applied");
 }
 

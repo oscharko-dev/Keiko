@@ -55,14 +55,15 @@ vi.mock("next/link", () => ({
 // ---------------------------------------------------------------------------
 
 const memoryActions = vi.hoisted(() => ({
-  onRecordChange: undefined as ((updated: MemoryRecord | null) => void) | undefined,
+  onRecordChange: undefined as
+    ((updated: MemoryRecord | null, liveCodingSessionKeeps?: boolean) => void) | undefined,
 }));
 
 vi.mock("./MemoryActions", () => ({
   MemoryActions: ({
     onRecordChange,
   }: {
-    onRecordChange: (updated: MemoryRecord | null) => void;
+    onRecordChange: (updated: MemoryRecord | null, liveCodingSessionKeeps?: boolean) => void;
   }) => {
     memoryActions.onRecordChange = onRecordChange;
     return <div data-testid="memory-actions" />;
@@ -264,6 +265,27 @@ describe("MemoryDetail — live vault state", () => {
     expect(screen.getByText(successor.body)).toBeInTheDocument();
     expect(screen.queryByText(original.body)).not.toBeInTheDocument();
   });
+
+  // #4698 review: a running Coding task keeps what it already received, so the removal never
+  // promises more than holds.
+  it.each([true, false])(
+    "says after a deletion whether a running Coding task keeps the memory (held: %s)",
+    async (held) => {
+      const record = makeRecord();
+      render(<MemoryDetail id={record.id} fetchMemoryImpl={async () => ({ memory: record })} />);
+      await screen.findByText(record.body);
+
+      act(() => {
+        memoryActions.onRecordChange?.(null, held);
+      });
+
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("The memory is deleted");
+      const sentence = "A coding task that is running keeps what it already received";
+      if (held) expect(status).toHaveTextContent(sentence);
+      else expect(status).not.toHaveTextContent(sentence);
+    },
+  );
 
   it("does not restore a confirmed deletion when a prior detail read settles", async () => {
     const original = makeRecord({ body: "Deleted live record" });

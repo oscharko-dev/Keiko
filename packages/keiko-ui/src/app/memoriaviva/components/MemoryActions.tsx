@@ -27,7 +27,8 @@ type BusyAction = "pin" | "unpin" | "delete" | "refresh" | null;
 interface MemoryActionsProps {
   readonly contentPending?: boolean;
   readonly record: MemoryRecord;
-  readonly onRecordChange: (updated: MemoryRecord | null) => void;
+  /** `liveCodingSessionKeeps`: a running Coding task keeps a deleted memory's text until it ends. */
+  readonly onRecordChange: (updated: MemoryRecord | null, liveCodingSessionKeeps?: boolean) => void;
   readonly pinImpl?: typeof pinMemory;
   readonly unpinImpl?: typeof unpinMemory;
   readonly deleteImpl?: typeof deleteMemory;
@@ -116,8 +117,8 @@ export function MemoryActions({
   }, [busy]);
   const handleDelete = useCallback((): void => {
     run("delete", async () => {
-      await deleteImpl(id, undefined, record.updatedAt);
-      onRecordChange(null);
+      const deleted = await deleteImpl(id, undefined, record.updatedAt);
+      onRecordChange(null, deleted?.liveCodingSessionKeeps === true);
     });
   }, [deleteImpl, id, onRecordChange, record.updatedAt, run]);
   const handlePin = useCallback((): void => {

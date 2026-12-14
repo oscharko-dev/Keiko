@@ -3637,4 +3637,8 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
   `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
   context notice. A follow-up inside a session that is still running is not re-seeded; the check
-  applies where a session is continued.
+  applies where a session is continued. So a Forget never promises more than holds: when a run that
+  has not ended received a forgotten memory (the run-memory ledger's `liveRunHolds`), every Forget
+  response (Memory window delete, forget, delete everything, the chat's "Vergiss das") carries
+  `liveCodingSessionKeeps`, and the person reads that the running task keeps what it already
+  received until its run ends and that its next continuation starts fresh.
