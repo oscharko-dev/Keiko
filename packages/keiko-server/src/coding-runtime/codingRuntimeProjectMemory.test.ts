@@ -822,6 +822,57 @@ describe("CodingRunMemoryLedger", () => {
     expect(ledger.liveRunHolds(["m-old"])).toBeUndefined();
   });
 
+  // #4698 review: a fork copies its source's whole provenance before the runtime chooses the
+  // boundary, so a live warning says the fork may keep a memory, not that it keeps it.
+  it("says a fork only possibly holds what it copied, until it receives that text itself", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.begin("fork");
+    const copied = { memoryId: "m-0", bodySha256: "d".repeat(64) };
+    ledger.inherit("fork", scopes, { memories: [copied], complete: true }, "possible");
+    expect(ledger.provenance("fork")).toEqual({
+      memories: [{ ...copied, possible: true }],
+      complete: true,
+    });
+    expect(ledger.liveRunHolds(["m-0"])).toBe("possible");
+    ledger.record("fork", scopes, ids(1), "recall");
+    expect(ledger.liveRunHolds(["m-0"])).toBe("certain");
+    expect(ledger.provenance("fork")).toEqual({ memories: [copied], complete: true });
+  });
+
+  // #4698 review: what a fork only possibly held stays possible in a session resumed from it.
+  it("keeps a forked session's possible memory possible when that session is resumed", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.begin("fork");
+    const copied = { memoryId: "m-0", bodySha256: "d".repeat(64) };
+    ledger.inherit("fork", scopes, { memories: [copied], complete: true }, "possible");
+    ledger.settle("fork");
+    ledger.begin("resume");
+    ledger.inherit("resume", scopes, ledger.provenance("fork"));
+    expect(ledger.liveRunHolds(["m-0"])).toBe("possible");
+    expect(ledger.provenance("resume")).toEqual({
+      memories: [{ ...copied, possible: true }],
+      complete: true,
+    });
+  });
+
+  it("keeps a resumed session's memory certain", () => {
+    const ledger = new CodingRunMemoryLedger();
+    const inherited = { memoryId: "m-old", bodySha256: "f".repeat(64) };
+    ledger.inherit("resume", scopes, { memories: [inherited], complete: true });
+    ledger.inherit("resume", scopes, { memories: [inherited], complete: true }, "possible");
+    expect(ledger.liveRunHolds(["m-old"])).toBe("certain");
+  });
+
+  // #4698 review: memory text that may have reached a run without a confirmed delivery leaves its
+  // provenance incomplete and credits nothing.
+  it("records a possible delivery as incomplete provenance, with no use", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.begin("maybe");
+    ledger.recordPossible("maybe", scopes);
+    expect(ledger.provenance("maybe")).toEqual({ memories: [], complete: false });
+    expect(ledger.run("maybe")?.used.size).toBe(0);
+  });
+
   it("names inherited and received text together as the run's provenance", () => {
     const ledger = new CodingRunMemoryLedger();
     const inherited = { memoryId: "m-old", bodySha256: "f".repeat(64) };

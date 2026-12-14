@@ -15339,7 +15339,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["disabled", "empty", "failed", "included", "unavailable"],
+        values: ["disabled", "empty", "failed", "included", "possibly-included", "unavailable"],
       },
       includedMemoryCount: {
         type: "integer",

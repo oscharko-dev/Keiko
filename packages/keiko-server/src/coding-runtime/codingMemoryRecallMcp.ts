@@ -132,6 +132,7 @@ function recordCodingMemoryRecall(
   action: "bind" | "recall" | "unbind",
   reason: RecallReason | undefined,
   count?: number,
+  completeness: "complete" | "unknown" = "complete",
 ): void {
   log?.write(
     activityLogEvent(
@@ -140,7 +141,7 @@ function recordCodingMemoryRecall(
       {
         action,
         outcome: reason === undefined ? "completed" : "refused",
-        completeness: "complete",
+        completeness,
         loss: "none",
         ...(reason === undefined ? {} : { reason }),
         ...(count === undefined ? {} : { count }),
@@ -313,23 +314,65 @@ function deferRecallReceipt(
   recalled: CodingRuntimeProjectMemoryContext,
   delivered: readonly MemoryId[],
 ): void {
-  context.delivery.defer(() => {
-    try {
-      recalled.recordUse?.(delivered);
-    } catch (error) {
-      emitServerDiagnostic(
-        diagnostics,
-        serverDiagnosticFromError({
-          correlationId: correlationIdOrUnknown(context.runId),
-          operation: "coding-runtime.memory-recall",
-          source: "coding-memory-recall",
-          error,
-          redact: () => "server-operation-failed",
-        }),
-      );
-    }
-    recordCodingMemoryRecall(log, context.runId, "recall", undefined, delivered.length);
-  });
+  context.delivery.defer(
+    () => {
+      settleRecallReceipt(log, diagnostics, context, recalled, delivered);
+    },
+    () => {
+      settlePossibleRecall(log, diagnostics, context, recalled, delivered);
+    },
+  );
+}
+
+/**
+ * The answer may have reached the run without its response finishing: nothing is credited, the
+ * run's provenance can no longer name all its memory text, and the line says the delivery is unknown.
+ */
+function settlePossibleRecall(
+  log: ServerLogSink | undefined,
+  diagnostics: ServerDiagnosticSink | undefined,
+  context: RecallContext,
+  recalled: CodingRuntimeProjectMemoryContext,
+  delivered: readonly MemoryId[],
+): void {
+  try {
+    recalled.recordPossibleUse?.();
+  } catch (error) {
+    reportRecallReceiptFailure(diagnostics, context, error);
+  }
+  recordCodingMemoryRecall(log, context.runId, "recall", undefined, delivered.length, "unknown");
+}
+
+function reportRecallReceiptFailure(
+  diagnostics: ServerDiagnosticSink | undefined,
+  context: RecallContext,
+  error: unknown,
+): void {
+  emitServerDiagnostic(
+    diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(context.runId),
+      operation: "coding-runtime.memory-recall",
+      source: "coding-memory-recall",
+      error,
+      redact: () => "server-operation-failed",
+    }),
+  );
+}
+
+function settleRecallReceipt(
+  log: ServerLogSink | undefined,
+  diagnostics: ServerDiagnosticSink | undefined,
+  context: RecallContext,
+  recalled: CodingRuntimeProjectMemoryContext,
+  delivered: readonly MemoryId[],
+): void {
+  try {
+    recalled.recordUse?.(delivered);
+  } catch (error) {
+    reportRecallReceiptFailure(diagnostics, context, error);
+  }
+  recordCodingMemoryRecall(log, context.runId, "recall", undefined, delivered.length);
 }
 
 class CodingMemoryRecallService implements CodingMemoryRecall {

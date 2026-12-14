@@ -69,11 +69,19 @@ function invoke(
   return invokeRunTool(native, CODING_MEMORY_SERVER_NAME, method, params, correlationId);
 }
 
-function ask(native: CodingJiraConnections, question: string): Promise<RpcResult> {
-  return invoke(native, "tools/call", {
-    name: CODING_MEMORY_RECALL_TOOL,
-    arguments: { question },
-  });
+function ask(
+  native: CodingJiraConnections,
+  question: string,
+  responseSent?: boolean,
+): Promise<RpcResult> {
+  return invokeRunTool(
+    native,
+    CODING_MEMORY_SERVER_NAME,
+    "tools/call",
+    { name: CODING_MEMORY_RECALL_TOOL, arguments: { question } },
+    RUN,
+    responseSent,
+  );
 }
 
 describe("MemoriaViva recall in a native Coding run", () => {
@@ -122,6 +130,47 @@ describe("MemoriaViva recall in a native Coding run", () => {
       await recall.close();
     }
   });
+
+  // #4698 review: an answer whose response ended unfinished may still have reached the run. Nothing
+  // is credited, the run's provenance can no longer name all its memory text, and the line says so.
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    "credits a recall only once its response finished sending (sent: %s)",
+    async (sent, credited) => {
+      const sink = createBufferedServerLogSink();
+      const port = projectMemory();
+      port.runBegan?.(RUN);
+      const recall = createCodingMemoryRecall(sink);
+      recall.attach(DEPS);
+      recall.useProjectMemory(port);
+      const binding = recall.resolve(SCOPES);
+      if (binding === undefined) throw new Error("Expected a binding.");
+      const relay = recall.connections(undefined, binding, authority());
+      try {
+        const answer = await ask(
+          relay,
+          "Which formatter does this repository use? Prettier?",
+          sent,
+        );
+        expect(answer.structuredContent).toMatchObject({ outcome: "succeeded", memoryCount: 1 });
+        const used = port.memoriesUsedInRun?.(RUN);
+        expect(used?.memories.length).toBe(credited ? 1 : 0);
+        expect(used?.partial).toBe(!credited);
+        expect(port.sessionContinuity?.provenanceOf(RUN).complete).toBe(credited);
+        const recalls = sink.events.filter((event) => event.op === "coding-runtime.memory-recall");
+        expect(recalls.at(-1)?.extra).toMatchObject({
+          action: "recall",
+          outcome: "completed",
+          completeness: credited ? "complete" : "unknown",
+          count: 1,
+        });
+      } finally {
+        await recall.close();
+      }
+    },
+  );
 
   // The relay guards every delivery receipt centrally: the answer was already handed to the run,
   // so a receipt that throws (here its own log line) is reported and never fails the call.

@@ -105,11 +105,15 @@ export interface SessionMemoryContinuity {
    * held at the run's start and what the run received since.
    */
   readonly provenanceOf: (runId: string) => RetainedMemoryProvenance;
-  /** The run continues a retained session that holds this memory text. */
+  /**
+   * The run continues a retained session that holds this memory text: surely for a resumed
+   * session, only possibly for a fork, whose boundary the runtime chooses after the copy.
+   */
   readonly inherit: (
     runId: string,
     scopes: readonly MemoryScope[],
     provenance: RetainedMemoryProvenance,
+    certainty?: "certain" | "possible",
   ) => void;
   /** Whether a run that has not ended holds one of these memories, surely or possibly. */
   readonly heldByLiveRun: (memoryIds: readonly string[]) => LiveCodingSessionMemoryHold | undefined;

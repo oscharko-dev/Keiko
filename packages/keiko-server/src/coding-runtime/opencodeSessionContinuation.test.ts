@@ -399,7 +399,11 @@ const WORKSPACE_SCOPE: MemoryScope = { kind: "workspace", workspaceId: "workspac
 interface MemoryFake {
   readonly memory: SessionMemoryContinuity;
   readonly asked: { memories: readonly RetainedMemoryUse[]; scopes: readonly MemoryScope[] }[];
-  readonly inherited: { runId: string; provenance: RetainedMemoryProvenance }[];
+  readonly inherited: {
+    runId: string;
+    provenance: RetainedMemoryProvenance;
+    certainty: "certain" | "possible" | undefined;
+  }[];
 }
 
 function memoryFake(
@@ -414,8 +418,8 @@ function memoryFake(
     memory: {
       heldByLiveRun: (): undefined => undefined,
       provenanceOf: () => provenance,
-      inherit: (runId, _scopes, held): void => {
-        inherited.push({ runId, provenance: held });
+      inherit: (runId, _scopes, held, certainty): void => {
+        inherited.push({ runId, provenance: held, certainty });
       },
       holds: (memories, scopes): boolean => {
         asked.push({ memories, scopes });
@@ -457,18 +461,19 @@ describe("continuing a retained session only while its memory text still holds",
   const holding = { memories: [USED], complete: true };
 
   it.each([
-    ["resume", RESUME],
-    ["fork", { kind: "fork", sourceTaskId: "source-task", boundary: { kind: "end" } }],
+    ["resume", RESUME, "certain"],
+    ["fork", { kind: "fork", sourceTaskId: "source-task", boundary: { kind: "end" } }, "possible"],
   ] as const)(
     "a %s continues while every memory the session holds still reads unchanged in this run's scopes",
-    (_case, intent) => {
+    (_case, intent, certainty) => {
       const fake = memoryFake(true);
       const { h, runRoot, result } = memoryResume(holding, fake, [WORKSPACE_SCOPE], intent);
 
       expect(result).toMatchObject({ sessionId: SESSION });
       expect(fake.asked).toEqual([{ memories: [USED], scopes: [WORKSPACE_SCOPE] }]);
       // The continued session holds that text from the run's start: Memory names it as the run's own.
-      expect(fake.inherited).toEqual([{ runId: location().runId, provenance: holding }]);
+      // A fork may cut the source before a memory was read, so it holds that text only possibly.
+      expect(fake.inherited).toEqual([{ runId: location().runId, provenance: holding, certainty }]);
       expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(true);
       expect(lines(h)).toEqual([]);
     },

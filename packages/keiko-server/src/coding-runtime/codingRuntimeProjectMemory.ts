@@ -71,6 +71,12 @@ interface RunMemoryUse {
   readonly received: Map<string, RetainedMemoryUse>;
   /** More versions reached the run than the retained provenance may name. */
   receivedCut: boolean;
+  /**
+   * Received versions the run only possibly holds: a fork copied its source's whole provenance
+   * before the runtime chose the fork's boundary. Continuity still checks them; live warnings say
+   * "may keep" for them, never "keeps" (#4698 review).
+   */
+  readonly possible: Set<string>;
 }
 
 /** How surely a run that has not settled still holds a memory's text. */
@@ -138,6 +144,8 @@ export class CodingRunMemoryLedger {
     if (unnamed) run.unnamed = true;
     for (const [memoryId, bodySha256] of received) {
       keepReceivedVersion(run, memoryId, bodySha256);
+      // The run received this version itself: it holds it for certain now.
+      run.possible.delete(receivedKey(memoryId, bodySha256));
       const earlier = run.used.get(memoryId);
       if (earlier !== undefined) {
         // The run received this memory again, perhaps edited since: it holds the newer body now.
@@ -164,14 +172,31 @@ export class CodingRunMemoryLedger {
     runId: string,
     scopes: readonly MemoryScope[],
     provenance: RetainedMemoryProvenance,
+    certainty: MemoryHoldCertainty = "certain",
   ): void {
     if (provenance.complete && provenance.memories.length === 0) return;
     const run = this.#touch(runId, scopes);
     if (!provenance.complete) run.unnamed = true;
-    for (const { memoryId, bodySha256 } of provenance.memories) {
-      keepReceivedVersion(run, memoryId as MemoryId, bodySha256);
+    for (const use of provenance.memories) {
+      const key = receivedKey(use.memoryId, use.bodySha256);
+      const held = run.received.has(key) && !run.possible.has(key);
+      keepReceivedVersion(run, use.memoryId as MemoryId, use.bodySha256);
+      if (!run.received.has(key)) continue;
+      // What the source only possibly held, this run only possibly holds too, whatever the intent.
+      const possible = certainty === "possible" || use.possible === true;
+      if (possible && !held) run.possible.add(key);
+      else run.possible.delete(key);
     }
     this.#evict();
+  }
+
+  /**
+   * Memory text may have reached the run, but which cannot be established (a response that ended
+   * unfinished after its result left, an ambiguous acknowledgement): the run's provenance can no
+   * longer name all its memory text. Nothing is credited or disclosed (#4698 review).
+   */
+  recordPossible(runId: string, scopes: readonly MemoryScope[]): void {
+    this.record(runId, scopes, new Map(), "start", true);
   }
 
   /**
@@ -205,7 +230,13 @@ export class CodingRunMemoryLedger {
     if (run === undefined) {
       return this.knowsUse(runId) ? NO_MEMORY_PROVENANCE : { memories: [], complete: false };
     }
-    const memories = [...run.received.values()];
+    // A version the run only possibly holds stays marked, so a session continued from it never
+    // reads it as certain (#4698 review).
+    const memories = [...run.received.values()].map((use) =>
+      run.possible.has(receivedKey(use.memoryId, use.bodySha256))
+        ? { ...use, possible: true as const }
+        : use,
+    );
     return { memories, complete: !run.partial && !run.unnamed && !run.receivedCut };
   }
 
@@ -219,11 +250,13 @@ export class CodingRunMemoryLedger {
     const wanted = new Set(memoryIds);
     let hold: LiveRunMemoryHold | undefined =
       this.#droppedLive.size > 0 || this.#droppedLiveBeyondBound ? "possible" : undefined;
-    for (const runId of this.#runs.keys()) {
+    for (const [runId, run] of this.#runs) {
       if (this.#settled.has(runId)) continue;
       const { memories, complete } = this.provenance(runId);
-      if (memories.some(({ memoryId }) => wanted.has(memoryId))) return "certain";
-      if (!complete) hold = "possible";
+      const named = memories.filter(({ memoryId }) => wanted.has(memoryId));
+      if (named.some((use) => !run.possible.has(receivedKey(use.memoryId, use.bodySha256))))
+        return "certain";
+      if (named.length > 0 || !complete) hold = "possible";
     }
     return hold;
   }
@@ -236,6 +269,7 @@ export class CodingRunMemoryLedger {
       unnamed: false,
       received: new Map<string, RetainedMemoryUse>(),
       receivedCut: false,
+      possible: new Set<string>(),
     };
     this.#runs.delete(runId);
     this.#runs.set(runId, run);
@@ -283,9 +317,16 @@ export class CodingRunMemoryLedger {
   }
 }
 
+/** How the run holds inherited memory text: surely, or only possibly (a fork's whole source). */
+export type MemoryHoldCertainty = "certain" | "possible";
+
+function receivedKey(memoryId: string, bodySha256: string): string {
+  return `${memoryId}\u0000${bodySha256}`;
+}
+
 /** Adds a received version to the run's grow-only set; past the bound the set is cut. */
 function keepReceivedVersion(run: RunMemoryUse, memoryId: MemoryId, bodySha256: string): void {
-  const key = `${memoryId}\u0000${bodySha256}`;
+  const key = receivedKey(memoryId, bodySha256);
   if (run.received.has(key)) return;
   if (run.received.size >= RETAINED_MEMORY_PROVENANCE_MAX) {
     run.receivedCut = true;
@@ -423,7 +464,8 @@ function inheritedEntries(
   const listed = new Set<string>(run.used.keys());
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
   for (const { memoryId, bodySha256 } of run.received.values()) {
-    if (listed.has(memoryId)) continue;
+    // A fork only possibly holds what it copied: the list shows only what the run surely holds.
+    if (listed.has(memoryId) || run.possible.has(receivedKey(memoryId, bodySha256))) continue;
     const entry = runMemoryEntry(input, run.scopes, memoryId as MemoryId, bodySha256, "start");
     if (entry === undefined) continue;
     if (listedCount + entries.length >= RUN_LEDGER_MEMORIES_MAX) return { entries, cut: true };
@@ -508,13 +550,19 @@ function withUseReceipt(
   const recordUse = (delivered: readonly MemoryId[]): void => {
     commitUse(used, bodies, delivered, used.audit);
   };
+  const recordPossibleUse = (): void => {
+    used.ledger.recordPossible(used.runId, used.scopes);
+  };
   return {
     ...context,
     recordUse: (delivered = context.includedMemoryIds): void => {
       commitUse(used, bodies, delivered, used.port);
     },
-    admit: (): CodingRuntimeProjectMemoryContext =>
-      admitted(context, { bodies, lineages }, used, recordUse),
+    recordPossibleUse,
+    admit: (): CodingRuntimeProjectMemoryContext => ({
+      ...admitted(context, { bodies, lineages }, used, recordUse),
+      recordPossibleUse,
+    }),
   };
 }
 
@@ -704,8 +752,8 @@ export function createCodingRuntimeProjectMemoryPort(
     },
     sessionContinuity: {
       provenanceOf: (runId) => ledger.provenance(runId),
-      inherit: (runId, scopes, provenance): void => {
-        ledger.inherit(runId, scopes, provenance);
+      inherit: (runId, scopes, provenance, certainty): void => {
+        ledger.inherit(runId, scopes, provenance, certainty);
       },
       heldByLiveRun: (memoryIds) => ledger.liveRunHolds(memoryIds),
       holds: (memories, scopes) => memoriesStillHold(input, memories, scopes),

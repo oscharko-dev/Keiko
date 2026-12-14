@@ -973,7 +973,29 @@ describe("checking a retained entry out for a resuming run", () => {
     expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
   });
 
+  it("keeps a memory the session only possibly holds marked as possible", () => {
+    const f = fixture();
+    const provenance = {
+      memories: [USE, { ...USE, memoryId: "m-2", possible: true as const }],
+      complete: true,
+    };
+    f.store.retain({
+      binding: binding(),
+      sessionId: SESSION_ID,
+      directory: WORKSPACE,
+      sourceDatabase: f.source,
+      memoryProvenance: provenance,
+    });
+
+    expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
+  });
+
   it.each([
+    ["a memory marked not possible", { memories: [{ ...USE, possible: false }], complete: true }],
+    [
+      "a possible memory with an extra key",
+      { memories: [{ ...USE, possible: true, body: "text" }], complete: true },
+    ],
     ["an extra key", { memories: [], complete: true, extra: 1 }],
     ["a non-boolean completeness", { memories: [], complete: "yes" }],
     ["a memory with an extra key", { memories: [{ ...USE, body: "text" }], complete: true }],
