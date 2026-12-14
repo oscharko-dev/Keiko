@@ -6138,24 +6138,96 @@ describe("CodingRuntimeOrchestrator", () => {
   });
 
   // A retry starts a fresh run; without the person's stated memory choice it would read as enabled.
-  it("refuses a retry that does not state the Project Memory choice, and honours one that is off", async () => {
-    const f = fixture();
-    await f.orchestrator.start(start);
-    await f.orchestrator.startupReconcile();
-    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
-    expect(await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" })).toEqual({
-      ok: false,
-      failureCode: "invalid-intent",
+  // R6 (#4698): a Retry starts from what its predecessor was admitted with. The macOS functional
+  // red was a capacity-waiting Retry whose body carried no memory choice: it must pass both ways.
+  describe("a recovery Retry and its predecessor's frozen start selection", () => {
+    async function acknowledgedRecovery(
+      first: typeof start & Record<string, unknown> = start,
+    ): Promise<ReturnType<typeof fixture>> {
+      const f = fixture();
+      await f.orchestrator.start(first);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      return f;
+    }
+
+    it("freezes the admitted selection on the run", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+      expect(f.rows.get("run-1")?.startSelection).toEqual({ projectMemory: { enabled: false } });
     });
-    await f.orchestrator.retry("run-1", {
-      ...start,
-      requestId: "request-3",
-      projectMemory: { enabled: false },
+
+    it("inherits the predecessor's memory choice when the body states none", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+
+      const retried = await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+
+      expect(successfulSnapshot(retried).runId).toBe("run-2");
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectMemoryEnabled: false }),
+      );
+      expect(f.launchResolver.resolve.mock.lastCall?.[0]).not.toHaveProperty("memoryRecallScopes");
+      expect(f.rows.get("run-2")?.startSelection).toEqual({ projectMemory: { enabled: false } });
     });
-    expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
-      expect.objectContaining({ projectMemoryEnabled: false }),
-    );
-    expect(f.launchResolver.resolve.mock.lastCall?.[0]).not.toHaveProperty("memoryRecallScopes");
+
+    it("lets the body narrow the selection: memory off after a run with memory on", async () => {
+      const f = await acknowledgedRecovery();
+
+      await f.orchestrator.retry("run-1", {
+        ...start,
+        requestId: "request-2",
+        projectMemory: { enabled: false },
+      });
+
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectMemoryEnabled: false }),
+      );
+    });
+
+    it("refuses a body that widens the snapshot: memory on after a run with memory off", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+
+      expect(
+        await f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "request-2",
+          projectMemory: { enabled: true },
+        }),
+      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+      expect(f.rows.get("run-2")).toBeUndefined();
+    });
+
+    it("refuses a body that adds a Knowledge scope the run was not admitted with", async () => {
+      const f = await acknowledgedRecovery();
+
+      expect(
+        await f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "request-2",
+          knowledgeScopes: [{ kind: "capsule", capsuleId: "capsule-1" }],
+        }),
+      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+    });
+
+    it("still requires a stated memory choice for a predecessor without a frozen selection", async () => {
+      const f = await acknowledgedRecovery();
+      const legacy = f.rows.get("run-1");
+      if (legacy === undefined) throw new Error("expected the predecessor row");
+      const { startSelection: _dropped, ...withoutSelection } = legacy;
+      f.rows.set("run-1", withoutSelection);
+
+      expect(await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" })).toEqual({
+        ok: false,
+        failureCode: "invalid-intent",
+      });
+      expect(
+        successfulSnapshot(
+          await f.orchestrator.retry(
+            "run-1",
+            withMemoryChoice({ ...start, requestId: "request-3" }),
+          ),
+        ).runId,
+      ).toBe("run-2");
+    });
   });
 
   it("keeps a stop-failure recovery slot addressable until acknowledgement and fresh retry", async () => {

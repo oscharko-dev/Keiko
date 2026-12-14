@@ -92,6 +92,7 @@ describe("V81 supervisor-refusal causes", () => {
         verification_gap_detail: null,
         workbench_slot: 0,
         workspace_id: null,
+        start_selection: null,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -196,6 +197,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         verification_gap_detail: null,
         workbench_slot: 0,
         workspace_id: null,
+        start_selection: null,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -236,6 +238,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "verification_gap_detail",
         "workbench_slot",
         "workspace_id",
+        "start_selection",
       ].sort(),
       indexes: before.indexes,
     });
@@ -303,8 +306,8 @@ describe("V96 run workspace binding (#4682)", () => {
 
     expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(snapshots()).toEqual([
-      { ...before[0], workspace_id: "workspace-bound" },
-      { ...before[1], workspace_id: null },
+      { ...before[0], workspace_id: "workspace-bound", start_selection: null },
+      { ...before[1], workspace_id: null, start_selection: null },
     ]);
     expect(selections()).toEqual(beforeSelections);
     expect(receipts()).toEqual(beforeReceipts);
@@ -339,7 +342,7 @@ describe("V97 native resource run causes (#4682)", () => {
     expect(() => {
       settle(db, "native-resource-invented");
     }).toThrow(/CHECK constraint failed/u);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 97 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
   });
 
   it("preserves workspace affinity, snapshot data, indexes, and dependent receipts", () => {
@@ -368,7 +371,11 @@ describe("V97 native resource run causes (#4682)", () => {
 
     runMigrations(db);
 
-    expect({ runs: runs(), indexes: indexes(), journal: journal() }).toEqual(before);
+    // V98 appended `start_selection`: NULL on rows that predate it, everything else unchanged.
+    expect({ runs: runs(), indexes: indexes(), journal: journal() }).toEqual({
+      ...before,
+      runs: before.runs.map((row) => ({ ...row, start_selection: null })),
+    });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
@@ -382,6 +389,7 @@ const LATER_COLUMNS = [
   "verification_gap_detail",
   "workbench_slot",
   "workspace_id",
+  "start_selection",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -409,6 +417,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .replace(
       /, workspace_id TEXT CHECK \(workspace_id IS NULL OR length\(workspace_id\) BETWEEN 1 AND 128\)/u,
+      "",
+    )
+    .replace(
+      /, start_selection TEXT CHECK \(start_selection IS NULL OR \(json_valid\(start_selection\) AND length\(start_selection\) <= 16384\)\)/u,
       "",
     );
 }

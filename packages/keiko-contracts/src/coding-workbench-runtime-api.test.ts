@@ -42,6 +42,7 @@ import {
   parseCodingWorkbenchRuntimeResumeRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeRetryRequest,
+  resolveCodingWorkbenchRuntimeRetryRequest,
   parseCodingWorkbenchRuntimeStartRequest,
   parseCodingWorkbenchRuntimeStopRequest,
   parseCodingWorkbenchRuntimeTakeoverRequest,
@@ -226,8 +227,10 @@ describe("Coding Workbench runtime API contracts", () => {
       ok: true,
       value: withMemoryChoice(start),
     });
-    // A retry must state the Project Memory choice; the start may leave it to the default.
-    expect(parseCodingWorkbenchRuntimeRetryRequest(start).ok).toBe(false);
+    // A retry body has the start's shape; whether its selection only narrows the predecessor's
+    // frozen one is resolveCodingWorkbenchRuntimeRetryRequest's question (R6, #4698).
+    expect(parseCodingWorkbenchRuntimeRetryRequest(start).ok).toBe(true);
+    expect(resolveCodingWorkbenchRuntimeRetryRequest(start, undefined).ok).toBe(false);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" })).toMatchObject({
       ok: false,
     });

@@ -18,6 +18,8 @@ import {
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
   type CodingWorkbenchVerificationGapDetail,
   CODING_WORKBENCH_VERIFICATION_GAPS,
+  parseCodingWorkbenchRunStartSelection,
+  type CodingWorkbenchRunStartSelection,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -155,6 +157,12 @@ export interface CodingRuntimeSnapshot {
   readonly issueBinding?: CodingWorkbenchIssueBinding | undefined;
   /** Verified issue context retained for retry without imposing a delivery obligation. */
   readonly issueContextBinding?: CodingWorkbenchIssueBinding | undefined;
+  /**
+   * What the run was admitted with that the person consented to (Project Memory, Pods, scopes,
+   * MCP servers), frozen at admission. A recovery Retry inherits it; absent on rows written
+   * before schema V98, whose Retry must still state its memory choice.
+   */
+  readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
 }
 
 export interface CodingRuntimeSnapshotTransition {
@@ -342,6 +350,7 @@ interface Row {
   readonly predecessor_run_id: string | null;
   readonly task_digest: string;
   readonly workspace_id: string | null;
+  readonly start_selection: string | null;
   readonly workspace_digest: string;
   readonly operator_digest: string;
   readonly authority_digest: string;
@@ -399,7 +408,7 @@ export function createCodingRuntimeRunStore(
   db: DatabaseSync,
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
 ): CodingRuntimeRunStore {
-  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id`;
+  const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
   const listActive = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
@@ -428,11 +437,11 @@ export function createCodingRuntimeRunStore(
     ORDER BY updated_at DESC, run_id LIMIT $limit
   `);
   const insert = db.prepare(
-    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id) VALUES (${COLUMNS.split(
+    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id, start_selection) VALUES (${COLUMNS.split(
       ", ",
     )
       .map(() => "?")
-      .join(", ")}, ?, ?)`,
+      .join(", ")}, ?, ?, ?)`,
   );
   const update = db.prepare(
     `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=? WHERE run_id=?`,
@@ -496,7 +505,12 @@ export function createCodingRuntimeRunStore(
     if (snapshot.ciReadiness !== undefined)
       throw new TypeError("CI readiness requires its owning observation operation");
     const { predecessorRunId, updatedAt } = snapshot;
-    const argumentsForInsert = [...values(snapshot), workbenchSlot, snapshot.workspaceId ?? null];
+    const argumentsForInsert = [
+      ...values(snapshot),
+      workbenchSlot,
+      snapshot.workspaceId ?? null,
+      snapshot.startSelection === undefined ? null : JSON.stringify(snapshot.startSelection),
+    ];
     if (predecessorRunId === undefined && releases === undefined && taskId === undefined) {
       insert.run(...argumentsForInsert);
       return snapshot;
@@ -762,6 +776,7 @@ function map(row: Row | undefined): CodingRuntimeSnapshot | undefined {
     updatedAt: row.updated_at,
     taskDigest: row.task_digest,
     ...(row.workspace_id === null ? {} : { workspaceId: row.workspace_id }),
+    ...startSelectionFromRow(row.start_selection),
     workspaceDigest: row.workspace_digest,
     operatorDigest: row.operator_digest,
     authorityDigest: row.authority_digest,
@@ -796,6 +811,17 @@ function projectStoredReadiness(
   return readiness !== undefined && readinessMatchesDraft(readiness, value.draftDelivery)
     ? { ...value, ciReadiness: readiness }
     : value;
+}
+
+// A persisted selection that no longer passes the start request's own field rules fails the read
+// closed: a Retry must never inherit consent the server cannot prove it froze.
+function startSelectionFromRow(value: string | null): {
+  readonly startSelection?: CodingWorkbenchRunStartSelection;
+} {
+  if (value === null) return {};
+  const parsed = parseCodingWorkbenchRunStartSelection(JSON.parse(value) as unknown);
+  if (!parsed.ok) throw new TypeError("invalid persisted start selection");
+  return { startSelection: parsed.value };
 }
 
 function verifiedCommitFromRow(value: string | null): {

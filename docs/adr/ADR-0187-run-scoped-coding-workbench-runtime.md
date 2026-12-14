@@ -152,7 +152,9 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
 - The V95 upgrade keeps run and selection rows. The migration recovers a legacy workspace id only
   when it matches the run's persisted binding digest. An unresolved historical binding cannot
   authorize a start. V97 adds closed resource failure codes while keeping the V96 bindings and
-  records. An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
+  records. V98 freezes each run's start selection (Project Memory, Pods, Knowledge and connector
+  scopes, MCP servers) at admission; a recovery Retry inherits it, and its body may only narrow it.
+  An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
 - Several Workbenches can use a shared checkout. Native edits claim their verified paths before
   execution and can proceed on disjoint files. A command with unknown write targets claims the
   whole checkout. The host releases these claims after it proves the run's tree has exited.

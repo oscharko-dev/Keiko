@@ -51,6 +51,7 @@ import {
 } from "./coding-workbench-runtime-constants.js";
 import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from "./gateway.js";
 import { isChatJiraPodId, MAX_LOCAL_KNOWLEDGE_SOURCES } from "./bff-wire.js";
+import { compareStrings } from "./comparators.js";
 import { isMcpServerName, MCP_SERVER_MAX } from "./mcp-servers.js";
 export {
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
@@ -1982,12 +1983,123 @@ function validateStartPromptInputs(value: Record<string, unknown>, errors: strin
 // A retry uses the start's request shape, and it must state the person's Project Memory choice:
 // a retry starts a fresh run, and a missing choice would read as "enabled" and include memories the
 // person switched off in the composer.
+/**
+ * What a run was admitted with that a person consented to: Project Memory and the Pods, Knowledge
+ * scopes, connector scopes and MCP servers it may reach. Frozen at admission and persisted with the
+ * run, so a Retry inherits it instead of re-reading whatever the composer shows now.
+ */
+export interface CodingWorkbenchRunStartSelection {
+  readonly projectMemory: CodingWorkbenchRuntimeProjectMemoryRequest;
+  readonly jiraPodId?: string | undefined;
+  readonly githubPodId?: string | undefined;
+  readonly knowledgeScopes?: readonly CodingWorkbenchKnowledgeScope[] | undefined;
+  readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
+  readonly mcpServers?: readonly string[] | undefined;
+}
+
+const RUN_START_SELECTION_KEYS = [
+  "projectMemory",
+  "jiraPodId",
+  "githubPodId",
+  "knowledgeScopes",
+  "connectorScopes",
+  "mcpServers",
+] as const;
+
+/** The selection an admitted start request froze. Memory is on unless the request turned it off. */
+export function codingWorkbenchRunStartSelection(
+  request: CodingWorkbenchRuntimeStartRequest,
+): CodingWorkbenchRunStartSelection {
+  const selection: Record<string, unknown> = {
+    projectMemory: { enabled: request.projectMemory?.enabled !== false },
+  };
+  for (const key of RUN_START_SELECTION_KEYS.slice(1)) {
+    if (request[key] !== undefined) selection[key] = request[key];
+  }
+  return selection as unknown as CodingWorkbenchRunStartSelection;
+}
+
+/** Validates a persisted selection with the very field rules a start request passes. */
+export function parseCodingWorkbenchRunStartSelection(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingWorkbenchRunStartSelection> {
+  if (!isRecord(value)) return invalid("start selection must be an object");
+  const errors = exactKeys(value, RUN_START_SELECTION_KEYS, "startSelection");
+  if (value.projectMemory === undefined) errors.push("startSelection.projectMemory is required");
+  validateProjectMemoryRequest(value.projectMemory, errors);
+  validateJiraPodId(value.jiraPodId, errors);
+  if (value.githubPodId !== undefined && !isChatJiraPodId(value.githubPodId))
+    errors.push("githubPodId is invalid");
+  validateStartConnectorScopes(value.connectorScopes, value.jiraPodId, errors);
+  validateKnowledgeScopes(value.knowledgeScopes, errors);
+  validateMcpServerSelection(value.mcpServers, errors);
+  return result(value, errors);
+}
+
+/** A stable identity for one selected entry, whatever the order of its keys. */
+function selectionEntryKey(entry: unknown): string {
+  if (!isRecord(entry)) return JSON.stringify(entry);
+  return JSON.stringify(
+    Object.keys(entry)
+      .sort(compareStrings)
+      .map((key) => [key, entry[key]]),
+  );
+}
+
+function narrowsList(body: readonly unknown[], frozen: readonly unknown[] | undefined): boolean {
+  const allowed = new Set((frozen ?? []).map(selectionEntryKey));
+  return body.every((entry) => allowed.has(selectionEntryKey(entry)));
+}
+
+/** The first selection field the body widens or changes, or `undefined` when it only narrows. */
+function contradictedSelectionField(
+  body: CodingWorkbenchRuntimeStartRequest,
+  frozen: CodingWorkbenchRunStartSelection,
+): string | undefined {
+  if (body.projectMemory?.enabled === true && !frozen.projectMemory.enabled) return "projectMemory";
+  for (const key of ["jiraPodId", "githubPodId"] as const) {
+    if (body[key] !== undefined && body[key] !== frozen[key]) return key;
+  }
+  for (const key of ["knowledgeScopes", "connectorScopes", "mcpServers"] as const) {
+    const list = body[key];
+    if (list !== undefined && !narrowsList(list, frozen[key])) return key;
+  }
+  return undefined;
+}
+
+/**
+ * The shape of a Retry body: a start request whose selection fields may be left out. Whether those
+ * it states only narrow the predecessor's frozen selection is `resolveCodingWorkbenchRuntimeRetryRequest`'s
+ * question, which needs the predecessor.
+ */
 export function parseCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStartRequest> {
+  return parseCodingWorkbenchRuntimeStartRequest(value);
+}
+
+/**
+ * A recovery Retry starts from the predecessor's frozen selection: a field the body leaves out is
+ * inherited, a field it states may only narrow it (memory off, fewer scopes), and anything wider or
+ * different is refused as contradicting the snapshot. A predecessor admitted before selections were
+ * frozen has none to inherit, so its Retry must still state the Project Memory choice.
+ */
+export function resolveCodingWorkbenchRuntimeRetryRequest(
+  value: unknown,
+  frozen: CodingWorkbenchRunStartSelection | undefined,
+): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStartRequest> {
   const parsed = parseCodingWorkbenchRuntimeStartRequest(value);
-  if (!parsed.ok || parsed.value.projectMemory !== undefined) return parsed;
-  return invalid("a retry must state projectMemory");
+  if (!parsed.ok) return parsed;
+  if (frozen === undefined) {
+    return parsed.value.projectMemory === undefined
+      ? invalid("a retry must state projectMemory")
+      : parsed;
+  }
+  const contradicted = contradictedSelectionField(parsed.value, frozen);
+  if (contradicted !== undefined) {
+    return invalid(`body contradicts the run's start snapshot: ${contradicted}`);
+  }
+  return { ok: true, value: { ...frozen, ...parsed.value } };
 }
 
 export function parseCodingWorkbenchRuntimeFollowUpRequest(
