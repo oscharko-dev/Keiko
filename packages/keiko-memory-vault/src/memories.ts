@@ -257,10 +257,14 @@ function buildEnumClause(
 }
 
 function buildExpiryClause(
-  includeExpired: boolean | undefined,
+  options: Pick<ListMemoriesOptions, "includeExpired" | "expiredOnly">,
   nowMs: number,
 ): ListClauseBuild | undefined {
-  if (includeExpired === true) return undefined;
+  // The exact complement of the live clause below, so the two windows never overlap or miss a row.
+  if (options.expiredOnly === true) {
+    return { clauses: ["(valid_until IS NOT NULL AND valid_until <= ?)"], params: [nowMs] };
+  }
+  if (options.includeExpired === true) return undefined;
   return { clauses: ["(valid_until IS NULL OR valid_until > ?)"], params: [nowMs] };
 }
 
@@ -297,7 +301,7 @@ function appendListFilters(
     buildPinnedClause(options.pinned),
     buildRetentionPolicyClause(options.retentionPolicyKey),
     buildSourceMessageClause(options.sourceMessageId),
-    buildExpiryClause(options.includeExpired, nowMs),
+    buildExpiryClause(options, nowMs),
   ]) {
     if (built === undefined) continue;
     where.push(...built.clauses);

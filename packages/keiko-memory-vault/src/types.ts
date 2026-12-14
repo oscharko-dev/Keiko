@@ -178,6 +178,9 @@ export interface ListMemoriesOptions {
   // Only records whose retention hint carries this policy key (the column is not sealed).
   readonly retentionPolicyKey?: string;
   readonly includeExpired?: boolean;
+  // Only rows whose validity ended at `nowMs` (wins over includeExpired). A separate bounded read
+  // for expired rows keeps them out of a window of live rows (#4698 review).
+  readonly expiredOnly?: boolean;
   readonly limit?: number;
   // Meaningful only relative to a `limit`-bounded page. KEIKO-0792 (#3328): supplying `offset`
   // without `limit` is rejected with a MemoryStorageValidationError from the public

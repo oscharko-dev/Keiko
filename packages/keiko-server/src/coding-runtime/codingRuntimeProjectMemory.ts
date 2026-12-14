@@ -276,8 +276,8 @@ function withUseReceipt(
 
 /**
  * One retrieval for a run, with its deferred use receipt. The start context and a recall differ
- * only in their budget and in how the memories came; either commits the receipt only once its text
- * was actually delivered to the run.
+ * in their budget, their relevance floor and in how the memories came; either commits the receipt
+ * only once its text was actually delivered to the run.
  */
 async function retrievedForRun(
   input: ProjectMemoryPortInput,
@@ -292,6 +292,9 @@ async function retrievedForRun(
     via === "start"
       ? CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS
       : CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS,
+    // A recall answers one question: only memories it is about (the strict floor, as Chat asks).
+    // The start context keeps the standing policy, so pinned rules and corrections still arrive.
+    { strictRelevanceFloor: via === "recall" },
   );
   if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
   const { runId, scopes } = request;

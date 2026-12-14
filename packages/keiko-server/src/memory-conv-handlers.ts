@@ -24,6 +24,7 @@ import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import {
   retrieveMemoryContext,
+  type ListByScopeOptions,
   type MemoryQueryPort,
   type MemoryRetrievalRequest,
 } from "@oscharko-dev/keiko-memory-retrieval";
@@ -48,7 +49,7 @@ import type {
   MemoryStatus,
   MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
-import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import type { ListMemoriesOptions, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
 import { memoryOffRefusal } from "./memory-enablement.js";
 import type { RouteContext, RouteResult } from "./routes.js";
@@ -142,21 +143,25 @@ const RECALL_HISTORY_STATUSES: readonly MemoryStatus[] =
 const RECALL_LIST_STATUSES: readonly MemoryStatus[] = RECALL_HISTORY_STATUSES.filter(
   (status) => status !== "superseded",
 );
-export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
-  // Retrieval must see accepted rows whose validity ended so it can omit them with a concrete
-  // suppression reason instead of having storage silently drop them. Rows whose status alone keeps
-  // them out of recall are not read at all, so they cannot fill the bounded window and are not
-  // reported as omitted either.
+function vaultListOptions(options: ListByScopeOptions | undefined): ListMemoriesOptions {
+  const { maxResults, nowMs } = options ?? {};
   return {
-    listByScope: (scope, options): readonly MemoryRecord[] => {
-      const limit = options?.maxResults;
-      return vault.listMemoriesByScope(scope, {
-        includeExpired: true,
-        status:
-          options?.includeSuperseded === true ? RECALL_HISTORY_STATUSES : RECALL_LIST_STATUSES,
-        ...(limit === undefined ? {} : { limit }),
-      });
-    },
+    includeExpired: options?.includeExpired ?? false,
+    ...(options?.expiredOnly === true ? { expiredOnly: true } : {}),
+    ...(nowMs === undefined ? {} : { nowMs }),
+    status: options?.includeSuperseded === true ? RECALL_HISTORY_STATUSES : RECALL_LIST_STATUSES,
+    ...(maxResults === undefined ? {} : { limit: maxResults }),
+  };
+}
+
+export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
+  // Retrieval decides validity before the bound: it reads one window of rows valid at its clock
+  // and one of expired rows, so it can omit those with a concrete reason while they never take a
+  // place among the valid ones. Rows whose status alone keeps them out of recall are not read at
+  // all, so they cannot fill the bounded window and are not reported as omitted either.
+  return {
+    listByScope: (scope, options): readonly MemoryRecord[] =>
+      vault.listMemoriesByScope(scope, vaultListOptions(options)),
     getMemory: (memoryId) => vault.getMemory(memoryId),
     listOutgoingEdges: (memoryId) => vault.listOutgoingEdges(memoryId),
     listIncomingEdges: (memoryId) => vault.listIncomingEdges(memoryId),

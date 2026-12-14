@@ -7,7 +7,8 @@
 // Pipeline:
 //   1. Validate request (non-empty scopes, finite non-negative weights, finite integer
 //      budget/maxIncluded).
-//   2. For each scope in request.scopes -> port.listByScope(scope, {maxResults, include*}).
+//   2. For each scope in request.scopes -> port.listByScope(scope, {maxResults, include*}):
+//      one bounded window of records valid at nowMs, one of expired records (omitted only).
 //      Wrap any port throw as RetrievalError('port-failure', cause: original).
 //   3. Dedupe by memoryId (a record reachable from multiple scopes appears once).
 //   4. Apply suppression (status / validity / confidence) -> "suppressed-by-status".
@@ -44,6 +45,7 @@ import {
   DEFAULT_SEMANTIC_MIN_SCORE,
   DEFAULT_STALE_CONFIDENCE_THRESHOLD,
   type IncludedMemory,
+  type ListByScopeOptions,
   type MemoryQueryPort,
   type MemoryRetrievalRequest,
   type MemoryRetrievalResult,
@@ -171,29 +173,44 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
   };
 }
 
+/**
+ * Reads the candidate window of each scope. Validity is decided before the bound (#4698 review):
+ * the window holds only records still valid at `nowMs`, so newer expired records cannot crowd an
+ * older valid one out of it. Expired records come from their own window, bounded the same way,
+ * and are read only so each one is omitted with its concrete reason.
+ */
 function fetchScoped(
   port: MemoryQueryPort,
-  scopes: readonly MemoryScope[],
-  includeSuperseded: boolean,
+  request: MemoryRetrievalRequest,
 ): readonly MemoryRecord[] {
   const all: MemoryRecord[] = [];
-  for (const scope of scopes) {
-    try {
-      const batch = port.listByScope(scope, {
-        includeForgotten: true,
-        includeArchived: true,
-        includeExpired: true,
-        includeSuperseded,
-        maxResults: DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
-      });
-      for (const r of batch) all.push(r);
-    } catch (cause) {
-      throw new RetrievalError("port-failure", `listByScope threw for scope.kind=${scope.kind}`, {
-        cause,
-      });
+  const shared = {
+    includeForgotten: true,
+    includeArchived: true,
+    includeSuperseded: request.includeSuperseded === true,
+    nowMs: request.nowMs,
+    maxResults: DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
+  } as const;
+  for (const scope of request.scopes) {
+    for (const validity of [{ includeExpired: false }, { expiredOnly: true }] as const) {
+      all.push(...listScope(port, scope, { ...shared, ...validity }));
     }
   }
   return all;
+}
+
+function listScope(
+  port: MemoryQueryPort,
+  scope: MemoryScope,
+  options: ListByScopeOptions,
+): readonly MemoryRecord[] {
+  try {
+    return port.listByScope(scope, options);
+  } catch (cause) {
+    throw new RetrievalError("port-failure", `listByScope threw for scope.kind=${scope.kind}`, {
+      cause,
+    });
+  }
 }
 
 function dedupeById(records: readonly MemoryRecord[]): readonly MemoryRecord[] {
@@ -654,7 +671,7 @@ export function retrieveMemoryContext(
   if (resolved.maxIncluded === 0 || resolved.budgetTokens === 0) {
     return emptyResult(request, resolved.budgetTokens);
   }
-  const fetched = fetchScoped(port, request.scopes, request.includeSuperseded === true);
+  const fetched = fetchScoped(port, request);
   const deduped = dedupeById(fetched);
   const filtered = applyFilters(deduped, request, resolved);
   const edgesByMemory = buildEdgesIndex(port, filtered.candidates);

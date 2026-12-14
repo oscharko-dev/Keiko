@@ -1358,6 +1358,34 @@ describe("list filters", () => {
     v.close();
   });
 
+  // #4698 review: expired rows are read in their own window, the exact complement of the live one
+  // at the same instant, so the two never overlap and never miss a row, and the limit applies after.
+  it("lists only expired rows with expiredOnly, the complement of the live list at nowMs", () => {
+    const dir = freshDir();
+    const v = openVault(dir);
+    v.insertMemory(makeMemory({ id: "open" as MemoryId, validity: { validFrom: 0 } }));
+    v.insertMemory(
+      makeMemory({ id: "ends-at-5" as MemoryId, validity: { validFrom: 0, validUntil: 5 } }),
+    );
+    v.insertMemory(
+      makeMemory({ id: "ends-at-9" as MemoryId, validity: { validFrom: 0, validUntil: 9 } }),
+    );
+    const userScope = { kind: "user" as const, userId: "u-1" as UserId };
+    const ids = (options: Parameters<typeof v.listMemoriesByScope>[1]): readonly string[] =>
+      v
+        .listMemoriesByScope(userScope, options)
+        .map((m) => m.id)
+        .sort();
+    expect(ids({ nowMs: 5 })).toEqual(["ends-at-9", "open"]);
+    expect(ids({ nowMs: 5, expiredOnly: true })).toEqual(["ends-at-5"]);
+    expect(ids({ nowMs: 9, expiredOnly: true, includeExpired: true })).toEqual([
+      "ends-at-5",
+      "ends-at-9",
+    ]);
+    expect(ids({ nowMs: 9, limit: 1 })).toEqual(["open"]);
+    v.close();
+  });
+
   it("lists scope metadata with the same filters without returning memory content", () => {
     const dir = freshDir();
     const v = openVault(dir);

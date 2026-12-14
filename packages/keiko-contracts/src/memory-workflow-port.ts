@@ -54,6 +54,13 @@ export interface MemoryOmittedEvent {
   readonly reason: string;
 }
 
+// How a workflow asks for its context. An on-demand question asks for the strict relevance floor:
+// only memories the question is about, with no exemption for pinned or corrected ones, which a
+// run's standing context already carries (#4228, #4698 review).
+export interface MemoryWorkflowContextOptions {
+  readonly strictRelevanceFloor?: boolean;
+}
+
 export interface MemoryWorkflowPort {
   // Fetch a scoped memory context for the workflow run. Returns an empty block (text === ""
   // and includedMemoryIds === []) when no memory matches; the workflow MUST treat the empty
@@ -62,6 +69,7 @@ export interface MemoryWorkflowPort {
     scopes: readonly MemoryScope[],
     queryText?: string,
     budgetTokens?: number,
+    options?: MemoryWorkflowContextOptions,
   ) => Promise<MemoryWorkflowContext>;
   // Notify the host that the assembled context was actually USED in a model call. Optional
   // so a port can implement context-only and skip emit hooks. Workflow calls this exactly

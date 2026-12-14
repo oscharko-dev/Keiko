@@ -67,6 +67,8 @@ function insertProjectMemory(
     readonly status?: MemoryRecord["status"];
     readonly confidence?: number;
     readonly at?: number;
+    readonly validUntil?: number;
+    readonly pinned?: boolean;
   } = {},
 ): MemoryRecord {
   const now = options.at ?? 1_700_000_000_000;
@@ -82,9 +84,12 @@ function insertProjectMemory(
       confidence: options.confidence ?? 0.9,
       sensitivity: "public",
     },
-    validity: { validFrom: now },
+    validity:
+      options.validUntil === undefined
+        ? { validFrom: now }
+        : { validFrom: now, validUntil: options.validUntil },
     status: options.status ?? "accepted",
-    pinned: false,
+    pinned: options.pinned ?? false,
     tags: [],
     createdAt: now,
     updatedAt: now,
@@ -242,6 +247,73 @@ describe("createWorkflowMemoryPort", () => {
     expect(new Set(omitted.map((event) => event.reason))).toEqual(
       new Set(["suppressed-by-status"]),
     );
+    vault.close();
+  });
+
+  // #4698 review: validity is decided before the bound. 500 newer expired rows used to fill the
+  // 500-row window, so an older, still valid fact never reached ranking.
+  it("keeps expired rows out of the recall window and still audits each one as expired", async () => {
+    const { dir, vault } = createVault();
+    cleanup.push(dir);
+    const nowMs = 1_710_000_000_000;
+    insertProjectMemory(vault, "Project alpha uses pnpm for installs.", { id: "mem-valid" });
+    for (let index = 0; index < 500; index += 1) {
+      insertProjectMemory(vault, `Project alpha used npm for installs ${String(index)}.`, {
+        id: `mem-expired-${String(index)}`,
+        at: 1_700_000_100_000 + index,
+        validUntil: nowMs - 1,
+      });
+    }
+    const evidenceStore = createEvidenceStore();
+    const port = createWorkflowMemoryPort({
+      vault,
+      evidenceStore,
+      runId: runId("wr-expired"),
+      redactString: (value) => value,
+      now: () => nowMs,
+    });
+
+    const context = await port.getContextForWorkflow(
+      [{ kind: "project", projectId: projectId("/repo") }],
+      "pnpm installs",
+      2048,
+    );
+
+    expect(context.includedMemoryIds).toEqual(["mem-valid"]);
+    const omitted = readAuditEvents(evidenceStore, nowMs).filter(
+      (event) => event.kind === "memory:workflow-omitted",
+    );
+    expect(omitted).toHaveLength(500);
+    expect(omitted.map((event) => event.omittedMemoryId)).not.toContain("mem-valid");
+    vault.close();
+  });
+
+  // #4698 review: an on-demand question takes the strict floor, so a pinned memory it is not
+  // about stays out; the standing policy still lends it to the ordinary context.
+  it("leaves an unrelated pinned memory out of a strict context and keeps it in the standing one", async () => {
+    const { dir, vault } = createVault();
+    cleanup.push(dir);
+    insertProjectMemory(vault, "Project alpha uses pnpm for installs.", { id: "mem-match" });
+    insertProjectMemory(vault, "Commit messages are written in English.", {
+      id: "mem-pinned",
+      pinned: true,
+    });
+    const port = createWorkflowMemoryPort({
+      vault,
+      evidenceStore: createEvidenceStore(),
+      runId: runId("wr-strict"),
+      redactString: (value) => value,
+      now: () => 1_710_000_000_000,
+    });
+    const scopes = [{ kind: "project", projectId: projectId("/repo") }] as const;
+
+    const standing = await port.getContextForWorkflow(scopes, "pnpm installs", 2048);
+    const strict = await port.getContextForWorkflow(scopes, "pnpm installs", 2048, {
+      strictRelevanceFloor: true,
+    });
+
+    expect([...standing.includedMemoryIds].sort()).toEqual(["mem-match", "mem-pinned"]);
+    expect(strict.includedMemoryIds).toEqual(["mem-match"]);
     vault.close();
   });
 
