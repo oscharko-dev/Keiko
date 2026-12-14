@@ -246,7 +246,9 @@ export class CodingRunPauseGate {
     const startedMs = state.now();
     const queued = (): boolean =>
       !signal.aborted && state.holds() && this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS;
-    while (queued()) await this.heldUntilWoken(queued, signal, state);
+    // Woken only once a place frees, the run no longer holds, the caller left or the run's own
+    // deadline passed; after the deadline the run's admission refuses the call anyway.
+    if (queued()) await this.heldUntilWoken(queued, signal, state);
     this.record(runId, call, "queued", Math.max(0, state.now() - startedMs));
     if (signal.aborted) return false;
     this.#places += 1;
