@@ -31,6 +31,7 @@ const RUNNING: McpRelayPauseEntry = () => ({
   ready: () => Promise.resolve(true),
   queued: () => false,
   wait: () => Promise.resolve("not-held"),
+  waitSend: () => Promise.resolve("resumed"),
   heldMs: () => 0,
   holdsNow: () => false,
   release: () => undefined,

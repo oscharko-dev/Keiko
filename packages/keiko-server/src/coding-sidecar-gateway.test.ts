@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PassThrough, Writable } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   Gateway,
   ProviderError,
@@ -1471,6 +1471,97 @@ describe("coding-sidecar gateway", () => {
     expect(admitModelCall).not.toHaveBeenCalled();
     expect(chat).not.toHaveBeenCalled();
     expect(run.gate.places).toBe(0);
+  });
+
+  it("holds every physical send of a call already in flight while its run is paused (#4698 lab audit)", async () => {
+    const run = controllablePauseGate();
+    run.resume();
+    const sends: string[] = [];
+    const chat = vi.fn(async (request: GatewayCallRequest) => {
+      // The person pauses the run while the call is in flight (a provider retry is due).
+      run.pause();
+      expect(request.sendGate?.held()).toBe(true);
+      const released = request.sendGate?.released(request.cancellationSignal);
+      await vi.waitFor(() => {
+        expect(run.gate.held).toBe(1);
+      });
+      sends.push("held");
+      run.resume();
+      await released;
+      expect(request.sendGate?.held()).toBe(false);
+      sends.push("sent");
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+      },
+    } as unknown as UiHandlerDeps;
+    const ctx = authenticatedContext({
+      model: "coding",
+      messages: [{ role: "user", content: "in flight" }],
+      tools: modelVisibleTools(),
+    });
+    await expect(handleCodingSidecarGatewayChatCompletions(ctx, deps)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(sends).toEqual(["held", "sent"]);
+  });
+
+  it("ends an in-flight call as the run stopping when its pause ends without Resume (#4698 lab audit)", async () => {
+    const run = controllablePauseGate();
+    run.resume();
+    let ended: unknown;
+    const chat = vi.fn(async (request: GatewayCallRequest) => {
+      run.pause();
+      const released = request.sendGate?.released(request.cancellationSignal);
+      await vi.waitFor(() => {
+        expect(run.gate.held).toBe(1);
+      });
+      // Stop: the run no longer holds and never resumes.
+      run.gate.supersede(run.gate.mark());
+      try {
+        await released;
+      } catch (error) {
+        ended = error;
+      }
+      expect(request.cancellationSignal?.aborted).toBe(true);
+      throw ended;
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const sink = captureServerLog("info");
+    onTestFinished(resetServerLogger);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+      },
+    } as unknown as UiHandlerDeps;
+    const ctx = authenticatedContext({
+      model: "coding",
+      messages: [{ role: "user", content: "stopped in flight" }],
+      tools: modelVisibleTools(),
+    });
+    const answer = await handleCodingSidecarGatewayChatCompletions(ctx, deps);
+    expect(ended).toBeInstanceOf(CancelledError);
+    expect(answer).not.toMatchObject({ status: 200 });
+    // The run stopping is no failed turn: the outcome is a cancellation by the run, nothing else.
+    expect(
+      sink.events.filter((event) => event.op === "coding-sidecar.gateway.turn-failed"),
+    ).toEqual([]);
+    expect(
+      sink.events.find((event) => event.op === "coding-sidecar.gateway.outcome")?.extra,
+    ).toMatchObject({ outcome: "cancelled", cancellationCause: "run-stopped" });
   });
 
   it.each(["coding", "coding-safe-openai-compatible"])(

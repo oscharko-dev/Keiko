@@ -54,6 +54,7 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelTokenAccounting } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { gatewayRouteDeadlineMs } from "./gateway-route-deadline.js";
+import { pausableRouteDeadline, runPauseSendGate } from "./coding-sidecar-gateway-send-gate.js";
 import {
   estimateRoutePrompt,
   recordRoutePromptUsage,
@@ -3750,6 +3751,8 @@ interface GatewayRequestCancellation {
   /** The route backstop armed for this request, recorded on the outcome line. */
   readonly deadlineMs: number;
   readonly transport: SidecarSseTransport;
+  /** The run's pause gate for every physical provider send of this call (#4698 lab audit). */
+  readonly sendGate: GatewayCallRequest["sendGate"];
   /** The source that aborted first, or undefined while nothing has aborted. */
   readonly cause: () => CodingSidecarGatewayCancellationCause | undefined;
   readonly dispose: () => void;
@@ -3804,29 +3807,44 @@ function gatewayRequestCancellation(
   modelId: string,
   runId: string,
   maxOutputTokens: number,
+  pause: CodingRunPausePass | undefined,
 ): GatewayRequestCancellation {
   const client = new AbortController();
+  // A pause that ends without Resume ends the call as the run stopping, never a failed turn.
+  const pauseEnded = new AbortController();
   const abortClient = (): void => {
     client.abort();
   };
   ctx.req.once("aborted", abortClient);
   ctx.res.once("close", abortClient);
   const deadlineMs = codingSidecarGatewayRequestDeadlineMs(config, modelId, maxOutputTokens);
-  const deadline = AbortSignal.timeout(deadlineMs);
+  const routeDeadline = pausableRouteDeadline(deadlineMs);
+  const deadline = routeDeadline.signal;
   const transport = sidecarSseTransport(ctx, deps);
   const runSignal = cancellationRegistry(deps)?.signalFor(runId);
-  const signals = [client.signal, deadline, transport.backpressure.signal, runSignal].filter(
-    (signal): signal is AbortSignal => signal !== undefined,
-  );
+  const signals = [
+    client.signal,
+    deadline,
+    transport.backpressure.signal,
+    runSignal,
+    pauseEnded.signal,
+  ].filter((signal): signal is AbortSignal => signal !== undefined);
   const signal = AbortSignal.any(signals);
   const sources = { client: client.signal, deadline, backpressure: transport.backpressure.signal };
   return {
     signal,
     deadlineMs,
     transport,
+    sendGate:
+      pause === undefined
+        ? undefined
+        : runPauseSendGate(pause, routeDeadline, () => {
+            pauseEnded.abort();
+          }),
     cause: (): CodingSidecarGatewayCancellationCause | undefined =>
       gatewayCancellationCause(signal, sources),
     dispose: (): void => {
+      routeDeadline.dispose();
       ctx.req.removeListener("aborted", abortClient);
       ctx.res.removeListener("close", abortClient);
     },
@@ -3847,6 +3865,8 @@ interface GatewayChatDelivery {
   readonly offerLifetimeMs: number;
   // Narrows every physical attempt, a retry included, to the run's bound skill (#4025 AC5).
   readonly protectRequest?: ((request: GatewayCallRequest) => GatewayCallRequest) | undefined;
+  // The call's place at its run's pause gate; it holds every physical send while the run is paused.
+  readonly pause?: CodingRunPausePass | undefined;
 }
 
 interface PinnedGatewayBinding {
@@ -3990,10 +4010,15 @@ function gatewayDispatchRequest(
   parsed: CodingSidecarGatewayChatCompletionRequest,
   runId: string,
   delivery: GatewayChatDelivery,
-  gateway: { readonly signal: AbortSignal; readonly observer: GatewayRetryObserver },
+  gateway: {
+    readonly signal: AbortSignal;
+    readonly observer: GatewayRetryObserver;
+    readonly sendGate: GatewayCallRequest["sendGate"];
+  },
 ): GatewayCallRequest {
   return {
     ...requestForGatewayDelivery(ctx, parsed, delivery, gateway.signal, gateway.observer, runId),
+    ...(gateway.sendGate === undefined ? {} : { sendGate: gateway.sendGate }),
     ...(requiresReasoningContinuation(binding.config, delivery.modelAlias)
       ? { reasoningStateSecrets: currentRedactionSecrets(deps) }
       : {}),
@@ -4043,6 +4068,7 @@ async function executeGatewayChat(
     delivery.modelAlias,
     runId,
     delivery.maxOutputTokens,
+    delivery.pause,
   );
   try {
     return await dispatchGatewayChat(ctx, deps, binding, parsed, runId, delivery, cancellation);
@@ -4074,6 +4100,7 @@ async function dispatchGatewayChat(
       request: gatewayDispatchRequest(ctx, deps, binding, parsed, runId, delivery, {
         signal: cancellation.signal,
         observer: retries.observer,
+        sendGate: cancellation.sendGate,
       }),
       runId,
       cancellation,
@@ -6011,7 +6038,13 @@ export async function handleCodingSidecarGatewayChatCompletions(
     if (isRouteResult(gated)) return gated;
     const admitted = gated === "resumed" ? admitGatewayRoute(ctx, deps) : intake;
     if (isRouteResult(admitted)) return admitted;
-    return await runHandleCodingSidecarGatewayChatCompletions(ctx, deps, admitted, intake.body);
+    return await runHandleCodingSidecarGatewayChatCompletions(
+      ctx,
+      deps,
+      admitted,
+      intake.body,
+      pass,
+    );
   } finally {
     pass?.release();
     slot.release?.();
@@ -6345,6 +6378,7 @@ async function runHandleCodingSidecarGatewayChatCompletions(
   deps: UiHandlerDeps,
   admitted: GatewayRouteAdmission,
   body: Record<string, unknown> | RouteResult,
+  pause: CodingRunPausePass | undefined,
 ): Promise<RouteResult | typeof STREAMING> {
   const { authentication } = admitted;
   const validated = validatedChatRequest(ctx, deps, admitted, body);
@@ -6374,7 +6408,7 @@ async function runHandleCodingSidecarGatewayChatCompletions(
     productive.parsed,
     authentication,
     productive.estimatedPromptTokens,
-    productiveChatOptions(ctx, deps, resolved, authentication, productive),
+    { ...productiveChatOptions(ctx, deps, resolved, authentication, productive), pause },
   );
 }
 
@@ -6732,6 +6766,7 @@ function executeBudgetedGatewayChat(
     readonly maxOutputTokens: number;
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];
+    readonly pause?: CodingRunPausePass | undefined;
   },
 ): Promise<RouteResult | typeof STREAMING> {
   const promptTokenReservation = admitGatewayModelCall(

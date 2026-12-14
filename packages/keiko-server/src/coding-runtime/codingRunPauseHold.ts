@@ -76,7 +76,15 @@ export interface CodingRunPausePass {
    * no pause answers `not-held`. Each call waits at most once and releases its place either way.
    */
   readonly wait: (signal: AbortSignal) => Promise<CodingRunPauseOutcome>;
-  /** How long `wait` held the call; 0 before it waited or when it was not held. */
+  /**
+   * The hold of one provider send of a call already past `wait` (#4698 lab audit): a pause that
+   * begins while the call retries, or while it waits for provider admission, holds the next physical
+   * send until the run leaves the pause. `resumed`: the send may go out. `ended`: the pause ended
+   * without Resume (or the caller left), so the call ends without sending. It may hold many times;
+   * every hold adds to `heldMs` and holds no place at the gate, since the call is already in flight.
+   */
+  readonly waitSend: (signal: AbortSignal) => Promise<CodingRunPauseOutcome>;
+  /** How long the call was held, its wait for a place and every send hold included. */
   readonly heldMs: () => number;
   /** Whether the run is paused now, so `wait` would hold the call. */
   readonly holdsNow: () => boolean;
@@ -231,6 +239,16 @@ export class CodingRunPauseGate {
         return holds || superseded();
       },
       heldMs: () => held.ms + held.queuedMs,
+      waitSend: async (signal): Promise<CodingRunPauseOutcome> => {
+        const startedMs = state.now();
+        const holds = (): boolean => !signal.aborted && state.holds();
+        if (holds()) await this.heldUntilWoken(holds, signal, state);
+        const outcome = !signal.aborted && state.resumed() ? "resumed" : "ended";
+        const ms = Math.max(0, state.now() - startedMs);
+        held.ms += ms;
+        this.record(runId, call, outcome, ms);
+        return outcome;
+      },
       wait: async (signal): Promise<CodingRunPauseOutcome> => {
         try {
           return await this.waitFor(runId, state, signal, call, held, superseded);
@@ -332,8 +350,9 @@ export class CodingRunPauseGate {
     if (holds()) await this.heldUntilWoken(holds, signal, state);
     else if (!held.observed && !signal.aborted && !superseded()) return "not-held";
     const outcome = !signal.aborted && state.resumed() ? "resumed" : "ended";
-    held.ms = Math.max(0, state.now() - startedMs);
-    this.record(runId, call, outcome, held.queuedMs + held.ms);
+    const ms = Math.max(0, state.now() - startedMs);
+    held.ms += ms;
+    this.record(runId, call, outcome, held.queuedMs + ms);
     return outcome;
   }
 
