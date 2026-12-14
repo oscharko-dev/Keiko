@@ -2843,6 +2843,9 @@ function ToolPresentationDetails({
       {facts.returnedPathCount === undefined ? null : (
         <p>{t("codingWorkbench.activity.returnedPaths", { count: facts.returnedPathCount })}</p>
       )}
+      {facts.memoryRecallCount === undefined ? null : (
+        <p>{t("codingWorkbench.activity.memoryRecallCount", { count: facts.memoryRecallCount })}</p>
+      )}
       {facts.refusalReason === undefined || facts.refusalReason === "FILE_NOT_UTF8" ? null : (
         <p>{t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`)}</p>
       )}

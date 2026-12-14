@@ -4114,3 +4114,64 @@ describe("a native edit the runtime refused because the file is not UTF-8", () =
     expect(line).not.toHaveProperty("toolArgumentErrorCount");
   });
 });
+
+// #4698 review: the history projection decides at its one tool-row owner whether a `keiko-memory_`
+// row is Keiko's own recall (body-free) or a server the run configured under that name (ordinary).
+describe("OpenCode V2 memory recall rows", () => {
+  function recallHistory(): readonly Record<string, unknown>[] {
+    const result = JSON.stringify({
+      outcome: "succeeded",
+      contentTrust: "untrusted-memory-text",
+      memoryCount: 1,
+      text: "<untrusted-memory>\nPRIVATE_MEMORY_TEXT\n</untrusted-memory>",
+    });
+    return [
+      { id: "msg_user", type: "user", time: { created: 1 }, text: "Fix the build." },
+      {
+        id: "msg_assistant",
+        type: "assistant",
+        time: { created: 2 },
+        content: [
+          {
+            type: "tool",
+            id: "call_recall",
+            name: "keiko-memory_memory.recall",
+            time: { created: 2 },
+            state: {
+              status: "completed",
+              input: { question: "Which package manager?" },
+              content: [{ type: "text", text: result }],
+            },
+          },
+        ],
+      },
+    ];
+  }
+
+  function recallRow(rows: "managed" | "configured" | undefined): Record<string, unknown> {
+    const projection = createOpenCodeV2HistoryProjection({
+      runId: "recall-history-run",
+      activityLog: undefined,
+      toolProfile: "native",
+      ...(rows === undefined ? {} : { memoryRecallRows: rows }),
+    });
+    const events = projection.project("ses_recall", recallHistory(), undefined);
+    const tool = events
+      .map((event) => projection.takeSignal(event))
+      .find((signal) => signal?.kind === "tool" && signal.callId === "call_recall");
+    expect(tool).toBeDefined();
+    return { ...tool };
+  }
+
+  it.each(["managed", undefined] as const)("shows a %s recall row body-free", (rows) => {
+    const row = JSON.stringify(recallRow(rows));
+    expect(row).toContain('"memoryRecallCount":1');
+    expect(row).not.toContain("PRIVATE_MEMORY_TEXT");
+  });
+
+  it("keeps the ordinary result of a configured server under the recall name", () => {
+    const row = JSON.stringify(recallRow("configured"));
+    expect(row).toContain("PRIVATE_MEMORY_TEXT");
+    expect(row).not.toContain("memoryRecallCount");
+  });
+});

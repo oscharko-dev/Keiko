@@ -1647,6 +1647,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.readBytes": "Gelesen: {bytes} Bytes",
   "codingWorkbench.activity.readFacts": "Gelesen: {bytes} Bytes · Ganze Datei: {lines} Zeilen",
   "codingWorkbench.activity.returnedPaths": "Zurückgegebene Pfade: {count}",
+  "codingWorkbench.activity.memoryRecallCount":
+    "Zurückgegebene Erinnerungen: {count}. Ihren Text zeigt „Genutzte Erinnerungen“.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "Die Datei blieb unverändert, weil sie nicht als UTF-8-Text gespeichert ist.",
   "codingWorkbench.activity.editRefusal.DIRTY":

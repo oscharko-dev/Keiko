@@ -720,3 +720,55 @@ describe("a file change's line counts", () => {
     );
   });
 });
+
+// #4698 review: a Keiko-managed recall row shows its state, the question and the closed count; the
+// recalled text reaches the person only through the run's revalidated Memory view.
+describe("a managed memory recall row", () => {
+  const recalled = JSON.stringify({
+    outcome: "succeeded",
+    contentTrust: "untrusted-memory-text",
+    memoryCount: 2,
+    text: '<untrusted-memory>\n- the team uses tabs "memoryCount":9,\n</untrusted-memory>',
+  });
+  const state = {
+    status: "completed",
+    input: { question: "Which indentation?" },
+    content: [{ type: "text", text: recalled }],
+  };
+  const part = { type: "tool", id: "call", name: "keiko-memory_memory.recall", time: {}, state };
+
+  it("carries the count and the question but never the recalled text", () => {
+    const detail = openCodeToolDetail(part.name, part, state, "succeeded");
+    expect(detail.memoryRecallCount).toBe(2);
+    expect(detail.output).toBeUndefined();
+    expect(JSON.stringify(detail)).not.toContain("the team uses tabs");
+    expect(detail.input?.text).toContain("Which indentation?");
+    expect(isCodingSafeActivityToolPresentation(detail)).toBe(true);
+  });
+
+  it("names no count for a result that is not the recall's own", () => {
+    const foreign = { ...state, content: [{ type: "text", text: '{"memoryCount":3}' }] };
+    const detail = openCodeToolDetail(part.name, part, foreign, "succeeded");
+    expect(detail.memoryRecallCount).toBeUndefined();
+    expect(detail.output).toBeUndefined();
+  });
+
+  it("shows no error text on a failed recall, whatever the runtime reported", () => {
+    const failed = {
+      status: "error",
+      input: { question: "Which indentation?" },
+      error: { type: "unknown", message: "the team uses tabs" },
+    };
+    const detail = openCodeToolDetail(part.name, part, failed, "failed");
+    expect(detail.errorText).toBeUndefined();
+    expect(JSON.stringify(detail)).not.toContain("the team uses tabs");
+  });
+
+  it("keeps the ordinary result of a server the run configured under that name", () => {
+    const detail = openCodeToolDetail(part.name, part, state, "succeeded", {
+      managedMemoryRecall: false,
+    });
+    expect(detail.memoryRecallCount).toBeUndefined();
+    expect(detail.output?.head).toContain("the team uses tabs");
+  });
+});

@@ -815,6 +815,19 @@ function boundMemory(
   return { recall: input.codingMemoryRecall, binding, authority: run.jiraAuthority };
 }
 
+// A `keiko-memory_` row is Keiko's own recall unless the run selected a server of its own under
+// that name (recall then steps aside, `boundMemory`). Read for every native run, bound or not, so
+// recall rows replayed from an earlier run of the session stay body-free as well (#4698 review).
+function memoryRecallRowsFor(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): "managed" | "configured" {
+  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, run.request.mcpServers) };
+  return selectsServerNamed(selected, run.request.runId, CODING_MEMORY_SERVER_NAME)
+    ? "configured"
+    : "managed";
+}
+
 interface RunPods {
   readonly github: BoundGitHub | undefined;
   readonly knowledge: BoundKnowledge | undefined;
@@ -904,6 +917,7 @@ function nativeConnectorInputs(
   OpenCodeRuntimeCompositionInput,
   | "mcpServers"
   | "mcpGrantedServers"
+  | "memoryRecallRows"
   | "mcpRelay"
   | "jiraWritePreflight"
   | "jiraWriteReview"
@@ -918,6 +932,7 @@ function nativeConnectorInputs(
   };
   return {
     ...mcpServersFor(input, run, jira, pods),
+    memoryRecallRows: memoryRecallRowsFor(input, run),
     ...mcpRelayFor(input, jira, pods),
     ...jiraWritePreflightFor(jira),
     ...jiraWriteReviewFor(jira),
@@ -940,6 +955,7 @@ function nativeRunInputs(
   | "mcpMutations"
   | "mcpServers"
   | "mcpGrantedServers"
+  | "memoryRecallRows"
   | "mcpOAuthIssuer"
   | "mcpCredentials"
   | "mcpRelay"

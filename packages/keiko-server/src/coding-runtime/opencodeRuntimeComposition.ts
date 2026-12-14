@@ -742,6 +742,11 @@ export interface OpenCodeRuntimeCompositionInput {
    * is the grant of their read tools, in every mode. Absent, the run grants nothing.
    */
   readonly mcpGrantedServers?: ReadonlySet<string> | undefined;
+  /**
+   * Whether the run's `keiko-memory_` tool rows are Keiko's own recall (`managed`, body-free rows)
+   * or a server the run selected under that name (`configured`, ordinary rows). Absent: `managed`.
+   */
+  readonly memoryRecallRows?: "managed" | "configured" | undefined;
   /** The platform deciding whether a local MCP server has an env-scrubbing launcher; default this process's. */
   readonly mcpPlatform?: NodeJS.Platform | undefined;
   readonly portable: VerifiedPortableInput;
@@ -3425,6 +3430,7 @@ function readinessV2Ports(
   let mergedEvents = 0;
   const history = createOpenCodeV2HistoryProjection({
     toolProfile: input.toolProfile,
+    memoryRecallRows: input.memoryRecallRows,
     runId: run.runId,
     activityLog: input.activityLog,
     captureMessages: input.safeActivity?.captureMessages,

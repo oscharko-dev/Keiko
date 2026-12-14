@@ -17,6 +17,7 @@ import {
   type CodingSafeActivityToolText,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
+import { CODING_MEMORY_RECALL_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { redactContent } from "@oscharko-dev/keiko-security";
 
 // A failed tool row has to say what failed and who caused it: the command, the error the tool
@@ -40,7 +41,17 @@ type ToolDetail = Pick<
   | "programKind"
   | "addedLineCount"
   | "removedLineCount"
+  | "memoryRecallCount"
 >;
+
+/** What the projection knows about the run's tools beyond the row itself. */
+export interface OpenCodeToolDetailContext {
+  /** `keiko-memory_` rows are Keiko's own recall, not a server the run configured under that name. */
+  readonly managedMemoryRecall: boolean;
+}
+
+// The runtime names an MCP server's tools `<server>_<tool>`.
+const MEMORY_RECALL_TOOL_PREFIX = `${CODING_MEMORY_RECALL_SERVER_NAME}_`;
 
 /** What one finished or running OpenCode tool part shows beside its state. */
 export function openCodeToolDetail(
@@ -48,7 +59,11 @@ export function openCodeToolDetail(
   part: Readonly<Record<string, unknown>>,
   state: Readonly<Record<string, unknown>>,
   displayState: CodingSafeActivityToolState,
+  context?: OpenCodeToolDetailContext,
 ): ToolDetail {
+  // Absent context reads as Keiko's own recall: fail closed, no memory text on the row.
+  if (context?.managedMemoryRecall !== false && name.startsWith(MEMORY_RECALL_TOOL_PREFIX))
+    return memoryRecallDetail(part, state);
   // A Code Mode `execute` row is named by the nested calls the runtime reports it made
   // (`metadata.toolCalls`), never by the program's source text, which names what it mentions, not
   // what ran (#4491).
@@ -61,6 +76,34 @@ export function openCodeToolDetail(
     ...subagentDetail(name, state),
     ...diffLineCounts(name, state),
   };
+}
+
+/**
+ * A Keiko-managed recall row (#4698 review): its state, timing, the question and the closed count,
+ * never the recalled text. That text stays in the run's revalidated Memory view, so a Forget, an
+ * edit or Memory switched off takes it off the screen everywhere (ADR-0141). No result or error
+ * text is shown at all, so no path through the runtime's error message can carry a memory either;
+ * the failed state alone says that the recall failed.
+ */
+function memoryRecallDetail(
+  part: Readonly<Record<string, unknown>>,
+  state: Readonly<Record<string, unknown>>,
+): ToolDetail {
+  return {
+    ...present("durationMs", partDuration(part)),
+    ...present("input", toolInput(state)),
+    ...present("memoryRecallCount", recalledMemoryCount(state)),
+  };
+}
+
+// The count the recall reported in its own serialized result. Memory text inside it is JSON-escaped,
+// so this unescaped key sequence can only be the result's own; anything else names no count.
+const RECALL_COUNT = /"contentTrust":"untrusted-memory-text","memoryCount":(\d{1,9}),/u;
+
+function recalledMemoryCount(state: Readonly<Record<string, unknown>>): number | undefined {
+  if (state.status !== "completed") return undefined;
+  const digits = RECALL_COUNT.exec(contentText(state) ?? "")?.[1];
+  return digits === undefined ? undefined : Number(digits);
 }
 
 /** The native tools whose result is the diff they made. */
