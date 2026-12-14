@@ -305,6 +305,32 @@ describe("production coding runtime turn ports", () => {
       );
     });
 
+    // #4698 review: a Codex turn that failed to start may still hold the prompt, so the memory its
+    // context carried stays possible; it is never credited.
+    it("keeps a Codex context's receipt possible when its turn failed to start", async () => {
+      const startTurn = vi
+        .fn<CodexRuntimeControl["startTurn"]>()
+        .mockResolvedValue({ ok: false, code: "unavailable" });
+      const port = createCodexRuntimeTurnPort(
+        codexControl({
+          startThread: vi.fn(() => Promise.resolve({ ok: true as const, threadId: "thread-1" })),
+          startTurn,
+          statuses: new Map(),
+        }),
+      );
+      const presented = vi.fn();
+      const uncertain = vi.fn();
+      await expect(
+        port.submitTurn("run-codex", "build", {
+          resolve: () => "Prefer the blue inventory badges.",
+          presented,
+          uncertain,
+        }),
+      ).resolves.toBe(false);
+      expect(presented).not.toHaveBeenCalled();
+      expect(uncertain).toHaveBeenCalledOnce();
+    });
+
     it("keeps a Codex run on its single agent: refuses plan and ignores the default", async () => {
       const startThread = vi.fn(() => Promise.resolve({ ok: true as const, threadId: "thread-1" }));
       const startTurn = vi

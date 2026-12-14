@@ -12,9 +12,12 @@ import type {
 import type { LiveCodingSessionMemoryHold } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
+import type {
+  MemoryRenderedValue,
+  MemoryRenderedVersion,
+} from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import { memorySourceSha256 } from "@oscharko-dev/keiko-memory-retrieval";
-import { memoryHoldsNow, renderedMemoryHolds } from "../memory-admission.js";
+import { earlierValueHolds, memoryHoldsNow, renderedMemoryHolds } from "../memory-admission.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
 import {
@@ -79,6 +82,12 @@ interface RunMemoryUse {
    * "may keep" for them, never "keeps" (#4698 review).
    */
   readonly possible: Set<string>;
+  /**
+   * Versions a delivery of the run's own possibly carried: no acknowledgement says it arrived. The
+   * run's list cannot show them, so it says it may be incomplete until a receipt of the same
+   * version makes them certain (#4698 review).
+   */
+  readonly possiblyDelivered: Set<string>;
 }
 
 /** How surely a run that has not settled still holds a memory's text. */
@@ -91,13 +100,13 @@ function inheritUse(
   use: RetainedMemoryProvenance["memories"][number],
   certainty: MemoryHoldCertainty,
 ): void {
-  const key = receivedKey(use.memoryId, use.bodySha256);
+  const key = useKey(use);
   const held = run.received.has(key) && !run.possible.has(key);
-  keepReceivedVersion(run, use.memoryId as MemoryId, use.bodySha256);
+  keepReceivedVersion(run, retainedUse(use));
   if (!run.received.has(key)) return;
   const possible = certainty === "possible" || use.possible === true;
   if (possible && !held) run.possible.add(key);
-  else run.possible.delete(key);
+  else forgetPossible(run, key);
 }
 
 /**
@@ -156,14 +165,22 @@ export class CodingRunMemoryLedger {
     received: ReadonlyMap<MemoryId, string>,
     via: CodingWorkbenchRunMemoryVia,
     unnamed = false,
+    earlier: readonly MemoryRenderedValue[] = [],
   ): void {
     if (received.size === 0 && !unnamed) return;
     const run = this.#touch(runId, scopes);
     if (unnamed) run.unnamed = true;
+    // The earlier values the delivered entries showed reached the run too (#4698 review): the run
+    // holds each as that superseded record, never as a memory of its own list.
+    for (const value of earlier) {
+      const use = earlierUse(value);
+      keepReceivedVersion(run, use);
+      forgetPossible(run, useKey(use));
+    }
     for (const [memoryId, bodySha256] of received) {
-      keepReceivedVersion(run, memoryId, bodySha256);
+      keepReceivedVersion(run, { memoryId, bodySha256 });
       // The run received this version itself: it holds it for certain now.
-      run.possible.delete(receivedKey(memoryId, bodySha256));
+      forgetPossible(run, receivedKey(memoryId, bodySha256));
       const earlier = run.used.get(memoryId);
       if (earlier !== undefined) {
         // The run received this memory again, perhaps edited since: it holds the newer body now.
@@ -200,12 +217,26 @@ export class CodingRunMemoryLedger {
   }
 
   /**
-   * Memory text may have reached the run, but which cannot be established (a response that ended
-   * unfinished after its result left, an ambiguous acknowledgement): the run's provenance can no
-   * longer name all its memory text. Nothing is credited or disclosed (#4698 review).
+   * Memory text may have reached the run, but whether cannot be established (a response that ended
+   * unfinished after its result left, an ambiguous acknowledgement). The versions it carried are
+   * known: the run possibly holds each, until a receipt of the same version makes it certain. Text
+   * whose version cannot be named makes the run's provenance incomplete. Nothing is credited or
+   * disclosed (#4698 review).
    */
-  recordPossible(runId: string, scopes: readonly MemoryScope[]): void {
-    this.record(runId, scopes, new Map(), "start", true);
+  recordPossible(
+    runId: string,
+    scopes: readonly MemoryScope[],
+    versions: readonly RetainedMemoryUse[] = [],
+    unnamed = versions.length === 0,
+  ): void {
+    if (versions.length === 0 && !unnamed) return;
+    const run = this.#touch(runId, scopes);
+    if (unnamed) run.unnamed = true;
+    for (const use of versions) {
+      inheritUse(run, use, "possible");
+      if (run.possible.has(useKey(use))) run.possiblyDelivered.add(useKey(use));
+    }
+    this.#evict();
   }
 
   /**
@@ -242,9 +273,7 @@ export class CodingRunMemoryLedger {
     // A version the run only possibly holds stays marked, so a session continued from it never
     // reads it as certain (#4698 review).
     const memories = [...run.received.values()].map((use) =>
-      run.possible.has(receivedKey(use.memoryId, use.bodySha256))
-        ? { ...use, possible: true as const }
-        : use,
+      run.possible.has(useKey(use)) ? { ...use, possible: true as const } : use,
     );
     return { memories, complete: !run.partial && !run.unnamed && !run.receivedCut };
   }
@@ -263,8 +292,7 @@ export class CodingRunMemoryLedger {
       if (this.#settled.has(runId)) continue;
       const { memories, complete } = this.provenance(runId);
       const named = memories.filter(({ memoryId }) => wanted.has(memoryId));
-      if (named.some((use) => !run.possible.has(receivedKey(use.memoryId, use.bodySha256))))
-        return "certain";
+      if (named.some((use) => !run.possible.has(useKey(use)))) return "certain";
       if (named.length > 0 || !complete) hold = "possible";
     }
     return hold;
@@ -279,6 +307,7 @@ export class CodingRunMemoryLedger {
       received: new Map<string, RetainedMemoryUse>(),
       receivedCut: false,
       possible: new Set<string>(),
+      possiblyDelivered: new Set<string>(),
     };
     this.#runs.delete(runId);
     this.#runs.set(runId, run);
@@ -329,19 +358,39 @@ export class CodingRunMemoryLedger {
 /** How the run holds inherited memory text: surely, or only possibly (a fork's whole source). */
 export type MemoryHoldCertainty = "certain" | "possible";
 
-function receivedKey(memoryId: string, bodySha256: string): string {
-  return `${memoryId}\u0000${bodySha256}`;
+function receivedKey(memoryId: string, bodySha256: string, role?: "earlier"): string {
+  return `${memoryId}\u0000${bodySha256}\u0000${role ?? "memory"}`;
+}
+
+/** The run holds this version for certain now. */
+function forgetPossible(run: RunMemoryUse, key: string): void {
+  run.possible.delete(key);
+  run.possiblyDelivered.delete(key);
+}
+
+function useKey(use: RetainedMemoryUse): string {
+  return receivedKey(use.memoryId, use.bodySha256, use.role);
+}
+
+/** The use without its certainty: certainty lives in the run's `possible` set. */
+function retainedUse(use: RetainedMemoryUse): RetainedMemoryUse {
+  const { memoryId, bodySha256, role } = use;
+  return role === undefined ? { memoryId, bodySha256 } : { memoryId, bodySha256, role };
+}
+
+function earlierUse(value: MemoryRenderedValue): RetainedMemoryUse {
+  return { memoryId: value.memoryId, bodySha256: value.bodySha256, role: "earlier" };
 }
 
 /** Adds a received version to the run's grow-only set; past the bound the set is cut. */
-function keepReceivedVersion(run: RunMemoryUse, memoryId: MemoryId, bodySha256: string): void {
-  const key = receivedKey(memoryId, bodySha256);
+function keepReceivedVersion(run: RunMemoryUse, use: RetainedMemoryUse): void {
+  const key = useKey(use);
   if (run.received.has(key)) return;
   if (run.received.size >= RETAINED_MEMORY_PROVENANCE_MAX) {
     run.receivedCut = true;
     return;
   }
-  run.received.set(key, { memoryId, bodySha256 });
+  run.received.set(key, use);
 }
 
 /** Adds the id as the newest; the oldest ids give way beyond the bound and are returned. */
@@ -456,9 +505,24 @@ function memoriesUsedInRun(
   // Text the run received that no digest names makes the list incomplete, never complete.
   return {
     memories: [...entries, ...inherited.entries],
-    partial: run.partial || run.unnamed || inherited.cut,
+    partial: inherited.cut || listCannotNameAll(run),
     unavailable: false,
   };
+}
+
+/** The run may hold memory text its list cannot show: cut, unnamed, or only possibly delivered. */
+function listCannotNameAll(run: RunMemoryUse): boolean {
+  return run.partial || run.unnamed || run.possiblyDelivered.size > 0;
+}
+
+/**
+ * The inherited versions the run's list may show: memories of its own it surely holds. A fork only
+ * possibly holds what it copied, and an earlier value is shown under the memory that replaced it.
+ */
+function listableInherited(run: RunMemoryUse): readonly RetainedMemoryUse[] {
+  return [...run.received.values()].filter(
+    (use) => use.role === undefined && !run.possible.has(useKey(use)),
+  );
 }
 
 /**
@@ -474,9 +538,8 @@ function inheritedEntries(
 ): { readonly entries: readonly CodingWorkbenchRunMemoryEntry[]; readonly cut: boolean } {
   const listed = new Set<string>(run.used.keys());
   const entries: CodingWorkbenchRunMemoryEntry[] = [];
-  for (const { memoryId, bodySha256 } of run.received.values()) {
-    // A fork only possibly holds what it copied: the list shows only what the run surely holds.
-    if (listed.has(memoryId) || run.possible.has(receivedKey(memoryId, bodySha256))) continue;
+  for (const { memoryId, bodySha256 } of listableInherited(run)) {
+    if (listed.has(memoryId)) continue;
     const entry = runMemoryEntry(input, records, memoryId as MemoryId, bodySha256, "start");
     if (entry === undefined) continue;
     if (listedCount + entries.length >= RUN_LEDGER_MEMORIES_MAX) return { entries, cut: true };
@@ -505,8 +568,11 @@ type ListedRecords = ReadonlyMap<MemoryId, MemoryRecord>;
  * between reads, so an edit or Forget since shows at the next one.
  */
 function listedRecords(input: ProjectMemoryPortInput, run: RunMemoryUse): ListedRecords {
+  // Only what the list can show is read (#4698 review): the run's own memories and, when its own
+  // list is whole, what it surely inherited as memories of its own.
   const ids = new Set<MemoryId>(run.used.keys());
-  for (const { memoryId } of run.received.values()) ids.add(memoryId as MemoryId);
+  if (!run.partial)
+    for (const { memoryId } of listableInherited(run)) ids.add(memoryId as MemoryId);
   const records = input.vault.getAcceptedMemoriesByIds([...ids], run.scopes);
   return new Map(records.map((record) => [record.id, record]));
 }
@@ -571,48 +637,85 @@ function withUseReceipt(
 ): CodingRuntimeProjectMemoryContext {
   if (context.includedMemoryIds.length === 0) return context;
   const versions = renderedVersions(context);
-  const bodies = new Map(
-    [...versions].map(([memoryId, version]) => [memoryId, version.bodySha256]),
-  );
-  const recordUse = (delivered: readonly MemoryId[]): void => {
-    commitUse(used, bodies, delivered, used.audit);
-  };
-  const recordPossibleUse = (): void => {
-    used.ledger.recordPossible(used.runId, used.scopes);
+  const receipt: Receipt = {
+    recordUse: (delivered) => {
+      commitUse(used, versions, delivered, used.audit);
+    },
+    recordPossibleUse: (delivered) => {
+      commitPossibleUse(used, versions, delivered);
+    },
   };
   return {
     ...context,
     recordUse: (delivered = context.includedMemoryIds): void => {
-      commitUse(used, bodies, delivered, used.port);
+      commitUse(used, versions, delivered, used.port);
     },
-    recordPossibleUse,
-    admit: (): CodingRuntimeProjectMemoryContext => ({
-      ...admitted(context, versions, used, recordUse),
-      recordPossibleUse,
-    }),
+    recordPossibleUse: (delivered = context.includedMemoryIds): void => {
+      receipt.recordPossibleUse(delivered);
+    },
+    admit: (): CodingRuntimeProjectMemoryContext => admitted(context, versions, used, receipt),
   };
+}
+
+/** The receipt of one admitted delivery: certain once it reached the run, possible when unknown. */
+interface Receipt {
+  readonly recordUse: (delivered: readonly MemoryId[]) => void;
+  readonly recordPossibleUse: (delivered: readonly MemoryId[]) => void;
+}
+
+/**
+ * What a delivery of these memories carried, by the version each was rendered from: the memory
+ * itself and every earlier value its entry showed. A delivered name without a rendered version is
+ * text the run holds that no digest names.
+ */
+function deliveredVersions(
+  versions: ReadonlyMap<MemoryId, MemoryRenderedVersion>,
+  delivered: readonly MemoryId[],
+): {
+  readonly received: ReadonlyMap<MemoryId, string>;
+  readonly earlier: readonly MemoryRenderedValue[];
+  readonly unnamed: boolean;
+} {
+  const received = new Map<MemoryId, string>();
+  const earlier: MemoryRenderedValue[] = [];
+  for (const memoryId of new Set(delivered)) {
+    const version = versions.get(memoryId);
+    if (version === undefined) continue;
+    received.set(memoryId, version.bodySha256);
+    earlier.push(...version.earlier);
+  }
+  return { received, earlier, unnamed: received.size < new Set(delivered).size };
+}
+
+function commitPossibleUse(
+  used: UseReceiptInput,
+  versions: ReadonlyMap<MemoryId, MemoryRenderedVersion>,
+  delivered: readonly MemoryId[],
+): void {
+  // A delivery that carried no memory leaves nothing the run may hold (#4698 review).
+  if (delivered.length === 0) return;
+  const carried = deliveredVersions(versions, delivered);
+  const uses: RetainedMemoryUse[] = [
+    ...[...carried.received].map(([memoryId, bodySha256]) => ({ memoryId, bodySha256 })),
+    ...carried.earlier.map(earlierUse),
+  ];
+  used.ledger.recordPossible(used.runId, used.scopes, uses, carried.unnamed);
 }
 
 function commitUse(
   used: UseReceiptInput,
-  bodies: ReadonlyMap<MemoryId, string>,
+  versions: ReadonlyMap<MemoryId, MemoryRenderedVersion>,
   delivered: readonly MemoryId[],
   audit: UseReceiptInput["audit"],
 ): void {
-  const received = new Map(
-    delivered.flatMap((memoryId) => {
-      const digest = bodies.get(memoryId);
-      return digest === undefined ? [] : [[memoryId, digest] as const];
-    }),
-  );
+  const { received, earlier, unnamed } = deliveredVersions(versions, delivered);
   // Text that reached the run without a digest (gone between retrieval and digest) is never
   // credited, but the run's provenance can no longer name all its memory text.
-  const unnamed = received.size < new Set(delivered).size;
   if (unnamed) used.ledger.record(used.runId, used.scopes, new Map(), used.via, true);
   if (received.size === 0) return;
   // The ledger answers what the run's session holds, so it records the delivery first: a failing
   // audit after it can never leave delivered text unrecorded (#4698 review).
-  used.ledger.record(used.runId, used.scopes, received, used.via);
+  used.ledger.record(used.runId, used.scopes, received, used.via, false, earlier);
   // A delivery admitted while Memory was on keeps its body-free audit even if Memory was switched
   // off before the receipt arrived (#4698 review); the disclosure stays closed then.
   audit.onMemoryUsed?.({
@@ -649,7 +752,7 @@ function admitted(
   context: CodingRuntimeProjectMemoryContext,
   retrieved: ReadonlyMap<MemoryId, MemoryRenderedVersion>,
   used: UseReceiptInput,
-  recordUse: (delivered: readonly MemoryId[]) => void,
+  receipt: Receipt,
 ): CodingRuntimeProjectMemoryContext {
   if (used.input.isEnabled?.() === false) return NOTHING_ADMITTED;
   const nowMs = used.input.now?.() ?? Date.now();
@@ -664,12 +767,17 @@ function admitted(
       ? context
       : withoutEntriesOutside(context, kept);
   if (rebuilt === undefined) return NOTHING_ADMITTED;
+  // A rendered memory left out here was not sent and is not credited; a name the retrieval never
+  // rendered reaches the receipt, which counts it as text it cannot name.
+  const sent = (delivered: readonly MemoryId[]): readonly MemoryId[] =>
+    delivered.filter((memoryId) => kept.has(memoryId) || !retrieved.has(memoryId));
   return {
     ...rebuilt,
     recordUse: (delivered = rebuilt.includedMemoryIds): void => {
-      // A rendered memory left out here was not sent and is not credited; a name the retrieval never
-      // rendered reaches the receipt, which counts it as text it cannot name.
-      recordUse(delivered.filter((memoryId) => kept.has(memoryId) || !retrieved.has(memoryId)));
+      receipt.recordUse(sent(delivered));
+    },
+    recordPossibleUse: (delivered = rebuilt.includedMemoryIds): void => {
+      receipt.recordPossibleUse(sent(delivered));
     },
   };
 }
@@ -783,7 +891,12 @@ function memoriesStillHold(
 ): boolean {
   if (input.isEnabled?.() === false) return false;
   const nowMs = input.now?.() ?? Date.now();
-  return memories.every(({ memoryId, bodySha256 }) =>
-    memoryHoldsNow(input.vault, memoryId as MemoryId, bodySha256, scopes, nowMs),
+  return memories.every((use) =>
+    use.role === "earlier"
+      ? earlierValueHolds(input.vault, scopes, {
+          memoryId: use.memoryId as MemoryId,
+          bodySha256: use.bodySha256,
+        })
+      : memoryHoldsNow(input.vault, use.memoryId as MemoryId, use.bodySha256, scopes, nowMs),
   );
 }

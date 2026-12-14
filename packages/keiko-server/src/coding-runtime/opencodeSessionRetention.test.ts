@@ -990,8 +990,30 @@ describe("checking a retained entry out for a resuming run", () => {
     expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
   });
 
+  it("keeps an earlier value the session holds marked by its role", () => {
+    const f = fixture();
+    const provenance = {
+      memories: [
+        USE,
+        { ...USE, memoryId: "m-old", role: "earlier" as const },
+        { ...USE, memoryId: "m-old-2", role: "earlier" as const, possible: true as const },
+      ],
+      complete: true,
+    };
+    f.store.retain({
+      binding: binding(),
+      sessionId: SESSION_ID,
+      directory: WORKSPACE,
+      sourceDatabase: f.source,
+      memoryProvenance: provenance,
+    });
+
+    expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
+  });
+
   it.each([
     ["a memory marked not possible", { memories: [{ ...USE, possible: false }], complete: true }],
+    ["a memory with an unknown role", { memories: [{ ...USE, role: "head" }], complete: true }],
     [
       "a possible memory with an extra key",
       { memories: [{ ...USE, possible: true, body: "text" }], complete: true },

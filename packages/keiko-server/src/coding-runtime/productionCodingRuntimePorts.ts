@@ -44,6 +44,7 @@ import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import {
   presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
+  uncertainCodingRuntimeInitialContext,
   type CodingRuntimeInitialContext,
   type CodingRuntimeInboxActionRequest,
   type CodingRuntimeRevertRequest,
@@ -930,7 +931,11 @@ async function submitCodexTurn(
   }
   const prompt = composeInitialTurnText(text, resolveCodingRuntimeInitialContext(preparedContext));
   const turn = await control.startTurn(runId, state.threadId, prompt, options);
-  if (!turn.ok) return false;
+  if (!turn.ok) {
+    // A failed start may still have stored the prompt: its context's receipt stays possible.
+    uncertainCodingRuntimeInitialContext(preparedContext);
+    return false;
+  }
   state.turnId = turn.turnId;
   presentCodingRuntimeInitialContext(preparedContext);
   return true;

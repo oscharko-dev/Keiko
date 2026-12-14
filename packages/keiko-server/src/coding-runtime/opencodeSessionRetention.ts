@@ -180,6 +180,11 @@ export interface RetainedMemoryUse {
   readonly memoryId: string;
   readonly bodySha256: string;
   readonly possible?: true;
+  /**
+   * The record reached the run as an earlier value another memory's entry showed: it holds only
+   * while it still reads as that superseded record (#4698 review).
+   */
+  readonly role?: "earlier";
 }
 
 /**
@@ -906,7 +911,7 @@ function validOptionalFields(candidate: RetainedSessionManifest): boolean {
 
 /**
  * Exactly `{ complete, memories }`, each use exactly `{ bodySha256, memoryId }` plus an optional
- * `possible: true`, within the bound.
+ * `possible: true` and an optional `role: "earlier"`, within the bound.
  */
 function validMemoryProvenance(value: unknown): boolean {
   if (value === undefined) return true;
@@ -922,11 +927,16 @@ function validMemoryProvenance(value: unknown): boolean {
   );
 }
 
+/** How many of a use's optional keys hold their one allowed value. */
+function optionalUseKeys(use: Record<string, unknown>): number {
+  return (use.possible === true ? 1 : 0) + (use.role === "earlier" ? 1 : 0);
+}
+
 function validMemoryUse(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const use = value as Record<string, unknown>;
   return (
-    Object.keys(use).length === (use.possible === true ? 3 : 2) &&
+    Object.keys(use).length === 2 + optionalUseKeys(use) &&
     typeof use.memoryId === "string" &&
     use.memoryId.length > 0 &&
     use.memoryId.length <= MEMORY_ID_MAX_CHARS &&

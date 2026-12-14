@@ -55,6 +55,11 @@ export interface CodingRuntimeRunOperation {
 export interface CodingRuntimePresentedContext {
   readonly resolve: () => string | undefined;
   readonly presented: () => void;
+  /**
+   * The prompt built from `context` last may have been accepted, but no acknowledgement says so:
+   * its receipt stays possible, never certain and never dropped (#4698 review).
+   */
+  readonly uncertain?: (() => void) | undefined;
 }
 
 /** Composed at the native send boundary when the context depends on a live setting. */
@@ -66,6 +71,13 @@ export function resolveCodingRuntimeInitialContext(
 ): string | undefined {
   if (typeof context === "function") return context();
   return typeof context === "object" ? context.resolve() : context;
+}
+
+/** The runtime may hold the prompt built from `context` last; no acknowledgement says it does. */
+export function uncertainCodingRuntimeInitialContext(
+  context: CodingRuntimeInitialContext | undefined,
+): void {
+  if (typeof context === "object") context.uncertain?.();
 }
 
 /** The runtime accepted the prompt built from `context` last: its receipt, if any, commits. */

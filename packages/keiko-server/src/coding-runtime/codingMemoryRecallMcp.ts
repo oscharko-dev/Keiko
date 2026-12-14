@@ -325,8 +325,8 @@ function deferRecallReceipt(
 }
 
 /**
- * The answer may have reached the run without its response finishing: nothing is credited, the
- * run's provenance can no longer name all its memory text, and the line says the delivery is unknown.
+ * The answer may have reached the run without its response finishing: nothing is credited, the run
+ * possibly holds the versions it carried, and the line says the delivery is unknown.
  */
 function settlePossibleRecall(
   log: ServerLogSink | undefined,
@@ -336,7 +336,9 @@ function settlePossibleRecall(
   delivered: readonly MemoryId[],
 ): void {
   try {
-    recalled.recordPossibleUse?.();
+    // Only the versions this answer carried may be held, and an answer that carried none leaves
+    // nothing (#4698 review).
+    if (delivered.length > 0) recalled.recordPossibleUse?.(delivered);
   } catch (error) {
     reportRecallReceiptFailure(diagnostics, context, error);
   }

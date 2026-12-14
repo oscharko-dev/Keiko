@@ -48,10 +48,17 @@ export function renderedMemoryHolds(
   placement?: MemoryPlacementRule,
 ): boolean {
   if (!memoryHoldsNow(vault, memoryId, version.bodySha256, scopes, nowMs, placement)) return false;
-  return version.earlier.every((value) => {
-    const record = vault.getMemory(value.memoryId, scopes);
-    return record?.status === "superseded" && memorySourceSha256(record) === value.bodySha256;
-  });
+  return version.earlier.every((value) => earlierValueHolds(vault, scopes, value));
+}
+
+/** An earlier value an entry rendered still reads as that superseded record, unchanged. */
+export function earlierValueHolds(
+  vault: MemoryVaultStore,
+  scopes: readonly MemoryScope[] | undefined,
+  value: MemoryRenderedVersion["earlier"][number],
+): boolean {
+  const record = vault.getMemory(value.memoryId, scopes);
+  return record?.status === "superseded" && memorySourceSha256(record) === value.bodySha256;
 }
 
 /** What retrieval rendered of one entry: the record's version and its rendered earlier values. */
