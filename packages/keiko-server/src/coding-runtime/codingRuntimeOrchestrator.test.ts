@@ -4904,13 +4904,20 @@ describe("CodingRuntimeOrchestrator", () => {
         Object.assign(f.manager, {
           keepPauseHold: vi.fn(() => {
             order.push("hold");
-            return (replaced: boolean): void => {
-              order.push(`release:${String(replaced)}`);
+            return {
+              endPredecessor: (): void => {
+                order.push("end-predecessor");
+              },
+              release: (): void => {
+                order.push("release");
+              },
             };
           }),
         });
-        f.taskDispatcher.replace.mockImplementationOnce(() => {
+        f.taskDispatcher.replace.mockImplementationOnce((request) => {
           order.push("replace");
+          // The dispatcher calls it once the predecessor's turn is terminal.
+          request.predecessorSettled?.();
           return Promise.resolve(
             accepted
               ? { ok: true as const, completion: new Promise<"succeeded">(() => undefined) }
@@ -4926,7 +4933,7 @@ describe("CodingRuntimeOrchestrator", () => {
           expectedRevision: successfulSnapshot(paused).revision,
           taskIntent: "do this instead",
         });
-        expect(order).toEqual(["hold", "replace", `release:${String(accepted)}`]);
+        expect(order).toEqual(["hold", "replace", "end-predecessor", "release"]);
         expect(f.manager.pause).toHaveBeenCalledTimes(accepted ? 0 : 1);
         expect(f.orchestrator.getSnapshot("run-1")?.state).toBe(finalState);
       },

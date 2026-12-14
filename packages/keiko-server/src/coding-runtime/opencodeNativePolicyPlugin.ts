@@ -1,3 +1,4 @@
+import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import {
   GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
@@ -155,6 +156,7 @@ export function createGeneratedOpenCodeNativePolicyPlugin(
   return [
     ...pluginConstantsSource(programReviewed),
     ...mcpMutationSource(),
+    ...facadeFetchSource(),
     ...policyEvaluationSource(),
     ...pluginBodySource(),
   ].join("\n");
@@ -353,7 +355,7 @@ function policyEvaluationSource(): readonly string[] {
     '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    '    const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
+    '    const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
     '    if (!response.ok || response.type === "opaqueredirect") return refusal;',
     "    const text = await response.text();",
     "    if (text.length > MAX_RESPONSE_BYTES) return refusal;",

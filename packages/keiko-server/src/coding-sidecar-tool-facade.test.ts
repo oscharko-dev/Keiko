@@ -25,6 +25,7 @@ import { API_ROUTES, matchRoute, type RouteContext, type HandlerOutcome } from "
 import { mockRequest, mockResponse } from "./_support.js";
 import { handleCodingSidecarToolFacade } from "./coding-sidecar-tool-facade.js";
 import {
+  CODING_RUN_PAUSE_GATE_MAX_CALLS,
   CodingRunPauseGate,
   type CodingRunPauseEnter,
 } from "./coding-runtime/codingRunPauseHold.js";
@@ -272,17 +273,24 @@ describe("coding-sidecar tool facade route", () => {
     expect(log.events.map((event) => event.extra?.reason)).toContain("pause-ended");
   });
 
-  it("refuses a paused run's tool call beyond its parking bound as a retryable busy answer", async () => {
+  // #4698 lab audit: a paused run's tool calls beyond the gate's bound are never refused as busy
+  // (a model or policy would read that as a denial); they wait unread, and go on after Resume.
+  it("lets a paused run's tool calls beyond the parking bound wait and go on after Resume", async () => {
     const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
-    const deps = pausedRunDeps(handle, () => "full");
-    await expect(
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    const calls = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS + 1 }, () =>
       handleCodingSidecarToolFacade(toolFacadeContext({ bearer: "tool-of-paused-run" }), deps),
-    ).resolves.toMatchObject({
-      status: 429,
-      headers: { "retry-after": "1" },
-      body: { error: { code: "CODING_RUN_PAUSE_BUSY" } },
+    );
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS + 1);
     });
+    expect(run.gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
     expect(handle).not.toHaveBeenCalled();
+    run.resume();
+    for (const call of await Promise.all(calls)) expect(call).toMatchObject({ status: 200 });
+    expect(handle).toHaveBeenCalledTimes(CODING_RUN_PAUSE_GATE_MAX_CALLS + 1);
+    expect(run.gate.places).toBe(0);
   });
 
   it("rejects a browser-origin request with 403 before reaching the bridge, and logs one body-free rejected line", async () => {

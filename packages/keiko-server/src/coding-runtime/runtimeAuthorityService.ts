@@ -78,6 +78,7 @@ import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
 import {
   CodingRunPauseGate,
   type CodingRunPauseCall,
+  type CodingRunPauseKeep,
   type CodingRunPausePass,
 } from "./codingRunPauseHold.js";
 import type { CiRepairBudgetBlockReason } from "./codingRuntimeCiRepairBudgetTypes.js";
@@ -1209,7 +1210,7 @@ export class CodingRuntimeAuthorityService {
     capability: string,
     call: CodingRunPauseCall,
     now: () => number = Date.now,
-  ): CodingRunPausePass | "full" | undefined {
+  ): CodingRunPausePass | undefined {
     const authenticated = this.capabilities.authenticate(capability, now());
     if (!authenticated.ok) return undefined;
     return this.enterRunPause(
@@ -1229,7 +1230,7 @@ export class CodingRuntimeAuthorityService {
     call: CodingRunPauseCall,
     live: () => boolean,
     now: () => number = Date.now,
-  ): CodingRunPausePass | "full" {
+  ): CodingRunPausePass {
     // The run's own time limit bounds the hold: a pause never extends the authority the person
     // accepted, so the hold ends when the run's envelope runs out.
     return this.pauseGate.enter(
@@ -1249,20 +1250,22 @@ export class CodingRuntimeAuthorityService {
   }
 
   /**
-   * Keeps this run's calls held at its pause gate across a Resume until the returned release runs
-   * (#4698 review): a replacement task interrupts its predecessor first. Releasing with `replaced`
-   * ends every call that entered the gate before the hold began, so no call of the replaced task
-   * resumes, even one whose connection the interrupt left open. Idempotent release; several holds
-   * may overlap, and the gate holds until the last is released.
+   * Keeps this run's calls held at its pause gate across a Resume until `release` runs (#4698
+   * review): a replacement task interrupts its predecessor first. `endPredecessor`, called once the
+   * predecessor's turn is terminal and before the successor is submitted, ends every call that
+   * entered the gate until then, so no call of the replaced task resumes, even one whose connection
+   * the interrupt left open. Several holds may overlap; the gate holds until the last is released.
    */
-  public keepPauseHold(runId: string): (replaced: boolean) => void {
+  public keepPauseHold(runId: string): CodingRunPauseKeep {
     const token = Symbol("pause-hold");
-    const mark = this.pauseGate.mark();
     this.keptPauseHolds.set(token, runId);
-    return (replaced): void => {
-      if (!this.keptPauseHolds.delete(token)) return;
-      if (replaced) this.pauseGate.supersede(mark);
-      this.pauseGate.wake();
+    return {
+      endPredecessor: (): void => {
+        if (this.keptPauseHolds.has(token)) this.pauseGate.supersede(this.pauseGate.mark());
+      },
+      release: (): void => {
+        if (this.keptPauseHolds.delete(token)) this.pauseGate.wake();
+      },
     };
   }
 

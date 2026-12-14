@@ -1963,6 +1963,7 @@
     "keiko-server/coding-runtime/opencodeOperatorPluginPackage",
     "keiko-server/coding-runtime/opencodeOperatorPlugins",
     "keiko-server/coding-runtime/opencodePersistenceContract",
+    "keiko-server/coding-runtime/opencodePluginFacadeFetch",
     "keiko-server/coding-runtime/opencodePromptInputs",
     "keiko-server/coding-runtime/opencodeProtocol",
     "keiko-server/coding-runtime/opencodeProtocolSurface",

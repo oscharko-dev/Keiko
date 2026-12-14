@@ -51,20 +51,14 @@ export class RuntimeRunAuthorities {
   }
 
   /** Enters the pause gate of the run a capability names (`CodingRuntimeAuthorityService`). */
-  public enterPause(
-    capability: string,
-    call: CodingRunPauseCall,
-  ): CodingRunPausePass | "full" | undefined {
+  public enterPause(capability: string, call: CodingRunPauseCall): CodingRunPausePass | undefined {
     const result = this.capabilities.authenticate(capability, Date.now());
     if (!result.ok) return undefined;
     return this.active.get(result.binding.runId)?.enterPause(capability, call);
   }
 
   /** Enters the pause gate of a live run by its id, for the MCP relay's run-bound binding. */
-  public enterRunPause(
-    runId: string,
-    call: CodingRunPauseCall,
-  ): CodingRunPausePass | "full" | undefined {
+  public enterRunPause(runId: string, call: CodingRunPauseCall): CodingRunPausePass | undefined {
     const authority = this.active.get(runId);
     return authority?.enterRunPause(runId, call, () => this.active.get(runId) === authority);
   }

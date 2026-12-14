@@ -21,10 +21,15 @@ import {
   type McpRelayPauseEntry,
   type McpRelayUpstream,
 } from "./mcpCredentialRelay.js";
-import { CodingRunPauseGate } from "../coding-runtime/codingRunPauseHold.js";
+import {
+  CODING_RUN_PAUSE_GATE_MAX_CALLS,
+  CodingRunPauseGate,
+} from "../coding-runtime/codingRunPauseHold.js";
 
 // A run that is never paused: every exchange passes its gate at once.
 const RUNNING: McpRelayPauseEntry = () => ({
+  ready: () => Promise.resolve(true),
+  queued: () => false,
   wait: () => Promise.resolve("not-held"),
   heldMs: () => 0,
   holdsNow: () => false,
@@ -893,11 +898,19 @@ describe("the run's pause gate at the relay", () => {
     expect(paused.gate.places).toBe(0);
   });
 
-  it("answers busy before reading the body once the paused run parks its bound", async () => {
-    const { upstream, post } = await relayedWith(() => "full");
-    const answered = await post(TOOL_CALL);
-    expect(answered.status).toBe(429);
+  it("lets a paused run's tool calls beyond the gate's bound wait unread, then relays them all", async () => {
+    const paused = pausable();
+    const { upstream, post } = await relayedWith(paused.enterPause);
+    const calls = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS + 1 }, () =>
+      post(TOOL_CALL),
+    );
+    await expect.poll(() => paused.gate.held).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS + 1);
+    expect(paused.gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
     expect(upstream.seen).toEqual([]);
+    paused.set("running");
+    for (const answered of await Promise.all(calls)) expect(answered.status).toBe(200);
+    expect(upstream.seen).toHaveLength(CODING_RUN_PAUSE_GATE_MAX_CALLS + 1);
+    expect(paused.gate.places).toBe(0);
   });
 
   it("fails closed for a tool invocation of a run without a live authority", async () => {

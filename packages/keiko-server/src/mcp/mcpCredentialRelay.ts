@@ -182,7 +182,6 @@ const REASONS = [
   "binding-revoked",
   "server-hung-recycled",
   "reconnect-backoff",
-  "pause-busy",
   "pause-ended",
 ] as const;
 type RelayReason = (typeof REASONS)[number];
@@ -333,7 +332,7 @@ export function egressMcpRelayUpstream(
 export type McpRelayPauseEntry = (
   runId: string,
   call: CodingRunPauseCall,
-) => CodingRunPausePass | "full" | undefined;
+) => CodingRunPausePass | undefined;
 
 export interface McpRelayServeOptions {
   readonly relay: McpCredentialRelay | undefined;
@@ -387,8 +386,9 @@ async function pausedRequestBody(
 ): Promise<Uint8Array<ArrayBuffer>> {
   const runId = admission.target.runId;
   const pass = options.enterPause(runId, { kind: "relay", correlationId: runId });
-  if (pass === "full") throw new RelayRefusal(429, "pause-busy");
   try {
+    // Beyond the paused run's bound the exchange waits here, its body unread.
+    if (pass !== undefined && !(await pass.ready(signal))) throw new RelayRefusal(409, "cancelled");
     const body = await requestBody(request);
     if (!startsToolCall(body)) return body;
     if (pass === undefined) throw new RelayRefusal(401, "binding-revoked");

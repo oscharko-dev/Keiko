@@ -506,9 +506,12 @@ server and never the client ends a held call.
 
 The hold is ONE gate per run (`CodingRunPauseGate`, owned by the run authority and woken by every
 state change). Every new unit of the run's work passes it before it takes any resource: a model
-call at the gateway, a governed tool call at the tool facade, and a managed MCP `tools/call` at the
-relay. A call enters before its body is buffered; while the run is paused at most
-`CODING_RUN_PAUSE_GATE_MAX_CALLS` calls stand there and one more is answered busy (429, retryable).
+call at the gateway, a governed tool call at the tool facade, and every relayed MCP `tools/call`
+(managed or configured server) at the relay route. A call enters before its body is buffered;
+while the run is paused at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls hold a place there, and one
+more waits for a place with its body unread. The gate never answers busy, so no model or policy
+reads its bound as a denial; the generated plugin clients read any other busy answer (429) through
+one shared reader that waits its `Retry-After` and asks again.
 A held model call gives its gateway slot back while it waits, takes a new one when it may go on,
 and passes the whole admission again (run, live gateway profile, continuation route). Only new
 work waits: a native read's later packets and every MCP message other than `tools/call` pass at
@@ -517,7 +520,8 @@ stopping runtime's own abort end the call, then answers it with the closed code
 `CODING_RUN_PAUSE_ENDED`, which the plugin clients read as an interruption. Time the gate held a
 call travels with it: a governed ask's runtime stamp and a Web Search grant are moved on by exactly
 that time, and the approval window itself still starts at admission. A follow-up that replaces a
-paused task keeps the predecessor's calls held until the replacement interrupted it, and a refused
+paused task keeps the predecessor's calls held until the predecessor's turn is terminal, then ends
+every call that entered until that moment, before the replacement is submitted; a refused
 replacement returns the run to its pause. Each hold leaves one body-free
 `coding-runtime.pause-hold` line (call kind, outcome, held time).
 

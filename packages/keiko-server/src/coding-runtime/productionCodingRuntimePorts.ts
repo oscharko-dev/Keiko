@@ -444,8 +444,7 @@ function buildProductionRuntimeManager(
       context.lifetimes.manager(request.runId)?.declineApproval?.(request) ?? false,
     pause: (runId) => pauseProductionRuntime(context, runId),
     resume: (runId, requestedMode) => resumeProductionRuntime(context, runId, requestedMode),
-    keepPauseHold: (runId) =>
-      context.lifetimes.authority(runId)?.keepPauseHold(runId) ?? ((): void => undefined),
+    keepPauseHold: (runId) => context.lifetimes.authority(runId)?.keepPauseHold(runId),
     stop: (runId, resultStatus) => stopProductionRuntime(runs, context, runId, resultStatus),
     hold: (runId, resultStatus) => holdProductionRuntime(runs, context, runId, resultStatus),
     takeover: (runId) => settleProductionRuntime(context, runId, "takeover"),
@@ -1240,6 +1239,7 @@ async function replaceRuntimeTask(
     // racing the predecessor's still-active turn slot.
     await record.turnPort.waitForTerminal(request.runId, record.controller.signal);
     record.controller.signal.throwIfAborted();
+    request.predecessorSettled?.();
   } catch (error) {
     reservation.release();
     return rejectedReplacement(diagnostics, request, "interrupt-exception", error);

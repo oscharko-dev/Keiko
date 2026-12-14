@@ -343,10 +343,7 @@ function authenticatedToolRunId(ctx: RouteContext, deps: UiHandlerDeps): string 
 
 // A tool call enters its run's pause gate before its body is read (#4698 review), so a paused run
 // parks a bounded number of calls.
-function enterToolPause(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): CodingRunPausePass | "full" | undefined {
+function enterToolPause(ctx: RouteContext, deps: UiHandlerDeps): CodingRunPausePass | undefined {
   const header = ctx.req.headers.authorization;
   if (typeof header !== "string" || !header.startsWith("Bearer ")) return undefined;
   return deps.runtimeCapabilityAuthenticator?.enterPause?.(header.slice(7), {
@@ -378,6 +375,10 @@ async function pauseAnswer(
   if (pass === undefined || !startsNewWork(parsed)) return undefined;
   if ((await pass.wait(signal)) !== "ended") return undefined;
   await pauseEndedSettled(signal);
+  return pauseEndedAnswer(ctx, runId);
+}
+
+function pauseEndedAnswer(ctx: RouteContext, runId: string | undefined): RouteResult {
   logToolFacadeRejection(ctx, 410, "pause-ended", undefined, runId);
   return {
     status: 410,
@@ -431,27 +432,17 @@ export async function handleCodingSidecarToolFacade(
     return unavailableToolFacadeRequest(ctx);
   }
   const entered = enterToolPause(ctx, deps);
-  if (entered === "full") return pauseBusyAnswer(ctx, runId);
   const disconnect = requestDisconnect(ctx.req, ctx.res);
   try {
+    // Beyond the paused run's bound the call waits here, its body unread; only a caller that left
+    // ends it.
+    if (entered !== undefined && !(await entered.ready(disconnect.signal)))
+      return pauseEndedAnswer(ctx, runId);
     return await readAndDispatchToolCall(ctx, bridge, entered, disconnect.signal, runId);
   } finally {
     entered?.release();
     disconnect.detach();
   }
-}
-
-function pauseBusyAnswer(ctx: RouteContext, runId: string | undefined): RouteResult {
-  logToolFacadeRejection(ctx, 429, "busy", undefined, runId);
-  return {
-    status: 429,
-    headers: { "retry-after": "1" },
-    body: errorBody(
-      "CODING_RUN_PAUSE_BUSY",
-      "The paused run holds its most calls; retry shortly.",
-      ctx.correlationId,
-    ),
-  };
 }
 
 async function readAndDispatchToolCall(

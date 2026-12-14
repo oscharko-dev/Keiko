@@ -606,7 +606,6 @@ type CodingSidecarGatewayRejectionReason =
   | "spend-budget-exceeded"
   | "skill-unavailable"
   | "pause-ended"
-  | "pause-busy"
   | "unclassified-rejection";
 
 const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
@@ -658,7 +657,6 @@ const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
         "spend-budget-exceeded",
         "skill-unavailable",
         "pause-ended",
-        "pause-busy",
         "unclassified-rejection",
       ],
     },
@@ -1057,7 +1055,6 @@ const GATEWAY_REJECTION_ERROR_KINDS: ReadonlyMap<string, GatewayRejectionErrorKi
   ["runtime-model-call-denied", "authority-denied"],
   ["pause-ended", "authority-denied"],
   ["spend-budget-exceeded", "authority-denied"],
-  ["pause-busy", "unavailable"],
   ["unclassified-rejection", "validation-failed"],
 ]);
 
@@ -6007,7 +6004,7 @@ export async function handleCodingSidecarGatewayChatCompletions(
   let pass: CodingRunPausePass | undefined;
   try {
     if (slot.release === undefined) return tooManyGatewayRequests(ctx);
-    const intake = await intakeGatewayRequest(ctx, deps);
+    const intake = await intakeGatewayRequest(ctx, deps, slot, disconnect.signal);
     if (isRouteResult(intake)) return intake;
     pass = intake.pass;
     const gated = await passGatewayPause(ctx, intake, slot, disconnect.signal);
@@ -6084,6 +6081,8 @@ function admitGatewayRoute(
 async function intakeGatewayRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
+  slot: GatewaySlot,
+  signal: AbortSignal,
 ): Promise<RouteResult | GatewayIntake> {
   const admitted = admitGatewayRoute(ctx, deps);
   if (isRouteResult(admitted)) return admitted;
@@ -6094,14 +6093,33 @@ async function intakeGatewayRequest(
         correlationId: correlationIdOrUnknown(ctx.correlationId),
       })
     : undefined;
-  if (entered === "full") return pauseRefusal(ctx, authentication.runId, "pause-busy");
+  let handedOver = false;
   try {
+    const refused = await placedAtGate(ctx, entered, slot, signal, authentication.runId);
+    if (refused !== undefined) return refused;
     const body = await readJsonObject(ctx.req, runProfile.result.runMetadata.maxRequestBytes);
+    handedOver = true;
     return { authentication, runProfile, body, pass: entered };
-  } catch (error) {
-    entered?.release();
-    throw error;
+  } finally {
+    if (!handedOver) entered?.release();
   }
+}
+
+// Beyond the paused run's bound a call waits for its place, its body unread and holding no gateway
+// slot; it is never refused as busy (#4698 lab audit). Only a caller that left ends it.
+async function placedAtGate(
+  ctx: RouteContext,
+  pass: CodingRunPausePass | undefined,
+  slot: GatewaySlot,
+  signal: AbortSignal,
+  runId: string,
+): Promise<RouteResult | undefined> {
+  if (pass?.queued() !== true) return undefined;
+  slot.release?.();
+  slot.release = undefined;
+  if (!(await pass.ready(signal))) return pauseRefusal(ctx, runId);
+  slot.release = acquireGatewaySlot();
+  return slot.release === undefined ? tooManyGatewayRequests(ctx) : undefined;
 }
 
 /**
@@ -6123,7 +6141,7 @@ async function passGatewayPause(
   const outcome = await pass.wait(signal);
   if (outcome === "ended") {
     await pauseEndedSettled(signal);
-    return pauseRefusal(ctx, intake.authentication.runId, "pause-ended");
+    return pauseRefusal(ctx, intake.authentication.runId);
   }
   slot.release = acquireGatewaySlot();
   if (slot.release === undefined) return tooManyGatewayRequests(ctx);
@@ -6131,31 +6149,16 @@ async function passGatewayPause(
   return "resumed";
 }
 
-function pauseRefusal(
-  ctx: RouteContext,
-  runId: string,
-  reason: "pause-ended" | "pause-busy",
-): RouteResult {
-  const answer: RouteResult =
-    reason === "pause-busy"
-      ? {
-          status: 429,
-          headers: { "retry-after": "1" },
-          body: errorBody(
-            "CODING_RUN_PAUSE_BUSY",
-            "The paused run holds its most calls; retry shortly.",
-            ctx.correlationId,
-          ),
-        }
-      : {
-          status: 403,
-          body: errorBody(
-            "CODING_RUN_PAUSE_ENDED",
-            "The run's pause ended without Resume.",
-            ctx.correlationId,
-          ),
-        };
-  logGatewayRejection(ctx, runId, answer.status, reason);
+function pauseRefusal(ctx: RouteContext, runId: string): RouteResult {
+  const answer: RouteResult = {
+    status: 403,
+    body: errorBody(
+      "CODING_RUN_PAUSE_ENDED",
+      "The run's pause ended without Resume.",
+      ctx.correlationId,
+    ),
+  };
+  logGatewayRejection(ctx, runId, answer.status, "pause-ended");
   return answer;
 }
 

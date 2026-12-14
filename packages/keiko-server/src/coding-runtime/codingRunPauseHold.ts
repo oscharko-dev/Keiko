@@ -15,9 +15,10 @@ import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/
 export const CODING_RUN_PAUSE_HOLD_MAX_MS = MAX_RUNTIME_MAX_DURATION_MINUTES * 60_000;
 
 /**
- * How many calls of one run may stand at its pause gate at once, read or held (#4698 review). The
- * gate is passed before a call's body is buffered, so a paused run and its subagents can park at
- * most this many requests; one more is refused as busy, which the runtime retries.
+ * How many calls of one run may hold a place at its pause gate at once, read or held (#4698
+ * review). The place is taken before a call's body is buffered, so a paused run and its subagents
+ * buffer at most this many requests; one more waits for a place with its body unread and is never
+ * refused (#4698 lab audit), so no model or policy ever reads the bound as a denial.
  */
 export const CODING_RUN_PAUSE_GATE_MAX_CALLS = 32;
 
@@ -61,6 +62,15 @@ export interface CodingRunPauseState {
 /** One call standing at a run's pause gate, from before its body is read until it may go on. */
 export interface CodingRunPausePass {
   /**
+   * Resolves once the call holds a place at the gate, before its body is read: at once, unless the
+   * paused run already parks its bound of calls; then the call waits, unread, until a place frees
+   * or the run no longer holds. `false` when the caller left first. Never a refusal: a busy gate
+   * reaches neither the model nor a policy decision (#4698 lab audit).
+   */
+  readonly ready: (signal: AbortSignal) => Promise<boolean>;
+  /** Whether the call still waits for its place, so `ready` would hold it. */
+  readonly queued: () => boolean;
+  /**
    * Waits while the run is paused. `resumed`: the run runs again, and the call goes through its
    * ordinary admission. `ended`: the pause ended any other way, or the caller left. A call that met
    * no pause answers `not-held`. Each call waits at most once and releases its place either way.
@@ -74,15 +84,22 @@ export interface CodingRunPausePass {
   readonly release: () => void;
 }
 
+/** A run's pause kept across a Resume while a replacement task takes over (#4698 review). */
+export interface CodingRunPauseKeep {
+  /** Ends every call that entered the gate so far: the predecessor's turn is terminal now. */
+  readonly endPredecessor: () => void;
+  /** Lets the gate follow the run's own state again. Idempotent. */
+  readonly release: () => void;
+}
+
 /**
- * Enters the pause gate of the run a runtime capability names: a pass, `full` when the paused run
- * already parks its bound of calls (a retryable busy answer), or `undefined` when the capability
- * names no live run (the call's ordinary authentication then refuses it).
+ * Enters the pause gate of the run a runtime capability names: a pass, or `undefined` when the
+ * capability names no live run (the call's ordinary authentication then refuses it).
  */
 export type CodingRunPauseEnter = (
   capability: string,
   call: CodingRunPauseCall,
-) => CodingRunPausePass | "full" | undefined;
+) => CodingRunPausePass | undefined;
 
 const CODING_RUNTIME_PAUSE_HOLD_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -103,7 +120,7 @@ const CODING_RUNTIME_PAUSE_HOLD_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["resumed", "ended", "refused-full"],
+      values: ["resumed", "ended", "queued"],
     },
     heldMs: { type: "integer", dataClass: "duration", required: true },
     parkedCalls: { type: "integer", dataClass: "count", required: true },
@@ -133,20 +150,15 @@ export class CodingRunPauseGate {
 
   /**
    * Takes a place at the gate before the call's body is read. While the run is paused at most
-   * `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls stand here; one more answers `full`. A call of a running
-   * run always enters: its own bounds (the gateway bulkhead, the tool bridge's in-flight permits)
-   * apply as before.
+   * `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls hold a place; one more waits in `ready`, unread, for
+   * one to free. A call of a running run always gets a place: its own bounds (the gateway bulkhead,
+   * the tool bridge's in-flight permits) apply as before.
    */
   public enter(
     runId: string,
     state: CodingRunPauseState,
     call: CodingRunPauseCall,
-  ): CodingRunPausePass | "full" {
-    if (state.holds() && this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS) {
-      this.record(runId, call, "refused-full", 0);
-      return "full";
-    }
-    this.#places += 1;
+  ): CodingRunPausePass {
     const entry = (this.#entries += 1);
     // A call that entered before a replacement took the run over belongs to the replaced task:
     // it never resumes, whatever the run does next.
@@ -176,17 +188,31 @@ export class CodingRunPauseGate {
     call: CodingRunPauseCall,
     superseded: () => boolean,
   ): CodingRunPausePass {
-    let placed = true;
     // Once the caller saw the hold, the call met the pause even if Resume came before `wait`: it
     // then goes through its ordinary admission again, never on what it read before the pause.
     const held = { ms: 0, observed: false };
+    const place = { taken: this.takePlace(state), released: false };
+    const released = (): boolean => place.released;
     const release = (): void => {
-      if (!placed) return;
-      placed = false;
+      if (place.released) return;
+      place.released = true;
+      if (!place.taken) return;
       this.#places -= 1;
+      this.wake();
     };
     return {
       release,
+      queued: () => !place.taken && !place.released,
+      ready: async (signal): Promise<boolean> => {
+        if (place.released) return false;
+        if (place.taken) return true;
+        held.observed = true;
+        place.taken = await this.roomFor(runId, state, signal, call);
+        // The caller may have released the pass while it waited; a place it took then goes back.
+        if (!released()) return place.taken;
+        if (place.taken) this.#places -= 1;
+        return false;
+      },
       holdsNow: (): boolean => {
         const holds = state.holds();
         if (holds) held.observed = true;
@@ -201,6 +227,30 @@ export class CodingRunPauseGate {
         }
       },
     };
+  }
+
+  private takePlace(state: CodingRunPauseState): boolean {
+    if (state.holds() && this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS) return false;
+    this.#places += 1;
+    return true;
+  }
+
+  // A call beyond the bound waits here, its body unread, until a place frees or the run no longer
+  // holds; then it takes its place and goes on like any other.
+  private async roomFor(
+    runId: string,
+    state: CodingRunPauseState,
+    signal: AbortSignal,
+    call: CodingRunPauseCall,
+  ): Promise<boolean> {
+    const startedMs = state.now();
+    const queued = (): boolean =>
+      !signal.aborted && state.holds() && this.#places >= CODING_RUN_PAUSE_GATE_MAX_CALLS;
+    while (queued()) await this.heldUntilWoken(queued, signal, state);
+    this.record(runId, call, "queued", Math.max(0, state.now() - startedMs));
+    if (signal.aborted) return false;
+    this.#places += 1;
+    return true;
   }
 
   /** Wakes every held call so each re-checks its run. */
@@ -265,7 +315,7 @@ export class CodingRunPauseGate {
   private record(
     runId: string,
     call: CodingRunPauseCall,
-    outcome: "resumed" | "ended" | "refused-full",
+    outcome: "resumed" | "ended" | "queued",
     heldMs: number,
   ): void {
     this.log().write(

@@ -46,12 +46,10 @@ describe("CodingRunPauseGate", () => {
     const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
     const run = pausedRun();
     const pass = gate.enter("run-00001", run.state, CALL);
-    if (pass === "full") throw new Error("expected a place");
     expect(pass.holdsNow()).toBe(true);
     run.set("running");
     await expect(pass.wait(new AbortController().signal)).resolves.toBe("resumed");
     const unseen = gate.enter("run-00001", run.state, CALL);
-    if (unseen === "full") throw new Error("expected a place");
     await expect(unseen.wait(new AbortController().signal)).resolves.toBe("not-held");
     expect(gate.places).toBe(0);
   });
@@ -63,8 +61,6 @@ describe("CodingRunPauseGate", () => {
     const notYetWaiting = gate.enter("run-00001", run.state, CALL);
     const mark = gate.mark();
     const after = gate.enter("run-00001", run.state, CALL);
-    if (before === "full" || notYetWaiting === "full" || after === "full")
-      throw new Error("expected places");
     const heldBefore = before.wait(new AbortController().signal);
     const heldAfter = after.wait(new AbortController().signal);
     run.set("running");
@@ -82,7 +78,6 @@ describe("CodingRunPauseGate", () => {
     const gate = new CodingRunPauseGate(() => sink);
     const run = pausedRun();
     const pass = gate.enter("run-00001", run.state, CALL);
-    if (pass === "full") throw new Error("expected a place");
     expect(pass.holdsNow()).toBe(true);
     const outcome = pass.wait(new AbortController().signal);
     await vi.advanceTimersByTimeAsync(5_000);
@@ -116,14 +111,12 @@ describe("CodingRunPauseGate", () => {
     const run = pausedRun();
     run.set("running");
     const free = gate.enter("run-00001", run.state, CALL);
-    if (free === "full") throw new Error("expected a place");
     await expect(free.wait(new AbortController().signal)).resolves.toBe("not-held");
     expect(sink.events).toHaveLength(0);
 
     run.set("paused");
     const stopped = gate.enter("run-00001", run.state, CALL);
     const leaving = gate.enter("run-00001", run.state, CALL);
-    if (stopped === "full" || leaving === "full") throw new Error("expected places");
     const caller = new AbortController();
     const left = leaving.wait(caller.signal);
     caller.abort();
@@ -139,30 +132,49 @@ describe("CodingRunPauseGate", () => {
   it("answers a caller that already left as ended without holding it", async () => {
     const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
     const pass = gate.enter("run-00001", pausedRun().state, CALL);
-    if (pass === "full") throw new Error("expected a place");
     await expect(pass.wait(AbortSignal.abort())).resolves.toBe("ended");
     expect(gate.held).toBe(0);
   });
 
-  it("parks at most the gate's bound of a paused run's calls, and frees a place on release", () => {
+  // #4698 lab audit: a call beyond the bound is never refused as busy; it waits, unread, for a
+  // place, so no model or policy decision ever sees the gate's bound.
+  it("lets a paused run's call beyond the bound wait for a place, never refusing it", async () => {
     const sink = createBufferedServerLogSink();
     const gate = new CodingRunPauseGate(() => sink);
     const run = pausedRun();
     const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
       gate.enter("run-00001", run.state, CALL),
     );
-    expect(passes).not.toContain("full");
-    expect(gate.enter("run-00001", run.state, CALL)).toBe("full");
-    expect(sink.events.at(-1)?.extra).toMatchObject({ outcome: "refused-full", parkedCalls: 32 });
+    expect(passes.some((pass) => pass.queued())).toBe(false);
+    const beyond = gate.enter("run-00001", run.state, CALL);
+    expect(beyond.queued()).toBe(true);
+    let placed = false;
+    const ready = beyond.ready(new AbortController().signal).then((value) => {
+      placed = value;
+      return value;
+    });
+    await Promise.resolve();
+    expect(placed).toBe(false);
     const [first] = passes;
-    if (first === undefined || first === "full") throw new Error("expected a pass");
+    if (first === undefined) throw new Error("expected a pass");
     first.release();
     first.release();
-    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS - 1);
-    expect(gate.enter("run-00001", run.state, CALL)).not.toBe("full");
+    await expect(ready).resolves.toBe(true);
+    expect(beyond.queued()).toBe(false);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    expect(sink.events.at(-1)?.extra).toMatchObject({ outcome: "queued" });
+    // A caller that leaves while it waits for a place takes none.
+    const leaving = new AbortController();
+    const left = gate.enter("run-00001", run.state, CALL);
+    const leftReady = left.ready(leaving.signal);
+    leaving.abort();
+    await expect(leftReady).resolves.toBe(false);
+    left.release();
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
     // A running run's calls are bounded by their own route, never by the pause gate.
     run.set("running");
-    expect(gate.enter("run-00001", run.state, CALL)).not.toBe("full");
+    gate.wake();
+    expect(gate.enter("run-00001", run.state, CALL).queued()).toBe(false);
   });
 
   it("ends a hold at the run's deadline", async () => {
@@ -170,7 +182,6 @@ describe("CodingRunPauseGate", () => {
     const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
     const run = pausedRun();
     const pass = gate.enter("run-00001", { ...run.state, deadlineMs: 60_000 }, CALL);
-    if (pass === "full") throw new Error("expected a place");
     const outcome = pass.wait(new AbortController().signal);
     await vi.advanceTimersByTimeAsync(59_999);
     expect(gate.held).toBe(1);

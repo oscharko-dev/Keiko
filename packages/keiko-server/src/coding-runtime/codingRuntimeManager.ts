@@ -1,3 +1,4 @@
+import type { CodingRunPauseKeep } from "./codingRunPauseHold.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
 import { isGitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -641,11 +642,12 @@ export interface CodingRuntimeManager {
   pause(runId: string): CodingRuntimePauseResult;
   resume(runId: string, requestedMode?: CodingWorkbenchMode): CodingRuntimePauseResult;
   /**
-   * Keeps the run's paused calls held at its pause gate across a Resume until the returned release
-   * runs (#4698 review): a replacement task interrupts its predecessor before any held call of the
-   * predecessor may go on. Absent for a runtime without a pause gate.
+   * Keeps the run's paused calls held at its pause gate across a Resume until `release` runs
+   * (#4698 review): a replacement task interrupts its predecessor before any held call of the
+   * predecessor may go on, and `endPredecessor` (called once the predecessor's turn is terminal)
+   * ends every call that entered until then. Absent, or `undefined`, for a run without a gate.
    */
-  keepPauseHold?(runId: string): (replaced: boolean) => void;
+  keepPauseHold?(runId: string): CodingRunPauseKeep | undefined;
   stop(runId: string, resultStatus?: CodingRuntimeTerminalStatus): Promise<CodingRuntimeStopResult>;
   /**
    * Ends a settled healthy run without terminating its native runtime (#3904 AC3): every run

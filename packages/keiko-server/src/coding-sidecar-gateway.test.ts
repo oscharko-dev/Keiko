@@ -1473,38 +1473,6 @@ describe("coding-sidecar gateway", () => {
     expect(run.gate.places).toBe(0);
   });
 
-  it("refuses a paused run's call beyond its parking bound as a retryable busy answer", async () => {
-    const chat = vi.fn((request: GatewayRequest) =>
-      Promise.resolve(assistantResponse(request.modelId)),
-    );
-    const base = runtimeGatewayDeps(
-      () => ({ ok: true, binding: { runId: "run-full", modelProfileId: "coding" } }),
-      () => chat,
-    );
-    const deps = {
-      ...base,
-      runtimeCapabilityAuthenticator: {
-        ...base.runtimeCapabilityAuthenticator,
-        enterPause: () => "full",
-      },
-    } as unknown as UiHandlerDeps;
-    await expect(
-      handleCodingSidecarGatewayChatCompletions(
-        authenticatedContext({
-          model: "coding",
-          messages: [{ role: "user", content: "one too many" }],
-          tools: modelVisibleTools(),
-        }),
-        deps,
-      ),
-    ).resolves.toMatchObject({
-      status: 429,
-      headers: { "retry-after": "1" },
-      body: { error: { code: "CODING_RUN_PAUSE_BUSY" } },
-    });
-    expect(chat).not.toHaveBeenCalled();
-  });
-
   it.each(["coding", "coding-safe-openai-compatible"])(
     "treats %s as a runtime transport model id",
     async (modelProfileId) => {

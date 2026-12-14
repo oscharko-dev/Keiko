@@ -399,14 +399,18 @@ export class CodingRuntimeOperationCoordinator {
     correlationId: string | undefined,
   ): Promise<CodingRuntimeOrchestratorResult> {
     const keep = this.deps.manager.keepPauseHold?.(runId);
-    let replaced = false;
     try {
-      const result = await this.submitTask(runId, operation, admitted, correlationId);
-      replaced = result.ok;
+      const result = await this.submitTask(
+        runId,
+        operation,
+        admitted,
+        correlationId,
+        keep?.endPredecessor,
+      );
       if (!result.ok) this.deps.repauseAfterRefusedReplacement?.(runId);
       return result;
     } finally {
-      keep?.(replaced);
+      keep?.release();
     }
   }
 
@@ -415,11 +419,15 @@ export class CodingRuntimeOperationCoordinator {
     operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
     admitted: AdmittedFollowUp,
     correlationId: string | undefined,
+    predecessorSettled?: () => void,
   ): Promise<CodingRuntimeOrchestratorResult> {
     const refusedResume = await this.resumeForFollowUp(operation);
     if (refusedResume !== undefined) return refusedResume;
     const live = this.deps.current() ?? operation.current;
-    const dispatched = await this.dispatchFollowUp(runId, operation, live, admitted, correlationId);
+    const dispatched = await this.dispatchFollowUp(runId, operation, live, admitted, {
+      correlationId,
+      predecessorSettled,
+    });
     if (!dispatched.result.ok) {
       settleGenerationReservation(dispatched.generation, false);
       operation.reservation.release();
@@ -538,7 +546,13 @@ export class CodingRuntimeOperationCoordinator {
     operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
     live: CodingRuntimeSnapshot,
     admitted: AdmittedFollowUp,
-    correlationId?: string,
+    {
+      correlationId,
+      predecessorSettled,
+    }: {
+      readonly correlationId: string | undefined;
+      readonly predecessorSettled: (() => void) | undefined;
+    },
   ): Promise<FollowUpDispatchOutcome> {
     const replacing = operation.current.state === "paused";
     const generation = replacing ? this.reserveTaskGeneration(runId) : undefined;
@@ -547,17 +561,9 @@ export class CodingRuntimeOperationCoordinator {
       : this.deps.taskDispatcher.dispatch;
     if (dispatch === undefined) return { result: { ok: false }, generation };
     try {
-      const agent = operation.value.agent;
       const result = await dispatch({
-        runId,
-        requestId: operation.value.requestId,
-        expectedRevision: live.revision,
-        taskIntent: admitted.taskIntent,
-        ...(correlationId === undefined ? {} : { correlationId }),
-        ...(isCodingWorkbenchAgent(agent) ? { agent } : {}),
-        ...(admitted.references === undefined ? {} : { references: admitted.references }),
-        ...(admitted.command === undefined ? {} : { command: admitted.command }),
-        ...(admitted.mentions === undefined ? {} : { mentions: admitted.mentions }),
+        ...followUpDispatchRequest(runId, operation, live, admitted, correlationId),
+        ...(replacing && predecessorSettled !== undefined ? { predecessorSettled } : {}),
       });
       return { result, generation };
     } catch (error) {
@@ -1568,4 +1574,25 @@ function validTaskIntent(value: unknown, commandNamed = false): value is string 
 
 function validQuestionId(value: unknown): value is string {
   return typeof value === "string" && /^que_[A-Za-z0-9_-]{1,251}$/u.test(value);
+}
+
+function followUpDispatchRequest(
+  runId: string,
+  operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
+  live: CodingRuntimeSnapshot,
+  admitted: AdmittedFollowUp,
+  correlationId: string | undefined,
+): CodingRuntimeTaskDispatchRequest {
+  const agent = operation.value.agent;
+  return {
+    runId,
+    requestId: operation.value.requestId,
+    expectedRevision: live.revision,
+    taskIntent: admitted.taskIntent,
+    ...(correlationId === undefined ? {} : { correlationId }),
+    ...(isCodingWorkbenchAgent(agent) ? { agent } : {}),
+    ...(admitted.references === undefined ? {} : { references: admitted.references }),
+    ...(admitted.command === undefined ? {} : { command: admitted.command }),
+    ...(admitted.mentions === undefined ? {} : { mentions: admitted.mentions }),
+  };
 }
