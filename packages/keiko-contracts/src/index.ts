@@ -1538,6 +1538,7 @@ export type {
   CODING_WORKBENCH_RUN_SELECTION_FIELDS,
   CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
   resolveCodingWorkbenchRuntimeRetryRequest,
+  lastAllowedCodingRunMode,
   codingWorkbenchKnowledgeScopeKey,
   CODING_MEMORY_RECALL_SERVER_NAME,
   parseCodingWorkbenchRunMemoriesChannelPayload,

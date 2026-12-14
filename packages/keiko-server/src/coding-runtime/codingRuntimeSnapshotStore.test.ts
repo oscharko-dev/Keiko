@@ -8,6 +8,7 @@ import { CODING_WORKBENCH_RUNTIME_FAILURE_CODES } from "@oscharko-dev/keiko-cont
 import {
   CODING_WORKBENCH_STOP_CAUSES,
   CODING_WORKBENCH_VERIFICATION_GAPS,
+  lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_OPERATOR_DECISIONS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { restoreV13SchemaFixture } from "../store/legacySchemaTestFixture.js";
@@ -15,7 +16,6 @@ import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "../store/schema.js";
 import {
   createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
-  lastAllowedCodingRunMode,
   type CodingRuntimeSnapshot,
 } from "./codingRuntimeSnapshotStore.js";
 

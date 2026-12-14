@@ -59,6 +59,7 @@ import {
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeStartRequest,
   resolveCodingWorkbenchRuntimeRetryRequest,
+  lastAllowedCodingRunMode,
   codingWorkbenchRunStartSelection,
   parseCodingWorkbenchRuntimeStopRequest,
   parseCodingWorkbenchRuntimeTakeoverRequest,
@@ -101,7 +102,6 @@ import type {
 import {
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
-  lastAllowedCodingRunMode,
   type CodingRuntimeRecoveryReleases,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
@@ -3406,7 +3406,7 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     input: unknown,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    const admitted = resumeAdmission(this.current(), runId, input, this.activeEffectiveMode);
+    const admitted = resumeAdmission(this.current(), runId, input);
     if (admitted === undefined) return this.fail("invalid-intent");
     return this.resumeAdmitted(admitted);
   }
@@ -3425,7 +3425,7 @@ export class CodingRuntimeOrchestrator {
     }
     return this.resumeAdmitted({
       current,
-      requestedMode: this.activeEffectiveMode ?? current.requestedMode,
+      requestedMode: lastAllowedCodingRunMode(current),
     });
   }
 
@@ -5456,7 +5456,8 @@ export class CodingRuntimeOrchestrator {
           return {
             ok: true,
             runId: result.snapshot.runId ?? "",
-            mode: this.activeEffectiveMode ?? request.requestedMode,
+            // The published snapshot always states the mode; the request only satisfies the type.
+            mode: lastAllowedCodingRunMode(result.snapshot) ?? request.requestedMode,
           };
         return {
           ok: false,
@@ -6741,6 +6742,8 @@ export class CodingRuntimeOrchestrator {
       state: "starting",
       revision: 1,
       requestedMode: request.requestedMode,
+      // The launch may clamp the request; the run is allowed only what the launch granted.
+      allowedMode: launch.effectiveMode,
       runtimeSource: launch.runtimeSource,
       modelSource: launch.modelSource,
       createdAt: now,
@@ -7691,7 +7694,6 @@ function resumeAdmission(
   current: CodingRuntimeSnapshot | undefined,
   runId: string,
   input: unknown,
-  activeEffectiveMode: CodingWorkbenchMode | undefined,
 ): ResumeAdmission | undefined {
   const parsed = parseCodingWorkbenchRuntimeResumeRequest(input);
   if (!parsed.ok || parsed.value.requestId !== runId || current?.state !== "paused") {
@@ -7704,7 +7706,7 @@ function resumeAdmission(
   if (current.pauseReason !== undefined) return undefined;
   return {
     current,
-    requestedMode: parsed.value.requestedMode ?? activeEffectiveMode ?? current.requestedMode,
+    requestedMode: parsed.value.requestedMode ?? lastAllowedCodingRunMode(current),
   };
 }
 

@@ -25,6 +25,7 @@ import {
   type CodingWorkbenchRuntimeRevertAction,
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
   CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES,
+  lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   acknowledgeCodingWorkbenchRuntimeRecovery,
@@ -589,10 +590,7 @@ export function createRetryMutation(
         {
           requestId: id,
           taskIntent,
-          requestedMode: retryModeOf(
-            current.requestedMode,
-            snapshot.allowedMode ?? snapshot.requestedMode,
-          ),
+          requestedMode: retryModeOf(current.requestedMode, lastAllowedCodingRunMode(snapshot)),
           expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
           runtimePreference: current.runtimePreference,
           // The Retry states its whole selection: the Pods and scopes as the composer shows them

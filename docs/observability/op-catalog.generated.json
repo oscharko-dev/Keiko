@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "6c0fb2cf5792f5e6254606e68342f2b6e5d0830c994ab89ae5b2e17feed76267",
+    "catalogDigest": "24e47116b484e17235a2611b98d1c9d4c335bbf20877dea67a39ab9b711a90ff",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12291,7 +12291,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1206",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:7517"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:7520"
         ]
       },
       {
@@ -15713,8 +15713,8 @@
             "maxLength": 128
           }
         },
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:196",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:414"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:197",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:415"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -18343,7 +18343,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1174",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6301"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6302"
         ]
       },
       {
@@ -37878,7 +37878,7 @@
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:399",
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/codingRuntimeVerifiedCommitAuthorityStore.ts:48",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeSnapshotStore.ts:930"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeSnapshotStore.ts:921"
         ]
       },
       {
@@ -144864,7 +144864,7 @@
     {
       "op": "coding-runtime.operation.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:168",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:169",
       "package": "keiko-server"
     },
     {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CODING_WORKBENCH_FRESH_SESSION_REASONS,
   CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS,
+  lastAllowedCodingRunMode,
   validateCodingWorkbenchRuntimeSnapshot,
 } from "./coding-workbench-runtime-api.js";
 
@@ -62,6 +63,18 @@ describe("runtime snapshot allowed mode", () => {
     ).toBe(true);
     expect(validateCodingWorkbenchRuntimeSnapshot(snapshot({ allowedMode: "root" })).ok).toBe(
       false,
+    );
+  });
+
+  it("reads the recorded mode, else the requested mode of an older row", () => {
+    expect(
+      lastAllowedCodingRunMode({
+        requestedMode: "autonomous-delivery",
+        allowedMode: "governed-assist",
+      }),
+    ).toBe("governed-assist");
+    expect(lastAllowedCodingRunMode({ requestedMode: "supervised-coding" })).toBe(
+      "supervised-coding",
     );
   });
 });

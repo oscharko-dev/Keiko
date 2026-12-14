@@ -166,21 +166,11 @@ export interface CodingRuntimeSnapshot {
   /** The row holds a selection that no longer validates; a Retry of this run is refused. */
   readonly startSelectionUnreadable?: true | undefined;
   /**
-   * The mode this run was last allowed when a Resume narrowed it (schema V99). Read only through
-   * `lastAllowedCodingRunMode`; absent on a run never resumed narrower and on older rows.
+   * The mode this run was last allowed (schema V99): the launch's granted mode, narrowed by any
+   * accepted Resume. Read only through the contracts' `lastAllowedCodingRunMode`; absent on rows
+   * written before V99.
    */
   readonly allowedMode?: CodingWorkbenchMode | undefined;
-}
-
-/**
- * The ONE answer to "which mode was this run last allowed" (#4698 lab audit): the mode a Resume
- * narrowed it to, else the mode it was started with. A Retry cap, a scheduled wake and the public
- * snapshot the Workbench Retry reads all use it, so none starts broader after a restart.
- */
-export function lastAllowedCodingRunMode(
-  snapshot: Pick<CodingRuntimeSnapshot, "allowedMode" | "requestedMode">,
-): CodingWorkbenchMode {
-  return snapshot.allowedMode ?? snapshot.requestedMode;
 }
 
 export interface CodingRuntimeSnapshotTransition {
@@ -458,11 +448,11 @@ export function createCodingRuntimeRunStore(
     ORDER BY updated_at DESC, run_id LIMIT $limit
   `);
   const insert = db.prepare(
-    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id, start_selection) VALUES (${COLUMNS.split(
+    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id, start_selection, allowed_mode) VALUES (${COLUMNS.split(
       ", ",
     )
       .map(() => "?")
-      .join(", ")}, ?, ?, ?)`,
+      .join(", ")}, ?, ?, ?, ?)`,
   );
   const update = db.prepare(
     `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=?, allowed_mode=? WHERE run_id=?`,
@@ -531,6 +521,7 @@ export function createCodingRuntimeRunStore(
       workbenchSlot,
       snapshot.workspaceId ?? null,
       snapshot.startSelection === undefined ? null : JSON.stringify(snapshot.startSelection),
+      snapshot.allowedMode ?? null,
     ];
     if (predecessorRunId === undefined && releases === undefined && taskId === undefined) {
       insert.run(...argumentsForInsert);

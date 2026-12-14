@@ -168,10 +168,11 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   `retryUnavailable: "start-selection-unreadable"` so the Workbench offers a new task instead of a
   Retry. The autonomy mode is capped the same way: a Retry keeps or narrows the mode its predecessor
   was last allowed, and a broader one is refused with `retry-selection-widened` naming
-  `requestedMode`. A Resume that narrows a run writes that mode to the run row (V99
-  `allowed_mode`) in the same step, so `lastAllowedCodingRunMode` (the narrowed mode, else the
-  started one) bounds the Retry, a scheduled wake and the snapshot's `allowedMode` after a restart
-  too; the Workbench sends the narrower of the shown mode and `allowedMode`. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
+  `requestedMode`. The run row records the mode the launch granted (V99 `allowed_mode`), and a
+  Resume that narrows the run rewrites it in the same step. The contracts' `lastAllowedCodingRunMode`
+  (that mode, else the requested one on older rows) is the one reader: it bounds the Retry, a
+  scheduled wake, the readiness answer for a live run and the snapshot's `allowedMode`, after a
+  restart too; the Workbench sends the narrower of the shown mode and `allowedMode`. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
   read without failure that no longer names a Pod drops it. While a list loads, after a failed
   read or while a Pod is not ready, the pick stays chosen and shown as unavailable, and the start
   admission refuses it with `jira-pod-unavailable`, `github-pod-unavailable` or

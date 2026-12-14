@@ -1709,6 +1709,25 @@ export interface CodingWorkbenchRuntimeSnapshot {
 
 export type CodingWorkbenchRuntimeStatus = CodingWorkbenchRuntimeSnapshot;
 
+/**
+ * The ONE answer to "which mode was this run last allowed" (#4698 lab audit): the mode its launch
+ * granted, narrowed by any accepted Resume; a row or server older than that record falls back to
+ * the requested mode. The Retry cap, the scheduled wake, the readiness answer for a live run and
+ * the Workbench Retry all read it, so none reports or starts broader than the run held.
+ */
+export function lastAllowedCodingRunMode(snapshot: {
+  readonly allowedMode?: CodingWorkbenchMode | undefined;
+  readonly requestedMode: CodingWorkbenchMode;
+}): CodingWorkbenchMode;
+export function lastAllowedCodingRunMode(
+  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode" | "requestedMode">,
+): CodingWorkbenchMode | undefined;
+export function lastAllowedCodingRunMode(
+  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode" | "requestedMode">,
+): CodingWorkbenchMode | undefined {
+  return snapshot.allowedMode ?? snapshot.requestedMode;
+}
+
 export type CodingWorkbenchRuntimeSseEventKind = "status" | "runtime-event";
 
 export const CODING_WORKBENCH_RUNTIME_SSE_EVENT_KINDS: readonly CodingWorkbenchRuntimeSseEventKind[] =

@@ -27,6 +27,7 @@ import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contrac
 import {
   CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
   isCodingWorkbenchRuntimeRequestId,
+  lastAllowedCodingRunMode,
   parseCodingWorkbenchRuntimeReadinessRequest,
   unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
@@ -815,10 +816,11 @@ async function runtimeReadinessAuthority(
 }
 
 /**
- * States in which a run still holds the Authority Envelope minted for it. `effectiveMode` is fixed
- * at mint (`CodingRuntimeAuthorityService.mintConfirmedStartForRun`) and nothing re-mints it —
- * `resume` only clears the manager's paused flag — so for these states the run's own posture is
- * the only truthful answer to "what authority does this run actually hold".
+ * States in which a run still holds the Authority Envelope minted for it. The envelope's mode is
+ * fixed at mint and may only narrow afterwards: a Resume can re-admit the run under a narrower mode
+ * (`CodingRuntimeAuthorityService` resume admission), and the orchestrator persists that mode in the
+ * same transition. So for these states the run's last allowed mode is the only truthful answer to
+ * "what authority does this run actually hold".
  */
 const RUN_STATES_HOLDING_MINTED_AUTHORITY: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
   "starting",
@@ -832,17 +834,16 @@ const RUN_STATES_HOLDING_MINTED_AUTHORITY: ReadonlySet<CodingWorkbenchRuntimeSta
 /**
  * The server-confirmed effective mode is anchored to the live run (#2386), so the browser can
  * never display an authority the server did not grant — in EITHER direction. While a run holds a
- * minted envelope the answer is that run's ceiling-clamped posture: a widening request is not
- * granted, and a narrowing one is not applied either (0.3.0 release audit — the mode-change gate
- * admits a narrowing selection from `paused`, but no code path re-mints the live envelope, so
- * confirming it understated the authority the tool facade actually enforces). Once no envelope is
- * held, the next start or retry mints from the request, so the clamped request is the truth.
+ * minted envelope the answer is the mode that run was last allowed (`lastAllowedCodingRunMode`: the
+ * launch's clamped mode, narrowed by any accepted Resume): a widening request is not granted, and a
+ * narrowing selection that no Resume accepted is not reported either. Once no envelope is held, the
+ * next start or retry mints from the request, so the clamped request is the truth.
  */
 function liveRunAuthority(
   current: CodingWorkbenchRuntimeSnapshot | undefined,
 ): CodingWorkbenchMode | undefined {
   return current !== undefined && RUN_STATES_HOLDING_MINTED_AUTHORITY.has(current.state)
-    ? current.requestedMode
+    ? lastAllowedCodingRunMode(current)
     : undefined;
 }
 

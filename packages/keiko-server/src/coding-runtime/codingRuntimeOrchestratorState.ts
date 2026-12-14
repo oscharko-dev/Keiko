@@ -6,13 +6,13 @@ import type {
   CodingWorkbenchRuntimeSnapshot as PublicSnapshot,
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { validateCodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-
-import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
 import {
   lastAllowedCodingRunMode,
-  type CodingRuntimeSnapshot,
-} from "./codingRuntimeSnapshotStore.js";
+  validateCodingWorkbenchRuntimeSnapshot,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+
+import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
+import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
 
 /**
  * The content-free auxiliary facts an ingested runtime event forwards onto its SSE frame. These

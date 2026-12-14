@@ -7943,6 +7943,18 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     });
   });
 
+  // #4698 lab audit: the launch may clamp the request; the run row records the granted mode, so a
+  // Retry after a restart cannot regain the broader mode the launch never granted.
+  it("records the launch's clamped mode as the mode the run was allowed", async () => {
+    const f = fixture();
+    await f.orchestrator.start({ ...start, requestedMode: "autonomous-delivery" });
+    expect(f.rows.get("run-1")).toMatchObject({
+      requestedMode: "autonomous-delivery",
+      allowedMode: "supervised-coding",
+    });
+    expect(f.orchestrator.status()).toMatchObject({ allowedMode: "supervised-coding" });
+  });
+
   it("stashes a paused permission request until explicit resume", async () => {
     const f = await runningFixture();
     f.manager.resume.mockImplementation(() => ({
