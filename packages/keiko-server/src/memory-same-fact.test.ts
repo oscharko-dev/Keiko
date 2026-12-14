@@ -14,12 +14,21 @@ describe("statesOneFact", () => {
     ],
     ["I use tabs in Go and spaces in Python", "I use spaces in Go and tabs in Python"],
     ["Bevorzugt Tabellen", "Bevorzugt keine Tabellen"],
+    ["Backups for Atlas run at 02:20.", "Backups for Atlas run daily at 02:50."],
+    ["Atlas uses PostgreSQL.", "Atlas does not use PostgreSQL."],
+    ["Team A owns the release.", "Team B owns the release."],
+    // Uncertain is two facts: a reworded duplicate is kept twice rather than risk a lost value.
+    ["the user prefers postgres", "postgres is the database the user works with"],
   ])("keeps two different values apart: %s / %s", (a, b) => {
     expect(statesOneFact(a, b)).toBe(false);
   });
 
-  it("calls a restatement one fact", () => {
-    expect(statesOneFact("Bevorzugt Tabellen", "Bevorzugt Tabellen.")).toBe(true);
+  it.each([
+    ["Bevorzugt Tabellen", "Bevorzugt Tabellen."],
+    ["the user prefers postgres", "The user prefers Postgres."],
+    ["I write Atlas in Rust.", "I write the Atlas in Rust."],
+  ])("calls a proven restatement one fact: %s / %s", (a, b) => {
+    expect(statesOneFact(a, b)).toBe(true);
   });
 });
 

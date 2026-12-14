@@ -689,7 +689,8 @@ describe("insertSalienceMemoryWithNoveltyGate (#204, O-F1)", () => {
     const readBodies = vi.spyOn(vault, "listMemoriesByScope");
     const readMetadata = vi.spyOn(vault, "listMemoryMetadataByScope");
 
-    const dup = makeRecord("postgres is the database the user works with", "id-dup");
+    // The one same-fact rule merges only a proven restatement (#4698): case and punctuation differ.
+    const dup = makeRecord("The user prefers Postgres.", "id-dup");
     const result = await insertSalienceMemoryWithNoveltyGate(deps, vault, dup);
     expect(result).toEqual({ kind: "merged", mergedInto: canonical.id });
     expect(vault.getMemory(dup.id)).toBeUndefined();
@@ -704,6 +705,31 @@ describe("insertSalienceMemoryWithNoveltyGate (#204, O-F1)", () => {
       expect(scope).toEqual(canonical.scope);
       expect(options?.limit).toBeGreaterThan(0);
     }
+  });
+
+  // #4698: the same-fact rule fails toward keeping facts. A near vector alone never merges: another
+  // value, a negation, another label or an added word is a fact of its own, and a reworded duplicate
+  // is kept twice (visible and deletable) rather than risking a lost value.
+  it.each([
+    [
+      "an added word and another time",
+      "Backups for Atlas run at 02:20.",
+      "Backups for Atlas run daily at 02:50.",
+    ],
+    ["a negation", "Atlas uses PostgreSQL.", "Atlas does not use PostgreSQL."],
+    ["another label", "Team A owns the release.", "Team B owns the release."],
+    ["another number", "The user runs postgres 14", "The user runs postgres 16"],
+    [
+      "a reworded duplicate, kept twice",
+      "the user prefers postgres",
+      "postgres is the database the user works with",
+    ],
+  ])("stores %s as a second fact however close the vectors lie", async (_case, first, second) => {
+    const deps = makeDeps();
+    const vault = makeVault();
+    await insertSalienceMemoryWithNoveltyGate(deps, vault, makeRecord(first, "id-first"));
+    const next = makeRecord(second, "id-second");
+    expectInserted(await insertSalienceMemoryWithNoveltyGate(deps, vault, next), next.id);
   });
 
   it("keeps a changed value in the same slot apart from a semantic near-duplicate (#4212)", async () => {
@@ -1292,7 +1318,7 @@ describe("memory embedding activity log", () => {
     await insertSalienceMemoryWithNoveltyGate(
       deps,
       vault,
-      makeRecord("postgres is the database the user works with"),
+      makeRecord("The user prefers Postgres."),
     );
 
     const decisions = sink.events.filter((event) => event.op === "memory.capture.novelty-gate");
@@ -1306,7 +1332,7 @@ describe("memory embedding activity log", () => {
     expect(decisions[1]?.extra).toMatchObject({ neighborCount: 1 });
     // The scoping id and the memory body are the two things this line must never carry.
     expect(sink.lines().join("\n")).not.toContain("local-operator");
-    expect(sink.lines().join("\n")).not.toContain("postgres");
+    expect(sink.lines().join("\n").toLowerCase()).not.toContain("postgres");
 
     const persisted = expectActivityLogProof(
       "memory.capture.novelty-gate.line",

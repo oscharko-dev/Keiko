@@ -929,7 +929,7 @@ describe("memory learning passes", () => {
     expect(vaultOf(deps).getAccessStats([record.id]).get(record.id)).toEqual(before);
   });
 
-  it("counts a semantic confirmation only when it comes from a separate message", async () => {
+  it("counts a confirmation only when it comes from a separate message", async () => {
     const modelId = "text-embedding-3-large";
     const embedding = { ok: true, value: { vector: Float32Array.from([1, 0]), modelId } } as const;
     const sink = createBufferedServerLogSink();
@@ -955,7 +955,8 @@ describe("memory learning passes", () => {
     const original = writeTurn(
       deps,
       chat,
-      "I write Atlas in Rust. I program the Atlas application using the Rust language.",
+      // The same fact twice in one message, as the one same-fact rule proves it (#4698).
+      "I write Atlas in Rust. I write Atlas with Rust.",
     );
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
     const [record] = learned(deps, chat);
@@ -966,16 +967,22 @@ describe("memory learning passes", () => {
       vault.getAccessStats([record.id]).get(record.id)?.accessCount ?? 0;
     const afterOriginal = confirmations();
 
-    const repeat = writeTurn(deps, chat, "I develop Atlas using Rust.");
+    // A restatement the one same-fact rule proves (#4698); a reworded repeat is kept as a fact of
+    // its own, see memory-embedding.test.ts.
+    const repeat = writeTurn(deps, chat, "I write the Atlas in Rust.");
     expect(repeat.userId).not.toBe(original.userId);
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
 
     expect(learned(deps, chat).map((fact) => fact.id)).toEqual([record.id]);
     const novelty = sink.events.filter((event) => event.op === "memory.capture.novelty-gate");
-    expect(novelty.map((event) => event.extra?.outcome)).toEqual(["inserted", "merged", "merged"]);
+    // The restatements are settled as the same fact by the text rule before the novelty gate
+    // (#4698: similarity alone never merges), so only the first statement reaches it.
+    expect(novelty.map((event) => event.extra?.outcome)).toEqual(["inserted"]);
     expect([afterOriginal, confirmations()]).toEqual([0, 1]);
     const relations = sink.events.filter((event) => event.op === "memory.learn.relation");
-    expect(relations.map((event) => event.extra?.decision)).toEqual(["new", "merged", "confirmed"]);
+    // The repeat inside the first message adds nothing and counts nothing; only the separate one
+    // confirms.
+    expect(relations.map((event) => event.extra?.decision)).toEqual(["new", "confirmed"]);
   });
 
   it("does not count a confirmation again after a cursor failure and restart", async () => {

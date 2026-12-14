@@ -5,6 +5,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { statesOneFact } from "../memory-same-fact.js";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type { MemoryId, MemoryRecord, ProjectId } from "@oscharko-dev/keiko-contracts/memory";
@@ -113,5 +114,16 @@ describe("coding-context memory provider semantic floor (#4228)", () => {
     expect(outcome.omission).toBeUndefined();
     expect("semanticMinScore" in lastRequest()).toBe(false);
     expect("semanticById" in lastRequest()).toBe(false);
+  });
+
+  // #4698: the diversity vectors reach retrieval only together with the one same-fact rule.
+  it("passes the same-fact rule with the diversity vectors", async () => {
+    signalsMock.mockResolvedValue({
+      strengthById: new Map(),
+      embeddingById: new Map([["m-1" as unknown as MemoryId, Float32Array.from([1, 0])]]),
+    });
+    await runMemoryProvider(providerContext(), { queryText: "Which formatter?" });
+    expect(lastRequest().sameFact).toBe(statesOneFact);
+    expect(lastRequest().embeddingById?.size).toBe(1);
   });
 });

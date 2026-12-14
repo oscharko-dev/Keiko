@@ -130,7 +130,6 @@ import {
   conversationFusionMode,
   retrieveMemoryWithZeroBudget,
   semanticRetrievalGateForText,
-  type ConversationRetrievalSignals,
   retrievalRequestSignals,
 } from "./memory-retrieval-signals.js";
 import { memoriesUsedInAnswer } from "./memory-answer-use.js";
@@ -1540,14 +1539,6 @@ interface ChatMemoryRetrieval {
   readonly semanticFloor?: number;
 }
 
-// The retrieval request's signal fields. The semantic floor travels with the semantic scores it
-// judges and is absent without them, so the lexical fallback stays byte-identical.
-function retrievalSignalFields(
-  signals: ConversationRetrievalSignals,
-): Partial<Parameters<typeof retrieveMemoryContext>[0]> {
-  return retrievalRequestSignals(signals);
-}
-
 async function retrieveChatMemory(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -1578,7 +1569,7 @@ async function retrieveChatMemory(
       scopes,
       queryText: content,
       ...(budgetTokens !== undefined ? { budgetTokens } : {}),
-      ...retrievalSignalFields(signals),
+      ...retrievalRequestSignals(signals),
       fusion: conversationFusionMode(deps),
       // #4228: only memories the question is about. A profile fact the question names is
       // retrieved too and then leaves the profile for this answer (standingProfileWithout).

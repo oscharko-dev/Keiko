@@ -109,11 +109,6 @@ function inheritUse(
   else forgetPossible(run, key);
 }
 
-/**
- * Which memories each recent run used and how, with the scopes the run read them in. The first use
- * of a memory names how it came: a later recall of a start-context memory stays "start". A run
- * that is still live is never dropped for a newer one: only settled runs give way.
- */
 // The label names how the shown version came (#4698 review): the same version keeps its first path,
 // an edited one the path that delivered it.
 function shownUse(
@@ -123,6 +118,12 @@ function shownUse(
   return earlier.bodySha256 === delivered.bodySha256 ? earlier : delivered;
 }
 
+/**
+ * Which memories each recent run used and how, with the scopes the run read them in. A memory's
+ * label names how its shown version came: a later recall of the same start-context version stays
+ * "start", an edited version takes the path that delivered it. A run that is still live is never
+ * dropped for a newer one: only settled runs give way.
+ */
 export class CodingRunMemoryLedger {
   readonly #runs = new Map<string, RunMemoryUse>();
   /** Settled run ids in the order they settled; the oldest gives way first. */
