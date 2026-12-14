@@ -1744,12 +1744,18 @@ export class Gateway {
     this.reasoningHistory.join(source.reasoningHistory);
   }
 
-  private promptAdmission(route: RoutedCall, ids: CallIds): GatewayPromptAdmission {
+  // The call's clock (`callClock`) leaves out the time a caller held the call's sends, so a tool
+  // offer advertised to the call keeps the lifetime it had when the call was held (#4698 review).
+  private promptAdmission(
+    route: RoutedCall,
+    ids: CallIds,
+    callClock: Clock,
+  ): GatewayPromptAdmission {
     return new GatewayPromptAdmission({
       ...route,
       correlationId: ids.correlationId,
       log: this.log,
-      now: () => this.clock.now(),
+      now: () => callClock.now(),
       counter: this.promptCounter,
       calibration: this.promptCalibration,
       fetchImpl: this.fetchImpl,
@@ -1809,6 +1815,27 @@ export class Gateway {
     return { ...this.retryLabels(route, ids), announcer };
   }
 
+  // A buffered call's attempt state, on the call's own clock (`CallPause`), which every budget and
+  // tool offer of the call reads.
+  private bufferedAttempt(
+    route: RoutedCall,
+    request: GatewayCallRequest,
+    ids: CallIds,
+    requestId: string,
+  ): BufferedChatAttempt {
+    const pause = new CallPause(this.clock, request.sendGate);
+    return {
+      route,
+      adapter: this.adapterFor(requestId, route, ids.correlationId, pause.clock),
+      originalRequest: request,
+      promptAdmission: this.promptAdmission(route, ids, pause.clock),
+      correlationId: ids.correlationId,
+      pause,
+      announcer: callAnnouncer(request, this.retryLabels(route, ids)),
+      state: { request, attemptNumber: 0, discarded: emptyDiscardedUsage() },
+    };
+  }
+
   async chat(request: GatewayCallRequest): Promise<NormalizedResponse> {
     const route = this.routeForCall(request);
     request = this.prepareRequest(request, route.capability);
@@ -1817,16 +1844,7 @@ export class Gateway {
     bindParentCorrelation(this.parentCorrelations, ids);
     const start = this.clock.now();
     const elapsed = logTimer();
-    const attempt: BufferedChatAttempt = {
-      route,
-      adapter: this.adapterFor(requestId, route, ids.correlationId),
-      originalRequest: request,
-      promptAdmission: this.promptAdmission(route, ids),
-      correlationId: ids.correlationId,
-      pause: new CallPause(this.clock, request.sendGate),
-      announcer: callAnnouncer(request, this.retryLabels(route, ids)),
-      state: { request, attemptNumber: 0, discarded: emptyDiscardedUsage() },
-    };
+    const attempt = this.bufferedAttempt(route, request, ids, requestId);
     this.logCallStarted(ids, route, false, request, readsOverStream(route, attempt.adapter));
     let result;
     try {
@@ -2016,6 +2034,7 @@ export class Gateway {
       attempt.state.repair,
       attempt.state.request,
       state,
+      attempt.pause.clock,
     );
   }
 
@@ -2029,13 +2048,14 @@ export class Gateway {
     repair: GatewayToolCatalogError["repair"],
     request: GatewayCallRequest,
     state: RepairLogState,
+    callClock: Clock,
   ): void {
     if (repair === undefined) return;
     const profile = deriveContextProfileFromCapability(capability);
     const maxOutputTokens = request.maxOutputTokens ?? profile.reservedOutputTokens;
     const tools = createGatewayToolCatalogBridge(
       request,
-      (): number => this.clock.now(),
+      (): number => callClock.now(),
       withCorrelationId(this.log, correlationId),
       false,
     ).tools;
@@ -2194,7 +2214,7 @@ export class Gateway {
     const pause = new CallPause(this.clock, prepared.sendGate);
     const start = pause.clock.now();
     const elapsed = logTimer();
-    const adapter = this.adapterFor(ids.requestId, route, ids.correlationId);
+    const adapter = this.adapterFor(ids.requestId, route, ids.correlationId, pause.clock);
     const outageWindowMs = this.outageWindowMs(prepared);
     const announcer = callAnnouncer(prepared, this.retryLabels(route, ids));
     this.logCallStarted(ids, route, true, prepared, adapter.callStream !== undefined);
@@ -2222,7 +2242,7 @@ export class Gateway {
       adapter,
       admission,
       pause,
-      promptAdmission: this.promptAdmission(route, ids),
+      promptAdmission: this.promptAdmission(route, ids, pause.clock),
       outageWindowMs,
       outputRepair: {},
       attempts: {
@@ -2732,6 +2752,7 @@ export class Gateway {
         state.attempts.schemaRepair,
         request,
         repairState,
+        state.pause.clock,
       );
     };
   }
@@ -3244,7 +3265,12 @@ export class Gateway {
     return breaker;
   }
 
-  private adapterFor(requestId: string, route: RoutedCall, correlationId: string): ProviderAdapter {
+  private adapterFor(
+    requestId: string,
+    route: RoutedCall,
+    correlationId: string,
+    callClock: Clock,
+  ): ProviderAdapter {
     return (
       this.adapter ??
       new OpenAiAdapter({
@@ -3253,6 +3279,7 @@ export class Gateway {
         compatibilityMemoScope: route.compatibilityMemoScope,
         compatibilityCallScope: {},
         now: this.clock.now,
+        catalogNow: (): number => callClock.now(),
         fetchImpl: this.fetchImpl,
         log: this.log,
         logContext: { correlationId },
