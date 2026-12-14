@@ -3621,4 +3621,7 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   receipt is reported and never changes the delivered result.
 - The run-memory ledger settles at the orchestrator's terminal transition and forgets a run that
   leaves the run ledger. Memory text rides only the authenticated `GET /runs/:runId/memories`
-  channel (ADR-0141), never the snapshot, the SSE projection or the Activity Log.
+  channel (ADR-0141), never the snapshot, the SSE projection or the Activity Log. A recall's tool
+  row is projected at its one owner (`openCodeToolDetail`) with its state, question and closed
+  `memoryRecallCount` only, so a Forget, an edit or Memory switched off takes the text off the screen
+  everywhere; a server the run configured under the recall name keeps ordinary rows.

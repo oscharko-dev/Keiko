@@ -337,6 +337,11 @@ export interface CodingSafeActivityToolPresentation extends CodingSafeActivityTo
    */
   readonly addedLineCount?: number;
   readonly removedLineCount?: number;
+  /**
+   * How many memories a Keiko-managed MemoriaViva recall returned. Such a row carries no `output`:
+   * the recalled text is shown only through the run's revalidated Memory view (ADR-0141).
+   */
+  readonly memoryRecallCount?: number;
   /** A subagent call's agent name (the model's argument). Same rules as the detail texts. */
   readonly agentName?: CodingSafeActivityToolText;
   /** A subagent call's short task description. Same rules as the detail texts. */
@@ -1178,6 +1183,7 @@ export function isCodingSafeActivityToolPresentation(
     "failureCount",
     "addedLineCount",
     "removedLineCount",
+    "memoryRecallCount",
     "command",
     "input",
     "output",
@@ -1335,6 +1341,7 @@ function validPresentationCounts(value: Record<string, unknown>): boolean {
     "failureCount",
     "addedLineCount",
     "removedLineCount",
+    "memoryRecallCount",
   ].every((key) => {
     const count = value[key];
     return (

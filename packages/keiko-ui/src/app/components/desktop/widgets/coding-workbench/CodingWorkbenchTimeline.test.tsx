@@ -1153,6 +1153,36 @@ describe("CodingWorkbenchTimeline", () => {
     }
   });
 
+  // #4698 review: a managed recall row names how many memories came back, never their text.
+  it("names a managed recall's memory count and points to the run's Memory view", () => {
+    const feed = feedWithPresentedTools();
+    const recall = {
+      callId: "recall-1",
+      tool: "keiko-memory_memory.recall",
+      state: "succeeded" as const,
+      occurredAt: AT,
+      presentation: { memoryRecallCount: 3 },
+    };
+    const { container } = render(
+      <Timeline
+        active={false}
+        events={[]}
+        activity={activityLike({
+          ...feed,
+          turns: [{ turnId: "turn-recall", messages: [], tools: [recall], truncated: false }],
+        })}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    const group = container.querySelector<HTMLDetailsElement>(`.${styles.cmpToolGroup}`);
+    if (group !== null) fireEvent.click(group.querySelector("summary")!);
+    const row = container.querySelector("details:not([open])");
+    if (row !== null) fireEvent.click(row.querySelector("summary")!);
+    expect(
+      screen.getByText("Memories returned: 3. Their text is listed under Memories used."),
+    ).toBeInTheDocument();
+  });
+
   it("keeps each presented call visible with precise canonical facts", () => {
     const { container } = render(
       <Timeline

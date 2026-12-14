@@ -1058,6 +1058,7 @@ describe("production OpenCode backend composition", () => {
         close: () => Promise.resolve(),
       } as unknown as CodingKnowledgePods;
       const input = runInput(root);
+      let servers = [own(CODING_MEMORY_SERVER_NAME), own(CODING_KNOWLEDGE_SERVER_NAME)];
       const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
       const backend = createProductionOpenCodeBackend({
         ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
@@ -1065,7 +1066,7 @@ describe("production OpenCode backend composition", () => {
         codingMemoryRecall: recall,
         codingKnowledgePods: knowledgePods,
         mcpRelay: createMcpCredentialRelay(),
-        mcpServers: () => [own(CODING_MEMORY_SERVER_NAME), own(CODING_KNOWLEDGE_SERVER_NAME)],
+        mcpServers: () => servers,
       });
       const authority: CodingJiraRunAuthority = {
         runId: input.request.runId,
@@ -1084,6 +1085,8 @@ describe("production OpenCode backend composition", () => {
         CODING_MEMORY_SERVER_NAME,
         CODING_KNOWLEDGE_SERVER_NAME,
       ]);
+      // The person's own server keeps its ordinary tool rows (#4698 review).
+      expect(composed?.memoryRecallRows).toBe("configured");
       await run.dispose?.();
       expect(() =>
         backend.createRun({
@@ -1112,6 +1115,16 @@ describe("production OpenCode backend composition", () => {
         }),
       ).not.toThrow();
       expect(() => backend.refuseReservedServerNames?.(input.request)).not.toThrow();
+      // Without a server of the person's own under that name, the rows are Keiko's recall.
+      servers = [own(CODING_KNOWLEDGE_SERVER_NAME)];
+      const managedRunId = `${input.request.runId}-managed`;
+      const managed = backend.createRun({
+        ...input,
+        request: { ...input.request, runId: managedRunId, memoryRecall: { scopes: [], digest } },
+        jiraAuthority: { ...authority, runId: managedRunId },
+      });
+      expect(compose.mock.calls.at(-1)?.[0].memoryRecallRows).toBe("managed");
+      await managed.dispose?.();
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
