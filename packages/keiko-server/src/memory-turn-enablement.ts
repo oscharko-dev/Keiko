@@ -24,6 +24,7 @@ import {
 } from "./memory-attempt-refresh.js";
 import { logExplicitMemoryRemember } from "./memory-explicit-statement-log.js";
 import { guardedModelPort } from "./gateway-attempt-check.js";
+import { publicConversationMemoryResult } from "./memory-public-projection.js";
 
 interface MemoryTurn {
   readonly content: string;
@@ -147,7 +148,8 @@ export function memoryAsDelivered(
   // the last attempt went out with memory changes nothing about what this answer received.
   if (memoryWithdrawnFromTurn(memory))
     return { ...emptyMemoryResult(false), actions: memory.actions };
-  return memoryResultStillHeld(deps.memoryVault, memory);
+  // The rendered versions were the send boundaries' own: the answer carries what it shows only.
+  return publicConversationMemoryResult(memoryResultStillHeld(deps.memoryVault, memory));
 }
 
 /**
@@ -163,5 +165,5 @@ export async function answerMemoryResult(
 ): Promise<ConversationMemoryResultWire> {
   if (precomputed !== undefined) return memoryAsDelivered(deps, precomputed);
   if (memoryRequestForRecall(deps, memoryRequest) === undefined) return emptyMemoryResult(false);
-  return recall();
+  return publicConversationMemoryResult(await recall());
 }

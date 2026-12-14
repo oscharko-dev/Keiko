@@ -275,6 +275,9 @@ describe("handleMemoryRetrieveContext", () => {
     expect(block.memories[0]?.confidence).toBe(0.9);
     expect(block.memories[0]?.status).toBe("accepted");
     expect(block.memories[0]?.capturedAt).toBeGreaterThan(0);
+    // The rendered version is the send boundaries' own and never reaches a browser (#4698 review).
+    expect(block.memories[0]).not.toHaveProperty("bodySha256");
+    expect(block.memories[0]).not.toHaveProperty("earlierValueVersions");
     expect(block.text.length).toBeGreaterThan(0);
     expect(body.included).toHaveLength(1);
   });

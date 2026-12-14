@@ -2596,6 +2596,7 @@
     "keiko-server/memory-live-coding-session",
     "keiko-server/memory-maintenance-handlers",
     "keiko-server/memory-profile",
+    "keiko-server/memory-public-projection",
     "keiko-server/memory-record-builders",
     "keiko-server/memory-retention",
     "keiko-server/memory-retrieval-signals",

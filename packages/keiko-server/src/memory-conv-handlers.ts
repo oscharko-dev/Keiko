@@ -76,6 +76,7 @@ import {
   resolvePersistedMemoryAutonomyMode,
 } from "./memory-capture-policy.js";
 import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
+import { publicMemoryContextBlock } from "./memory-public-projection.js";
 import {
   buildConversationRetrievalSignals,
   conversationFusionMode,
@@ -358,7 +359,7 @@ export async function handleMemoryRetrieveContext(
   return {
     status: 200,
     body: deps.redactor({
-      contextBlock: result.contextBlock,
+      contextBlock: publicMemoryContextBlock(result.contextBlock),
       included: result.included,
       omitted: result.omitted,
       budget: result.budget,
