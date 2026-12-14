@@ -57,10 +57,22 @@ export function outlastingPauseHold(serverBoundMs: number): number {
 export type CodingRunPauseOutcome = "not-held" | "resumed" | "ended";
 export type CodingRunPauseCallKind = "model" | "tool" | "relay";
 
-/** The call standing at the gate, for the Activity Log only (body-free). */
+/**
+ * The header a busy answer hands a call its gate generation in, and its retry carries it back in
+ * (#4698 review); the generated plugin clients' one busy reader keeps it across attempts.
+ */
+export const CODING_CALL_GENERATION_HEADER = "x-keiko-call-generation";
+
+/** The call standing at the gate (body-free). */
 export interface CodingRunPauseCall {
   readonly kind: CodingRunPauseCallKind;
   readonly correlationId: string;
+  /**
+   * The generation a retried call carries from its first attempt's busy answer (#4698 review): a
+   * retry stays the call it was, so a replaced task's retry is ended like the first attempt, never
+   * admitted as its successor's work. Absent, the call is new.
+   */
+  readonly carriedGeneration?: number | undefined;
 }
 
 /** What the gate asks the run it guards; the run authority answers. */
@@ -85,6 +97,8 @@ export interface CodingRunPauseLifecycleProbe {
 
 /** One call standing at a run's pause gate, from before its body is read until it may go on. */
 export interface CodingRunPausePass {
+  /** The call's generation at the gate: what a busy answer hands back for the call's retry. */
+  readonly generation: number;
   /**
    * Resolves once the call holds a place at the gate, before its body is read: at once, unless the
    * paused run already parks its bound of calls; then the call waits, unread, until a place frees
@@ -192,7 +206,7 @@ export class CodingRunPauseGate {
     state: CodingRunPauseState,
     call: CodingRunPauseCall,
   ): CodingRunPausePass {
-    const entry = (this.#entries += 1);
+    const entry = this.entryOf(call.carriedGeneration);
     // A call that entered before a replacement took the run over belongs to the replaced task:
     // it never resumes, whatever the run does next.
     const superseded = (): boolean => entry <= this.#supersededBelow;
@@ -201,7 +215,14 @@ export class CodingRunPauseGate {
       holds: () => !superseded() && state.holds(),
       resumed: () => !superseded() && state.resumed(),
     };
-    return this.pass(runId, own, call, superseded);
+    return this.pass(runId, own, call, superseded, entry);
+  }
+
+  // A retry keeps the generation its first attempt entered with. One the gate never handed out
+  // proves nothing and is retired at once (fail closed): generation 0 is below every mark.
+  private entryOf(carried: number | undefined): number {
+    if (carried === undefined) return (this.#entries += 1);
+    return Number.isSafeInteger(carried) && carried >= 1 && carried <= this.#entries ? carried : 0;
   }
 
   /** The mark of every call that entered so far; `supersede(mark)` ends those calls. */
@@ -220,6 +241,7 @@ export class CodingRunPauseGate {
     state: CodingRunPauseState,
     call: CodingRunPauseCall,
     superseded: () => boolean,
+    generation: number,
   ): CodingRunPausePass {
     // Once the caller saw the hold, the call met the pause even if Resume came before `wait`: it
     // then goes through its ordinary admission again, never on what it read before the pause. Its
@@ -234,6 +256,7 @@ export class CodingRunPauseGate {
       this.#lifecycle.release(lane);
     };
     return {
+      generation,
       release,
       queued: () => !main.held && !lane.held && !main.released,
       ready: async (signal, probe): Promise<boolean> => {

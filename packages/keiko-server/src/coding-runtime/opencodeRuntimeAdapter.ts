@@ -2061,7 +2061,7 @@ function governedPermissionSource(version: "v1" | "v2" = "v1"): readonly string[
     // A file edit asks no one here in any mode: its change review (the editor's Apply/Reject, which
     // the mode policy requires before any write) is its one human approval (owner decision,
     // 2026-09-26; ADR-0124 D6).
-    "async function askForGovernedPermission(args, context, approvalProof) {",
+    "async function askForGovernedPermission(args, context, approvalProof, assertOpen) {",
     "  const mode = process.env.KEIKO_CODING_MODE;",
     "  let request;",
     '  if (mode === "governed-assist" && action === "verification") request = verificationPermission(args, approvalProof);',
@@ -2096,7 +2096,7 @@ function v2GovernedAskSource(): readonly string[] {
     "  const body = JSON.stringify({ action: 'permission-request', runId, actionId: seed, properties: { id, sessionID: context.sessionID, permission: governedPermission, patterns: request.patterns, always: [], metadata } });",
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    `  const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(outlastingPauseHold(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS))}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });`,
+    `  const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(outlastingPauseHold(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS))}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body }, assertOpen);`,
     // A pause that ended without Resume answers 410 with a closed code (#4698 review): the ask ends
     // as an interruption, never as an invalid refusal result.
     '  if (response.status === 410) throw new Error("keiko-run-pause-ended");',
@@ -2155,7 +2155,7 @@ function toolSourceFormat(
     statusGuard: "  if (!validCanonicalEnvelope(value)) return false;",
     identity: `    args = JSON.parse(JSON.stringify(args)); const identity = await captureInvocationIdentity(context, ${String(nativeCodeMode)});`,
     approval: [
-      "    const refusal = await askForGovernedPermission(args, context, approvalProof);",
+      `    const refusal = await askForGovernedPermission(args, context, approvalProof, () => assertInvocationOpen(context, ${String(nativeCodeMode)}));`,
       "    if (refusal !== undefined) return refusal;",
     ],
     assertOpen: [`    assertInvocationOpen(context, ${String(nativeCodeMode)});`],
@@ -2266,7 +2266,7 @@ function toolSource(
     "    try {",
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    '      const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body });',
+    `      const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: \`Bearer \${capability}\`, "Content-Type": "application/json" }, body }${version === "v2" ? `, () => assertInvocationOpen(context, ${String(nativeCodeMode)})` : ""});`,
     '      if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     '      if (!response.ok || response.type === "opaqueredirect" || response.body === null) throw new Error("keiko-tool-denied");',
     "      const reader = response.body.getReader();",

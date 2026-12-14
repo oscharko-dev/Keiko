@@ -36,9 +36,13 @@ describe("generated calls to Keiko's tool facade", () => {
       expect(call).toContain("timeout: false");
       expect(call).toMatch(/signal/u);
     }
-    // The shared reader passes those options through as they are, and no call bypasses it.
+    // The shared reader passes those options through as they are, a retry's included (it only adds
+    // the generation header to the caller's own options), and no call bypasses it.
     const reader = facadeFetchSource().join("\n");
-    expect(reader).toContain("await fetch(endpoint, init)");
+    expect(reader).toContain("let attempt = init;");
+    expect(reader).toContain("await fetch(endpoint, attempt)");
+    expect(reader).toContain("attempt = { ...init, headers: { ...init.headers,");
+    expect(reader.match(/attempt =/gu)).toHaveLength(2);
     for (const source of generatedSources()) {
       expect(source.split(reader).join("")).not.toMatch(/await fetch\(endpoint/u);
     }

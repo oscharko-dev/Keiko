@@ -511,7 +511,12 @@ call at the gateway, a governed tool call at the tool facade, and every relayed 
 while the run is paused at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls hold a place there, and one
 more waits for a place with its body unread. The gate never answers busy, so no model or policy
 reads its bound as a denial; the generated plugin clients read any other busy answer (429) through
-one shared reader that waits its `Retry-After` and asks again.
+one shared reader that waits its `Retry-After` and asks again. A retry is the same call: the busy
+answer hands the call its gate generation (`x-keiko-call-generation`), the reader carries it into
+every retry, and the gate places the retry under that generation, so a replaced task's retry that
+arrives after the replacement took over is ended like its first attempt; a generation the gate
+never handed out is retired. The reader sends a retry only while the caller's signal is open and,
+for a V2 governed tool and its ask, while the invocation is still open.
 A held model call gives its gateway slot back while it waits, takes one again when it may go on
 (in arrival order as slots free, never answered busy), and passes the whole admission again (run,
 live gateway profile, continuation route). A pause that begins while a model call is already in

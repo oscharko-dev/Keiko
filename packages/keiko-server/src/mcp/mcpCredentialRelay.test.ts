@@ -33,6 +33,7 @@ import {
 
 // A run that is never paused: every exchange passes its gate at once.
 const RUNNING: McpRelayPauseEntry = () => ({
+  generation: 1,
   ready: () => Promise.resolve(true),
   queued: () => false,
   wait: () => Promise.resolve("not-held"),

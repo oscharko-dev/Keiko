@@ -75,6 +75,37 @@ describe("CodingRunPauseGate", () => {
     expect(gate.places).toBe(0);
   });
 
+  // #4698 review: a busy retry carries its first attempt's generation, so a replaced task's retry
+  // that arrives after the replacement took over is ended like its first attempt, never admitted
+  // as the successor's work. A generation the gate never handed out is retired (fail closed).
+  it("ends a retry that carries a superseded generation, however late it arrives", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    run.set("running");
+    const first = gate.enter("run-00001", run.state, CALL);
+    await expect(first.wait(new AbortController().signal)).resolves.toBe("not-held");
+    gate.supersede(gate.mark());
+    const retry = gate.enter("run-00001", run.state, {
+      ...CALL,
+      carriedGeneration: first.generation,
+    });
+    expect(retry.generation).toBe(first.generation);
+    await expect(retry.wait(new AbortController().signal)).resolves.toBe("ended");
+    const successor = gate.enter("run-00001", run.state, CALL);
+    expect(successor.generation).toBeGreaterThan(first.generation);
+    await expect(successor.wait(new AbortController().signal)).resolves.toBe("not-held");
+    const live = gate.enter("run-00001", run.state, {
+      ...CALL,
+      carriedGeneration: successor.generation,
+    });
+    await expect(live.wait(new AbortController().signal)).resolves.toBe("not-held");
+    for (const forged of [0, -1, 1.5, successor.generation + 1, Number.MAX_SAFE_INTEGER + 1]) {
+      const pass = gate.enter("run-00001", run.state, { ...CALL, carriedGeneration: forged });
+      await expect(pass.wait(new AbortController().signal)).resolves.toBe("ended");
+    }
+    expect(gate.places).toBe(0);
+  });
+
   it("holds a paused run's call until Resume and records the hold body-free", async () => {
     vi.useFakeTimers({ now: 1_000 });
     const sink = createBufferedServerLogSink();

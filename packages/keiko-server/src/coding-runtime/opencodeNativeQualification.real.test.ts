@@ -137,6 +137,7 @@ import {
 
 // The relay fixtures' runs are never paused: every exchange passes the run's gate at once.
 const NEVER_PAUSED: McpRelayPauseEntry = () => ({
+  generation: 1,
   ready: () => Promise.resolve(true),
   queued: () => false,
   wait: () => Promise.resolve("not-held"),
