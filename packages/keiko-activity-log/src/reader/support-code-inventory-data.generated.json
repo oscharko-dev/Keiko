@@ -3467,6 +3467,7 @@
     "keiko-ui/app/components/desktop/widgets/cards/workspaceWatchRecovery",
     "keiko-ui/app/components/desktop/widgets/chatReferenceFingerprint",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingHistoryPanel",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingRunContextNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingTaskForkNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingTaskSessionBar",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchAgentToggle",

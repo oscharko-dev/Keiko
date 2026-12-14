@@ -95,6 +95,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.importError": "The task could not be imported. Try again.",
   "codingWorkbench.history.completedNotice":
     "This task is completed. Your next message reopens it and continues this conversation.",
+  "codingWorkbench.runContext.freshSession.previous-session-not-kept":
+    "This run started a fresh session because Keiko could not keep the previous run's session. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.runtime-changed":
+    "This run started a fresh session because the coding runtime or model changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.workspace-changed":
+    "This run started a fresh session because the workspace changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.previous-session-unusable":
+    "This run started a fresh session because the previous run's session could not be reopened. It continues from the task's history, and every change in the workspace stays.",
   "codingWorkbench.history.importedNotice":
     "“{title}” was imported from a file. Your next message continues it as a new task that keeps this conversation and does not change “{title}”.",
   "codingWorkbench.history.finish": "Complete task",

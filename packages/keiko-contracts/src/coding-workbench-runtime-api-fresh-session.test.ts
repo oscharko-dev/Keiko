@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import {
+  CODING_WORKBENCH_FRESH_SESSION_REASONS,
+  validateCodingWorkbenchRuntimeSnapshot,
+} from "./coding-workbench-runtime-api.js";
+
+function snapshot(extra: Record<string, unknown>): Record<string, unknown> {
+  return {
+    schemaVersion: "1",
+    state: "running",
+    revision: 1,
+    updatedAt: "2026-12-14T00:00:00.000Z",
+    runId: "run-1",
+    ...extra,
+  };
+}
+
+// Lab 2026-12-14: a follow-up that started a fresh session says why, as one closed class.
+describe("runtime snapshot fresh-session reason", () => {
+  it.each(CODING_WORKBENCH_FRESH_SESSION_REASONS)("accepts %s", (reason) => {
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot(snapshot({ freshSessionReason: reason })).ok,
+    ).toBe(true);
+  });
+
+  it("accepts a snapshot without one", () => {
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot({})).ok).toBe(true);
+  });
+
+  it.each(["no-retained-state", "", 1, null, "Previous-Session-Not-Kept"])(
+    "refuses a reason outside the closed vocabulary (%s)",
+    (reason) => {
+      const result = validateCodingWorkbenchRuntimeSnapshot(
+        snapshot({ freshSessionReason: reason }),
+      );
+      expect(result.ok).toBe(false);
+    },
+  );
+});

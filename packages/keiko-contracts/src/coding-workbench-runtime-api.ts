@@ -1557,6 +1557,21 @@ export type CodingWorkbenchStartupMemoryWaitReason =
   (typeof CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)[number];
 
 /**
+ * Why a run that asked to continue its task's runtime session started a fresh one instead: the
+ * task's Coding History is its context, and every change in the workspace stays. A closed,
+ * content-free class of the server's continuity reason; absent when the session continued, when
+ * nothing was asked, or when retention is switched off by configuration.
+ */
+export const CODING_WORKBENCH_FRESH_SESSION_REASONS = [
+  "previous-session-not-kept",
+  "runtime-changed",
+  "workspace-changed",
+  "previous-session-unusable",
+] as const;
+export type CodingWorkbenchFreshSessionReason =
+  (typeof CODING_WORKBENCH_FRESH_SESSION_REASONS)[number];
+
+/**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
  */
@@ -1567,6 +1582,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly updatedAt: string;
   /** Present only on the owning paired browser's status read for its pending admission. */
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
+  /** Set when the run asked to continue its task's session and started a fresh one instead. */
+  readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -2156,6 +2173,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "revision",
   "updatedAt",
   "startupMemoryWait",
+  "freshSessionReason",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2180,18 +2198,29 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "conversationId",
 ] as const;
 
-export function validateCodingWorkbenchRuntimeSnapshot(
-  value: unknown,
-): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeSnapshot> {
-  if (!isRecord(value)) return invalid("runtime snapshot must be an object");
-  const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
-  validateSnapshotFields(value, errors);
+/** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
+function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
   if (
     value.startupMemoryWait !== undefined &&
     !isOneOf(value.startupMemoryWait, CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)
   ) {
     errors.push("startupMemoryWait is invalid");
   }
+  if (
+    value.freshSessionReason !== undefined &&
+    !isOneOf(value.freshSessionReason, CODING_WORKBENCH_FRESH_SESSION_REASONS)
+  ) {
+    errors.push("freshSessionReason is invalid");
+  }
+}
+
+export function validateCodingWorkbenchRuntimeSnapshot(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeSnapshot> {
+  if (!isRecord(value)) return invalid("runtime snapshot must be an object");
+  const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
+  validateSnapshotFields(value, errors);
+  validateSnapshotReasons(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   validateContextUsage(value.contextUsage, errors);

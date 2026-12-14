@@ -33,6 +33,7 @@ import { CodingTaskSessionBar, CodingTaskTranscript } from "./CodingTaskSessionB
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
+import { FreshSessionNotice, freshSessionReasonOnDisplay } from "./CodingRunContextNotice";
 import {
   CodingWorkbenchDeliveryReview,
   approvalHelpKey,
@@ -2748,6 +2749,7 @@ function WorkbenchColumns(
             completed={completedTaskTitle(history, runIsActive)}
             onCancel={history.cancelFork}
           />
+          <FreshSessionNotice reason={freshSessionReasonOnDisplay(state.run.value, shownTaskId)} />
           <CodingWorkbenchIssueIntake
             state={issueIntake.state}
             onCancel={issueIntake.cancel}
