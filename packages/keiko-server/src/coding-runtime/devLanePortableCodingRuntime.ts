@@ -357,7 +357,10 @@ function preferredSupervisor(
   return complete ?? admitted[0];
 }
 
-function reportDiscoveryFailure(input: DevLaneOpenCodeDiscoveryInput, error: unknown): void {
+function reportDiscoveryFailure(
+  input: Pick<DevLaneOpenCodeDiscoveryInput, "diagnostics" | "correlationId">,
+  error: unknown,
+): void {
   emitServerDiagnostic(
     input.diagnostics,
     serverDiagnosticFromError({
@@ -470,7 +473,7 @@ export interface NpmLanePackageJudgement {
   readonly signedPin: OpenCodeRuntimeVersionPin | undefined;
   /** The key whose signature held, taken from the bytes that were verified. */
   readonly signedKeyId?: string | undefined;
-  /** The digest of the approval document whose signature held. */
+  /** The SHA-256 of the approval file's bytes whose signature held. */
   readonly approvalSha256?: string | undefined;
   /**
    * Whether the copy's payload was verified. A copy ranked below the one that runs is never read
@@ -512,7 +515,7 @@ function approvedCandidate(
   try {
     return { input, nearness, admitted: npmLaneApprovalForPackage(input) };
   } catch (error) {
-    reportJudgementFailure(input, error);
+    reportDiscoveryFailure(input, error);
     return { input, nearness, admitted: undefined };
   }
 }
@@ -553,22 +556,9 @@ function verifiedCandidate(candidate: ApprovedCandidate): NpmLanePackageJudgemen
     );
     return { discovery, ...identity, verified: true };
   } catch (error) {
-    reportJudgementFailure(input, error);
+    reportDiscoveryFailure(input, error);
     return { discovery: refused("payload-tampered"), ...identity, verified: true };
   }
-}
-
-function reportJudgementFailure(input: NpmLanePackageJudgementInput, error: unknown): void {
-  emitServerDiagnostic(
-    input.diagnostics,
-    serverDiagnosticFromError({
-      correlationId: input.correlationId ?? randomUUID(),
-      operation: "coding.runtime.discover",
-      source: "coding.runtime.discovery",
-      error,
-      redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-    }),
-  );
 }
 
 function candidateVersion(candidate: ApprovedCandidate): string {

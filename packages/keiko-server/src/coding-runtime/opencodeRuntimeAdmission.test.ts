@@ -7,6 +7,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -403,10 +404,15 @@ describe("owner-signed OpenCode runtime admission", () => {
         keyId: signer.key.keyId,
       }),
     ]);
-    for (const line of lines) {
-      const { approvalSha256 } = line as { readonly approvalSha256?: unknown };
-      expect(approvalSha256).toMatch(/^[a-f0-9]{64}$/u);
-    }
+    // The digest of each installed file's exact bytes, as `sha256sum` reports it.
+    const fileDigests = [nestedApproval, join(target.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE)]
+      .map((path) => createHash("sha256").update(readFileSync(path)).digest("hex"))
+      .sort();
+    expect(
+      lines
+        .map((line) => String((line as { readonly approvalSha256?: unknown }).approvalSha256))
+        .sort(),
+    ).toEqual(fileDigests);
   });
 
   it("keeps a signed version approved only while the latest discovery verifies its package", () => {

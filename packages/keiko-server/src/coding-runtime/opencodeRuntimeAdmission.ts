@@ -295,6 +295,17 @@ export interface OpenCodeRuntimeAdmissionInput {
  * script reuses it for its optional key diagnostic, so both follow the same file-shape rules.
  */
 export function readOpenCodeRuntimeApprovalDocument(path: string): unknown {
+  return readOpenCodeRuntimeApprovalFile(path)?.document;
+}
+
+/**
+ * {@link readOpenCodeRuntimeApprovalDocument} with the SHA-256 of the exact bytes it parsed: the
+ * approval's identity in the Activity Log, which an operator reproduces with `sha256sum` on the
+ * installed file.
+ */
+export function readOpenCodeRuntimeApprovalFile(
+  path: string,
+): { readonly document: unknown; readonly sha256: string } | undefined {
   let descriptor: number;
   try {
     // No link is followed, and the bound is enforced on the bytes actually read.
@@ -316,7 +327,11 @@ export function readOpenCodeRuntimeApprovalDocument(path: string): unknown {
     if (length > OPENCODE_RUNTIME_APPROVAL_MAX_BYTES) {
       throw new TypeError("runtime approval exceeds its bound");
     }
-    return JSON.parse(buffer.subarray(0, length).toString("utf8")) as unknown;
+    const bytes = buffer.subarray(0, length);
+    return {
+      document: JSON.parse(bytes.toString("utf8")) as unknown,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
   } finally {
     closeSync(descriptor);
   }
@@ -324,15 +339,15 @@ export function readOpenCodeRuntimeApprovalDocument(path: string): unknown {
 
 type ApprovalDocument =
   | { readonly kind: "absent" }
-  | { readonly kind: "read"; readonly document: unknown }
+  | { readonly kind: "read"; readonly document: unknown; readonly sha256: string }
   | { readonly kind: "unreadable" };
 
 function approvalDocument(input: OpenCodeRuntimeAdmissionInput): ApprovalDocument {
   try {
-    const document = readOpenCodeRuntimeApprovalDocument(
+    const read = readOpenCodeRuntimeApprovalFile(
       join(input.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE),
     );
-    return document === undefined ? { kind: "absent" } : { kind: "read", document };
+    return read === undefined ? { kind: "absent" } : { kind: "read", ...read };
   } catch (error) {
     // A link, an oversized file or text that is not JSON approves nothing. Why it could not be
     // read is evidence of its own; the refusal line follows.
@@ -365,12 +380,7 @@ export function verifyOpenCodeRuntimeApprovalDocument(
   document: unknown,
   trustedKeys: readonly OpenCodeRuntimeApprovalTrustedKey[],
 ):
-  | {
-      readonly ok: true;
-      readonly body: OpenCodeRuntimeApprovalBody;
-      readonly keyId: string;
-      readonly approvalSha256: string;
-    }
+  | { readonly ok: true; readonly body: OpenCodeRuntimeApprovalBody; readonly keyId: string }
   | { readonly ok: false; readonly reason: OpenCodeRuntimeAdmissionRefusal } {
   const claimed = recordOf(document, ["approval", "trust"]);
   if (claimed !== undefined && parseOpenCodeRuntimeApprovalBody(claimed.approval) === undefined) {
@@ -381,12 +391,7 @@ export function verifyOpenCodeRuntimeApprovalDocument(
   const body = parseOpenCodeRuntimeApprovalBody(trust.approval);
   return body === undefined
     ? { ok: false, reason: "approval-malformed" }
-    : {
-        ok: true,
-        body,
-        keyId: trust.keyId,
-        approvalSha256: createHash("sha256").update(JSON.stringify(document)).digest("hex"),
-      };
+    : { ok: true, body, keyId: trust.keyId };
 }
 
 function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): VerifiedBody {
@@ -405,7 +410,7 @@ export interface NpmLanePackageApproval {
   readonly signedPin?: OpenCodeRuntimeVersionPin | undefined;
   /** The trusted key whose signature held, from the very bytes that were verified. */
   readonly signedKeyId?: string | undefined;
-  /** The digest of the approval document whose signature held. */
+  /** The SHA-256 of the approval file's bytes whose signature held. */
   readonly approvalSha256?: string | undefined;
   /** Why an approval file the package carried does not hold (it is also logged). */
   readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
@@ -432,7 +437,8 @@ export function npmLaneApprovalForPackage(
     recordAdmission(input.log, input.correlationId, verified.reason);
     return { approval: input.compiled, approvalRefusal: verified.reason };
   }
-  const { body, keyId, approvalSha256 } = verified;
+  const { body, keyId } = verified;
+  const approvalSha256 = read.kind === "read" ? read.sha256 : undefined;
   const compiledPin = openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION);
   return {
     approval: {

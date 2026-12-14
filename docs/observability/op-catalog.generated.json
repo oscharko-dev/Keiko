@@ -144863,7 +144863,7 @@
     {
       "op": "coding-runtime.signed-runtime-admission",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:343",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:358",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145280,14 +145280,7 @@
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:365",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "coding.runtime.discover",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:566",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:368",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

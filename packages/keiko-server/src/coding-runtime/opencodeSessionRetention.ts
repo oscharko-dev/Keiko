@@ -977,6 +977,8 @@ function editDatabase<Value>(path: string, edit: (database: DatabaseSync) => Val
 
 /** Whether the classified rows of an edited copy are ones a retain would refuse. */
 function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boolean {
+  // Contract equivalence only chooses the table classes that judge the rows; which runtime an entry
+  // belongs to is decided by `retainedUnderRuntime` alone.
   const contractVersion = openCodeContractVersion(manifest.runtimeVersion);
   const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, contractVersion)
     ? OPENCODE_PERSISTENCE_TABLE_CLASSES[contractVersion]
