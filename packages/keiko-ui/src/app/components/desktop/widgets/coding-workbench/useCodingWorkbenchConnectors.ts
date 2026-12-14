@@ -124,8 +124,8 @@ function administrationChange(
   setAdministrationPodId: (podId: string | undefined) => void,
 ): (enabled: boolean) => void {
   return (enabled) => {
-    if (!enabled) setAdministrationPodId(undefined);
-    else if (admitsNewPick(list, jiraPodId ?? null)) setAdministrationPodId(jiraPodId);
+    if (!enabled || admitsNewPick(list, jiraPodId ?? null))
+      setAdministrationPodId(enabled ? jiraPodId : undefined);
   };
 }
 
