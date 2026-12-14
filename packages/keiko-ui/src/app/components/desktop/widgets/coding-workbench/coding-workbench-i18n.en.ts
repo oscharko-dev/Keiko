@@ -1786,10 +1786,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.memories.help":
     "This run used these MemoriaViva memories. Change or forget one in MemoriaViva.",
   "codingWorkbench.memories.summaryPartial": "Memories used ({count}+)",
-  "codingWorkbench.memories.partial":
-    "The run used more memories than this list keeps; these are the first {count}.",
-  "codingWorkbench.memories.unavailable": "Keiko can no longer list the memories this run used.",
-  "codingWorkbench.memories.unlisted": "This run used memories that this list cannot show.",
+  "codingWorkbench.memories.partial": "{count} confirmed. The list may be incomplete.",
+  "codingWorkbench.memories.unavailable": "Keiko cannot tell whether this run used memories.",
+  "codingWorkbench.memories.unlisted":
+    "This run may have used memories that this list cannot show.",
+  "codingWorkbench.memories.noneListed": "No memory used by this run is listed now.",
   "codingWorkbench.memories.summaryChecking": "Memories used",
   "codingWorkbench.memories.checking": "Checking which memories this run used…",
   "codingWorkbench.memories.withdrawn":

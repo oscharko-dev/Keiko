@@ -199,7 +199,8 @@ describe("useCodingWorkbenchRunMemories", () => {
   });
 
   // The line an unknown use shows is confirmed like a list, so it never expires from view.
-  it("keeps confirming an unknown use, so its line stays shown", async () => {
+  // #4698 review: a settled run's unknown use is a stable status, not an excerpt to keep fresh.
+  it("reads a settled run's unknown use again only on its signals, and keeps its line shown", async () => {
     vi.useFakeTimers();
     try {
       fetchMock.mockResolvedValue({ session: "active", memories: [], unavailable: true });
@@ -207,13 +208,11 @@ describe("useCodingWorkbenchRunMemories", () => {
         useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
       );
       await vi.waitFor(() => expect(result.current.unavailable).toBe(true));
-      for (let pause = 0; pause < 3; pause += 1) {
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS);
-        });
-      }
-      expect(fetchMock).toHaveBeenCalledTimes(4);
-      expect(result.current.unavailable).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_FRESH_MS * 3);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.current).toMatchObject({ unavailable: true, checking: false });
     } finally {
       fetchMock.mockReset();
       vi.useRealTimers();
@@ -602,5 +601,95 @@ describe("useCodingWorkbenchRunMemories", () => {
     await waitFor(() =>
       expect(result.current).toMatchObject({ memories: [RECALLED], withdrawn: true }),
     );
+  });
+
+  // #4698 review threads 4916725589, 4916725612, 4916732234, 4913719663.
+  it("ends the withdrawal notice once a complete list shows the memory again", async () => {
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
+    );
+    await waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [] });
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    await waitFor(() => expect(result.current).toMatchObject({ memories: [], withdrawn: true }));
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ memories: [PRETTIER], withdrawn: false }),
+    );
+  });
+
+  it("does not poll a live run while the window is unpaired", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValue({ session: "unpaired" });
+      renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "running|", live: true }),
+      );
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS * 3);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides excerpts at once when a page returns after their deadline, before any read answers", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
+      );
+      await waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+      // A frozen background tab: the clock moved past the deadline, no timer ran.
+      vi.setSystemTime(Date.now() + RUN_MEMORIES_FRESH_MS + 1);
+      fetchMock.mockReturnValueOnce(new Promise(() => undefined));
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(result.current).toMatchObject({ memories: [], checking: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a neutral checking status when a live run's status line fails to refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [], unavailable: true });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "running|", live: true }),
+      );
+      await vi.waitFor(() => expect(result.current.unavailable).toBe(true));
+      fetchMock.mockRejectedValueOnce(new Error("network down"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS);
+      });
+      // Not the empty view of a run that used no memory.
+      expect(result.current).toMatchObject({ unavailable: false, checking: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a later complete list against the entries a cut list showed", async () => {
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER], partial: true });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "succeeded|" }),
+    );
+    await waitFor(() => expect(result.current.partial).toBe(true));
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [] });
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    await waitFor(() => expect(result.current).toMatchObject({ memories: [], withdrawn: true }));
   });
 });
