@@ -516,7 +516,9 @@ answer hands the call its gate generation (`x-keiko-call-generation`), the reade
 every retry, and the gate places the retry under that generation, so a replaced task's retry that
 arrives after the replacement took over is ended like its first attempt; a generation the gate
 never handed out is retired. The reader sends a retry only while the caller's signal is open and,
-for a V2 governed tool and its ask, while the invocation is still open.
+for a V2 governed tool and its ask, while the invocation is still open. Because a retry is the same
+call, a busy answer is not a tool outcome: the tool facade settles no Workbench row for it, and the
+call's one terminal outcome comes from the attempt that is answered (or from the run's end).
 A held model call gives its gateway slot back while it waits, takes one again when it may go on
 (in arrival order as slots free, never answered busy), and passes the whole admission again (run,
 live gateway profile, continuation route). A pause that begins while a model call is already in

@@ -7775,12 +7775,13 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
-  it("settles facade busy and rejected calls as failed", async () => {
+  it("leaves a busy call open for its retry and settles a rejected call as failed", async () => {
     const activity = activityRecorder();
     const facade: CodingToolFacade = {
       execute: vi
         .fn()
         .mockResolvedValueOnce({ status: "busy", evidence: [] })
+        .mockResolvedValueOnce({ status: "completed", evidence: [] })
         .mockRejectedValueOnce(new Error("facade-rejected")),
     };
     const fixture = await startBridgeFixture(facade, undefined, {
@@ -7794,6 +7795,14 @@ describe("private OpenCode tool bridge", () => {
           body: toolBody("call_busy"),
         }),
       ).resolves.toMatchObject({ status: 429 });
+      expect(activity.settlements).toEqual([]);
+      await expect(
+        fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: toolBody("call_busy"),
+        }),
+      ).resolves.toMatchObject({ status: 200 });
       await expect(
         fixture.runtime.toolBridge.handle({
           method: "POST",
@@ -7801,8 +7810,9 @@ describe("private OpenCode tool bridge", () => {
           body: toolBody("call_rejected"),
         }),
       ).resolves.toMatchObject({ status: 502 });
+      // Every call gets exactly one terminal outcome: the busy attempt adds none of its own.
       expect(activity.settlements).toEqual([
-        expect.objectContaining({ actionId: "tool:call_busy", state: "failed" }),
+        expect.objectContaining({ actionId: "tool:call_busy", state: "succeeded" }),
         expect.objectContaining({ actionId: "tool:call_rejected", state: "failed" }),
       ]);
     } finally {

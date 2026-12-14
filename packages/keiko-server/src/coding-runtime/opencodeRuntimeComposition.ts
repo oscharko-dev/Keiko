@@ -6421,10 +6421,9 @@ function responseForToolResult(
 ): { readonly status: number; readonly body: string } {
   const actionId = service.request?.actionId;
   const presentation = bridgeServicePresentation(service, result);
-  if (result.status === "busy") {
-    settleSafeTool(deps.settleTool, actionId, "failed", presentation, service.delegateStarted);
-    return { status: 429, body: "" };
-  }
+  // A busy answer is an admission refusal the plugin retries with the same action id, not a tool
+  // outcome: settling the row here would close it before the retry settles it again (#4698).
+  if (result.status === "busy") return { status: 429, body: "" };
   settleSafeTool(
     deps.settleTool,
     actionId,
