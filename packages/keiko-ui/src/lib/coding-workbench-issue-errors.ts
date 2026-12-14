@@ -1,7 +1,9 @@
 import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRunSelectionField,
 } from "@oscharko-dev/keiko-contracts";
+import { CODING_WORKBENCH_RUN_SELECTION_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 const ISSUE_FAILURES: ReadonlySet<string> = new Set([
   "invalid-reference",
@@ -41,6 +43,16 @@ export function runtimeModelRefusal(value: unknown): CodingWorkbenchModelRefusal
   return reason === "model-context-window-insufficient" || reason === "model-verification-pending"
     ? reason
     : undefined;
+}
+
+/** Only the closed selection-field vocabulary (#4698) can cross the browser's boundary. */
+export function runtimeWidenedSelectionField(
+  value: unknown,
+): CodingWorkbenchRunSelectionField | undefined {
+  if (typeof value !== "object" || value === null || !("widenedSelectionField" in value))
+    return undefined;
+  const field = value.widenedSelectionField;
+  return CODING_WORKBENCH_RUN_SELECTION_FIELDS.find((known) => known === field);
 }
 
 export function runtimeIssueFailure(

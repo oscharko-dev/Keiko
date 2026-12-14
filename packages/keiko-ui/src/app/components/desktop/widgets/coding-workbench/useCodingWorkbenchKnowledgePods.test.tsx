@@ -78,7 +78,7 @@ describe("Knowledge Pods for the next Coding run", () => {
     ]);
   });
 
-  it("starts with none, sends what is switched on, and drops a Pod that stops being ready", () => {
+  it("starts with none and sends every Pod shown switched on, ready or not", () => {
     const { result, rerender } = renderHook(() => useCodingWorkbenchKnowledgePods());
     expect(result.current.knowledgeScopes).toBeUndefined();
     act(() => {
@@ -87,20 +87,31 @@ describe("Knowledge Pods for the next Coding run", () => {
       result.current.menu.onToggle("capsule:fresh", true);
     });
     expect(result.current.menu.selected).toEqual(["capsule:specs", "capsule-set:all"]);
+    expect(result.current.menu.held).toEqual(["capsule:fresh"]);
+    // The held Pod goes to the server too, which refuses the start while it is unavailable.
     expect(result.current.knowledgeScopes).toEqual([
       { kind: "capsule", capsuleId: "specs" },
       { kind: "capsule-set", capsuleSetId: "all" },
+      { kind: "capsule", capsuleId: "fresh" },
     ]);
     act(() => {
       result.current.menu.onToggle("capsule-set:all", false);
+      result.current.menu.onToggle("capsule:fresh", false);
     });
     expect(result.current.knowledgeScopes).toEqual([{ kind: "capsule", capsuleId: "specs" }]);
+    // A Pod that stops being ready stays switched on and stays in the request.
     mocks.catalog = { ...mocks.catalog, capsules: [capsule("specs", "stale")] };
     rerender();
-    expect(result.current.knowledgeScopes).toBeUndefined();
+    expect(result.current.menu.held).toEqual(["capsule:specs"]);
+    expect(result.current.knowledgeScopes).toEqual([{ kind: "capsule", capsuleId: "specs" }]);
+    // An unreadable catalog never drops the person's picks from the request.
     mocks.catalog = { ...mocks.catalog, capsules: [capsule("specs")], loadError: new Error("x") };
     rerender();
     expect(result.current.menu.failed).toBe(true);
+    expect(result.current.knowledgeScopes).toEqual([{ kind: "capsule", capsuleId: "specs" }]);
+    // Only a Pod deleted from a catalog that was read leaves the request.
+    mocks.catalog = { ...mocks.catalog, capsules: [], loadError: null };
+    rerender();
     expect(result.current.knowledgeScopes).toBeUndefined();
   });
 
@@ -193,7 +204,7 @@ describe("Knowledge Pods for the next Coding run", () => {
     rerender();
     expect(result.current.menu.selected).toHaveLength(15);
     expect(result.current.menu.held).toEqual(["capsule:p0"]);
-    expect(result.current.knowledgeScopes).toHaveLength(15);
+    expect(result.current.knowledgeScopes).toHaveLength(16);
     act(() => {
       result.current.menu.onToggle("capsule:spare", true);
     });

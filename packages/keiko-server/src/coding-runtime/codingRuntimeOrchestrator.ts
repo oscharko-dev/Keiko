@@ -58,7 +58,8 @@ import {
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeStartRequest,
-  parseCodingWorkbenchRuntimeRetryRequest,
+  resolveCodingWorkbenchRuntimeRetryRequest,
+  codingWorkbenchRunStartSelection,
   parseCodingWorkbenchRuntimeStopRequest,
   parseCodingWorkbenchRuntimeTakeoverRequest,
   type CodingWorkbenchCommand,
@@ -2850,15 +2851,32 @@ export class CodingRuntimeOrchestrator {
       if (statesNoExpectedWorkspace(input)) {
         return this.refuseStartScope({ gap: "expected-workspace-missing" }, correlationId);
       }
-      if (!parseCodingWorkbenchRuntimeRetryRequest(input).ok) return this.fail("invalid-intent");
       const prior = this.deps.snapshots.get(runId);
-      if (!isAcknowledgedRecovery(prior)) return this.fail("invalid-intent");
+      if (!isAcknowledgedRecovery(prior) || prior.startSelectionUnreadable === true)
+        return this.fail("invalid-intent");
+      // The Retry starts from what its predecessor was admitted with; the body may only narrow it.
+      const resolved = resolveCodingWorkbenchRuntimeRetryRequest(input, prior.startSelection);
+      if (!resolved.ok) {
+        return resolved.kind === "selection-widened"
+          ? {
+              ok: false,
+              failureCode: "retry-selection-widened",
+              widenedSelectionField: resolved.field,
+            }
+          : this.fail("invalid-intent");
+      }
       const workspace = this.snapshotWorkspace(prior);
       if (workspace === undefined)
         return this.refuseStartScope({ gap: "workspace-proof-changed" }, correlationId);
       const current = this.current();
       if (current !== undefined && current.runId !== runId) return this.fail("active-run-conflict");
-      return this.startClaimedRetry(prior, input, workspace, correlationId, preparePrevious);
+      return this.startClaimedRetry(
+        prior,
+        resolved.value,
+        workspace,
+        correlationId,
+        preparePrevious,
+      );
     });
   }
 
@@ -6656,6 +6674,7 @@ export class CodingRuntimeOrchestrator {
       provenanceDigest: DIGEST(`${launch.adapterKind}:${launch.executablePath}`),
       patchByteCount: 0,
       modelRequestCount: 0,
+      startSelection: codingWorkbenchRunStartSelection(request),
       ...(issue.issueBinding === undefined ? {} : { issueBinding: issue.issueBinding }),
       ...(issue.issueContextBinding === undefined
         ? {}

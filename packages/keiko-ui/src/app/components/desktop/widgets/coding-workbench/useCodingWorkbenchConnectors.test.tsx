@@ -87,6 +87,40 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(result.current.connectorScopes).toBeUndefined();
   });
 
+  // R6 (#4698): a recovered run's frozen selection fills the menu, so its Retry states it.
+  it("fills the menu from a recovered run's selection, keeping its grant while the list loads", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    act(() => {
+      result.current.seed({
+        projectMemory: { enabled: false },
+        jiraPodId: READY_POD,
+        githubPodId: null,
+        knowledgeScopes: [{ kind: "capsule", capsuleId: "specs" }],
+        connectorScopes: ["issue-tracker.admin"],
+        mcpServers: ["wiki"],
+      });
+    });
+    await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
+    expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+    expect(result.current.mcpServers).toEqual(["wiki"]);
+    expect(result.current.knowledgeScopes).toEqual([{ kind: "capsule", capsuleId: "specs" }]);
+    act(() => {
+      result.current.seed({
+        projectMemory: { enabled: true },
+        jiraPodId: null,
+        githubPodId: null,
+        knowledgeScopes: [],
+        connectorScopes: [],
+        mcpServers: "all-enabled",
+      });
+    });
+    expect(result.current.jiraPodId).toBeUndefined();
+    expect(result.current.connectorScopes).toBeUndefined();
+    expect(result.current.mcpServers).toBeUndefined();
+    expect(result.current.knowledgeScopes).toBeUndefined();
+  });
+
   it("never restores an administration opt-in after the selected Pod lost readiness", async () => {
     let pods = [pod(READY_POD, "Acme Jira")];
     const list = vi.fn(() => Promise.resolve(pods));

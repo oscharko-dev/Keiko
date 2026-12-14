@@ -420,7 +420,9 @@ describe("restart restoration (AC1)", () => {
   // 2026-12-14 lab: a reload while a run worked in its worktree reported the bound workspace
   // `recovery-required`, and the Workbench showed two false errors over a healthy run.
   describe("a pointer onto a workspace a live run holds", () => {
-    function runHolds(workspaceId: string): (write: { readonly workspaceId?: string }) => void {
+    function runHolds(
+      workspaceId: string,
+    ): (write: { readonly kind: string; readonly workspaceId?: string }) => void {
       return (write) => {
         if (write.workspaceId === workspaceId) {
           throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");

@@ -470,6 +470,48 @@ describe("CodingRuntimeSnapshotStore", () => {
 });
 
 describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
+  // R6 (#4698): the consent a run was admitted with survives the store and every transition.
+  it("keeps a run's frozen start selection through transitions", () => {
+    const s = store();
+    const startSelection = {
+      projectMemory: { enabled: false },
+      jiraPodId: null,
+      githubPodId: null,
+      knowledgeScopes: [],
+      connectorScopes: [],
+      mcpServers: ["docs"],
+    } as const;
+    s.create({ ...snapshot(), startSelection });
+    s.transition("run-1", { state: "running", revision: 2, updatedAt: at });
+
+    expect(s.get("run-1")?.startSelection).toEqual(startSelection);
+    expect(s.get("run-1")).not.toHaveProperty("startSelectionUnreadable");
+  });
+
+  it("keeps a row with an unreadable selection readable, marked so its Retry is refused", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const s = createCodingRuntimeSnapshotStore(db);
+    s.create({
+      ...snapshot(),
+      startSelection: {
+        projectMemory: { enabled: true },
+        jiraPodId: null,
+        githubPodId: null,
+        knowledgeScopes: [],
+        connectorScopes: [],
+        mcpServers: "all-enabled",
+      },
+    });
+    db.prepare(
+      "UPDATE coding_runtime_snapshots SET start_selection = ? WHERE run_id = 'run-1'",
+    ).run(JSON.stringify({ projectMemory: { enabled: true }, taskIntent: "smuggled" }));
+
+    expect(s.get("run-1")).toMatchObject({ runId: "run-1", startSelectionUnreadable: true });
+    expect(s.get("run-1")).not.toHaveProperty("startSelection");
+    expect(s.listAll().map((row) => row.runId)).toEqual(["run-1"]);
+  });
+
   // #2386 regression: "paused" is a persistable lifecycle state. The store's own state allowlist
   // silently rejected it (throw → opaque 400 at the route), so a green contract-level state
   // machine still could not pause a real run.

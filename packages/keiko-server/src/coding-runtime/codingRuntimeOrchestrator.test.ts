@@ -1049,8 +1049,23 @@ const start = {
   expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT },
 } as const;
 // A retry states the person's Project Memory choice like the composer does (the contract requires it).
-function withMemoryChoice<T extends object>(input: T): T & { projectMemory: { enabled: boolean } } {
-  return { projectMemory: { enabled: true }, ...input };
+// A Workbench Retry states its whole selection (R6, #4698): nothing means something by absence.
+const RETRY_SELECTION = {
+  projectMemory: { enabled: true },
+  jiraPodId: null,
+  githubPodId: null,
+  knowledgeScopes: [],
+  connectorScopes: [],
+  mcpServers: "all-enabled",
+} as const;
+type RetrySelection = {
+  readonly [K in keyof typeof RETRY_SELECTION]: unknown;
+};
+function withMemoryChoice<T extends object>(
+  input: T,
+  selection: Partial<RetrySelection> = {},
+): T & { selection: RetrySelection } {
+  return { selection: { ...RETRY_SELECTION, ...selection }, ...input };
 }
 const ISSUE_REF = "https://github.com/oscharko-dev/Keiko/issues/3385";
 const ISSUE_TITLE = "Start a Code task from a GitHub issue";
@@ -4355,7 +4370,6 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(
       await f.orchestrator.retry("run-1", {
         ...start,
-        projectMemory: { enabled: true },
         requestId: "request-2",
         expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT, branch: "main" },
       }),
@@ -6203,24 +6217,164 @@ describe("CodingRuntimeOrchestrator", () => {
   });
 
   // A retry starts a fresh run; without the person's stated memory choice it would read as enabled.
-  it("refuses a retry that does not state the Project Memory choice, and honours one that is off", async () => {
-    const f = fixture();
-    await f.orchestrator.start(start);
-    await f.orchestrator.startupReconcile();
-    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
-    expect(await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" })).toEqual({
-      ok: false,
-      failureCode: "invalid-intent",
+  // R6 (#4698): a Retry starts from what its predecessor was admitted with. The macOS functional
+  // red was a capacity-waiting Retry whose body carried no memory choice: it must pass both ways.
+  describe("a recovery Retry and its predecessor's frozen start selection", () => {
+    async function acknowledgedRecovery(
+      first: typeof start & Record<string, unknown> = start,
+    ): Promise<ReturnType<typeof fixture>> {
+      const f = fixture();
+      await f.orchestrator.start(first);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      return f;
+    }
+
+    it("freezes the admitted selection on the run, every field stated", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+      expect(f.rows.get("run-1")?.startSelection).toEqual({
+        ...RETRY_SELECTION,
+        projectMemory: { enabled: false },
+      });
+      expect(f.orchestrator.snapshot()).toMatchObject({
+        startSelection: { projectMemory: { enabled: false }, mcpServers: "all-enabled" },
+      });
+      // The Workbench freezes a run's root only under the workspace the server bound it to.
+      const workspaceId = f.rows.get("run-1")?.workspaceId;
+      expect(workspaceId).toEqual(expect.any(String));
+      expect(f.orchestrator.snapshot().workspaceId).toBe(workspaceId);
     });
-    await f.orchestrator.retry("run-1", {
-      ...start,
-      requestId: "request-3",
-      projectMemory: { enabled: false },
+
+    it("inherits the predecessor's whole selection when the body states none", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+
+      const retried = await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+
+      expect(successfulSnapshot(retried).runId).toBe("run-2");
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectMemoryEnabled: false }),
+      );
+      expect(f.launchResolver.resolve.mock.lastCall?.[0]).not.toHaveProperty("memoryRecallScopes");
+      expect(f.rows.get("run-2")?.startSelection).toMatchObject({
+        projectMemory: { enabled: false },
+      });
     });
-    expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
-      expect.objectContaining({ projectMemoryEnabled: false }),
-    );
-    expect(f.launchResolver.resolve.mock.lastCall?.[0]).not.toHaveProperty("memoryRecallScopes");
+
+    it("keeps a memory-off run's memory off when the Workbench's Retry states it", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+
+      await f.orchestrator.retry(
+        "run-1",
+        withMemoryChoice(
+          { ...start, requestId: "request-2" },
+          { projectMemory: { enabled: false } },
+        ),
+      );
+
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectMemoryEnabled: false }),
+      );
+    });
+
+    it("lets the selection narrow: memory off and one MCP server after a default run", async () => {
+      const f = await acknowledgedRecovery();
+
+      const retried = await f.orchestrator.retry(
+        "run-1",
+        withMemoryChoice(
+          { ...start, requestId: "request-2" },
+          { projectMemory: { enabled: false }, mcpServers: [] },
+        ),
+      );
+
+      expect(successfulSnapshot(retried).runId).toBe("run-2");
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectMemoryEnabled: false }),
+      );
+      expect(f.rows.get("run-2")?.startSelection).toMatchObject({ mcpServers: [] });
+    });
+
+    it("refuses a selection that widens the snapshot and names the field", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+
+      expect(
+        await f.orchestrator.retry(
+          "run-1",
+          withMemoryChoice(
+            { ...start, requestId: "request-2" },
+            { projectMemory: { enabled: true } },
+          ),
+        ),
+      ).toEqual({
+        ok: false,
+        failureCode: "retry-selection-widened",
+        widenedSelectionField: "projectMemory",
+      });
+      expect(f.rows.get("run-2")).toBeUndefined();
+    });
+
+    it("refuses a Knowledge scope the run was not admitted with", async () => {
+      const f = await acknowledgedRecovery();
+
+      expect(
+        await f.orchestrator.retry(
+          "run-1",
+          withMemoryChoice(
+            { ...start, requestId: "request-2" },
+            { knowledgeScopes: [{ kind: "capsule", capsuleId: "capsule-1" }] },
+          ),
+        ),
+      ).toEqual({
+        ok: false,
+        failureCode: "retry-selection-widened",
+        widenedSelectionField: "knowledgeScopes",
+      });
+    });
+
+    it("never reads a separate selection field on a Retry", async () => {
+      const f = await acknowledgedRecovery();
+
+      expect(
+        await f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "request-2",
+          projectMemory: { enabled: false },
+        }),
+      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+    });
+
+    it("refuses a Retry of a predecessor whose frozen selection is unreadable", async () => {
+      const f = await acknowledgedRecovery();
+      const prior = f.rows.get("run-1");
+      if (prior === undefined) throw new Error("expected the predecessor row");
+      const { startSelection: _dropped, ...rest } = prior;
+      f.rows.set("run-1", { ...rest, startSelectionUnreadable: true });
+
+      expect(
+        await f.orchestrator.retry("run-1", withMemoryChoice({ ...start, requestId: "request-2" })),
+      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+    });
+
+    it("requires a stated selection for a predecessor without a frozen one", async () => {
+      const f = await acknowledgedRecovery();
+      const legacy = f.rows.get("run-1");
+      if (legacy === undefined) throw new Error("expected the predecessor row");
+      const { startSelection: _dropped, ...withoutSelection } = legacy;
+      f.rows.set("run-1", withoutSelection);
+
+      expect(await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" })).toEqual({
+        ok: false,
+        failureCode: "invalid-intent",
+      });
+      expect(
+        successfulSnapshot(
+          await f.orchestrator.retry(
+            "run-1",
+            withMemoryChoice({ ...start, requestId: "request-3" }),
+          ),
+        ).runId,
+      ).toBe("run-2");
+    });
   });
 
   it("keeps a stop-failure recovery slot addressable until acknowledgement and fresh retry", async () => {
@@ -6302,7 +6456,7 @@ describe("CodingRuntimeOrchestrator", () => {
 
     const retry = f.orchestrator.retry(
       "run-1",
-      { ...start, projectMemory: { enabled: true }, requestId: "retry-abandoned" },
+      { ...start, requestId: "retry-abandoned" },
       undefined,
       client.signal,
     );
@@ -6323,7 +6477,6 @@ describe("CodingRuntimeOrchestrator", () => {
 
     const next = await f.orchestrator.retry("run-1", {
       ...start,
-      projectMemory: { enabled: true },
       requestId: "retry-again",
     });
     expect(successfulSnapshot(next).runId).toBe("run-2");
@@ -6346,7 +6499,6 @@ describe("CodingRuntimeOrchestrator", () => {
 
     const retry = f.orchestrator.retry("run-1", {
       ...start,
-      projectMemory: { enabled: true },
       requestId: "retry-lost-release",
     });
     try {
@@ -6393,7 +6545,6 @@ describe("CodingRuntimeOrchestrator", () => {
     });
     const retry = f.orchestrator.retry("run-1", {
       ...start,
-      projectMemory: { enabled: true },
       requestId: "retry-during-shutdown",
     });
     const pending = await Promise.race([waiting.promise, retry.then(() => undefined)]);
@@ -6575,7 +6726,6 @@ describe("CodingRuntimeOrchestrator", () => {
       await expect(
         f.orchestrator.retry("run-1", {
           ...start,
-          projectMemory: { enabled: true },
           requestId: "retry-in-b",
           expectedWorkspace: { root: rootB },
         }),
@@ -6588,7 +6738,6 @@ describe("CodingRuntimeOrchestrator", () => {
       const retried = successfulSnapshot(
         await f.orchestrator.retry("run-1", {
           ...start,
-          projectMemory: { enabled: true },
           requestId: "retry-in-a",
           expectedWorkspace: { root: rootA },
         }),
@@ -9129,7 +9278,7 @@ describe("issue-bound runs (#3385)", () => {
     const caller = new AbortController();
     const retry = f.orchestrator.retry(
       "run-1",
-      { ...start, projectMemory: { enabled: true }, requestId: "cancel-issue-retry" },
+      { ...start, requestId: "cancel-issue-retry" },
       undefined,
       caller.signal,
     );
@@ -9146,7 +9295,6 @@ describe("issue-bound runs (#3385)", () => {
     }
     const next = await f.orchestrator.retry("run-1", {
       ...start,
-      projectMemory: { enabled: true },
       requestId: "retry-after-issue-cancel",
     });
     expect(successfulSnapshot(next).issueBinding).toEqual(ISSUE_BINDING);
@@ -9322,7 +9470,6 @@ describe("issue-bound runs (#3385)", () => {
         });
         const retry = f.orchestrator.retry("run-1", {
           ...start,
-          projectMemory: { enabled: true },
           requestId: "shutdown-issue-retry",
         });
         const entered = await Promise.race([
@@ -10640,7 +10787,6 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
           ? f.orchestrator.start({ ...start, requestId })
           : f.orchestrator.retry("start-run-1", {
               ...start,
-              projectMemory: { enabled: true },
               requestId,
             });
       failNext = true;

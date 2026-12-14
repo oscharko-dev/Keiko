@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type {
   CodingWorkbenchConnectorScope,
   CodingWorkbenchKnowledgeScope,
+  CodingWorkbenchRunStartSelection,
 } from "@oscharko-dev/keiko-contracts";
 
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
@@ -17,6 +18,7 @@ import { useCodingWorkbenchKnowledgePods } from "./useCodingWorkbenchKnowledgePo
 function useGitHubRunSelection(): {
   readonly menu: NonNullable<ConnectorsMenuProps["github"]>;
   readonly reload: () => void;
+  readonly seed: (podId: string | null) => void;
 } {
   const catalog = useGitHubPodsCatalog(false);
   const [picked, setPicked] = useState<string>();
@@ -31,24 +33,65 @@ function useGitHubRunSelection(): {
       onChange: (podId) => setPicked(podId ?? undefined),
     },
     reload: catalog.reload,
+    seed: (podId): void => {
+      setPicked(podId ?? undefined);
+    },
   };
 }
 
 /** The next start's explicit Jira administration grant, cleared once its Pod stops being ready. */
 function useJiraAdministration(
-  failed: boolean,
+  { failed, loading }: { readonly failed: boolean; readonly loading: boolean },
   jiraPodId: string | undefined,
 ): readonly [boolean, (podId: string | undefined) => void] {
   const [administrationPodId, setAdministrationPodId] = useState<string>();
   // Clear the next-start selection permanently when readiness is lost; this does not revoke a run.
+  // A catalog still loading has proven nothing yet, so a grant filled from a recovered run's
+  // selection waits for it instead of being dropped before its Pod could be listed.
   useEffect(() => {
-    if (administrationPodId !== undefined && (failed || administrationPodId !== jiraPodId))
+    if (
+      !loading &&
+      administrationPodId !== undefined &&
+      (failed || administrationPodId !== jiraPodId)
+    )
       setAdministrationPodId(undefined);
-  }, [administrationPodId, failed, jiraPodId]);
+  }, [administrationPodId, failed, loading, jiraPodId]);
   return [
     !failed && jiraPodId !== undefined && administrationPodId === jiraPodId,
     setAdministrationPodId,
   ];
+}
+
+/** The Pod a frozen selection granted Jira administration for, if it did. */
+function administrationPodOf(selection: CodingWorkbenchRunStartSelection): string | undefined {
+  return selection.connectorScopes.includes("issue-tracker.admin")
+    ? (selection.jiraPodId ?? undefined)
+    : undefined;
+}
+
+interface ConnectorSetters {
+  readonly setPicked: (podId: string) => void;
+  readonly setAdministrationPodId: (podId: string | undefined) => void;
+  readonly github: { readonly seed: (podId: string | null) => void };
+  readonly knowledge: {
+    readonly seed: (scopes: readonly CodingWorkbenchKnowledgeScope[]) => void;
+  };
+  readonly setMcpServers: (servers: readonly string[] | undefined) => void;
+}
+
+/** Fills every connector control from a recovered run's frozen selection (#4698). */
+function selectionSeeder(
+  setters: ConnectorSetters,
+): (selection: CodingWorkbenchRunStartSelection) => void {
+  return (selection) => {
+    setters.setPicked(selection.jiraPodId ?? "");
+    setters.setAdministrationPodId(administrationPodOf(selection));
+    setters.github.seed(selection.githubPodId);
+    setters.knowledge.seed(selection.knowledgeScopes);
+    setters.setMcpServers(
+      selection.mcpServers === "all-enabled" ? undefined : selection.mcpServers,
+    );
+  };
 }
 
 /** What the composer's connector menu shows and changes; the window owns the selection. */
@@ -83,6 +126,11 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
   readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   readonly connectorScopes: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly mcpServers: readonly string[] | undefined;
+  /**
+   * Fills the menu with a recovered run's frozen selection (#4698), so the composer shows what its
+   * Retry uses; the person may then narrow it before retrying.
+   */
+  readonly seed: (selection: CodingWorkbenchRunStartSelection) => void;
 } {
   const servers = useMcpServerChoices();
   const catalog = usePodChoices(list, true);
@@ -92,7 +140,7 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
   const [mcpServers, setMcpServers] = useState<readonly string[] | undefined>(undefined);
   const jiraPodId = catalog.pods.some((pod) => pod.id === picked && pod.ready) ? picked : undefined;
   const [jiraAdministrationEnabled, setAdministrationPodId] = useJiraAdministration(
-    catalog.failed,
+    catalog,
     jiraPodId,
   );
   return {
@@ -122,5 +170,6 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
     knowledgeScopes: knowledge.knowledgeScopes,
     connectorScopes: jiraAdministrationEnabled ? ["issue-tracker.admin"] : undefined,
     mcpServers,
+    seed: selectionSeeder({ setPicked, setAdministrationPodId, github, knowledge, setMcpServers }),
   };
 }

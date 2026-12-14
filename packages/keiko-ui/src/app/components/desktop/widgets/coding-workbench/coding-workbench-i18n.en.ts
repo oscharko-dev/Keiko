@@ -1846,6 +1846,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Nothing was started ({code}). A selected Knowledge Pod is no longer available. Open the Pods menu to refresh it or remove it from this task, then start again.",
   "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
     "Nothing was started ({code}). This coding runtime cannot read Knowledge Pods. Remove the Pods from this task or choose a runtime that supports them, then start again.",
+  "codingWorkbench.alert.startRefusedRetryWidened":
+    "Nothing was started ({code}). This Retry would use more than the interrupted run had: {field}. A Retry can only keep or remove what that run used, so remove it or start a new task.",
+  "codingWorkbench.runSelectionField.projectMemory": "Project Memory",
+  "codingWorkbench.runSelectionField.jiraPodId": "Jira Pod",
+  "codingWorkbench.runSelectionField.githubPodId": "GitHub Pod",
+  "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
+  "codingWorkbench.runSelectionField.connectorScopes": "Jira administration",
+  "codingWorkbench.runSelectionField.mcpServers": "MCP servers",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Nothing was started ({code}). An MCP server selected for this task uses a name Keiko keeps for its own tools (keiko-memory, keiko-knowledge, keiko-github). Rename that server in Settings, then start again.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":

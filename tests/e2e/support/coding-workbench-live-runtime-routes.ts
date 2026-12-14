@@ -433,6 +433,11 @@ async function handleApprovalCommand(route: Route, fixture: RuntimeFixtureState)
   return true;
 }
 
+function retryIntentOf(value: unknown): ReturnType<typeof parseCodingWorkbenchRuntimeStartRequest> {
+  const parsed = parseCodingWorkbenchRuntimeRetryRequest(value);
+  return parsed.ok ? { ok: true, value: parsed.value.request } : parsed;
+}
+
 async function handleRecoveryCommand(
   route: Route,
   pathname: string,
@@ -452,7 +457,8 @@ async function handleRecoveryCommand(
     return true;
   }
   if (!pathname.endsWith(`/${FIXTURE_RUN_ID}/retry`)) return false;
-  const retry = await parsedRequest(route, parseCodingWorkbenchRuntimeRetryRequest, fixture);
+  // A Retry body is the start's intent plus its stated selection; the fixture reads the intent.
+  const retry = await parsedRequest(route, retryIntentOf, fixture);
   if (retry !== null && fixture.recoveryAcknowledged) {
     fixture.recoveryAcknowledged = false;
     await transition(route, fixture, "running");

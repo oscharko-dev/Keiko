@@ -732,7 +732,14 @@ async function assertRetainedRetrySuccessor(
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
-    projectMemory: { enabled: true },
+    selection: {
+      projectMemory: { enabled: true },
+      jiraPodId: null,
+      githubPodId: null,
+      knowledgeScopes: [],
+      connectorScopes: [],
+      mcpServers: "all-enabled",
+    },
     expectedWorkspace: { root: state.root },
   });
   if (!result.ok || result.snapshot.runId === undefined) throw new Error(JSON.stringify(result));
@@ -801,7 +808,14 @@ async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<Exclusive
   const first = prior.retry(RETIRED_LOCAL_RUN, {
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
-    projectMemory: { enabled: true },
+    selection: {
+      projectMemory: { enabled: true },
+      jiraPodId: null,
+      githubPodId: null,
+      knowledgeScopes: [],
+      connectorScopes: [],
+      mcpServers: "all-enabled",
+    },
     expectedWorkspace: { root },
     requestId: "retry-first",
   });
@@ -818,7 +832,14 @@ async function assertRetryAdmissionIsExclusive(fixture: ExclusiveRetryFixture): 
   const duplicate = await fixture.prior.retry(RETIRED_LOCAL_RUN, {
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
-    projectMemory: { enabled: true },
+    selection: {
+      projectMemory: { enabled: true },
+      jiraPodId: null,
+      githubPodId: null,
+      knowledgeScopes: [],
+      connectorScopes: [],
+      mcpServers: "all-enabled",
+    },
     expectedWorkspace: { root: fixture.root },
     requestId: "retry-duplicate",
   });

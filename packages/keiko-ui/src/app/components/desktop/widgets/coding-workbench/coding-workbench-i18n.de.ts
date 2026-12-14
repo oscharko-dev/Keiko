@@ -1912,6 +1912,14 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Es wurde nichts gestartet ({code}). Ein ausgewählter Knowledge Pod ist nicht mehr verfügbar. Aktualisiere ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
   "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
     "Es wurde nichts gestartet ({code}). Diese Coding-Runtime kann keine Knowledge Pods lesen. Entferne die Pods aus dieser Aufgabe oder wähle eine Runtime, die sie unterstützt, und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedRetryWidened":
+    "Nichts wurde gestartet ({code}). Dieser erneute Versuch würde mehr verwenden, als der unterbrochene Lauf hatte: {field}. Ein erneuter Versuch kann nur behalten oder entfernen, was dieser Lauf verwendet hat. Entferne es oder starte eine neue Aufgabe.",
+  "codingWorkbench.runSelectionField.projectMemory": "Project Memory",
+  "codingWorkbench.runSelectionField.jiraPodId": "Jira Pod",
+  "codingWorkbench.runSelectionField.githubPodId": "GitHub Pod",
+  "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
+  "codingWorkbench.runSelectionField.connectorScopes": "Jira-Administration",
+  "codingWorkbench.runSelectionField.mcpServers": "MCP-Server",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server trägt einen Namen, den Keiko für eigene Werkzeuge nutzt (keiko-memory, keiko-knowledge, keiko-github). Benenne diesen Server in den Einstellungen um und starte dann erneut.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":

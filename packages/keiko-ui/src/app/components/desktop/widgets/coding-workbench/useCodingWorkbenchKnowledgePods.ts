@@ -54,6 +54,13 @@ function knowledgePodChoice(
   };
 }
 
+/** The picker key of one Knowledge scope: the inverse of `knowledgeScopesOf`. */
+function knowledgePodKeyOf(scope: CodingWorkbenchKnowledgeScope): string {
+  return scope.kind === "capsule-set"
+    ? `${CAPSULE_SET}${scope.capsuleSetId}`
+    : `${CAPSULE}${scope.capsuleId}`;
+}
+
 /** The start request's selection for the switched-on Pods; an unknown key adds nothing. */
 export function knowledgeScopesOf(
   selected: readonly string[],
@@ -68,15 +75,22 @@ export function knowledgeScopesOf(
 
 /**
  * The Knowledge Pods the human switches on for the next run, none by default. Like the Jira and
- * GitHub Pods, the selection lives only in this window and a Pod is read only while it is listed as
- * ready, so a Pod that was removed or is re-indexing never rides along unseen. A chosen Pod that is
- * unavailable for a moment stays chosen, shown switched on and counted against the limit, so its
- * return can never push the selection past what a run reads; switching it off frees its place.
+ * GitHub Pods, the selection lives only in this window. A chosen Pod that is unavailable for a
+ * moment stays chosen, shown switched on and counted against the limit, so its return can never
+ * push the selection past what a run reads; switching it off frees its place.
+ *
+ * The request carries every Pod the controls show switched on, ready or not, and every pick while
+ * the catalog cannot be read: the server's start admission is the one place that judges a Pod, and
+ * it refuses a start whose Pod is unavailable (`knowledge-pod-unavailable`) instead of letting the
+ * run go on without a Pod the person sees switched on (#4698). Only a Pod deleted from a catalog
+ * that was read is dropped, because the controls no longer show it.
  */
 export function useCodingWorkbenchKnowledgePods(): {
   readonly menu: KnowledgePodSelectionMenu;
   readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   readonly reload: () => void;
+  /** Shows exactly these Pods switched on: a recovered run's frozen selection (#4698). */
+  readonly seed: (scopes: readonly CodingWorkbenchKnowledgeScope[]) => void;
 } {
   const catalog = useKnowledgeCatalog(NO_BOUND_SCOPES);
   const [picked, setPicked] = useState<readonly string[]>([]);
@@ -86,6 +100,7 @@ export function useCodingWorkbenchKnowledgePods(): {
   const listed = failed ? [] : picked.filter((key) => pods.some((pod) => pod.id === key));
   const selected = listed.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
   const held = listed.filter((key) => !selected.includes(key));
+  const requested = failed ? picked : listed;
   return {
     menu: {
       pods,
@@ -109,7 +124,10 @@ export function useCodingWorkbenchKnowledgePods(): {
         });
       },
     },
-    knowledgeScopes: selected.length === 0 ? undefined : knowledgeScopesOf(selected),
+    knowledgeScopes: requested.length === 0 ? undefined : knowledgeScopesOf(requested),
     reload: catalog.refreshOnPickerOpen,
+    seed: (scopes): void => {
+      setPicked(scopes.map(knowledgePodKeyOf));
+    },
   };
 }

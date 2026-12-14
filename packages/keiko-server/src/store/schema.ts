@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 97;
+export const SCHEMA_VERSION = 98;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3831,6 +3831,13 @@ export const MIGRATIONS: readonly Migration[] = [
     apply: backfillCodingRunWorkspaceIds,
   },
   { version: 97, sql: V97_SQL, rebuildsReferencedTable: true },
+  {
+    version: 98,
+    // #4698 R6: the consent a run was admitted with (Project Memory, Pods, scopes, MCP servers),
+    // frozen at admission so a recovery Retry inherits it. Rows written before stay NULL.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN start_selection TEXT
+      CHECK (start_selection IS NULL OR (json_valid(start_selection) AND length(start_selection) <= 65536));`,
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

@@ -577,7 +577,8 @@ describe("createRunBoundMutation", () => {
 });
 
 describe("createRetryMutation", () => {
-  it("states the composer's memory and Pod selection exactly like a start", async () => {
+  // R6 (#4698): a Retry states every selection field; nothing means something by being absent.
+  it("states the composer's whole selection, every field explicit", async () => {
     const knowledgeScopes = [{ kind: "capsule", capsuleId: "cap-1" }] as const;
     await createRetryMutation(
       "retry it",
@@ -585,11 +586,31 @@ describe("createRetryMutation", () => {
       EXPECTED_ROOT,
       { projectMemoryEnabled: false, jiraPodId: "jira-1", knowledgeScopes, mcpServers: ["docs"] },
     ).run(SIGNAL);
+    const body = apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1];
+    expect(body).toMatchObject({
+      selection: {
+        projectMemory: { enabled: false },
+        jiraPodId: "jira-1",
+        githubPodId: null,
+        knowledgeScopes,
+        connectorScopes: [],
+        mcpServers: ["docs"],
+      },
+    });
+    for (const field of ["projectMemory", "jiraPodId", "knowledgeScopes", "mcpServers"]) {
+      expect(body).not.toHaveProperty(field);
+    }
+  });
+
+  it("states a removed Pod as none and every enabled MCP server as all-enabled", async () => {
+    await createRetryMutation(
+      "retry it",
+      stateWithRun(snapshot(), { canRetry: true }),
+      EXPECTED_ROOT,
+      RETRY_CONTEXT,
+    ).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toMatchObject({
-      projectMemory: { enabled: false },
-      jiraPodId: "jira-1",
-      knowledgeScopes,
-      mcpServers: ["docs"],
+      selection: { jiraPodId: null, githubPodId: null, mcpServers: "all-enabled" },
     });
   });
 
@@ -617,7 +638,14 @@ describe("createRetryMutation", () => {
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
       {
-        projectMemory: { enabled: true },
+        selection: {
+          projectMemory: { enabled: true },
+          jiraPodId: null,
+          githubPodId: null,
+          knowledgeScopes: [],
+          connectorScopes: [],
+          mcpServers: "all-enabled",
+        },
         requestId: mutation.requestId,
         taskIntent: "retry it",
         requestedMode: "supervised-coding",
@@ -642,7 +670,14 @@ describe("createRetryMutation", () => {
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
       {
-        projectMemory: { enabled: true },
+        selection: {
+          projectMemory: { enabled: true },
+          jiraPodId: null,
+          githubPodId: null,
+          knowledgeScopes: [],
+          connectorScopes: [],
+          mcpServers: "all-enabled",
+        },
         requestId: mutation.requestId,
         taskIntent: "retry it",
         requestedMode: "supervised-coding",

@@ -32,6 +32,7 @@ function projection(workspaceId: string, taskBranch: string): CodingWorkbenchWor
 
 const WORKSPACE_A: CodingWorkbenchRunWorkspace = {
   root: "/worktrees/a",
+  workspaceId: "workspace-a",
   baseBranch: "dev",
   taskBranch: "issue/a",
   workspace: projection("workspace-a", "issue/a"),
@@ -46,6 +47,7 @@ const WORKSPACE_A: CodingWorkbenchRunWorkspace = {
 
 const WORKSPACE_B: CodingWorkbenchRunWorkspace = {
   root: "/worktrees/b",
+  workspaceId: "workspace-b",
   baseBranch: "main",
   taskBranch: "issue/b",
   workspace: projection("workspace-b", "issue/b"),
@@ -60,14 +62,22 @@ const WORKSPACE_B: CodingWorkbenchRunWorkspace = {
 
 const UNBOUND: CodingWorkbenchRunWorkspace = {
   root: null,
+  workspaceId: null,
   baseBranch: null,
   taskBranch: null,
   workspace: null,
   trust: null,
 };
 
+const SERVER_BINDING: Readonly<Record<string, string>> = {
+  "run-1": "workspace-a",
+  "run-2": "workspace-b",
+};
+
 interface Props {
   readonly runId: string | undefined;
+  /** The workspace the server bound the run to; by default run-1 to A and run-2 to B. */
+  readonly runWorkspaceId?: string | undefined;
   readonly live: CodingWorkbenchRunWorkspace;
   readonly bindingPending: boolean;
 }
@@ -75,7 +85,19 @@ interface Props {
 function renderRunWorkspace(
   initialProps: Props,
 ): RenderHookResult<CodingWorkbenchRunWorkspaceBinding, Props> {
-  return renderHook((props: Props) => useCodingWorkbenchRunWorkspace(props), { initialProps });
+  return renderHook(
+    (props: Props) =>
+      useCodingWorkbenchRunWorkspace({
+        ...props,
+        runWorkspaceId:
+          "runWorkspaceId" in props
+            ? props.runWorkspaceId
+            : props.runId === undefined
+              ? undefined
+              : SERVER_BINDING[props.runId],
+      }),
+    { initialProps },
+  );
 }
 
 describe("useCodingWorkbenchRunWorkspace", () => {
@@ -178,5 +200,55 @@ describe("useCodingWorkbenchRunWorkspace", () => {
 
     expect(result.current.bound).toBeNull();
     expect(result.current.mismatched).toBe(false);
+  });
+
+  // #4698: a root is frozen for a run only from a binding the server bound that run to.
+  it("never adopts another task's live workspace for a run it did not submit", () => {
+    const { result, rerender } = renderRunWorkspace({
+      runId: "run-1",
+      live: WORKSPACE_B,
+      bindingPending: false,
+    });
+    expect(result.current.bound).toStrictEqual(UNBOUND);
+    expect(result.current.mismatched).toBe(false);
+
+    // Once the pointer names the run's own workspace, the run adopts it.
+    rerender({ runId: "run-1", live: WORKSPACE_A, bindingPending: false });
+    expect(result.current.bound).toStrictEqual(WORKSPACE_A);
+  });
+
+  it("keeps a rootless run unbound while the live binding names another workspace", () => {
+    const { result, rerender } = renderRunWorkspace({
+      runId: "run-1",
+      live: UNBOUND,
+      bindingPending: true,
+    });
+    rerender({ runId: "run-1", live: WORKSPACE_B, bindingPending: false });
+    expect(result.current.bound).toStrictEqual(UNBOUND);
+    rerender({ runId: "run-1", live: WORKSPACE_A, bindingPending: false });
+    expect(result.current.bound).toStrictEqual(WORKSPACE_A);
+  });
+
+  it("refuses a submission capture the server did not bind the run to", () => {
+    const { result, rerender } = renderRunWorkspace({
+      runId: undefined,
+      live: WORKSPACE_B,
+      bindingPending: false,
+    });
+    act(() => {
+      result.current.captureSubmission();
+    });
+    rerender({ runId: "run-1", live: WORKSPACE_B, bindingPending: false });
+    expect(result.current.bound).toStrictEqual(UNBOUND);
+  });
+
+  it("binds nothing for a run whose snapshot names no workspace", () => {
+    const { result } = renderRunWorkspace({
+      runId: "run-1",
+      runWorkspaceId: undefined,
+      live: WORKSPACE_A,
+      bindingPending: false,
+    });
+    expect(result.current.bound).toStrictEqual(UNBOUND);
   });
 });
