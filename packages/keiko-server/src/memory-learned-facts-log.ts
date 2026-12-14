@@ -25,6 +25,9 @@ const MEMORY_LEARN_OPERATION_BASE = {
   failureClasses: ["memory-learned-facts"],
 } as const;
 
+// Written out because the catalog generator reads closed values from this file.
+export const MEMORY_LEARN_SCHEMA_PATHS = ["json-schema", "prompt"] as const;
+
 const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
   ...MEMORY_LEARN_OPERATION_BASE,
   op: "memory.learn.extraction",
@@ -35,6 +38,17 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
     knownFactCount: { type: "integer", dataClass: "count", required: true },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
     statedPreferenceCount: { type: "integer", dataClass: "count", required: false },
+    // How the model was asked (#4697): the gateway enforced the schema, or the prompt carried it.
+    schemaPath: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: MEMORY_LEARN_SCHEMA_PATHS,
+    },
+    // What capture proposed (#4697): decisions and reasons for learned decisions, before policy,
+    // novelty and the write settle them; memory.learn.settled counts what was stored.
+    decisionCandidateCount: { type: "integer", dataClass: "count", required: true },
+    reasonCandidateCount: { type: "integer", dataClass: "count", required: true },
   },
   proofIds: ["memory.learn.extraction.line"],
 });
@@ -46,11 +60,42 @@ export function logLearnedExtraction(
     readonly knownFactCount: number;
     readonly sourceMessageCount: number;
     readonly statedPreferenceCount?: number;
+    readonly schemaPath: (typeof MEMORY_LEARN_SCHEMA_PATHS)[number];
+    readonly decisionCandidateCount: number;
+    readonly reasonCandidateCount: number;
   },
   correlationId: string,
 ): void {
   getServerLogger().info(
     activityLogEvent(MEMORY_LEARN_EXTRACTION_OPERATION, { correlationId }, fields),
+  );
+}
+
+// What one learning pass stored once every outcome settled (#4697): new decisions written and
+// reasons added to learned decisions. A candidate refused by policy, the person or a changed record
+// is not counted.
+const MEMORY_LEARN_SETTLED_OPERATION = defineActivityLogOperation({
+  ...MEMORY_LEARN_OPERATION_BASE,
+  op: "memory.learn.settled",
+  emitter: "memory-learned-facts-log.logLearnedSettlement",
+  fields: {
+    decisionCount: { type: "integer", dataClass: "count", required: true },
+    reasonAddedCount: { type: "integer", dataClass: "count", required: true },
+    sourceMessageCount: { type: "integer", dataClass: "count", required: true },
+  },
+  proofIds: ["memory.learn.settled.line"],
+});
+
+export function logLearnedSettlement(
+  fields: {
+    readonly decisionCount: number;
+    readonly reasonAddedCount: number;
+    readonly sourceMessageCount: number;
+  },
+  correlationId: string,
+): void {
+  getServerLogger().info(
+    activityLogEvent(MEMORY_LEARN_SETTLED_OPERATION, { correlationId }, fields),
   );
 }
 
@@ -78,6 +123,12 @@ export const MEMORY_LEARN_DROP_REASONS = [
   "personal-identifier",
   "unknown-type",
   "denied-content",
+  "decision-unstructured",
+  "decision-not-chosen",
+  "decision-unanchored",
+  "decision-ambiguous",
+  "decision-reason-disowned",
+  "decision-reason-kept",
 ] as const satisfies readonly SalienceDropReason[];
 
 const MEMORY_LEARN_DROPPED_OPERATION = defineActivityLogOperation({
@@ -117,6 +168,8 @@ export const LEARNED_RELATION_DECISIONS = [
   "confirmed",
   "merged",
   "superseded",
+  // A reason the person gave was added to a decision Keiko learned, in place (#4697).
+  "reason-added",
   "supersession-proposed",
   "unconfirmed-dropped",
   "refused",
@@ -138,6 +191,7 @@ export const MEMORY_LEARN_CHANGE_BASES = [
   "slot-changed",
   "stated-change",
   "validity-changed",
+  "details-added",
 ] as const satisfies readonly FactChangeBasis[];
 
 const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({

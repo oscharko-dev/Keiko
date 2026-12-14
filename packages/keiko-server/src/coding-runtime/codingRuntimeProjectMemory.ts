@@ -30,6 +30,9 @@ const RUN_LEDGER_RUNS_MAX = 64;
 // Live runs are bounded by the parallel session limit; this hard ceiling only protects memory when
 // a run's settlement never arrives (a crashed slot), and then the least recently used run goes.
 const RUN_LEDGER_RUNS_HARD_MAX = 256;
+// Settled run ids are remembered, with or without a recorded use, so a late use never revives a
+// run as live; this bounds how many such ids are kept.
+const RUN_LEDGER_SETTLED_MAX = 256;
 const RUN_LEDGER_MEMORIES_MAX = 200;
 const RUN_MEMORY_EXCERPT_CHARS = 280;
 
@@ -78,17 +81,22 @@ export class CodingRunMemoryLedger {
         continue;
       }
       if (run.used.size >= RUN_LEDGER_MEMORIES_MAX) {
+        // A full list takes no new memory, but every memory it already holds that this use
+        // delivered again still gets the body the run now holds: no later entry is skipped.
         run.partial = true;
-        break;
+        continue;
       }
       run.used.set(memoryId, { via, bodySha256 });
     }
     this.#evict();
   }
 
-  /** The run ended: from now on its list may give way to newer runs'. */
+  /**
+   * The run ended: from now on its list may give way to newer runs'. A run may end before any use
+   * of it is recorded (a receipt committed late, or none at all): it is still settled, so a use
+   * recorded afterwards never makes it count as live. Settled ids are bounded like the runs.
+   */
   settle(runId: string): void {
-    if (!this.#runs.has(runId)) return;
     this.#settled.delete(runId);
     this.#settled.add(runId);
     this.#evict();
@@ -104,6 +112,11 @@ export class CodingRunMemoryLedger {
   }
 
   #evict(): void {
+    while (this.#settled.size > RUN_LEDGER_SETTLED_MAX) {
+      const oldestSettled = this.#settled.values().next();
+      if (oldestSettled.done === true) break;
+      this.#forget(oldestSettled.value);
+    }
     while (this.#runs.size > RUN_LEDGER_RUNS_MAX) {
       const oldestSettled = this.#settled.values().next();
       if (oldestSettled.done === true) break;

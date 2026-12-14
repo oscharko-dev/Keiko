@@ -151,6 +151,31 @@ describe("assembleContextBlock — empty / clean cases", () => {
     expect(result.budget.used).toBe(0);
   });
 
+  // A later conversation asking why sees the reason the person gave for a decision (#4697).
+  it("recalls a decision with the reason in its payload, and other memories by body alone", () => {
+    const records = [
+      {
+        ...buildRecord({ id: "d", type: "decision", body: "Ich nehme Kork für den Boden" }),
+        payload: {
+          kind: "key-value" as const,
+          entries: [
+            { key: "decision", value: "Ich nehme Kork für den Boden" },
+            { key: "reason", value: "Kork leiser ist" },
+          ],
+        },
+      },
+      buildRecord({ id: "p", type: "preference", body: "Ich mag Tabellen" }),
+    ];
+    const result = assembleContextBlock([included("d"), included("p")], records, {
+      budgetTokens: 1000,
+      maxIncluded: 12,
+    });
+    expect(result.contextBlock.memories.map((entry) => entry.bodyExcerpt)).toEqual([
+      "Ich nehme Kork für den Boden (reason: Kork leiser ist)",
+      "Ich mag Tabellen",
+    ]);
+  });
+
   it("uses ranked order and produces a header + bullet per included memory", () => {
     const records = [
       buildRecord({ id: "a", body: "alpha note" }),

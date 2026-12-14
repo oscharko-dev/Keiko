@@ -54,13 +54,21 @@ export interface CodingRunToolBinding {
   readonly digest: string;
 }
 
+/**
+ * What the relay itself reads from the server's dependencies: its diagnostic sink and Activity Log.
+ * A server whose tools need more names a wider type; one that needs no more is typed as this, so a
+ * caller passes only what is read, never a cast of the whole dependency graph.
+ */
+export type CodingRunToolRelayDeps = Pick<UiHandlerDeps, "diagnostics" | "activityLog">;
+
 export interface CodingRunToolRelayOptions<
   Binding extends CodingRunToolBinding,
   Context extends CodingRunToolInvocationContext,
+  Deps extends CodingRunToolRelayDeps = UiHandlerDeps,
 > {
   readonly serverName: string;
   readonly tools: Readonly<Record<string, "read">>;
-  readonly createTools: (deps: UiHandlerDeps) => readonly ManagedMcpTool<Context>[];
+  readonly createTools: (deps: Deps) => readonly ManagedMcpTool<Context>[];
   /** The invocation context a tool call of this run carries. */
   readonly invocation: (
     binding: Binding,
@@ -186,8 +194,9 @@ function nativeConnection<Context extends CodingRunToolInvocationContext>(
 export class CodingRunToolRelay<
   Binding extends CodingRunToolBinding,
   Context extends CodingRunToolInvocationContext,
+  Deps extends CodingRunToolRelayDeps = UiHandlerDeps,
 > {
-  readonly #options: CodingRunToolRelayOptions<Binding, Context>;
+  readonly #options: CodingRunToolRelayOptions<Binding, Context, Deps>;
   readonly #runs = new Map<string, Entry<Binding, Context>>();
   readonly #dispose = createPodRelayDisposer(
     async (entry: Entry<Binding, Context>): Promise<void> => {
@@ -198,14 +207,14 @@ export class CodingRunToolRelay<
       }
     },
   );
-  #deps: UiHandlerDeps | undefined;
+  #deps: Deps | undefined;
   #closed = false;
 
-  constructor(options: CodingRunToolRelayOptions<Binding, Context>) {
+  constructor(options: CodingRunToolRelayOptions<Binding, Context, Deps>) {
     this.#options = options;
   }
 
-  get deps(): UiHandlerDeps | undefined {
+  get deps(): Deps | undefined {
     return this.#closed ? undefined : this.#deps;
   }
 
@@ -217,7 +226,7 @@ export class CodingRunToolRelay<
     return [...this.#runs.keys()];
   }
 
-  attach(deps: UiHandlerDeps): void {
+  attach(deps: Deps): void {
     this.#deps = deps;
   }
 
@@ -286,11 +295,7 @@ export class CodingRunToolRelay<
     return !this.#closed && authority.signal?.aborted !== true && this.#runs.size < MAX_LIVE_RUNS;
   }
 
-  #open(
-    deps: UiHandlerDeps,
-    binding: Binding,
-    authority: CodingRunToolAuthority,
-  ): Entry<Binding, Context> {
+  #open(deps: Deps, binding: Binding, authority: CodingRunToolAuthority): Entry<Binding, Context> {
     const lifetime = bindPodRelayLifetime(authority.signal);
     const current = (context: ManagedMcpInvocationContext): boolean =>
       !lifetime.signal.aborted &&
@@ -314,7 +319,7 @@ export class CodingRunToolRelay<
    * Every receipt of every Keiko-owned run server runs through this guard: the result it records
    * was already delivered, so a receipt that throws is reported and never changes the call's outcome.
    */
-  #receiptGuard(deps: UiHandlerDeps): ReceiptGuard {
+  #receiptGuard(deps: CodingRunToolRelayDeps): ReceiptGuard {
     const { operation, source } = this.#options.receiptDiagnostic;
     return (receipt, correlationId) => (): void => {
       try {

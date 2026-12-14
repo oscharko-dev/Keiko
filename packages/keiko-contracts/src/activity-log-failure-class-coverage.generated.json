@@ -48648,7 +48648,12 @@
       "lifecycleTransitions": ["state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["memory.learn.dropped", "memory.learn.extraction", "memory.learn.relation"],
+        "state": [
+          "memory.learn.dropped",
+          "memory.learn.extraction",
+          "memory.learn.relation",
+          "memory.learn.settled"
+        ],
         "end": [],
         "failure": [],
         "loss": []
@@ -48665,13 +48670,18 @@
         {
           "op": "memory.learn.relation",
           "mode": "none"
+        },
+        {
+          "op": "memory.learn.settled",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
       "resourceSignals": [
         "memory.learn.dropped",
         "memory.learn.extraction",
-        "memory.learn.relation"
+        "memory.learn.relation",
+        "memory.learn.settled"
       ],
       "replayReferences": [],
       "operations": [
@@ -48726,6 +48736,12 @@
               "required": true
             },
             {
+              "name": "decisionCandidateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "knownFactCount",
               "type": "integer",
               "dataClass": "count",
@@ -48735,6 +48751,18 @@
               "name": "rawItemCount",
               "type": "integer",
               "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reasonCandidateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "schemaPath",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": true
             },
             {
@@ -48750,7 +48778,7 @@
               "required": false
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -48798,6 +48826,42 @@
             "causeChain": false
           },
           "proofIds": ["memory.learn.relation.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "memory.learn.settled",
+          "owner": "keiko-server",
+          "category": "memory",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "decisionCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reasonAddedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "sourceMessageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["memory.learn.settled.line"],
           "replayReferences": [],
           "missingObligations": []
         }

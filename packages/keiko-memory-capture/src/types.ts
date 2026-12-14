@@ -14,6 +14,7 @@ import type {
   MemoryScope,
   MemoryScopeKind,
   MemorySensitivity,
+  MemoryStructuredPayload,
   MemorySupersession,
   MemoryUpdate,
   ProjectId,
@@ -24,6 +25,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import type { RejectionReason } from "./errors.js";
+import type { DecisionDropReason } from "./decision-structure.js";
 import type { FactDropReason } from "./fact-admission.js";
 import type { FactChangeBasis, FactRelationLabel, KnownFact } from "./fact-relation.js";
 
@@ -141,7 +143,8 @@ export interface SalienceInput {
   readonly policy?: CapturePolicyOptions;
 }
 
-export type SalienceDropReason = FactDropReason | "unknown-type" | "denied-content";
+export type SalienceDropReason =
+  FactDropReason | DecisionDropReason | "unknown-type" | "denied-content";
 
 // How a learned candidate stands to what is already stored. "same-unconfirmed" is stored only as a
 // confirmation of a semantic duplicate, never as a new record.
@@ -162,6 +165,19 @@ export type SalienceOutcome =
   | {
       readonly kind: "confirmation";
       readonly memoryId: MemoryId;
+      readonly relationLabel: FactRelationLabel;
+    }
+  // The person gave the reason for a decision Keiko learned before (#4697). The decision keeps its
+  // record, words, pin, validity and source; its payload gains the reason, and the message the
+  // reason came from joins its sources, in a revision-checked update of the record as the learner
+  // saw it.
+  | {
+      readonly kind: "details-added";
+      readonly memoryId: MemoryId;
+      readonly payload: MemoryStructuredPayload;
+      // The person's words that give the reason.
+      readonly evidenceSpan: string;
+      readonly sourceMessageIds?: readonly string[];
       readonly relationLabel: FactRelationLabel;
     };
 
@@ -184,6 +200,9 @@ export type SalienceDiagnostic =
       readonly knownFactCount: number;
       /** Facts learned or confirmed from the person's own stated preference after the model gave none. */
       readonly statedPreferenceCount?: number;
+      /** Decisions learned and reasons added to learned decisions (#4697). */
+      readonly decisionCount?: number;
+      readonly reasonAddedCount?: number;
     };
 
 export type SalienceModelMessageRole = "system" | "user" | "assistant";

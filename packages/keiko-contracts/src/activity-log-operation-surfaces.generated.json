@@ -642,6 +642,7 @@
   "memory.learn.pass.settled": "memory-knowledge",
   "memory.learn.pass.started": "memory-knowledge",
   "memory.learn.relation": "memory-knowledge",
+  "memory.learn.settled": "memory-knowledge",
   "memory.maintenance.candidates.selected": "memory-knowledge",
   "memory.recall.withdrawn": "memory-knowledge",
   "memory.switch.operator.resolved": "memory-knowledge",

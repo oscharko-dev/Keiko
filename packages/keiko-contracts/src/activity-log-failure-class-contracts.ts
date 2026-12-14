@@ -9443,7 +9443,12 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {
       start: [],
-      state: ["memory.learn.dropped", "memory.learn.extraction", "memory.learn.relation"],
+      state: [
+        "memory.learn.dropped",
+        "memory.learn.extraction",
+        "memory.learn.relation",
+        "memory.learn.settled",
+      ],
       end: [],
       failure: [],
       loss: [],
@@ -9454,12 +9459,14 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "memory.learn.dropped",
       "memory.learn.extraction",
       "memory.learn.relation",
+      "memory.learn.settled",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
       "memory.learn.dropped",
       "memory.learn.extraction",
       "memory.learn.relation",
+      "memory.learn.settled",
     ],
     requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
     requiredFrameOperations: [],

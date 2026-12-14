@@ -2,7 +2,11 @@
 // checks confirm it, because a wrong replacement would quietly lose a true fact and nobody approves
 // learned facts. A check that cannot confirm a change leaves both facts standing.
 
-import { normalizeMemoryText, type MemoryScopeKind } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  normalizeMemoryText,
+  type MemoryScopeKind,
+  type MemoryType,
+} from "@oscharko-dev/keiko-contracts/memory";
 
 import {
   anyWordPattern,
@@ -38,6 +42,8 @@ export const FACT_CHANGE_BASES = [
   "stated-change",
   // The person repeated the fact with a new end date (#4212).
   "validity-changed",
+  // The person gave a reason for a learned decision it did not have yet (#4697).
+  "details-added",
 ] as const;
 
 export type FactChangeBasis = (typeof FACT_CHANGE_BASES)[number];
@@ -53,6 +59,16 @@ export interface KnownFact {
   readonly scopeKind?: MemoryScopeKind;
   // When the fact stops holding. Absent means it holds without a stated end.
   readonly validUntil?: number;
+  // What kind of fact it is and, for a decision, its stored reason, so a reason the person gives
+  // later finds the decision it explains (#4697).
+  readonly type?: MemoryType;
+  readonly reason?: string;
+  // The decision Keiko learned last in this conversation, which a reason without the option's words
+  // may explain (#4697).
+  readonly latestInConversation?: boolean;
+  // Whether Keiko learned it from this conversation; only such a decision gains a later reason, so
+  // forgetting the conversation's messages always finds it (#4697).
+  readonly inConversation?: boolean;
 }
 
 export type FactRelationDecision =

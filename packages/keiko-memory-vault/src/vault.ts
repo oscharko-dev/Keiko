@@ -901,8 +901,10 @@ function assertGraphPrecondition(
   precondition: MemoryGraphPrecondition,
   cipher: MemoryContentCipher,
 ): void {
-  const existing = existingMemoryOrThrow(db, precondition.id, cipher);
-  if (existing.status !== precondition.expectedStatus) {
+  // A row the caller saw and expects unchanged is gone: that is the precondition failing, the same
+  // as a changed status, never a general storage failure of the whole write.
+  const existing = getMemoryRow(db, precondition.id, cipher);
+  if (existing?.status !== precondition.expectedStatus) {
     throw new MemoryStoragePreconditionError("status", precondition.id);
   }
   if (existing.updatedAt !== precondition.expectedUpdatedAt) {

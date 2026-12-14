@@ -979,6 +979,20 @@ function isInsideQuotes(text: string, end: number): boolean {
   return open;
 }
 
+/**
+ * Whether words at this position stand inside quotation marks, a code block or a quoted ("> ")
+ * line: the marks of material the person copied, read from punctuation alone, no word list
+ * (#4697).
+ */
+export function isMarkedAsQuoted(text: string, start: number): boolean {
+  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+  return (
+    isInsideQuotes(text, start) ||
+    isInsideCode(text, start) ||
+    QUOTED_LINE_RE.test(text.slice(lineStart))
+  );
+}
+
 // Quoted, pasted as code or passed on for a task: material the person did not state as their own.
 function isForeignMaterial(text: string, start: number): boolean {
   return isInsideQuotes(text, start) || isInsideCode(text, start) || isPassedOn(text, start);
