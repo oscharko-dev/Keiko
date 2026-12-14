@@ -7,7 +7,13 @@ import {
   propertySettings,
   type Random,
 } from "../../../tests/support/property-testing.js";
-import { cosineSimilarity, reorderByMmr, type MmrItem } from "./diversity.js";
+import {
+  cosineSimilarity,
+  MMR_DUPLICATE_COSINE,
+  MMR_RELEVANCE_BAND,
+  reorderByMmr,
+  type MmrItem,
+} from "./diversity.js";
 
 // Seeded property of the incremental MMR re-ordering (#4228): keeping each candidate's highest
 // similarity to the selected vectors and raising it per pick must give exactly the order the
@@ -24,26 +30,38 @@ interface Case {
   readonly lambda: number;
 }
 
+// How many picks the seat rule narrowed, so the property proves the band is active (vacuity).
+const excluded = { count: 0 };
+
 function referenceMmr(
   ranked: readonly MmrItem[],
   vectors: ReadonlyMap<MemoryId, Float32Array>,
   lambda: number,
 ): readonly MmrItem[] {
   if (ranked.length <= 2 || vectors.size === 0 || lambda >= 1) return [...ranked];
+  const scores = ranked.map((item) => item.score);
+  const band = MMR_RELEVANCE_BAND * (Math.max(...scores) - Math.min(...scores));
   const remaining = [...ranked];
   const selected: MmrItem[] = [];
+  const similarity = (cand: MmrItem): number => {
+    const vec = vectors.get(cand.memoryId);
+    let max = 0;
+    for (const chosen of selected) {
+      const other = vectors.get(chosen.memoryId);
+      if (vec === undefined || other === undefined) continue;
+      max = Math.max(max, cosineSimilarity(vec, other));
+    }
+    return max;
+  };
   while (remaining.length > 0) {
     let bestPos = 0;
     let bestValue = -Infinity;
+    const seated = remaining.filter((cand) => similarity(cand) < MMR_DUPLICATE_COSINE);
+    const floor = Math.max(...seated.map((cand) => cand.score)) - band;
+    if (remaining.some((cand) => cand.score < floor)) excluded.count += 1;
     remaining.forEach((cand, index) => {
-      const vec = vectors.get(cand.memoryId);
-      let max = 0;
-      for (const chosen of selected) {
-        const other = vectors.get(chosen.memoryId);
-        if (vec === undefined || other === undefined) continue;
-        max = Math.max(max, cosineSimilarity(vec, other));
-      }
-      const value = lambda * cand.score - (1 - lambda) * max;
+      if (cand.score < floor) return;
+      const value = lambda * cand.score - (1 - lambda) * similarity(cand);
       if (value > bestValue) {
         bestValue = value;
         bestPos = index;
@@ -62,7 +80,7 @@ function generateCase(random: Random): Case {
   const vectors = new Map<MemoryId, Float32Array>();
   for (let index = 0; index < size; index += 1) {
     const memoryId = `m-${String(index)}` as MemoryId;
-    ranked.push({ memoryId, score: random.integer(0, 4) / 4 });
+    ranked.push({ memoryId, score: random.integer(0, 40) / 40 });
     if (random.chance(0.8)) {
       vectors.set(
         memoryId,
@@ -77,13 +95,16 @@ describe("reorderByMmr (property)", () => {
   it("gives the order of the definition that recomputes every maximum", async () => {
     const name = "incremental MMR equals the recomputing definition";
     let reordered = 0;
+    let narrowed = 0;
     await checkProperty<Case>({
       name,
       runs: RUNS,
       generate: generateCase,
       property: ({ ranked, vectors, lambda }) => {
         const actual = reorderByMmr(ranked, vectors, lambda).map((item) => item.memoryId);
+        const before = excluded.count;
         const expected = referenceMmr(ranked, vectors, lambda).map((item) => item.memoryId);
+        if (excluded.count > before) narrowed += 1;
         expect(actual).toEqual(expected);
         if (actual.some((id, index) => id !== ranked[index]?.memoryId)) reordered += 1;
       },
@@ -93,6 +114,14 @@ describe("reorderByMmr (property)", () => {
     assertFrequencyFloor({
       what: "an order changed by diversity",
       count: reordered,
+      runs,
+      share: 0.3,
+      validatedRuns: RUNS,
+    });
+    // Vacuity of the seat rule: the relevance band left a candidate out of some pick.
+    assertFrequencyFloor({
+      what: "a pick narrowed by the relevance band",
+      count: narrowed,
       runs,
       share: 0.3,
       validatedRuns: RUNS,

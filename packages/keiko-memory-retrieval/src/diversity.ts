@@ -16,6 +16,18 @@ import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
 
 export const DEFAULT_MMR_LAMBDA = 0.7;
 
+// The seat rule (#4698 two-memories lab): diversity may reorder memories only within a relevance
+// band. A candidate is eligible for the next place only when its score is within this band of the
+// most relevant remaining candidate, so a clearly more relevant memory keeps its seat ahead of a
+// less relevant but more novel one, even when it resembles a memory already chosen ("I chose
+// CockroachDB for project Atlas" next to "I chose ArangoDB for project Borealis"). The band is this
+// share of the list's own score spread, not an absolute width: rank fusion compresses the top of
+// the list (1/(60+rank)), so an absolute width would hold all of it and change nothing.
+export const MMR_RELEVANCE_BAND = 0.1;
+// A true duplicate of a chosen memory holds no seat: its relevance is already in the context, so it
+// neither raises the band nor keeps a place ahead of a novel memory.
+export const MMR_DUPLICATE_COSINE = 0.95;
+
 // Cosine in [0,1], clamped like the rest of the stack (negative => 0). Length-mismatch / zero vector
 // => 0 (no penalty).
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
@@ -46,13 +58,15 @@ export interface MmrItem {
 function bestMmrIndex(
   remaining: readonly MmrItem[],
   maxSimilarity: readonly number[],
-  lambda: number,
+  seat: { readonly lambda: number; readonly band: number },
 ): number {
+  const { lambda } = seat;
+  const floor = seatFloor(remaining, maxSimilarity) - seat.band;
   let bestPos = 0;
   let bestValue = -Infinity;
   for (let i = 0; i < remaining.length; i += 1) {
     const cand = remaining[i];
-    if (cand === undefined) continue;
+    if (cand === undefined || cand.score < floor) continue;
     const value = lambda * cand.score - (1 - lambda) * (maxSimilarity[i] ?? 0);
     if (value > bestValue) {
       bestValue = value;
@@ -60,6 +74,26 @@ function bestMmrIndex(
     }
   }
   return bestPos;
+}
+
+// The band's width: its share of the spread between the most and the least relevant input score.
+// Only finite scores count; a list with no spread reorders exact ties only.
+function relevanceBand(ranked: readonly MmrItem[]): number {
+  const scores = ranked.map((item) => item.score).filter((score) => Number.isFinite(score));
+  if (scores.length === 0) return 0;
+  return MMR_RELEVANCE_BAND * (Math.max(...scores) - Math.min(...scores));
+}
+
+// The score of the most relevant remaining candidate that is not a true duplicate of a chosen one;
+// the band below it is eligible for the next place. When only duplicates remain, all compete.
+function seatFloor(remaining: readonly MmrItem[], maxSimilarity: readonly number[]): number {
+  let top = -Infinity;
+  for (let i = 0; i < remaining.length; i += 1) {
+    const cand = remaining[i];
+    if (cand === undefined || (maxSimilarity[i] ?? 0) >= MMR_DUPLICATE_COSINE) continue;
+    if (cand.score > top) top = cand.score;
+  }
+  return top;
 }
 
 // Each candidate's highest cosine to the selected vectors is kept and raised by the one vector just
@@ -94,8 +128,9 @@ export function reorderByMmr<T extends MmrItem>(
   const remaining = [...ranked];
   const maxSimilarity: number[] = remaining.map(() => 0);
   const selected: T[] = [];
+  const seat = { lambda, band: relevanceBand(ranked) };
   while (remaining.length > 0) {
-    const pos = bestMmrIndex(remaining, maxSimilarity, lambda);
+    const pos = bestMmrIndex(remaining, maxSimilarity, seat);
     const chosen = remaining.splice(pos, 1)[0];
     maxSimilarity.splice(pos, 1);
     if (chosen === undefined) break;
