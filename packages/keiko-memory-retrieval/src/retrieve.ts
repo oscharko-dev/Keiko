@@ -31,7 +31,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
-import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
+import { DEFAULT_MMR_LAMBDA, reorderByMmr, type MmrSameFact } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
 import { sharedInformativeWordCountInText, tokenize } from "./relevance.js";
@@ -746,9 +746,29 @@ function rankAdmitted(
 function reorderSelection(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
+  candidates: readonly MemoryRecord[],
 ): readonly IncludedMemory[] {
   if (request.embeddingById === undefined) return ranked;
-  return reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
+  return reorderByMmr(
+    ranked,
+    request.embeddingById,
+    request.mmrLambda ?? DEFAULT_MMR_LAMBDA,
+    sameFactById(request.sameFact, candidates),
+  );
+}
+
+// The caller's same-fact rule over the candidates' bodies; a memory without a body is no duplicate.
+function sameFactById(
+  sameFact: MemoryRetrievalRequest["sameFact"],
+  candidates: readonly MemoryRecord[],
+): MmrSameFact | undefined {
+  if (sameFact === undefined) return undefined;
+  const bodyById = new Map(candidates.map((record) => [record.id, record.body] as const));
+  return (a, b) => {
+    const bodyA = bodyById.get(a);
+    const bodyB = bodyById.get(b);
+    return bodyA !== undefined && bodyB !== undefined && sameFact(bodyA, bodyB);
+  };
 }
 
 export function retrieveMemoryContext(
@@ -787,7 +807,7 @@ export function retrieveMemoryContext(
     strict: request.strictRelevanceFloor === true,
     edgesByMemory,
   });
-  const selectionOrder = reorderSelection(admittedOrder, request);
+  const selectionOrder = reorderSelection(admittedOrder, request, filtered.candidates);
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,

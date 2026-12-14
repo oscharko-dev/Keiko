@@ -2605,6 +2605,7 @@
     "keiko-server/memory-retention",
     "keiko-server/memory-retrieval-signals",
     "keiko-server/memory-salience",
+    "keiko-server/memory-same-fact",
     "keiko-server/memory-scope-sanitizer",
     "keiko-server/memory-source-surface",
     "keiko-server/memory-suppression",

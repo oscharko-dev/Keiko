@@ -297,7 +297,7 @@ describe("captureSalientFromTurn", () => {
 
   // #4212 review: a paraphrased repeat that names an end date reached only the semantic gate, which
   // confirmed the fact and dropped the date.
-  it("ends a known fact when a paraphrased repeat names an end date", async () => {
+  it("ends a known fact when a restated repeat names an end date", async () => {
     const vault = makeVault();
     const ctx = context();
     const config = salienceConfig("gpt-test", false);
@@ -335,7 +335,8 @@ describe("captureSalientFromTurn", () => {
       body: "Ich arbeite bei Acme",
       evidence: "Ich arbeite bei Acme",
     });
-    const paraphrase = "Ich arbeite in der Firma Acme";
+    // A restatement the one same-fact rule proves (#4698): only the case differs.
+    const paraphrase = "ich arbeite bei Acme";
     await say(`${paraphrase} bis Dezember 2027.`, {
       body: paraphrase,
       evidence: paraphrase,

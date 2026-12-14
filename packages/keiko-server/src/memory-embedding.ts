@@ -2,7 +2,7 @@ import {
   memoryInputEmbeddingIdentity as inputIdentity,
   memoryStoredEmbeddingIdentity as rowIdentity,
 } from "./memory-embedding-identity.js";
-import { statesChangedFact } from "@oscharko-dev/keiko-memory-capture";
+import { statesOneFact } from "./memory-same-fact.js";
 import { cosineSimilarity } from "@oscharko-dev/keiko-memory-retrieval";
 import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 // Memory embeddings — the model/IO boundary for semantic memory (#204).
@@ -1031,9 +1031,7 @@ function confirmedDuplicate(
 ): MemoryId | null {
   if (duplicateOf === null || duplicateOf === replaces) return null;
   const existing = vault.getMemory(duplicateOf);
-  return existing !== undefined && statesChangedFact(existing.body, record.body)
-    ? null
-    : duplicateOf;
+  return existing !== undefined && !statesOneFact(existing.body, record.body) ? null : duplicateOf;
 }
 
 // Sealed vectors of the memories the local human has refused in this scope: forget tombstones

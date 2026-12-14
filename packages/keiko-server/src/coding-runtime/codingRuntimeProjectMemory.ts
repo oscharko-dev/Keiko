@@ -109,10 +109,20 @@ function inheritUse(
   else forgetPossible(run, key);
 }
 
+// The label names how the shown version came (#4698 review): the same version keeps its first path,
+// an edited one the path that delivered it.
+function shownUse(
+  earlier: { readonly via: CodingWorkbenchRunMemoryVia; readonly bodySha256: string },
+  delivered: { readonly via: CodingWorkbenchRunMemoryVia; readonly bodySha256: string },
+): { readonly via: CodingWorkbenchRunMemoryVia; readonly bodySha256: string } {
+  return earlier.bodySha256 === delivered.bodySha256 ? earlier : delivered;
+}
+
 /**
- * Which memories each recent run used and how, with the scopes the run read them in. The first use
- * of a memory names how it came: a later recall of a start-context memory stays "start". A run
- * that is still live is never dropped for a newer one: only settled runs give way.
+ * Which memories each recent run used and how, with the scopes the run read them in. A memory's
+ * label names how its shown version came: a later recall of the same start-context version stays
+ * "start", an edited version takes the path that delivered it. A run that is still live is never
+ * dropped for a newer one: only settled runs give way.
  */
 export class CodingRunMemoryLedger {
   readonly #runs = new Map<string, RunMemoryUse>();
@@ -184,7 +194,7 @@ export class CodingRunMemoryLedger {
       const earlier = run.used.get(memoryId);
       if (earlier !== undefined) {
         // The run received this memory again, perhaps edited since: it holds the newer body now.
-        run.used.set(memoryId, { via: earlier.via, bodySha256 });
+        run.used.set(memoryId, shownUse(earlier, { via, bodySha256 }));
         continue;
       }
       if (run.used.size >= RUN_LEDGER_MEMORIES_MAX) {

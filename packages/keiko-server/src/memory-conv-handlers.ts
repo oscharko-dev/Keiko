@@ -83,6 +83,7 @@ import {
   retrieveMemoryWithZeroBudget,
   semanticRetrievalGateForText,
   type ConversationRetrievalSignals,
+  retrievalRequestSignals,
 } from "./memory-retrieval-signals.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -275,12 +276,7 @@ function buildRetrievalRequest(
   // Embedding-cosine (#204, O-F4), reinforcement (O-P1), and MMR-diversity (O-F3) signals, same as
   // the chat path. Passed only when present so a vault with no embeddings / no access history ranks
   // byte-identically.
-  if (signals.semanticById !== undefined) req.semanticById = signals.semanticById;
-  if (signals.semanticMinScore !== undefined) req.semanticMinScore = signals.semanticMinScore;
-  if (signals.strengthById.size > 0) req.strengthById = signals.strengthById;
-  if (signals.embeddingById.size > 0) req.embeddingById = signals.embeddingById;
-  if (signals.mmrLambda !== undefined) req.mmrLambda = signals.mmrLambda;
-  return req;
+  return { ...req, ...retrievalRequestSignals(signals) };
 }
 
 // Builds the embedding + reinforcement signals and runs scoped retrieval — the same ranking pipeline

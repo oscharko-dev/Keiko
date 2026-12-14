@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cc7171b20327b08874642b389aaaf11b34ab55d2d2d0d7d031360d733d707588",
+    "catalogDigest": "0e7e27f547aa458907908ac49620c266ca6913ae1624631a470c8b09d1d5fa60",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49802,7 +49802,7 @@
         "failureClasses": ["memory-capture-novelty"],
         "proofIds": ["memory.capture.novelty-gate.line"],
         "registrationSite": "packages/keiko-server/src/memory-embedding.ts:204",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1131"]
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1129"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142861,7 +142861,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1963",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1947",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143706,7 +143706,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2349",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2333",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147717,14 +147717,14 @@
     {
       "op": "memory.retrieval.semantic-disabled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:506",
+      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:508",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "memory.retrieval.semantic-skipped",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:303",
+      "site": "packages/keiko-server/src/memory-retrieval-signals.ts:305",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148186,7 +148186,7 @@
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:1273",
+      "site": "packages/keiko-server/src/memory-embedding.ts:1271",
       "package": "keiko-server"
     },
     {
