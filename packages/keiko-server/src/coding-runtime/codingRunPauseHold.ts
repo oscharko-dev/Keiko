@@ -314,7 +314,8 @@ export class CodingRunPauseGate {
 
   /** Wakes every held call so each re-checks its run; a waiting call whose run no longer holds goes on. */
   public wake(): void {
-    for (const waiter of [...this.#queue]) if (!waiter.holds()) this.leaveQueue(waiter, true);
+    for (const waiter of this.#queue.filter((queued) => !queued.holds()))
+      this.leaveQueue(waiter, true);
     for (const wake of this.#waiters) wake();
   }
 
