@@ -329,8 +329,72 @@ function jsonCallSpans(
   return blocks.length === 0 && looksLikeJsonCall(text, names) ? [whole] : [];
 }
 
-function insideFence(span: Span, blocks: readonly FencedBlock[]): boolean {
+function insideFence(span: Span, blocks: readonly TextRange[]): boolean {
   return blocks.some((block) => span.start >= block.start && span.end <= block.end);
+}
+
+interface TextRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+// The answer's lines with the offset each starts at.
+function linesWithOffsets(text: string): readonly { readonly line: string; readonly at: number }[] {
+  let at = 0;
+  return text.split("\n").map((line) => {
+    const entry = { line, at };
+    at += line.length + 1;
+    return entry;
+  });
+}
+
+const TILDE_FENCE_OPEN = /^ {0,3}(~{3,})/u;
+
+// CommonMark tilde fences: from a line that opens with three or more tildes (indented at most three
+// spaces) to the next line of at least as many tildes and nothing else, or to the end of the answer.
+function tildeFences(text: string): readonly TextRange[] {
+  const fences: TextRange[] = [];
+  let open: { readonly start: number; readonly width: number } | undefined;
+  for (const { line, at } of linesWithOffsets(text)) {
+    const tildes = TILDE_FENCE_OPEN.exec(line)?.[1];
+    if (tildes === undefined) continue;
+    if (open === undefined) {
+      open = { start: at, width: tildes.length };
+    } else if (tildes.length >= open.width && line.trim() === tildes) {
+      fences.push({ start: open.start, end: at + line.length });
+      open = undefined;
+    }
+  }
+  return open === undefined ? fences : [...fences, { start: open.start, end: text.length }];
+}
+
+// Inline code spans: a run of one or two backticks closed by the next run of the same length on the
+// same line. One line only, so a stray backtick in prose before a real call and another after it
+// never quote the call; longer runs are the triple-backtick fences the detector reads on its own.
+function inlineCodeSpans(text: string): readonly TextRange[] {
+  const spans: TextRange[] = [];
+  for (const { line, at } of linesWithOffsets(text)) {
+    let open: { readonly index: number; readonly width: number } | undefined;
+    for (const run of line.matchAll(/`+/gu)) {
+      const width = run[0].length;
+      if (width > 2) continue;
+      if (open === undefined) open = { index: run.index, width };
+      else if (open.width === width) {
+        spans.push({ start: at + open.index, end: at + run.index + width });
+        open = undefined;
+      }
+    }
+  }
+  return spans;
+}
+
+/**
+ * Text the answer quotes as code: tilde fences and inline code spans. Markup inside them is a
+ * literal example the person may have asked for, never a call (#4698 review); the tool fences the
+ * detector deliberately reads are triple-backtick fences, handled on their own.
+ */
+function quotedCode(text: string): readonly TextRange[] {
+  return [...tildeFences(text), ...inlineCodeSpans(text)];
 }
 
 // The share of the answer's non-whitespace characters that the spans cover.
@@ -366,8 +430,10 @@ export function detectTextualToolCall(
   const names: ReadonlySet<string> = new Set(tools.keys());
   const blocks = fencedBlocks(text);
   const sole = soleToolFence(text, blocks);
+  const quoted = quotedCode(text);
   const inScope = (span: Span): boolean =>
-    sole === undefined ? !insideFence(span, blocks) : insideFence(span, [sole]);
+    (sole === undefined ? !insideFence(span, blocks) : insideFence(span, [sole])) &&
+    !insideFence(span, quoted);
   const spans = [
     ...namedElementSpans(text, lower, tools),
     ...functionTagSpans(text, lower, names),
@@ -394,10 +460,14 @@ function asciiLower(text: string): string {
 
 const MAX_COMPANION_TAGS = 32;
 
-// A chat template's own turn tokens a model writes around a call it did not make, such as Gemma's
-// `<tool_call|>` and `<|tool_call>`: never prose, and only counted beside a detected call.
+// A chat template's turn token after its `<`, such as Gemma's `<tool_call|>` and `<|tool_call>`. The
+// one shape the terminal detector and the live hold both read, so the two cannot drift apart.
+const TURN_TOKEN_BODY = String.raw`\|[a-z_]{1,32}\|?>|[a-z_]{1,32}\|>`;
+
+// A chat template's own turn tokens a model writes around a call it did not make: never prose, and
+// only counted beside a detected call.
 function turnTokenSpans(lower: string): Span[] {
-  const token = /<\|[a-z_]{1,32}\|?>|<[a-z_]{1,32}\|>/gu;
+  const token = new RegExp(`<(?:${TURN_TOKEN_BODY})`, "gu");
   return [...lower.matchAll(token)].map((found) => ({
     start: found.index,
     end: found.index + found[0].length,
@@ -669,11 +739,18 @@ function jsonBlockVerdict(visible: string): AnswerStart {
 
 const TAG_NAME_AT_START = /^\/?([a-z0-9_.:-]*)/u;
 const MAX_TAG_LOOKAHEAD_CHARS = 96;
+// A turn token right after the `<` (`TURN_TOKEN_BODY`), and a prefix of one that is still arriving.
+const TURN_TOKEN_AT_START = new RegExp(`^(?:${TURN_TOKEN_BODY})`, "u");
+const TURN_TOKEN_PREFIX = /^(?:\|[a-z_]{0,32}\|?|[a-z_]{1,32}\|)$/u;
 
 // A `<` starts tool-call markup only when the name after it can be (a prefix of) an advertised tool
-// or wrapper tag, or is `function=`. A name still arriving (the text ends inside it) is undecided.
+// or wrapper tag, is `function=`, or is a chat template's turn token: a model that writes the token
+// and its call on one line must be held like the call, or its markup streams as prose and the call
+// can no longer be retried (#4698 review). A name still arriving is undecided.
 function classifyTagStart(afterAngle: string, names: readonly string[]): AnswerStart {
   const rest = afterAngle.slice(0, MAX_TAG_LOOKAHEAD_CHARS).toLowerCase();
+  if (TURN_TOKEN_AT_START.test(rest)) return "markup";
+  if (TURN_TOKEN_PREFIX.test(rest)) return "pending";
   const match = TAG_NAME_AT_START.exec(rest);
   const candidate = match?.[1] ?? "";
   const next = rest.charAt(match?.[0].length ?? 0);
