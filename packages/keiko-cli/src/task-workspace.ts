@@ -8,11 +8,17 @@ import {
   isWorkspaceCleanupMode,
   isWorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { OPERATOR_CAPABILITY_HEADER } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { resolveLoopbackEndpoint, type LoopbackEndpointOptions } from "./loopback-endpoint.js";
+import { resolveStateDir } from "./state-paths.js";
+import {
+  OperatorCapabilityCustodyError,
+  readOperatorCapability,
+} from "./operator-capability-file.js";
 import type { CliIo } from "./runner.js";
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
-type ValueOption = "--root" | "--host" | "--port" | "--strategy" | "--mode";
+type ValueOption = "--root" | "--host" | "--port" | "--strategy" | "--mode" | "--state-dir";
 
 const VALUE_OPTIONS: ReadonlySet<string> = new Set<ValueOption>([
   "--root",
@@ -20,8 +26,9 @@ const VALUE_OPTIONS: ReadonlySet<string> = new Set<ValueOption>([
   "--port",
   "--strategy",
   "--mode",
+  "--state-dir",
 ]);
-const ENDPOINT_OPTIONS: ReadonlySet<string> = new Set(["--host", "--port"]);
+const ENDPOINT_OPTIONS: ReadonlySet<string> = new Set(["--host", "--port", "--state-dir"]);
 const RESPONSE_MAX_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 const REQUESTED_BY = "keiko-cli";
@@ -38,7 +45,9 @@ const USAGE = `Usage:
 Reconciliation reads its persisted report. Health performs a live, read-only filesystem and Git
 probe. Neither command starts recovery. Mutating commands require the explicit --approve flag.
 The local server is resolved from
---host/--port, KEIKO_UI_HOST/KEIKO_UI_PORT, or the standard loopback defaults.
+--host/--port, KEIKO_UI_HOST/KEIKO_UI_PORT, or the standard loopback defaults. The commands present
+the operator capability that the running UI keeps in its state directory (--state-dir,
+KEIKO_STATE_DIR, or ./.keiko, as for keiko start).
 `;
 
 interface ParsedTokens {
@@ -49,8 +58,11 @@ interface ParsedTokens {
 
 interface TaskWorkspaceRequest {
   readonly endpoint: LoopbackEndpointOptions;
+  readonly stateDir: string | undefined;
   readonly path: string;
-  readonly init: RequestInit;
+  readonly init: Omit<RequestInit, "headers"> & {
+    readonly headers: Readonly<Record<string, string>>;
+  };
 }
 
 interface ParsedJsonResponse {
@@ -60,6 +72,7 @@ interface ParsedJsonResponse {
 
 export interface TaskWorkspaceCliDeps {
   readonly fetchImpl?: FetchFn | undefined;
+  readonly cwd?: string | undefined;
   readonly createTimeoutSignal?: ((timeoutMs: number) => AbortSignal) | undefined;
 }
 
@@ -116,12 +129,13 @@ function reportRequest(
   const query = search.size === 0 ? "" : `?${search.toString()}`;
   return {
     endpoint: endpointOptions(tokens),
+    stateDir: tokens.values.get("--state-dir"),
     path: `/api/task-workspaces/${kind}${query}`,
     init: { method: "GET", headers: { accept: "application/json" } },
   };
 }
 
-function mutationInit(body: unknown): RequestInit {
+function mutationInit(body: unknown): TaskWorkspaceRequest["init"] {
   return {
     method: "POST",
     headers: {
@@ -158,6 +172,7 @@ function approvedWorkspaceMutation(
 ): TaskWorkspaceRequest {
   return {
     endpoint: endpointOptions(tokens),
+    stateDir: tokens.values.get("--state-dir"),
     path: `/api/task-workspaces/${encodeURIComponent(workspaceId)}/${action}`,
     init: mutationInit({ requestedBy: REQUESTED_BY, ...detail, operatorApproved: true }),
   };
@@ -186,6 +201,7 @@ function cleanupOrphansRequest(tokens: ParsedTokens): TaskWorkspaceRequest | nul
   const root = tokens.values.get("--root");
   return {
     endpoint: endpointOptions(tokens),
+    stateDir: tokens.values.get("--state-dir"),
     path: "/api/task-workspaces/cleanup/orphans",
     init: mutationInit({
       requestedBy: REQUESTED_BY,
@@ -209,22 +225,15 @@ function parseRequest(args: readonly string[]): TaskWorkspaceRequest | "help" | 
 
 async function readBoundedResponseBody(response: Response): Promise<string> {
   if (response.body === null) return "";
-  const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let totalBytes = 0;
-  try {
-    let chunk = await reader.read();
-    while (!chunk.done) {
-      totalBytes += chunk.value.byteLength;
-      if (totalBytes > RESPONSE_MAX_BYTES) {
-        await reader.cancel();
-        throw new RangeError("task-workspace response exceeds the size limit");
-      }
-      chunks.push(Buffer.from(chunk.value));
-      chunk = await reader.read();
+  // Leaving the iteration early (the size limit) cancels the stream.
+  for await (const chunk of response.body) {
+    totalBytes += chunk.byteLength;
+    if (totalBytes > RESPONSE_MAX_BYTES) {
+      throw new RangeError("task-workspace response exceeds the size limit");
     }
-  } finally {
-    reader.releaseLock();
+    chunks.push(Buffer.from(chunk));
   }
   return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
@@ -257,6 +266,7 @@ async function executeRequest(
   request: TaskWorkspaceRequest,
   io: CliIo,
   env: EnvSource,
+  cwd: string,
   fetchImpl: FetchFn,
   createTimeoutSignal: (timeoutMs: number) => AbortSignal,
 ): Promise<number> {
@@ -266,8 +276,16 @@ async function executeRequest(
     return 2;
   }
   try {
+    const capability = readOperatorCapability(
+      resolveStateDir(cwd, env, request.stateDir),
+      endpoint.port,
+    );
     const response = await fetchImpl(`${endpoint.baseUrl}${request.path}`, {
       ...request.init,
+      headers:
+        capability === undefined
+          ? request.init.headers
+          : { ...request.init.headers, [OPERATOR_CAPABILITY_HEADER]: capability },
       redirect: "error",
       signal: createTimeoutSignal(REQUEST_TIMEOUT_MS),
     });
@@ -286,10 +304,15 @@ async function executeRequest(
     io.out(`${JSON.stringify(parsed.value, null, 2)}\n`);
     return 0;
   } catch (error: unknown) {
-    const kind = error instanceof Error ? error.name : "UnknownError";
-    io.err(`keiko task-workspace: request failed (${kind}).\n`);
+    io.err(`keiko task-workspace: ${requestFailureText(error)}.\n`);
     return 1;
   }
+}
+
+// A capability file the CLI refused is a local custody fault, not a failed request.
+function requestFailureText(error: unknown): string {
+  if (error instanceof OperatorCapabilityCustodyError) return error.message;
+  return `request failed (${error instanceof Error ? error.name : "UnknownError"})`;
 }
 
 export async function runTaskWorkspaceCli(
@@ -311,6 +334,7 @@ export async function runTaskWorkspaceCli(
     request,
     io,
     env,
+    deps.cwd ?? process.cwd(),
     deps.fetchImpl ?? fetch,
     deps.createTimeoutSignal ?? ((timeoutMs): AbortSignal => AbortSignal.timeout(timeoutMs)),
   );

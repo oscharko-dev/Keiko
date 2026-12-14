@@ -16,13 +16,20 @@ import { createCodingAppSessionChannel } from "../coding-app-session/sessionChan
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import { buildCspHeader } from "../csp.js";
-import type { UiHandlerDeps } from "../deps.js";
+import { buildRedactor, type UiHandlerDeps } from "../deps.js";
+import { createRunRegistry } from "../runs.js";
 import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
 import { startUiTestServer } from "../ui-test-server/_support.js";
 import { createCodingRuntimeControlPlane } from "./codingRuntimeControlPlane.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
+import type {
+  CodingRunEvents,
+  CodingRunHost,
+  CodingRunOperations,
+  ResolvedCodingRun,
+} from "./codingRunHost.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
   createProductionCodingRuntimeHost,
@@ -51,12 +58,27 @@ afterEach(async () => {
 // runtime when it listens (#4213), which reads the environment and the store every server has.
 async function startServer(
   staticRoot: string,
-  handlerDeps: Omit<UiHandlerDeps, "env" | "store">,
+  handlerDeps: Partial<UiHandlerDeps>,
 ): Promise<number> {
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: { env: {}, store: createInMemoryUiStore(), ...handlerDeps },
+    handlerDeps: {
+      env: {},
+      store: createInMemoryUiStore(),
+      config: undefined,
+      configPresent: false,
+      evidenceStore: {
+        put: () => "",
+        list: () => [],
+        get: () => undefined,
+        delete: () => undefined,
+      },
+      redactor: buildRedactor({}),
+      registry: createRunRegistry(),
+      modelPortFactory: () => undefined,
+      ...handlerDeps,
+    },
   });
   servers.push(started.server);
   return started.port;
@@ -137,14 +159,27 @@ describe("production coding runtime BFF", () => {
       pendingResearchAsk: () => undefined,
       researchGrant: () => (grantVisible ? grant : undefined),
     };
+    const eventHub: CodingRunEvents = {
+      subscribe: (): ReturnType<CodingRunEvents["subscribe"]> => ({
+        ok: false as const,
+        reason: "subscriber-capacity" as const,
+        snapshotNeeded: true as const,
+      }),
+    };
+    const runHost: CodingRunHost = {
+      operations: orchestrator as unknown as CodingRunOperations,
+      events: eventHub,
+    };
     const port = await startServer(staticRoot, {
       codingRuntimeOrchestrator: orchestrator,
-      codingRuntimeEventHub: { subscribe: () => ({ ok: false, reason: "not-needed" }) },
+      codingRuntimeEventHub: eventHub,
+      resolveCodingRun: (runId: string): ResolvedCodingRun | undefined =>
+        runId === snapshot.runId ? { host: runHost } : undefined,
       codingAppSessionChannel: channel,
     } as unknown as UiHandlerDeps);
     const baseUrl = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime`;
 
-    const statusWithoutGrant = await fetch(`${baseUrl}/status`);
+    const statusWithoutGrant = await fetch(`${baseUrl}/status`, { headers: { cookie } });
     grantVisible = true;
     const unpairedStatus = await fetch(`${baseUrl}/status`);
     const pairedStatus = await fetch(`${baseUrl}/status`, { headers: { cookie } });
@@ -158,9 +193,14 @@ describe("production coding runtime BFF", () => {
       ),
     );
 
-    expect(bodies[1]).toEqual(bodies[0]);
+    // ADR-0141: an unpaired browser meets the ingress refusal on both routes, never a grant.
+    expect(unpairedStatus.status).toBe(401);
+    expect(unpairedResearch.status).toBe(401);
+    for (const refused of [bodies[1], bodies[3]]) {
+      expect(refused).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
+      expect(JSON.stringify(refused)).not.toContain("grant");
+    }
     expect(bodies[2]).toEqual(bodies[0]);
-    expect(bodies[3]).toEqual({ session: "unpaired" });
     expect(bodies[4]).toEqual({
       session: "active",
       grant,
@@ -259,12 +299,22 @@ describe("production coding runtime BFF", () => {
       runtimeHost: host,
     });
     const { channel, cookie } = pairedChannel();
+    const runHost: CodingRunHost = {
+      operations: control.orchestrator,
+      events: control.eventHub,
+    };
     const port = await startServer(staticRoot, {
       codingRuntimeOrchestrator: control.orchestrator,
       codingRuntimeEventHub: control.eventHub,
+      resolveCodingRun: (runId): ResolvedCodingRun | undefined => {
+        const record = snapshots.get(runId);
+        return record === undefined
+          ? undefined
+          : { host: runHost, orchestrator: control.orchestrator, record };
+      },
       codingRuntimeHostQualified: control.runtimeHostQualified,
       codingAppSessionChannel: channel,
-    } as UiHandlerDeps);
+    });
 
     // An unpaired same-user local process reaches no lifecycle authority at all, even with the
     // loopback host, the same-origin Origin, and the constant CSRF header (ADR-0141 D1).
@@ -285,7 +335,13 @@ describe("production coding runtime BFF", () => {
         }),
       },
     );
-    expect(unpaired.status).toBe(403);
+    expect(unpaired.status).toBe(401);
+    // The ingress states that it refused before any handler or body read, which is what lets the
+    // browser replay this one start after repairing its session (#4673).
+    expect(await unpaired.json()).toMatchObject({
+      error: { code: "BROWSER_SESSION_REQUIRED" },
+      preBodySessionDenied: true,
+    });
     expect(order).toEqual([]);
 
     const forged = await post(

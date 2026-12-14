@@ -38,6 +38,7 @@ import type {
 export interface McpAuthorizationRun {
   readonly runId: string;
   readonly workspaceRoot: string;
+  readonly mcpAuthorizationLifetime: Pick<AbortController, "signal">;
   readonly mcp?: OpenCodeNativeMcpGrants | undefined;
   readonly mcpOAuth?: ReadonlyMap<string, AdmittedMcpOAuthServer> | undefined;
   readonly client: Pick<
@@ -153,8 +154,11 @@ async function listServers(
   const run = deps.readyRun(runId);
   const admitted = run?.mcp?.servers;
   if (run === undefined || admitted === undefined || admitted.size === 0) return undefined;
+  const { signal } = run.mcpAuthorizationLifetime;
   try {
-    const listed = await run.client.mcpServers(run.workspaceRoot);
+    signal.throwIfAborted();
+    const listed = await run.client.mcpServers(run.workspaceRoot, signal);
+    signal.throwIfAborted();
     const servers = [...admitted.keys()]
       .sort((left, right) => left.localeCompare(right))
       .map((name) => serverView(name, listed, run));
@@ -169,8 +173,7 @@ async function listServers(
   } catch (error) {
     recordMcpAuthorization(deps.activityLog, runId, correlationId, {
       action: "listed",
-      outcome: "failed",
-      error,
+      ...mcpWaitFailure(signal, error),
     });
     return undefined;
   }
@@ -200,16 +203,24 @@ async function startAuthorization(
   if (run === undefined) return recordRefusal(deps, request, "unavailable");
   const admitted = run.mcpOAuth?.get(request.server);
   if (admitted === undefined) return recordRefusal(deps, request, "not-oauth");
+  const { signal } = run.mcpAuthorizationLifetime;
   try {
-    const listed = await run.client.mcpServers(run.workspaceRoot);
+    signal.throwIfAborted();
+    const listed = await run.client.mcpServers(run.workspaceRoot, signal);
+    signal.throwIfAborted();
     const entry = listed.find((server) => server.name === request.server);
     if (entry?.status === "connected") return recordRefusal(deps, request, "connected");
     if (entry?.integrationId === undefined) return recordRefusal(deps, request, "unavailable");
-    const attempt = await run.client.connectMcpOAuth(entry.integrationId, run.workspaceRoot);
+    const attempt = await run.client.connectMcpOAuth(
+      entry.integrationId,
+      run.workspaceRoot,
+      signal,
+    );
+    signal.throwIfAborted();
     const urlRefusal = attemptRefusal(attempt, admitted);
     if (urlRefusal !== undefined) {
       // The attempt is withdrawn before anything of it reaches the human.
-      await run.client.cancelMcpOAuth(entry.integrationId, attempt.attemptId, run.workspaceRoot);
+      await cancelNativeMcpAttempt(run, entry.integrationId, attempt.attemptId);
       return recordRefusal(deps, request, "url-refused", { urlRefusal });
     }
     remember(attempt.attemptId, {
@@ -229,8 +240,16 @@ async function startAuthorization(
       expiresAtMs: attempt.expiresAtMs,
     };
   } catch (error) {
-    return recordRefusal(deps, request, "failed", { error });
+    const { outcome, ...details } = mcpWaitFailure(signal, error);
+    return recordRefusal(deps, request, outcome, details);
   }
+}
+
+function mcpWaitFailure(
+  signal: AbortSignal,
+  error: unknown,
+): { readonly outcome: "unavailable" | "failed"; readonly error?: unknown } {
+  return signal.aborted ? { outcome: "unavailable" } : { outcome: "failed", error };
 }
 
 // Only the runtime's own loopback completion is admitted; a code pasted elsewhere is not this flow.
@@ -267,8 +286,11 @@ async function attemptState(
     });
     return "unavailable";
   }
+  const { signal } = run.mcpAuthorizationLifetime;
   try {
+    signal.throwIfAborted();
     const state = await settledState(run, attempt, attemptId, action);
+    signal.throwIfAborted();
     // The Workbench reads an open attempt every few seconds: only a settled one is a line.
     if (state === "pending") return state;
     attempts.delete(attemptId);
@@ -279,12 +301,13 @@ async function attemptState(
     });
     return state;
   } catch (error) {
+    const failure = mcpWaitFailure(signal, error);
+    if (failure.outcome === "unavailable") attempts.delete(attemptId);
     recordMcpAuthorization(deps.activityLog, request.runId, request.correlationId, {
       ...line,
-      outcome: "failed",
-      error,
+      ...failure,
     });
-    return "failed";
+    return failure.outcome;
   }
 }
 
@@ -294,11 +317,22 @@ async function settledState(
   attemptId: string,
   action: "status" | "cancel",
 ): Promise<CodingWorkbenchMcpAuthorizationState> {
+  const { signal } = run.mcpAuthorizationLifetime;
   if (action === "cancel") {
-    await run.client.cancelMcpOAuth(attempt.integrationId, attemptId, run.workspaceRoot);
+    await cancelNativeMcpAttempt(run, attempt.integrationId, attemptId);
     return "cancelled";
   }
-  return run.client.mcpOAuthStatus(attempt.integrationId, attemptId, run.workspaceRoot);
+  return run.client.mcpOAuthStatus(attempt.integrationId, attemptId, run.workspaceRoot, signal);
+}
+
+async function cancelNativeMcpAttempt(
+  run: McpAuthorizationRun,
+  integrationId: string,
+  attemptId: string,
+): Promise<void> {
+  const { signal } = run.mcpAuthorizationLifetime;
+  await run.client.cancelMcpOAuth(integrationId, attemptId, run.workspaceRoot, signal);
+  signal.throwIfAborted();
 }
 
 const ACTIONS = ["listed", "started", "status", "cancelled"] as const;

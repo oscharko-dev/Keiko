@@ -1,8 +1,9 @@
+import { MCP_EXTERNAL_CONNECT_TIMEOUT_MS } from "@oscharko-dev/keiko-mcp";
 import { describe, expect, it } from "vitest";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
 
 import type { McpOAuthIssuerValidation } from "../mcp/mcpOAuthIssuer.js";
-import { buildOpenCodeLaunchProfile } from "./opencodeLaunchProfile.js";
+import { buildOpenCodeLaunchProfile, OPENCODE_MCP_TIMEOUT } from "./opencodeLaunchProfile.js";
 import {
   OPENCODE_NATIVE_MCP_PATH,
   mcpServersNeedingIssuerValidation,
@@ -277,12 +278,17 @@ describe("the MCP servers a native run admits (#3903)", () => {
       if (!profile.ok) throw new Error("expected a profile");
       return (JSON.parse(profile.env.OPENCODE_CONFIG_CONTENT ?? "{}") as { mcp: unknown }).mcp;
     };
-    expect(owned()).toEqual({ servers: {} });
+    // Owner decision 2026-12-12: every binding carries the patient start and listing bounds.
+    expect(owned()).toEqual({ servers: {}, timeout: OPENCODE_MCP_TIMEOUT });
+    // Never below the patient bounds, and the startup outlasts the relay's one connect deadline.
+    expect(OPENCODE_MCP_TIMEOUT.catalog).toBeGreaterThanOrEqual(120_000);
+    expect(OPENCODE_MCP_TIMEOUT.startup).toBeGreaterThan(MCP_EXTERNAL_CONNECT_TIMEOUT_MS);
+    expect(Object.keys(OPENCODE_MCP_TIMEOUT).sort()).toEqual(["catalog", "startup"]);
     const { config } = openCodeNativeMcpAdmission({
       servers: [LOCAL],
       mode: "supervised-coding",
       home: HOME,
     });
-    expect(owned(config)).toEqual(config);
+    expect(owned(config)).toEqual({ ...config, timeout: OPENCODE_MCP_TIMEOUT });
   });
 });

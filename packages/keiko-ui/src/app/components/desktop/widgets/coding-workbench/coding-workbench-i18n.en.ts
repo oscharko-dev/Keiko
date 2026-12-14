@@ -50,6 +50,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.new": "New task",
+  "codingWorkbench.newWorkbench": "Open another Workbench",
+  "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} is not available",
+  "codingWorkbench.slotUnavailable.body":
+    "Keiko currently allows fewer Coding Workbenches at once than this layout holds. Close this window and continue in another Workbench.",
   "codingWorkbench.history.retry": "Try again",
   "codingWorkbench.history.noBranch": "Folder",
   "codingWorkbench.history.search": "Search coding tasks",
@@ -1163,6 +1167,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The approval no longer matches this proposal. Request a fresh review.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
+  "codingWorkbench.commitResult.reason.checkout-busy":
+    "Another Coding run or Git operation is using this checkout. Finish it or acknowledge its recovery, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Run the required verification before proposing this commit.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1365,6 +1371,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.summaryNoAction":
     "Keiko's activity record shows no action had started. Check your workspace if you are unsure, then retry as a fresh run.",
   "codingWorkbench.recovery.retry": "Retry as a fresh run",
+  "codingWorkbench.recovery.retryPending": "Starting a fresh run…",
+  "codingWorkbench.recovery.cancelRetry": "Cancel retry",
   "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
   "codingWorkbench.recovery.retryHint":
@@ -1384,6 +1392,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.cancelled": "Stopped",
   "codingWorkbench.runState.taken-over": "Taken over",
   "codingWorkbench.runState.recovery-required": "Recovery required",
+  "codingWorkbench.runStatus.memoryWait.memory-pressure": "Waiting for more free memory.",
+  "codingWorkbench.runStatus.memoryWait.in-flight-starts":
+    "Waiting for other runs to finish starting.",
+  "codingWorkbench.runStatus.memoryWait.observation-unavailable":
+    "Available memory could not be measured. Waiting to retry.",
   "codingWorkbench.runStatus.elapsed": "Elapsed {duration}",
   "codingWorkbench.runStatus.duration": "Took {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1393,6 +1406,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.nativeRetry": "OpenCode attempt {attempt} scheduled for {scheduledAt}",
   "codingWorkbench.runStatus.phase.subagents": "Waiting for {count} subagents",
   "codingWorkbench.runStatus.phase.subagents.one": "Waiting for 1 subagent",
+  "codingWorkbench.runStatus.phase.mcp": "Waiting for {count} MCP servers to start",
+  "codingWorkbench.runStatus.phase.mcp.one": "Waiting for 1 MCP server to start",
   "codingWorkbench.runStatus.phase.gateway": "Model gateway unavailable, retrying",
   "codingWorkbench.runStatus.phase.verifier": "Running a verifier",
   "codingWorkbench.runStatus.phase.tool": "Running a tool",
@@ -1459,6 +1474,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure-redacted": "Failure reported",
   "codingWorkbench.event.native-retry-changed": "OpenCode retry state updated",
   "codingWorkbench.event.native-subagents-changed": "Subagent activity updated",
+  "codingWorkbench.event.native-mcp-starting-changed": "MCP server start updated",
   "codingWorkbench.event.native-agent-models-refused": "Agent model settings not used",
   "codingWorkbench.event.agentModelsRefused":
     "{count} agent model settings in the configuration were not used: either an agent name is invalid, or a setting names a model that Keiko's gateway does not serve. Those agents keep the model another setting or the run gives them.",
@@ -1499,6 +1515,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This step could not be completed. Try again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":
     "The run used up its time limit, how long one run may work, so it ended before the task was done. This is a limit, not an error. Your changes so far stay in the task workspace: start the task again as a new run, which gets a fresh time limit, or split the task into smaller ones. The limit is set with KEIKO_CODING_RUNTIME_MAX_DURATION_MINUTES, up to 480 minutes, which is also the default. Keiko reads the setting only when it starts: restart Keiko after changing it.",
+  "codingWorkbench.event.failure.native-memory-bound":
+    "Keiko ended the run because its processes reached the memory limit.",
+  "codingWorkbench.event.failure.native-process-bound":
+    "Keiko ended the run because it reached the maximum number of running processes.",
+  "codingWorkbench.event.failure.native-resource-monitor-unavailable":
+    "Keiko could not verify resource monitoring for this run.",
   "codingWorkbench.event.failure.output-limit-reached":
     "The model used up the output allowance of one step, usually by thinking at length, before it answered or used a tool, so Keiko ended the run. Your changes so far stay in the task workspace. Start the task again or split it into smaller steps. If it happens again, choose another model or ask your administrator to raise the model's output limit.",
   "codingWorkbench.event.failure.output-exhausted-repeated":

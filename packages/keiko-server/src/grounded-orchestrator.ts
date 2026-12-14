@@ -1206,6 +1206,8 @@ export interface GroundedAnswerer {
   readonly pendingSynthesisUsage?: (() => GroundedAnswerResult["usage"]) | undefined;
   readonly takeFailedSynthesisUsage?: (() => GroundedAnswerResult["usage"]) | undefined;
   readonly reservedSynthesisOutputTokens?: (() => number) | undefined;
+  /** The synthesis grant's logical output so far (`GroundedSynthesisCallBudget`). */
+  readonly logicalSynthesisOutputTokens?: (() => number) | undefined;
   repair?(
     question: string,
     pack: ConnectedContextPack,

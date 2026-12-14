@@ -78,8 +78,8 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "impact import inbox index initialize inline-completion instrumentation issue " +
     "jira-drafts jira-reports jira-templates jobs journey json language local local-branch " +
     "local-history local-knowledge local-session lsp maintenance manual-citation manual-pods mark-ready mcp " +
-    "servers chat-write-approval memory merge messages model-policy models " +
-    "native-file-dialog navigate open open-browser operations options order orphans packs pair " +
+    "servers chat-write-approval memory merge messages model-policy model-status models " +
+    "native-file-dialog navigate open open-browser operations options order orphans packs pair pairing-failure " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
     "profiles projects prompt-enhancement propose prove pull push " +
     "quality-intelligence questions re-check read readiness recap reconciliation " +
@@ -89,7 +89,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "review-description revoke root roots rotate rotation runs runtime " +
     "schedules scopes screens screenshot search select selection semantic-tokens session sessions set " +
     "settings setup sign-out skill skills snapshot snapshots snippets sources speak stack " +
-    "stage staging state status stop stream structured summary switch sync-jobs takeover " +
+    "stage staging state status stop stream streams structured summary switch sync-jobs takeover " +
     "task-workspaces telemetry terminal test-generation text token tombstones tool tool-detail " +
     "traceability transcribe tree trust turn unpin unstage update validate variables verification verify " +
     "verify-restart voice watches workflows workspace workspace-search workspace-symbols " +

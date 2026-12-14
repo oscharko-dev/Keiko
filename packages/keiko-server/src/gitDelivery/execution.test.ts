@@ -316,6 +316,38 @@ afterEach(() => {
 });
 
 describe("executeGovernedMutation — real git through the default seams", () => {
+  it("leaves HEAD on its branch when a Workbench owns the checkout", async () => {
+    const cap = captureStore();
+    const activity = captureActivityLog();
+    git(["branch", "feature/peer"]);
+    const deps = {
+      evidenceStore: cap.store,
+      redactor: buildRedactor({}),
+      reserveCodingCheckoutMutation: (rootPath: string): (() => void) | undefined => {
+        expect(rootPath).toBe(root);
+        return undefined;
+      },
+    };
+    const result = await executeGovernedMutation(
+      { kind: "branch-switch", branchName: "feature/peer" },
+      { required: false },
+      workspaceInfo(root),
+      deps,
+      { ...REAL_SEAMS, activityLog: activity.sink },
+      "request-correlation-1",
+    );
+    expect(result.outcome).toMatchObject({ status: "blocked", blockReason: "checkout-busy" });
+    expect(git(["branch", "--show-current"]).trim()).toBe("main");
+    expect(
+      activity.events.find((event) => event.op === "git.delivery.dispatch.no-spawn"),
+    ).toMatchObject({
+      correlationId: "request-correlation-1",
+      status: 409,
+      errorKind: "conflict",
+      extra: { reason: "checkout-busy" },
+    });
+  });
+
   it("creates a branch and records evidence", async () => {
     const cap = captureStore();
     const activity = captureActivityLog();

@@ -45,6 +45,7 @@ import {
 import {
   createGitReadSession,
   createNodeGitMutationAdapter,
+  isGitZeroObjectId,
   readGitStagedDraft,
   type GitCommitSigningReadFailureReport,
   type GitReadSession,
@@ -53,8 +54,10 @@ import {
   readStagedConflictMarkerFileCount,
   readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { withReservedCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
+import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { logGitCommitRefused } from "./commitRefusalLog.js";
 import { logGitIndexCleanupIncomplete } from "./indexCleanupLog.js";
@@ -136,6 +139,12 @@ const DISPATCH_NO_SPAWN_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: [...GIT_DELIVERY_MUTATION_ACTIONS, "fetch", "pull"],
+    },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["checkout-busy", "cancelled"],
     },
   },
   causal: "correlation",
@@ -237,6 +246,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
       values: [
         "policy-pack-blocked",
         "authority-denied",
+        "checkout-busy",
         "protected-branch",
         "provider-capability-absent",
         "approval-expired",
@@ -451,6 +461,10 @@ export interface GitDeliveryExecutionSeams {
   // commit execution). Absent: each governed mutation opens a scope of its own. It never outlives
   // the operation that opened it, so an earlier verdict cannot authorize a later, riskier one.
   readonly readSession?: GitReadSession | undefined;
+  // Set by a caller that already holds the shared-checkout claim for this workspace across its
+  // whole operation (the Git Client's switch, a run's governed task branch): the kernel then takes
+  // no claim of its own. Absent, every branch switch takes the claim around its own Git process.
+  readonly checkoutClaimHeld?: true | undefined;
 }
 
 // projectId IS the workspace root path (mirrors the terminal execution manager). Resolving it through
@@ -471,7 +485,11 @@ export function resolveProjectWorkspace(
  */
 export type GitDeliveryMutationDeps = Pick<
   UiHandlerDeps,
-  "evidenceStore" | "redactor" | "managedTaskWorkspaceRoot" | "workspaceProvisioning"
+  | "evidenceStore"
+  | "redactor"
+  | "managedTaskWorkspaceRoot"
+  | "workspaceProvisioning"
+  | "reserveCodingCheckoutMutation"
 > &
   GitHubDeliveryTransportDeps;
 
@@ -615,7 +633,7 @@ async function restampManagedTaskWorkspaceHead(
   logging: WorkspaceRootAccessDenialLogging,
 ): Promise<void> {
   // `succeeded` is the whole gate: a dispatch the authority guard refused is recorded as
-  // `blocked`/`authority-denied` by `authorityDeniedGitDeliveryLifecycle`, so it can never reach here.
+  // `blocked` by `dispatchBlockedGitDeliveryLifecycle`, so it can never reach here.
   if (command.kind !== "commit" || lifecycle.outcome.status !== "succeeded") return;
   await recordKeikoWrittenHead(deps, workspace, seams, logging);
 }
@@ -715,9 +733,11 @@ function recordVerifiedHeadThrough(
 // One refusal record per governed mutation: it writes the no-spawn marker the instant the guard
 // refuses a dispatch, and remembers that it did so, so the terminal lifecycle can be projected as
 // the governance block it is instead of the adapter's synthetic transport abort.
+type DispatchBlockReason = "authority-denied" | "checkout-busy";
+
 interface MutationDispatchRefusal {
-  readonly deny: () => void;
-  readonly denied: () => boolean;
+  readonly deny: (reason?: DispatchBlockReason) => void;
+  readonly reason: () => DispatchBlockReason | undefined;
 }
 
 function mutationDispatchRefusal(
@@ -725,13 +745,14 @@ function mutationDispatchRefusal(
   actionKind: GitDeliveryActionKind,
   correlationId: string | undefined,
 ): MutationDispatchRefusal {
-  let denied = false;
+  let blocked: DispatchBlockReason | undefined;
   return {
-    deny: (): void => {
-      denied = true;
-      logGitDeliveryNoSpawnRefusal(activityLog, actionKind, correlationId);
+    deny: (reason = "authority-denied"): void => {
+      if (blocked !== undefined) return;
+      blocked = reason;
+      logGitDeliveryNoSpawnRefusal(activityLog, actionKind, correlationId, reason);
     },
-    denied: (): boolean => denied,
+    reason: (): DispatchBlockReason | undefined => blocked,
   };
 }
 
@@ -818,20 +839,26 @@ export function gitDeliveryTerminationHandler(
 // instead: written the instant the guard refuses, strictly BEFORE the synthetic result is returned, so
 // its presence alone (never inferred from a zero duration or cross-referenced against a separate
 // authority-decision line) proves no process was spawned for this specific dispatch attempt.
+const NO_SPAWN_REFUSALS = {
+  "authority-denied": { status: 403, errorKind: "authority-denied" },
+  "checkout-busy": { status: 409, errorKind: "conflict" },
+  cancelled: { status: 499, errorKind: "cancelled" },
+} as const;
+
 export function logGitDeliveryNoSpawnRefusal(
   activityLog: ServerLogSink,
   operation: GitDeliveryActionKind | GitSyncOperation,
   correlationId: string | undefined,
+  reason: DispatchBlockReason | "cancelled" = "authority-denied",
 ): void {
   activityLog.write(
     activityLogEvent(
       DISPATCH_NO_SPAWN_OPERATION,
       {
         correlationId: correlationIdOrUnknown(correlationId),
-        status: 403,
-        errorKind: "authority-denied",
+        ...NO_SPAWN_REFUSALS[reason],
       },
-      { operation },
+      reason === "authority-denied" ? { operation } : { operation, reason },
     ),
   );
 }
@@ -1196,8 +1223,9 @@ export function persistGitDeliveryEvidence(
 // is a governance block: the accepted run no longer admitted the operation and no process started.
 // Project it onto the existing lifecycle/evidence schema instead of persisting the misleading
 // retryable internal-error result or growing a second authority ledger.
-export function authorityDeniedGitDeliveryLifecycle(
+function dispatchBlockedGitDeliveryLifecycle(
   result: GitMutationLifecycleResult,
+  blockReason: DispatchBlockReason,
 ): GitMutationLifecycleResult {
   return {
     ...result,
@@ -1210,7 +1238,7 @@ export function authorityDeniedGitDeliveryLifecycle(
     outcome: {
       status: "blocked",
       category: "policy-block",
-      blockReason: "authority-denied",
+      blockReason,
     },
     phaseReached: "execute",
   };
@@ -1224,7 +1252,7 @@ interface GitDeliveryLifecycleRecordInput {
   readonly now: () => number;
   readonly activityLog: ServerLogSink;
   readonly correlationId: string | undefined;
-  readonly authorityDenied: boolean;
+  readonly dispatchBlockReason: DispatchBlockReason | undefined;
   /** The provider adapter's closed failure words and counts (#3390), logged with the mutation. */
   readonly failureDetail?: GitDeliveryFailureDetail | undefined;
   /** How long the action ran and how many Git processes its scope started (body-free numbers). */
@@ -1246,9 +1274,10 @@ export type GitDeliveryFailureDetail = Readonly<Record<string, string | number |
 export function recordGitDeliveryLifecycle(
   input: GitDeliveryLifecycleRecordInput,
 ): GitMutationLifecycleResult {
-  const lifecycle = input.authorityDenied
-    ? authorityDeniedGitDeliveryLifecycle(input.result)
-    : input.result;
+  const lifecycle =
+    input.dispatchBlockReason === undefined
+      ? input.result
+      : dispatchBlockedGitDeliveryLifecycle(input.result, input.dispatchBlockReason);
   persistGitDeliveryEvidence(input.deps, lifecycle, input.snapshot, input.repoId, input.now);
   logGitDeliveryMutation(
     input.activityLog,
@@ -1289,7 +1318,8 @@ function recordRemoteGitDeliveryLifecycle<
     correlationId,
     now: seams.now ?? Date.now,
     activityLog: seams.activityLog ?? processServerLogSink(),
-    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
+    dispatchBlockReason:
+      seams.authorityDenialCapture?.result === undefined ? undefined : "authority-denied",
     failureDetail: result.failure,
   });
   return { ...result, lifecycle };
@@ -1410,7 +1440,17 @@ async function snapshotOrReportFailure(
  * The admitted managed-root authority is re-proved immediately before the snapshot read and again
  * immediately before every mutation command (#3347 owner P1): both are spawn boundaries, and the
  * awaits between them are exactly where an archive or identity replacement lands.
+ * A deferred claim is consumed only while the checkout is available and reserved. The caller
+ * receives undefined if the claim cannot be redeemed.
  */
+export function executeGovernedMutation(
+  command: GitMutationCommand,
+  approval: RedeemGitDeliveryApproval,
+  workspace: WorkspaceInfo,
+  deps: GitDeliveryMutationDeps,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): Promise<GitMutationLifecycleResult | undefined>;
 export function executeGovernedMutation(
   command: GitMutationCommand,
   approval: GitDeliveryApprovalRequirement,
@@ -1418,12 +1458,32 @@ export function executeGovernedMutation(
   deps: GitDeliveryMutationDeps,
   seams: GitDeliveryExecutionSeams,
   correlationId: string | undefined,
-): Promise<GitMutationLifecycleResult> {
+): Promise<GitMutationLifecycleResult>;
+export function executeGovernedMutation(
+  command: GitMutationCommand,
+  approval: GitDeliveryApprovalRequirement | RedeemGitDeliveryApproval,
+  workspace: WorkspaceInfo,
+  deps: GitDeliveryMutationDeps,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): Promise<GitMutationLifecycleResult | undefined> {
   // One scope for the whole operation: its snapshot read, its preflight and every governed process
   // count in it and share one promisor verdict, which ends with this call (#4491).
   const scoped =
     seams.readSession === undefined ? { ...seams, readSession: createGitReadSession() } : seams;
-  return executeScopedMutation(command, approval, workspace, deps, scoped, correlationId);
+  const reserve = scoped.checkoutClaimHeld === true ? undefined : reserveMutation(command, deps);
+  return withReservedCodingCheckout(workspace.root, reserve, (admitted, effectRoot) =>
+    executeCheckoutMutation({
+      command,
+      approval,
+      workspace: effectRoot === workspace.root ? workspace : { ...workspace, root: effectRoot },
+      deps,
+      seams: reserve !== undefined && admitted ? { ...scoped, checkoutClaimHeld: true } : scoped,
+      correlationId,
+      repoId: workspace.root,
+      admitted,
+    }),
+  );
 }
 
 // What a mutation cost, once it started a Git process; one that spawned nothing reports nothing.
@@ -1451,14 +1511,79 @@ function guardedAdapterFor(
   snapshot: GitWorktreeSnapshot,
   root: AdmittedMutationRoot,
 ): GitLocalMutationAdapter {
-  return authorityGuardedMutationAdapter(
-    adapterFor(workspace, seams, now, correlationId, snapshot.currentBranchName, {
-      branchName: snapshot.currentBranchName,
-    }),
-    root.stillAuthorized,
-    root.refusal,
+  return checkoutClaimingAdapter(
+    authorityGuardedMutationAdapter(
+      adapterFor(workspace, seams, now, correlationId, snapshot.currentBranchName, {
+        branchName: snapshot.currentBranchName,
+      }),
+      root.stillAuthorized,
+      root.refusal,
+    ),
+    workspace.root,
+    seams,
+    correlationId,
   );
 }
+
+/**
+ * True for every kernel command that moves the HEAD of a checkout parallel Coding Workbenches may
+ * share (owner decision 2026-12-12): a branch switch, a branch created from an unborn HEAD (it
+ * re-points HEAD instead of branching from a commit), an abort of an in-progress operation and a
+ * governed recovery (both reset HEAD or the tree). This one predicate decides which commands take
+ * the shared-checkout claim, in the kernel and in every route that holds it for the kernel.
+ */
+export function gitCommandMovesCheckoutHead(command: GitMutationCommand): boolean {
+  switch (command.kind) {
+    case "branch-switch":
+    case "abort":
+    case "recovery":
+      return true;
+    case "branch-create":
+      return isGitZeroObjectId(command.startPointRefHash);
+    default:
+      return false;
+  }
+}
+
+/**
+ * Every HEAD move the kernel runs (`gitCommandMovesCheckoutHead`) runs under the one
+ * shared-checkout claim, whoever asked for it: refused while a Workbench's run uses that checkout or
+ * another branch change holds it, and held until the Git process has ended. A caller that already
+ * holds the claim says so (`checkoutClaimHeld`). A refusal spawns nothing and fails as a conflict.
+ * The adapter methods mirror the predicate; regular branch creation from a commit, staging and
+ * commits leave HEAD where it is and stay unclaimed.
+ */
+function checkoutClaimingAdapter(
+  adapter: GitLocalMutationAdapter,
+  repositoryRoot: string,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): GitLocalMutationAdapter {
+  if (seams.checkoutClaimHeld === true) return adapter;
+  const claimed = async (
+    write: () => Promise<GitDeliveryExecutionResult>,
+  ): Promise<GitDeliveryExecutionResult> => {
+    const result = await withWorkbenchCheckoutClaim(repositoryRoot, correlationId, write);
+    return result === "refused" ? CHECKOUT_IN_USE : result;
+  };
+  return {
+    ...adapter,
+    switchBranch: (request) => claimed(() => adapter.switchBranch(request)),
+    createBranch: (request) =>
+      request.fromUnbornBranch === undefined
+        ? adapter.createBranch(request)
+        : claimed(() => adapter.createBranch(request)),
+    abort: (request) => claimed(() => adapter.abort(request)),
+    recover: (request) => claimed(() => adapter.recover(request)),
+  };
+}
+
+const CHECKOUT_IN_USE: GitDeliveryExecutionResult = {
+  schemaVersion: GIT_DELIVERY_SCHEMA_VERSION,
+  outcome: "failed",
+  durationMs: 0,
+  errorCode: "conflict",
+};
 
 function admitMutationRoot(
   command: GitMutationCommand,
@@ -1466,6 +1591,7 @@ function admitMutationRoot(
   workspace: WorkspaceInfo,
   activityLog: ServerLogSink,
   correlationId: string | undefined,
+  checkoutAdmitted: boolean,
 ): {
   readonly logging: WorkspaceRootAccessDenialLogging;
   readonly stillAuthorized: () => boolean;
@@ -1478,21 +1604,53 @@ function admitMutationRoot(
     refusal.deny();
     throw new GitDeliveryRootAuthorityRevokedError();
   }
+  if (!checkoutAdmitted) {
+    refusal.deny("checkout-busy");
+    return { logging, stillAuthorized: (): boolean => false, refusal };
+  }
   return { logging, stillAuthorized, refusal };
 }
 
-async function executeScopedMutation(
+function reserveMutation(
   command: GitMutationCommand,
-  approval: GitDeliveryApprovalRequirement,
-  workspace: WorkspaceInfo,
   deps: GitDeliveryMutationDeps,
-  seams: GitDeliveryExecutionSeams,
-  correlationId: string | undefined,
-): Promise<GitMutationLifecycleResult> {
+): GitDeliveryMutationDeps["reserveCodingCheckoutMutation"] {
+  return command.kind === "commit" || gitCommandMovesCheckoutHead(command)
+    ? deps.reserveCodingCheckoutMutation
+    : undefined;
+}
+
+type RedeemGitDeliveryApproval = () => GitDeliveryApprovalRequirement | undefined;
+
+interface CheckoutMutationInput {
+  readonly command: GitMutationCommand;
+  readonly approval: GitDeliveryApprovalRequirement | RedeemGitDeliveryApproval;
+  readonly workspace: WorkspaceInfo;
+  readonly deps: GitDeliveryMutationDeps;
+  readonly seams: GitDeliveryExecutionSeams;
+  readonly correlationId: string | undefined;
+  readonly repoId: string;
+  readonly admitted: boolean;
+}
+
+function checkoutMutationApproval(
+  input: CheckoutMutationInput,
+): GitDeliveryApprovalRequirement | undefined {
+  if (typeof input.approval !== "function") return input.approval;
+  // A refused reservation still reports the governed block, with no approval or Git write.
+  return input.admitted ? input.approval() : { required: false };
+}
+
+async function executeCheckoutMutation(
+  input: CheckoutMutationInput,
+): Promise<GitMutationLifecycleResult | undefined> {
+  const { command, workspace, deps, seams, correlationId, admitted } = input;
   const now = seams.now ?? Date.now;
   const startedAtMs = now();
   const activityLog = seams.activityLog ?? processServerLogSink();
-  const root = admitMutationRoot(command, deps, workspace, activityLog, correlationId);
+  const root = admitMutationRoot(command, deps, workspace, activityLog, correlationId, admitted);
+  const approval = checkoutMutationApproval(input);
+  if (approval === undefined) return undefined;
   const snapshot = await snapshotOrReportFailure(
     workspace,
     seams,
@@ -1517,11 +1675,11 @@ async function executeScopedMutation(
     deps,
     result,
     snapshot,
-    repoId: workspace.root,
+    repoId: input.repoId,
     now,
     activityLog,
     correlationId,
-    authorityDenied: root.refusal.denied(),
+    dispatchBlockReason: root.refusal.reason(),
     timing: mutationTiming(seams.readSession, startedAtMs, now()),
   });
   await restampManagedTaskWorkspaceHead(deps, workspace, command, lifecycle, seams, root.logging);

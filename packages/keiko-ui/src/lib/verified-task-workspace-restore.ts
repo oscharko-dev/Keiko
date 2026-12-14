@@ -8,10 +8,11 @@ import {
   getActiveTaskWorkspace,
   reconcileTaskWorkspaces,
   type ActiveWorkspaceView,
+  type WorkbenchSlotScope,
 } from "./task-workspace-api";
 import { reportClientDiagnostic } from "./client-diagnostics";
 
-export interface RestoreVerifiedActiveTaskWorkspaceOptions {
+export interface RestoreVerifiedActiveTaskWorkspaceOptions extends WorkbenchSlotScope {
   /**
    * The workspace identity whose restore verification the caller already holds for this session, or
    * `null`/absent when it holds none. Only an active view resolving to exactly this identity skips
@@ -53,16 +54,20 @@ function restoredWorkspaceStatus(
 export async function restoreVerifiedActiveTaskWorkspace(
   options: RestoreVerifiedActiveTaskWorkspaceOptions = {},
 ): Promise<ActiveWorkspaceView | null> {
-  const active = await getActiveTaskWorkspace();
+  const slot = options.workbenchSlot;
+  const active = await getActiveTaskWorkspace(slot);
   if (active === null) return null;
   // Local bindings are re-proved by the server on every active read. The managed-worktree
   // reconciliation report intentionally has no entry for the selected checkout.
   if (active.instance.executionLocation === "local") return active;
   if (active.instance.workspaceId === options.verifiedWorkspaceId) return active;
-  const report = await reconcileTaskWorkspaces({ root: active.instance.repositoryRoot });
+  const report = await reconcileTaskWorkspaces({
+    root: active.instance.repositoryRoot,
+    workbenchSlot: slot,
+  });
   // Re-read after the pass: reconciliation is the repair authority, so the settled view must be
   // the post-verification truth (fresh health, verified-head stamp, or a self-healed pointer).
-  const reverified = await getActiveTaskWorkspace();
+  const reverified = await getActiveTaskWorkspace(slot);
   if (reverified === null) return null;
   const status = restoredWorkspaceStatus(report.entries, reverified.instance.workspaceId);
   if (status === "healthy" || reverified.instance.health !== "healthy") return reverified;

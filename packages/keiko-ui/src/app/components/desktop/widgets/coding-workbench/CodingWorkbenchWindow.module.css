@@ -525,6 +525,14 @@
   background: color-mix(in oklch, var(--feedback-danger) 7%, var(--surface-primary));
 }
 
+.cmpRecoveryCancelSlot {
+  display: inline-block;
+}
+
+.cmpRecoveryCancelUnavailable {
+  visibility: hidden;
+}
+
 .eyebrow,
 .label,
 .truthLabel {
@@ -578,6 +586,10 @@
 .boundaryNote,
 .emptyText {
   margin: var(--space-3) 0 0;
+}
+
+output.summary {
+  display: block;
 }
 
 .alert {
@@ -2700,6 +2712,17 @@ details[open] > .cmpCmdSummary {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-caption);
+}
+
+.cmpFirstStepClock {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.cmpModelSpeedRow {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0;
 }
 
 .cmpFirstStepPulse {

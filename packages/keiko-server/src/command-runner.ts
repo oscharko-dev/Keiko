@@ -65,7 +65,16 @@ import type { WorkspaceRootAccess } from "./task-workspace/workspace-root-access
 // script-spawn boundaries can never drift apart (PR #3381 review P1).
 import { decideScriptTrust } from "./editor/verificationRunner.js";
 import { resolveTrustBasisFact, trustBasisFactsMatch } from "./workspace-script-trust.js";
-import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import {
+  CodingRunnerAdmission,
+  type ReleaseRunnerAdmission,
+} from "./coding-runtime/codingRunnerAdmission.js";
+import {
+  abortRunnerExecution,
+  createRunnerEventSubscriptions,
+  type CancellableRunnerExecution,
+} from "./runtime/runner-lifecycle.js";
 
 const MAX_CONCURRENT_RUNS = 8;
 const MIN_TIMEOUT_MS = 1_000;
@@ -88,6 +97,9 @@ export interface CommandRunInput {
   readonly timeoutMs?: number | undefined;
   readonly requestId?: string | undefined;
   readonly signal?: AbortSignal | undefined;
+  /** Server-owned run identity and log correlation. The public request parser supplies neither. */
+  readonly codingRunId?: string | undefined;
+  readonly correlationId?: string | undefined;
   /** Server-composed live authority check; deliberately absent from the wire request parser. */
   readonly beforeSpawn?: (() => boolean) | undefined;
 }
@@ -302,9 +314,8 @@ function requestIdPayload(input: CommandRunInput): Record<string, string> {
 
 // ─── Manager ─────────────────────────────────────────────────────────────────────
 
-interface InFlightRun {
-  readonly controller: AbortController;
-  cancelledByUser: boolean;
+interface InFlightRun extends CancellableRunnerExecution {
+  readonly correlationId: string;
 }
 
 interface ResolvedCommandWorkspace {
@@ -322,6 +333,15 @@ interface ResolvedCommandWorkspace {
   // on every ask (`decideScriptTrust`), never as a boolean taken once: the at-effect answer is read
   // in the same synchronous step that admits the run, so a manifest replaced between discovery and
   // execution cannot be spawned (ADR-0147 D3).
+}
+
+interface ResolvedCommand {
+  readonly task: CommandTask;
+  readonly resolved: ResolvedCommandWorkspace;
+}
+
+function commandRunLimitExceeded(): CommandRunnerError {
+  return new CommandRunnerError("RUN_LIMIT_EXCEEDED", "Too many in-flight command runs.");
 }
 
 type CommandSpawnRefusal = "authority-revoked" | "root-changed" | "script-trust-revoked";
@@ -400,6 +420,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   private readonly redactor: (input: string) => string;
   private readonly diagnostics: ServerDiagnosticSink | undefined;
   private readonly activityLog: ServerLogSink;
+  private readonly admission: CodingRunnerAdmission;
   private readonly runDeps: Partial<RunCommandDeps>;
   private readonly isWorkspaceTrustedForPackageScripts: CommandRunnerWorkspaceTrustDecider;
   private readonly worktreeHumanGrant: (canonicalRoot: string) => boolean;
@@ -408,7 +429,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   private readonly rootAccessResolver:
     ((requestedRoot: string) => WorkspaceRootAccess | undefined) | undefined;
   private readonly runs = new Map<string, InFlightRun>();
-  private readonly subscribers = new Set<CommandRunnerEventEmitter>();
+  private readonly subscriptions = createRunnerEventSubscriptions<CommandRunnerEvent>();
 
   public constructor(opts: CommandRunnerManagerOptions) {
     this.store = opts.store;
@@ -418,6 +439,12 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     this.redactor = opts.redactor ?? ((input: string): string => input);
     this.diagnostics = opts.diagnostics;
     this.activityLog = opts.activityLog ?? processServerLogSink();
+    this.admission = new CodingRunnerAdmission({
+      runner: "command",
+      maxConcurrent: MAX_CONCURRENT_RUNS,
+      maxConcurrentPerRun: MAX_CONCURRENT_RUNS - 1,
+      activityLog: this.activityLog,
+    });
     this.runDeps = opts.runDeps ?? {};
     this.isWorkspaceTrustedForPackageScripts =
       opts.isWorkspaceTrustedForPackageScripts ?? ((): boolean => false);
@@ -429,20 +456,9 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
 
   public readonly inFlightCount = (): number => this.runs.size;
 
-  public readonly subscribe = (listener: CommandRunnerEventEmitter): (() => void) => {
-    this.subscribers.add(listener);
-    return (): void => {
-      this.subscribers.delete(listener);
-    };
-  };
+  public readonly subscribe = this.subscriptions.subscribe;
 
-  public readonly abort = (runId: string): boolean => {
-    const entry = this.runs.get(runId);
-    if (entry === undefined) return false;
-    entry.cancelledByUser = true;
-    entry.controller.abort();
-    return true;
-  };
+  public readonly abort = (runId: string): boolean => abortRunnerExecution(this.runs.get(runId));
 
   public readonly discover = (projectId: string): CommandTaskCatalog => {
     const resolved = this.resolveWorkspace(projectId);
@@ -458,6 +474,42 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   };
 
   public readonly execute = async (input: CommandRunInput): Promise<CommandTaskRunResult> => {
+    if (input.codingRunId !== undefined) return this.executeCodingRun(input.codingRunId, input);
+    const command = this.resolveCommand(input);
+    const release = this.admission.tryAcquire();
+    if (release === undefined) throw commandRunLimitExceeded();
+    return this.executeAdmitted(input, release, command);
+  };
+
+  private async executeCodingRun(
+    runId: string,
+    input: CommandRunInput,
+  ): Promise<CommandTaskRunResult> {
+    const admission = await this.admission.acquire(
+      { runId, correlationId: input.correlationId },
+      input.signal,
+    );
+    if (admission.kind === "cancelled")
+      throw new CommandCancelledError("Command cancelled before admission.");
+    if (admission.kind !== "admitted") throw commandRunLimitExceeded();
+    return this.executeAdmitted(input, admission.release);
+  }
+
+  private async executeAdmitted(
+    input: CommandRunInput,
+    release: ReleaseRunnerAdmission,
+    knownCommand?: ResolvedCommand,
+  ): Promise<CommandTaskRunResult> {
+    try {
+      const { task, resolved } = knownCommand ?? this.resolveCommand(input);
+      this.assertWorkspaceTrustAtEffect(resolved);
+      return await this.runExecution(task, resolved, input);
+    } finally {
+      release();
+    }
+  }
+
+  private resolveCommand(input: CommandRunInput): ResolvedCommand {
     const resolved = this.resolveWorkspace(input.projectId);
     const { workspace } = resolved;
     // Re-discover the catalog at execute time on purpose: the requested taskId is untrusted, so the
@@ -478,12 +530,8 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
         "Repository package scripts require server-side workspace trust before execution.",
       );
     }
-    if (this.runs.size >= MAX_CONCURRENT_RUNS) {
-      throw new CommandRunnerError("RUN_LIMIT_EXCEEDED", "Too many in-flight command runs.");
-    }
-    this.assertWorkspaceTrustAtEffect(resolved);
-    return this.runExecution(task, resolved, input);
-  };
+    return { task, resolved };
+  }
 
   private fs(): WorkspaceFs {
     return this.runDeps.fs ?? nodeWorkspaceFs;
@@ -675,7 +723,11 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     const rootIdentity = inspectWorkspaceRootIdentity(resolved.access.canonicalRoot);
     const runId = randomUUID();
     const controller = new AbortController();
-    const entry: InFlightRun = { controller, cancelledByUser: false };
+    const entry: InFlightRun = {
+      controller,
+      cancelledByUser: false,
+      correlationId: correlationIdOrUnknown(input.correlationId ?? input.codingRunId ?? runId),
+    };
     const relayAbort = (): void => {
       controller.abort();
     };
@@ -712,6 +764,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
       signal: entry.controller.signal,
     });
     const timeoutMs = clampTimeout(input.timeoutMs, this.policy.defaultTimeoutMs);
+    const { correlationId } = entry;
     let outcome: SettledOutcome;
     try {
       const result = await runCommand(
@@ -722,24 +775,24 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
           timeoutMs,
           signal: entry.controller.signal,
           onTerminated: (evidence): void => {
-            logCommandTermination(this.activityLog, runId, evidence);
+            logCommandTermination(this.activityLog, correlationId, evidence);
           },
         },
         deps,
       );
       outcome = outcomeFromResult(result);
     } catch (error) {
-      this.recordSpawnRefusal(runId, error);
+      this.recordSpawnRefusal(correlationId, error);
       outcome = outcomeFromError(error, entry.cancelledByUser, this.now() - startedAt);
     }
     return this.finalize(runId, task, input, outcome, startedAt);
   }
 
-  private recordSpawnRefusal(runId: string, error: unknown): void {
+  private recordSpawnRefusal(correlationId: string, error: unknown): void {
     if (!(error instanceof CommandSpawnAdmissionError)) return;
     emitServerDiagnostic(this.diagnostics, {
       ...serverDiagnosticFromError({
-        correlationId: runId,
+        correlationId,
         operation: "command.before-spawn",
         source: "command-runner",
         error,
@@ -832,12 +885,10 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   }
 
   private emit(event: CommandRunnerEvent): void {
-    [...this.subscribers].forEach((listener) => {
-      try {
-        listener(event);
-      } catch {
-        // A subscriber throwing must not stop fan-out (matches the terminal/browser tool pattern).
-      }
+    this.subscriptions.emit(event, {
+      activityLog: this.activityLog,
+      runner: "command",
+      correlationId: this.runs.get(event.runId)?.correlationId ?? event.runId,
     });
   }
 }

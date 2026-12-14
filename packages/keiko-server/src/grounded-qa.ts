@@ -38,7 +38,8 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
-import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
+import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
 import {
   parseExpectedSkillSelectionRevision,
@@ -1759,6 +1760,7 @@ function createGatewayAnswerer(
     pendingSynthesisUsage: synthesis.pendingUsage,
     takeFailedSynthesisUsage: synthesis.takeUsage,
     reservedSynthesisOutputTokens: synthesis.reservedOutputTokens,
+    logicalSynthesisOutputTokens: synthesis.logicalOutputTokens,
     answer: (question, pack, options) => gatewayGroundedAnswer(ctx, question, pack, options ?? {}),
     repair: (question, pack, original, options) =>
       gatewayGroundedAnswer(
@@ -2038,7 +2040,7 @@ function resolveGroundedAnswerModel(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   return withConversationReadinessAdmission(
-    withChatContentPolicy(deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(deps, resolvedModel)),
     modelId,
     readinessAdmission,
     deps,
@@ -2823,7 +2825,7 @@ function resolveMultiSourceSeam(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   const model = withConversationReadinessAdmission(
-    withChatContentPolicy(deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(deps, resolvedModel)),
     modelId,
     readinessAdmission,
     deps,
@@ -4062,7 +4064,9 @@ export async function handleGroundedAsk(
   multiSource?: MultiSourceSeam,
   hybrid?: HybridSeam,
 ): Promise<RouteResult> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  // Every grounded answer resolves its model through `modelPortFactory`, so the window's status
+  // key reaches the synthesis and repair calls of every grounded path (Codex review #4).
+  const deps = bufferedChatRequestDeps(ctx, requestDeps);
   const cancellation = createChatApprovalRequest(ctx, deps, "grounded request cancelled");
   try {
     const prepared = await prepareGroundedAsk(ctx, deps, cancellation.signal);

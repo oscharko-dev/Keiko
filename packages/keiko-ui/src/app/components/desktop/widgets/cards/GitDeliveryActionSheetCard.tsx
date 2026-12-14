@@ -77,6 +77,7 @@ function remediationLabel(value: GitDeliveryRemediationClass, t: OptionalWidgetT
 }
 
 function blockReasonLabel(value: GitDeliveryBlockReason, t: OptionalWidgetTranslate): string {
+  if (value === "checkout-busy") return t("gitClientWindow.ui.repositoryBusy");
   return t(`gitDelivery.blockReason.${value}`);
 }
 

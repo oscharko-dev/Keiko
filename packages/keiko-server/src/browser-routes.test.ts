@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 // ADR-0017 D8 — /api/browser/* route integration tests. A FakeBrowserSessionManager replaces
@@ -197,6 +198,7 @@ class FakeBrowserSessionManager implements BrowserSessionManager {
 }
 
 interface Fixture {
+  readonly client: ReturnType<typeof createPairedBrowserFixture>;
   readonly server: Server;
   readonly port: number;
   readonly deps: UiHandlerDeps;
@@ -224,7 +226,9 @@ async function makeFixture(overrides?: {
   const staticRoot = await mkdtemp(join(tmpdir(), "keiko-browser-static-"));
   await writeFile(join(staticRoot, "index.html"), "<html><body>browser</body></html>", "utf8");
   const fakeBrowser = new FakeBrowserSessionManager(overrides?.fakeOpts);
+  const client = createPairedBrowserFixture();
   const baseDeps: UiHandlerDeps = {
+    codingAppSessionChannel: client.channel,
     config: undefined,
     configPresent: false,
     evidenceStore: {
@@ -252,6 +256,7 @@ async function makeFixture(overrides?: {
   server = createUiServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps: deps });
   await new Promise<void>((resolve) => server.listen(port, UI_HOST, resolve));
   return {
+    client,
     server,
     port,
     deps,
@@ -293,7 +298,7 @@ const CSRF_HEADERS: Readonly<Record<string, string>> = {
 describe("GET /api/browser/status", () => {
   it("returns reachable=true with userAgent when the fake reports up", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/status?port=9222"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/status?port=9222"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { reachable: boolean; userAgent: string | null };
     expect(body.reachable).toBe(true);
@@ -302,7 +307,7 @@ describe("GET /api/browser/status", () => {
 
   it("returns reachable=false when the fake reports down", async () => {
     const fx = await fixture({ fakeOpts: { reachable: false } });
-    const res = await fetch(url(fx, "/api/browser/status?port=9222"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/status?port=9222"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { reachable: boolean };
     expect(body.reachable).toBe(false);
@@ -314,7 +319,7 @@ describe("GET /api/browser/status", () => {
         checkShouldThrow: new BrowserToolError("CHROME_UNREACHABLE", "connection refused"),
       },
     });
-    const res = await fetch(url(fx, "/api/browser/status?port=9222"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/status?port=9222"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       reachable: boolean;
@@ -330,7 +335,7 @@ describe("GET /api/browser/status", () => {
 
   it("still returns reachable=true with userAgent when CDP responds normally", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/status?port=9222"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/status?port=9222"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { reachable: boolean; userAgent: string | null };
     expect(body.reachable).toBe(true);
@@ -339,7 +344,7 @@ describe("GET /api/browser/status", () => {
 
   it("rejects missing port query with 400 BAD_REQUEST envelope", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/status"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/status"));
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("BAD_REQUEST");
@@ -347,13 +352,13 @@ describe("GET /api/browser/status", () => {
 
   it("rejects non-integer port", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/status?port=notanumber"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/status?port=notanumber"));
     expect(res.status).toBe(400);
   });
 
   it("returns 503 BROWSER_UNAVAILABLE when no browser dep is wired", async () => {
     const fx = await fixture({ omitBrowser: true });
-    const res = await fetch(url(fx, "/api/browser/status?port=9222"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/status?port=9222"));
     expect(res.status).toBe(503);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("BROWSER_UNAVAILABLE");
@@ -363,7 +368,7 @@ describe("GET /api/browser/status", () => {
 describe("POST /api/browser/sessions", () => {
   it("creates a session and returns 201 with the meta", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ port: 9222 }),
@@ -376,7 +381,7 @@ describe("POST /api/browser/sessions", () => {
 
   it("rejects missing CSRF header with 403 FORBIDDEN_CSRF", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ port: 9222 }),
@@ -388,7 +393,7 @@ describe("POST /api/browser/sessions", () => {
 
   it("rejects non-JSON content-type with 415", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions"), {
       method: "POST",
       headers: { "Content-Type": "text/plain", "X-Keiko-CSRF": "1" },
       body: "port=9222",
@@ -398,7 +403,7 @@ describe("POST /api/browser/sessions", () => {
 
   it("rejects body without port number", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({}),
@@ -410,13 +415,13 @@ describe("POST /api/browser/sessions", () => {
 describe("DELETE /api/browser/sessions/:id", () => {
   it("returns 200 ok on close", async () => {
     const fx = await fixture();
-    const create = await fetch(url(fx, "/api/browser/sessions"), {
+    const create = await fx.client.fetch(url(fx, "/api/browser/sessions"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ port: 9222 }),
     });
     const { sessionId } = (await create.json()) as { sessionId: string };
-    const res = await fetch(url(fx, `/api/browser/sessions/${sessionId}`), {
+    const res = await fx.client.fetch(url(fx, `/api/browser/sessions/${sessionId}`), {
       method: "DELETE",
       headers: CSRF_HEADERS,
     });
@@ -426,7 +431,7 @@ describe("DELETE /api/browser/sessions/:id", () => {
 
   it("rejects missing CSRF", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/sess-x"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/sess-x"), {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
     });
@@ -437,7 +442,7 @@ describe("DELETE /api/browser/sessions/:id", () => {
 describe("POST /api/browser/sessions/:id/navigate", () => {
   it("returns 200 + originOnly on success", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ url: "http://127.0.0.1:5173/app" }),
@@ -449,7 +454,7 @@ describe("POST /api/browser/sessions/:id/navigate", () => {
 
   it("returns 403 ORIGIN_NOT_ALLOWED envelope on post-navigate redirect", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ url: "http://evil.example:8080/" }),
@@ -461,7 +466,7 @@ describe("POST /api/browser/sessions/:id/navigate", () => {
 
   it("rejects body without url string", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({}),
@@ -472,7 +477,7 @@ describe("POST /api/browser/sessions/:id/navigate", () => {
   it("returns 413 PAYLOAD_TOO_LARGE when body exceeds 64KB", async () => {
     const fx = await fixture();
     const giantUrl = "http://127.0.0.1:5173/" + "a".repeat(70_000);
-    const res = await fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/session-1/navigate"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ url: giantUrl }),
@@ -486,7 +491,7 @@ describe("POST /api/browser/sessions/:id/navigate", () => {
 describe("POST /api/browser/sessions/:id/screenshot + apply", () => {
   it("dry-run screenshot returns 200 with persisted=false", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/s-1/screenshot"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/s-1/screenshot"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({}),
@@ -499,12 +504,12 @@ describe("POST /api/browser/sessions/:id/screenshot + apply", () => {
 
   it("apply persists and returns the relative path", async () => {
     const fx = await fixture();
-    await fetch(url(fx, "/api/browser/sessions/s-1/screenshot"), {
+    await fx.client.fetch(url(fx, "/api/browser/sessions/s-1/screenshot"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({}),
     });
-    const res = await fetch(url(fx, "/api/browser/sessions/s-1/apply"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/s-1/apply"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ captureSeq: 1 }),
@@ -517,7 +522,7 @@ describe("POST /api/browser/sessions/:id/screenshot + apply", () => {
 
   it("apply with unknown seq returns NO_PENDING_SCREENSHOT envelope", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/s-1/apply"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/s-1/apply"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ captureSeq: 999 }),
@@ -529,7 +534,7 @@ describe("POST /api/browser/sessions/:id/screenshot + apply", () => {
 
   it("returns 413 PAYLOAD_TOO_LARGE when screenshot body exceeds 64KB", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/s-1/screenshot"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/s-1/screenshot"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ unused: "x".repeat(70_000) }),
@@ -543,7 +548,7 @@ describe("POST /api/browser/sessions/:id/screenshot + apply", () => {
 describe("POST /api/browser/sessions/:id/content", () => {
   it("returns 200 with the redacted HTML", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/s-1/content"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/s-1/content"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({}),
@@ -555,7 +560,7 @@ describe("POST /api/browser/sessions/:id/content", () => {
 
   it("returns 413 PAYLOAD_TOO_LARGE when content body exceeds 64KB", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/s-1/content"), {
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/s-1/content"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ unused: "x".repeat(70_000) }),
@@ -569,14 +574,14 @@ describe("POST /api/browser/sessions/:id/content", () => {
 describe("GET /api/browser/sessions/:id/events (SSE)", () => {
   it("returns text/event-stream with the ready frame, then a browser:navigated frame", async () => {
     const fx = await fixture();
-    const create = await fetch(url(fx, "/api/browser/sessions"), {
+    const create = await fx.client.fetch(url(fx, "/api/browser/sessions"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ port: 9222 }),
     });
     const { sessionId } = (await create.json()) as { sessionId: string };
     const controller = new AbortController();
-    const responsePromise = fetch(url(fx, `/api/browser/sessions/${sessionId}/events`), {
+    const responsePromise = fx.client.fetch(url(fx, `/api/browser/sessions/${sessionId}/events`), {
       signal: controller.signal,
     });
     const response = await responsePromise;
@@ -618,7 +623,7 @@ describe("GET /api/browser/sessions/:id/events (SSE)", () => {
 
   it("returns 404 SESSION_NOT_FOUND for unknown session event streams", async () => {
     const fx = await fixture();
-    const res = await fetch(url(fx, "/api/browser/sessions/missing/events"));
+    const res = await fx.client.fetch(url(fx, "/api/browser/sessions/missing/events"));
     expect(res.status).toBe(404);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("SESSION_NOT_FOUND");
@@ -626,14 +631,14 @@ describe("GET /api/browser/sessions/:id/events (SSE)", () => {
 
   it("ends the event stream after browser:session-closed", async () => {
     const fx = await fixture();
-    const create = await fetch(url(fx, "/api/browser/sessions"), {
+    const create = await fx.client.fetch(url(fx, "/api/browser/sessions"), {
       method: "POST",
       headers: CSRF_HEADERS,
       body: JSON.stringify({ port: 9222 }),
     });
     const { sessionId } = (await create.json()) as { sessionId: string };
     const controller = new AbortController();
-    const response = await fetch(url(fx, `/api/browser/sessions/${sessionId}/events`), {
+    const response = await fx.client.fetch(url(fx, `/api/browser/sessions/${sessionId}/events`), {
       signal: controller.signal,
     });
     expect(response.status).toBe(200);

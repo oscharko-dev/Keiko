@@ -19,6 +19,10 @@ import {
   type NativeMcpMutationSource,
 } from "./opencodeNativeMcpMutationJournal.js";
 import {
+  awaitOpenCodeMcpReadiness,
+  type OpenCodeMcpReadinessOutcome,
+} from "./opencodeNativeMcpReadiness.js";
+import {
   answerNativeWebSearch,
   parseNativeWebSearchRequest,
   type NativeWebSearch,
@@ -95,6 +99,11 @@ import {
   type OpenCodeLifecyclePrepareRequest,
   type OpenCodeLifecyclePrepareResult,
 } from "./codingRuntimeManager.js";
+import {
+  releaseNativeToolWrites,
+  reserveNativeToolWrite,
+  type NativeWriteAdmission,
+} from "./nativeWriteGate.js";
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
 import { holdRunScheduler, startScheduledWakeTurn } from "./opencodeScheduledWakeTurn.js";
 import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
@@ -793,6 +802,8 @@ export interface OpenCodeRuntimeCompositionInput {
         readonly observeSubagents?: ((count: number) => void) | undefined;
         /** How many repository agent model settings the run refused, told once armed (U-53). */
         readonly observeAgentModels?: ((refusedCount: number) => void) | undefined;
+        /** Selected MCP servers still starting while the first prompt waits; 0 clears. */
+        readonly observeStartingMcpServers?: ((count: number) => void) | undefined;
         readonly ingest: (
           signal: import("./codingSafeActivityProjection.js").CodingSafeActivitySignal,
         ) => boolean;
@@ -1001,6 +1012,7 @@ export interface OpenCodeRunPort {
 interface PreparedRun {
   mcpRecovery?: Promise<void> | undefined;
   nativeMutationTurnBound?: boolean | undefined;
+  readonly mcpAuthorizationLifetime: AbortController;
   readonly runId: string;
   readonly runRoot: string;
   readonly workspaceRoot: string;
@@ -1057,6 +1069,14 @@ interface PreparedRun {
   turnIndex?: OpenCodeRevertRun["turnIndex"];
   /** Cuts the wait for the turn's index start when Stop arrives (`armAndPostTurn`). */
   turnStartStop?: AbortController | undefined;
+  /** The first prompt's wait for the admitted MCP servers ended (`awaitFirstTurnMcp`). */
+  mcpReadinessSettled?: boolean | undefined;
+  /**
+   * The newest turn when it was accepted before its prompt could be sent: its prompt waits for
+   * the selected MCP servers (`deferFirstTurn`). Kept after it settles, so a late
+   * `waitForTerminal` still sees a turn that ended unsent; the next submitted turn replaces it.
+   */
+  deferredDispatch?: DeferredFirstTurn | undefined;
   /** What the newest turn's own native edits wrote (`recordOpenCodeEditSettled`). */
   agentImages?: OpenCodeAgentImages | undefined;
   /** Admitted plan-note edits awaiting their settlement (`noteAdmittedEditEvidence`). */
@@ -1132,6 +1152,7 @@ export function createOpenCodeRuntimeComposition(
       promptInputs: openCodePromptInputs(toolProfile),
       refreshInstructions: (run) =>
         refreshRepositoryInstructions(input, run.runId, run.runRoot, undefined),
+      observeStartingMcpServers: input.safeActivity?.observeStartingMcpServers,
     }),
   };
 }
@@ -1311,6 +1332,8 @@ interface RunPortProfile {
   readonly promptInputs: OpenCodePromptInputsRunPort["promptInputs"];
   /** Refreshes a native run's AGENTS.md copy before a turn (#3900 AC3); true when it changed. */
   readonly refreshInstructions: (run: ReadyRun) => Promise<boolean>;
+  /** Told how many selected MCP servers still start while the first prompt waits; 0 clears. */
+  readonly observeStartingMcpServers?: ((count: number) => void) | undefined;
 }
 
 // #3903 AC3: a native run's MCP authorization; a completed one keeps its credential at once.
@@ -1351,6 +1374,47 @@ async function finishNativeTurn(
   return outcome;
 }
 
+function nativeWaitForTerminal(
+  readyRun: ReadyRunLookup,
+  profile: RunPortProfile,
+  diagnostics: ServerDiagnosticSink | undefined,
+  activityLog: ServerLogSink | undefined,
+): OpenCodeRunPort["waitForTerminal"] {
+  return async (runId, signal): Promise<OpenCodeTurnOutcome> => {
+    const run = readyRun(runId);
+    if (run === undefined) return false;
+    // A first turn still waiting for its MCP servers has nothing armed to wait on yet, and one
+    // that ended unsent has no runtime turn to settle: neither is a failed turn end.
+    // A turn Stop ended unsent was interrupted by the operator, like a running one.
+    const dispatch = run.deferredDispatch;
+    if (dispatch !== undefined) {
+      const outcome = await settledWithin(dispatch.settled, signal);
+      if (outcome !== true) return outcome;
+    }
+    return finishNativeTurn(run, signal, profile, diagnostics, activityLog);
+  };
+}
+
+/** The deferred dispatch's outcome; false once `signal` ends the wait first. Never rejects. */
+async function settledWithin(
+  settled: Promise<OpenCodeTurnOutcome>,
+  signal: AbortSignal,
+): Promise<OpenCodeTurnOutcome> {
+  if (signal.aborted) return false;
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<OpenCodeTurnOutcome>((resolve) => {
+    onAbort = (): void => {
+      resolve(false);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([settled, aborted]);
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 function createRunPort(
   runs: Map<string, PreparedRun>,
   diagnostics: ServerDiagnosticSink | undefined,
@@ -1374,7 +1438,13 @@ function createRunPort(
   return {
     submitTask: createSubmitTask(
       readyRun,
-      { diagnostics, activityLog, refreshInstructions, mcpMutations: profile.mcpMutations },
+      {
+        diagnostics,
+        activityLog,
+        refreshInstructions,
+        mcpMutations: profile.mcpMutations,
+        observeStartingMcpServers: profile.observeStartingMcpServers,
+      },
       selectableAgents,
     ),
     selectableAgents,
@@ -1385,11 +1455,7 @@ function createRunPort(
     ...(snapshots
       ? createOpenCodeRevertRunPort({ readyRun: revertRun, abortTask, activityLog })
       : {}),
-    waitForTerminal: async (runId, signal): Promise<OpenCodeTurnOutcome> => {
-      const run = readyRun(runId);
-      if (run === undefined) return false;
-      return finishNativeTurn(run, signal, profile, diagnostics, activityLog);
-    },
+    waitForTerminal: nativeWaitForTerminal(readyRun, profile, diagnostics, activityLog),
     turnWaitExpired: (runId) => readyRun(runId)?.runtimeAdapter.turnWaitExpired?.() === true,
     listSchedules: (runId) => liveRunSchedules(runs.get(runId)),
     replyPermission: createReplyPermission(readyRun, diagnostics, approvals),
@@ -1458,6 +1524,7 @@ function createSubmitTask(
     readonly activityLog: ServerLogSink | undefined;
     readonly refreshInstructions: (run: ReadyRun) => Promise<boolean>;
     readonly mcpMutations?: NativeMcpMutationJournal | undefined;
+    readonly observeStartingMcpServers?: ((count: number) => void) | undefined;
   },
   selectableAgents: readonly CodingWorkbenchBuiltInAgent[],
 ): OpenCodeRunPort["submitTask"] {
@@ -1477,7 +1544,7 @@ function createSubmitTask(
     if (run === undefined || inputs?.delivery !== undefined) return false;
     // A Stop that begins or ends after this point moves `interruptSeq`; one already running (odd) refuses.
     const stopEpoch = run.interruptSeq;
-    if (stopEpoch % 2 === 1) return false;
+    if (turnHeldBack(run, stopEpoch)) return false;
     // A staged undo is finalized by the runtime on the next prompt, which rewrites the history the
     // reconciliation reads append-only; the human restores the undo or stops the run first.
     if (openCodeRevertBlocksTurn(run)) {
@@ -1498,7 +1565,11 @@ function createSubmitTask(
     }
     if (!(await synchronizeTurnBaseline(run))) return false;
     await refreshedInstructions(run, sinks.refreshInstructions);
-    return armAndPostTurn(run, text, initialContext, inputs, sinks, origin, stopEpoch);
+    const post = (): Promise<boolean> =>
+      armAndPostTurn(run, text, initialContext, inputs, sinks, origin, stopEpoch);
+    // The run's first prompt carries the selected MCP servers' tools (Codex review #6): it waits
+    // for them after the turn is accepted, so no request is held while a server starts.
+    return postOrDefer(run, stopEpoch, sinks, post);
   };
 }
 
@@ -1526,6 +1597,134 @@ async function armAndPostTurn(
   // reach the runtime then.
   if (stopSince(run, stopEpoch)) return cancelStoppedTurn(run);
   return postTurnPrompt(run, text, initialContext, inputs, sinks, origin);
+}
+
+/** Posts the turn now, or a first turn once its selected MCP servers started (`deferFirstTurn`). */
+function postOrDefer(
+  run: ReadyRun,
+  stopEpoch: number,
+  sinks: FirstTurnSinks,
+  post: () => Promise<boolean>,
+): Promise<boolean> {
+  if (firstTurnPending(run)) return Promise.resolve(false);
+  if (firstTurnAwaitsMcp(run)) return Promise.resolve(deferFirstTurn(run, stopEpoch, sinks, post));
+  // A turn posted now replaces the settled deferred one.
+  run.deferredDispatch = undefined;
+  return post();
+}
+
+/**
+ * A first turn accepted before its prompt was sent; `outcome` is set once it settled: true when
+ * the prompt reached the runtime, "interrupted" when Stop ended it unsent, false on a failure.
+ */
+interface DeferredFirstTurn {
+  readonly settled: Promise<OpenCodeTurnOutcome>;
+  outcome?: OpenCodeTurnOutcome;
+}
+
+/**
+ * True while a Stop runs (odd epoch) or the accepted first turn still waits for its MCP servers:
+ * a new turn is refused before it can switch the agent or move the baseline that prompt uses.
+ */
+function turnHeldBack(run: ReadyRun, stopEpoch: number): boolean {
+  return stopEpoch % 2 === 1 || firstTurnPending(run);
+}
+
+/** True while the run's accepted first turn still waits to post its prompt. */
+function firstTurnPending(run: ReadyRun): boolean {
+  return run.deferredDispatch !== undefined && run.deferredDispatch.outcome === undefined;
+}
+
+/** True while the run's admitted MCP servers were never waited for: its first turn waits. */
+function firstTurnAwaitsMcp(run: ReadyRun): boolean {
+  return run.mcpReadinessSettled !== true && (run.mcp?.servers.size ?? 0) > 0;
+}
+
+type FirstTurnSinks = Parameters<typeof postTurnPrompt>[4] & {
+  readonly observeStartingMcpServers?: ((count: number) => void) | undefined;
+};
+
+/**
+ * Accepts the run's first turn at once and posts its prompt once the runtime reports no selected
+ * MCP server still starting (Codex review #6, owner decision 2026-12-12: Keiko waits for a slow
+ * server, and no request is held meanwhile). Nothing is armed until then, so a message sent into
+ * the turn is refused as "turn not running" and a second turn is refused; `waitForTerminal` and
+ * Stop settle this dispatch first. A dispatch Stop ended, or one whose prompt did not reach the
+ * runtime, ends the turn unsent.
+ */
+function deferFirstTurn(
+  run: ReadyRun,
+  stopEpoch: number,
+  sinks: FirstTurnSinks,
+  post: () => Promise<boolean>,
+): boolean {
+  if (stopSince(run, stopEpoch)) return false;
+  const settle = (outcome: OpenCodeTurnOutcome): OpenCodeTurnOutcome => {
+    dispatch.outcome = outcome;
+    return outcome;
+  };
+  const dispatch: DeferredFirstTurn = {
+    settled: dispatchAfterMcp(run, stopEpoch, sinks, post).then(settle, (error: unknown) => {
+      recordOpenCodeTurnFailure(sinks.diagnostics, run, "submit", error);
+      // A prompt that failed on its way can leave the turn armed: nothing would ever end it.
+      if (run.runtimeAdapter.turnInFlight()) run.runtimeAdapter.cancelTurn();
+      return settle(false);
+    }),
+  };
+  run.deferredDispatch = dispatch;
+  return true;
+}
+
+async function dispatchAfterMcp(
+  run: ReadyRun,
+  stopEpoch: number,
+  sinks: FirstTurnSinks,
+  post: () => Promise<boolean>,
+): Promise<OpenCodeTurnOutcome> {
+  const outcome = await awaitFirstTurnMcp(run, sinks);
+  if (outcome === "cancelled" || stopSince(run, stopEpoch)) return "interrupted";
+  const posted = await post();
+  // A prompt refused before it was sent can leave the turn armed: nothing will ever end it.
+  if (!posted && run.runtimeAdapter.turnInFlight()) run.runtimeAdapter.cancelTurn();
+  // Stop that landed while the prompt was refused on its way ended the turn, not a failure.
+  return !posted && stopSince(run, stopEpoch) ? "interrupted" : posted;
+}
+
+/**
+ * Waits for the admitted MCP servers the runtime is still starting, bounded only by the runtime's
+ * own start bounds; Stop cuts the wait. The Workbench is told how many still start, and 0 at the
+ * end. Ends once it settled either way, so later turns never wait; a cancelled wait is repeated
+ * by the next turn.
+ */
+async function awaitFirstTurnMcp(
+  run: ReadyRun,
+  sinks: FirstTurnSinks,
+): Promise<OpenCodeMcpReadinessOutcome | undefined> {
+  const servers = run.mcp?.servers;
+  if (servers === undefined || servers.size === 0) return undefined;
+  const stop = new AbortController();
+  run.turnStartStop = stop;
+  let told = 0;
+  try {
+    const outcome = await awaitOpenCodeMcpReadiness({
+      runId: run.runId,
+      servers: servers.keys(),
+      listServers: (signal) => run.client.mcpServers(run.workspaceRoot, signal),
+      signal: stop.signal,
+      activityLog: sinks.activityLog,
+      onPendingChanged: (count) => {
+        // A server set that was ready at once is never announced: the Workbench shows no wait.
+        if (count === 0 && told === 0) return;
+        told = count;
+        sinks.observeStartingMcpServers?.(count);
+      },
+    });
+    if (outcome !== "cancelled") run.mcpReadinessSettled = true;
+    return outcome;
+  } finally {
+    if (told > 0) sinks.observeStartingMcpServers?.(0);
+    if (run.turnStartStop === stop) run.turnStartStop = undefined;
+  }
 }
 
 /** True when a Stop began or ended since `stopEpoch` was read, or the run is no longer ready. */
@@ -2013,6 +2212,12 @@ function createAbortTask(
     // Odd while the interrupt runs: a state read it overtakes is not a failure (`revertState`).
     run.interruptSeq += 1;
     run.turnStartStop?.abort();
+    // A first turn waiting for its MCP servers ends unsent once its wait is cut; a prompt already
+    // on its way is waited for within the settlement bound before the interrupt.
+    const dispatch = run.deferredDispatch;
+    if (dispatch !== undefined) {
+      await settledWithin(dispatch.settled, AbortSignal.timeout(ABORT_SETTLEMENT_TIMEOUT_MS));
+    }
     try {
       // The whole native session tree: a background child keeps running when only the parent is
       // interrupted, and its end would start another turn of the parent (`interruptNativeTree`).
@@ -2106,6 +2311,7 @@ function lifecycleAdapter(
         run.ready = false;
         run.revertReady = false;
         run.turnStartStop?.abort();
+        run.mcpAuthorizationLifetime.abort();
         onFailure();
       });
       return dispose === undefined
@@ -2115,6 +2321,7 @@ function lifecycleAdapter(
             // operator revert client. Failure and disposal invalidate that client separately.
             run.ready = false;
             run.turnStartStop?.abort();
+            run.mcpAuthorizationLifetime.abort();
             dispose();
           };
     },
@@ -2127,6 +2334,7 @@ function lifecycleAdapter(
       run.revertReady = false;
       // A turn still waiting for its index start must not post its prompt into a stopping run.
       run.turnStartStop?.abort();
+      run.mcpAuthorizationLifetime.abort();
     },
     dispose: (runId, signal, settlement): Promise<boolean> =>
       disposeRun(input, bridge, runs, runId, signal, settlement),
@@ -2155,6 +2363,7 @@ async function disposeRun(
     run.ready = false;
     run.revertReady = false;
     run.turnStartStop?.abort();
+    run.mcpAuthorizationLifetime.abort();
   }
   try {
     const drained = bridge.close(signal);
@@ -2166,6 +2375,7 @@ async function disposeRun(
     if (!currentDisposal(runs, run, signal)) return false;
     await run.runtimeAdapter?.close();
     if (!currentDisposal(runs, run, signal)) return false;
+    releaseNativeToolWrites(run);
     keepMcpCredentials(input, run);
     retainOnDispose(input, run, settlement);
     rmSync(run.runRoot, { recursive: true, force: true });
@@ -2928,6 +3138,7 @@ function preparedRun(
     launchMode: mode,
     observedPermissionIds: new Set(),
     commandPresentation: createOpenCodeCommandPresentation(),
+    mcpAuthorizationLifetime: new AbortController(),
     initialTurnBaselineStable: false,
     ready: false,
     revertReady: false,
@@ -4887,6 +5098,32 @@ function hasRequiredMcpIdentity(
   return classification.label !== "native-mcp" || request.mcpActionDigest !== undefined;
 }
 
+function admitNativeWorkspaceWrite(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  classification: OpenCodeNativeActionClassification,
+  prepare: () => boolean,
+): NativeWriteAdmission {
+  if (classification.label === "native-edit") {
+    const files = openCodeNativeEditFiles(request, run.workspaceRoot);
+    // A managed worktree operation and an edit with unproven targets need the whole checkout.
+    return reserveNativeToolWrite(run, files, prepare);
+  }
+  if (classification.actionClass === "command-execution")
+    return reserveNativeToolWrite(run, [], prepare);
+  return prepare() ? "admitted" : "authority-refused";
+}
+
+function nativeWriteRefusal(admission: NativeWriteAdmission): NativePolicySettlement | undefined {
+  if (admission === "admitted") return undefined;
+  if (admission === "workspace-busy")
+    return {
+      outcome: admission,
+      refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
+    };
+  return { outcome: admission };
+}
+
 async function settleNativePolicyOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
@@ -4915,11 +5152,21 @@ async function settleNativePolicyOutcome(
   );
   const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
-    return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
-  if (!prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof))
-    return { outcome: "authority-refused", ...carried };
+    return {
+      outcome: "authority-refused",
+      authority: { reason: admission.reason },
+      ...carried,
+    };
+  const write = admitNativeWorkspaceWrite(run, request, decision.classification, () =>
+    prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof),
+  );
+  const refused = nativeWriteRefusal(write);
+  if (refused !== undefined) return { ...refused, ...carried };
   noteAdmittedEditTargets(run, request);
-  noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
+  noteAdmittedEditEvidence(run, request, decision.classification, {
+    deps,
+    sessionRelation,
+  });
   noteAdmittedVerification(run, deps, request);
   noteApprovedExternalDirectory(run, request, outcome);
   return { outcome, authority: { charge: admission.charge }, ...carried };

@@ -4,7 +4,7 @@ import type {
   PrDescriptionLanguage,
   PrDescriptionReason,
 } from "@oscharko-dev/keiko-contracts/runtime/pr-description";
-import type { Gateway } from "../gateway.js";
+import type { Gateway, GatewayCallRequest } from "../gateway.js";
 import type { ModelGatewayLogSink } from "../observability.js";
 import type { GatewayConfig, UsageMetadata } from "../types.js";
 
@@ -66,6 +66,13 @@ export interface PrDescriptionDeps {
     readonly causeChain: readonly string[];
   };
   readonly limits?: Partial<PrDescriptionLimits>;
+  /**
+   * A Chat-driven description waits through a slow or briefly failing gateway like every Chat turn
+   * (owner decision 2026-12-12): each call carries this policy, and with `outage-window` the fixed
+   * wall-clock ceiling yields to the gateway's own end-to-end call budget, so a healthy wait is
+   * never cut. Cancellation still ends the generation at once. Call and size budgets stay.
+   */
+  readonly callPolicy?: Pick<GatewayCallRequest, "outagePolicy" | "retryObserver">;
   readonly branding?: PrDescriptionBranding;
   readonly now?: () => number;
 }

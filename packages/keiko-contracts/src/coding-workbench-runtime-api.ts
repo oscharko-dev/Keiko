@@ -864,6 +864,12 @@ export interface CodingWorkbenchRuntimeForkRequest {
 
 export interface CodingWorkbenchExpectedWorkspace {
   readonly root: string;
+  /**
+   * The branch the Workbench showed the checkout on (#4681): another Workbench may switch a shared
+   * Local checkout, so the server refuses the start with `workspace-selection-mismatch` when its
+   * binding now names another branch. Absent when the window knows no bound branch.
+   */
+  readonly branch?: string | undefined;
 }
 
 const CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES = 4096;
@@ -873,16 +879,22 @@ function validateExpectedWorkspace(value: unknown, errors: string[]): void {
     errors.push("expectedWorkspace must be an object");
     return;
   }
-  errors.push(...exactKeys(value, ["root"], "expectedWorkspace"));
-  const root = value.root;
-  if (
-    typeof root !== "string" ||
-    root.trim() === "" ||
-    root.includes("\0") ||
-    new TextEncoder().encode(root).length > CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES
-  ) {
+  errors.push(...exactKeys(value, ["root", "branch"], "expectedWorkspace"));
+  if (!isBoundedExpectedText(value.root)) {
     errors.push("expectedWorkspace.root must be a bounded, non-empty path");
   }
+  if (value.branch !== undefined && !isBoundedExpectedText(value.branch)) {
+    errors.push("expectedWorkspace.branch must be a bounded, non-empty name");
+  }
+}
+
+function isBoundedExpectedText(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    !value.includes("\0") &&
+    new TextEncoder().encode(value).length <= CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES
+  );
 }
 
 export interface CodingWorkbenchRuntimeStartRequest {
@@ -1437,6 +1449,14 @@ export type CodingWorkbenchContextUsage =
       readonly updatedAt: string;
     };
 
+const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
+  "memory-pressure",
+  "in-flight-starts",
+  "observation-unavailable",
+] as const;
+export type CodingWorkbenchStartupMemoryWaitReason =
+  (typeof CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)[number];
+
 /**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
@@ -1446,6 +1466,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** Present only on the owning paired browser's status read for its pending admission. */
+  readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -1571,6 +1593,8 @@ export type CodingWorkbenchRuntimeSseEvent =
       readonly nativeRetry?: CodingWorkbenchNativeRetry | null | undefined;
       /** Required only on native-subagents-changed (U-52): the run's active subagent sessions. */
       readonly activeSubagentCount?: number | undefined;
+      /** Required only on native-mcp-starting-changed: selected MCP servers still starting. */
+      readonly startingMcpServerCount?: number | undefined;
       /** Required only on native-agent-models-refused (U-53): repository agent models not used. */
       readonly refusedAgentModelCount?: number | undefined;
     };
@@ -1863,6 +1887,12 @@ export function parseCodingWorkbenchRuntimeReadinessRequest(
   return result(value, errors);
 }
 
+export function isCodingWorkbenchRuntimeRequestId(value: unknown): value is string {
+  const errors: string[] = [];
+  validateRequestId(value, errors);
+  return errors.length === 0;
+}
+
 export function parseCodingWorkbenchRuntimeStopRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStopRequest> {
@@ -1986,6 +2016,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "state",
   "revision",
   "updatedAt",
+  "startupMemoryWait",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2016,6 +2047,12 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   if (!isRecord(value)) return invalid("runtime snapshot must be an object");
   const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
   validateSnapshotFields(value, errors);
+  if (
+    value.startupMemoryWait !== undefined &&
+    !isOneOf(value.startupMemoryWait, CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)
+  ) {
+    errors.push("startupMemoryWait is invalid");
+  }
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   validateContextUsage(value.contextUsage, errors);

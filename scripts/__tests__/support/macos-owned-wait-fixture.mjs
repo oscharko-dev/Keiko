@@ -26,7 +26,15 @@ function declaration(source, name) {
 export function compileMacOwnedWaitFixture(directory, source) {
   const timeout = /^#define KRP_CHILD_REAP_TIMEOUT_MS[^\n]+/mu.exec(source)?.[0];
   if (timeout === undefined) throw new TypeError("Missing actual supervisor wait bound");
-  const functions = ["child_reap_time", "wait_owned_root", "supervise", "main"];
+  const functions = [
+    "child_reap_time",
+    "wait_owned_root",
+    "resource_reap_reason",
+    "send_owned_reap",
+    "supervise",
+    "launch_monitor_command",
+    "main",
+  ];
   writeFileSync(
     join(directory, "owner-under-test.h"),
     functions.map((name) => definition(source, name)).join("\n"),

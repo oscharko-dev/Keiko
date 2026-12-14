@@ -1,4 +1,8 @@
 import * as promptBudget from "./chat-prompt-budget.js";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  PARALLEL_SESSION_LIMIT_ENV,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
@@ -35,6 +39,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   handleSendDesktopChatStream,
   MAX_ACTIVE_CHAT_STREAMS_ENV,
+  maxActiveChatStreams,
   _resetActiveChatStreamsForTests,
 } from "./chat-stream-handlers.js";
 import {
@@ -51,10 +56,11 @@ import {
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import { CONVERSATION_MEMORY_OFF_NOTICE } from "./memory-turn-enablement.js";
 import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
-import { STREAMING, type RouteContext } from "./routes.js";
+import { STREAMING, type HandlerOutcome, type RouteContext } from "./routes.js";
+import { QUEUED_STREAM_OPEN_MS } from "./chat-stream-queue.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
-import { SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
+import { bindRequestStreamAuthority, SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { RuntimeGatewayConfig } from "./deps.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
@@ -107,6 +113,20 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 
+// Frames that only count (answer text and the model's progress); every other frame is an event.
+const COUNTED_FRAMES: ReadonlySet<unknown> = new Set(["token", "model-progress"]);
+
+// The stream's event frames, after asserting that no counted frame follows the terminal one: a
+// token or progress frame after `done`, `cancelled` or `error` is a defect, never filtered away.
+const TERMINAL_FRAMES: ReadonlySet<unknown> = new Set(["done", "cancelled", "error"]);
+function eventFrames<T extends { readonly event: unknown }>(records: readonly T[]): T[] {
+  const terminal = records.findIndex((record) => TERMINAL_FRAMES.has(record.event));
+  if (terminal >= 0)
+    expect(
+      records.slice(terminal + 1).filter((record) => COUNTED_FRAMES.has(record.event)),
+    ).toEqual([]);
+  return records.filter((record) => !COUNTED_FRAMES.has(record.event));
+}
 const CHAT_MODEL = "example-chat-model";
 // A model id reaches a rejection line only as its digest (#3557 review), from the producer itself.
 const CHAT_MODEL_DIGEST = modelIdEvidence(CHAT_MODEL).modelIdDigest;
@@ -1511,6 +1531,47 @@ describe("desktop chat SSE streaming handler", () => {
     }
   });
 
+  // Owner decision 2026-12-12: an overloaded gateway at peak hours is ridden out, and the person
+  // sees calmly that Keiko waits, then that the model answers again, before the first token.
+  it("rides out a gateway outage and tells the person Keiko keeps waiting", async () => {
+    const captured = captureResWithEvents();
+    const requests: GatewayCallRequest[] = [];
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("Unused")),
+      async *callStream(request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+        requests.push(request);
+        request.retryObserver?.({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
+        request.retryObserver?.({ kind: "scheduled", attempt: 2, retryPolicy: "outage-window" });
+        await Promise.resolve();
+        request.retryObserver?.({ kind: "settled", outcome: "answered" });
+        yield { type: "delta", token: "Waited " };
+        yield { type: "delta", token: "patiently." };
+        yield { type: "done", response: normalizedResponse("Waited patiently.") };
+      },
+    };
+    const result = await handleSendDesktopChatStream(
+      routeContext(
+        makeReq({
+          chatId: seedChat(),
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: "Answer when the gateway has capacity again",
+        }),
+        captured.res,
+      ),
+      deps(model),
+    );
+    expect(result).toBe(STREAMING);
+    expect(requests[0]?.outagePolicy).toBe("outage-window");
+    const body = captured.writes.join("");
+    const statusFrames = [...body.matchAll(/event: model-status\ndata: (.+)\n\n/gu)].map(
+      (match) => match[1],
+    );
+    expect(statusFrames).toEqual(['{"state":"retrying"}', '{"state":"recovered"}']);
+    expect(body.indexOf("event: model-status")).toBeLessThan(body.indexOf("event: token"));
+    expect(body).toContain("event: done");
+  });
+
   it.each(["buffered", "streamed"] as const)(
     "settles a legacy %s turn when final assembly cannot fit",
     async (mode) => {
@@ -1986,6 +2047,155 @@ describe("desktop chat SSE streaming handler", () => {
       "second question",
       "second answer",
     ]);
+  });
+
+  describe("a streamed turn queued behind the same chat (Codex review #5)", () => {
+    // Holds the chat with a gated buffered turn, then sends a streamed turn for the same chat and
+    // lets the hold open its stream before the first turn settles.
+    async function queuedStream(
+      model: ModelPort,
+      sharedDeps: UiHandlerDeps = deps(model),
+    ): Promise<{
+      readonly captured: CapturedResWithEvents;
+      readonly second: Promise<HandlerOutcome>;
+      readonly finishFirst: () => Promise<void>;
+    }> {
+      const chatId = seedChat();
+      const firstResponse = deferred<NormalizedResponse>();
+      const firstStarted = deferred<undefined>();
+      const gated: ModelPort = {
+        ...model,
+        call(request, options): Promise<NormalizedResponse> {
+          if (request.messages.some((entry) => entry.content === "first question")) {
+            firstStarted.resolve(undefined);
+            return firstResponse.promise;
+          }
+          return model.call(request, options);
+        },
+      };
+      const factory = sharedDeps.modelPortFactory;
+      const gatedDeps: UiHandlerDeps = {
+        ...sharedDeps,
+        modelPortFactory: (modelId) => (factory(modelId) === model ? gated : factory(modelId)),
+      };
+      const first = handleSendDesktopChat(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "first question",
+          }),
+          captureRes().res,
+        ),
+        gatedDeps,
+      );
+      await firstStarted.promise;
+      const captured = captureResWithEvents();
+      Object.defineProperty(captured.res, "headersSent", {
+        get: (): boolean => captured.status !== undefined,
+      });
+      const second = handleSendDesktopChatStream(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "second question",
+            clientTurnId: "queued-turn",
+          }),
+          captured.res,
+        ),
+        gatedDeps,
+      );
+      await vi.advanceTimersByTimeAsync(QUEUED_STREAM_OPEN_MS);
+      return {
+        captured,
+        second,
+        finishFirst: async (): Promise<void> => {
+          firstResponse.resolve(normalizedResponse("first answer"));
+          await expect(first).resolves.toMatchObject({ status: 200 });
+        },
+      };
+    }
+
+    it("opens its stream while it waits and then streams the answer on it", async () => {
+      vi.useFakeTimers();
+      try {
+        const model: ModelPort = {
+          call: () => Promise.resolve(normalizedResponse("unused")),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            await Promise.resolve();
+            yield { type: "done", response: normalizedResponse("second answer") };
+          },
+        };
+        const queued = await queuedStream(model);
+        expect(queued.captured.status).toBe(200);
+        expect(eventFrames(parseSse(queued.captured.writes))).toEqual([]);
+        await queued.finishFirst();
+        await expect(queued.second).resolves.toBe(STREAMING);
+        expect(eventFrames(parseSse(queued.captured.writes))).toEqual([
+          expect.objectContaining({ event: "done" }),
+        ]);
+        expect(queued.captured.ended).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends an opened stream with the refusal a status would have carried", async () => {
+      vi.useFakeTimers();
+      try {
+        const callOnly: ModelPort = { call: () => Promise.resolve(normalizedResponse("unused")) };
+        const queued = await queuedStream(callOnly);
+        await queued.finishFirst();
+        await expect(queued.second).resolves.toBe(STREAMING);
+        expect(eventFrames(parseSse(queued.captured.writes))).toEqual([
+          expect.objectContaining({
+            event: "error",
+            data: expect.objectContaining({ code: "STREAMING_UNSUPPORTED" }) as unknown,
+          }),
+        ]);
+        expect(queued.captured.ended).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends an opened stream with a redacted error when the turn fails before it starts", async () => {
+      vi.useFakeTimers();
+      try {
+        const model: ModelPort = {
+          call: () => Promise.resolve(normalizedResponse("unused")),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            await Promise.resolve();
+            yield { type: "done", response: normalizedResponse("never") };
+          },
+        };
+        let failNext = false;
+        const sharedDeps = deps(model, {
+          modelPortFactory: (): ModelPort => {
+            if (failNext) throw new Error("raw factory detail");
+            return model;
+          },
+        });
+        const queued = await queuedStream(model, sharedDeps);
+        failNext = true;
+        await queued.finishFirst().catch(() => undefined);
+        await expect(queued.second).resolves.toBe(STREAMING);
+        const frames = eventFrames(parseSse(queued.captured.writes));
+        expect(frames).toEqual([
+          expect.objectContaining({
+            event: "error",
+            data: expect.objectContaining({ code: "INTERNAL" }) as unknown,
+          }),
+        ]);
+        expect(queued.captured.writes.join("")).not.toContain("raw factory detail");
+        expect(queued.captured.ended).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("revalidates the chat title and selected model after waiting for the chat turn lock", async () => {
@@ -2703,6 +2913,342 @@ describe("desktop chat SSE streaming handler", () => {
         );
         await pending;
       }
+    },
+  );
+
+  // ADR-0141 (#4673): a turn admitted on a browser session that ends while the turn waits for the
+  // gateway readiness neither persists nor dispatches; a live session's turn on another chat still
+  // completes once the same readiness settles.
+  it.each(["buffered", "streamed", "regenerated"] as const)(
+    "refuses a %s turn whose browser session ended during the readiness wait",
+    async (surface) => {
+      const endedChat = seedChat();
+      const liveChat = seedChat();
+      for (const chatId of [endedChat, liveChat]) {
+        seedMessage(chatId, "user", "Earlier question");
+        seedMessage(chatId, "assistant", "Earlier answer");
+      }
+      const endedHistory = store.listMessages(endedChat);
+      const liveHistory = store.listMessages(liveChat);
+      const holder = readyRuntimeGatewayConfig(customModelConfig(CHAT_MODEL));
+      holder.clearVerifiedCapability(CHAT_MODEL, holder.generation());
+      const response = deferred<Response>();
+      const events: ServerLogEvent[] = [];
+      const model = streamingModel("live answer");
+      const handlerDeps = deps(model.model, {
+        gatewayConfig: holder,
+        gatewayReadinessFetch: (): Promise<Response> => response.promise,
+        activityLog: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      });
+      initializeConfiguredConversationReadiness(handlerDeps, "session-end-readiness-proof");
+      const handlers = {
+        buffered: handleSendDesktopChat,
+        streamed: handleSendDesktopChatStream,
+        regenerated: handleRegenerateDesktopChat,
+      };
+      const send = (chatId: string, live: () => boolean): Promise<unknown> => {
+        const body =
+          surface === "regenerated"
+            ? {
+                chatId,
+                projectPath: projectDir,
+                assistantMessageId: store.listMessages(chatId).at(-1)?.id,
+              }
+            : { chatId, projectPath: projectDir, content: "New question" };
+        const req = makeReq(body);
+        const captured = captureRes();
+        Object.assign(captured.res, { req });
+        bindRequestStreamAuthority(req, live);
+        return handlers[surface](routeContext(req, captured.res), handlerDeps);
+      };
+      let endedLive = true;
+      const ended = send(endedChat, () => endedLive);
+      const live = send(liveChat, () => true);
+      await vi.waitFor(() => {
+        expect(
+          events.filter((event) => event.op === "gateway.readiness.automatic.joined").length,
+        ).toBeGreaterThanOrEqual(2);
+      });
+      endedLive = false;
+      response.resolve(
+        new Response(
+          JSON.stringify({ choices: [{ message: { role: "assistant", content: "OK" } }] }),
+          { headers: { "content-type": "application/json" } },
+        ),
+      );
+      await expect(ended).resolves.toMatchObject({
+        status: 401,
+        body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+      });
+      const liveOutcome = await live;
+      if (surface === "streamed") expect(liveOutcome).toBe(STREAMING);
+      else expect(liveOutcome).toMatchObject({ status: 200 });
+      expect(store.listMessages(endedChat)).toEqual(endedHistory);
+      expect(store.listMessages(liveChat)).not.toEqual(liveHistory);
+    },
+  );
+
+  // ADR-0141 (#4673): the provider dispatch is the last re-check. A buffered or regenerated turn
+  // whose session passes every earlier check and ends during its preparation never reaches the
+  // provider, while another chat's live turn still completes. The earlier checks are counted, so
+  // only the final provider-boundary check sees the ended session.
+  it.each([
+    { surface: "buffered", earlierChecks: 2 },
+    { surface: "regenerated", earlierChecks: 1 },
+  ] as const)(
+    "refuses a $surface provider dispatch once the session ended during preparation",
+    async ({ surface, earlierChecks }) => {
+      const endedChat = seedChat();
+      const liveChat = seedChat();
+      for (const chatId of [endedChat, liveChat]) {
+        seedMessage(chatId, "user", "Earlier question");
+        seedMessage(chatId, "assistant", "Earlier answer");
+      }
+      const liveHistory = store.listMessages(liveChat);
+      const calls = { count: 0 };
+      const model: ModelPort = {
+        call: (): Promise<NormalizedResponse> => {
+          calls.count += 1;
+          return Promise.resolve(normalizedResponse("live answer"));
+        },
+      };
+      const handlerDeps = deps(model);
+      const handler = surface === "buffered" ? handleSendDesktopChat : handleRegenerateDesktopChat;
+      const send = (chatId: string, live: () => boolean): Promise<unknown> => {
+        const body =
+          surface === "regenerated"
+            ? {
+                chatId,
+                projectPath: projectDir,
+                assistantMessageId: store.listMessages(chatId).at(-1)?.id,
+              }
+            : { chatId, projectPath: projectDir, content: "New question" };
+        const req = makeReq(body);
+        bindRequestStreamAuthority(req, live);
+        return handler(routeContext(req, captureRes().res), handlerDeps);
+      };
+      let checks = 0;
+      await expect(send(endedChat, () => ++checks <= earlierChecks)).resolves.toMatchObject({
+        status: 401,
+        body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+      });
+      expect(checks).toBe(earlierChecks + 1);
+      expect(calls.count).toBe(0);
+      await expect(send(liveChat, () => true)).resolves.toMatchObject({ status: 200 });
+      expect(calls.count).toBe(1);
+      expect(store.listMessages(liveChat)).not.toEqual(liveHistory);
+    },
+  );
+
+  // #4673: the streamed turn binds the same request-scoped liveness check, so a session that ends
+  // after admission and the readiness checks never reaches the streamed model; a live chat streams.
+  it("refuses a streamed provider dispatch once the session ended during preparation", async () => {
+    const endedChat = seedChat();
+    const liveChat = seedChat();
+    const streaming = streamingModel("live answer");
+    const handlerDeps = deps(streaming.model);
+    const send = (chatId: string, live: () => boolean): Promise<CapturedRes> => {
+      const req = makeReq({ chatId, projectPath: projectDir, content: "New question" });
+      bindRequestStreamAuthority(req, live);
+      const captured = captureRes();
+      return handleSendDesktopChatStream(routeContext(req, captured.res), handlerDeps).then(
+        () => captured,
+      );
+    };
+    let checks = 0;
+    const ended = await send(endedChat, () => ++checks <= 2);
+    expect(checks).toBe(3);
+    expect(streaming.calls.count).toBe(0);
+    expect(ended.writes.join("")).toContain("event: cancelled");
+    const live = await send(liveChat, () => true);
+    expect(streaming.calls.count).toBe(1);
+    expect(live.writes.join("")).toContain("event: done");
+  });
+
+  // #4673: the gateway can issue a further transport attempt inside one model call. Each physical
+  // attempt re-checks the session, so a session that ends after the first attempt sends no second.
+  it.each(["buffered", "streamed"] as const)(
+    "refuses a %s transport retry once the session ended after the first attempt",
+    async (surface) => {
+      const chatId = seedChat();
+      let live = true;
+      const attempts = { admitted: 0 };
+      const retryingAttempts = (request: GatewayCallRequest): void => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          attempts.admitted += 1;
+          live = false; // the first attempt fails in transport while the session ends
+        }
+      };
+      const model: ModelPort = {
+        call: (request): Promise<NormalizedResponse> => {
+          retryingAttempts(request);
+          return Promise.resolve(normalizedResponse("never"));
+        },
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          retryingAttempts(request);
+          await Promise.resolve();
+          yield { type: "done", response: normalizedResponse("never") };
+        },
+      };
+      const req = makeReq({ chatId, projectPath: projectDir, content: "New question" });
+      bindRequestStreamAuthority(req, () => live);
+      const captured = captureRes();
+      const handler = surface === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+      const outcome = await handler(routeContext(req, captured.res), deps(model));
+      expect(attempts.admitted).toBe(1);
+      if (surface === "buffered") {
+        expect(outcome).toMatchObject({
+          status: 401,
+          body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+        });
+      } else {
+        expect(captured.writes.join("")).toContain("event: cancelled");
+      }
+    },
+  );
+
+  // #4673: a buffered turn refused at the provider-attempt boundary settles as cancelled. A legacy
+  // turn that never dispatched leaves no user row; a canonical turn whose first attempt dispatched
+  // keeps its row and records the cancellation.
+  it.each([
+    { label: "legacy turn before any dispatch", canonical: false, admittedBeforeEnd: 0 },
+    { label: "canonical turn after one dispatch", canonical: true, admittedBeforeEnd: 1 },
+  ])("settles a $label refused at the attempt boundary as cancelled", async (c) => {
+    const chatId = seedChat();
+    let live = true;
+    const model: ModelPort = {
+      call: (request): Promise<NormalizedResponse> => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (attempt === c.admittedBeforeEnd) live = false;
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+        }
+        return Promise.resolve(normalizedResponse("never"));
+      },
+    };
+    const failTurn = vi.spyOn(store, "failChatTurn");
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      content: "New question",
+      ...(c.canonical ? { clientTurnId: "attempt-refused" } : {}),
+    });
+    bindRequestStreamAuthority(req, () => live);
+    const outcome = await handleSendDesktopChat(routeContext(req, captureRes().res), deps(model));
+    expect(outcome).toMatchObject({
+      status: 401,
+      body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+    });
+    if (c.canonical) {
+      expect(failTurn).toHaveBeenCalledWith(chatId, "attempt-refused", "cancelled");
+      expect(failTurn).not.toHaveBeenCalledWith(chatId, "attempt-refused", "failed");
+    } else {
+      expect(store.listMessages(chatId)).toHaveLength(0);
+    }
+    failTurn.mockRestore();
+  });
+
+  // #4673: a session that ends between two attempts of a compaction summary settles the turn as
+  // cancelled on both transports; the dispatched summary keeps the turn's user row as evidence.
+  it.each([
+    { mode: "buffered", canonical: false },
+    { mode: "buffered", canonical: true },
+    { mode: "streamed", canonical: false },
+    { mode: "streamed", canonical: true },
+  ] as const)(
+    "settles a $mode turn refused during compaction as cancelled (canonical=$canonical)",
+    async ({ mode, canonical }) => {
+      const chatId = seedChat();
+      let live = true;
+      const answers = { count: 0 };
+      const model: ModelPort = {
+        call: (request): Promise<NormalizedResponse> => {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          live = false; // the summary's first attempt dispatched, then the session ends
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          return Promise.resolve(normalizedResponse("never"));
+        },
+        async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+          answers.count += 1;
+          yield await Promise.resolve({ type: "done", response: normalizedResponse("never") });
+        },
+      };
+      const failTurn = vi.spyOn(store, "failChatTurn");
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "Original task documentation. ".repeat(1200),
+        ...(canonical ? { clientTurnId: "compaction-refused" } : {}),
+      });
+      bindRequestStreamAuthority(req, () => live);
+      const handler = mode === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+      await handler(
+        routeContext(req, captureRes().res),
+        deps(model, {
+          contextProfile: deriveContextProfile({
+            maxInputTokens: 4096,
+            reservedOutputTokens: 1024,
+            safetyMarginTokens: 128,
+          }),
+        }),
+      );
+      expect(answers.count).toBe(0);
+      await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
+        if (canonical) {
+          expect(failTurn).toHaveBeenCalledWith(chatId, "compaction-refused", "cancelled");
+          expect(failTurn).not.toHaveBeenCalledWith(chatId, "compaction-refused", "failed");
+        } else {
+          expect(store.listMessages(chatId)).toHaveLength(1);
+        }
+      });
+      failTurn.mockRestore();
+    },
+  );
+
+  it.each([
+    { canonical: false, admitted: 0 },
+    { canonical: true, admitted: 0 },
+    { canonical: false, admitted: 1 },
+    { canonical: true, admitted: 1 },
+  ] as const)(
+    "settles a streamed turn refused after $admitted admitted attempts as cancelled (canonical=$canonical)",
+    async ({ canonical, admitted }) => {
+      const chatId = seedChat();
+      let live = true;
+      const model: ModelPort = {
+        call: (): Promise<NormalizedResponse> => Promise.resolve(normalizedResponse("never")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          if (admitted > 0) request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          live = false; // the session ends before the next attempt is admitted
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield await Promise.resolve({ type: "done", response: normalizedResponse("never") });
+        },
+      };
+      const failTurn = vi.spyOn(store, "failChatTurn");
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "short question",
+        ...(canonical ? { clientTurnId: "first-attempt-refused" } : {}),
+      });
+      bindRequestStreamAuthority(req, () => live);
+      await handleSendDesktopChatStream(routeContext(req, captureRes().res), deps(model));
+      await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
+        if (canonical) {
+          expect(failTurn).toHaveBeenCalledWith(chatId, "first-attempt-refused", "cancelled");
+          expect(failTurn).not.toHaveBeenCalledWith(chatId, "first-attempt-refused", "failed");
+        } else {
+          // A turn that reached the provider keeps its user row; one that never did leaves none.
+          expect(store.listMessages(chatId)).toHaveLength(admitted);
+        }
+      });
+      failTurn.mockRestore();
     },
   );
 
@@ -4269,6 +4815,41 @@ describe("desktop chat SSE streaming handler", () => {
     );
   });
 
+  // Codex review 2026-12-12: the turn's stream carries the model's own progress per step (counts
+  // only, before redaction publishes the paragraph), and nothing follows its terminal frame.
+  it("streams the model's progress as counts only, before the terminal frame", async () => {
+    const chatId = seedChat();
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("One long paragraph.")),
+      async *callStream(request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+        // What the gateway hears while redaction still holds the paragraph back.
+        request.generationObserver?.(19);
+        await Promise.resolve();
+        yield { type: "delta", token: "One long paragraph." };
+        yield { type: "done", response: normalizedResponse("One long paragraph.") };
+      },
+    };
+    const res = captureRes();
+    await handleSendDesktopChatStream(
+      routeContext(
+        makeReq({ chatId, projectPath: projectDir, modelId: CHAT_MODEL, content: "explain" }),
+        res.res,
+      ),
+      deps(model),
+    );
+
+    const records = parseSse(res.writes);
+    const progress = records.filter((record) => record.event === "model-progress");
+    expect(progress.map((record) => record.data)).toEqual([
+      { step: 1, chars: 0 },
+      { step: 1, chars: 19 },
+    ]);
+    expect(records.findIndex((record) => record.event === "model-progress")).toBeLessThan(
+      records.findIndex((record) => record.event === "token"),
+    );
+    expect(eventFrames(records).map((record) => record.event)).toEqual(["done"]);
+  });
+
   it("persists exactly one user + one assistant message on done (no duplicate user)", async () => {
     const chatId = seedChat();
     const before = store.listMessages(chatId).length;
@@ -4291,7 +4872,7 @@ describe("desktop chat SSE streaming handler", () => {
       after.filter((message) => message.role === "user" && message.content === "hello"),
     ).toHaveLength(1);
 
-    const terminal = parseSse(res.writes).filter((record) => record.event !== "token");
+    const terminal = eventFrames(parseSse(res.writes));
     expect(terminal).toHaveLength(1);
     const done = terminal.find((record) => record.event === "done");
     expect(done).toBeDefined();
@@ -4325,8 +4906,8 @@ describe("desktop chat SSE streaming handler", () => {
       }),
     );
 
-    const firstTerminal = parseSse(first.writes).filter((record) => record.event !== "token");
-    const replayTerminal = parseSse(replay.writes).filter((record) => record.event !== "token");
+    const firstTerminal = eventFrames(parseSse(first.writes));
+    const replayTerminal = eventFrames(parseSse(replay.writes));
     expect(firstTerminal).toHaveLength(1);
     expect(replayTerminal).toHaveLength(1);
     const firstDone = firstTerminal.find((record) => record.event === "done")?.data as {
@@ -4357,7 +4938,7 @@ describe("desktop chat SSE streaming handler", () => {
 
     const records = parseSse(res.writes);
     expect(records.some((record) => record.event === "done")).toBe(false);
-    const terminal = records.filter((record) => record.event !== "token");
+    const terminal = eventFrames(records);
     expect(terminal).toHaveLength(1);
     const error = terminal.find((record) => record.event === "error");
     expect(error).toBeDefined();
@@ -4570,7 +5151,9 @@ describe("desktop chat SSE streaming handler", () => {
 
     const events = parseSse(captured.writes).map((record) => record.event);
     expect(events.filter((event) => event === "cancelled")).toHaveLength(1);
-    expect(events.filter((event) => event !== "token")).toEqual(["cancelled"]);
+    expect(eventFrames(events.map((event) => ({ event }))).map((record) => record.event)).toEqual([
+      "cancelled",
+    ]);
     expect(events).not.toContain("done");
 
     const persisted = store.listMessages(chatId);
@@ -4606,7 +5189,7 @@ describe("desktop chat SSE streaming handler", () => {
     );
 
     expect(release).toHaveBeenCalledOnce();
-    expect(parseSse(captured.writes).filter((record) => record.event !== "token")).toEqual([
+    expect(eventFrames(parseSse(captured.writes))).toEqual([
       expect.objectContaining({ event: "done" }),
     ]);
   });
@@ -4666,7 +5249,7 @@ describe("desktop chat SSE streaming handler", () => {
       await expect(successor).resolves.toMatchObject({ status: 200 });
       expect(release).toHaveBeenCalledOnce();
       expect(captured.status).toBe(200);
-      const terminal = parseSse(captured.writes).filter((record) => record.event !== "token");
+      const terminal = eventFrames(parseSse(captured.writes));
       expect(terminal).toEqual([expect.objectContaining({ event: "cancelled" })]);
       const writesAfterSettlement = captured.writes.length;
       await vi.advanceTimersByTimeAsync(60_000);
@@ -4674,6 +5257,76 @@ describe("desktop chat SSE streaming handler", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // ADR-0141 (#4673): the terminal `done` frame is written only while the browser session that
+  // opened the stream is still live, like every other frame.
+  it("writes no terminal done frame once the stream's browser session has ended", async () => {
+    const chatId = seedChat();
+    const captured = captureResWithEvents();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      modelId: CHAT_MODEL,
+      content: "hello ended session",
+    });
+    let live = true;
+    Object.assign(captured.res, { req });
+    bindRequestStreamAuthority(req, () => live);
+    // The session ends as the provider is asked, before any frame reaches the stream: the step's
+    // `model-progress` start frame is written on the stream's first read, after this point (#4689).
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("answer")),
+      callStream: (): AsyncGenerator<GatewayStreamChunk> => {
+        live = false;
+        // eslint-disable-next-line @typescript-eslint/require-await
+        return (async function* answer(): AsyncGenerator<GatewayStreamChunk> {
+          yield { type: "done", response: normalizedResponse("answer") };
+        })();
+      },
+    };
+    await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+
+    expect(parseSse(captured.writes)).toEqual([]);
+    expect(captured.destroyed).toBe(true);
+  });
+
+  // The terminal gate on its own: the session ends right after the answer's text reached the
+  // stream, so the next frame the turn writes is its terminal `done` frame.
+  it("writes no terminal done frame when the browser session ends after the answer streamed", async () => {
+    const chatId = seedChat();
+    const captured = captureResWithEvents();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      modelId: CHAT_MODEL,
+      content: "hello late end",
+    });
+    let live = true;
+    Object.assign(captured.res, { req });
+    bindRequestStreamAuthority(req, () => live);
+    const write = captured.res.write.bind(captured.res);
+    Object.assign(captured.res, {
+      write: (frame: string): boolean => {
+        const written = write(frame);
+        if (frame.startsWith("event: token")) live = false;
+        return written;
+      },
+    });
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("answer")),
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+        yield { type: "delta", token: "answer" };
+        yield { type: "done", response: normalizedResponse("answer") };
+      },
+    };
+    await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+
+    const events = parseSse(captured.writes).map((frame) => frame.event);
+    expect(events).toContain("token");
+    expect(events).not.toContain("done");
+    expect(captured.destroyed).toBe(true);
   });
 
   it("destroys the socket and aborts the controller when the reader stalls after res.write() returns false (backpressure)", async () => {
@@ -5208,6 +5861,73 @@ describe("git-change description-authority admission on the streaming send path 
     );
   });
 
+  // Review 4903487412: a Git-connected turn waits through a slow gateway like every Chat turn.
+  it("opens a Git-connected turn's stream with the wait notice while the gateway retries", async () => {
+    const chatId = seedChat();
+    const description = await initializeGitChangeDescriptionFixture(projectDir);
+    store.updateChat(chatId, { gitChangeScopes: [description.scope] });
+    const generation = description.deps.prDescriptionGeneration;
+    if (generation === undefined) throw new Error("expected a description generation fixture");
+    const requests: GatewayCallRequest[] = [];
+    const held = deferred<undefined>();
+    const dispatched = deferred<undefined>();
+    const heldGeneration = {
+      ...generation,
+      gateway: {
+        chat: async (request: GatewayCallRequest): Promise<NormalizedResponse> => {
+          requests.push(request);
+          request.retryObserver?.({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
+          dispatched.resolve(undefined);
+          await held.promise;
+          request.retryObserver?.({ kind: "settled", outcome: "answered" });
+          return generation.gateway.chat(request);
+        },
+      },
+    };
+    const captured = captureResWithEvents();
+    Object.defineProperty(captured.res, "headersSent", {
+      get: (): boolean => captured.status !== undefined,
+    });
+    const result = handleSendDesktopChatStream(
+      {
+        ...routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "refine the description",
+            memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+          }),
+          captured.res,
+        ),
+        correlationId: "corr-stream-git-change-slow",
+      },
+      {
+        ...deps(streamingModel("must not run").model),
+        ...description.deps,
+        prDescriptionGeneration: heldGeneration,
+        codingRuntimeDeploymentCeiling: "autonomous-delivery",
+        mintDescriptionAuthority: vi.fn<NonNullable<UiHandlerDeps["mintDescriptionAuthority"]>>(),
+        gitChangeDescriptionAuthorityPort: {
+          current: (): { readonly effectiveMode: string } => ({ effectiveMode: "governed-assist" }),
+        },
+      } as unknown as UiHandlerDeps,
+    );
+    await dispatched.promise;
+    // The stream is open and names the wait before the provider answers.
+    expect(captured.status).toBe(200);
+    expect(captured.ended).toBe(false);
+    expect(captured.writes.join("")).toContain('event: model-status\ndata: {"state":"retrying"}');
+    expect(requests[0]?.outagePolicy).toBe("outage-window");
+    held.resolve(undefined);
+    await expect(result).resolves.toBe(STREAMING);
+    const body = captured.writes.join("");
+    expect(body).toContain('data: {"state":"recovered"}');
+    expect(body).toContain("Update the exported value.");
+    expect(eventFrames(parseSse(captured.writes)).at(-1)).toMatchObject({ event: "done" });
+    expect(captured.ended).toBe(true);
+  });
+
   it("never gates a streamed turn on a chat with no connected git-change scope", async () => {
     const chatId = seedChat();
     let streamCalls = 0;
@@ -5240,6 +5960,26 @@ describe("concurrent chat stream bulkhead", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     _resetActiveChatStreamsForTests();
+  });
+
+  it("defaults the stream cap to the parallel-session limit and keeps the explicit override", () => {
+    expect(maxActiveChatStreams({})).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
+    expect(maxActiveChatStreams({ [PARALLEL_SESSION_LIMIT_ENV]: "3" })).toBe(3);
+    expect(maxActiveChatStreams({ [PARALLEL_SESSION_LIMIT_ENV]: "not-a-number" })).toBe(
+      DEFAULT_PARALLEL_SESSION_LIMIT,
+    );
+    expect(
+      maxActiveChatStreams({
+        [PARALLEL_SESSION_LIMIT_ENV]: "3",
+        [MAX_ACTIVE_CHAT_STREAMS_ENV]: "9",
+      }),
+    ).toBe(9);
+    expect(
+      maxActiveChatStreams({
+        [PARALLEL_SESSION_LIMIT_ENV]: "3",
+        [MAX_ACTIVE_CHAT_STREAMS_ENV]: "0",
+      }),
+    ).toBe(3);
   });
 
   it("releases its active slot when a partial request body disconnects", async () => {

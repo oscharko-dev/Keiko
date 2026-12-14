@@ -117,6 +117,7 @@ describe("isGitSyncOutcome", () => {
       "not-fast-forward": true,
       "upstream-branch-missing": true,
       "authority-denied": true,
+      "checkout-busy": true,
       "github-connection-required": true,
       "auth-failed": true,
       "untrusted-host-key": true,
@@ -142,6 +143,16 @@ describe("isGitSyncOutcome", () => {
 describe("validateGitSyncPreview", () => {
   it("accepts a ready pull preview", () => {
     expect(validateGitSyncPreview(validPreview())).toEqual({ ok: true });
+  });
+
+  it("accepts a Pull target digest only on an executable Pull preview", () => {
+    const preview = { ...validPreview(), pullTarget: "a".repeat(64) };
+    expect(validateGitSyncPreview(preview)).toEqual({ ok: true });
+    expect(validateGitSyncPreview({ ...preview, operation: "fetch" }).ok).toBe(false);
+    expect(validateGitSyncPreview({ ...preview, pullTarget: "main" }).ok).toBe(false);
+    expect(
+      validateGitSyncPreview({ ...preview, executable: false, blockReason: "no-upstream" }).ok,
+    ).toBe(false);
   });
 
   it("accepts a blocked preview with a block reason", () => {

@@ -37,6 +37,9 @@ import {
   STREAM_WAITING_THRESHOLD_MS,
 } from "./browser-stream-capacity";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
+import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
+import { serveWorkbenchStreamConnections } from "../test-utils/workbench-stream-connection-fixture";
+import { resetWorkbenchStreamMultiplexerForTests } from "./workbench-stream-multiplexer";
 import { fetchCodingWorkbenchSidecarGatewayProfile } from "./coding-workbench-provider-api";
 
 // This suite drives the document-local admission path: the stream opens synchronously. Origin-wide
@@ -802,19 +805,6 @@ it("forwards only the actual validated catalog parent into the profile refresh",
 // Stability audit item 12: an interrupted EventSource that the browser is already reconnecting must
 // not raise the assertive "event stream could not be refreshed" failure.
 describe("useCodingWorkbenchRuntimeStream reconnect reporting", () => {
-  class StubEventSource {
-    public static instances: StubEventSource[] = [];
-    public onopen: ((event: Event) => void) | null = null;
-    public onerror: ((event: Event) => void) | null = null;
-    public readyState = 0;
-    public readonly close = vi.fn();
-    public constructor(public readonly url: string) {
-      StubEventSource.instances.push(this);
-    }
-    public addEventListener = vi.fn();
-    public removeEventListener = vi.fn();
-  }
-
   function mountStream(): { readonly dispatch: ReturnType<typeof vi.fn> } {
     const dispatch = vi.fn();
     const stateRef = { current: createInitialCodingWorkbenchRuntimeState() };
@@ -831,46 +821,52 @@ describe("useCodingWorkbenchRuntimeStream reconnect reporting", () => {
     return { dispatch };
   }
 
-  it("projects a browser auto-reconnect as a status and a closed source as a failure", () => {
-    StubEventSource.instances = [];
-    vi.stubGlobal("EventSource", StubEventSource);
+  it("projects a dropped connection as a reconnect status and a refused stream as a failure", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: createOriginLocksFixture(),
+    });
+    resetBrowserStreamCapacityForTests();
+    const served = serveWorkbenchStreamConnections();
+    const advance = async (ms: number): Promise<void> => {
+      await act(async () => {
+        for (let tick = 0; tick < 6; tick += 1) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
     try {
       const { dispatch } = mountStream();
-      const source = StubEventSource.instances[0];
-      expect(source).toBeDefined();
-
-      source!.readyState = 0;
-      source!.onerror?.(new Event("error"));
+      await advance(0);
+      served[0]?.send("run:run-1", ": open\n\n");
+      await advance(0);
+      served[0]?.drop();
+      await advance(0);
       expect(dispatch).toHaveBeenCalledWith({ kind: "stream-reconnecting" });
       expect(dispatch).not.toHaveBeenCalledWith(
         expect.objectContaining({ kind: "resource-failed", resource: "stream" }),
       );
 
-      source!.readyState = 2;
-      source!.onerror?.(new Event("error"));
+      await advance(1_000);
+      served[1]?.end("run:run-1", { status: 404 });
+      await advance(0);
       expect(dispatch).toHaveBeenCalledWith(
         expect.objectContaining({ kind: "resource-failed", resource: "stream" }),
       );
     } finally {
-      vi.unstubAllGlobals();
+      resetWorkbenchStreamMultiplexerForTests();
+      resetBrowserStreamCapacityForTests();
+      Reflect.deleteProperty(navigator, "locks");
+      vi.useRealTimers();
     }
   });
 });
 
 describe("useCodingWorkbenchRuntimeStream capacity wait reporting", () => {
-  class QuietEventSource {
-    public onopen: ((event: Event) => void) | null = null;
-    public onerror: ((event: Event) => void) | null = null;
-    public readyState = 0;
-    public readonly close = vi.fn();
-    public addEventListener = vi.fn();
-    public removeEventListener = vi.fn();
-  }
-
   it("projects a long wait for a free connection as a status and clears it once admitted", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("EventSource", QuietEventSource);
     resetBrowserStreamCapacityForTests();
+    serveWorkbenchStreamConnections();
     const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
     try {
       const dispatch = vi.fn();
@@ -909,6 +905,7 @@ describe("useCodingWorkbenchRuntimeStream capacity wait reporting", () => {
       });
     } finally {
       held.forEach((admission) => admission.release());
+      resetWorkbenchStreamMultiplexerForTests();
       resetBrowserStreamCapacityForTests();
       vi.unstubAllGlobals();
       vi.useRealTimers();

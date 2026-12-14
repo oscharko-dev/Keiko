@@ -1,4 +1,5 @@
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
+import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
@@ -225,6 +226,21 @@ function phaseAnnouncement(
   return withClosingPunctuation(t(`codingWorkbench.runStatus.phase.${phase}`));
 }
 
+export function startupMemoryWaitLabel(
+  reason: CodingWorkbenchStartupMemoryWaitReason | undefined,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  return reason === undefined ? undefined : t(`codingWorkbench.runStatus.memoryWait.${reason}`);
+}
+
+function startMemoryAnnouncement(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (state.mutation.status !== "pending" || state.mutation.kind !== "start") return "";
+  return startupMemoryWaitLabel(state.run.value?.startupMemoryWait, t) ?? "";
+}
+
 /**
  * What the run itself is doing, for the live run status region: its state, its phase
  * when that is one the operator must hear (`runPhaseIsAnnounced`: a model gateway that is being
@@ -251,6 +267,7 @@ export function runStatusAnnouncement(
       : "";
   return joinedAnnouncements([
     runAnnouncement(state, t, awaits),
+    startMemoryAnnouncement(state, t),
     phaseAnnouncement(phase, t),
     recovery,
     researchAnnouncement(researchGrant, t),
@@ -492,6 +509,12 @@ const RUN_FAILURE_MESSAGES: ReadonlyMap<string, CodingWorkbenchMessageKey> = new
   ["runtime-failed", "codingWorkbench.event.failure.runtime"],
   ["recovery-required", "codingWorkbench.recovery.summary"],
   ["envelope-duration-exhausted", "codingWorkbench.event.failure.envelope-duration-exhausted"],
+  ["native-memory-bound", "codingWorkbench.event.failure.native-memory-bound"],
+  ["native-process-bound", "codingWorkbench.event.failure.native-process-bound"],
+  [
+    "native-resource-monitor-unavailable",
+    "codingWorkbench.event.failure.native-resource-monitor-unavailable",
+  ],
   ["output-exhausted-repeated", "codingWorkbench.event.failure.output-exhausted-repeated"],
   ["output-limit-reached", "codingWorkbench.event.failure.output-limit-reached"],
   ["provider-unavailable", "codingWorkbench.event.failure.provider-unavailable"],
@@ -981,6 +1004,12 @@ const START_REFUSAL_SUMMARY_KEYS: ReadonlyMap<string, CodingWorkbenchMessageKey>
   ["CODING_RUNTIME_MODEL_CHANGED_DURING_CHECK", "codingWorkbench.alert.startEndedModelChanged"],
   // #4491: the run failed before Keiko could record its task, so nothing of it can be opened.
   ["CODING_RUNTIME_TASK_HISTORY_FAILED", "codingWorkbench.alert.startFailedTaskHistory"],
+  ["CODING_RUNTIME_NATIVE_MEMORY_BOUND", "codingWorkbench.event.failure.native-memory-bound"],
+  ["CODING_RUNTIME_NATIVE_PROCESS_BOUND", "codingWorkbench.event.failure.native-process-bound"],
+  [
+    "CODING_RUNTIME_NATIVE_RESOURCE_MONITOR_UNAVAILABLE",
+    "codingWorkbench.event.failure.native-resource-monitor-unavailable",
+  ],
 ]);
 
 // #4491: every other closed start-refusal code names its cause and the next step. The word after

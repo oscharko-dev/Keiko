@@ -1,6 +1,7 @@
 // Desktop canvas chat routes: real UI chat persistence with an injected ModelPort, keeping provider
 // credentials behind the existing gateway seam and avoiding network calls in tests.
 
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +39,7 @@ import { startUiTestServer } from "./ui-test-server/_support.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { serializeSessionCookies } from "./coding-app-session/sessionCookie.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
@@ -64,6 +66,7 @@ import {
   type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { initializeConfiguredConversationReadiness } from "./gateway-readiness.js";
+import { readBufferedChatModelStatus } from "./chat-buffered-model-status.js";
 import {
   canonicalChatTurnGroundingScopeIdentity,
   canonicalChatTurnIdentityContent,
@@ -78,6 +81,7 @@ const NON_PATTERN_SECRET = "customer-secret-ABC-1234567890";
 
 let server: Server;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let staticRoot: string;
 let tmp: string;
 let projectDir: string;
@@ -301,7 +305,7 @@ async function creationDuringPendingReadiness(input: {
     uiDbPath: join(tmp, "concurrent-creation.db"),
     evidenceDir: join(tmp, "concurrent-evidence"),
   });
-  const request = fetch;
+  const request = browser.fetch;
   const probe = heldReadinessProbe();
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -360,7 +364,7 @@ function creationAlias(target: string, name: string): string {
 }
 
 async function postDesktopCreation(body: object): Promise<Response> {
-  return fetch(`${base()}/api/desktop/chats`, {
+  return browser.fetch(`${base()}/api/desktop/chats`, {
     method: "POST",
     headers: POST_JSON_HEADERS,
     body: JSON.stringify(body),
@@ -418,13 +422,52 @@ function listAllMemories(
   return vault.listMemoriesAcrossScopes(vault.listMemoryScopes(), options);
 }
 
-async function restartWithDeps(handlerDeps: UiHandlerDeps): Promise<void> {
+function statusKeyHeaders(statusKey: string | undefined): Record<string, string> {
+  return statusKey === undefined ? {} : { "x-keiko-chat-status-key": statusKey };
+}
+
+function sendBuffered(chatId: string, statusKey?: string): Promise<Response> {
+  return browser.fetch(`${base()}/api/desktop/chat`, {
+    method: "POST",
+    headers: { ...POST_JSON_HEADERS, ...statusKeyHeaders(statusKey) },
+    body: JSON.stringify({ chatId, projectPath: projectDir, modelId: CHAT_MODEL, content: "Hi" }),
+  });
+}
+
+function regenerateBuffered(chatId: string, statusKey?: string): Promise<Response> {
+  const message = {
+    chatId,
+    timestamp: 1,
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+  };
+  store.createMessage({ ...message, role: "user", content: "original question" });
+  const assistant = store.createMessage({ ...message, role: "assistant", content: "stale" });
+  return browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+    method: "POST",
+    headers: { ...POST_JSON_HEADERS, ...statusKeyHeaders(statusKey) },
+    body: JSON.stringify({
+      chatId,
+      projectPath: projectDir,
+      modelId: CHAT_MODEL,
+      assistantMessageId: assistant.id,
+    }),
+  });
+}
+
+async function restartWithDeps(
+  handlerDeps: UiHandlerDeps,
+  channel = browser.channel,
+): Promise<void> {
   await new Promise<void>((resolve) => {
     server.close(() => {
       resolve();
     });
   });
-  await startServer(handlerDeps);
+  await startServer({ ...handlerDeps, codingAppSessionChannel: channel });
 }
 
 const LEGACY_TURN_ID = "completed-legacy-turn";
@@ -539,6 +582,7 @@ async function startServer(handlerDeps: UiHandlerDeps): Promise<void> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = mkdtempSync(join(realpathSync(tmpdir()), "keiko-ui-desktop-static-"));
   tmp = mkdtempSync(join(realpathSync(tmpdir()), "keiko-ui-desktop-"));
   projectDir = join(tmp, "repo");
@@ -546,7 +590,7 @@ beforeEach(async () => {
   store = createInMemoryUiStore();
   store.createProject(projectDir, "repo");
   seenRequests = [];
-  await startServer(deps());
+  await startServer({ ...deps(), codingAppSessionChannel: browser.channel });
 });
 
 afterEach(async () => {
@@ -577,11 +621,11 @@ describe("desktop chat routes", () => {
       .find((value) => value.includes("Path=/api/desktop/chat;"))
       ?.split(";")[0];
     if (cookie === undefined) throw new TypeError("Missing desktop cookie projection.");
-    await restartWithDeps(deps(fakeModel("A response."), { codingAppSessionChannel: channel }));
+    await restartWithDeps(deps(fakeModel("A response.")), channel);
     const chat = store.createChat(projectDir, "Session activity", CHAT_MODEL);
     for (const minutes of [10, 20, 30]) {
       clock = minutes * 60_000;
-      const result = await fetch(`${base()}/api/desktop/chat`, {
+      const result = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: { ...POST_JSON_HEADERS, Cookie: cookie },
         body: JSON.stringify({ chatId: chat.id, projectPath: projectDir, content: "Hello." }),
@@ -593,8 +637,59 @@ describe("desktop chat routes", () => {
     expect(channel.verifySession(paired.cookieToken)).toMatchObject({ lastSeenAtMs: clock });
   });
 
+  it("tells only the paired Chat window whether a buffered turn waits through an outage", async () => {
+    const registry = createSessionRegistry({ now: () => 0 });
+    const channel = createCodingAppSessionChannel({
+      registry,
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const paired = channel.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new TypeError("Fixture pairing failed.");
+    const cookie = serializeSessionCookies(paired.cookieToken, {
+      secure: false,
+      maxAgeSeconds: 43_200,
+    })
+      .find((value) => value.includes("Path=/api/desktop/chat;"))
+      ?.split(";")[0];
+    if (cookie === undefined) throw new TypeError("Missing desktop cookie projection.");
+    const read = (
+      query: string,
+      headers: Record<string, string> = { Cookie: cookie },
+    ): Promise<Response> => fetch(`${base()}/api/desktop/chat/model-status${query}`, { headers });
+    let during: unknown;
+    const statusKey = randomUUID();
+    await restartWithDeps(
+      deps({
+        async call(request): Promise<NormalizedResponse> {
+          request.retryObserver?.({
+            kind: "scheduled",
+            attempt: 1,
+            retryPolicy: "outage-window",
+          });
+          during = await (await read(`?statusKey=${statusKey}`)).json();
+          request.retryObserver?.({ kind: "settled", outcome: "answered" });
+          return fakeModel("recovered").call(request, new AbortController().signal);
+        },
+      }),
+      channel,
+    );
+    const chat = store.createChat(projectDir, "Buffered status", CHAT_MODEL);
+    const sent = await fetch(`${base()}/api/desktop/chat`, {
+      method: "POST",
+      headers: { ...POST_JSON_HEADERS, Cookie: cookie, "x-keiko-chat-status-key": statusKey },
+      body: JSON.stringify({ chatId: chat.id, projectPath: projectDir, content: "Hello." }),
+    });
+    expect(sent.status).toBe(200);
+    expect(during).toEqual({ state: "retrying" });
+    expect(await (await read(`?statusKey=${statusKey}`)).json()).toEqual({ state: "waiting" });
+    // A browser without the paired session is refused before any status is read (#4673).
+    expect((await read(`?statusKey=${statusKey}`, {})).status).toBe(401);
+    expect((await read("")).status).toBe(400);
+    expect((await read("?statusKey=short")).status).toBe(400);
+  });
+
   it("creates a GPTOSS chat scoped to a validated local project", async () => {
-    const res = await fetch(`${base()}/api/desktop/chats`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -617,7 +712,7 @@ describe("desktop chat routes", () => {
     const log = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink: log, level: "info" }));
     try {
-      const res = await fetch(`${base()}/api/desktop/chats`, {
+      const res = await browser.fetch(`${base()}/api/desktop/chats`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({ projectPath: denied, modelId: CHAT_MODEL }),
@@ -642,7 +737,7 @@ describe("desktop chat routes", () => {
     });
     const responses = await Promise.all(
       [0, 1].map(() =>
-        fetch(`${base()}/api/desktop/chats`, {
+        browser.fetch(`${base()}/api/desktop/chats`, {
           method: "POST",
           headers: POST_JSON_HEADERS,
           body,
@@ -663,7 +758,7 @@ describe("desktop chat routes", () => {
     "refuses malformed creation identity %j before model or store work",
     async (creationRequestId) => {
       const before = seenRequests.length;
-      const response = await fetch(`${base()}/api/desktop/chats`, {
+      const response = await browser.fetch(`${base()}/api/desktop/chats`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL, creationRequestId }),
@@ -687,7 +782,7 @@ describe("desktop chat routes", () => {
         ...(automatic ? {} : { modelId: "model-a" }),
       };
       const post = (body: object): Promise<Response> =>
-        fetch(`${base()}/api/desktop/chats`, {
+        browser.fetch(`${base()}/api/desktop/chats`, {
           method: "POST",
           headers: POST_JSON_HEADERS,
           body: JSON.stringify(body),
@@ -776,7 +871,7 @@ describe("desktop chat routes", () => {
       "preserves explicit legacy project registration behavior (aliased=%s)",
       async (aliased) => {
         const older = await useLegacyProjects(aliased);
-        const response = await fetch(`${base()}/api/projects`, {
+        const response = await browser.fetch(`${base()}/api/projects`, {
           method: "POST",
           headers: POST_JSON_HEADERS,
           body: JSON.stringify({ path: older }),
@@ -1032,7 +1127,7 @@ describe("desktop chat routes", () => {
           symlinkSync(replacement, alias, process.platform === "win32" ? "junction" : "dir");
         const projects = store.listProjects();
         const manifests = store.listWorkspaceManifestRecords();
-        const response = await fetch(`${base()}/api/projects`, {
+        const response = await browser.fetch(`${base()}/api/projects`, {
           method: "POST",
           headers: POST_JSON_HEADERS,
           body: JSON.stringify({
@@ -1095,7 +1190,7 @@ describe("desktop chat routes", () => {
         ...(automatic ? {} : { modelId: CHAT_MODEL }),
       };
       const post = (body: object): Promise<Response> =>
-        fetch(`${base()}/api/desktop/chats`, {
+        browser.fetch(`${base()}/api/desktop/chats`, {
           method: "POST",
           headers: POST_JSON_HEADERS,
           body: JSON.stringify(body),
@@ -1126,7 +1221,7 @@ describe("desktop chat routes", () => {
         messages: [],
       });
       expect(freshChat.chat.id).not.toBe(created.chat.id);
-      const send = await fetch(`${base()}/api/desktop/chat`, {
+      const send = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({
@@ -1154,7 +1249,7 @@ describe("desktop chat routes", () => {
     store.createProject(managedProject, "Managed project");
     await restartWithDeps(deps(fakeModel("response"), { managedTaskWorkspaceRoot: managedRoot }));
 
-    const res = await fetch(`${base()}/api/desktop/chats`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1174,7 +1269,7 @@ describe("desktop chat routes", () => {
       deps(fakeModel("preferred response"), { preferredProjectPath: projectDir }),
     );
 
-    const res = await fetch(`${base()}/api/desktop/chats`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ modelId: CHAT_MODEL }),
@@ -1197,7 +1292,7 @@ describe("desktop chat routes", () => {
         configPresent: true,
       }),
     );
-    const res = await fetch(`${base()}/api/desktop/chats`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir }),
@@ -1211,14 +1306,14 @@ describe("desktop chat routes", () => {
 
   it("retains the canonical user when a validated buffered model has no runtime adapter", async () => {
     await restartWithDeps(deps(fakeModel("unused"), { modelPortFactory: () => undefined }));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1241,7 +1336,7 @@ describe("desktop chat routes", () => {
   });
 
   it("durably admits a canonical user before a removed deployment is restored", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1261,7 +1356,7 @@ describe("desktop chat routes", () => {
         configPresent: true,
       }),
     );
-    const unavailable = await fetch(`${base()}/api/desktop/chat`, {
+    const unavailable = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1273,7 +1368,7 @@ describe("desktop chat routes", () => {
     ]);
 
     await restartWithDeps(deps(fakeModel("deployment restored")));
-    const restored = await fetch(`${base()}/api/desktop/chat`, {
+    const restored = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1296,7 +1391,7 @@ describe("desktop chat routes", () => {
       clientTurnId: "failed-semantic-retry",
     };
     await restartWithDeps(deps(fakeModel("unused"), { modelPortFactory: () => undefined }));
-    const failed = await fetch(`${base()}/api/desktop/chat`, {
+    const failed = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1311,7 +1406,7 @@ describe("desktop chat routes", () => {
         config: customModelConfig("different-semantic-model"),
       }),
     );
-    const conflict = await fetch(`${base()}/api/desktop/chat`, {
+    const conflict = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ ...request, modelId: "different-semantic-model" }),
@@ -1322,7 +1417,7 @@ describe("desktop chat routes", () => {
   });
 
   it("fails a captured plain turn closed when the grounding scope changes", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1336,7 +1431,7 @@ describe("desktop chat routes", () => {
       ],
     });
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1358,7 +1453,7 @@ describe("desktop chat routes", () => {
     const currentScopeIdentity = store.findChatById(created.chat.id)?.groundingScopeIdentity;
     expect(currentScopeIdentity).toMatch(/^gsi-v1:[0-9a-f]{64}$/u);
     if (currentScopeIdentity === undefined) throw new Error("expected a projected scope identity");
-    const changedIdentityRetry = await fetch(`${base()}/api/desktop/chat`, {
+    const changedIdentityRetry = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1374,7 +1469,7 @@ describe("desktop chat routes", () => {
     expect(conflict.error.code).toBe("CHAT_TURN_IDEMPOTENCY_CONFLICT");
     expect(store.listMessages(created.chat.id)).toHaveLength(1);
 
-    const wrongRoute = await fetch(`${base()}/api/desktop/chat`, {
+    const wrongRoute = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1395,7 +1490,7 @@ describe("desktop chat routes", () => {
   });
 
   it("never lets a tokenless plain Composer request bypass a grounded chat route", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1405,7 +1500,7 @@ describe("desktop chat routes", () => {
       connectedScopes: [{ kind: "files", relativePaths: ["src/index.ts"], connectedAtMs: 10 }],
     });
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1422,7 +1517,7 @@ describe("desktop chat routes", () => {
   });
 
   it("rejects malformed scope identities and unsafe payloads before admission", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1435,12 +1530,12 @@ describe("desktop chat routes", () => {
       content: "Keep hostile context out of the turn log",
       clientTurnId: "pre-admission-trust-guard",
     };
-    const malformed = await fetch(`${base()}/api/desktop/chat`, {
+    const malformed = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ ...baseRequest, expectedGroundingScopeIdentity: "not-a-token" }),
     });
-    const unsafeMime = await fetch(`${base()}/api/desktop/chat`, {
+    const unsafeMime = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1448,7 +1543,7 @@ describe("desktop chat routes", () => {
         attachments: [{ kind: "image", mimeType: "image/svg+xml", sizeBytes: 100 }],
       }),
     });
-    const oversized = await fetch(`${base()}/api/desktop/chat`, {
+    const oversized = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1471,14 +1566,14 @@ describe("desktop chat routes", () => {
   });
 
   it("persists user and assistant messages while calling the configured model port", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1513,11 +1608,94 @@ describe("desktop chat routes", () => {
     expect(persistedRoles).toEqual(expect.arrayContaining(["user", "assistant"]));
   });
 
+  // Owner decision 2026-12-12 (lab finding): a buffered Chat send waits out a gateway outage like
+  // a streamed turn and a Coding run, instead of giving up after a few attempts.
+  it("asks the gateway to ride out an outage for a buffered send", async () => {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
+    });
+    const created = (await createRes.json()) as { chat: { id: string } };
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: created.chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "Say hello",
+      }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(seenRequests).toHaveLength(1);
+    expect(seenRequests[0]?.outagePolicy).toBe("outage-window");
+  });
+
+  // Codex review 2026-12-12: a buffered send cannot hear the outage on its own request, so the
+  // request records it under its status key while the gateway retries, and a settled call clears
+  // it. Codex review #11: a second request for the same chat has its own key and never reads the
+  // first request's retry.
+  it.each(["send", "regenerate"] as const)(
+    "shows the Chat window that a buffered %s waits through an overloaded gateway",
+    async (path) => {
+      const seen: string[][] = [];
+      const ownKey = randomUUID();
+      const otherKey = randomUUID();
+      const states = (): string[] => [
+        readBufferedChatModelStatus(store, ownKey).state,
+        readBufferedChatModelStatus(store, otherKey).state,
+      ];
+      await restartWithDeps(
+        deps({
+          call(request): Promise<NormalizedResponse> {
+            seenRequests.push(request);
+            seen.push(states());
+            request.retryObserver?.({
+              kind: "scheduled",
+              attempt: 1,
+              retryPolicy: "outage-window",
+            });
+            seen.push(states());
+            request.retryObserver?.({ kind: "settled", outcome: "answered" });
+            seen.push(states());
+            return fakeModel("recovered answer").call(request, new AbortController().signal);
+          },
+        }),
+      );
+      const chat = store.createChat(projectDir, "buffered wait", CHAT_MODEL);
+      const response = await (path === "send"
+        ? sendBuffered(chat.id, ownKey)
+        : regenerateBuffered(chat.id, ownKey));
+      expect(response.status).toBe(200);
+      expect(seen).toEqual([
+        ["waiting", "waiting"],
+        ["retrying", "waiting"],
+        ["waiting", "waiting"],
+      ]);
+    },
+  );
+
+  it("records no status for a buffered request that names no status key", async () => {
+    await restartWithDeps(
+      deps({
+        call(request): Promise<NormalizedResponse> {
+          seenRequests.push(request);
+          return fakeModel("plain answer").call(request, new AbortController().signal);
+        },
+      }),
+    );
+    const chat = store.createChat(projectDir, "no status key", CHAT_MODEL);
+    expect((await sendBuffered(chat.id)).status).toBe(200);
+    expect(seenRequests.at(-1)?.retryObserver).toBeUndefined();
+    expect(seenRequests.at(-1)?.outagePolicy).toBe("outage-window");
+  });
+
   // ADR-0173 D5 (BFF -> gateway correlation threading): the client-supplied request correlation id
   // must reach the Gateway double's GatewayCallRequest.logContext, not just the response header, so
   // a gateway retry/circuit-breaker line for this call joins the same trail as the HTTP request.
   it("threads the request correlation id into the model gateway call's logContext", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1525,7 +1703,7 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
     const correlationId = "test-correlation-id-send-0001";
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: { ...POST_JSON_HEADERS, "X-Keiko-Correlation-Id": correlationId },
       body: JSON.stringify({
@@ -1543,14 +1721,14 @@ describe("desktop chat routes", () => {
   });
 
   it("admits a long canonical final atomically and rejects content beyond the UTF-8 hard cap", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
     const longFinal = `${"a".repeat(8_000)} ${"b".repeat(8_000)}`;
-    const accepted = await fetch(`${base()}/api/desktop/chat`, {
+    const accepted = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1570,7 +1748,7 @@ describe("desktop chat routes", () => {
       { role: "assistant", content: "test response" },
     ]);
 
-    const rejected = await fetch(`${base()}/api/desktop/chat`, {
+    const rejected = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1605,7 +1783,7 @@ describe("desktop chat routes", () => {
         deps(fakeModel("Unexpected new answer"), { modelPortFactory: provider }),
       );
 
-      const reply = await fetch(`${base()}/api/desktop/chat`, {
+      const reply = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({
@@ -1629,7 +1807,7 @@ describe("desktop chat routes", () => {
   );
 
   it("replays a completed canonical turn without a second model call or message pair", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1644,7 +1822,7 @@ describe("desktop chat routes", () => {
       clientTurnId,
     };
 
-    const first = await fetch(`${base()}/api/desktop/chat`, {
+    const first = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1658,7 +1836,7 @@ describe("desktop chat routes", () => {
         },
       }),
     );
-    const replay = await fetch(`${base()}/api/desktop/chat`, {
+    const replay = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1673,7 +1851,7 @@ describe("desktop chat routes", () => {
     expect(seenRequests).toHaveLength(1);
     expect(store.listMessages(created.chat.id)).toHaveLength(2);
 
-    const implicitModelReplay = await fetch(`${base()}/api/desktop/chat`, {
+    const implicitModelReplay = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ ...request, modelId: undefined }),
@@ -1687,7 +1865,7 @@ describe("desktop chat routes", () => {
     );
     expect(seenRequests).toHaveLength(1);
 
-    const modelConflict = await fetch(`${base()}/api/desktop/chat`, {
+    const modelConflict = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ ...request, modelId: "different-semantic-model" }),
@@ -1696,7 +1874,7 @@ describe("desktop chat routes", () => {
     expect(seenRequests).toHaveLength(1);
     expect(store.listMessages(created.chat.id)).toHaveLength(2);
 
-    const conflict = await fetch(`${base()}/api/desktop/chat`, {
+    const conflict = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ ...request, content: "Divergent content must fail closed" }),
@@ -1725,7 +1903,7 @@ describe("desktop chat routes", () => {
       },
     };
     await restartWithDeps(deps(deferredModel));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1739,13 +1917,13 @@ describe("desktop chat routes", () => {
       clientTurnId: "provider\u0000item\n日本語",
     };
 
-    const firstResponse = fetch(`${base()}/api/desktop/chat`, {
+    const firstResponse = browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
     });
     await started;
-    const overlapping = await fetch(`${base()}/api/desktop/chat`, {
+    const overlapping = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1772,7 +1950,7 @@ describe("desktop chat routes", () => {
     });
     const first = await firstResponse;
     const firstBody = (await first.json()) as { messages: readonly { id: string }[] };
-    const replay = await fetch(`${base()}/api/desktop/chat`, {
+    const replay = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1799,7 +1977,7 @@ describe("desktop chat routes", () => {
       clientTurnId: "closed-then-restored-turn",
     };
 
-    const closed = await fetch(`${base()}/api/desktop/chat`, {
+    const closed = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1810,7 +1988,7 @@ describe("desktop chat routes", () => {
     expect(seenRequests).toHaveLength(0);
 
     store.updateChat(chat.id, { status: "open" });
-    const restored = await fetch(`${base()}/api/desktop/chat`, {
+    const restored = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1820,7 +1998,7 @@ describe("desktop chat routes", () => {
     expect(seenRequests).toHaveLength(1);
 
     store.updateChat(chat.id, { status: "closed" });
-    const replay = await fetch(`${base()}/api/desktop/chat`, {
+    const replay = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1849,7 +2027,7 @@ describe("desktop chat routes", () => {
       }),
     );
     const chat = store.createChat(projectDir, "send before close", CHAT_MODEL);
-    const send = fetch(`${base()}/api/desktop/chat`, {
+    const send = browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1861,7 +2039,7 @@ describe("desktop chat routes", () => {
       }),
     });
     await started;
-    const close = fetch(`${base()}/api/chats?id=${encodeURIComponent(chat.id)}`, {
+    const close = browser.fetch(`${base()}/api/chats?id=${encodeURIComponent(chat.id)}`, {
       method: "PATCH",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ status: "closed" }),
@@ -1916,7 +2094,7 @@ describe("desktop chat routes", () => {
     await restartWithDeps(
       deps(fakeModel("First answer must stay staged."), { memoryVault: failingMemoryVault }),
     );
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1931,7 +2109,7 @@ describe("desktop chat routes", () => {
       memory: { enabled: true, budgetTokens: 900, context: {} },
     };
 
-    const failed = await fetch(`${base()}/api/desktop/chat`, {
+    const failed = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1942,7 +2120,7 @@ describe("desktop chat routes", () => {
     expect(persistedAfterFailure).toHaveLength(1);
     expect(persistedAfterFailure[0]).toMatchObject({ role: "user", content: request.content });
     await restartWithDeps(deps(fakeModel("Recovered canonical answer."), { memoryVault }));
-    const retried = await fetch(`${base()}/api/desktop/chat`, {
+    const retried = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify(request),
@@ -1977,7 +2155,7 @@ describe("desktop chat routes", () => {
           store: completionFailingStore,
         }),
       );
-      const createRes = await fetch(`${base()}/api/desktop/chats`, {
+      const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -1996,7 +2174,7 @@ describe("desktop chat routes", () => {
         },
       };
 
-      const failed = await fetch(`${base()}/api/desktop/chat`, {
+      const failed = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify(request),
@@ -2015,13 +2193,13 @@ describe("desktop chat routes", () => {
           codingRuntimeDeploymentCeiling: "autonomous-delivery",
         }),
       );
-      const retried = await fetch(`${base()}/api/desktop/chat`, {
+      const retried = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify(request),
       });
       const retriedBody = (await retried.json()) as { messages: readonly { id: string }[] };
-      const replay = await fetch(`${base()}/api/desktop/chat`, {
+      const replay = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify(request),
@@ -2053,7 +2231,7 @@ describe("desktop chat routes", () => {
         contextProfileForModel: () => DEFAULT_CONTEXT_PROFILE,
       }),
     );
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -2098,7 +2276,7 @@ describe("desktop chat routes", () => {
     ];
     store.createMessages(history);
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2159,7 +2337,7 @@ describe("desktop chat routes", () => {
       deps(chatThenHangingSalienceModel, { memoryVault, env: LEARN_AFTER_EACH_TURN }),
     );
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -2168,7 +2346,7 @@ describe("desktop chat routes", () => {
 
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const sendRes = await Promise.race([
-      fetch(`${base()}/api/desktop/chat`, {
+      browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({
@@ -2226,7 +2404,7 @@ describe("desktop chat routes", () => {
       taskType: undefined,
     });
 
-    const res = await fetch(`${base()}/api/desktop/chat/regenerate`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2298,7 +2476,7 @@ describe("desktop chat routes", () => {
     });
     const correlationId = "test-correlation-id-regen-0001";
 
-    const res = await fetch(`${base()}/api/desktop/chat/regenerate`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
       method: "POST",
       headers: { ...POST_JSON_HEADERS, "X-Keiko-Correlation-Id": correlationId },
       body: JSON.stringify({
@@ -2341,7 +2519,7 @@ describe("desktop chat routes", () => {
     });
     store.updateChat(chat.id, { status: "closed" });
 
-    const response = await fetch(`${base()}/api/desktop/chat/regenerate`, {
+    const response = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2395,7 +2573,7 @@ describe("desktop chat routes", () => {
       taskType: undefined,
     });
 
-    const res = await fetch(`${base()}/api/desktop/chat/regenerate`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2439,7 +2617,7 @@ describe("desktop chat routes", () => {
       taskType: undefined,
     });
 
-    const res = await fetch(`${base()}/api/desktop/chat/regenerate`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2459,14 +2637,14 @@ describe("desktop chat routes", () => {
 
   it("rejects an empty model response without persisting a fake assistant message", async () => {
     await restartWithDeps(deps(fakeModel("")));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2489,7 +2667,7 @@ describe("desktop chat routes", () => {
 
   it("does not send legacy empty-response placeholders back to the model as chat context", async () => {
     await restartWithDeps(deps(fakeModel("fresh response")));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -2507,7 +2685,7 @@ describe("desktop chat routes", () => {
       taskType: undefined,
     });
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2537,14 +2715,14 @@ describe("desktop chat routes", () => {
     const recalled = insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
     await restartWithDeps(deps(fakeModel("memory response"), { memoryVault }));
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2611,7 +2789,7 @@ describe("desktop chat routes", () => {
       },
     });
     await restartWithDeps(deps(fakeModel("must not answer"), { memoryVault: failingMemoryVault }));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -2619,7 +2797,7 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
     lastCreatedChatId = created.chat.id;
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2654,14 +2832,14 @@ describe("desktop chat routes", () => {
       deps(fakeModel("Use pnpm instead of npm for installs."), { memoryVault }),
     );
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2691,14 +2869,14 @@ describe("desktop chat routes", () => {
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
     await restartWithDeps(deps(fakeModel("memory response"), { memoryVault }));
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2732,7 +2910,7 @@ describe("desktop chat routes", () => {
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
     await restartWithDeps(deps(fakeModel("memory response"), { memoryVault }));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -2740,7 +2918,7 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
     const send = async (content: string): Promise<string> => {
       const before = seenRequests.length;
-      const res = await fetch(`${base()}/api/desktop/chat`, {
+      const res = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({
@@ -2774,7 +2952,7 @@ describe("desktop chat routes", () => {
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
     await restartWithDeps(deps(fakeModel("memory response"), { memoryVault }));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -2782,7 +2960,7 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
     const send = async (content: string, memory?: { enabled: boolean }): Promise<string> => {
       const before = seenRequests.length;
-      const res = await fetch(`${base()}/api/desktop/chat`, {
+      const res = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({
@@ -2825,14 +3003,14 @@ describe("desktop chat routes", () => {
   // says so without telling the person to switch memory on.
   it("tells the answer that memory is unavailable when it is on but Keiko has no vault", async () => {
     await restartWithDeps(deps(fakeModel("memory response")));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
     const before = seenRequests.length;
-    const res = await fetch(`${base()}/api/desktop/chat`, {
+    const res = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2863,14 +3041,14 @@ describe("desktop chat routes", () => {
       }),
     );
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2902,14 +3080,14 @@ describe("desktop chat routes", () => {
       deps(scriptedIdentityRecallModel(), { memoryVault, env: LEARN_AFTER_EACH_TURN }),
     );
 
-    const createChatA = await fetch(`${base()}/api/desktop/chats`, {
+    const createChatA = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const chatA = (await createChatA.json()) as { chat: { id: string } };
 
-    const introduceRes = await fetch(`${base()}/api/desktop/chat`, {
+    const introduceRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -2943,14 +3121,14 @@ describe("desktop chat routes", () => {
     expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("accepted");
     const acceptedMemory = memoryVault.getMemory(proposalId as MemoryId);
 
-    const createChatB = await fetch(`${base()}/api/desktop/chats`, {
+    const createChatB = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const chatB = (await createChatB.json()) as { chat: { id: string } };
 
-    const recallRes = await fetch(`${base()}/api/desktop/chat`, {
+    const recallRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3002,14 +3180,14 @@ describe("desktop chat routes", () => {
         memoryDeploymentCeilingConfigured: true,
       }),
     );
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3040,14 +3218,14 @@ describe("desktop chat routes", () => {
       deps(scriptedOliverProfileMemoryModel(), { memoryVault, env: LEARN_AFTER_EACH_TURN }),
     );
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3099,7 +3277,7 @@ describe("desktop chat routes", () => {
     insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
     await restartWithDeps(deps(fakeModel("no-memory response"), { memoryVault }));
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3107,7 +3285,7 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
 
     const beforeCount = listAllMemories(memoryVault, { includeExpired: true }).length;
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3145,14 +3323,14 @@ describe("desktop chat routes", () => {
     insertAcceptedMemory(memoryVault, "All projects use pnpm for installs.", { kind: "global" });
     await restartWithDeps(deps(fakeModel("global memory response"), { memoryVault }));
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3187,14 +3365,14 @@ describe("desktop chat routes", () => {
         }),
       );
 
-      const createRes = await fetch(`${base()}/api/desktop/chats`, {
+      const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
       });
       const created = (await createRes.json()) as { chat: { id: string } };
 
-      const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+      const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({
@@ -3244,7 +3422,7 @@ describe("desktop chat routes", () => {
     const windowsCwd = process.platform === "win32" ? projectDir : "C:\\Users\\Example\\Project";
     const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(windowsCwd);
     try {
-      const res = await fetch(`${base()}/api/desktop/chats`, {
+      const res = await browser.fetch(`${base()}/api/desktop/chats`, {
         method: "POST",
         headers: POST_JSON_HEADERS,
         body: JSON.stringify({ modelId: CHAT_MODEL }),
@@ -3265,14 +3443,14 @@ describe("desktop chat routes", () => {
   // for the model call ONLY. The persisted user-message bubble keeps the raw draft so chat
   // history stays readable. The gateway sees the composed form on the latest user turn.
   it("composes the latest user turn with attached document context for the model call", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3314,7 +3492,7 @@ describe("desktop chat routes", () => {
     async (clientTurnId) => {
       const chat = store.createChat(projectDir, "Document chat", CHAT_MODEL);
       const send = (chatId: string, body: object): Promise<Response> =>
-        fetch(`${base()}/api/desktop/chat`, {
+        browser.fetch(`${base()}/api/desktop/chat`, {
           method: "POST",
           headers: POST_JSON_HEADERS,
           body: JSON.stringify({ chatId, projectPath: projectDir, modelId: CHAT_MODEL, ...body }),
@@ -3344,7 +3522,7 @@ describe("desktop chat routes", () => {
       expect(store.listMessages(chat.id)[0]?.documentContext?.[0]?.text).toContain(
         "cobalt-lantern",
       );
-      const listed = await fetch(
+      const listed = await browser.fetch(
         `${base()}/api/chats/messages?chatId=${encodeURIComponent(chat.id)}&projectPath=${encodeURIComponent(projectDir)}`,
       );
       expect(listed.status).toBe(200);
@@ -3376,14 +3554,14 @@ describe("desktop chat routes", () => {
   // Issue #502 — a selected discussion mode threads the additive directive block onto the latest
   // user turn for the model call. The mode is turn-local (never persisted to chat history).
   it("threads the discussion directive block onto the latest user turn for the model call", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3442,7 +3620,7 @@ describe("desktop chat routes", () => {
       },
     };
     await restartWithDeps(deps(abortAwareModel, { memoryVault }));
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3450,22 +3628,24 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
 
     const controller = new AbortController();
-    const send = fetch(`${base()}/api/desktop/chat`, {
-      method: "POST",
-      headers: POST_JSON_HEADERS,
-      signal: controller.signal,
-      body: JSON.stringify({
-        chatId: created.chat.id,
-        projectPath: projectDir,
-        modelId: CHAT_MODEL,
-        content: "abort this buffered request",
-        memory: {
-          enabled: true,
-          budgetTokens: 900,
-          context: {},
-        },
-      }),
-    }).catch((error: unknown) => error);
+    const send = browser
+      .fetch(`${base()}/api/desktop/chat`, {
+        method: "POST",
+        headers: POST_JSON_HEADERS,
+        signal: controller.signal,
+        body: JSON.stringify({
+          chatId: created.chat.id,
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: "abort this buffered request",
+          memory: {
+            enabled: true,
+            budgetTokens: 900,
+            context: {},
+          },
+        }),
+      })
+      .catch((error: unknown) => error);
 
     await modelStarted;
     expect(capturedSignal?.aborted).toBe(false);
@@ -3488,14 +3668,14 @@ describe("desktop chat routes", () => {
   });
 
   it("ignores an unknown discussionMode value (no block, send still succeeds)", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3514,14 +3694,14 @@ describe("desktop chat routes", () => {
   });
 
   it("sends no directive block when discussionMode is omitted (backward-compatible default)", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3541,7 +3721,7 @@ describe("desktop chat routes", () => {
   // latest turn may carry the block; the identical earlier turn must stay the bare draft (so a naive
   // text-match projection cannot leak the block onto a prior message).
   it("composes the directive block only onto the latest same-text user turn, never an earlier one", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3549,7 +3729,7 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
 
     // First send: same text, NO mode — becomes a verbatim history turn.
-    const first = await fetch(`${base()}/api/desktop/chat`, {
+    const first = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3562,7 +3742,7 @@ describe("desktop chat routes", () => {
     expect(first.status).toBe(200);
 
     // Second send: SAME text, WITH a mode.
-    const second = await fetch(`${base()}/api/desktop/chat`, {
+    const second = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3591,14 +3771,14 @@ describe("desktop chat routes", () => {
   });
 
   it("rejects a send with a truncationMarker exceeding 256 bytes", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3633,7 +3813,7 @@ describe("desktop chat routes", () => {
   // the 64 KiB MAX_DOCUMENT_CONTEXT_TEXT_BYTES while `length` stays under the cap. The fixed
   // server measures `Buffer.byteLength(..., "utf8")`, so this entry must be dropped.
   it("rejects a documentContext entry whose UTF-8 byte length exceeds the cap despite small string length", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3645,7 +3825,7 @@ describe("desktop chat routes", () => {
     // cap (so the byte check rejects it), yet `text.length` (22_000) is comfortably below it,
     // and the JSON envelope stays under the 128 KiB request-body limit.
     const multiByteText = "漢字".repeat(11_000);
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3679,14 +3859,14 @@ describe("desktop chat routes", () => {
   // and are already rejected by the earlier `typeof value === "number"` gate — this test pins
   // the integer-only guard, which is the missing one.)
   it("rejects a documentContext entry whose extractedBytes is a non-integer (1.5)", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3729,7 +3909,7 @@ describe("desktop chat routes", () => {
         supportsImageInput: true,
       })),
     };
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3760,7 +3940,7 @@ describe("desktop chat routes", () => {
       }),
     });
 
-    expect(response.status).toBe(409);
+    expect(response.status).toBe(401);
     expect(seenRequests).toHaveLength(0);
   });
 
@@ -3790,7 +3970,7 @@ describe("desktop chat routes", () => {
     };
     // Bootstrap a chat that pre-records its selected model as the chat default; we then send
     // with modelId override pointing at the embedding model so the validator catches it.
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3800,7 +3980,7 @@ describe("desktop chat routes", () => {
     // Restart server with the embedding-only config wired so chatCapability resolves to embedding.
     await restartWithDeps(deps(fakeModel("nope"), { config: embedConfig, configPresent: true }));
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3819,14 +3999,14 @@ describe("desktop chat routes", () => {
   });
 
   it("rejects a send with an image attachment when the model is text-only with CONVERSATION_UNSUPPORTED_MODALITY", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3845,14 +4025,14 @@ describe("desktop chat routes", () => {
   });
 
   it("accepts a send with a document attachment on a text-only model (owner decision 2026-11-29)", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3868,7 +4048,7 @@ describe("desktop chat routes", () => {
   });
 
   it("rejects a send when the aggregate documentContext exceeds the 256 KiB budget", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3889,7 +4069,7 @@ describe("desktop chat routes", () => {
       text: "x",
     }));
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3907,7 +4087,7 @@ describe("desktop chat routes", () => {
   });
 
   it("returns a validation error message that contains no caller-supplied value (model id, file name)", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -3915,7 +4095,7 @@ describe("desktop chat routes", () => {
     const created = (await createRes.json()) as { chat: { id: string } };
 
     const distinctiveFilename = "secret-confidential-attachment-xyz.png";
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3937,14 +4117,14 @@ describe("desktop chat routes", () => {
   });
 
   it("ignores an attachment entry whose sizeBytes is a decimal (non-integer) instead of rejecting the send", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -3978,7 +4158,7 @@ describe("desktop chat routes", () => {
       projectPath: "file:///etc/passwd",
     },
   ])("$title", async ({ projectPath }) => {
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -4008,14 +4188,14 @@ describe("desktop chat routes", () => {
       }),
     );
 
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -4044,14 +4224,14 @@ describe("desktop chat routes", () => {
   });
 
   it("ignores malformed documentContext entries instead of rejecting the send", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
 
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({

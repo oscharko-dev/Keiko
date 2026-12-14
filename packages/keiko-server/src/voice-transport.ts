@@ -16,6 +16,12 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { getServerLogger } from "./observability/index.js";
+import { checkBffRouteAuthority } from "./bff-route-authority.js";
+import {
+  requestStreamAuthority,
+  requestStreamOwner,
+  SSE_AUTHORITY_WATCH_INTERVAL_MS,
+} from "./sse-write.js";
 
 export function rawDataToString(data: RawData, isBinary: boolean): string | undefined {
   if (isBinary) {
@@ -74,7 +80,7 @@ export interface VoiceUpgradeCeiling {
 
 export function acceptVoiceUpgrade(
   context: VoiceUpgradeContext,
-  ceiling: VoiceUpgradeCeiling,
+  spec: VoiceSocketPlaneSpec,
   server: WebSocketServer,
   req: IncomingMessage,
   socket: Duplex,
@@ -85,17 +91,106 @@ export function acceptVoiceUpgrade(
   if (!isVoiceUpgradeAllowed(req, context.port, deps)) return false;
   // Resolve once so every later negotiation diagnostic retains the same request identity.
   const correlationId = resolveCorrelationId(req);
+  if (!checkBffRouteAuthority(deps, req, spec)) {
+    endUpgrade(
+      socket,
+      [
+        "HTTP/1.1 401 Unauthorized",
+        "Connection: close",
+        `X-Keiko-Correlation-Id: ${correlationId}`,
+        "Content-Length: 0",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    return true;
+  }
   // The ceiling is checked before ws sees the upgrade: a refused overflow never allocates or tracks
   // a WebSocket and never arms a close or terminate timer. The count includes this attempt.
   const observedCount = server.clients.size + 1;
-  if (voiceSocketExceedsCap(observedCount, ceiling.maxOpenSockets)) {
-    refuseVoiceUpgradeForCapacity(socket, correlationId, ceiling.transport, observedCount);
+  if (voiceSocketExceedsCap(observedCount, spec.maxOpenSockets)) {
+    refuseVoiceUpgradeForCapacity(socket, correlationId, spec.transport, observedCount);
     return true;
   }
   server.handleUpgrade(req, socket, head, (ws) => {
+    bindVoiceSocketToSession(ws, req, spec.transport, correlationId);
     onConnection(ws, deps, correlationId);
   });
   return true;
+}
+
+const voiceSocketOwners = new WeakMap<WebSocket, string>();
+const voiceSocketAuthorities = new WeakMap<WebSocket, () => boolean>();
+
+/** The browser session a voice socket was admitted on; a resumed voice session must match it. */
+export function voiceSocketOwner(ws: WebSocket): string | undefined {
+  return voiceSocketOwners.get(ws);
+}
+
+/**
+ * Whether the browser session a voice socket was admitted on is still live. It outlives the socket,
+ * so a negotiation retained for a reconnect ends with its browser session, not only with its TTL.
+ */
+export function voiceSocketAuthority(ws: WebSocket): (() => boolean) | undefined {
+  return voiceSocketAuthorities.get(ws);
+}
+
+/** The close code a voice socket ends with once the browser session that opened it has ended. */
+export const VOICE_SESSION_ENDED_CLOSE_CODE = 1008;
+
+/**
+ * ADR-0141: a voice socket carries the browser session that opened it for its whole life. Once that
+ * session is revoked or expired, no further frame reaches the transport and the socket closes within
+ * one watch interval, which also ends its pending negotiation; heartbeats never renew the session.
+ */
+function bindVoiceSocketToSession(
+  ws: WebSocket,
+  req: IncomingMessage,
+  transport: VoiceSocketTransport,
+  correlationId: string,
+): void {
+  const live = requestStreamAuthority(req);
+  if (live === undefined) return;
+  const owner = requestStreamOwner(req);
+  if (owner !== undefined) voiceSocketOwners.set(ws, owner);
+  voiceSocketAuthorities.set(ws, live);
+  const end = (): void => {
+    clearInterval(timer);
+    if (isRejectedVoiceSocket(ws)) return;
+    getServerLogger().info(
+      activityLogEvent(
+        VOICE_SESSION_AUTHORITY_ENDED_OPERATION,
+        { correlationId, errorKind: "authority-denied" },
+        { transport },
+      ),
+    );
+    closeRejectedSocket(ws, VOICE_SESSION_ENDED_CLOSE_CODE, "browser session ended", correlationId);
+  };
+  const timer = setInterval(() => {
+    if (!live()) end();
+  }, SSE_AUTHORITY_WATCH_INTERVAL_MS);
+  timer.unref();
+  ws.once("close", () => {
+    clearInterval(timer);
+  });
+  const emit = ws.emit.bind(ws);
+  ws.emit = (event: string | symbol, ...args: unknown[]): boolean => {
+    if (event === "message" && !live()) {
+      end();
+      return false;
+    }
+    return emit(event, ...args);
+  };
+  // Asynchronous provider output (a negotiation answer, a transcript) goes through the same gate:
+  // nothing reaches a socket whose browser session has ended, even between two watch ticks.
+  const send = ws.send.bind(ws) as (...args: unknown[]) => void;
+  ws.send = ((...args: unknown[]): void => {
+    if (!live()) {
+      end();
+      return;
+    }
+    send(...args);
+  }) as WebSocket["send"];
 }
 
 export type VoiceUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
@@ -103,6 +198,8 @@ export type VoiceUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: B
 // What one voice transport fixes about its sockets: the ceiling, the largest frame, the liveness
 // sweep interval and the upgrade requests it owns.
 export interface VoiceSocketPlaneSpec extends VoiceUpgradeCeiling {
+  readonly authority: "human";
+  readonly pattern: string;
   readonly maxFrameBytes: number;
   readonly heartbeatIntervalMs: number;
   readonly matches: (req: IncomingMessage) => boolean;
@@ -313,6 +410,22 @@ const VOICE_OPENING_REFUSED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const VOICE_SESSION_AUTHORITY_ENDED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "voice.transport.session-authority-ended",
+  category: "http",
+  owner: "keiko-server",
+  emitter: "voice-transport.bindVoiceSocketToSession",
+  fields: { transport: TRANSPORT_FIELD },
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["voice-live-dictation-admission"],
+  proofIds: ["voice.transport.session-authority-ended.close"],
+  releaseImpact: "patch",
+});
+
 // A pre-session socket that never sends its opening frame is closed after this deadline.
 export const VOICE_INITIAL_FRAME_TIMEOUT_MS = 5_000;
 // A rejected socket that ignores the close handshake would otherwise pin the server for ws's
@@ -422,13 +535,17 @@ function refuseVoiceUpgradeForCapacity(
     reason: "socket-cap",
     observedCount,
   });
+  endUpgrade(socket, VOICE_UPGRADE_CAPACITY_RESPONSE);
+}
+
+function endUpgrade(socket: Duplex, response: string): void {
   socket.on("error", () => {
     socket.destroy();
   });
   socket.once("finish", () => {
     socket.destroy();
   });
-  socket.end(VOICE_UPGRADE_CAPACITY_RESPONSE);
+  socket.end(response);
 }
 
 // Refuses a socket's opening frame: records the closed cause under the socket's correlation id, then

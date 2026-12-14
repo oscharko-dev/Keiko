@@ -34,6 +34,10 @@ import { KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK } from "./execution.js";
 import { KEIKO_DEFAULT_MERGE_POLICY_PACK } from "./mergeExecution.js";
 import { KEIKO_DEFAULT_PR_POLICY_PACK } from "./prExecution.js";
 import { KEIKO_DEFAULT_PUBLISH_POLICY_PACK } from "./pushExecution.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const POST_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const PATH = "/api/git-delivery/action-sheet";
@@ -103,7 +107,7 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(overrides),
+    handlerDeps: { ...deps(overrides), codingAppSessionChannel: pairedBrowser.channel },
   });
   server = started.server;
   port = started.port;
@@ -113,7 +117,7 @@ async function post(
   body: unknown,
   headers: Record<string, string> = POST_HEADERS,
 ): Promise<Response> {
-  return fetch(url(PATH), {
+  return pairedBrowser.fetch(url(PATH), {
     method: "POST",
     headers,
     body: typeof body === "string" ? body : JSON.stringify(body),

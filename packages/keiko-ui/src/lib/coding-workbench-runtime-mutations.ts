@@ -44,6 +44,7 @@ import { clientErrorEvidence } from "./client-error-evidence";
 import { correlationIdOf } from "./client-error-summary";
 import { bffRequestErrorKind } from "./http";
 import { getActiveTaskWorkspace } from "./task-workspace-api";
+import { PRIMARY_WORKBENCH_SLOT } from "./workbench-slot";
 import {
   offeredCodingWorkbenchAgents,
   type CodingWorkbenchRuntimeState,
@@ -63,10 +64,10 @@ function correlationFields(error: unknown): { readonly correlationId?: string } 
   return correlationId === undefined ? {} : { correlationId };
 }
 
-async function requireServerActiveWorkspace(): Promise<void> {
+async function requireServerActiveWorkspace(workbenchSlot: number): Promise<void> {
   let active: Awaited<ReturnType<typeof getActiveTaskWorkspace>>;
   try {
-    active = await getActiveTaskWorkspace();
+    active = await getActiveTaskWorkspace(workbenchSlot);
   } catch (error) {
     reportClientDiagnostic("[keiko] coding workbench start pre-check unreadable", {
       kind: "other",
@@ -158,6 +159,20 @@ function startPromptInputs(options: CodingWorkbenchStartOptions): {
   };
 }
 
+/**
+ * What the Workbench showed when the person submitted (#4681): the root, and the branch its binding
+ * named for that root, so the server refuses a start once another window switched a shared Local
+ * checkout to another branch. A window that knows no branch (a folder, an unbound root) states none.
+ */
+export function expectedWorkspaceOf(
+  root: string,
+  branch: string | null | undefined,
+): CodingWorkbenchRuntimeStartRequest["expectedWorkspace"] {
+  return branch === null || branch === undefined || branch.trim() === ""
+    ? { root }
+    : { root, branch };
+}
+
 function startRequest(
   id: string,
   taskIntent: string,
@@ -169,7 +184,10 @@ function startRequest(
     taskIntent,
     ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
     requestedMode: current.requestedMode,
-    expectedWorkspace: { root: options.expectedWorkspaceRoot },
+    expectedWorkspace: expectedWorkspaceOf(
+      options.expectedWorkspaceRoot,
+      options.expectedWorkspaceBranch,
+    ),
     runtimePreference: current.runtimePreference,
     projectMemory: { enabled: options.projectMemoryEnabled },
     ...managedGatewayModelSelection(current),
@@ -205,6 +223,7 @@ export function createStartMutation(
   taskIntent: string,
   current: CodingWorkbenchRuntimeState,
   options: CodingWorkbenchStartOptions,
+  workbenchSlot: number = PRIMARY_WORKBENCH_SLOT,
 ): CodingWorkbenchMutationCommand {
   if (!current.canStart)
     throw codingWorkbenchRuntimeActionError("The runtime is not ready to start.");
@@ -219,8 +238,12 @@ export function createStartMutation(
     requestId: id,
     mayInstallNewRun: true,
     run: async (signal): Promise<CodingWorkbenchRuntimeSnapshot> => {
-      await requireServerActiveWorkspace();
-      return startCodingWorkbenchRuntime(startRequest(id, taskIntent, current, options), signal);
+      await requireServerActiveWorkspace(workbenchSlot);
+      const request = startRequest(id, taskIntent, current, options);
+      // The first Workbench's start stays exactly the request it always was.
+      return workbenchSlot === PRIMARY_WORKBENCH_SLOT
+        ? startCodingWorkbenchRuntime(request, signal)
+        : startCodingWorkbenchRuntime(request, signal, workbenchSlot);
     },
   };
 }
@@ -490,6 +513,7 @@ export function createRetryMutation(
   current: CodingWorkbenchRuntimeState,
   expectedWorkspaceRoot: string,
   references: readonly CodingWorkbenchPromptReference[] = [],
+  expectedWorkspaceBranch?: string | null,
 ): CodingWorkbenchMutationCommand {
   const snapshot = current.run.value;
   const runId = snapshot?.runId;
@@ -507,7 +531,7 @@ export function createRetryMutation(
           requestId: id,
           taskIntent,
           requestedMode: current.requestedMode,
-          expectedWorkspace: { root: expectedWorkspaceRoot },
+          expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
           runtimePreference: current.runtimePreference,
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),

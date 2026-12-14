@@ -29,14 +29,13 @@
 import type { GitDeliveryApprovalClaim } from "@oscharko-dev/keiko-contracts";
 import type { GitPushCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
   GIT_DELIVERY_LOCAL_OPERATOR_ID,
-  parseGitDeliveryApprovalRequest,
   resolveGitDeliveryApprovalRequirement,
   type GitDeliveryApprovalBinding,
   type ParsedGitDeliveryApprovalRequest,
@@ -51,21 +50,17 @@ import {
   KEIKO_DEFAULT_PUBLISH_POLICY_PACK,
   type GitDeliveryPublishSeams,
 } from "./pushExecution.js";
+import { isSafeGitRef } from "./requestGuards.js";
 import {
-  hasOnlyAllowedKeys,
-  isNonEmptyString,
-  isPlainObject,
-  isSafeGitRef,
-  scanForbiddenStrings,
-  scanUnsafeFormatChars,
-} from "./requestGuards.js";
-import {
+  createGitDeliveryMutationValidator,
+  createGitDeliveryPreviewValidator,
+  createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
   prepareGitDeliveryRequest,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityIdentity,
-  type GitDeliveryRequestErrors,
+  type GitDeliveryWorktreeErrorCode,
 } from "./requestPreparation.js";
 import {
   createTrustedGitDeliveryBranchProtectionReader,
@@ -75,33 +70,9 @@ import {
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
-export type GitDeliveryPushErrorCode =
-  | "GIT_DELIVERY_PUSH_BAD_REQUEST"
-  | "GIT_DELIVERY_PUSH_PAYLOAD_TOO_LARGE"
-  | "GIT_DELIVERY_PUSH_FORBIDDEN_PAYLOAD"
-  | "GIT_DELIVERY_PUSH_UNKNOWN_PROJECT"
-  | "GIT_DELIVERY_PUSH_WORKTREE_UNAVAILABLE";
+export type GitDeliveryPushErrorCode = GitDeliveryWorktreeErrorCode<"PUSH">;
 
-const SAFE_MESSAGES: Readonly<Record<GitDeliveryPushErrorCode, string>> = {
-  GIT_DELIVERY_PUSH_BAD_REQUEST: "The request body is not a valid governed publish request.",
-  GIT_DELIVERY_PUSH_PAYLOAD_TOO_LARGE: "The governed publish request exceeds the maximum size.",
-  GIT_DELIVERY_PUSH_FORBIDDEN_PAYLOAD:
-    "The request contained a forbidden field. Requests may not carry credentials, headers, or URLs.",
-  GIT_DELIVERY_PUSH_UNKNOWN_PROJECT: "The requested project is not a known workspace.",
-  GIT_DELIVERY_PUSH_WORKTREE_UNAVAILABLE:
-    "The repository worktree could not be inspected. Confirm the project is a Git repository.",
-};
-
-const errResult = (status: number, code: GitDeliveryPushErrorCode): RouteResult => ({
-  status,
-  body: { error: { code, message: SAFE_MESSAGES[code] } },
-});
-
-const PUSH_REQUEST_ERRORS: GitDeliveryRequestErrors = {
-  tooLarge: errResult(413, "GIT_DELIVERY_PUSH_PAYLOAD_TOO_LARGE"),
-  badRequest: errResult(400, "GIT_DELIVERY_PUSH_BAD_REQUEST"),
-  unknownProject: errResult(404, "GIT_DELIVERY_PUSH_UNKNOWN_PROJECT"),
-};
+const PUSH_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("PUSH");
 
 // ─── Options ────────────────────────────────────────────────────────────────────────────────
 
@@ -121,31 +92,9 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "approval",
 ]);
 
-interface ValidatedRequest {
-  readonly projectId: string;
-  readonly command: GitPushCommand;
-  readonly approval: ParsedGitDeliveryApprovalRequest;
-}
-
-type Validation =
-  | { readonly kind: "ok"; readonly value: ValidatedRequest }
-  | { readonly kind: "err"; readonly result: RouteResult };
-
 function optionalBool(value: unknown): boolean | undefined {
   if (value === undefined) return false;
   return typeof value === "boolean" ? value : undefined;
-}
-
-// The credential-shape + unsafe-format-char boundary scans. Returns the typed error RouteResult or
-// undefined when the payload is clean.
-function scanError(parsed: Record<string, unknown>): RouteResult | undefined {
-  if (scanForbiddenStrings(parsed)) {
-    return errResult(400, "GIT_DELIVERY_PUSH_FORBIDDEN_PAYLOAD");
-  }
-  if (scanUnsafeFormatChars(parsed)) {
-    return errResult(400, "GIT_DELIVERY_PUSH_BAD_REQUEST");
-  }
-  return undefined;
 }
 
 // #3394 review, finding 1: `pushApprovalBinding` (below) hashes the WHOLE typed command, so a
@@ -210,42 +159,15 @@ function buildPushCommand(parsed: Record<string, unknown>): GitPushCommand | und
   return { kind: "push", ...partial, verifiedCommitSha: verifiedCommitSha.value };
 }
 
-function validate(parsed: unknown): Validation {
-  const bad: Validation = { kind: "err", result: errResult(400, "GIT_DELIVERY_PUSH_BAD_REQUEST") };
-  if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
-  if (parsed.schemaVersion !== "1" || !isNonEmptyString(parsed.projectId)) return bad;
-  const scanErr = scanError(parsed);
-  if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  const command = buildPushCommand(parsed);
-  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
-  if (command === undefined || approval === undefined) return bad;
-  return { kind: "ok", value: { projectId: parsed.projectId, command, approval } };
-}
-
-interface PreviewValidatedRequest {
-  readonly projectId: string;
-  readonly command: PartialPushCommand;
-}
-
-type PreviewValidation =
-  | { readonly kind: "ok"; readonly value: PreviewValidatedRequest }
-  | { readonly kind: "err"; readonly result: RouteResult };
-
-// The preview route's own, lenient validator: identical field-shape checks, but never requires
-// `verifiedCommitSha` (see the file-header comment above).
-function validatePreview(parsed: unknown): PreviewValidation {
-  const bad: PreviewValidation = {
-    kind: "err",
-    result: errResult(400, "GIT_DELIVERY_PUSH_BAD_REQUEST"),
-  };
-  if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
-  if (parsed.schemaVersion !== "1" || !isNonEmptyString(parsed.projectId)) return bad;
-  const scanErr = scanError(parsed);
-  if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  const command = buildPartialPushCommand(parsed);
-  if (command === undefined) return bad;
-  return { kind: "ok", value: { projectId: parsed.projectId, command } };
-}
+const pushValidation = { allowedKeys: ALLOWED_KEYS, errors: PUSH_REQUEST_ERRORS };
+const validate = createGitDeliveryMutationValidator({
+  ...pushValidation,
+  buildCommand: buildPushCommand,
+});
+const validatePreview = createGitDeliveryPreviewValidator({
+  ...pushValidation,
+  buildCommand: buildPartialPushCommand,
+});
 
 // A push cannot legitimately target an unborn HEAD (there is nothing to push), so this all-zero
 // object id is never a real commit — used only so a preview against an unborn HEAD still produces a
@@ -327,7 +249,7 @@ export const createHandlePushPreview = (
         ),
       };
     } catch {
-      return errResult(409, "GIT_DELIVERY_PUSH_WORKTREE_UNAVAILABLE");
+      return PUSH_REQUEST_ERRORS.worktreeUnavailable;
     }
   };
 };
@@ -425,7 +347,7 @@ async function runPushMutation(input: PushMutationInput): Promise<RouteResult> {
     binding: pushApprovalBinding(projectId, command, authority),
     nowMs: (seams.now ?? Date.now)(),
   });
-  if (verifiedApproval === undefined) return errResult(400, "GIT_DELIVERY_PUSH_BAD_REQUEST");
+  if (verifiedApproval === undefined) return PUSH_REQUEST_ERRORS.badRequest;
   if (!verifiedApproval.required) {
     logGitDeliveryApprovalEvent(
       seams.activityLog ?? processServerLogSink(),
@@ -451,7 +373,7 @@ async function runPushMutation(input: PushMutationInput): Promise<RouteResult> {
     return { status: 200, body: deps.redactor(gitDeliveryPublishExecuteResponse(result)) };
   } catch {
     // Only the read-only snapshot step can throw (not a git repository); the gateway never throws.
-    return errResult(409, "GIT_DELIVERY_PUSH_WORKTREE_UNAVAILABLE");
+    return PUSH_REQUEST_ERRORS.worktreeUnavailable;
   }
 }
 
@@ -506,7 +428,7 @@ export const createHandlePushApprove = (
   const seams = options.execution ?? {};
   return async (ctx, deps): Promise<RouteResult> => {
     const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
-    // Reuses the IDENTICAL `validate()` the preview/execute handlers use, so the GitPushCommand this
+    // Reuses the same validator as execute, so the GitPushCommand this
     // mints against is byte-for-byte the same typed value execute will rebuild from the same request
     // body — the binding-hash consume() already enforces then matches by construction.
     const prepared = await prepareGitDeliveryRequest(ctx, deps, PUSH_REQUEST_ERRORS, validate);
@@ -551,7 +473,7 @@ export const createHandlePushApprove = (
 
 export const createGitDeliveryPushRouteGroup = (
   options: GitDeliveryPushRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
     method: "POST",
     pattern: "/api/git-delivery/push/preview",
@@ -569,5 +491,5 @@ export const createGitDeliveryPushRouteGroup = (
   },
 ];
 
-export const GIT_DELIVERY_PUSH_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_PUSH_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryPushRouteGroup();

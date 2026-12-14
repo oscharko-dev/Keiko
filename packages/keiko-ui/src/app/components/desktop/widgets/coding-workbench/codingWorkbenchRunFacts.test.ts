@@ -14,6 +14,7 @@ import {
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import {
   activeSubagentCount,
+  startingMcpServerCount,
   answeredWithoutTools,
   formatRunDuration,
   modelGatewayRetrying,
@@ -432,6 +433,61 @@ describe("answeredWithoutTools", () => {
         availability: "unavailable",
       } as never),
     ).toBe(false);
+  });
+});
+
+// Slow MCP servers (owner decision 2026-12-12): the first prompt waits for the selected servers to
+// start, so "Waiting for the model" would be wrong while they start.
+function startingMcpFact(
+  sequence: number,
+  startingMcpServerCount: number,
+  runId = "run-1",
+): CodingWorkbenchRuntimeSseEvent {
+  return {
+    schemaVersion: "1",
+    cursor: `${runId}:${String(sequence)}`,
+    sequence,
+    occurredAt: STARTED,
+    kind: "runtime-event",
+    runId,
+    state: "running",
+    revision: 4,
+    eventKind: "native-mcp-starting-changed",
+    startingMcpServerCount,
+  };
+}
+
+describe("MCP server start waiting phase", () => {
+  const input = { snapshot: snapshot(), feed: null, pendingDecision: false };
+
+  it("counts the newest fact of the run and nothing from another run or a settled one", () => {
+    expect(startingMcpServerCount(snapshot(), [startingMcpFact(1, 2), startingMcpFact(2, 1)])).toBe(
+      1,
+    );
+    expect(startingMcpServerCount(snapshot(), [startingMcpFact(1, 2, "run-2")])).toBe(0);
+    expect(startingMcpServerCount(snapshot({ state: "succeeded" }), [startingMcpFact(1, 2)])).toBe(
+      0,
+    );
+    expect(startingMcpServerCount(null, [startingMcpFact(1, 2)])).toBe(0);
+  });
+
+  it("names the phase while servers start and returns to the model once they did", () => {
+    expect(runPhase({ ...input, events: [startingMcpFact(1, 1)] })).toBe("mcp");
+    expect(runPhase({ ...input, events: [startingMcpFact(1, 1), startingMcpFact(2, 0)] })).toBe(
+      "model",
+    );
+  });
+
+  it("lets a gateway outage and a pending decision speak first", () => {
+    expect(
+      runPhase({
+        ...input,
+        events: [startingMcpFact(1, 1), gatewayFact(2, "model-gateway-retrying")],
+      }),
+    ).toBe("gateway");
+    expect(runPhase({ ...input, pendingDecision: true, events: [startingMcpFact(1, 1)] })).toBe(
+      "decision",
+    );
   });
 });
 

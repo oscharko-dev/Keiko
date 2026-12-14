@@ -9,7 +9,7 @@
  * theming, keybindings, and accessibility. The dirty-state and save-state bookkeeping reuses the
  * editor package's pure reducers (`editorFileModelReducer`, `saveStatusReducer`) rather than
  * re-implementing them, and the actual Monaco surface is loaded only in the browser through
- * `next/dynamic(..., { ssr: false })` so `monaco-editor` is never evaluated during the Next
+ * `EditorSurfaceHost`, never in Suspense, so `monaco-editor` is never evaluated during the Next
  * static-export prerender.
  *
  * Completion is wired here (Issue #1199): the host builds the `provideCompletions` resolver that
@@ -124,7 +124,7 @@ import {
   type PatchPreviewSource,
   type PatchPreviewSourceTruncation,
 } from "@oscharko-dev/keiko-editor";
-import dynamic from "next/dynamic";
+import { clientOnlyComponent } from "@/lib/client-only-component";
 import {
   memo,
   useCallback,
@@ -266,7 +266,7 @@ import {
 } from "./editorSemanticTokens";
 import { LruSessionCache } from "./editorSessionCache";
 import type { EditorSurfaceProps } from "./EditorSurface";
-import EditorSurfaceLoading from "./EditorSurfaceLoading";
+import { EditorSurfaceHost } from "./EditorSurfaceHost";
 import { readableTabCapacity, visibleTabsForCapacity } from "./editorTabViewport";
 import {
   GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
@@ -284,21 +284,13 @@ const EditorIcon = Icons.editor;
 
 const CloseIcon = Icons.close;
 
-const EditorSurface = dynamic<EditorSurfaceProps>(() => import("./EditorSurface"), {
-  ssr: false,
-  loading: EditorSurfaceLoading,
-});
-
-const EditorDebugSessionHost = dynamic<EditorDebugSessionHostProps>(
-  () => import("./EditorDebugSessionHost").then((mod) => mod.EditorDebugSessionHost),
-  {
-    ssr: false,
-  },
+// Loaded in the browser only and rendered without Suspense, like the surface (D12 B4, #4673).
+const EditorDebugSessionHost = clientOnlyComponent<EditorDebugSessionHostProps>(() =>
+  import("./EditorDebugSessionHost").then((mod) => mod.EditorDebugSessionHost),
 );
 
-const EditorFileHistoryPanel = dynamic<EditorFileHistoryPanelProps>(
-  () => import("./EditorFileHistoryPanel").then((module) => module.EditorFileHistoryPanel),
-  { ssr: false },
+const EditorFileHistoryPanel = clientOnlyComponent<EditorFileHistoryPanelProps>(() =>
+  import("./EditorFileHistoryPanel").then((module) => module.EditorFileHistoryPanel),
 );
 
 const EDITOR_REVIEW_SURFACE_STYLE: CSSProperties = {
@@ -4682,7 +4674,7 @@ function EditorRuntimeWidget({
       panel = (
         <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0, height: "100%" }}>
           {debugSessionHost}
-          <EditorSurface
+          <EditorSurfaceHost
             key={editorSurfaceKey}
             buffer={buffer}
             fileModel={fileModel}

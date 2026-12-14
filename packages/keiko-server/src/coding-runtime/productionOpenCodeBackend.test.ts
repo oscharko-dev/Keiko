@@ -142,6 +142,24 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
+  it.each(["macos-arm64", "windows-x64", "linux-x64"] as const)(
+    "composes the platform's host-memory gate for %s",
+    (target) => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-host-admission-"));
+      try {
+        const fixture =
+          target === "windows-x64"
+            ? windowsDevLaneRuntime(root)
+            : { ...scriptedFunctionalPortable(root), target };
+        const backend = createProductionOpenCodeBackend(backendInput(root, fixture));
+        if (target === "linux-x64") expect(backend.startupMemoryAdmission).toBeUndefined();
+        else expect(backend.startupMemoryAdmission).toBeDefined();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   // Audit finding 8: a run that crashed, or whose disposal failed, left its state directory behind.
   it("sweeps the per-run state directories no live or recoverable run owns, under the owned base", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-orphaned-run-state-")));
@@ -228,6 +246,31 @@ describe("production OpenCode backend composition", () => {
       }
     },
   );
+
+  it("keeps the preceding view until a materialized run reaches manager start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-prepared-activity-"));
+    try {
+      const backend = createProductionOpenCodeBackend(
+        backendInput(root, windowsDevLaneRuntime(root)),
+      );
+      const projection = backend.safeActivityProjection;
+      if (projection === undefined) throw new Error("Missing activity port");
+      projection.open({
+        runId: "run-preceding",
+        workspaceId: "workspace-windows",
+        authorityExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        workspaceIsCurrent: () => true,
+      });
+      const run = backend.createRun(runInput(root));
+      try {
+        expect(projection.currentContent()?.feed.runId).toBe("run-preceding");
+      } finally {
+        await run.dispose?.();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it("owns presented facts when bridge completion arrives before the native call identity", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-tool-presentation-race-"));
@@ -1730,6 +1773,27 @@ describe("production native retry projection", () => {
       expect(f.events).toMatchObject([
         { kind: "native-agent-models-refused", refusedAgentModelCount: 2 },
       ]);
+      expect(f.events.every((event) => validateCodingWorkbenchRuntimeEvent(event).ok)).toBe(true);
+      await f.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes the starting MCP server count of an armed run as a valid body-free runtime event", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-native-mcp-starting-"));
+    try {
+      const f = retryActivityFixture(root);
+      f.activity.observeStartingMcpServers?.(1);
+      expect(f.events).toEqual([]);
+      f.activity.arm();
+      f.activity.observeStartingMcpServers?.(2);
+      f.activity.observeStartingMcpServers?.(0);
+      expect(f.events).toMatchObject([
+        { kind: "native-mcp-starting-changed", startingMcpServerCount: 2 },
+        { kind: "native-mcp-starting-changed", startingMcpServerCount: 0 },
+      ]);
+      expect(new Set(f.events.map((event) => event.eventId)).size).toBe(2);
       expect(f.events.every((event) => validateCodingWorkbenchRuntimeEvent(event).ok)).toBe(true);
       await f.dispose();
     } finally {

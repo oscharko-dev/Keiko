@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
+#include <mach/mach.h>
 #include <os/log.h>
 #include <pthread.h>
 #include <poll.h>
@@ -14,14 +15,18 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc_info.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
 #define KEIKO_MAX_SESSIONS 16u
 #define KEIKO_MAX_PROCESSES 4096u
+#define KEIKO_RESOURCE_MAX_PROCESSES 1024u
+#define KEIKO_QUALIFICATION_RSS_BYTES (UINT64_C(100) * 1024u * 1024u)
 // KEIKO-0283: deadline for a newly accepted peer to deliver its handshake frame, after which the
 // connection is dropped and its slot released. Generous next to the client's own 1s connect
 // timeout, so only a peer that never writes at all is caught.
@@ -37,6 +42,10 @@ struct monitor_session {
   char recovery_handle[KEIKO_RECOVERY_HANDLE_BYTES];
   audit_token_t processes[KEIKO_MAX_PROCESSES];
   size_t process_count;
+  uint64_t resource_generation;
+  uint64_t resident_limit_bytes;
+  size_t process_limit;
+  enum keiko_runtime_resource_reason resource_reason;
   int stopping;
   int root_observed;
   int supervisor_exited;
@@ -54,6 +63,9 @@ static size_t connection_count;
 static uint64_t last_event_sequence;
 static int event_sequence_initialized;
 static int event_stream_failed;
+static uint64_t resource_generation;
+static uint64_t host_resident_limit_bytes;
+static int resource_sampler_ready;
 
 enum endpoint_state {
   ENDPOINT_STATE_STARTING = 1,
@@ -74,13 +86,23 @@ static int tree_observation_complete(const struct monitor_session *session) {
          (session->root_observed || session->supervisor_exited);
 }
 
+static uint16_t zero_live_reply(enum keiko_runtime_resource_reason reason) {
+  switch (reason) {
+    case KEIKO_RESOURCE_MEMORY_BOUND: return KEIKO_MONITOR_ZERO_LIVE_MEMORY_BOUND;
+    case KEIKO_RESOURCE_PROCESS_BOUND: return KEIKO_MONITOR_ZERO_LIVE_PROCESS_BOUND;
+    case KEIKO_RESOURCE_OBSERVATION_UNAVAILABLE: return KEIKO_MONITOR_ZERO_LIVE_RESOURCE_UNAVAILABLE;
+    case KEIKO_RESOURCE_NONE: return KEIKO_MONITOR_ZERO_LIVE;
+  }
+  return KEIKO_MONITOR_ERROR;
+}
+
 static int reply_to(struct monitor_session *session, uint16_t kind) {
   struct keiko_monitor_reply reply;
   ssize_t sent;
   if (session->descriptor < 0) return 0;
-  if (kind == KEIKO_MONITOR_ZERO_LIVE &&
-      !tree_observation_complete(session))
-    kind = KEIKO_MONITOR_ERROR;
+  if (kind == KEIKO_MONITOR_ZERO_LIVE)
+    kind = tree_observation_complete(session) ? zero_live_reply(session->resource_reason)
+                                              : KEIKO_MONITOR_ERROR;
   memset(&reply, 0, sizeof(reply));
   memcpy(reply.magic, "KES1", 4);
   reply.version = KEIKO_MONITOR_VERSION;
@@ -249,6 +271,12 @@ static void signal_session_process(struct monitor_session *session, audit_token_
                result, session->process_count);
 }
 
+static void signal_session_members(struct monitor_session *session) {
+  size_t index;
+  for (index = 0; index < session->process_count; ++index)
+    signal_session_process(session, session->processes[index]);
+}
+
 static void kill_session_processes(struct monitor_session *session) {
   // KEIKO-1005: a SIGKILL fan-out is a security-relevant decision. Log the session's
   // supervisor_pid and the process count so an operator can reconstruct which supervisor
@@ -256,9 +284,113 @@ static void kill_session_processes(struct monitor_session *session) {
   os_log(keiko_monitor_log(),
          "kill_session_processes: SIGKILL fan-out for supervisor_pid=%{public}d, processes=%{public}zu",
          (int)session->supervisor_pid, session->process_count);
-  size_t index;
-  for (index = 0; index < session->process_count; ++index)
-    signal_session_process(session, session->processes[index]);
+  signal_session_members(session);
+}
+
+/* XNU's extended proc_info validates p_idversion on the kernel-held reference before TASKINFO. */
+extern int __proc_info_extended_id(int32_t, int32_t, uint32_t, uint32_t, uint64_t, uint64_t,
+                                  uint64_t, int32_t) __attribute__((weak_import));
+#define PROC_INFO_PIDINFO_CALL 2
+#define PROC_INFO_COMPARE_IDVERSION 1u
+
+static int token_resident_bytes(audit_token_t token, uint64_t *resident_bytes) {
+  struct proc_taskinfo info;
+  int result = __proc_info_extended_id(
+      PROC_INFO_PIDINFO_CALL, audit_token_to_pid(token), PROC_PIDTASKINFO,
+      PROC_INFO_COMPARE_IDVERSION, (uint64_t)audit_token_to_pidversion(token), 0,
+      (uint64_t)(uintptr_t)&info, (int32_t)sizeof(info));
+  if (result != (int)sizeof(info)) return result == -1 && errno == ESRCH ? ESRCH : EIO;
+  *resident_bytes = info.pti_resident_size;
+  return 0;
+}
+
+static int prepare_resource_sampler(void) {
+  uint64_t host_memory = 0, resident_bytes = 0;
+  size_t size = sizeof(host_memory);
+  audit_token_t own_token;
+  mach_msg_type_number_t count = TASK_AUDIT_TOKEN_COUNT;
+  if (__proc_info_extended_id == NULL ||
+      task_info(mach_task_self(), TASK_AUDIT_TOKEN, (task_info_t)&own_token, &count) != KERN_SUCCESS ||
+      count != TASK_AUDIT_TOKEN_COUNT || token_resident_bytes(own_token, &resident_bytes) != 0 ||
+      resident_bytes == 0 || sysctlbyname("hw.memsize", &host_memory, &size, NULL, 0) != 0 ||
+      size != sizeof(host_memory) || host_memory < 4)
+    return 0;
+  /* Verify that this kernel actually rejects a mismatched process token. */
+  own_token.val[7] ^= 1u;
+  if (token_resident_bytes(own_token, &resident_bytes) != ESRCH) return 0;
+  host_resident_limit_bytes = host_memory / 4;
+  return 1;
+}
+
+struct resource_snapshot {
+  uint64_t generation;
+  uint64_t resident_limit_bytes;
+  size_t process_limit;
+  size_t count;
+  audit_token_t members[KEIKO_MAX_PROCESSES];
+};
+
+static int copy_resource_snapshot(size_t index, struct resource_snapshot *snapshot) {
+  pthread_mutex_lock(&sessions_lock);
+  const struct monitor_session *session = &sessions[index];
+  int available = session->active && !session->stopping && !session->observation_failed &&
+                  !event_stream_failed && session->resource_generation != 0 &&
+                  session->process_count != 0;
+  if (available) {
+    snapshot->generation = session->resource_generation;
+    snapshot->resident_limit_bytes = session->resident_limit_bytes;
+    snapshot->process_limit = session->process_limit;
+    snapshot->count = session->process_count;
+    memcpy(snapshot->members, session->processes, snapshot->count * sizeof(snapshot->members[0]));
+  }
+  pthread_mutex_unlock(&sessions_lock);
+  return available;
+}
+
+static enum keiko_runtime_resource_reason observe_resources(const struct resource_snapshot *sample) {
+  uint64_t resident_bytes = 0;
+  size_t live_processes = 0;
+  for (size_t index = 0; index < sample->count; ++index) {
+    uint64_t bytes = 0;
+    int observed = token_resident_bytes(sample->members[index], &bytes);
+    // Exit and exec can make an event token stale. The endpoint stream owns membership updates.
+    if (observed == ESRCH) continue;
+    if (observed != 0) return KEIKO_RESOURCE_OBSERVATION_UNAVAILABLE;
+    if (++live_processes > sample->process_limit) return KEIKO_RESOURCE_PROCESS_BOUND;
+    if (bytes > sample->resident_limit_bytes - resident_bytes) return KEIKO_RESOURCE_MEMORY_BOUND;
+    resident_bytes += bytes;
+  }
+  return KEIKO_RESOURCE_NONE;
+}
+
+static void stop_resource_session(size_t index, uint64_t generation,
+                                  enum keiko_runtime_resource_reason reason) {
+  pthread_mutex_lock(&sessions_lock);
+  struct monitor_session *session = &sessions[index];
+  if (session->active && session->resource_generation == generation && !session->stopping &&
+      !session->observation_failed && !event_stream_failed && session->process_count != 0) {
+    session->resource_reason = reason;
+    session->stopping = 1;
+    os_log(keiko_monitor_log(), "session resource bound reached: reason=%{public}u", (unsigned)reason);
+    // Only the endpoint stream's existing zero-live proof can finish this stop.
+    signal_session_members(session);
+    if (session->observation_failed) (void)reply_to(session, KEIKO_MONITOR_ERROR);
+  }
+  pthread_mutex_unlock(&sessions_lock);
+}
+
+static void *sample_runtime_resources(void *opaque) {
+  (void)opaque;
+  struct resource_snapshot snapshot;
+  for (;;) {
+    struct timespec interval = {.tv_sec = 1, .tv_nsec = 0};
+    while (nanosleep(&interval, &interval) != 0 && errno == EINTR) {}
+    for (size_t index = 0; index < KEIKO_MAX_SESSIONS; ++index) {
+      if (!copy_resource_snapshot(index, &snapshot)) continue;
+      enum keiko_runtime_resource_reason reason = observe_resources(&snapshot);
+      if (reason != KEIKO_RESOURCE_NONE) stop_resource_session(index, snapshot.generation, reason);
+    }
+  }
 }
 
 static int reserve_connection(void) {
@@ -478,11 +610,29 @@ static int peer_audit_token(int descriptor, pid_t pid, uid_t uid, audit_token_t 
          audit_token_to_euid(*token) == uid;
 }
 
+static int bounded_arm(uint16_t command) {
+  return command == KEIKO_MONITOR_ARM_BOUNDED || command == KEIKO_MONITOR_ARM_QUALIFY_MEMORY ||
+         command == KEIKO_MONITOR_ARM_QUALIFY_PROCESSES;
+}
+
+static void assign_resource_limits(struct monitor_session *session, uint16_t command) {
+  session->resource_generation = ++resource_generation;
+  session->resident_limit_bytes = host_resident_limit_bytes;
+  session->process_limit = KEIKO_RESOURCE_MAX_PROCESSES;
+  /* Exact-artifact qualification can only choose one of two tighter bounds. */
+  if (command == KEIKO_MONITOR_ARM_QUALIFY_MEMORY &&
+      session->resident_limit_bytes > KEIKO_QUALIFICATION_RSS_BYTES)
+    session->resident_limit_bytes = KEIKO_QUALIFICATION_RSS_BYTES;
+  if (command == KEIKO_MONITOR_ARM_QUALIFY_PROCESSES) session->process_limit = 1;
+}
+
 static struct monitor_session *allocate_session(int descriptor, uid_t uid,
                                                 const struct keiko_monitor_request *request,
                                                 audit_token_t supervisor_token) {
   size_t index;
   if (!event_sequence_initialized || event_stream_failed) return NULL;
+  if (bounded_arm(request->command) && (!resource_sampler_ready || resource_generation == UINT64_MAX))
+    return NULL;
   if (session_for_handle(request->recovery_handle) != NULL) return NULL;
   if (audit_token_to_pid(supervisor_token) != (pid_t)request->supervisor_pid ||
       audit_token_to_euid(supervisor_token) != uid)
@@ -512,6 +662,7 @@ static struct monitor_session *allocate_session(int descriptor, uid_t uid,
     session->supervisor_pid = (pid_t)request->supervisor_pid;
     session->supervisor_token = supervisor_token;
     memcpy(session->recovery_handle, request->recovery_handle, KEIKO_RECOVERY_HANDLE_BYTES);
+    if (bounded_arm(request->command)) assign_resource_limits(session, request->command);
     return session;
   }
   return NULL;
@@ -616,6 +767,10 @@ static void *serve_client(void *opaque) {
     (void)reply_to(&transient, endpoint_status_reply());
     goto complete;
   }
+  if (request.command == KEIKO_MONITOR_PING_BOUNDED) {
+    (void)reply_to(&transient, resource_sampler_ready ? endpoint_status_reply() : KEIKO_MONITOR_FAILED);
+    goto complete;
+  }
   if (current_endpoint_state() != ENDPOINT_STATE_ACTIVE) {
     (void)reply_to(&transient, KEIKO_MONITOR_ERROR);
     goto complete;
@@ -625,7 +780,7 @@ static void *serve_client(void *opaque) {
     goto complete;
   }
   pthread_mutex_lock(&sessions_lock);
-  if (request.command == KEIKO_MONITOR_ARM) {
+  if (request.command == KEIKO_MONITOR_ARM || bounded_arm(request.command)) {
     session = allocate_session(descriptor, uid, &request, peer_token);
   } else if (request.command == KEIKO_MONITOR_RECONCILE) {
     session = session_for_handle(request.recovery_handle);
@@ -674,7 +829,8 @@ static void *serve_client(void *opaque) {
   if (request.command == KEIKO_MONITOR_RECONCILE) {
     stop_session(session);
   } else {
-    (void)reply_to(session, KEIKO_MONITOR_ARMED);
+    (void)reply_to(session, bounded_arm(request.command) ? KEIKO_MONITOR_BOUNDED_ARMED
+                                                        : KEIKO_MONITOR_ARMED);
   }
   while (read_exact(descriptor, &request, sizeof(request)) &&
          request_valid(&request, peer)) {
@@ -751,12 +907,19 @@ static void *start_endpoint_security(void *opaque) {
 
 int main(void) {
   int listener = listening_socket();
-  pthread_t endpoint_thread;
+  pthread_t endpoint_thread, resource_thread;
   if (listener == -1 ||
       pthread_create(&endpoint_thread, NULL, start_endpoint_security, NULL) != 0) {
     return 1;
   }
   (void)pthread_detach(endpoint_thread);
+  if (prepare_resource_sampler() &&
+      pthread_create(&resource_thread, NULL, sample_runtime_resources, NULL) == 0) {
+    resource_sampler_ready = 1;
+    (void)pthread_detach(resource_thread);
+  } else {
+    os_log_error(keiko_monitor_log(), "session resource observation unavailable");
+  }
   for (;;) {
     int descriptor = accept(listener, NULL, NULL);
     pthread_t thread;

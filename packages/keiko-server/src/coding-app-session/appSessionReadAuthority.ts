@@ -16,7 +16,7 @@ import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID, resolveCorrelationId } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { readSessionCookieObservation } from "./sessionCookie.js";
-import type { AppSession } from "./sessionRegistry.js";
+import type { AppSession, SessionAdmissionAuthority } from "./sessionRegistry.js";
 
 /**
  * Resolve the request's app-session read authority, or `undefined` for every request that does not
@@ -26,15 +26,17 @@ import type { AppSession } from "./sessionRegistry.js";
 export function resolveAppSessionReadAuthority(
   deps: Pick<UiHandlerDeps, "codingAppSessionChannel">,
   req: IncomingMessage,
+  options?: { readonly refreshInactivity: boolean },
 ): AppSession | undefined {
   // No composed channel grants nothing, so nothing about the request is read or observed.
   const channel = deps.codingAppSessionChannel;
   if (channel === undefined) return undefined;
   const { cookieToken, ...observation } = readSessionCookieObservation(req);
-  return channel.verifySession(cookieToken, {
-    ...observation,
-    correlationId: resolveCorrelationId(req),
-  });
+  return channel.verifySession(
+    cookieToken,
+    { ...observation, correlationId: resolveCorrelationId(req) },
+    options,
+  );
 }
 
 const SESSION_OPERATION = defineActivityLogOperation({
@@ -61,6 +63,7 @@ const SESSION_OPERATION = defineActivityLogOperation({
         "streaming-chat",
         "git-description",
         "coding-run",
+        "coding-run-admission",
         "unspecified",
       ],
     },
@@ -91,7 +94,12 @@ const SESSION_OPERATION = defineActivityLogOperation({
 interface OperationContext {
   readonly correlationId?: string | undefined;
   readonly surface?:
-    "grounded-chat" | "desktop-chat" | "streaming-chat" | "git-description" | "coding-run";
+    | "grounded-chat"
+    | "desktop-chat"
+    | "streaming-chat"
+    | "git-description"
+    | "coding-run"
+    | "coding-run-admission";
 }
 type OperationDeps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "activityLog">;
 function operationAuthorityState(
@@ -144,14 +152,23 @@ export function beginAppSessionOperation(
   signal: AbortSignal,
   context: OperationContext = {},
 ): () => void {
-  if (req === undefined || deps.codingAppSessionChannel === undefined) return (): void => undefined;
+  return tryBeginAppSessionOperation(deps, req, signal, context) ?? ((): void => undefined);
+}
+
+function tryBeginAppSessionOperation(
+  deps: OperationDeps,
+  req: IncomingMessage | undefined,
+  signal: AbortSignal,
+  context: OperationContext,
+): (() => void) | undefined {
+  if (req === undefined || deps.codingAppSessionChannel === undefined) return undefined;
   const { cookieToken: token, ...observation } = readSessionCookieObservation(req);
   const release = deps.codingAppSessionChannel.beginOperation(token, {
     ...observation,
     correlationId: context.correlationId ?? resolveCorrelationId(req),
     purpose: "operation",
   });
-  if (release === undefined) return (): void => undefined;
+  if (release === undefined) return undefined;
   const startedAt = performance.now();
   let released = false;
   const settle = (): void => {
@@ -181,4 +198,27 @@ export function beginAppSessionOperation(
   if (signal.aborted) settle();
   else signal.addEventListener("abort", settle, { once: true });
   return settle;
+}
+
+/** Protect the authenticated request during admission. The run takes over before this lease ends. */
+export function beginAppSessionAdmission(
+  deps: OperationDeps,
+  req: IncomingMessage,
+  abandoned: AbortSignal,
+  correlationId: string | undefined,
+): { readonly authority: SessionAdmissionAuthority; readonly release: () => void } | undefined {
+  const { cookieToken, ...observation } = readSessionCookieObservation(req);
+  const authority = deps.codingAppSessionChannel?.observeAdmissionAuthority?.(cookieToken, {
+    ...observation,
+    correlationId: correlationId ?? resolveCorrelationId(req),
+    purpose: "operation",
+  });
+  if (authority === undefined || !authority.isCurrent() || abandoned.aborted) return undefined;
+  const release = tryBeginAppSessionOperation(
+    deps,
+    req,
+    AbortSignal.any([abandoned, authority.signal]),
+    { correlationId, surface: "coding-run-admission" },
+  );
+  return release === undefined ? undefined : { authority, release };
 }

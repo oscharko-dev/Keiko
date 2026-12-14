@@ -713,6 +713,7 @@ const CODING_WORKBENCH_RUNTIME_EVENT_ALLOWED_KEYS_BY_KIND: Readonly<
   "observation-streamed": runtimeEventAllowedKeys("channel", "sequence", "byteCount", "truncated"),
   "native-retry-changed": runtimeEventAllowedKeys("nativeRetry"),
   "native-subagents-changed": runtimeEventAllowedKeys("activeSubagentCount"),
+  "native-mcp-starting-changed": runtimeEventAllowedKeys("startingMcpServerCount"),
   "native-agent-models-refused": runtimeEventAllowedKeys("refusedAgentModelCount"),
   "permission-requested": runtimeEventAllowedKeys("permissionRequest"),
   "diff-summarized": runtimeEventAllowedKeys("fileCount", "addedLines", "deletedLines"),
@@ -1336,6 +1337,13 @@ function validateNativeSubagentsEventFields(
   validateRequiredSafeIntegerField(value, "activeSubagentCount", "event", errors);
 }
 
+function validateNativeMcpStartingEventFields(
+  value: Record<string, unknown>,
+  errors: string[],
+): void {
+  validateRequiredSafeIntegerField(value, "startingMcpServerCount", "event", errors);
+}
+
 function validateNativeAgentModelsEventFields(
   value: Record<string, unknown>,
   errors: string[],
@@ -1356,6 +1364,7 @@ const CODING_WORKBENCH_RUNTIME_EVENT_REQUIRED_FIELD_VALIDATORS: Readonly<
   "observation-streamed": validateObservationEventFields,
   "native-retry-changed": validateNativeRetryEventFields,
   "native-subagents-changed": validateNativeSubagentsEventFields,
+  "native-mcp-starting-changed": validateNativeMcpStartingEventFields,
   "native-agent-models-refused": validateNativeAgentModelsEventFields,
   "permission-requested": validatePermissionRequestedEventFields,
   "diff-summarized": validateDiffSummarizedEventFields,

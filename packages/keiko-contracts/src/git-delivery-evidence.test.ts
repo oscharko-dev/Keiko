@@ -109,6 +109,7 @@ describe("recovery-disposition derivations (AC3)", () => {
     const expected: Record<string, GitDeliveryRecoveryDisposition> = {
       "policy-pack-blocked": "policy-forbidden",
       "authority-denied": "policy-forbidden",
+      "checkout-busy": "retryable",
       "protected-branch": "policy-forbidden",
       "provider-capability-absent": "policy-forbidden",
       "approval-expired": "user-fixable",
@@ -123,8 +124,12 @@ describe("recovery-disposition derivations (AC3)", () => {
     for (const reason of GIT_DELIVERY_BLOCK_REASONS) {
       const disposition = gitDeliveryRecoveryDispositionForBlockReason(reason);
       expect(disposition).toBe(expected[reason]);
-      expect(disposition).not.toBe("retryable");
     }
+    expect(
+      GIT_DELIVERY_BLOCK_REASONS.filter(
+        (reason) => gitDeliveryRecoveryDispositionForBlockReason(reason) === "retryable",
+      ),
+    ).toEqual(["checkout-busy"]);
   });
 
   it("validates recovery metadata and rejects an unknown disposition", () => {

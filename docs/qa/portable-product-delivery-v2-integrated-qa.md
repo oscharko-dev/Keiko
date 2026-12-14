@@ -86,6 +86,11 @@ scenario runtime root is outside the repository in the OS temp directory so the 
 workspace database guard stays active. Mutating update scenarios overwrite only that scenario's
 disposable managed install root. They do not touch the operator's normal Keiko install.
 
+Like `keiko ui`, the review server holds a one-process pairing secret and opens the browser through
+a one-shot owner-only handoff page that carries a single-use pairing attestation (ADR-0141), so the
+updater screens run with the ordinary browser-session authority. A browser opened by hand is not
+paired; restart the scenario launcher to get a paired window.
+
 The generated matrix covers:
 
 | Area                 | Scenario coverage                                                                     |

@@ -41,6 +41,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     expect(built.capturedWindowIds).toEqual(["files-1"]);
     expect(built.skippedCount).toBe(1);
     const duplicated = duplicateWorkspaceClipboardWindows({
+      windowCapacity: MAX_WORKSPACE_WINDOWS,
       wins: [],
       payload: built.payload ?? "",
       viewport,
@@ -67,6 +68,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     ];
     const built = buildWorkspaceClipboardPayload(source, ["editor-1", "files-1"]);
     const duplicated = duplicateWorkspaceClipboardWindows({
+      windowCapacity: MAX_WORKSPACE_WINDOWS,
       wins: source,
       payload: built.payload ?? "",
       viewport,
@@ -93,6 +95,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
       ["copy-a", "copy-b"],
     );
     const duplicated = duplicateWorkspaceClipboardWindows({
+      windowCapacity: MAX_WORKSPACE_WINDOWS,
       wins: existing,
       payload: built.payload ?? "",
       viewport,
@@ -119,6 +122,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     expect(built.capturedWindowIds).toEqual(["files-1"]);
     expect(built.skippedCount).toBe(2);
     const duplicated = duplicateWorkspaceClipboardWindows({
+      windowCapacity: MAX_WORKSPACE_WINDOWS,
       wins: [],
       payload: built.payload ?? "",
       viewport,
@@ -129,6 +133,32 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
 
     expect(duplicated?.pastedWindowIds).toHaveLength(1);
     expect(duplicated?.wins[0]).toMatchObject({ type: "files", cfg: {} });
+  });
+
+  it("never pastes a Chat past the parallel-session limit and names the limit it hit", () => {
+    const built = buildWorkspaceClipboardPayload([win("chat", {}, "chat-new")], ["chat-new"]);
+    expect(built.capturedWindowIds).toEqual(["chat-new"]);
+    const open = [win("chat", {}, "chat-a"), win("chat", {}, "chat-b")];
+    const paste = (limit: number): ReturnType<typeof duplicateWorkspaceClipboardWindows> =>
+      duplicateWorkspaceClipboardWindows({
+        windowCapacity: MAX_WORKSPACE_WINDOWS,
+        wins: open,
+        payload: built.payload ?? "",
+        viewport,
+        zStart: 10,
+        nowMs: 5_000,
+        pasteOffsetPx: 32,
+        parallelSessionLimit: limit,
+      });
+
+    const refused = paste(2);
+    expect(refused?.pastedWindowIds).toEqual([]);
+    expect(refused?.typeLimitReached).toBe("chat");
+    expect(refused?.limitReached).toBe(true);
+
+    const admitted = paste(3);
+    expect(admitted?.pastedWindowIds).toHaveLength(1);
+    expect(admitted?.typeLimitReached).toBeUndefined();
   });
 
   it("returns no payload for empty, stale, minimized, or maximized selections", () => {
@@ -193,6 +223,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
 
     expect(
       duplicateWorkspaceClipboardWindows({
+        windowCapacity: MAX_WORKSPACE_WINDOWS,
         wins: [],
         payload: "not-json",
         viewport,
@@ -203,6 +234,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     ).toBeNull();
     expect(
       duplicateWorkspaceClipboardWindows({
+        windowCapacity: MAX_WORKSPACE_WINDOWS,
         wins: [],
         payload: JSON.stringify({ kind: "foreign", version: 1, windows: [] }),
         viewport,
@@ -214,6 +246,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     for (const payload of [privilegedPayload, prototypeTypePayload, singletonPayload]) {
       expect(
         duplicateWorkspaceClipboardWindows({
+          windowCapacity: MAX_WORKSPACE_WINDOWS,
           wins: [],
           payload,
           viewport,
@@ -246,6 +279,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     const source = [win("files", {}, "files-1")];
     const built = buildWorkspaceClipboardPayload(source, ["files-1"]);
     const duplicated = duplicateWorkspaceClipboardWindows({
+      windowCapacity: MAX_WORKSPACE_WINDOWS,
       wins: [win("files", {}, "files-copy-rs-0"), win("files", {}, "files-copy-rs-0-1")],
       payload: built.payload ?? "",
       viewport,
@@ -267,6 +301,7 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     const source = [{ ...win("files", {}, "files-1"), x: 760, y: 580, w: 200, h: 140 }];
     const built = buildWorkspaceClipboardPayload(source, ["files-1"]);
     const duplicated = duplicateWorkspaceClipboardWindows({
+      windowCapacity: MAX_WORKSPACE_WINDOWS,
       wins: source,
       payload: built.payload ?? "",
       viewport,

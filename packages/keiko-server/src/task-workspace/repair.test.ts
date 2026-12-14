@@ -9,7 +9,7 @@ import {
 // operation requires it), the "require manual intervention where needed" path (no mutation), and the
 // negative gates (not applicable, lock contention, unknown workspace, invalid strategy).
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rewriteGitPointerInPlace } from "../test-support/git-pointer-fixture.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -286,6 +286,90 @@ describe("recreate-worktree (AC3: retry provisioning)", () => {
     expect(store.getById(instance.workspaceId)?.lifecycleState).toBe("active");
     expect(evidence.some((e) => e.json.includes('"operation": "repair"'))).toBe(true);
   });
+});
+
+// Parallel Coding Workbenches (owner decision 2026-12-12): the server's write guard runs right
+// before the repair changes the workspace, so a refusal leaves the row as it was.
+describe("the workspace write guard on a repair", () => {
+  it("refuses before the repair changes the workspace and names the workspace it guards", async () => {
+    const instance = await provisionTask("t-guard");
+    rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+    const admit = vi.fn(() => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(
+      () =>
+        repairService().repair({
+          workspaceId: instance.workspaceId,
+          requestedBy: "u",
+          strategy: "recreate-worktree",
+          operatorApproved: true,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: instance.workspaceId,
+    });
+    expect(store.getById(instance.workspaceId)?.lock ?? null).toBeNull();
+    expect(existsSync(instance.managedWorktreePath)).toBe(false);
+  });
+
+  // A strategy that awaits (the prune, the re-materialization) runs the guard again before it writes,
+  // so a run that started meanwhile keeps its workspace: the worktree is not recreated.
+  it("checks again before the re-materialization writes, after the strategy's awaits", async () => {
+    const instance = await provisionTask("t-guard-late");
+    rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+    let calls = 0;
+    const admit = vi.fn(() => {
+      calls += 1;
+      if (calls > 2) {
+        throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+      }
+    });
+    await rejectsWithCode(
+      () =>
+        repairService().repair({
+          workspaceId: instance.workspaceId,
+          requestedBy: "u",
+          strategy: "recreate-worktree",
+          operatorApproved: true,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledTimes(3);
+    expect(existsSync(instance.managedWorktreePath)).toBe(false);
+    expect(store.getById(instance.workspaceId)?.lock ?? null).toBeNull();
+    expect(store.getById(instance.workspaceId)?.lifecycleState).not.toBe("provisioning");
+  });
+
+  // The reconciliation inside the repair stores a fresh classification; the guard runs before that
+  // write, so a refused repair leaves the complete row as it was, the operator-required path too.
+  it.each(["recreate-worktree", "operator-repair"] as const)(
+    "keeps the complete row of a workspace a run uses when a %s repair is refused",
+    async (strategy) => {
+      const instance = await provisionTask(`t-guard-row-${strategy}`);
+      rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+      const before = store.getById(instance.workspaceId);
+      const admit = vi.fn(() => {
+        throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+      });
+      await rejectsWithCode(
+        () =>
+          repairService().repair({
+            workspaceId: instance.workspaceId,
+            requestedBy: "u",
+            strategy,
+            operatorApproved: true,
+            admit,
+          }),
+        "RUN_ACTIVE",
+      );
+      expect(store.getById(instance.workspaceId)).toEqual(before);
+    },
+  );
 });
 
 describe("reconcile-pointer (relink known managed worktree)", () => {

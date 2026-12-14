@@ -97,6 +97,100 @@ export const CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES = 64 * 1_024;
 export const CODING_APP_SESSION_LAUNCHER_SECRET_ENV = "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET";
 /** Minimum launcher-secret length before the server-side pairing port resolves (fail-closed). */
 export const CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS = 32;
+/** Maximum launcher-secret size, in UTF-8 bytes, on every channel and at both ends. */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES = 512;
+
+/**
+ * The launcher pairing secret as both the launcher that signs with it and the process that verifies
+ * with it accept it: surrounding whitespace removed, at least the minimum number of characters and
+ * at most the maximum number of UTF-8 bytes. Any other value is `undefined` (fail closed). Both ends
+ * apply this one rule, so no transport verifies a value other than the one the launcher signed
+ * with (#4673).
+ */
+export function acceptedCodingAppSessionLauncherSecret(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const secret = value.trim();
+  if (secret.length < CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS) return undefined;
+  return new TextEncoder().encode(secret).byteLength <= CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES
+    ? secret
+    : undefined;
+}
+/**
+ * Names how a launcher hands the pairing secret to the process it starts. Production launchers set
+ * it to `stdin` and write the secret to the child's standard input instead of its environment:
+ * macOS lets any process of the same account read another process's exec environment
+ * (`KERN_PROCARGS2`), the shell of a native Coding run included, so the secret never enters one.
+ */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV =
+  "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL";
+/** The one channel value: the secret arrives on standard input, which the launcher then closes. */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL = "stdin";
+/**
+ * For a launcher that cannot hand over standard input (the native UI supervisor): the absolute path
+ * of an owner-only file in Keiko's state directory, which a native run cannot read. The started
+ * process reads the secret once and deletes the file.
+ */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV =
+  "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET_FILE";
+
+/**
+ * The operator capability of `keiko task-workspace` (#4673): the request header that carries it,
+ * and the name of the owner-only file in the UI's state directory that holds it for one port.
+ */
+export const OPERATOR_CAPABILITY_HEADER = "x-keiko-operator-capability";
+/** The one file schema both the BFF writer and the CLI reader accept. */
+export const OPERATOR_CAPABILITY_SCHEMA_VERSION = 1;
+/** The largest capability file the CLI reads; a real one is well under 100 bytes. */
+export const OPERATOR_CAPABILITY_FILE_MAX_BYTES = 1024;
+export function operatorCapabilityFileName(port: number): string {
+  return `operator-capability-${String(port)}.json`;
+}
+const OPERATOR_CAPABILITY_FILE_NAME = /^operator-capability-([1-9]\d{0,4})\.json$/u;
+/**
+ * The capability's staging file, `operator-capability-<stem>.json` with the stem
+ * `<pid>.<base-36 time>.<uuid>`, in a staging directory of its own,
+ * `operator-capability-staging-<stem>/`, that exactly one publication creates exclusively in the
+ * state directory and removes after the atomic rename; a process that ended in between leaves
+ * both behind. The file keeps the capability's own name prefix, so every subprocess profile denies
+ * it, and repair and uninstall own exactly these shapes.
+ */
+export function operatorCapabilityStagingFileName(stem: string): string {
+  return `operator-capability-${stem}.json`;
+}
+const OPERATOR_CAPABILITY_STAGING_DIRECTORY_PREFIX = "operator-capability-staging-";
+export function operatorCapabilityStagingDirectoryName(stem: string): string {
+  return `${OPERATOR_CAPABILITY_STAGING_DIRECTORY_PREFIX}${stem}`;
+}
+const OPERATOR_CAPABILITY_STAGING_STEM = String.raw`[1-9]\d{0,9}\.[\da-z]{1,11}\.[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}`;
+const OPERATOR_CAPABILITY_STAGING_FILE_NAME = new RegExp(
+  String.raw`^operator-capability-${OPERATOR_CAPABILITY_STAGING_STEM}\.json$`,
+  "u",
+);
+const OPERATOR_CAPABILITY_STAGING_DIRECTORY_NAME = new RegExp(
+  `^operator-capability-staging-${OPERATOR_CAPABILITY_STAGING_STEM}$`,
+  "u",
+);
+export function isOperatorCapabilityStagingFileName(name: string): boolean {
+  return OPERATOR_CAPABILITY_STAGING_FILE_NAME.test(name);
+}
+export function isOperatorCapabilityStagingDirectoryName(name: string): boolean {
+  return OPERATOR_CAPABILITY_STAGING_DIRECTORY_NAME.test(name);
+}
+/**
+ * The one staging file a staging directory's own publication writes, derived from the directory's
+ * stem; `undefined` for a name that is not a staging directory.
+ */
+export function operatorCapabilityStagingFileNameIn(directoryName: string): string | undefined {
+  if (!isOperatorCapabilityStagingDirectoryName(directoryName)) return undefined;
+  return operatorCapabilityStagingFileName(
+    directoryName.slice(OPERATOR_CAPABILITY_STAGING_DIRECTORY_PREFIX.length),
+  );
+}
+/** Whether `name` is exactly a capability file name for a TCP port; repair and uninstall own it. */
+export function isOperatorCapabilityFileName(name: string): boolean {
+  const port = OPERATOR_CAPABILITY_FILE_NAME.exec(name)?.[1];
+  return port !== undefined && Number(port) <= 65_535;
+}
 
 /**
  * One bounded content item served over the authenticated channel to a paired session. `body` is

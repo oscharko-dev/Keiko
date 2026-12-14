@@ -279,6 +279,7 @@ const SCENARIOS = [
     ]),
     requiredSelectors: [
       '[data-window-id="issue-1300-chat"]',
+      '[data-window-id="issue-1300-chat"] [data-markdown-composer][contenteditable="true"]',
       '[data-window-id="issue-1300-quality"]',
       '[data-window-id="issue-1300-local-knowledge"]',
     ],
@@ -425,6 +426,8 @@ const DEMO_MODELS = [
     throughputHint: "standard",
     preferredUseCases: ["static browser evidence"],
     knownLimitations: [],
+    // A verified conversation model: the healthy Chat scenario opens with a usable composer.
+    conversationReady: true,
   },
 ];
 const DEMO_CHAT = {
@@ -1097,7 +1100,8 @@ for (const vp of VIEWPORTS) {
           theme: document.documentElement.dataset.theme,
           hasShell: !!document.querySelector(".header,.hd,.workspace,.ws,.stage"),
           windowCount: document.querySelectorAll(".window[data-window-id]").length,
-          visibleErrorNoticeCount: document.querySelectorAll(".ui-error-notice").length,
+          // Every error notice carries `data-error-notice`, whatever its styling class.
+          visibleErrorNoticeCount: document.querySelectorAll("[data-error-notice]").length,
           crashedWindowBodyCount: document.querySelectorAll('[data-window-body-crashed="true"]')
             .length,
           unavailableTrustStateCount: document.querySelectorAll('[data-trust="unavailable"]')

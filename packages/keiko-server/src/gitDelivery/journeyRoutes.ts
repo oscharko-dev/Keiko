@@ -37,8 +37,9 @@ import {
   type IssueBoundDraftDeliveryRecord,
 } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
 import type { GitCiProviderReader } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
+import { depsRoot } from "../request-deps-root.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { describeError } from "../diagnostics-log.js";
@@ -844,7 +845,7 @@ function confirmedJourneySubject(
   deps: UiHandlerDeps,
   runId: string,
 ): ConfirmedJourneySubject | undefined {
-  const snapshot = deps.codingRuntimeSnapshotStore?.get(runId);
+  const snapshot = deps.resolveCodingRun?.(runId)?.record;
   const draft = snapshot?.draftDelivery;
   const issueBinding = snapshot?.issueBinding;
   if (
@@ -882,7 +883,16 @@ interface ActiveJourneyObservation {
   readonly correlationId: string;
   readonly result: Promise<RouteResult>;
 }
-const activeJourneyRefreshes = new Map<string, ActiveJourneyObservation>();
+const activeJourneyRefreshes = new WeakMap<UiHandlerDeps, Map<string, ActiveJourneyObservation>>();
+
+function journeyRefreshesFor(deps: UiHandlerDeps): Map<string, ActiveJourneyObservation> {
+  const graph = depsRoot(deps);
+  const existing = activeJourneyRefreshes.get(graph);
+  if (existing !== undefined) return existing;
+  const created = new Map<string, ActiveJourneyObservation>();
+  activeJourneyRefreshes.set(graph, created);
+  return created;
+}
 
 // Owner audit finding b3-20: a request that never reaches the controller (an unbound run) still ran
 // an operation and must leave a body-free activity-log line, on the observation op the controller
@@ -926,15 +936,16 @@ async function observeJourney(
   correlationId: string,
   subject: ConfirmedJourneySubject,
 ): Promise<RouteResult> {
+  const refreshes = journeyRefreshesFor(deps);
   const observation: ActiveJourneyObservation = {
     correlationId,
     result: observeJourneyOnce(deps, options, correlationId, subject),
   };
-  activeJourneyRefreshes.set(runId, observation);
+  refreshes.set(runId, observation);
   try {
     return await observation.result;
   } finally {
-    if (activeJourneyRefreshes.get(runId) === observation) activeJourneyRefreshes.delete(runId);
+    if (refreshes.get(runId) === observation) refreshes.delete(runId);
   }
 }
 
@@ -973,15 +984,15 @@ async function handleJourneyRefresh(
   if (runId === undefined) return errResult(400, "GIT_DELIVERY_JOURNEY_BAD_REQUEST");
   const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
 
-  const running = activeJourneyRefreshes.get(runId);
-  if (running !== undefined) {
-    logJourneyRefreshJoined(deps, correlationId, runId, running);
-    return running.result;
-  }
   const subject = confirmedJourneySubject(deps, runId);
   if (subject === undefined) {
     logJourneyRefreshUnavailable(deps, correlationId, runId);
     return unavailableResult("draft-unavailable");
+  }
+  const running = journeyRefreshesFor(deps).get(runId);
+  if (running !== undefined) {
+    logJourneyRefreshJoined(deps, correlationId, runId, running);
+    return running.result;
   }
   return observeJourney(deps, options, runId, correlationId, subject);
 }
@@ -996,7 +1007,7 @@ const createHandleJourneyRefresh = (
 
 export const createGitDeliveryJourneyRouteGroup = (
   options: GitDeliveryJourneyRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
     method: "POST",
     pattern: "/api/git-delivery/journey/refresh",
@@ -1004,5 +1015,5 @@ export const createGitDeliveryJourneyRouteGroup = (
   },
 ];
 
-export const GIT_DELIVERY_JOURNEY_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_JOURNEY_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryJourneyRouteGroup();

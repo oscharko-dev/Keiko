@@ -89,6 +89,11 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 function captureDraftPreparation(): () => commitDraftQuality.PreparedCommitDraft {
   const original = commitDraftQuality.prepareCommitDraft;
@@ -447,7 +452,7 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(overrides),
+    handlerDeps: { ...deps(overrides), codingAppSessionChannel: pairedBrowser.channel },
   });
   server = started.server;
   port = started.port;
@@ -484,7 +489,7 @@ describe("commit routes — central enforcement (real dispatch)", () => {
       { path: EXECUTE, body: { schemaVersion: "1", projectId, message: "feat: x" } },
     ] as const;
     for (const item of cases) {
-      const res = await fetch(`http://${UI_HOST}:${String(port)}${item.path}`, {
+      const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${item.path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
         body: JSON.stringify(item.body),
@@ -497,7 +502,7 @@ describe("commit routes — central enforcement (real dispatch)", () => {
   });
 
   it("403s without the central CSRF header", async () => {
-    const res = await fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
+    const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ schemaVersion: "1", projectId, message: "feat: x" }),
@@ -506,7 +511,7 @@ describe("commit routes — central enforcement (real dispatch)", () => {
   });
 
   function postExec(body: unknown): Promise<Response> {
-    return fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
+    return pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
       body: typeof body === "string" ? body : JSON.stringify(body),
@@ -2684,6 +2689,47 @@ describe("commit execute — message policy gate + no-bypass (AC2/AC4/AC5)", () 
 });
 
 describe("commit approve (mints the approval execute consumes) — #3386, ADR-0138 D2", () => {
+  it("preserves the same one-use approval when a Workbench temporarily owns the checkout", async () => {
+    const adapter = recordingAdapter();
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const execution = seams({ adapterFactory: () => adapter.adapter, approvalStore });
+    const message = "feat(ui): add governed flow";
+    const checkout = createCodingRunAdmission();
+    const reserve = (workspaceRoot: string): (() => void) | undefined =>
+      checkout.reserveBranchChange({
+        workspaceRoot: realpathSync(workspaceRoot),
+        runId: "test-run",
+      });
+    const requestDeps = deps({ reserveCodingCheckoutMutation: reserve });
+    const request = { schemaVersion: "1", projectId, message };
+    const approve = createHandleCommitApprove({ execution });
+    const approved = await approve(ctxFor(EXECUTE, request), requestDeps);
+    expect(approved.status).toBe(200);
+    const { approval } = approved.body as GitDeliveryCommitApproveResponseBody;
+    const execute = createHandleCommitExecute({ execution });
+    const commit = (): Promise<RouteResult> =>
+      execute(ctxFor(EXECUTE, { ...request, approval }), requestDeps);
+
+    const release = checkout.reserveBranchChange({
+      workspaceRoot: realpathSync(projectId),
+      runId: "peer-run",
+    });
+    if (release === undefined) throw new Error("Expected the peer to own the checkout");
+    try {
+      expect(await commit()).toMatchObject({
+        status: 200,
+        body: { status: "blocked", blockReason: "checkout-busy" },
+      });
+      expect(adapter.calls()).toEqual([]);
+    } finally {
+      release();
+    }
+
+    expect(await commit()).toMatchObject({ status: 200, body: { status: "succeeded" } });
+    expect(await commit()).toMatchObject({ status: 400 });
+    expect(adapter.calls()).toEqual(["commit"]);
+  });
+
   // Before this route existed, MINTABLE_ACTION_KINDS excluded "commit" and no HTTP surface could
   // ever satisfy a commit's approval requirement — mirrors mergeRoutes.test.ts's own "previously
   // unreachable" framing for the identical gap on merge.

@@ -24,6 +24,7 @@ import {
   type GatewayConfig,
   type NormalizedResponse,
 } from "@oscharko-dev/keiko-model-gateway";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const CHAT_MODEL = "example-chat-model";
@@ -37,6 +38,7 @@ const FAKE_CONFIG_API_KEY = "test-config-secret-value-1234567890";
 
 let server: Server;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let staticRoot: string;
 let tmp: string;
 let projectDir: string;
@@ -120,13 +122,14 @@ async function restartWithDeps(handlerDeps: UiHandlerDeps): Promise<void> {
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
   });
   server = started.server;
   port = started.port;
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = mkdtempSync(join(tmpdir(), "keiko-conv-audit-static-"));
   tmp = mkdtempSync(join(tmpdir(), "keiko-conv-audit-"));
   projectDir = join(tmp, "repo");
@@ -154,7 +157,7 @@ interface WireErrorEnvelope {
 }
 
 async function createChat(): Promise<string> {
-  const res = await fetch(`${base()}/api/desktop/chats`, {
+  const res = await browser.fetch(`${base()}/api/desktop/chats`, {
     method: "POST",
     headers: POST_JSON_HEADERS,
     body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -168,7 +171,7 @@ async function sendAndCaptureError(modelError: Error): Promise<WireErrorEnvelope
   await restartWithDeps(deps(modelError));
   const chatId = await createChat();
   await restartWithDeps(deps(modelError));
-  const res = await fetch(`${base()}/api/desktop/chat`, {
+  const res = await browser.fetch(`${base()}/api/desktop/chat`, {
     method: "POST",
     headers: POST_JSON_HEADERS,
     body: JSON.stringify({

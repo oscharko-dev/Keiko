@@ -9,6 +9,7 @@ startup policy or clearing local state.
 Run the focused browser proof with the shared, wired configuration:
 
 ```bash
+npm run build:packages && npm run build:ui
 npx playwright test tests/e2e/boot-recovery-3187.spec.ts --config tests/e2e/config/playwright.config.ts --project=chromium
 ```
 

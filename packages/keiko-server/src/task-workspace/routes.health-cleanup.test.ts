@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 // Route integration tests for the #448 health + governed-cleanup endpoints. Drives the live
@@ -13,6 +14,7 @@ import { join } from "node:path";
 import type { Server } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { installWorkspaceWriteGuards } from "../workspace-write-guard.js";
 import type {
   WorkspaceHealthReport,
   WorkspaceInfo,
@@ -47,6 +49,7 @@ let repoRoot: string;
 let managedRoot: string;
 let db: DatabaseSync;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let store: WorkspaceInstanceStore;
 let provisioning: WorkspaceProvisioningService;
@@ -79,7 +82,7 @@ async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server
   return startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
   });
 }
 
@@ -129,14 +132,14 @@ function baseDeps(override: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
 
 async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
   await closeServer();
-  deps = baseDeps(override);
+  deps = installWorkspaceWriteGuards(baseDeps(override));
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;
 }
 
 async function provision(taskId: string): Promise<WorkspaceInstance> {
-  const res = await fetch(`${baseUrl()}/api/task-workspaces`, {
+  const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
     method: "POST",
     headers: csrfHeaders(),
     body: JSON.stringify({ root: repoRoot, taskId, baseBranch: "main", requestedBy: "u" }),
@@ -146,6 +149,7 @@ async function provision(taskId: string): Promise<WorkspaceInstance> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-hc-static-"));
   repoRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-hc-repo-")));
   managedRoot = join(realpathSync(mkdtempSync(join(tmpdir(), "keiko-hc-mr-"))), "task-workspaces");
@@ -160,7 +164,7 @@ beforeEach(async () => {
   runMigrations(db);
   idCounter = 0;
   buildServices();
-  deps = baseDeps();
+  deps = installWorkspaceWriteGuards(baseDeps());
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;
@@ -178,7 +182,7 @@ afterEach(async () => {
 describe("GET /api/task-workspaces/health", () => {
   it("returns a content-free operational health report", async () => {
     const instance = await provision("t1");
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/task-workspaces/health?root=${encodeURIComponent(repoRoot)}`,
     );
     expect(res.status).toBe(200);
@@ -192,7 +196,7 @@ describe("GET /api/task-workspaces/health", () => {
 
   it("returns 503 when health is not configured", async () => {
     await rebuild({ workspaceHealth: undefined });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/health`);
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/health`);
     expect(res.status).toBe(503);
   });
 });
@@ -205,7 +209,7 @@ describe("POST /api/task-workspaces/:workspaceId/cleanup", () => {
     if (persisted === undefined) throw new Error("provisioned instance missing");
     store.upsert({ ...persisted, lifecycleState: "archived" });
 
-    const requested = await fetch(
+    const requested = await browser.fetch(
       `${baseUrl()}/api/task-workspaces/${instance.workspaceId}/cleanup`,
       {
         method: "POST",
@@ -216,7 +220,7 @@ describe("POST /api/task-workspaces/:workspaceId/cleanup", () => {
     expect(requested.status).toBe(200);
     expect(((await requested.json()) as { outcome: string }).outcome).toBe("requested");
 
-    const completed = await fetch(
+    const completed = await browser.fetch(
       `${baseUrl()}/api/task-workspaces/${instance.workspaceId}/cleanup`,
       {
         method: "POST",
@@ -232,11 +236,14 @@ describe("POST /api/task-workspaces/:workspaceId/cleanup", () => {
 
   it("rejects cleanup without the CSRF guard (403)", async () => {
     const instance = await provision("t1");
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/${instance.workspaceId}/cleanup`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ requestedBy: "u", operatorApproved: true, mode: "request" }),
-    });
+    const res = await browser.fetch(
+      `${baseUrl()}/api/task-workspaces/${instance.workspaceId}/cleanup`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestedBy: "u", operatorApproved: true, mode: "request" }),
+      },
+    );
     expect(res.status).toBe(403);
   });
 
@@ -246,14 +253,17 @@ describe("POST /api/task-workspaces/:workspaceId/cleanup", () => {
     setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
     const mode = "Patient Jane private mode";
     const correlationId = "route-cleanup-invalid-1";
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/${instance.workspaceId}/cleanup`, {
-      method: "POST",
-      headers: {
-        ...csrfHeaders(),
-        "X-Keiko-Correlation-Id": correlationId,
+    const res = await browser.fetch(
+      `${baseUrl()}/api/task-workspaces/${instance.workspaceId}/cleanup`,
+      {
+        method: "POST",
+        headers: {
+          ...csrfHeaders(),
+          "X-Keiko-Correlation-Id": correlationId,
+        },
+        body: JSON.stringify({ requestedBy: "u", operatorApproved: true, mode }),
       },
-      body: JSON.stringify({ requestedBy: "u", operatorApproved: true, mode }),
-    });
+    );
     expect(res.status).toBe(400);
     const events = activityLog.events.filter((event) => event.op === "task-workspace.lifecycle");
     expect(events).toHaveLength(1);
@@ -267,7 +277,7 @@ describe("POST /api/task-workspaces/:workspaceId/cleanup", () => {
 
   it("returns 503 when cleanup is not configured", async () => {
     await rebuild({ workspaceCleanup: undefined });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/ws_x/cleanup`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/ws_x/cleanup`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ requestedBy: "u", operatorApproved: true, mode: "request" }),
@@ -281,7 +291,7 @@ describe("POST /api/task-workspaces/cleanup/orphans", () => {
     const instance = await provision("t1");
     store.delete(instance.workspaceId);
     expect(existsSync(instance.managedWorktreePath)).toBe(true);
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/cleanup/orphans`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/cleanup/orphans`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ root: repoRoot, requestedBy: "u", operatorApproved: true }),
@@ -297,7 +307,7 @@ describe("POST /api/task-workspaces/cleanup/orphans", () => {
     setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
     const root = `Patient Jane private root${String.fromCodePoint(0x200b)}`;
     const correlationId = "route-orphan-cleanup-invalid-1";
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/cleanup/orphans`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/cleanup/orphans`, {
       method: "POST",
       headers: {
         ...csrfHeaders(),
@@ -320,7 +330,7 @@ describe("POST /api/task-workspaces/cleanup/orphans", () => {
 
   it("returns 503 when cleanup is not configured", async () => {
     await rebuild({ workspaceCleanup: undefined });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/cleanup/orphans`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/cleanup/orphans`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ requestedBy: "u", operatorApproved: true }),

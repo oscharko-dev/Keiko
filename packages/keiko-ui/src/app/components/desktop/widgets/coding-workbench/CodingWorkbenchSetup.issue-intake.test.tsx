@@ -333,6 +333,8 @@ describe("Coding Workbench prompt issue intake", () => {
       expect(runtimeActions.start).toHaveBeenCalledWith(`Implement ${ISSUE_URL}`, {
         projectMemoryEnabled: true,
         expectedWorkspaceRoot: "/repos/keiko-checkout",
+        // The launch is bound to the branch the person saw on the checkout.
+        expectedWorkspaceBranch: "task/generic-task",
         conversationId: undefined,
         issue: {
           issueRef: ISSUE_URL.toLowerCase(),

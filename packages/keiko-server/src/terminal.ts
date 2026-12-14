@@ -59,6 +59,7 @@ import { DEFAULT_RETENTION, type EvidenceStore } from "@oscharko-dev/keiko-evide
 import type { Project, UiStore } from "./store/index.js";
 import { type ServerDiagnosticSink } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
+import { abortRunnerExecution } from "./runtime/runner-lifecycle.js";
 import { logCommandTermination, processServerLogSink } from "./process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
@@ -860,13 +861,8 @@ class TerminalExecutionManagerImpl implements TerminalExecutionManager {
     };
   };
 
-  public readonly abort = (executionId: string): boolean => {
-    const entry = this.executions.get(executionId);
-    if (entry === undefined) return false;
-    entry.cancelledByUser = true;
-    entry.controller.abort();
-    return true;
-  };
+  public readonly abort = (executionId: string): boolean =>
+    abortRunnerExecution(this.executions.get(executionId));
 
   public readonly resolveWorkspaceRootAccess = (
     projectId: string,

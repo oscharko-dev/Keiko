@@ -27,7 +27,14 @@ import { processServerLogSink } from "../process-log-sink.js";
 import type { ServerLogSink } from "../observability/index.js";
 import { errorKindOf, causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { gitDeliveryActivityErrorKind, resolveProjectWorkspace } from "./execution.js";
-import { readParsedGitDeliveryBody } from "./requestGuards.js";
+import {
+  hasOnlyAllowedKeys,
+  isNonEmptyString,
+  isPlainObject,
+  readParsedGitDeliveryBody,
+  scanForbiddenStrings,
+  scanUnsafeFormatChars,
+} from "./requestGuards.js";
 import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import { readVerifiedGitHubOwnerAndRepo } from "./verifiedRepositoryIdentity.js";
 import {
@@ -39,6 +46,7 @@ import {
 } from "./runBoundAuthority.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
+  parseGitDeliveryApprovalRequest,
   type GitDeliveryApprovalOperation,
   type GitDeliveryApprovalStore,
   type ParsedGitDeliveryApprovalRequest,
@@ -184,6 +192,147 @@ export interface GitDeliveryRequestErrors {
   // resolve to the request's `ownerAndRepo` (or carries no verifiable GitHub origin at all), so a
   // client can never redirect a governed mutation at a repository the workspace does not own.
   readonly repositoryMismatch?: RouteResult | undefined;
+}
+
+const WORKTREE_REQUEST_LABEL = {
+  PUSH: { invalid: "governed publish request", size: "governed publish" },
+  SYNC: { invalid: "git sync request", size: "git sync" },
+  PR: { invalid: "governed pull request", size: "governed pull request" },
+  MERGE: { invalid: "governed merge", size: "governed merge" },
+  PR_MARK_READY: { invalid: "mark-ready proposal", size: "mark-ready" },
+} as const;
+const WORKTREE_REQUEST_FAILURE = {
+  badRequest: { status: 400, suffix: "BAD_REQUEST" },
+  tooLarge: { status: 413, suffix: "PAYLOAD_TOO_LARGE" },
+  forbiddenPayload: { status: 400, suffix: "FORBIDDEN_PAYLOAD" },
+  unknownProject: { status: 404, suffix: "UNKNOWN_PROJECT" },
+  worktreeUnavailable: { status: 409, suffix: "WORKTREE_UNAVAILABLE" },
+  repositoryMismatch: { status: 403, suffix: "REPOSITORY_MISMATCH" },
+} as const;
+
+type WorktreeRequestRoute = keyof typeof WORKTREE_REQUEST_LABEL;
+type WorktreeRequestFailure = keyof typeof WORKTREE_REQUEST_FAILURE;
+type WorktreeOnlyRoute = "PUSH" | "SYNC";
+type WorktreeOnlyFailure = Exclude<WorktreeRequestFailure, "repositoryMismatch">;
+
+export type GitDeliveryWorktreeErrorCode<Route extends WorktreeRequestRoute> =
+  `GIT_DELIVERY_${Route}_${(typeof WORKTREE_REQUEST_FAILURE)[Route extends WorktreeOnlyRoute
+    ? WorktreeOnlyFailure
+    : WorktreeRequestFailure]["suffix"]}`;
+
+interface GitDeliveryWorktreeRequestErrors extends GitDeliveryRequestErrors {
+  readonly forbiddenPayload: RouteResult;
+  readonly worktreeUnavailable: RouteResult;
+}
+
+/** Worktree and repository-bound requests share refusal construction and keep their wire codes. */
+export function createGitDeliveryWorktreeRequestErrors(
+  route: WorktreeRequestRoute,
+): GitDeliveryWorktreeRequestErrors {
+  const label = WORKTREE_REQUEST_LABEL[route];
+  const repositoryBound = route !== "PUSH" && route !== "SYNC";
+  const forbidden = repositoryBound
+    ? "credentials or auth headers"
+    : "credentials, headers, or URLs";
+  const result = (failure: WorktreeRequestFailure, message: string): RouteResult => {
+    const { status, suffix } = WORKTREE_REQUEST_FAILURE[failure];
+    return { status, body: errorBody(`GIT_DELIVERY_${route}_${suffix}`, message) };
+  };
+  return {
+    badRequest: result("badRequest", `The request body is not a valid ${label.invalid}.`),
+    tooLarge: result("tooLarge", `The ${label.size} request exceeds the maximum size.`),
+    forbiddenPayload: result(
+      "forbiddenPayload",
+      `The request contained a forbidden field. Requests may not carry ${forbidden}.`,
+    ),
+    unknownProject: result("unknownProject", "The requested project is not a known workspace."),
+    worktreeUnavailable: result(
+      "worktreeUnavailable",
+      "The repository worktree could not be inspected. Confirm the project is a Git repository.",
+    ),
+    ...(repositoryBound
+      ? {
+          repositoryMismatch: result(
+            "repositoryMismatch",
+            "The requested repository does not match this project's own Git remote.",
+          ),
+        }
+      : {}),
+  };
+}
+
+type GitDeliveryPayloadErrors = Pick<
+  GitDeliveryWorktreeRequestErrors,
+  "badRequest" | "forbiddenPayload"
+>;
+
+export function scanGitDeliveryWorktreeRequest(
+  parsed: Readonly<Record<string, unknown>>,
+  errors: GitDeliveryPayloadErrors,
+): RouteResult | undefined {
+  if (scanForbiddenStrings(parsed)) return errors.forbiddenPayload;
+  return scanUnsafeFormatChars(parsed) ? errors.badRequest : undefined;
+}
+
+interface GitDeliveryCommandValidation<Command> {
+  readonly allowedKeys: ReadonlySet<string>;
+  readonly errors: GitDeliveryPayloadErrors;
+  readonly buildCommand: (parsed: Record<string, unknown>) => Command | undefined;
+}
+
+interface GitDeliveryCommandRequest<Command> {
+  readonly projectId: string;
+  readonly command: Command;
+}
+
+interface GitDeliveryApprovedCommandRequest<Command> extends GitDeliveryCommandRequest<Command> {
+  readonly approval: ParsedGitDeliveryApprovalRequest;
+}
+
+function createGitDeliveryCommandValidator<
+  Command,
+  Request extends GitDeliveryCommandRequest<Command>,
+>(
+  { allowedKeys, errors, buildCommand }: GitDeliveryCommandValidation<Command>,
+  complete: (
+    request: GitDeliveryCommandRequest<Command>,
+    parsed: Record<string, unknown>,
+  ) => Request | undefined,
+): (parsed: unknown) => GitDeliveryValidation<Request> {
+  const bad: GitDeliveryValidation<Request> = { kind: "err", result: errors.badRequest };
+  return (parsed): GitDeliveryValidation<Request> => {
+    if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, allowedKeys)) return bad;
+    if (parsed.schemaVersion !== "1" || !isNonEmptyString(parsed.projectId)) return bad;
+    const scanError = scanGitDeliveryWorktreeRequest(parsed, errors);
+    if (scanError !== undefined) return { kind: "err", result: scanError };
+    const command = buildCommand(parsed);
+    if (command === undefined) return bad;
+    const value = complete({ projectId: parsed.projectId, command }, parsed);
+    return value === undefined ? bad : { kind: "ok", value };
+  };
+}
+
+/** Preview shares the protected envelope but carries no approval and no client-supplied commit. */
+export function createGitDeliveryPreviewValidator<Command>(
+  options: GitDeliveryCommandValidation<Command>,
+): (parsed: unknown) => GitDeliveryValidation<GitDeliveryCommandRequest<Command>> {
+  return createGitDeliveryCommandValidator(
+    options,
+    (request): GitDeliveryCommandRequest<Command> => request,
+  );
+}
+
+/** Approval mint and execute parse the same full command and validate the claim envelope. */
+export function createGitDeliveryMutationValidator<Command>(
+  options: GitDeliveryCommandValidation<Command>,
+): (parsed: unknown) => GitDeliveryValidation<GitDeliveryApprovedCommandRequest<Command>> {
+  return createGitDeliveryCommandValidator(
+    options,
+    (request, parsed): GitDeliveryApprovedCommandRequest<Command> | undefined => {
+      const approval = parseGitDeliveryApprovalRequest(parsed.approval);
+      return approval === undefined ? undefined : { ...request, approval };
+    },
+  );
 }
 
 export type PreparedGitDeliveryRequest<V> =

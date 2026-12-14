@@ -21,7 +21,7 @@ import type {
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
 import { handleRegenerateDesktopChat, handleSendDesktopChat } from "../chat-handlers.js";
-import { mockRequest, mockResponse } from "../_support.js";
+import { deferred, mockRequest, mockResponse } from "../_support.js";
 import type { RouteContext } from "../routes.js";
 import { handleDecideChatWriteApproval } from "../atlassian/chatWriteApprovalRoutes.js";
 import { installJiraChatCatalogRuntime } from "../atlassian/jiraChatCatalogRuntime.js";
@@ -533,6 +533,34 @@ it("revokes a pending write approval when its actual connection closes without a
   expect(
     f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.approval?.state,
   ).toBe("revoked");
+});
+
+// Codex review #7: a server whose tool list moves only stops new calls. A call it already received
+// drains and the turn answers from it instead of being cancelled.
+it("lets a read in flight settle when the server's tool list moves", async () => {
+  const f = fixture();
+  const connection = await f.deps.mcpConnections?.connect(f.server.name, "drift-test");
+  if (connection === undefined) throw new Error("Missing MCP connection");
+  const started = deferred<AbortSignal>();
+  const release = deferred<undefined>();
+  const call = connection.call.bind(connection);
+  Object.assign(connection, {
+    call: async (...args: Parameters<typeof connection.call>) => {
+      started.resolve(args[2].signal);
+      await release.promise;
+      return call(...args);
+    },
+  });
+  const pending = send(f);
+  const callSignal = await started.promise;
+  f.connectionLifetime.abort();
+  expect(callSignal.aborted).toBe(false);
+  release.resolve(undefined);
+  expect((await pending).status).toBe(200);
+  expect(f.effects).toEqual(["get_status"]);
+  expect(f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.result?.status).toBe(
+    "completed",
+  );
 });
 
 it("re-binds a read grant of the previous turn to the running turn's authority", async () => {

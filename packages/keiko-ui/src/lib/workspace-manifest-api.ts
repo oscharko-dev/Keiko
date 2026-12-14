@@ -9,6 +9,7 @@ import type {
 import {
   parseWorkspaceManifestAccess,
   validateWorkspaceManifest,
+  workspaceManifestAccessResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-manifest";
 import { bffFetchJson } from "./http";
 import {
@@ -18,6 +19,7 @@ import {
 } from "./coding-app-session-client";
 
 const WORKSPACES_URL = "/api/workspaces";
+const UNPAIRED_WORKSPACE_ACCESS = workspaceManifestAccessResponse("unpaired", []);
 
 export const WORKSPACE_MANIFEST_CHANGED_EVENT = "keiko:workspace-manifest-changed";
 
@@ -44,6 +46,10 @@ function manifestListValidator(path: string, value: unknown): WorkspaceManifestA
   if (!parsed.ok) throw invalidManifestResponse(path);
   return parsed.access;
 }
+
+// What an ingress refusal reads once the shared client's repair could not pair the browser. Only a
+// refusal answers with this very object, so it tells the refusal apart from a server's `unpaired`.
+const REFUSED_WORKSPACE_ACCESS = manifestListValidator(WORKSPACES_URL, UNPAIRED_WORKSPACE_ACCESS);
 
 function manifestMutationValidator(path: string, value: unknown): WorkspaceManifest {
   if (!isRecord(value)) throw invalidManifestResponse(path);
@@ -72,7 +78,9 @@ export function workspaceManifestEventValue(event: Event): WorkspaceManifest | n
 export async function fetchWorkspaceManifestAccess(): Promise<WorkspaceManifestAccess> {
   await codingAppSessionPairingSettled();
   const access = await readWorkspaceManifestAccess();
-  if (access.session !== "unpaired") return access;
+  // An ingress refusal was already repaired once by the shared client (#4673); only an explicit
+  // `200 unpaired` answer still gets this compatibility repair.
+  if (access.session !== "unpaired" || access === REFUSED_WORKSPACE_ACCESS) return access;
   if (!(await ensureLocalCodingAppSession())) return access;
   const retried = await readWorkspaceManifestAccess();
   if (retried.session === "paired") notifyCodingAppSessionEstablished();
@@ -83,6 +91,7 @@ function readWorkspaceManifestAccess(): Promise<WorkspaceManifestAccess> {
   return bffFetchJson(WORKSPACES_URL, undefined, {
     validator: manifestListValidator,
     parseFailureMessage: () => "workspace manifest request rejected",
+    unpairedProjection: () => REFUSED_WORKSPACE_ACCESS,
   });
 }
 

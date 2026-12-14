@@ -20,6 +20,7 @@ import {
   resolveManagedTaskWorkspaceInstanceFromLookup,
   type ManagedTaskWorkspaceLookup,
 } from "./authorization.js";
+import { isSameProvenDirectory } from "./canonical-root.js";
 import { isManagedRootOwned } from "./managed-root.js";
 import { deriveManagedWorktreePath } from "./naming.js";
 import {
@@ -122,6 +123,13 @@ function canonicalPath(path: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Returns the native path only while both spellings name the same proved directory. */
+export function canonicalWorkspaceDirectory(path: string): string | undefined {
+  if (!isAbsolute(path)) return undefined;
+  const canonical = canonicalPath(path);
+  return canonical !== undefined && isSameProvenDirectory(path, canonical) ? canonical : undefined;
 }
 
 /** Classifies lexical roots and canonical aliases without granting filesystem authority. */

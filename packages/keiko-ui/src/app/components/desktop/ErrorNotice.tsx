@@ -123,7 +123,9 @@ function ErrorNotice({
   const [dismissedKey, setDismissedKey] = useState<string | undefined>();
   if (dismissedKey === noticeKey) return null;
   return (
-    <div id={id} className={className}>
+    // `data-error-notice` marks every error notice whatever its styling class (`ui-error-notice`,
+    // `lk-alert`, …), so evidence and tests can find each one by a single stable selector.
+    <div id={id} className={className} data-error-notice="">
       <div className="ui-error-notice-title-row">
         <NoticeText notice={notice} />
         <ErrorNoticeDismiss

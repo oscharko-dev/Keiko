@@ -1,3 +1,5 @@
+import { DEFAULT_SERVER_DIAGNOSTIC_SUMMARY, emitServerDiagnostic } from "./diagnostics-log.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   handleGetJiraHumanInput,
   handleSubmitJiraHumanInput,
@@ -31,7 +33,13 @@ import {
 // (the SSE events route). Non-2xx bodies use the redacted error envelope `{ error: { code, message } }`.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { HealthResponse } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  modelSpeedThresholdsFrom,
+  PARALLEL_SESSION_LIMIT_ENV,
+  parseParallelSessionLimit,
+  type HealthResponse,
+  type ModelSpeedThresholds,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { currentWindowsVaultCustody } from "@oscharko-dev/keiko-security";
 import {
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -99,6 +107,7 @@ import {
   handleSaveChatDraft,
   handleSaveCodingWorkbenchDraft,
 } from "./chat-draft-routes.js";
+import { handleReadDesktopChatModelStatus } from "./chat-buffered-model-status.js";
 import {
   handleGetMcpSettings,
   handleImportMcpSettings,
@@ -168,9 +177,16 @@ import {
   handleCodingCodexSubscriptionSetup,
 } from "./coding-codex-subscription.js";
 import { CODING_CONTEXT_ROUTE_GROUP } from "./coding-context/codingContextRoutes.js";
-import { CODING_RUNTIME_ROUTE_GROUP } from "./coding-runtime/codingRuntimeRoutes.js";
+import {
+  CODING_RUNTIME_ROUTE_GROUP,
+  codingRuntimeAvailability,
+} from "./coding-runtime/codingRuntimeRoutes.js";
 import { handleLauncherBrowserOpen } from "./coding-app-session/launcherBrowserRoutes.js";
 import { CODING_APP_SESSION_ROUTE_GROUP } from "./coding-app-session/codingAppSessionRoutes.js";
+import {
+  handleWorkbenchStreamMultiplex,
+  WORKBENCH_STREAM_MULTIPLEX_PATH,
+} from "./workbench-stream-multiplex.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
 import { handleGetUpdatePreflight, handlePostUpdatePreflightCheck } from "./update-preflight.js";
 import {
@@ -483,6 +499,13 @@ export interface RouteContext {
   // request says so explicitly); what no longer compiles is a construction that never considered
   // it. That turns an open-ended class of defect into a closed one (AGENTS.md §7, §8 Rule 1).
   readonly correlationId: string | undefined;
+  /**
+   * The canonical managed task-worktree root an in-process delegation already admitted for this one
+   * operation (the Editor action reading its own worktree through Git or search, #4673). Only a
+   * server-built context sets it, never a request; it stands in for the paired browser session for
+   * exactly that root, and the managed-root identity, containment and presence checks still run.
+   */
+  readonly delegatedManagedRoot?: string | undefined;
 }
 
 export type RouteHandler = (
@@ -490,17 +513,68 @@ export type RouteHandler = (
   deps: UiHandlerDeps,
 ) => HandlerOutcome | Promise<HandlerOutcome>;
 
+export type RouteAuthority = "human" | "runtime" | "public";
+
 export interface RouteDefinition {
+  readonly authority: RouteAuthority;
   readonly method: string;
   // Path template with `:name` segments captured into `RouteContext.params`.
   readonly pattern: string;
   readonly handler: RouteHandler;
 }
 
+/** A route entry of a table whose authority the table itself declares. */
+export type HumanRouteTableEntry = Omit<RouteDefinition, "authority"> & {
+  readonly authority?: RouteAuthority;
+};
+
+/**
+ * Classify a browser route table (ADR-0141): every entry the table owns needs a paired human
+ * session unless it names `runtime` or `public` itself. Entries spread in from another table keep
+ * the authority that table declared, so the dispatcher never sees an unclassified route.
+ */
+export function humanRouteTable(
+  entries: readonly HumanRouteTableEntry[],
+): readonly RouteDefinition[] {
+  return entries.map((entry) => ({ ...entry, authority: entry.authority ?? "human" }));
+}
+
 // `diagnostics` is additive (#3532): the Activity Log readiness evaluated before this server
 // accepted work, with a live lost-event count. It is a closed, body-free projection — states,
 // reason codes and a count — so a health probe never discloses a path or an error message.
-function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+// The model speed indicator's thresholds, in tokens per second (owner decision 2026-12-12).
+export const MODEL_SPEED_FAST_ENV = "KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND";
+export const MODEL_SPEED_SLOW_ENV = "KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND";
+
+// An invalid pair is reported once per process and pair, not on every health poll.
+const reportedInvalidModelSpeed = new Set<string>();
+const REPORTED_INVALID_MODEL_SPEED_MAX = 16;
+
+function modelSpeedThresholds(ctx: RouteContext, deps: UiHandlerDeps): ModelSpeedThresholds {
+  const resolved = modelSpeedThresholdsFrom(
+    deps.env[MODEL_SPEED_FAST_ENV],
+    deps.env[MODEL_SPEED_SLOW_ENV],
+  );
+  const pair = `${deps.env[MODEL_SPEED_FAST_ENV] ?? ""}\u0000${deps.env[MODEL_SPEED_SLOW_ENV] ?? ""}`;
+  if (
+    resolved.source === "invalid" &&
+    !reportedInvalidModelSpeed.has(pair) &&
+    reportedInvalidModelSpeed.size < REPORTED_INVALID_MODEL_SPEED_MAX
+  ) {
+    reportedInvalidModelSpeed.add(pair);
+    emitServerDiagnostic(deps.diagnostics, {
+      correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+      timestamp: new Date().toISOString(),
+      operation: "health.model-speed.thresholds-invalid",
+      source: "routes",
+      errorClass: "InvalidModelSpeedThresholds",
+      message: DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+    });
+  }
+  return resolved.thresholds;
+}
+
+function health(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const launchId = deps.env[KEIKO_UI_LAUNCH_ID_ENV];
   // #4358: how the credential vaults opened so far are kept on Windows. A closed value; absent on
   // other platforms and before a vault key was read from its key file.
@@ -512,7 +586,12 @@ function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
     ...(deps.memoryReadiness === undefined ? {} : { memory: deps.memoryReadiness }),
     ...(isKeikoUiLaunchId(launchId) ? { launchId } : {}),
     instanceId: SERVER_INSTANCE_ID,
+    ...(deps.env.KEIKO_CODING_RUNTIME_DEV_LANE === "1"
+      ? { codingRuntime: codingRuntimeAvailability(deps) }
+      : {}),
     ...(credentialCustody === undefined ? {} : { credentialCustody }),
+    parallelSessionLimit: parseParallelSessionLimit(deps.env[PARALLEL_SESSION_LIMIT_ENV]),
+    modelSpeed: modelSpeedThresholds(ctx, deps),
   };
   return { status: 200, body };
 }
@@ -560,7 +639,7 @@ function dispatchGitChangeApplyDescription(
 // endpoint, the 10 additive UI-store routes (ADR-0013 D7), three Issue #66 run-summary routes,
 // two desktop chat routes, desktop terminal JSON routes, and read-only Files widget routes.
 // Terminal byte I/O uses a token-scoped WebSocket upgrade path.
-export const API_ROUTES: readonly RouteDefinition[] = [
+export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   {
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization",
@@ -589,7 +668,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/mcp/servers/:serverName/connect",
     handler: handleConnectMcpServer,
   },
-  { method: "GET", pattern: "/api/health", handler: health },
+  { authority: "public", method: "GET", pattern: "/api/health", handler: health },
   ...WORKSPACE_MANIFEST_ROUTE_GROUP,
   ...EDITOR_LOCAL_HISTORY_ROUTE_GROUP,
   ...DAP_DEBUG_ROUTE_GROUP,
@@ -639,11 +718,13 @@ export const API_ROUTES: readonly RouteDefinition[] = [
       handleEditorLanguageSemanticTokens(ctx, deps, deps.editorLanguageRouteOptions),
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/gateway/chat/completions",
     handler: handleCodingSidecarGatewayChatCompletions,
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/tool",
     handler: handleCodingSidecarToolFacade,
@@ -652,27 +733,32 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // repository path, which the relay validates segment by segment against its ecosystem's grammar.
   // The method set is the whole surface: a repository is read through the relay, never written.
   {
+    authority: "runtime",
     method: "GET",
     pattern: REPOSITORY_RELAY_ROUTE,
     handler: handleCodingSidecarRepositoryRelay,
   },
   {
+    authority: "runtime",
     method: "HEAD",
     pattern: REPOSITORY_RELAY_ROUTE,
     handler: handleCodingSidecarRepositoryRelay,
   },
   // #3903 AC3: the MCP Streamable HTTP transport of a relayed remote server, per method.
   {
+    authority: "runtime",
     method: "GET",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
   },
   {
+    authority: "runtime",
     method: "DELETE",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
@@ -811,6 +897,11 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   { method: "POST", pattern: "/api/desktop/chat/attachments/text", handler: handleAttachmentText },
   { method: "POST", pattern: "/api/desktop/chat", handler: handleSendDesktopChat },
   { method: "POST", pattern: "/api/desktop/chat/regenerate", handler: handleRegenerateDesktopChat },
+  {
+    method: "GET",
+    pattern: "/api/desktop/chat/model-status",
+    handler: handleReadDesktopChatModelStatus,
+  },
   { method: "POST", pattern: "/api/desktop/chat/stream", handler: handleSendDesktopChatStream },
   { method: "POST", pattern: "/api/desktop/chat/cancel", handler: handleCancelDesktopChat },
   // ADR-0018 — bounded permitted-command execution. PTY routes (shells/sessions/WS upgrade) and
@@ -1764,7 +1855,15 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // fetch/snapshot + stream surface. It does not widen the permanently content-free runtime SSE
   // union above; content-bearing reads fail closed to a content-free projection without a session.
   ...CODING_APP_SESSION_ROUTE_GROUP,
+  // Parallel Coding Workbenches: every Workbench stream of one page (each run's events, each
+  // Workbench's activity) on one connection, so five Workbenches never wait for a free one.
   {
+    method: "GET",
+    pattern: WORKBENCH_STREAM_MULTIPLEX_PATH,
+    handler: handleWorkbenchStreamMultiplex,
+  },
+  {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/open-browser",
     handler: handleLauncherBrowserOpen,
@@ -1807,7 +1906,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   },
   ...githubConnectionRoutes,
   ...githubPodRoutes,
-];
+]);
 
 interface PreparedRoute {
   readonly definition: RouteDefinition;

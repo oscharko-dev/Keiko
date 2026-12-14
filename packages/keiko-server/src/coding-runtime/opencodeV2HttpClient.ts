@@ -564,11 +564,22 @@ async function boundedJson(response: Response): Promise<Readonly<Record<string, 
   }
   if (response.body === null) throw new Error("opencode-v2-response-invalid");
   const bytes = await readBoundedJsonBytes(response.body);
-  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  const value: unknown = JSON.parse(decoded);
-  const parsed = record(value);
+  const parsed = record(parseJsonBytes(bytes));
   if (parsed === undefined) throw new Error("opencode-v2-response-invalid");
   return parsed;
+}
+
+/**
+ * A body that is not UTF-8 or not JSON is the producer's protocol error, like any other malformed
+ * answer: it takes the same `opencode-v2-response-invalid` category (the decoder's or parser's error
+ * kept as its cause), so no caller mistakes it for a failed connection worth reading again.
+ */
+function parseJsonBytes(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch (error) {
+    throw new Error("opencode-v2-response-invalid", { cause: error });
+  }
 }
 
 async function readBoundedJsonBytes(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {

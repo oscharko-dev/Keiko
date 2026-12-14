@@ -175,24 +175,29 @@ export interface CodingAppSessionChannel {
   /**
    * Verify a presented cookie token into its live session, or `undefined` for every invalid,
    * revoked, or expired presentation. This is the read-authority primitive the W1.5 route guard
-   * (and the later W1.6–W1.9 content surfaces) enforce content-bearing reads with (#2478); a
-   * successful verification refreshes the session's inactivity window.
+   * (and the later W1.6–W1.9 content surfaces) enforce content-bearing reads with (#2478).
+   * Admission can check a proof without renewing inactivity before the handler knows its work.
    */
   readonly verifySession: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
+    options?: { readonly refreshInactivity: boolean },
   ) => AppSession | undefined;
   /** Explicit request activity protects only idle expiry and returns idempotent cleanup. */
   readonly beginOperation: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
   ) => (() => void) | undefined;
+  readonly observeAdmissionAuthority?: SessionRegistry["observeAdmissionAuthority"];
   readonly inspectOperationCount?: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
   ) => number | undefined;
-  /** Non-touching: whether an issued session id still names a live session; never refreshes it. */
-  readonly isSessionLive?: (sessionId: string) => boolean;
+  /**
+   * Non-touching: whether an issued session id still names a live session, and, given its proof
+   * generation, whether that proof was not rotated since; never refreshes it.
+   */
+  readonly isSessionLive?: (sessionId: string, rotationCount?: number) => boolean;
   readonly subscribe: (
     cookieToken: string | undefined,
     listener: (snapshot: CodingAppSessionChannelSnapshot) => boolean,
@@ -228,6 +233,12 @@ export interface CodingAppSessionChannelDeps {
    * diagnose. KEIKO-0225.
    */
   readonly diagnostics?: ServerDiagnosticSink | undefined;
+  /**
+   * The live-stream bound this channel counts against. Parallel Coding Workbenches (#4681) each
+   * have a channel; they share one admission, so the bound holds for the process, not per slot.
+   * Absent = the channel keeps its own.
+   */
+  readonly liveAdmission?: LiveSubscriptionAdmission | undefined;
 }
 
 function projectContent(
@@ -357,7 +368,8 @@ function recordSseFailure(
   }
 }
 
-interface LiveSubscriptionAdmission {
+/** The bound on live channel streams; one admission is shared by every channel of one process. */
+export interface LiveSubscriptionAdmission {
   readonly acquire: () => boolean;
   readonly release: () => void;
 }
@@ -499,6 +511,21 @@ function livePublisher(
   return { publish, reportBackpressure };
 }
 
+// The admission is shared by every Workbench's channel: a source that throws while it subscribes
+// gives its slot back before the failure goes on, or the process-wide bound would shrink for good.
+function subscribeOrRelease(
+  contentSource: CodingAppSessionContentSource,
+  publish: (content: CodingAppSessionChannelContent | null) => void,
+  detach: () => void,
+): ReturnType<NonNullable<CodingAppSessionContentSource["subscribeContent"]>> | undefined {
+  try {
+    return contentSource.subscribeContent?.(publish);
+  } catch (error) {
+    detach();
+    throw error;
+  }
+}
+
 function liveSubscription(
   input: LiveSubscriptionInput,
 ): ReturnType<CodingAppSessionChannel["subscribe"]> {
@@ -515,7 +542,7 @@ function liveSubscription(
   };
   const validity = (): boolean => registry.inspect(cookieToken, input.observation) !== undefined;
   const { publish, reportBackpressure } = livePublisher(input, lifecycle, detach, validity);
-  const sourceSubscription = contentSource.subscribeContent?.(publish);
+  const sourceSubscription = subscribeOrRelease(contentSource, publish, detach);
   if (!sourceSubscription?.admitted)
     return rejectedSourceSubscription(sourceSubscription, detach, snapshot);
   if (!lifecycle.active) {
@@ -530,7 +557,7 @@ function liveSubscription(
   return { snapshot, live: true, stop, detach, reportBackpressure };
 }
 
-function makeLiveSubscriptionAdmission(): LiveSubscriptionAdmission {
+export function createLiveSubscriptionAdmission(): LiveSubscriptionAdmission {
   let liveSubscriptions = 0;
   return {
     acquire: (): boolean => {
@@ -647,7 +674,7 @@ export function createCodingAppSessionChannel(
   deps: CodingAppSessionChannelDeps,
 ): CodingAppSessionChannel {
   const { registry, pairingPort, contentSource, diagnostics } = deps;
-  const admission = makeLiveSubscriptionAdmission();
+  const admission = deps.liveAdmission ?? createLiveSubscriptionAdmission();
   return {
     browserApproval: deps.browserApproval,
     pair: (attestation: unknown, presentedProof?: string): CodingAppSessionPairResult =>
@@ -665,13 +692,22 @@ export function createCodingAppSessionChannel(
     },
     sessionCount: (): number => registry.sessionCount(),
     proofStanding: (cookieToken): SessionProofStanding => registry.proofStanding(cookieToken),
-    verifySession: (cookieToken, observation): AppSession | undefined =>
-      registry.verify(cookieToken, observation),
+    verifySession: (cookieToken, observation, options): AppSession | undefined =>
+      options?.refreshInactivity === false
+        ? registry.inspect(cookieToken, observation)
+        : registry.verify(cookieToken, observation),
     inspectOperationCount: (cookieToken, observation): number | undefined =>
       registry.inspectOperationCount(cookieToken, observation),
-    isSessionLive: (sessionId: string): boolean => registry.inspectSession(sessionId) !== undefined,
+    isSessionLive: (sessionId: string, rotationCount?: number): boolean => {
+      const session = registry.inspectSession(sessionId);
+      return (
+        session !== undefined &&
+        (rotationCount === undefined || session.rotationCount === rotationCount)
+      );
+    },
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
       registry.beginOperation(cookieToken, observation),
+    observeAdmissionAuthority: registry.observeAdmissionAuthority,
     subscribe: (cookieToken, listener, options) =>
       subscribeToContent(
         registry,

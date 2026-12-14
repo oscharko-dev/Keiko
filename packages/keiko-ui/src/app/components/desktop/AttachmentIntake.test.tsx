@@ -507,18 +507,21 @@ describe("AC #3 — pending attachment removal", () => {
     const created: string[] = [];
     const revoked: string[] = [];
     let counter = 0;
-    vi.stubGlobal("URL", {
-      ...URL,
-      createObjectURL: vi.fn(() => {
-        counter += 1;
-        const url = `blob:https://app/obj-${String(counter)}`;
-        created.push(url);
-        return url;
+    // A constructible stub: lazily loaded modules still build URLs while object URLs are counted.
+    vi.stubGlobal(
+      "URL",
+      Object.assign(class extends URL {}, {
+        createObjectURL: vi.fn(() => {
+          counter += 1;
+          const url = `blob:https://app/obj-${String(counter)}`;
+          created.push(url);
+          return url;
+        }),
+        revokeObjectURL: vi.fn((url: string) => {
+          revoked.push(url);
+        }),
       }),
-      revokeObjectURL: vi.fn((url: string) => {
-        revoked.push(url);
-      }),
-    });
+    );
 
     const bootChat = makeChat();
     vi.spyOn(api, "fetchModels").mockResolvedValue({ models: [makeModelCapability()] });
@@ -558,25 +561,29 @@ describe("AC #3 — pending attachment removal", () => {
     });
     // Exactly one revoke for the one created preview — no leak, no double-revoke.
     expect(revoked).toEqual(created);
-    expect(api.deleteConversationAttachment).toHaveBeenCalledTimes(1);
+    // The server-side delete runs once its lazily loaded upload module resolves.
+    await waitFor(() => expect(api.deleteConversationAttachment).toHaveBeenCalledTimes(1));
   });
 
   it("revokes image previews on clearPendingAttachments (MEMORY-001)", async () => {
     const created: string[] = [];
     const revoked: string[] = [];
     let counter = 0;
-    vi.stubGlobal("URL", {
-      ...URL,
-      createObjectURL: vi.fn(() => {
-        counter += 1;
-        const url = `blob:https://app/clr-${String(counter)}`;
-        created.push(url);
-        return url;
+    // A constructible stub: lazily loaded modules still build URLs while object URLs are counted.
+    vi.stubGlobal(
+      "URL",
+      Object.assign(class extends URL {}, {
+        createObjectURL: vi.fn(() => {
+          counter += 1;
+          const url = `blob:https://app/clr-${String(counter)}`;
+          created.push(url);
+          return url;
+        }),
+        revokeObjectURL: vi.fn((url: string) => {
+          revoked.push(url);
+        }),
       }),
-      revokeObjectURL: vi.fn((url: string) => {
-        revoked.push(url);
-      }),
-    });
+    );
 
     const view = renderHook(() => useChatSession());
     const a = new File([new Uint8Array([1])], "a.png", { type: "image/png" });

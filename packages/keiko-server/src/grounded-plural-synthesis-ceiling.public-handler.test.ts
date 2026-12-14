@@ -115,6 +115,9 @@ function unknownOutputResponse(): Response {
 function configuredRuntime(
   hybrid: boolean,
   retainCatalog = false,
+  // These proofs pin the two-call ceiling of a call that keeps the provider's attempt count; a
+  // grounded answer otherwise rides out an outage (owner decision 2026-12-12), proven below.
+  codingOutageWindowMs = 0,
 ): {
   readonly deps: UiHandlerDeps;
   readonly chatId: string;
@@ -137,6 +140,7 @@ function configuredRuntime(
   expect(deps.knowledgeChatCatalog !== undefined).toBe(retainCatalog);
   deps.gatewayConfig?.set(
     parseGatewayConfig({
+      codingOutageWindowMs,
       providers: [
         {
           modelId: MODEL,
@@ -217,6 +221,7 @@ async function scriptedTurn(
     | "output-cited",
   expectedStatus = 200,
   retainCatalog = false,
+  codingOutageWindowMs = 0,
 ): Promise<{
   readonly calls: readonly { readonly messages: GatewayCallRequest["messages"] }[];
   readonly reservations: number;
@@ -242,7 +247,7 @@ async function scriptedTurn(
       return Promise.resolve(providerResponse(responses[calls.length - 1] ?? cited));
     }),
   );
-  const { deps, chatId } = configuredRuntime(hybrid, retainCatalog);
+  const { deps, chatId } = configuredRuntime(hybrid, retainCatalog, codingOutageWindowMs);
   if (hybrid) await connectReadyPod(deps, chatId);
   const budget = deps.gatewayConfig?.spendBudget;
   if (budget === undefined) throw new TypeError("Missing real durable spend budget");
@@ -364,6 +369,22 @@ describe("actual configured plural synthesis dispatches", () => {
       expect(turn.calls).toHaveLength(1);
       expect(turn.reservations).toBe(1);
       expect(turn.body).toMatchObject({ error: { code: "GATEWAY_ATTEMPT_ADMISSION_DENIED" } });
+    },
+  );
+
+  // Owner decision 2026-12-12 (slow gateways): while a grounded answer rides out an outage, a
+  // retry after a reset with unmeasured output stays inside the logical attempt it retries. Its
+  // unknown output stays in the reported usage; the spend ceiling, not the synthesis grant, bounds
+  // it.
+  it.each([false, true])(
+    "rides out a reset after unknown output inside one synthesis attempt (hybrid=%s)",
+    async (hybrid) => {
+      const turn = await scriptedTurn(hybrid, "unknown-output", 200, false, 600_000);
+      expect(turn.calls).toHaveLength(2);
+      expect(turn.reservations).toBe(2);
+      expect(turn.answer.citations).toHaveLength(1);
+      if (turn.answer.groundingKind === "connected-context")
+        expect(turn.answer.contextPack.usage.modelOutputTokens).toBeGreaterThanOrEqual(1024);
     },
   );
 

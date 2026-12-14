@@ -71,6 +71,7 @@ import {
   type VerificationRunnerManager,
 } from "../../../packages/keiko-server/src/editor/verificationRunner.js";
 import { createUiServer, UI_HOST } from "../../../packages/keiko-server/src/server.js";
+import { listenRuntimeLoopback } from "../../../packages/keiko-server/src/runtime-loopback.js";
 import { processServerLogSink } from "../../../packages/keiko-server/src/process-log-sink.js";
 import { createInMemoryUiStore } from "../../../packages/keiko-server/src/store/index.js";
 import { createCodingRuntimeSnapshotStore } from "../../../packages/keiko-server/src/coding-runtime/codingRuntimeSnapshotStore.js";
@@ -771,10 +772,18 @@ function scriptedEnvironment(
     PATH: process.env.PATH ?? "",
     ...(config.delivery === true ? { HOME: join(dirname(bffStateRoot), "provider-home") } : {}),
     KEIKO_STATE_DIR: join(bffStateRoot, "state"),
-    ...(config.launcherSessionSecret === undefined
-      ? {}
-      : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: config.launcherSessionSecret }),
+    // A journey without its own secret pairs against the one its Playwright config hands the
+    // server process, as the suite's global setup does (#4673).
+    ...pairingSecretEnvironment(
+      config.launcherSessionSecret ?? process.env[SESSION_PAIRING_LAUNCHER_SECRET_ENV],
+    ),
   };
+}
+
+function pairingSecretEnvironment(secret: string | undefined): NodeJS.ProcessEnv {
+  return secret === undefined || secret.length === 0
+    ? {}
+    : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret };
 }
 
 function journeyScript(config: CodingRuntimeJourneyServerConfig, stateDir: string): ScriptState {
@@ -940,6 +949,7 @@ function productionDiscoveryComposition(
   stateDir: string,
   port: number,
   services: JourneyWorkspaceServices,
+  runtimePort: number,
 ): JourneyComposition {
   const observeGatewayRequest = gatewayObserver();
   const deps = productionDiscoveryBffDeps({
@@ -952,6 +962,7 @@ function productionDiscoveryComposition(
     workspaceReconciliation: services.reconciliation,
     script: journeyScript(config, stateDir),
     uiPort: port,
+    runtimePort,
     ...(config.launcherSessionSecret === undefined
       ? {}
       : { launcherSessionSecret: config.launcherSessionSecret }),
@@ -1098,14 +1109,17 @@ export async function runCodingRuntimeJourneyServer(
   const services = createWorkspaceServices(managedRoot);
   if (config.issue !== undefined || config.commit === true)
     services.uiStore.createProject(config.repositoryRoot(stateDir), config.fixtureLabel);
+  // ADR-0141: the runtime routes' own loopback port, reserved before the composition names it.
+  const runtimeLoopback = await listenRuntimeLoopback();
   const composition =
     config.runtime === "scripted"
       ? scriptedComposition(config, stateDir, port, services)
-      : productionDiscoveryComposition(config, stateDir, port, services);
+      : productionDiscoveryComposition(config, stateDir, port, services, runtimeLoopback.port);
   if (config.runtime === "production-discovery") {
     assertProductionDiscovery(composition.deps);
     if (process.env.KEIKO_2483_EXPECT_UNAVAILABLE_REASON !== undefined) {
       await composition.deps.dispose?.();
+      await runtimeLoopback.close();
       return;
     }
   }
@@ -1117,6 +1131,7 @@ export async function runCodingRuntimeJourneyServer(
     port,
     handlerDeps: composition.deps,
     activityLog: processServerLogSink(),
+    runtimeLoopback,
   });
   registerShutdown(server, composition);
   await new Promise<void>((resolve) => {

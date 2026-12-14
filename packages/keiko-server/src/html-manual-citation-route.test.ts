@@ -21,8 +21,10 @@ import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { createRunRegistry } from "./runs.js";
 import { UI_HOST } from "./server.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 
 interface Fixture {
+  readonly browser: ReturnType<typeof createPairedBrowserFixture>;
   readonly port: number;
   readonly manualCitationTarget?: string;
   readonly mismatchedChunkCitationTarget?: string;
@@ -42,7 +44,9 @@ async function makeFixture(overrides?: {
     overrides?.seedMismatchedChunkCitation === true
       ? await seedMismatchedChunkCitation(staticRoot)
       : undefined;
+  const browser = createPairedBrowserFixture();
   const deps: UiHandlerDeps = {
+    codingAppSessionChannel: browser.channel,
     config: undefined,
     configPresent: false,
     evidenceStore: {
@@ -66,6 +70,7 @@ async function makeFixture(overrides?: {
   const { port, server } = started;
   return {
     port,
+    browser,
     ...(manualCitationTarget !== undefined ? { manualCitationTarget } : {}),
     ...(mismatchedChunkCitationTarget !== undefined ? { mismatchedChunkCitationTarget } : {}),
     close: async (): Promise<void> => {
@@ -215,11 +220,14 @@ async function checkCitation(
   body: unknown,
   headers: Readonly<Record<string, string>> = CSRF_HEADERS,
 ): Promise<Response> {
-  return fetch(`http://${UI_HOST}:${String(fx.port)}/api/local-knowledge/manual-citation/check`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
+  return fx.browser.fetch(
+    `http://${UI_HOST}:${String(fx.port)}/api/local-knowledge/manual-citation/check`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 describe("POST /api/local-knowledge/manual-citation/check", () => {

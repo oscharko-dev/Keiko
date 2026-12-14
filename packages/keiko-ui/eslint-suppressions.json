@@ -1012,7 +1012,7 @@
       "count": 2
     },
     "max-lines-per-function": {
-      "count": 3
+      "count": 2
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/HistoryPane.tsx": {
@@ -1635,11 +1635,6 @@
     },
     "max-lines-per-function": {
       "count": 2
-    }
-  },
-  "src/app/local-knowledge/capsule/page.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
     }
   },
   "src/app/local-knowledge/connector-drag.ts": {

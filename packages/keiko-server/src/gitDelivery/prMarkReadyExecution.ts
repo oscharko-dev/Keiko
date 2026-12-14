@@ -52,7 +52,8 @@ import {
   type GitCiFactsResult,
   type GitCiProviderReader,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
+import { errorBody } from "../route-error.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -76,30 +77,21 @@ import {
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
   GIT_DELIVERY_LOCAL_OPERATOR_ID,
-  parseGitDeliveryApprovalRequest,
   resolveGitDeliveryApprovalRequirement,
   type GitDeliveryApprovalBinding,
   type GitDeliveryApprovalStore,
   type ParsedGitDeliveryApprovalRequest,
 } from "./approvalStore.js";
+import { isOwnerAndRepo, isPrNumberString, isSafeGitRef } from "./requestGuards.js";
 import {
-  hasOnlyAllowedKeys,
-  isNonEmptyString,
-  isOwnerAndRepo,
-  isPlainObject,
-  isPrNumberString,
-  isSafeGitRef,
-  scanForbiddenStrings,
-  scanUnsafeFormatChars,
-} from "./requestGuards.js";
-import {
+  createGitDeliveryMutationValidator,
+  createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
   prepareGitDeliveryRequest,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryAuthorityAuditSeams,
-  type GitDeliveryRequestErrors,
 } from "./requestPreparation.js";
 import type { GitDeliveryDeliveredPullRequestAdmission } from "./runBoundAuthority.js";
 
@@ -225,40 +217,13 @@ type MarkReadyRefreshReason =
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
-type GitDeliveryPrMarkReadyErrorCode =
-  | "GIT_DELIVERY_PR_MARK_READY_BAD_REQUEST"
-  | "GIT_DELIVERY_PR_MARK_READY_PAYLOAD_TOO_LARGE"
-  | "GIT_DELIVERY_PR_MARK_READY_FORBIDDEN_PAYLOAD"
-  | "GIT_DELIVERY_PR_MARK_READY_UNKNOWN_PROJECT"
-  | "GIT_DELIVERY_PR_MARK_READY_EXECUTION_FAILED"
-  | "GIT_DELIVERY_PR_MARK_READY_WORKTREE_UNAVAILABLE"
-  | "GIT_DELIVERY_PR_MARK_READY_REPOSITORY_MISMATCH";
-
-const SAFE_MESSAGES: Readonly<Record<GitDeliveryPrMarkReadyErrorCode, string>> = {
-  GIT_DELIVERY_PR_MARK_READY_BAD_REQUEST: "The request body is not a valid mark-ready proposal.",
-  GIT_DELIVERY_PR_MARK_READY_PAYLOAD_TOO_LARGE: "The mark-ready request exceeds the maximum size.",
-  GIT_DELIVERY_PR_MARK_READY_FORBIDDEN_PAYLOAD:
-    "The request contained a forbidden field. Requests may not carry credentials or auth headers.",
-  GIT_DELIVERY_PR_MARK_READY_UNKNOWN_PROJECT: "The requested project is not a known workspace.",
-  GIT_DELIVERY_PR_MARK_READY_EXECUTION_FAILED:
+const MARK_READY_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("PR_MARK_READY");
+const MARK_READY_EXECUTION_FAILED: RouteResult = {
+  status: 502,
+  body: errorBody(
+    "GIT_DELIVERY_PR_MARK_READY_EXECUTION_FAILED",
     "The mark-ready operation could not be completed. Refresh the pull request and try again.",
-  GIT_DELIVERY_PR_MARK_READY_WORKTREE_UNAVAILABLE:
-    "The repository worktree could not be inspected. Confirm the project is a Git repository.",
-  // #3384 B5-8: the workspace's own `origin` remote does not resolve to the requested repository.
-  GIT_DELIVERY_PR_MARK_READY_REPOSITORY_MISMATCH:
-    "The requested repository does not match this project's own Git remote.",
-};
-
-const errResult = (status: number, code: GitDeliveryPrMarkReadyErrorCode): RouteResult => ({
-  status,
-  body: { error: { code, message: SAFE_MESSAGES[code] } },
-});
-
-const MARK_READY_REQUEST_ERRORS: GitDeliveryRequestErrors = {
-  tooLarge: errResult(413, "GIT_DELIVERY_PR_MARK_READY_PAYLOAD_TOO_LARGE"),
-  badRequest: errResult(400, "GIT_DELIVERY_PR_MARK_READY_BAD_REQUEST"),
-  unknownProject: errResult(404, "GIT_DELIVERY_PR_MARK_READY_UNKNOWN_PROJECT"),
-  repositoryMismatch: errResult(403, "GIT_DELIVERY_PR_MARK_READY_REPOSITORY_MISMATCH"),
+  ),
 };
 
 // #3384 B5-8: the ONE place this route group names its request's GitHub mutation target for
@@ -311,10 +276,6 @@ interface ValidatedMarkReadyRequest {
   readonly approval: ParsedGitDeliveryApprovalRequest;
 }
 
-type Validation =
-  | { readonly kind: "ok"; readonly value: ValidatedMarkReadyRequest }
-  | { readonly kind: "err"; readonly result: RouteResult };
-
 // The transition performs no title/body/base mutation of its own, so its "payload" is the fixed
 // connector mutation identity scoped to this exact PR —
 // a digest, not a client input, so a claim can never be minted against a different transition shape.
@@ -356,30 +317,11 @@ function buildMarkReadyCommand(parsed: Record<string, unknown>): PrMarkReadyComm
   };
 }
 
-function scanError(parsed: Record<string, unknown>): RouteResult | undefined {
-  if (scanForbiddenStrings(parsed)) {
-    return errResult(400, "GIT_DELIVERY_PR_MARK_READY_FORBIDDEN_PAYLOAD");
-  }
-  if (scanUnsafeFormatChars(parsed)) {
-    return errResult(400, "GIT_DELIVERY_PR_MARK_READY_BAD_REQUEST");
-  }
-  return undefined;
-}
-
-function validate(parsed: unknown): Validation {
-  const bad: Validation = {
-    kind: "err",
-    result: errResult(400, "GIT_DELIVERY_PR_MARK_READY_BAD_REQUEST"),
-  };
-  if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
-  if (parsed.schemaVersion !== "1" || !isNonEmptyString(parsed.projectId)) return bad;
-  const scanErr = scanError(parsed);
-  if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  const command = buildMarkReadyCommand(parsed);
-  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
-  if (command === undefined || approval === undefined) return bad;
-  return { kind: "ok", value: { projectId: parsed.projectId, command, approval } };
-}
+const validate = createGitDeliveryMutationValidator({
+  allowedKeys: ALLOWED_KEYS,
+  errors: MARK_READY_REQUEST_ERRORS,
+  buildCommand: buildMarkReadyCommand,
+});
 
 // ─── Approval binding ───────────────────────────────────────────────────────────────────────────
 
@@ -902,7 +844,7 @@ async function dispatchOrBlock(
         redact: (value): string => String(deps.redactor(value)),
       }),
     );
-    return errResult(502, "GIT_DELIVERY_PR_MARK_READY_EXECUTION_FAILED");
+    return MARK_READY_EXECUTION_FAILED;
   }
 }
 
@@ -931,8 +873,7 @@ async function handleMarkReadyExecute(
     binding: markReadyApprovalBinding(projectId, command, authority),
     nowMs: (options.now ?? Date.now)(),
   });
-  if (verifiedApproval === undefined)
-    return errResult(400, "GIT_DELIVERY_PR_MARK_READY_BAD_REQUEST");
+  if (verifiedApproval === undefined) return MARK_READY_REQUEST_ERRORS.badRequest;
   if (!verifiedApproval.required) {
     logGitDeliveryApprovalEvent(
       options.activityLog ?? processServerLogSink(),
@@ -964,7 +905,7 @@ export const createHandlePrMarkReadyExecute = (
 
 export const createGitDeliveryPrMarkReadyRouteGroup = (
   options: GitDeliveryPrMarkReadyRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
     method: "POST",
     pattern: "/api/git-delivery/pr/mark-ready/approve",

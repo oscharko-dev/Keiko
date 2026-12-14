@@ -10,7 +10,7 @@
 // getDerivedStateFromError, a fallback with zero heavy dependencies. It renders inside I18nProvider
 // but above the shell, so every string still goes through the i18n API.
 
-import { SupportReportButton } from "./SupportReportButton";
+import { LazySupportReportButton } from "./LazySupportReportButton";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { Component, type ReactNode } from "react";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
@@ -96,7 +96,7 @@ class InnerAppShellBoundary extends Component<InnerAppShellBoundaryProps, AppShe
             <button type="button" className={styles.action} onClick={this.reload}>
               {t("shell.error.reload")}
             </button>
-            <SupportReportButton correlationId={this.state.correlationId} />
+            <LazySupportReportButton correlationId={this.state.correlationId} />
           </div>
         </div>
       </div>

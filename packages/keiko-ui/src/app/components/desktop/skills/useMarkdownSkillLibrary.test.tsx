@@ -11,6 +11,7 @@ import {
   readMarkdownSkill,
 } from "@/lib/markdown-skills-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { useMarkdownSkillLibrary } from "./useMarkdownSkillLibrary";
 
 const session = vi.hoisted(() => ({ redemptions: 0 }));
@@ -170,6 +171,17 @@ describe("private Markdown skill library session refresh", () => {
     expect(result.current.preview).toBeUndefined();
     expect(result.current.error).toBe("request");
     expect(reportClientDiagnostic).toHaveBeenCalledOnce();
+  });
+
+  it("names a lost browser session apart from a generic request failure", async () => {
+    vi.mocked(fetchMarkdownSkills).mockRejectedValue(
+      new ApiError("BROWSER_SESSION_REQUIRED", "Synthetic session loss", 401),
+    );
+    const { result } = renderHook(() => useMarkdownSkillLibrary(onChange));
+    await waitFor(() => expect(result.current.busy).toBe(false));
+
+    expect(result.current.error).toBe("session");
+    expect(result.current.available).toBe(false);
   });
 
   it("clears an intervening file error when the active request succeeds", async () => {

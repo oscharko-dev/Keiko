@@ -42,9 +42,11 @@ import type {
   ImportLegacyUpdateAuditSnapshotOptions,
   LegacyUpdateAuditImportOutcome,
   PortableHandoffShutdownRequest,
+  RuntimeLoopbackListener,
   ServerLogThreshold,
   ServerLogSink,
   UiHandlerDeps,
+  UiServerDeps,
   UpdateStartupRecoveryCurrent,
   UpdateStartupRecoveryPort,
 } from "@oscharko-dev/keiko-server";
@@ -54,6 +56,7 @@ import {
   writeInstallLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
+import { launcherSecretFilePath } from "./launcher-secret-file.js";
 // GEN-PERF-CLI-001 — the server module graph (routes, local-knowledge/sqlite wiring,
 // ws, …) loads on FIRST USE, not when this module is parsed. The CLI barrel evaluates
 // ui.ts on every `keiko` invocation, and this one eager import accounted for most of
@@ -1440,6 +1443,7 @@ interface StartUiServerOptions {
   readonly stateDirSource: StateDirSource;
   readonly logLevel: ServerLogThreshold;
   readonly runtimeEnv: EnvSource;
+  readonly runtimeLoopback?: RuntimeLoopbackListener | undefined;
 }
 
 function startupRecoveryCurrent(parsed: UiCliArgs, env: EnvSource): UpdateStartupRecoveryCurrent {
@@ -1815,8 +1819,26 @@ function armExitEvidence(
   return exit;
 }
 
+function uiServerDeps(
+  options: StartUiServerOptions,
+  activityLog: ServerLogSink | undefined,
+  readiness: () => boolean,
+): UiServerDeps & { readonly handlerDeps: UiHandlerDeps } {
+  const { staticRoot, csp, cspProvider, parsed, handlerDeps, runtimeLoopback } = options;
+  return {
+    staticRoot,
+    csp,
+    ...(cspProvider === undefined ? {} : { cspProvider }),
+    port: parsed.port,
+    handlerDeps,
+    runtimeLoopback,
+    readiness,
+    ...(activityLog === undefined ? {} : { activityLog }),
+  };
+}
+
 async function startUiServer(options: StartUiServerOptions): Promise<void> {
-  const { staticRoot, csp, cspProvider, parsed, handlerDeps, io, deps, stateDir } = options;
+  const { parsed, handlerDeps, io, deps, stateDir } = options;
   const { runtimeEnv } = options;
   const isRealLaunch = deps.createServer === undefined;
   const launch = await launchActivityLog(options, isRealLaunch);
@@ -1838,15 +1860,7 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   };
   const recoveryCurrent = await reconcileBeforeListen(recoveryContext);
   advanceStartupProgress();
-  const server = await factory({
-    staticRoot,
-    csp,
-    ...(cspProvider === undefined ? {} : { cspProvider }),
-    port: parsed.port,
-    handlerDeps,
-    readiness: () => readiness.open,
-    ...(activityLog === undefined ? {} : { activityLog }),
-  });
+  const server = await factory(uiServerDeps(options, activityLog, () => readiness.open));
   applyServerTimeouts(server);
   advanceStartupProgress();
   await listen(server, parsed.port);
@@ -1949,7 +1963,53 @@ async function launchUiFromDeps(
   // a new load.
   const logLevel = (await loadServerModule()).resolveServerLogThreshold(effectiveEnv);
   advanceStartupProgress();
-  const runtimeEnv = withDefaultLocalRuntimeStateEnv(stateDir, parsed, effectiveEnv, cwd);
+  // ADR-0141: the runtime routes get their own loopback port, reserved before the handler
+  // dependencies are composed because the runtime activation names it in every run's configuration.
+  const runtimeLoopback =
+    deps.createServer === undefined
+      ? await (await loadServerModule()).listenRuntimeLoopback()
+      : undefined;
+  try {
+    return await launchWithRuntimeLoopback(
+      { parsed, staticRoot, csp, cwd, io, deps, stateDir, stateDirSource, logLevel },
+      withRuntimeLoopbackEnv(
+        withDefaultLocalRuntimeStateEnv(stateDir, parsed, effectiveEnv, cwd),
+        runtimeLoopback,
+      ),
+      runtimeLoopback,
+    );
+  } finally {
+    await runtimeLoopback?.close();
+  }
+}
+
+function withRuntimeLoopbackEnv(
+  env: EnvSource,
+  runtimeLoopback: RuntimeLoopbackListener | undefined,
+): EnvSource {
+  return runtimeLoopback === undefined
+    ? env
+    : { ...env, KEIKO_RUNTIME_PORT: String(runtimeLoopback.port) };
+}
+
+interface LaunchContext {
+  readonly parsed: UiCliArgs;
+  readonly staticRoot: string;
+  readonly csp: CspSnapshot;
+  readonly cwd: string;
+  readonly io: CliIo;
+  readonly deps: UiCliDeps;
+  readonly stateDir: string;
+  readonly stateDirSource: StateDirSource;
+  readonly logLevel: ServerLogThreshold;
+}
+
+async function launchWithRuntimeLoopback(
+  context: LaunchContext,
+  runtimeEnv: EnvSource,
+  runtimeLoopback: RuntimeLoopbackListener | undefined,
+): Promise<number> {
+  const { parsed, staticRoot, csp, cwd, io, deps, stateDir, stateDirSource, logLevel } = context;
   const handlerDeps = await buildHandlerDepsOrReport(
     parsed,
     cwd,
@@ -1977,11 +2037,27 @@ async function launchUiFromDeps(
       stateDirSource,
       logLevel,
       runtimeEnv,
+      runtimeLoopback,
     });
     return 0;
   } finally {
     if (deps.createServer === undefined) await handlerDeps.dispose?.();
   }
+}
+
+async function resolveUiLauncherSecretEnv(
+  cwd: string,
+  localEnv: EnvSource,
+  launchId: string | undefined,
+): Promise<EnvSource> {
+  const expectedSecretFile =
+    launchId === undefined
+      ? undefined
+      : launcherSecretFilePath(resolveRuntimeStateDir(cwd, localEnv), launchId);
+  return (await loadServerModule()).resolveLauncherSecretEnv(localEnv, {
+    expectedSecretFile,
+    selfProvisionWhenAbsent: true,
+  });
 }
 
 export async function runUiCli(
@@ -1994,12 +2070,18 @@ export async function runUiCli(
   const parsed = parseUiArgsOrExit(args, io);
   if (typeof parsed === "number") return parsed;
   if (!prepareUiProcessScope(parsed, io)) return 1;
-  const effectiveEnv = loadLocalKeikoEnv(cwd, env);
-  const reExec = await maybeReExecForSqlite(effectiveEnv, deps, cwd, parsed.runtimeOwner === true);
+  const localEnv = loadLocalKeikoEnv(cwd, env);
+  const reExec = await maybeReExecForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true);
   if (reExec !== undefined) {
     if (parsed.runtimeOwner === true) io.err("Native runtime requires built-in SQLite support.\n");
     return reExec;
   }
+  // Only after a re-exec decision: the re-executed child inherits standard input and reads the
+  // launcher's pairing secret itself (ADR-0141 D2). The secret then lives in this in-memory view,
+  // never in `process.env`, so no process this one starts inherits it.
+  // The file channel reads only this launch's own artifact; a foreground `keiko ui` with no
+  // launcher at all is its own launcher and draws its secret in memory (#4673).
+  const effectiveEnv = await resolveUiLauncherSecretEnv(cwd, localEnv, parsed.launchId);
   prepareUiInstallLayoutEvidence(cwd, effectiveEnv, deps);
   await beginStartupProgress(cwd, effectiveEnv, parsed, deps);
   advanceStartupProgress();

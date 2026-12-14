@@ -54,6 +54,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.new": "Neue Aufgabe",
+  "codingWorkbench.newWorkbench": "Weitere Workbench öffnen",
+  "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} ist nicht verfügbar",
+  "codingWorkbench.slotUnavailable.body":
+    "Keiko erlaubt gerade weniger Coding Workbenches gleichzeitig, als dieses Layout enthält. Schließe dieses Fenster und arbeite in einer anderen Workbench weiter.",
   "codingWorkbench.history.retry": "Erneut versuchen",
   "codingWorkbench.history.noBranch": "Ordner",
   "codingWorkbench.history.search": "Coding-Aufgaben suchen",
@@ -1201,6 +1205,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Freigabe passt nicht mehr zu diesem Vorschlag. Fordere eine neue Prüfung an.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Die aktuelle Berechtigung erlaubt diesen Commit nicht.",
+  "codingWorkbench.commitResult.reason.checkout-busy":
+    "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Beende ihn oder bestätige seine Wiederherstellung und versuche denselben Commit erneut.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Führe die erforderliche Verifizierung aus, bevor du diesen Commit vorschlägst.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1413,6 +1419,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.summaryNoAction":
     "Laut dem Aktivitätsprotokoll von Keiko hatte keine Aktion begonnen. Prüfe deinen Arbeitsbereich, wenn du unsicher bist, und wiederhole dann den Lauf.",
   "codingWorkbench.recovery.retry": "Als neuen Lauf wiederholen",
+  "codingWorkbench.recovery.retryPending": "Ein neuer Lauf wird gestartet …",
+  "codingWorkbench.recovery.cancelRetry": "Wiederholung abbrechen",
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
   "codingWorkbench.recovery.retryHint":
@@ -1432,6 +1440,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.cancelled": "Angehalten",
   "codingWorkbench.runState.taken-over": "Übernommen",
   "codingWorkbench.runState.recovery-required": "Wiederherstellung erforderlich",
+  "codingWorkbench.runStatus.memoryWait.memory-pressure": "Wartet auf mehr freien Arbeitsspeicher.",
+  "codingWorkbench.runStatus.memoryWait.in-flight-starts":
+    "Wartet, bis die anderen Läufe gestartet sind.",
+  "codingWorkbench.runStatus.memoryWait.observation-unavailable":
+    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Die Messung wird wiederholt.",
   "codingWorkbench.runStatus.elapsed": "Läuft seit {duration}",
   "codingWorkbench.runStatus.duration": "Dauer {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1441,6 +1454,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.nativeRetry": "OpenCode-Versuch {attempt} geplant für {scheduledAt}",
   "codingWorkbench.runStatus.phase.subagents": "Wartet auf {count} Unteragenten",
   "codingWorkbench.runStatus.phase.subagents.one": "Wartet auf 1 Unteragenten",
+  "codingWorkbench.runStatus.phase.mcp": "Wartet auf den Start von {count} MCP-Servern",
+  "codingWorkbench.runStatus.phase.mcp.one": "Wartet auf den Start von 1 MCP-Server",
   "codingWorkbench.runStatus.phase.gateway": "Modell-Gateway nicht erreichbar, neuer Versuch",
   "codingWorkbench.runStatus.phase.verifier": "Führt eine Prüfung aus",
   "codingWorkbench.runStatus.phase.tool": "Führt ein Werkzeug aus",
@@ -1511,6 +1526,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure-redacted": "Fehler gemeldet",
   "codingWorkbench.event.native-retry-changed": "OpenCode-Wiederholungsstatus aktualisiert",
   "codingWorkbench.event.native-subagents-changed": "Unteragenten-Aktivität aktualisiert",
+  "codingWorkbench.event.native-mcp-starting-changed": "MCP-Serverstart aktualisiert",
   "codingWorkbench.event.native-agent-models-refused":
     "Agenten-Modelleinstellungen nicht verwendet",
   "codingWorkbench.event.agentModelsRefused":
@@ -1552,6 +1568,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieser Schritt konnte nicht abgeschlossen werden. Versuche es erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":
     "Der Lauf hat sein Zeitlimit aufgebraucht – wie lange ein Lauf arbeiten darf –, deshalb endete er, bevor die Aufgabe erledigt war. Das ist ein Limit, kein Fehler. Deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich: Starte die Aufgabe als neuen Lauf mit frischem Zeitlimit erneut oder teile sie in kleinere Aufgaben auf. Das Limit wird mit KEIKO_CODING_RUNTIME_MAX_DURATION_MINUTES eingestellt, bis höchstens 480 Minuten; das ist auch der Standard. Keiko liest die Einstellung nur beim Start: Nach einer Änderung muss Keiko neu gestartet werden.",
+  "codingWorkbench.event.failure.native-memory-bound":
+    "Keiko hat den Lauf beendet, weil seine Prozesse das Speicherlimit erreicht haben.",
+  "codingWorkbench.event.failure.native-process-bound":
+    "Keiko hat den Lauf beendet, weil die Höchstzahl gleichzeitig laufender Prozesse erreicht wurde.",
+  "codingWorkbench.event.failure.native-resource-monitor-unavailable":
+    "Keiko konnte die Ressourcenüberwachung für diesen Lauf nicht bestätigen.",
   "codingWorkbench.event.failure.output-limit-reached":
     "Das Modell hat das Ausgabekontingent eines Schritts aufgebraucht, meist weil es lange nachgedacht hat, bevor es geantwortet oder ein Werkzeug genutzt hat. Deshalb hat Keiko den Lauf beendet. Deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich. Starte die Aufgabe erneut oder teile sie in kleinere Schritte auf. Tritt es wieder auf, wähle ein anderes Modell oder bitte deine Administration, das Ausgabelimit des Modells zu erhöhen.",
   "codingWorkbench.event.failure.output-exhausted-repeated":

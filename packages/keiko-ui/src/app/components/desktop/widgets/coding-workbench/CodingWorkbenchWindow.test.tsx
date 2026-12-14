@@ -13,9 +13,11 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SELECTION_MISMATCH_ERROR_CODE } from "@/lib/coding-workbench-runtime-mutations";
 import userEvent from "@testing-library/user-event";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
-import type { ReactElement } from "react";
+import { ApiError } from "@/lib/api-shared-primitives";
+import { useReducer, useRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -38,11 +40,17 @@ import type {
   WorkspaceInstance,
   WorkspaceTrustStatus,
 } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeActions } from "@/lib/useCodingWorkbenchRuntime";
+import type {
+  CodingWorkbenchRuntimeActions,
+  UseCodingWorkbenchRuntimeResult,
+} from "@/lib/useCodingWorkbenchRuntime";
+import { useCodingWorkbenchRuntimeMutations } from "@/lib/coding-workbench-runtime-hooks";
+import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import type { UseCodingWorkbenchApprovalReviewResult } from "@/lib/useCodingWorkbenchApprovalReview";
 import {
+  codingWorkbenchRuntimeReducer,
   codingWorkbenchSourceFromManaged,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeState,
@@ -1336,6 +1344,25 @@ describe("CodingWorkbenchWindow", () => {
     });
   });
 
+  // #4681: two Workbenches share one Local checkout. The start states the branch this window shows,
+  // so the server refuses it once the other window switched the checkout to another branch.
+  it("starts with the branch the window shows the checkout on", async () => {
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState(),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
+    );
+    await user.type(screen.getByLabelText("Task instructions"), "Investigate the failing test");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
+      projectMemoryEnabled: true,
+      expectedWorkspaceRoot: "/repo",
+      expectedWorkspaceBranch: "main",
+    });
+  });
+
   it("starts a new task with only the replacement typed draft (#3877)", async () => {
     const user = userEvent.setup();
     const actual =
@@ -1616,6 +1643,41 @@ describe("CodingWorkbenchWindow", () => {
         "Investigate the failing test",
       ),
     );
+  });
+
+  // A save the server refuses once the browser session has ended keeps the typed task and says so,
+  // with a retry that persists it once the session is paired again, as Chat does.
+  it("shows a refused draft save, keeps the task text and saves it on retry", async () => {
+    const user = userEvent.setup();
+    vi.mocked(readCodingWorkbenchDraft).mockReset().mockResolvedValue({ text: "", revision: 0 });
+    vi.mocked(writeCodingWorkbenchDraft)
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Session required", 401))
+      .mockImplementation(async (_id, update) => ({
+        text: update.text,
+        revision: update.expectedRevision + 1,
+      }));
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    render(<CodingWorkbenchWindow draftKey="coding" selectedRoot="/repo" />);
+    await waitFor(() => expect(readCodingWorkbenchDraft).toHaveBeenCalled());
+    await user.type(screen.getByLabelText("Task instructions"), "Keep me");
+
+    const message = await screen.findByText(/This draft has not been saved/u);
+    const notice = message.closest('[role="alert"]');
+    if (!(notice instanceof HTMLElement)) throw new Error("draft notice is not an alert");
+    expect(screen.getByLabelText("Task instructions")).toHaveValue("Keep me");
+
+    await user.click(within(notice).getByRole("button", { name: "Retry draft save" }));
+    await waitFor(() =>
+      expect(writeCodingWorkbenchDraft).toHaveBeenLastCalledWith("coding", {
+        text: "Keep me",
+        expectedRevision: expect.any(Number) as unknown as number,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/This draft has not been saved/u)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("Task instructions")).toHaveValue("Keep me");
   });
 
   // #4068: a Workbench window restored under an id the server keeps no drafts for stays local, so it
@@ -3308,6 +3370,23 @@ describe("CodingWorkbenchWindow", () => {
     });
   }
 
+  it("#4681: ties a further Workbench's disabled Approve to its own evidence note", () => {
+    approvalReviewHookMock.mockReturnValue({ status: "loading", review: null, retry: vi.fn() });
+    runtimeHookMock.mockReturnValue({ state: nativeEditApprovalState(), actions: actions() });
+    render(
+      <WorkbenchSlotProvider slot={1}>
+        <CodingWorkbenchWindow selectedRoot="/repo" />
+      </WorkbenchSlotProvider>,
+    );
+
+    const approve = screen.getByRole("button", { name: "Approve once" });
+    expect(approve).toHaveAttribute(
+      "aria-describedby",
+      "coding-workbench-approval-evidence-note-workbench-1",
+    );
+    expect(approve).toHaveAccessibleDescription(/^Approval stays unavailable until/u);
+  });
+
   it("#3897: a native edit ask keeps Approve disabled until its review facts show the paths", () => {
     approvalReviewHookMock.mockReturnValue({ status: "loading", review: null, retry: vi.fn() });
     renderWorkbench(nativeEditApprovalState());
@@ -4693,6 +4772,26 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
     });
 
+    it("explains an unavailable host-memory reading while Retry waits", async () => {
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      renderWorkbench({
+        ...state,
+        run: {
+          ...state.run,
+          value: { ...state.run.value, startupMemoryWait: "observation-unavailable" },
+        },
+        mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
+      });
+
+      const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+      expect(
+        within(panel).getByRole("status", { name: "Reconcile before retrying" }),
+      ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
+      expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
+      expect(await axe(document.body)).toHaveNoViolations();
+    });
+
     // U-22a: the card claimed the last action may have gone through even when the run never started
     // a tool. The activity feed says so; when it cannot, the fail-safe wording stays.
     function recoveryFeed(
@@ -4798,12 +4897,148 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).not.toHaveBeenCalled();
     });
 
+    function deferredRetry(): {
+      readonly response: Promise<CodingWorkbenchRuntimeSnapshot>;
+      readonly resolve: (value: CodingWorkbenchRuntimeSnapshot) => void;
+    } {
+      let resolve: (value: CodingWorkbenchRuntimeSnapshot) => void = () => undefined;
+      const response = new Promise<CodingWorkbenchRuntimeSnapshot>((complete) => {
+        resolve = complete;
+      });
+      return { response, resolve };
+    }
+
+    it.each([
+      {
+        locale: "en",
+        instructions: "Task instructions",
+        recovery: "Reconcile before retrying",
+        retry: "Retry as a fresh run",
+        status: "Starting a fresh run…",
+        cancel: "Cancel retry",
+        newTask: "Start a new task",
+        stop: "Stop run",
+      },
+      {
+        locale: "de",
+        instructions: "Aufgabenanweisungen",
+        recovery: "Vor erneutem Versuch abgleichen",
+        retry: "Als neuen Lauf wiederholen",
+        status: "Ein neuer Lauf wird gestartet …",
+        cancel: "Wiederholung abbrechen",
+        newTask: "Neue Aufgabe starten",
+        stop: "Lauf anhalten",
+      },
+    ] as const)("announces and cancels a deferred recovery retry in $locale", async (copy) => {
+      await loadLocaleMessages(copy.locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
+      const abandoned = deferredRetry();
+      const admitted = deferredRetry();
+      const retry = vi
+        .spyOn(runtimeApi, "retryCodingWorkbenchRuntime")
+        .mockReturnValueOnce(abandoned.response)
+        .mockReturnValueOnce(admitted.response);
+      const stop = vi.spyOn(runtimeApi, "stopCodingWorkbenchRuntime");
+      const newTask = vi.fn(() => Promise.resolve());
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
+      const base = actions();
+      runtimeHookMock.mockImplementation(
+        function useRetryRuntime(): UseCodingWorkbenchRuntimeResult {
+          const [state, dispatch] = useReducer(
+            codingWorkbenchRuntimeReducer,
+            {
+              ...recoveryState(true),
+              requestedMode: "governed-assist",
+            } satisfies CodingWorkbenchRuntimeState,
+            (initial): CodingWorkbenchRuntimeState =>
+              codingWorkbenchRuntimeReducer(initial, { kind: "pairing-set", pairing: "paired" }),
+          );
+          const stateRef = useRef(state);
+          stateRef.current = state;
+          const mutations = useCodingWorkbenchRuntimeMutations({
+            stateRef,
+            dispatch,
+            refreshRun: base.refreshRun,
+          });
+          return { state, actions: { ...base, ...mutations } };
+        },
+      );
+      try {
+        const user = userEvent.setup();
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        const card = screen.getByRole("region", { name: copy.recovery });
+        const newTaskButton = within(card).getByRole("button", { name: copy.newTask });
+        await user.type(screen.getByLabelText(copy.instructions), "Run the checks");
+        await user.click(within(card).getByRole("button", { name: copy.retry }));
+        await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+
+        const announced = within(card).getByRole("status", { name: copy.recovery });
+        expect(announced).toHaveTextContent(copy.status);
+        expect(announced).toBeVisible();
+        const cancel = within(card).getByRole("button", { name: copy.cancel });
+        expect(newTaskButton).toBeDisabled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
+        expect(screen.getAllByRole("button", { name: copy.cancel })).toEqual([cancel]);
+        expect(cancel).toHaveTextContent(copy.cancel);
+        expect(await axe(document.body)).toHaveNoViolations();
+        await user.dblClick(cancel);
+        expect(retry.mock.calls[0]?.[2]?.aborted).toBe(true);
+        expect(stop).not.toHaveBeenCalled();
+        expect(newTask).not.toHaveBeenCalled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
+        expect(newTaskButton).toBeEnabled();
+        expect(screen.getByLabelText(copy.instructions)).toHaveValue("Run the checks");
+
+        const successor = snapshot({ state: "running", runId: "run-2", revision: 2 });
+        await act(() => {
+          abandoned.resolve(successor);
+        });
+        expect(screen.getByRole("region", { name: copy.recovery })).toBeVisible();
+        expect(within(card).queryByText(copy.status)).not.toBeInTheDocument();
+        const retryButton = within(card).getByRole("button", { name: copy.retry });
+        expect(retryButton).toBeEnabled();
+        expect(retryButton).toHaveFocus();
+        await user.click(retryButton);
+        await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
+        await act(() => {
+          admitted.resolve(successor);
+        });
+        expect(screen.queryByText(copy.status)).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: copy.stop })).toBeEnabled();
+      } finally {
+        cleanup();
+        retry.mockRestore();
+        stop.mockRestore();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    });
+
     it("retries only with the person's own description", async () => {
       const user = userEvent.setup();
       const liveActions = renderWorkbench(recoveryState(true));
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
       expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo", []);
+    });
+
+    // #4681: a retry states the branch the window shows a shared Local checkout on, like a start.
+    it("retries with the branch the window shows the checkout on", async () => {
+      const user = userEvent.setup();
+      const liveActions = renderWorkbench(
+        recoveryState(true),
+        actions(),
+        undefined,
+        activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
+      );
+      await user.type(screen.getByLabelText("Task instructions"), "Try again");
+      await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
+      expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo", [], "main");
     });
   });
 

@@ -31,6 +31,7 @@ import {
   type DiffParseResult,
 } from "@/app/components/desktop/widgets/cards/shared/diffParser";
 import { ApiError, postEditorAgentSessionSnapshot } from "./api";
+import { useWorkbenchSlot } from "./workbench-slot";
 import { reportClientDiagnostic, type ClientDiagnosticMeta } from "./client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "./coding-workbench-interaction";
 import { clientErrorEvidence } from "./client-error-evidence";
@@ -149,13 +150,13 @@ async function submitDecisionWithRetry(
   action: EditorAgentAction,
   status: "succeeded" | "failed",
   message: string | undefined,
+  attempt = 0,
 ): Promise<DecisionOutcome> {
-  for (const delay of DECISION_RETRY_DELAYS_MS) {
-    const outcome = await attemptDecision(action, status, message);
-    if (outcome.delivered) return outcome;
-    await wait(delay);
-  }
-  return attemptDecision(action, status, message);
+  const outcome = await attemptDecision(action, status, message);
+  const delay = DECISION_RETRY_DELAYS_MS[attempt];
+  if (outcome.delivered || delay === undefined) return outcome;
+  await wait(delay);
+  return submitDecisionWithRetry(action, status, message, attempt + 1);
 }
 
 // Reconnect delays: long enough for the disabled-effect's cleanup (unsubscribe, close the SSE
@@ -420,6 +421,7 @@ export function useCodingWorkbenchEditorBridge(
     setPending(null);
   }, [active]);
 
+  const workbenchSlot = useWorkbenchSlot();
   const registerSnapshot = useCallback(
     async (capability: string | undefined): Promise<EditorAgentSnapshotResponse | void> => {
       if (root === null || sessionId === "") return undefined;
@@ -427,6 +429,7 @@ export function useCodingWorkbenchEditorBridge(
         const response = await postEditorAgentSessionSnapshot(
           headlessSnapshot(sessionId, root),
           capability,
+          workbenchSlot,
         );
         setRegistrationFailed(false);
         consecutiveFailuresRef.current = 0;
@@ -444,7 +447,7 @@ export function useCodingWorkbenchEditorBridge(
         throw error;
       }
     },
-    [root, runId, sessionId],
+    [root, runId, sessionId, workbenchSlot],
   );
 
   useEditorAgentBridge({

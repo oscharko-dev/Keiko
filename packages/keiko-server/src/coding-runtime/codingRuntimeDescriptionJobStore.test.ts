@@ -64,6 +64,28 @@ function generatedStatus(
 }
 
 describe("codingRuntimeDescriptionJobStore — dispatch, dedup, coalesce, supersede", () => {
+  it("reports startup orphan removals before consuming the whole legacy job table", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const jobs = createCodingRuntimeDescriptionJobStore(db);
+    const remaining = db.prepare("SELECT COUNT(*) AS count FROM coding_runtime_description_jobs");
+    const expected = new Set<string>();
+    for (let index = 0; index < 1_025; index += 1) {
+      const runId = `legacy-description-${String(index)}`;
+      jobs.recordBudgetExhausted(scope({ runId }), NOW);
+      expected.add(runId);
+    }
+    const seen = new Set<string>();
+    for (const { runId, generationVersion } of jobs.pruneOrphanedOnStartup()) {
+      if (seen.size === 0) expect(Number(remaining.get()?.count)).toBeGreaterThan(0);
+      expect(generationVersion).toBe(1);
+      expect(seen.has(runId)).toBe(false);
+      seen.add(runId);
+    }
+    expect(seen).toEqual(expected);
+    expect(remaining.get()?.count).toBe(0);
+  });
+
   it("retains generation binding through recovery and rejects settlement with a different binding", () => {
     const store = openStore();
     const target = scope({
@@ -116,6 +138,37 @@ describe("codingRuntimeDescriptionJobStore — dispatch, dedup, coalesce, supers
       supersededPriorAttempt: false,
     });
     expect(store.current("run-00000001")).toBeUndefined();
+  });
+
+  it("keeps a newer dispatch cancellable after the superseded revision releases its lease", () => {
+    const store = openStore();
+    const target = scope();
+    const first = store.beginDispatch(target, NOW);
+    const newer = scope({ headSha: HEAD_2 });
+    if (first.kind !== "dispatch") throw new Error("expected first dispatch");
+    const retired = store.claimDispatch(target.runId, first.revision);
+    if (retired === undefined) throw new Error("expected first lease");
+
+    const second = store.beginDispatch(newer, LATER);
+    if (second.kind !== "dispatch") throw new Error("expected a superseding dispatch");
+    expect(retired.signal.aborted).toBe(true);
+    expect(store.claimDispatch(target.runId, first.revision)).toBeUndefined();
+    const current = store.claimDispatch(target.runId, second.revision);
+    if (current === undefined) throw new Error("expected new lease");
+
+    retired.release();
+    expect(current.signal.aborted).toBe(false);
+    expect(store.pruneRun(target.runId)).toBe(second.generationVersion);
+    expect(current.signal.aborted).toBe(true);
+    expect(
+      store.recordBlocked(
+        newer,
+        "provider-failed",
+        second.generationVersion,
+        second.revision,
+        LATER,
+      ),
+    ).toBe(false);
   });
 
   it("coalesces a repeated identical signal while the attempt is still in flight (no new dispatch)", () => {

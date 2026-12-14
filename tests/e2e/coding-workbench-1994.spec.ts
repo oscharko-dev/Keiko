@@ -78,3 +78,28 @@ test("autonomous closeout narrow viewport has no horizontal overflow @smoke", as
   await expect(page.getByRole("button", { name: "Acknowledge recovery" })).toBeVisible();
   fixture.assertValidRequests();
 });
+
+// Owner decision 2026-12-12 (slow MCP servers): a run's first prompt waits for the MCP servers the
+// person selected to start, and the run says so calmly instead of "Waiting for the model".
+// KEIKO_E2E_SCREENSHOT_DIR, when set, keeps the review screenshot of the notice.
+test.describe("slow MCP servers", () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test("says calmly that the run waits for a selected MCP server to start", async ({ page }) => {
+    const fixture = await installLiveCodingWorkbenchRuntime(page, {
+      initialState: "running",
+      startingMcpServerCount: 1,
+    });
+    await fixture.open();
+    await expect(fixture.workbench).toHaveAttribute("data-state", "running");
+    const phase = fixture.workbench.getByTestId("coding-runtime-phase");
+    await expect(phase).toHaveText("Waiting for 1 MCP server to start");
+    // A calm fact beside the run, never an alert.
+    await expect(fixture.workbench.getByRole("alert")).toHaveCount(0);
+    const directory = process.env.KEIKO_E2E_SCREENSHOT_DIR;
+    if (directory !== undefined && directory !== "") {
+      await fixture.workbench.screenshot({ path: `${directory}/workbench-mcp-starting.png` });
+    }
+    fixture.assertValidRequests();
+  });
+});

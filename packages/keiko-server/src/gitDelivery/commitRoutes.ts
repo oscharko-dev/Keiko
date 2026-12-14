@@ -50,6 +50,7 @@ import type {
   GitCommitMessagePolicy,
   GitCommitMessageValidation,
   GitDeliveryApprovalClaim,
+  GitDeliveryApprovalGranted,
   GitDeliveryPolicyDecision,
   GitDeliveryResolvedInputs,
 } from "@oscharko-dev/keiko-contracts";
@@ -75,7 +76,7 @@ import { GitStagedDraftScopeError } from "@oscharko-dev/keiko-tools/internal/git
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { gatewayRouteDeadlineMs } from "../gateway-route-deadline.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -1772,9 +1773,7 @@ function commitAuthority(
   );
 }
 
-// Builds the typed commit command, resolves the approval requirement, drives the kernel, and
-// projects the content-free response. Extracted from createHandleCommitExecute's returned handler
-// purely to stay under the function-length budget (AGENTS.md §6) — no behavioral seam of its own.
+// The kernel holds the checkout reservation when it redeems the human's one-use claim.
 async function runCommitMutation(
   req: ExecuteRequest,
   workspace: WorkspaceInfo,
@@ -1784,19 +1783,7 @@ async function runCommitMutation(
   authority: GitDeliveryAuthorityIdentity,
 ): Promise<RouteResult> {
   const command = { kind: "commit" as const, message: req.message, allowEmpty: req.allowEmpty };
-  const verifiedApproval = resolveGitDeliveryApprovalRequirement(req.approval, {
-    store: seams.approvalStore,
-    binding: {
-      projectId: req.projectId,
-      operation: "commit",
-      command,
-      runId: authority.runId,
-      envelopeDigest: authority.envelopeDigest,
-    },
-    nowMs: (seams.now ?? Date.now)(),
-  });
-  if (verifiedApproval === undefined) return errResult(400, "GIT_DELIVERY_COMMIT_BAD_REQUEST");
-  if (!verifiedApproval.required) {
+  if (req.approval.kind === "none") {
     logCommitApprovalRequired(
       seams.activityLog ?? processServerLogSink(),
       correlationId,
@@ -1807,13 +1794,28 @@ async function runCommitMutation(
   try {
     const result = await executeGovernedMutation(
       command,
-      verifiedApproval,
+      (): GitDeliveryApprovalGranted | undefined => {
+        const approval = resolveGitDeliveryApprovalRequirement(req.approval, {
+          store: seams.approvalStore,
+          binding: {
+            projectId: req.projectId,
+            operation: "commit",
+            command,
+            runId: authority.runId,
+            envelopeDigest: authority.envelopeDigest,
+          },
+          nowMs: (seams.now ?? Date.now)(),
+        });
+        return approval?.required === true ? approval : undefined;
+      },
       workspace,
       deps,
       seams,
       correlationId,
     );
-    return { status: 200, body: deps.redactor(gitDeliveryMutationResponse(result)) };
+    return result === undefined
+      ? errResult(400, "GIT_DELIVERY_COMMIT_BAD_REQUEST")
+      : { status: 200, body: deps.redactor(gitDeliveryMutationResponse(result)) };
   } catch (error) {
     reportCommitMutationFailure(deps, correlationId, error);
     return errResult(409, "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE");
@@ -1925,7 +1927,7 @@ export const createHandleCommitApprove = (
 
 export const createGitDeliveryCommitRouteGroup = (
   options: GitDeliveryCommitRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
     method: "POST",
     pattern: "/api/git-delivery/commit/preview",
@@ -1948,5 +1950,5 @@ export const createGitDeliveryCommitRouteGroup = (
   },
 ];
 
-export const GIT_DELIVERY_COMMIT_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_COMMIT_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryCommitRouteGroup();

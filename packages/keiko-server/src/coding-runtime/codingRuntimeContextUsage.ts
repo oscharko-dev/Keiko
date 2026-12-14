@@ -75,6 +75,9 @@ export interface CodingRuntimeGatewaySampleOutcome {
 }
 
 export interface CodingRuntimeContextUsageRegistry {
+  /** Active runs retain their geometry and samples until the host proves release. */
+  readonly beginRun: (runId: string) => void;
+  readonly releaseRun: (runId: string) => void;
   /** The context of the run's primary conversation: what the Workbench snapshot shows. */
   readonly read: (runId: string) => CodingWorkbenchContextUsage | undefined;
   /**
@@ -127,8 +130,8 @@ function validSample(sample: CodingRuntimeProviderUsageSample): boolean {
   );
 }
 
-function runUsage(records: Map<string, RunUsage>, runId: string): RunUsage {
-  const existing = records.get(runId);
+function runUsage(state: UsageState, runId: string): RunUsage {
+  const existing = state.records.get(runId);
   if (existing !== undefined) return existing;
   const created: RunUsage = {
     sampleIds: new Set(),
@@ -140,12 +143,8 @@ function runUsage(records: Map<string, RunUsage>, runId: string): RunUsage {
     compactionCount: 0,
     lastCompactedAt: undefined,
   };
-  records.set(runId, created);
-  while (records.size > MAX_RETAINED_RUNS) {
-    const oldest = records.keys().next().value;
-    if (oldest === undefined) break;
-    records.delete(oldest);
-  }
+  state.records.set(runId, created);
+  retainInactiveUsage(state, runId);
   return created;
 }
 
@@ -190,6 +189,8 @@ function contextUsage(
 interface UsageState {
   readonly records: Map<string, RunUsage>;
   readonly geometries: Map<string, CodingRuntimeUsageGeometry>;
+  readonly live: Set<string>;
+  readonly inactive: Set<string>;
 }
 
 /** The held conversation with the most input tokens: the one a describe must size against. */
@@ -245,7 +246,7 @@ function recordSample(
   conversation: CodingRuntimeConversation,
 ): boolean {
   if (!validSample(sample)) return false;
-  const record = runUsage(state.records, runId);
+  const record = runUsage(state, runId);
   const cumulativePromptTokens = record.cumulativePromptTokens + sample.inputTokens;
   if (!Number.isSafeInteger(cumulativePromptTokens)) return false;
   if (!rememberSample(record, sample.sampleId)) return false;
@@ -271,13 +272,13 @@ function readLargest(state: UsageState, runId: string): CodingWorkbenchContextUs
 }
 
 function recordCompactionOf(
-  records: Map<string, RunUsage>,
+  state: UsageState,
   runId: string,
   compactionId: string,
   updatedAt: string,
 ): boolean {
   if (!validOpaqueId(compactionId) || !STRICT_UTC_INSTANT.test(updatedAt)) return false;
-  const record = runUsage(records, runId);
+  const record = runUsage(state, runId);
   if (!rememberSample(record, `compaction:${compactionId}`)) return false;
   record.compactionCount += 1;
   record.lastCompactedAt = updatedAt;
@@ -294,24 +295,36 @@ function recordCompactionOf(
   return true;
 }
 
-function bindGeometryOf(
-  geometries: Map<string, CodingRuntimeUsageGeometry>,
-  runId: string,
-  geometry: CodingRuntimeUsageGeometry,
-): void {
-  geometries.set(runId, geometry);
-  while (geometries.size > MAX_RETAINED_RUNS) {
-    const oldest = geometries.keys().next().value;
-    if (oldest === undefined) break;
-    geometries.delete(oldest);
-  }
+function retainInactiveUsage(state: UsageState, runId: string): void {
+  if (state.live.has(runId)) return;
+  state.inactive.add(runId);
+  const oldest = state.inactive.values().next().value;
+  if (state.inactive.size <= MAX_RETAINED_RUNS || oldest === undefined) return;
+  state.inactive.delete(oldest);
+  state.records.delete(oldest);
+  state.geometries.delete(oldest);
 }
 
 export function createCodingRuntimeContextUsageRegistry(): CodingRuntimeContextUsageRegistry {
-  const state: UsageState = { records: new Map(), geometries: new Map() };
+  const state: UsageState = {
+    records: new Map(),
+    geometries: new Map(),
+    live: new Set(),
+    inactive: new Set(),
+  };
   return {
+    beginRun: (runId): void => {
+      state.inactive.delete(runId);
+      state.live.add(runId);
+    },
+    releaseRun: (runId): void => {
+      if (!state.live.delete(runId)) return;
+      state.geometries.delete(runId);
+      if (state.records.has(runId)) retainInactiveUsage(state, runId);
+    },
     bindGeometry: (runId, geometry): void => {
-      bindGeometryOf(state.geometries, runId, geometry);
+      state.geometries.set(runId, geometry);
+      retainInactiveUsage(state, runId);
     },
     recordGatewayPrompt: (
       runId,
@@ -330,6 +343,6 @@ export function createCodingRuntimeContextUsageRegistry(): CodingRuntimeContextU
     recordProviderSample: (runId, sample, conversation = UNATTRIBUTED_CONVERSATION): boolean =>
       recordSample(state, runId, sample, conversation),
     recordCompaction: (runId, compactionId, updatedAt): boolean =>
-      recordCompactionOf(state.records, runId, compactionId, updatedAt),
+      recordCompactionOf(state, runId, compactionId, updatedAt),
   };
 }

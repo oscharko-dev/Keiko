@@ -32,6 +32,9 @@ Portable launch/setup issues are covered in the dedicated
 Windows SmartScreen, macOS Gatekeeper, managed install root, proxy, firewall, local port, and
 organization-managed rollout blockers.
 
+If the workspace opens on **Connect browser**, see
+[Connect the browser to the workspace](browser-session-required.md).
+
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
 
@@ -78,6 +81,11 @@ Coding Workbench tasks whose next run or fork starts a fresh runtime with the ta
 context, instead of resuming the retained native session, are covered in
 [Coding Workbench task continues with context only](coding-workbench-session-not-resumed.md),
 including the closed reasons on the `coding-runtime.session-continuity` line.
+
+Returning to one Coding Workbench, or reverting to a build from before parallel Workbenches whose
+local UI database V95 already migrated, is covered in
+[Returning to One Coding Workbench](parallel-workbenches-rollback.md), including the
+`UI_STORE_SCHEMA_NEWER` refusal of an older build.
 
 Coding Workbench runs whose Maven or npm build cannot resolve dependencies from an internal
 repository are covered in
