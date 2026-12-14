@@ -303,12 +303,23 @@ interface RunChannelRead {
  * channel's one constant payload BEFORE any run resolution, so no read is an existence oracle
  * (ADR-0141 D6); an unknown run is not found. Reading consumes no revision and no request id.
  */
+/**
+ * A passive read is one the UI polls on its own, without a person acting: it leaves the browser
+ * session's inactivity unchanged, so watching a finished run never keeps a session paired past its
+ * idle deadline (ADR-0141 D2, #4698 review).
+ */
+interface RunChannelReadOptions {
+  readonly passive?: boolean;
+}
+
 async function runChannelRead(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   unpaired: () => unknown,
+  options: RunChannelReadOptions = {},
 ): Promise<RunChannelRead | RouteResult> {
-  if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
+  const refresh = options.passive === true ? { refreshInactivity: false } : undefined;
+  if (resolveAppSessionReadAuthority(deps, ctx.req, refresh) === undefined) {
     return { status: 200, body: unpaired() };
   }
   const runId = ctx.params.runId;
@@ -323,9 +334,10 @@ async function runChannelRead(
 function runChannelProjection<Payload extends { readonly session: string }>(
   unpaired: () => Payload,
   project: (read: RunChannelRead, ctx: RouteContext) => Promise<Omit<NoInfer<Payload>, "session">>,
+  options: RunChannelReadOptions = {},
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return async (ctx, deps): Promise<RouteResult> => {
-    const read = await runChannelRead(ctx, deps, unpaired);
+    const read = await runChannelRead(ctx, deps, unpaired, options);
     if (isRouteResult(read)) return read;
     const fields: Record<string, unknown> = { ...(await project(read, ctx)) };
     const defined = Object.fromEntries(
@@ -1186,6 +1198,8 @@ export const handleCodingRuntimeMemories = runChannelProjection(
     if (unavailable) return { memories: [], unavailable: true as const };
     return { memories, ...(partial ? { partial: true as const } : {}) };
   },
+  // The disclosure polls while it is shown, also for a finished run: a passive read.
+  { passive: true },
 );
 
 /**
