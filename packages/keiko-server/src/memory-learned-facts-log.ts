@@ -49,6 +49,12 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
     // novelty and the write settle them; memory.learn.settled counts what was stored.
     decisionCandidateCount: { type: "integer", dataClass: "count", required: true },
     reasonCandidateCount: { type: "integer", dataClass: "count", required: true },
+    // How the model labelled each item's subject (#4698): the label is only a hint that the
+    // person's own words decide on, so a lab can see when the model mislabels first-person items.
+    subjectSelfCount: { type: "integer", dataClass: "count", required: true },
+    subjectTeamCount: { type: "integer", dataClass: "count", required: true },
+    subjectOtherCount: { type: "integer", dataClass: "count", required: true },
+    subjectUnclearCount: { type: "integer", dataClass: "count", required: true },
   },
   proofIds: ["memory.learn.extraction.line"],
 });
@@ -63,6 +69,10 @@ export function logLearnedExtraction(
     readonly schemaPath: (typeof MEMORY_LEARN_SCHEMA_PATHS)[number];
     readonly decisionCandidateCount: number;
     readonly reasonCandidateCount: number;
+    readonly subjectSelfCount: number;
+    readonly subjectTeamCount: number;
+    readonly subjectOtherCount: number;
+    readonly subjectUnclearCount: number;
   },
   correlationId: string,
 ): void {

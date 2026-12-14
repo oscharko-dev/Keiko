@@ -48428,6 +48428,26 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      subjectSelfCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      subjectTeamCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      subjectOtherCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      subjectUnclearCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
     },
     causal: "none",
     lifecycle: "state",

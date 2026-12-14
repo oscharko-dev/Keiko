@@ -572,7 +572,29 @@ describe("extractSalientMemories", () => {
       rawItemCount: 1,
       acceptedCount: 1,
       knownFactCount: 1,
+      subjectLabels: { self: 1, team: 0, other: 0, unclear: 0 },
     });
+  });
+
+  it("counts the model's subject labels as closed values, an unknown label as unclear", async () => {
+    const { deps, diagnostics } = harness(
+      reply(
+        { ...fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen"), about: "other" },
+        { ...fact("Nutzt Vim", "Ich nutze Vim"), about: " Team " },
+        { ...fact("Wohnt in Bonn", "Ich wohne in Bonn"), about: "the user's wife" },
+      ),
+    );
+    await extractSalientMemories(
+      input("Ich bevorzuge Tabellen. Ich nutze Vim. Ich wohne in Bonn."),
+      deps,
+    );
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "extraction-summary",
+        rawItemCount: 3,
+        subjectLabels: { self: 0, team: 1, other: 1, unclear: 1 },
+      }),
+    );
   });
 
   describe("a preference the person states when the model returns none", () => {
@@ -589,6 +611,7 @@ describe("extractSalientMemories", () => {
         acceptedCount: 0,
         knownFactCount: 0,
         statedPreferenceCount: 1,
+        subjectLabels: { self: 0, team: 0, other: 0, unclear: 0 },
       });
     });
 
@@ -610,6 +633,7 @@ describe("extractSalientMemories", () => {
         rawItemCount: 1,
         acceptedCount: 1,
         knownFactCount: 0,
+        subjectLabels: { self: 1, team: 0, other: 0, unclear: 0 },
       });
     });
 

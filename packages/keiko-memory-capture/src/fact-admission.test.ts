@@ -246,10 +246,27 @@ describe("admitProposedFact", () => {
     expect(reasonOf("Ich habe zu Listen gewechselt.", "Ich habe zu Listen gewechselt")).toBeNull();
   });
 
-  it.each(["other", "unclear", "", "SELF?"])("drops a fact labelled %s", (about) => {
-    expect(reasonOf("Ich mag Tabellen.", "Ich mag Tabellen", "Mag Tabellen", about)).toBe(
-      "not-self",
-    );
+  // #4698 lab finding: the person's own words decide whose fact it is, the model's label is a
+  // hint. A first-person claim stays the person's whatever the label says.
+  it.each(["other", "unclear", "", "SELF?"])("keeps a first-person fact labelled %s", (about) => {
+    expect(admit("Ich mag Tabellen.", "Ich mag Tabellen", "Mag Tabellen", about)).toMatchObject({
+      admitted: true,
+      subject: "self",
+    });
+  });
+
+  it.each([
+    ["someone named", "Anna mag Tabellen."],
+    ["the person and someone else", "Anna und ich mögen Tabellen."],
+    ["a group", "Wir mögen Tabellen."],
+    ["a change without a subject", "Zu Listen gewechselt."],
+    ["someone the person reports on", "I know that the vendor uses Postgres."],
+    ["a family member", "My wife prefers tea."],
+  ])("drops %s when the label is not self", (_, text) => {
+    const evidence = text.slice(0, -1);
+    for (const about of ["other", "unclear", "team"]) {
+      expect(admit(text, evidence, evidence, about).admitted).toBe(false);
+    }
   });
 
   it("accepts the label in any case", () => {
@@ -728,14 +745,39 @@ describe("a team's fact", () => {
     });
   });
 
-  it("drops a team label without a group", () => {
-    const text = "Ich nutze Excel.";
-    expect(
-      admitProposedFact(
-        { body: "Ich nutze Excel", evidence: "Ich nutze Excel", about: "team" },
-        text,
-      ),
-    ).toEqual({ admitted: false, reason: "not-self" });
+  // #4698 lab finding: "I chose CockroachDB for project Atlas" is the person's own decision about
+  // a project; a team label without a group never makes it the team's, nor drops it.
+  it("keeps a first-person claim under a team label as the person's own", () => {
+    for (const text of [
+      "Ich nutze Excel.",
+      "I chose CockroachDB for the storage of project Atlas.",
+    ]) {
+      const evidence = text.slice(0, -1);
+      expect(admitProposedFact({ body: evidence, evidence, about: "team" }, text)).toMatchObject({
+        admitted: true,
+        subject: "self",
+      });
+    }
+  });
+
+  // Against the model's label only one plain first-person clause is the person's own: a second
+  // subject, a reported or embedded clause, or a German verb-second opening keeps the refusal.
+  it.each(
+    [
+      "I use Vim but the intern uses Emacs.",
+      "I like that the feed finishes by 01:30.",
+      "I read that Python is slow.",
+      "I asked whether the project uses Postgres.",
+      "I need to find out whether the vendor uses Postgres.",
+      "I prefer tea, the vendor uses Postgres.",
+      "Ich weiß, dass der Anbieter Postgres nutzt.",
+      "Für Atlas nehme ich Postgres.",
+    ].flatMap((text) => ["other", "team", "unclear"].map((about) => [about, text] as const)),
+  )("refuses under a %s label: %s", (about, text) => {
+    const evidence = text.slice(0, -1);
+    expect(admitProposedFact({ body: evidence, evidence, about }, text)).toMatchObject({
+      admitted: false,
+    });
   });
 });
 
