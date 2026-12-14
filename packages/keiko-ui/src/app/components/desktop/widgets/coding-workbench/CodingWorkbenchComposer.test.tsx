@@ -422,6 +422,8 @@ describe("Coding Workbench composer", () => {
         boundPodId: undefined,
         loading: false,
         failed: false,
+        podsLoading: false,
+        podsFailed: false,
         onServersChange: vi.fn(),
         onPodChange: vi.fn(),
         onOpen: vi.fn(),

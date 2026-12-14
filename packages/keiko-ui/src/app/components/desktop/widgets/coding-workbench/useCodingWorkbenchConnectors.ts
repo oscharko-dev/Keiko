@@ -86,13 +86,13 @@ function useJiraAdministration(
   jiraPodId: string | undefined,
 ): readonly [boolean, (podId: string | undefined) => void] {
   const [administrationPodId, setAdministrationPodId] = useState<string>();
-  // The grant goes with its Pod pick, and also once a read proves the Pod is not usable: a failed
-  // read, or a list that shows it not ready. Unlike the Pod pick it is never kept through such a
-  // proof, because the menu cannot show it switched on there and administration must never come
-  // back unseen. A list still loading has proven nothing, so a grant filled from a recovered run
-  // waits for it (#4698).
-  const proven = !list.loading;
-  const usable = !list.failed && list.pods.some((pod) => pod.id === jiraPodId && pod.ready);
+  // The grant goes with its Pod pick, and also once a Jira read list without failure proves the
+  // Pod is not usable (not listed, or listed not ready): then the menu cannot show it switched on,
+  // and administration must never come back unseen. A list that loads or failed has proven nothing,
+  // so the grant is kept and stays shown and removable, the same rule as the Pod pick and the Chat
+  // grant (#4698 lab audit).
+  const proven = !list.loading && !list.failed;
+  const usable = list.pods.some((pod) => pod.id === jiraPodId && pod.ready);
   useEffect(() => {
     if (administrationPodId === undefined) return;
     if (administrationPodId !== jiraPodId || (proven && !usable)) setAdministrationPodId(undefined);
@@ -115,6 +115,18 @@ function useJiraRunSelection(list: typeof listAtlassianConnectors): {
     jiraPodId,
   );
   return { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked };
+}
+
+/** Switching the grant off always goes; switching it on follows the one pick rule (#4698). */
+function administrationChange(
+  list: PodList,
+  jiraPodId: string | undefined,
+  setAdministrationPodId: (podId: string | undefined) => void,
+): (enabled: boolean) => void {
+  return (enabled) => {
+    if (!enabled) setAdministrationPodId(undefined);
+    else if (admitsNewPick(list, jiraPodId ?? null)) setAdministrationPodId(jiraPodId);
+  };
 }
 
 /** The Pod a frozen selection granted Jira administration for, if it did. */
@@ -162,6 +174,7 @@ export type CodingWorkbenchConnectors = Pick<
   | "onJiraAdministrationChange"
   | "loading"
   | "failed"
+  | "podsLoading"
   | "podsFailed"
   | "onRetryPods"
   | "onServersChange"
@@ -207,10 +220,10 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       github: github.menu,
       knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
       jiraAdministrationEnabled,
-      onJiraAdministrationChange: (enabled) =>
-        setAdministrationPodId(enabled ? jiraPodId : undefined),
+      onJiraAdministrationChange: administrationChange(catalog, jiraPodId, setAdministrationPodId),
       loading: servers.loading || catalog.loading,
       failed: servers.failed || catalog.failed,
+      podsLoading: catalog.loading,
       podsFailed: catalog.failed,
       onRetryPods: catalog.reload,
       onServersChange: (selection) => setMcpServers(selection ?? undefined),

@@ -21,7 +21,7 @@ import { usePodChoices } from "./useJiraPodChoices";
 import { jiraConnectorFailureCode, jiraFailureCode } from "./jiraFailureText";
 import { useMcpServerChoices } from "./useMcpServerChoices";
 import { beginChatConnectorEvidence } from "./chat-connector-evidence";
-import { admitsNewPick } from "./podPickAdmission";
+import { admitsNewPick, type PickableList } from "./podPickAdmission";
 
 export interface ChatConnectorsControlProps {
   readonly chat: Chat;
@@ -167,7 +167,7 @@ function useCanonicalChatRefresh(publication: ChatPublication): void {
 
 function connectorFeedback(
   servers: Pick<ReturnType<typeof useMcpServerChoices>, "loading" | "failed">,
-  pods: Pick<ReturnType<typeof usePodChoices>, "loading" | "failed">,
+  pods: Pick<ReturnType<typeof usePodChoices>, "loading" | "failed" | "reload">,
   patch: {
     readonly busy: boolean;
     readonly failed: boolean;
@@ -178,9 +178,16 @@ function connectorFeedback(
   readonly busy: boolean;
   readonly failed: boolean;
   readonly failureCode: string | undefined;
+  readonly podsLoading: boolean;
+  readonly podsFailed: boolean;
+  readonly onRetryPods: () => void;
 } {
   return {
     loading: servers.loading || pods.loading,
+    // The Jira rows and grant read the Jira list's own state (#4698 lab audit).
+    podsLoading: pods.loading,
+    podsFailed: pods.failed,
+    onRetryPods: pods.reload,
     busy: patch.busy,
     failed: patch.failed || servers.failed || pods.failed,
     // Only the change's own refusal names a code; a list that did not load keeps the general text.
@@ -203,6 +210,18 @@ function gitHubMenu(
       if (admitsNewPick({ failed: catalog.failed, pods }, githubPodId)) submit({ githubPodId });
     },
     onRetry: catalog.reload,
+  };
+}
+
+// Switching the grant off always goes; switching it on follows the one pick rule (#4698).
+function administrationChange(
+  pods: PickableList,
+  podId: string | null,
+  submit: (patch: UpdateChatInput) => void,
+): (enabled: boolean) => void {
+  return (jiraAdministrationEnabled) => {
+    if (!jiraAdministrationEnabled || admitsNewPick(pods, podId))
+      submit({ jiraAdministrationEnabled });
   };
 }
 
@@ -229,12 +248,12 @@ export function ChatConnectorsControl({
       boundPodId={chat.jiraPodBinding?.podId}
       github={gitHubMenu(github, chat.githubPodBinding?.podId, patch.submit)}
       jiraAdministrationEnabled={chat.jiraAdministrationEnabled === true}
-      onJiraAdministrationChange={(jiraAdministrationEnabled) =>
-        patch.submit({ jiraAdministrationEnabled })
-      }
+      onJiraAdministrationChange={administrationChange(
+        pods,
+        chat.jiraPodBinding?.podId ?? null,
+        patch.submit,
+      )}
       {...connectorFeedback(servers, pods, patch)}
-      podsFailed={pods.failed}
-      onRetryPods={pods.reload}
       mode={{
         value: selectedChatToolMode(chat),
         ceiling: chat.toolModeCeiling ?? CHAT_TOOL_DEFAULT_MODE,

@@ -151,7 +151,9 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(result.current.connectorScopes).toBeUndefined();
   });
 
-  it("drops administration after a failed Pod refresh and starts a new window without a selection", async () => {
+  // Coordinator decision (#4698 lab audit): a failed read proves nothing about the Pod, in a run as
+  // in a Chat, so the grant is kept, shown and removable, like the Pod pick.
+  it("keeps administration through a failed Pod refresh and starts a new window without a selection", async () => {
     const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
     const first = renderHook(() => useCodingWorkbenchConnectors(list));
     await waitFor(() => expect(first.result.current.menu.pods).toHaveLength(1));
@@ -161,11 +163,12 @@ describe("the Jira Pod the person picks for the next run", () => {
     list.mockRejectedValueOnce(new Error("Synthetic listing unavailable"));
     act(() => first.result.current.menu.onOpen?.());
     await waitFor(() => expect(first.result.current.menu.failed).toBe(true));
-    expect(first.result.current.connectorScopes).toBeUndefined();
+    expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+    expect(first.result.current.menu.jiraAdministrationEnabled).toBe(true);
     expect(first.result.current.jiraPodId).toBe(READY_POD);
     act(() => first.result.current.menu.onOpen?.());
     await waitFor(() => expect(first.result.current.menu.loading).toBe(false));
-    expect(first.result.current.connectorScopes).toBeUndefined();
+    expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     first.unmount();
     const next = renderHook(() => useCodingWorkbenchConnectors(list));
     await waitFor(() => expect(next.result.current.menu.pods).toHaveLength(1));
@@ -259,7 +262,7 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(result.current.jiraPodId).toBeUndefined();
   });
 
-  it("keeps a grant dropped by a failed read off once the list is ready again", async () => {
+  it("keeps a grant through a failed read, removable, and refuses a new grant from that read", async () => {
     const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
     await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
@@ -268,10 +271,17 @@ describe("the Jira Pod the person picks for the next run", () => {
     list.mockRejectedValueOnce(new Error("Synthetic listing unavailable"));
     act(() => result.current.menu.onOpen?.());
     await waitFor(() => expect(result.current.menu.failed).toBe(true));
+    expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+    act(() => result.current.menu.onJiraAdministrationChange?.(false));
+    expect(result.current.connectorScopes).toBeUndefined();
+    // Switching it on again needs a read without failure (admitsNewPick).
+    act(() => result.current.menu.onJiraAdministrationChange?.(true));
+    expect(result.current.connectorScopes).toBeUndefined();
     act(() => result.current.menu.onOpen?.());
     await waitFor(() => expect(result.current.menu.failed).toBe(false));
+    act(() => result.current.menu.onJiraAdministrationChange?.(true));
     expect(result.current.jiraPodId).toBe(READY_POD);
-    expect(result.current.connectorScopes).toBeUndefined();
+    expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
   });
 
   it("drops a pick that a list read without failure no longer names", async () => {

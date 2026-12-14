@@ -453,6 +453,36 @@ describe("ChatConnectorsControl", () => {
     await waitFor(() => expect(within(panel).getByRole("switch", { name: /wiki/ })).toBeEnabled());
   });
 
+  // #4698 lab audit: a refused change never locks the Jira grant; the next attempt goes through.
+  it("lets the Jira grant be tried again after a refused change", async () => {
+    const user = userEvent.setup();
+    const persist = vi
+      .fn<typeof updateGroundingScopes>()
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "synthetic", 500))
+      .mockResolvedValue(CHAT);
+    render(
+      <ChatConnectorsControl
+        chat={{ ...CHAT, jiraPodBinding: binding("pod-one") }}
+        onChatChanged={vi.fn()}
+        list={list}
+        persist={persist}
+      />,
+    );
+    const panel = await open(user);
+    const grant = (): HTMLElement =>
+      within(panel).getByRole("switch", { name: "Administer the Jira instance" });
+    await user.click(grant());
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Not saved. Try again.");
+    await waitFor(() => expect(grant()).toBeEnabled());
+    await user.click(grant());
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { jiraAdministrationEnabled: true },
+      expect.any(Function),
+    );
+  });
+
   // #4355: a refused Jira Pod binding carries a closed code, and the sentence says what to do.
   it.each([
     ["JIRA_POD_VERIFICATION_REQUIRED", "The Jira connection is not ready."],

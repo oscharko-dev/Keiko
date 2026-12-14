@@ -34,6 +34,8 @@ function props(overrides: Partial<ConnectorsMenuProps> = {}): ConnectorsMenuProp
     loading: false,
     busy: false,
     failed: false,
+    podsLoading: false,
+    podsFailed: false,
     onServersChange: vi.fn(),
     onPodChange: vi.fn(),
     ...overrides,
@@ -249,7 +251,9 @@ describe("ConnectorsMenu", () => {
     const panel = await openMenu(user);
     expect(within(panel).getByText("No MCP servers set up")).toBeVisible();
     expect(within(panel).getByText("No Jira Pods yet")).toBeVisible();
-    rerender(<ConnectorsMenu {...props({ servers: [], pods: [], loading: true })} />);
+    rerender(
+      <ConnectorsMenu {...props({ servers: [], pods: [], loading: true, podsLoading: true })} />,
+    );
     expect(screen.queryByText("No MCP servers set up")).toBeNull();
     expect(screen.queryByText("No Jira Pods yet")).toBeNull();
     expect(screen.getByRole("region", { name: "Connectors" })).toHaveAttribute("aria-busy", "true");
@@ -302,7 +306,13 @@ describe("ConnectorsMenu", () => {
     // #4698 review: a held pick is shown, as pending, during the first read too, and stays removable.
     rerender(
       <ConnectorsMenu
-        {...props({ onPodChange, pods: [], boundPodId: "deleted-pod", loading: true })}
+        {...props({
+          onPodChange,
+          pods: [],
+          boundPodId: "deleted-pod",
+          loading: true,
+          podsLoading: true,
+        })}
       />,
     );
     const pending = screen.getByRole("switch", { name: /Current Pod unavailable/ });
@@ -748,6 +758,7 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
           pods: [],
           boundPodId: "pod-one",
           loading: true,
+          podsLoading: true,
           jiraAdministrationEnabled: true,
           onJiraAdministrationChange,
         })}
@@ -850,5 +861,49 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     rerender(view());
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     expect(outside).toHaveFocus();
+  });
+  // #4698 lab audit: the Jira rows and the grant read the Jira list's own state only.
+  it("keeps the Jira grant usable after a refused change and while only the MCP list fails", async () => {
+    const user = userEvent.setup();
+    const onJiraAdministrationChange = vi.fn();
+    const menu = (overrides: Partial<ConnectorsMenuProps>): ReactNode => (
+      <ConnectorsMenu
+        {...props({ boundPodId: "pod-one", onJiraAdministrationChange, ...overrides })}
+      />
+    );
+    // A refused change (failed) with a ready Pod: the grant can still be switched on.
+    const { rerender } = render(menu({ failed: true, jiraAdministrationEnabled: false }));
+    const panel = await openMenu(user);
+    const grant = (): HTMLElement =>
+      within(panel).getByRole("switch", { name: /Administer the Jira instance/ });
+    expect(grant()).toBeEnabled();
+    await user.click(grant());
+    expect(onJiraAdministrationChange).toHaveBeenLastCalledWith(true);
+    // The MCP list failed, the Jira list shows the Pod not ready: a saved grant shows off.
+    rerender(
+      menu({
+        failed: true,
+        pods: [{ id: "pod-one", name: "Lab Jira", ready: false }],
+        jiraAdministrationEnabled: true,
+      }),
+    );
+    expect(grant()).not.toBeChecked();
+    expect(grant()).toBeDisabled();
+  });
+
+  it("shows Checking… on a held Jira row only while the Jira list loads", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ConnectorsMenu {...props({ pods: [], boundPodId: "pod-one", loading: true })} />,
+    );
+    const panel = await openMenu(user);
+    const row = within(panel).getByRole("switch", { name: /Current Pod unavailable/ });
+    expect(row).not.toHaveTextContent("Checking…");
+    rerender(
+      <ConnectorsMenu
+        {...props({ pods: [], boundPodId: "pod-one", loading: true, podsLoading: true })}
+      />,
+    );
+    expect(row).toHaveTextContent("Checking…");
   });
 });

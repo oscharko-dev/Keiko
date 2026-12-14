@@ -9,6 +9,7 @@ import type { McpServerChoice } from "./useMcpServerChoices";
 import type { PodChoice } from "./useJiraPodChoices";
 import { jiraFailureKey } from "./jiraFailureText";
 import { useFocusFallback } from "./useFocusFallback";
+import { admitsNewPick } from "./podPickAdmission";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -72,8 +73,13 @@ export interface ConnectorsMenuProps {
   readonly loading: boolean;
   readonly busy: boolean;
   readonly failed: boolean;
+  /**
+   * The Jira Pod list's own state, never combined with the MCP list or a refused change: the Jira
+   * rows and the administration grant read only these (#4698 lab audit).
+   */
+  readonly podsLoading: boolean;
   /** The Jira Pod list could not be read: nothing new can be picked there, a pick stays removable. */
-  readonly podsFailed?: boolean | undefined;
+  readonly podsFailed: boolean;
   /** Reads the Jira Pod list again after a failed read. */
   readonly onRetryPods?: (() => void) | undefined;
   /** The closed code of the failed change, when it came with one: it decides the sentence. */
@@ -221,11 +227,10 @@ type PodSectionProps = Pick<
   ConnectorsMenuProps,
   | "pods"
   | "boundPodId"
-  | "loading"
   | "busy"
-  | "failed"
   | "onPodChange"
   | "onManagePods"
+  | "podsLoading"
   | "podsFailed"
   | "onRetryPods"
   | "jiraAdministrationEnabled"
@@ -366,7 +371,7 @@ function PodSection(props: PodSectionProps): ReactNode {
       <PodSwitches
         pods={props.pods}
         boundPodId={props.boundPodId}
-        loading={props.loading}
+        loading={props.podsLoading}
         busy={props.busy}
         failed={props.podsFailed}
         unavailableLabel={t("chat.jira.podUnavailable")}
@@ -582,22 +587,25 @@ function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   const t = useTranslate();
   const helpId = useId();
   if (props.boundPodId === undefined || props.onJiraAdministrationChange === undefined) return null;
-  const ready = props.pods.some((pod) => pod.id === props.boundPodId && pod.ready);
-  // A held grant is shown as it goes with the next start and can be switched off while the list
-  // loads or after a failed read, which prove nothing about the Pod (#4698 review); only a read list
-  // that shows the Pod not ready proves the grant unusable. Switching it on needs a read list
-  // without failure that shows the Pod ready.
+  const boundPodId = props.boundPodId;
+  const ready = props.pods.some((pod) => pod.id === boundPodId && pod.ready);
+  // A held grant is shown as it goes with the next start and can be switched off while the Jira
+  // list loads or after its failed read, which prove nothing about the Pod (#4698 review); only a
+  // Jira read list that shows the Pod not ready proves the grant unusable. Switching it on follows
+  // the one pick rule (`admitsNewPick`) on a list that is not loading.
   const granted =
-    props.jiraAdministrationEnabled === true && (ready || props.loading || props.failed);
+    props.jiraAdministrationEnabled === true && (ready || props.podsLoading || props.podsFailed);
+  const canSwitchOn =
+    !props.podsLoading && admitsNewPick({ failed: props.podsFailed, pods: props.pods }, boundPodId);
   return (
     <>
       <SwitchRow
         label={t("chat.connectors.jiraAdministration")}
         checked={granted}
-        disabled={props.busy || (!granted && (props.loading || props.failed || !ready))}
+        disabled={props.busy || (!granted && !canSwitchOn)}
         describedBy={helpId}
         onToggle={(next) => {
-          props.onJiraAdministrationChange?.(next);
+          if (!next || canSwitchOn) props.onJiraAdministrationChange?.(next);
         }}
       />
       <p id={helpId} className={styles.cmpEmpty}>
