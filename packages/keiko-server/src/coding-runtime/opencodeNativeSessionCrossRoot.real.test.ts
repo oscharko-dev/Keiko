@@ -18,7 +18,6 @@ import {
 import { createCodingSessionContinuity } from "./codingSessionContinuity.js";
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   bindContinuedSession,
   continuationWorkspaceKey,
@@ -36,6 +35,7 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import { realBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of a governed continuation into a new managed workspace (#3903 AC4, #3902
@@ -367,7 +367,7 @@ function context(
   return {
     service: createCodingSessionContinuity({ store: world.store, taskOfRun: () => TASK_ID }),
     workspaceId,
-    runtimeVersion: OPENCODE_PINNED_VERSION,
+    runtimeVersion: realBinaryOpenCodeIdentity().version,
     maxInputTokens: 24_000,
     activityLog: { write: (event) => void events.push(event) },
     ...(source === undefined ? {} : { forkSource: source }),

@@ -11,6 +11,11 @@ name: Coding runtime packages
 # checks each against its pin and against the approvals compiled into this commit before npm sees it,
 # and accepts a version npm already holds only with the pinned integrity.
 #
+# A signed runtime version (an owner-signed newer OpenCode) is verified under the Keiko release that
+# qualified and packed it: its reviewed shippingCommit, which must lie in dev's history, is checked
+# out and built beside this checkout, and the publisher runs that build's verifier. The register,
+# OIDC and the trusted keys stay this dev commit's.
+#
 # The npm Trusted Publisher of every package is bound to this file and the npm-runtime-publish
 # environment, whose deployment branch policy admits dev only. No registry token exists.
 on:
@@ -47,6 +52,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The publisher proves a signed version's shipping commit is an ancestor of this commit.
+          fetch-depth: 0
       - name: Verify checked-out commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -62,6 +69,21 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build workspace packages for the verifier
         run: npm run build:packages
+      - name: Build the shipping release of a signed runtime version
+        env:
+          RUNTIME_VERSION: ${{ inputs.version }}
+        run: |
+          case "$RUNTIME_VERSION" in
+            *[!0-9.]* | "") echo "runtime version must be x.y.z" >&2; exit 1 ;;
+            *) ;;
+          esac
+          commit="$(node scripts/publish-coding-runtime-npm-packages.mjs --shipping-commit "$RUNTIME_VERSION")"
+          if [ -n "$commit" ]; then
+            git worktree add --detach .coding-runtime-shipping "$commit"
+            cd .coding-runtime-shipping
+            npm ci --ignore-scripts
+            npm run build:packages
+          fi
       - name: Download the reviewed tarballs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,4 +101,8 @@ jobs:
         # and the publisher refuses to run without it.
         env:
           RUNTIME_VERSION: ${{ inputs.version }}
-        run: node scripts/publish-coding-runtime-npm-packages.mjs "$RUNTIME_VERSION" .coding-runtime-release
+        run: |
+          if [ -d .coding-runtime-shipping ]; then
+            set -- --shipping-root .coding-runtime-shipping
+          fi
+          node scripts/publish-coding-runtime-npm-packages.mjs "$RUNTIME_VERSION" .coding-runtime-release "$@"

@@ -29,13 +29,13 @@ import {
   type OpenCodeRipgrepResolution,
 } from "./opencodeRipgrepLaunch.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import { RIPGREP_RUNTIME_MANIFEST } from "./ripgrepRuntime.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof that the pinned OpenCode finds ripgrep OFFLINE and only where Keiko puts
@@ -445,7 +445,7 @@ async function withRun(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     await body({ fixture, gateway: stubs.gateway, client, sessionId: session.id }, launched);

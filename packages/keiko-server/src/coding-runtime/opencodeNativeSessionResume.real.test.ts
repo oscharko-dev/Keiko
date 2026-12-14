@@ -41,7 +41,7 @@ import {
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { projectOpenCodeV2ProtocolSurface } from "./opencodeProtocolSurface.js";
-import { OPENCODE_PINNED_VERSION, openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import { createCodingSessionContinuity } from "./codingSessionContinuity.js";
 import {
   bindContinuedSession,
@@ -67,6 +67,7 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
+import { realBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of native session continuity (S02, S03, #3904, ADR-0137 D10). The pinned
@@ -81,7 +82,8 @@ import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
  * namespace gateway wrapper is used, while the unqualified native Linux profile stays refused.
  * On Windows it selects the mapped profile too, and the runtime starts without a wrapper.
  */
-const RUNTIME_VERSION = process.env.KEIKO_OPENCODE_REAL_VERSION ?? OPENCODE_PINNED_VERSION;
+const RUNTIME_VERSION =
+  process.env.KEIKO_OPENCODE_REAL_VERSION ?? realBinaryOpenCodeIdentity().version;
 const TOOL_PROFILE = fixtureToolProfile();
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;

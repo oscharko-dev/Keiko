@@ -441,6 +441,7 @@ describe("the reviewed package the bytes come from", () => {
       name: "@oscharko-dev/keiko-coding-runtime-win32-x64",
       opencodeVersion: "9.9.9",
       provenance,
+      ...(provenance === "signed" ? { shippingCommit: "b".repeat(40) } : {}),
       tarball: `oscharko-dev-keiko-coding-runtime-win32-x64-${version}.tgz`,
       sizeBytes: 10,
       sha256: "a".repeat(64),

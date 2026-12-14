@@ -81,8 +81,14 @@ The owner's steps:
    second, separate checkout of the Keiko version that installations run (its release tag), built
    with `npm ci && npm run build:packages`, run the real-binary suites of section 2, step 4 with
    `KEIKO_OPENCODE_REAL_BINARY` and `KEIKO_OPENCODE_REAL_RESOURCE_ROOT` pointing at the new
-   payload and **no** write flag: the shipping build's own fixtures, launch profile, hooks, tool
-   semantics, persistence guard and retention contract then judge the new binary. An unchanged HTTP
+   payload and **no** write flag, and supply the candidate's identity, the same values `sign` takes
+   below: `KEIKO_OPENCODE_REAL_CANDIDATE_VERSION`, `KEIKO_OPENCODE_REAL_CANDIDATE_COMMIT` and
+   `KEIKO_OPENCODE_REAL_CANDIDATE_RAW_SCHEMA_SHA256`. The suites refuse a partial identity or a
+   version that is not newer than the pin, and before any check they prove that the binary
+   reports exactly that version and serves the pin's protocol surface
+   (`src/test-support/opencode-real-binary-identity.ts`). The candidate is then mapped onto the
+   pin's contracts as a signed approval maps it, so the shipping build's own fixtures, launch
+   profile, hooks, tool semantics, persistence guard and retention contract judge the new binary. An unchanged HTTP
    digest does not prove any of those; a new SQLite table, for example, keeps the digest and is
    still refused by the shipping retention guard. Every suite must pass unchanged. A release that
    needs a Keiko adapter, fixture or persistence change is not a signed update: it takes the
@@ -107,8 +113,13 @@ The owner's steps:
    [the release publish workflow](../release/release-publish-workflow.md) (register entry, prerelease assets,
    `coding-runtime-publish.yml`), whose publisher repeats that admission on the exact tarball it
    submits; an approval that does not hold, or a payload that does not verify under it, refuses
-   the publication. The register entry names the signed release as its `opencodeVersion` and records
-   `"provenance": "signed"`; the publisher refuses an entry whose provenance differs from what the
+   the publication. The register entry names the signed release as its `opencodeVersion`, records
+   `"provenance": "signed"` and names the commit of this shipping checkout as `shippingCommit` (all
+   targets of one version share it). `coding-runtime-publish.yml` still runs on `dev` with its OIDC
+   authority, but checks out and builds that commit beside `dev` and runs its verifier, so the
+   package is judged under the contract it was qualified for even after `dev` moved its pin; the
+   commit must be an unmodified, reviewed ancestor of `dev`, and the signing key must still be
+   trusted by `dev` (a key `dev` dropped publishes nothing); the publisher refuses an entry whose provenance differs from what the
    receipt proves (a `signedApproval` or none), and the
    shipping checkout must be built (`npm run build:packages`) before packing, because the admission
    runs from its build. Root `optionalDependencies` never pin a signed package: a release pins only

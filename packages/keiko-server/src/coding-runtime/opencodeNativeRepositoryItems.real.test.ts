@@ -60,7 +60,6 @@ import {
 import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
 import { createRemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
@@ -72,6 +71,7 @@ import type {
   SecureWorkspaceTextReadResult,
 } from "./secureWorkspaceTextRead.js";
 import type { SecureWorkspaceNativeDirEntry } from "./secureWorkspaceTextReadProtocol.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of the repository items a native run admits (#3903, ADR-0137, parity rows
@@ -680,7 +680,7 @@ async function withRun(options: RunOptions, body: (run: Run) => Promise<void>): 
   try {
     const endpoint = await childEndpoint(started.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: started.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     const events: string[] = [];

@@ -23,6 +23,7 @@ function entry(name, version, opencodeVersion, provenance = "compiled") {
     sizeBytes: 1,
     sha256: "a".repeat(64),
     integrity: `sha512-${"A".repeat(86)}==`,
+    ...(provenance === "signed" ? { shippingCommit: "b".repeat(40) } : {}),
   };
 }
 

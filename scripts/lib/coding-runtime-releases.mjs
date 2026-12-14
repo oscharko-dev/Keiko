@@ -8,11 +8,14 @@ const CODING_RUNTIME_PACKAGE_PREFIX = "@oscharko-dev/keiko-coding-runtime-";
 const VERSION = /^\d+\.\d+\.\d+$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/u;
+const COMMIT = /^[a-f0-9]{40}$/u;
 /**
  * How a reviewed package's OpenCode is approved: `compiled` carries the pin its Keiko build compiled
  * in; `signed` carries a newer release admitted by an owner-signed approval qualified against an
  * earlier pin (docs/coding-runtime/opencode-upgrade.md). The publisher checks it against the
- * package's receipt, and a Keiko release selects only `compiled` packages.
+ * package's receipt, and a Keiko release selects only `compiled` packages. A `signed` entry also
+ * names `shippingCommit`, the Keiko release commit whose build qualified, signed and packed it: the
+ * publisher verifies it under that build's contract, not under the pin `dev` compiles by then.
  */
 export const CODING_RUNTIME_PROVENANCES = Object.freeze(["compiled", "signed"]);
 
@@ -25,15 +28,36 @@ function hasPinnedBytes(entry) {
   );
 }
 
+/** A known provenance; a signed one names its shipping commit, a compiled one none. */
+function hasProvenance(entry) {
+  if (!CODING_RUNTIME_PROVENANCES.includes(entry.provenance)) return false;
+  return entry.provenance === "signed"
+    ? COMMIT.test(entry.shippingCommit ?? "")
+    : entry.shippingCommit === undefined;
+}
+
 function checkedEntry(target, entry, version) {
   const valid =
     typeof entry?.name === "string" &&
     entry.tarball === `${entry.name.slice(1).replace("/", "-")}-${version}.tgz` &&
     hasPinnedBytes(entry) &&
     VERSION.test(entry.opencodeVersion ?? "") &&
-    CODING_RUNTIME_PROVENANCES.includes(entry.provenance);
+    hasProvenance(entry);
   if (!valid) throw new TypeError(`reviewed ${target} entry for ${version} is malformed`);
   return { target, ...entry };
+}
+
+/**
+ * One version is packed by one checkout, so its entries share one provenance and, when signed, one
+ * shipping commit; a mixed version is a malformed register.
+ */
+function assertOnePackingBuild(entries, version) {
+  const builds = new Set(
+    entries.map((entry) => `${entry.provenance}:${entry.shippingCommit ?? ""}`),
+  );
+  if (builds.size !== 1) {
+    throw new TypeError(`reviewed entries for ${version} name more than one packing build`);
+  }
 }
 
 /** The reviewed pins of one version, by target; any other version or shape is refused. */
@@ -42,7 +66,9 @@ export function reviewedRelease(document, version) {
   const release = document?.schemaVersion === 1 ? document.releases?.[version] : undefined;
   const targets = Object.keys(release ?? {}).sort(compareStrings);
   if (targets.length === 0) throw new TypeError(`runtime version ${version} was never reviewed`);
-  return targets.map((target) => checkedEntry(target, release[target], version));
+  const entries = targets.map((target) => checkedEntry(target, release[target], version));
+  assertOnePackingBuild(entries, version);
+  return entries;
 }
 
 /**
