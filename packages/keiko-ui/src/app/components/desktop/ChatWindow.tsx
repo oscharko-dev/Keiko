@@ -96,7 +96,8 @@ import {
   expectedMarkdownSkillSelection,
   type ChatMarkdownSkill,
 } from "./hooks/useChatMarkdownSkill";
-import { MarkdownSkillControl } from "./skills/MarkdownSkillControl";
+import { MarkdownSkillControl, MarkdownSkillNotice } from "./skills/MarkdownSkillControl";
+import composerParts from "./composer/composerParts.module.css";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
 import {
@@ -106,6 +107,7 @@ import {
 } from "./model-speed/ModelSpeedIndicator";
 import { useChatModelProgress } from "./model-speed/useChatModelProgress";
 import { AnswerCopyButton } from "./AnswerCopyButton";
+import { StartCodingTaskButton } from "./codingTaskHandoff";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
 import {
@@ -250,6 +252,9 @@ import type {
 } from "@/lib/types";
 import { isConversationEligibleModel } from "@/lib/types";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
+
+// The model picker trigger: the global look plus the chip's own unbounded width.
+const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ChevronIcon = Icons.chevron;
@@ -1086,6 +1091,10 @@ function ChatBubbleFooterActions({
         }
         citationCeiling={groundedCitationCeiling(message.groundedAnswer)}
         grounded={message.groundedAnswer !== undefined}
+      />
+      <StartCodingTaskButton
+        text={answerReadingText(message)}
+        label={t("chat.answer.startCodingTask")}
       />
       {canCollapse ? (
         <button
@@ -2472,19 +2481,17 @@ function ComposerContextControls({
     <div className="cmp-bar-model">
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       <div
-        className={`cmp-model mono ui-tip${controlsNarrow ? " cmp-model-compact" : " cmp-pill-standard"}`}
+        className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
         data-tip={controlsNarrow ? compactModelTip : undefined}
       >
         <KeikoSelect
-          triggerClassName="cmp-model-select"
+          triggerClassName={MODEL_CHIP_SELECT_CLASS}
           value={selectValue}
           ariaLabel={t("chat.model.menuTitle")}
           ariaDescribedBy={selectDescribedBy}
           disabled={loading}
           placeholder={status ?? t("chat.model.menuTitle")}
-          leadingVisual={
-            <CubeIcon size={controlsNarrow ? 16 : 13} style={{ color: "var(--accent)" }} />
-          }
+          leadingVisual={<CubeIcon size={controlsNarrow ? 16 : 14} />}
           menuTitle={t("chat.model.menuTitle")}
           menuPlacement="up"
           attached={false}
@@ -2508,7 +2515,6 @@ function ComposerContextControls({
           }}
         />
       </div>
-      <ModelCheckNotice model={selectedModelCapability} />
       <ChatContextMeterContainer session={session} />
       <ChatSkillControl session={session} />
       <ComposerConnectorsControl session={session} />
@@ -2523,43 +2529,64 @@ function ModelCheckNotice({ model }: { readonly model: ModelCapability | undefin
   if (model === undefined) return null;
   if (model.conversationCheckPending === true)
     return (
-      <output className={styles.cmpModelCheck}>
+      <output className={composerParts.cmpComposerNotice}>
         {t("chat.model.checking", { model: model.id })}
       </output>
     );
   if (model.conversationReady !== false) return null;
   return (
-    <output className={`${styles.cmpModelCheck} ${styles.cmpModelCheckFailed}`}>
+    <output className={composerParts.cmpComposerNotice} data-state="danger">
       {t("chat.model.notReady", { model: model.id })}
     </output>
   );
 }
 
-function ComposerConnectorsControl({ session }: { readonly session: ChatSessionApi }): ReactNode {
-  const windows = useConnectorWindows();
+// A GitHub Pod needs a model that calls tools; the composer says so under the input.
+function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const chat = session.activeChat;
-  if (chat === undefined) return null;
+  if (chat?.githubPodBinding === undefined) return null;
   const model = session.models.find(({ id }) => id === session.selectedModel);
-  const githubUnavailable =
-    chat.githubPodBinding !== undefined &&
-    model !== undefined &&
-    (model.toolCalling !== true || !isToolCallingVerificationFresh(model.toolCallingVerification));
+  if (model === undefined) return null;
+  if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
+    return null;
+  return (
+    <output className={composerParts.cmpComposerNotice} data-state="failed">
+      {t("chat.connectors.githubModelUnavailable")}
+    </output>
+  );
+}
+
+// What the composer's controls have to say stands in one line each under the input, never in the
+// control bar, so the bar keeps its single row (the same rule the Coding Workbench follows).
+function ComposerControlNotices({
+  session,
+  selectedModelCapability,
+}: {
+  readonly session: ChatSessionApi;
+  readonly selectedModelCapability: ModelCapability | undefined;
+}): ReactNode {
   return (
     <>
-      <ChatConnectorsControl
-        key={chat.id}
-        chat={chat}
-        onChatChanged={session.replaceChat}
-        onManageServers={windows?.manageServers}
-        onManagePods={windows?.managePods}
-      />
-      {githubUnavailable ? (
-        <output className={styles.cmpModelCheck}>
-          {t("chat.connectors.githubModelUnavailable")}
-        </output>
-      ) : null}
+      <ModelCheckNotice model={selectedModelCapability} />
+      <GitHubModelNotice session={session} />
+      <MarkdownSkillNotice skill={session.markdownSkill} />
     </>
+  );
+}
+
+function ComposerConnectorsControl({ session }: { readonly session: ChatSessionApi }): ReactNode {
+  const windows = useConnectorWindows();
+  const chat = session.activeChat;
+  if (chat === undefined) return null;
+  return (
+    <ChatConnectorsControl
+      key={chat.id}
+      chat={chat}
+      onChatChanged={session.replaceChat}
+      onManageServers={windows?.manageServers}
+      onManagePods={windows?.managePods}
+    />
   );
 }
 
@@ -4325,9 +4352,14 @@ function ComposerCoreImpl({
                 attachments={pendingAttachments}
                 onRemove={removePendingAttachment}
               />
+              <ComposerControlNotices
+                session={session}
+                selectedModelCapability={selectedModelCapability}
+              />
               {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
               <AttachRejectionAlert
                 {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
+                className={composerParts.cmpComposerNotice}
               />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation

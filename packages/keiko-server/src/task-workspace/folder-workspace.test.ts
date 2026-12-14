@@ -100,6 +100,17 @@ afterEach(() => {
   rmSync(`${root}-original`, { recursive: true, force: true });
 });
 
+it("keeps the previous folder state when persisting a selection fails", () => {
+  const { service, instances, pointer } = fixture();
+  db.exec(`
+    CREATE TRIGGER reject_folder_selection BEFORE INSERT ON task_workspace_active_pointer
+    BEGIN SELECT RAISE(ABORT, 'Selection refused'); END;
+  `);
+  expect(() => service.selectFolder({ root, requestedBy: "test" })).toThrow(TaskWorkspaceError);
+  expect(pointer.get()).toBeUndefined();
+  expect(instances.listAll()).toEqual([]);
+});
+
 describe("folder workspace selection (owner decision 2026-10-30)", () => {
   it("binds an ordinary folder in place without a branch, a worktree or a HEAD", () => {
     const { service, instances } = fixture();

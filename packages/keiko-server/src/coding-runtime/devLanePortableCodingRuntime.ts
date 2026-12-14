@@ -4,8 +4,19 @@ import {
   type PortableSidecarTreeAttestation,
 } from "@oscharko-dev/keiko-security/portable-tree-attestation";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
+import type { OpenCodeRuntimeApprovalTrustedKey } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
@@ -21,12 +32,27 @@ import { productionUpdateFacts } from "../update-install-mode.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
-import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import {
+  OPENCODE_PINNED_VERSION,
+  forgetSignedOpenCodeRuntimes,
+  openCodeRuntimeVersionPin,
+  type OpenCodeRuntimeVersionPin,
+} from "./opencodeRuntimeVersions.js";
+import {
+  isNewerOpenCodeVersion,
+  npmLaneApprovalForPackage,
+  settleSignedRuntimeAdmission,
+  type OpenCodeRuntimeAdmissionRefusal,
+  type SignedRuntimePackageVerdict,
+} from "./opencodeRuntimeAdmission.js";
 import {
   NPM_LANE_RETIRED_EXECUTABLE_TREES,
   NPM_LANE_RUNTIME_APPROVALS,
   type NpmLaneRuntimeApproval,
+  type NpmLaneRuntimeSupervisorApproval,
+  type NpmLaneStepNodeApproval,
 } from "./npmLaneRuntimeApprovals.js";
+import { isRealDirectory, resolveStepNode } from "../editor/windowsStepNode.js";
 import { ripgrepBinaryName, ripgrepTargetKeyForPortableTarget } from "./ripgrepRuntime.js";
 import { SECURE_WORKSPACE_TEXT_READ_MAX_BYTES } from "./secureWorkspaceTextReadProtocol.js";
 import { OPEN_CODE_V2_PROTOCOL_SURFACE_ALGORITHM } from "./opencodeProtocolSurface.js";
@@ -63,7 +89,9 @@ export type DevLaneOpenCodeRefusalReason =
   | "payload-outdated"
   | "native-helper-directory-untrusted"
   | "secure-read-helper-missing"
-  | "secure-read-helper-stale";
+  | "secure-read-helper-stale"
+  // An npm copy whose OpenCode or secure-read helper lacks its execute permission (macOS, Linux).
+  | "payload-not-executable";
 
 /** Which digest-verified, unsigned lane activated the runtime: a checkout, or an npm runtime package. */
 export type DevLaneName = "dev-checkout" | "npm-runtime-package";
@@ -113,6 +141,10 @@ export interface DevLaneOpenCodeDiscoveryInput {
   readonly npmLaneApprovals?: Readonly<Partial<Record<string, NpmLaneRuntimeApproval>>> | undefined;
   /** Hermetic test seam for the retired executable trees a refusal names as outdated. */
   readonly npmLaneRetiredTrees?: ReadonlySet<string> | undefined;
+  /** Hermetic test seam for the keys a signed runtime approval must carry (#4679). */
+  readonly runtimeApprovalTrustedKeys?: readonly OpenCodeRuntimeApprovalTrustedKey[] | undefined;
+  /** Where a signed runtime approval's admission or refusal is recorded; the process sink by default. */
+  readonly activityLog?: ServerLogSink | undefined;
 }
 
 export function devLaneEnvEnabled(value: string | undefined): boolean {
@@ -190,19 +222,33 @@ const NPM_LANE_RUNTIME_DIR = "runtime";
 export function discoverNpmLaneOpenCode(
   input: DevLaneOpenCodeDiscoveryInput,
 ): DevLaneOpenCodeDiscovery {
+  // The latest discovery decides: a version admitted earlier stays approved only while the
+  // package that carries it still verifies, so every discovery, a missing package's included,
+  // starts from the compiled pin alone.
+  forgetSignedOpenCodeRuntimes();
   const target = targetFromDiscoveryInput(input);
   if (target === undefined) return { outcome: "inactive" };
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
+  const log = input.activityLog ?? processServerLogSink();
   try {
-    const packageRoot = npmLaneRuntimePackageRoot(input.env, approval.packageName);
-    if (packageRoot === undefined) return { outcome: "inactive" };
-    return discoverNpmLanePackage(
-      join(packageRoot, NPM_LANE_RUNTIME_DIR),
-      target,
-      approval,
-      input.npmLaneRetiredTrees,
+    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
+    const judged = packageRoots.map((packageRoot) =>
+      judgeNpmLaneRuntimePackage({
+        runtimeRoot: join(packageRoot, NPM_LANE_RUNTIME_DIR),
+        target,
+        compiled: approval,
+        log,
+        correlationId: input.correlationId,
+        diagnostics: input.diagnostics,
+        trustedKeys: input.runtimeApprovalTrustedKeys,
+        retiredTrees: input.npmLaneRetiredTrees,
+      }),
     );
+    const selected = selectedNpmLanePackage(judged);
+    if (selected === undefined) return { outcome: "inactive" };
+    settleSignedAdmissions(judged, selected, log, input.correlationId);
+    return selected.discovery;
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
     // the walk) is a refusal, and the reason it could not be completed is evidence of its own.
@@ -221,9 +267,9 @@ export function discoverNpmLaneOpenCode(
 }
 
 /**
- * The Windows supervisor of the installed npm runtime package, located and structurally admitted
- * but NOT yet hashed: the caller attests the bytes it executes against `sha256` and `sizeBytes`,
- * both compiled into this server. A verification step runs only this supervisor, so it needs
+ * The Windows supervisor of the installed npm runtime package: the first installed copy whose
+ * layout is admitted and whose bytes match the compiled pin. The caller still attests the bytes it
+ * executes against `sha256` and `sizeBytes`, both compiled into this server, at the time of use. A verification step runs only this supervisor, so it needs
  * neither the OpenCode payload tree nor the secure-read helper, which the sidecar's own launch path
  * attests (#4491). `refused` is a present package whose layout is not the approved one.
  */
@@ -236,6 +282,88 @@ export type NpmLaneSupervisorDiscovery =
       readonly sizeBytes: number;
     };
 
+/** Whether the file's bytes are the compiled supervisor pin: its size first, then its digest. */
+function supervisorMatchesPin(path: string, pin: NpmLaneRuntimeSupervisorApproval): boolean {
+  return statSync(path).size === pin.sizeBytes && sha256FileSync(path) === pin.sha256;
+}
+
+function admittedSupervisorPath(
+  runtimeRoot: string,
+  target: DevLaneOpenCodeTarget,
+  pin: NpmLaneRuntimeSupervisorApproval,
+): string | undefined {
+  const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
+  const admitted =
+    isRegularFile(path) &&
+    trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]) &&
+    supervisorMatchesPin(path, pin);
+  return admitted ? path : undefined;
+}
+
+/**
+ * Every copy's supervisor that is admitted, nearest first. A copy whose check cannot read (a
+ * permission error, a file removed while it was judged) is not a match: it is reported body-free
+ * and the next copy is judged.
+ */
+function matchingSupervisors(
+  input: DevLaneOpenCodeDiscoveryInput,
+  packageRoots: readonly string[],
+  target: DevLaneOpenCodeTarget,
+  pin: NpmLaneRuntimeSupervisorApproval,
+): readonly string[] {
+  const admitted: string[] = [];
+  for (const packageRoot of packageRoots) {
+    try {
+      const path = admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin);
+      if (path !== undefined) admitted.push(path);
+    } catch (error) {
+      reportDiscoveryFailure(input, error);
+    }
+  }
+  return admitted;
+}
+
+/**
+ * The supervisor that serves: when the approval pins a step Node.js and more than one copy's
+ * supervisor is admitted, the nearest copy whose step Node.js also passes the same attestation the
+ * step path makes ({@link resolveStepNode}), so a copy with an incomplete `step-node/` never masks
+ * one that carries both pinned binaries (#4698 review). Without such a copy the nearest admitted
+ * supervisor serves, and steps run as they did without the patched Node.js. The probe hashes each
+ * candidate's step Node.js because only the digest proves the pinned build, and it runs only when
+ * there is a choice to make; a step Node.js that cannot be read is reported, which is true evidence
+ * whichever copy serves.
+ */
+function preferredSupervisor(
+  input: DevLaneOpenCodeDiscoveryInput,
+  admitted: readonly string[],
+  stepNodePin: NpmLaneStepNodeApproval | undefined,
+): string | undefined {
+  if (stepNodePin === undefined || admitted.length < 2) return admitted[0];
+  const complete = admitted.find(
+    (supervisorPath) =>
+      resolveStepNode({
+        supervisorPath,
+        pin: stepNodePin,
+        isDirectory: isRealDirectory,
+        correlationId: input.correlationId,
+      }).outcome === "patched",
+  );
+  return complete ?? admitted[0];
+}
+
+function reportDiscoveryFailure(input: DevLaneOpenCodeDiscoveryInput, error: unknown): void {
+  emitServerDiagnostic(
+    input.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: input.correlationId ?? randomUUID(),
+      operation: "coding.runtime.discover",
+      source: "coding.runtime.discovery",
+      error,
+      redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+    }),
+  );
+}
+
 export function discoverNpmLaneRuntimeSupervisor(
   input: DevLaneOpenCodeDiscoveryInput,
 ): NpmLaneSupervisorDiscovery {
@@ -244,29 +372,20 @@ export function discoverNpmLaneRuntimeSupervisor(
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
   try {
-    const packageRoot = npmLaneRuntimePackageRoot(input.env, approval.packageName);
-    if (packageRoot === undefined) return { outcome: "inactive" };
-    const runtimeRoot = join(packageRoot, NPM_LANE_RUNTIME_DIR);
+    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
+    if (packageRoots.length === 0) return { outcome: "inactive" };
     const pin = approval.runtimeSupervisor;
-    const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
-    const admitted =
-      pin !== undefined &&
-      isRegularFile(path) &&
-      trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]);
-    return admitted
-      ? { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes }
-      : { outcome: "refused" };
+    if (pin === undefined) return { outcome: "refused" };
+    // Every installed copy is judged against the same compiled supervisor pin, layout and bytes; a
+    // damaged or unreadable nearest copy never hides a later one that matches. The step attests the
+    // bytes it executes again (time of use).
+    const admitted = matchingSupervisors(input, packageRoots, target, pin);
+    const path = preferredSupervisor(input, admitted, approval.stepNode);
+    return path === undefined
+      ? { outcome: "refused" }
+      : { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes };
   } catch (error) {
-    emitServerDiagnostic(
-      input.diagnostics,
-      serverDiagnosticFromError({
-        correlationId: input.correlationId ?? randomUUID(),
-        operation: "coding.runtime.discover",
-        source: "coding.runtime.discovery",
-        error,
-        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-      }),
-    );
+    reportDiscoveryFailure(input, error);
     return { outcome: "refused" };
   }
 }
@@ -288,21 +407,175 @@ export function npmLaneRuntimePackageExpected(
 }
 
 /**
- * Node's own lookup order for a package requested from Keiko's package root, walked by hand: "not
- * installed" is the ordinary state of an npm installation and is an empty result here, not an
- * exception to swallow.
+ * Every installed copy of the runtime package, in Node's own lookup order from Keiko's package root
+ * (nearest first), walked by hand: "not installed" is the ordinary state of an npm installation and
+ * is an empty result here, not an exception to swallow. npm may keep the release Keiko was built
+ * against under Keiko's own `node_modules` while the operator installs a newer, owner-signed release
+ * beside Keiko; both are found, and each is judged on its own (#4698 review).
  */
-function npmLaneRuntimePackageRoot(
-  env: NodeJS.ProcessEnv,
+function npmLaneRuntimePackageRoots(
+  input: DevLaneOpenCodeDiscoveryInput,
   packageName: string,
-): string | undefined {
-  const keikoRoot = productionUpdateFacts(env).packageRoot;
-  if (keikoRoot === undefined) return undefined;
+): readonly string[] {
+  const keikoRoot = productionUpdateFacts(input.env).packageRoot;
+  if (keikoRoot === undefined) return [];
   const lookup = createRequire(join(keikoRoot, "package.json")).resolve.paths(packageName) ?? [];
-  const manifest = lookup
-    .map((directory) => join(directory, packageName, "package.json"))
-    .find((candidate) => existsSync(candidate));
-  return manifest === undefined ? undefined : realpathSync(dirname(manifest));
+  const roots: string[] = [];
+  for (const directory of lookup) {
+    const root = installedPackageRoot(input, join(directory, packageName));
+    if (root !== undefined && !roots.includes(root)) roots.push(root);
+  }
+  return roots;
+}
+
+/**
+ * One lookup candidate's real package root, or none. Existence and the real path are two reads, so
+ * npm may remove or replace a copy between them: a copy that vanished is simply not installed, and
+ * any other failure is reported body-free while the remaining copies are still judged (#4698
+ * review).
+ */
+function installedPackageRoot(
+  input: DevLaneOpenCodeDiscoveryInput,
+  candidate: string,
+): string | undefined {
+  try {
+    if (!existsSync(join(candidate, "package.json"))) return undefined;
+    return realpathSync(candidate);
+  } catch (error) {
+    if (!isNotFoundError(error)) reportDiscoveryFailure(input, error);
+    return undefined;
+  }
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ENOTDIR")
+  );
+}
+
+/** How one installed runtime package was judged, and the signed pin its approval carried. */
+export interface NpmLanePackageJudgement {
+  readonly discovery: DevLaneOpenCodeDiscovery;
+  /** Present when the package carried an owner-signed approval that held. */
+  readonly signedPin: OpenCodeRuntimeVersionPin | undefined;
+  /** The key whose signature held, taken from the bytes that were verified. */
+  readonly signedKeyId?: string | undefined;
+  /** Why an approval file the package carried does not hold; the compiled approval judged it. */
+  readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
+}
+
+export interface NpmLanePackageJudgementInput {
+  readonly runtimeRoot: string;
+  readonly target: DevLaneOpenCodeTarget;
+  readonly compiled: NpmLaneRuntimeApproval;
+  readonly log: ServerLogSink;
+  readonly correlationId?: string | undefined;
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
+  /** Hermetic test seam; production trusts the keys compiled into keiko-security. */
+  readonly trustedKeys?: readonly OpenCodeRuntimeApprovalTrustedKey[] | undefined;
+  readonly retiredTrees?: ReadonlySet<string> | undefined;
+}
+
+/**
+ * The one admission of a runtime package, shared by discovery and the owner's publication check
+ * (scripts/opencode-runtime-approval.mjs): the approval it carries (signed or compiled), then every
+ * check the shipping build makes on the package — payload, license, SBOM, the secure-read helper
+ * and the Windows supervisor against their compiled pins, and the native directory. It approves
+ * nothing by itself: the caller settles a signed pin ({@link settleSignedRuntimeAdmission}). A
+ * verification that cannot be completed is a refusal, and why is evidence of its own.
+ */
+export function judgeNpmLaneRuntimePackage(
+  input: NpmLanePackageJudgementInput,
+): NpmLanePackageJudgement {
+  let signedPin: OpenCodeRuntimeVersionPin | undefined;
+  let approvalRefusal: OpenCodeRuntimeAdmissionRefusal | undefined;
+  try {
+    const admitted = npmLaneApprovalForPackage({
+      runtimeRoot: input.runtimeRoot,
+      target: input.target,
+      compiled: input.compiled,
+      log: input.log,
+      correlationId: input.correlationId,
+      diagnostics: input.diagnostics,
+      trustedKeys: input.trustedKeys,
+    });
+    ({ signedPin, approvalRefusal } = admitted);
+    const discovery = discoverNpmLanePackage(
+      input.runtimeRoot,
+      input.target,
+      admitted.approval,
+      input.retiredTrees,
+      signedPin,
+    );
+    return { discovery, signedPin, signedKeyId: admitted.signedKeyId, approvalRefusal };
+  } catch (error) {
+    emitServerDiagnostic(
+      input.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: input.correlationId ?? randomUUID(),
+        operation: "coding.runtime.discover",
+        source: "coding.runtime.discovery",
+        error,
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+    return { discovery: refused("payload-tampered"), signedPin, approvalRefusal };
+  }
+}
+
+function judgedVersion(judged: NpmLanePackageJudgement): string {
+  return judged.signedPin?.version ?? OPENCODE_PINNED_VERSION;
+}
+
+/**
+ * The copy that runs: among the copies that verified completely, the newest OpenCode release (the
+ * nearest one on a tie); without any, the nearest copy's refusal. Only verified copies compete, so
+ * a planted copy can never displace a verified one, and a verified newer copy is never shadowed by
+ * the older release npm keeps beside Keiko.
+ */
+function selectedNpmLanePackage(
+  judged: readonly NpmLanePackageJudgement[],
+): NpmLanePackageJudgement | undefined {
+  let selected: NpmLanePackageJudgement | undefined;
+  for (const candidate of judged) {
+    if (candidate.discovery.outcome !== "activated") continue;
+    if (
+      selected === undefined ||
+      isNewerOpenCodeVersion(judgedVersion(candidate), judgedVersion(selected))
+    ) {
+      selected = candidate;
+    }
+  }
+  return selected ?? judged[0];
+}
+
+// Only the copy that runs makes its signed version approved; every other signed copy is recorded
+// with why it does not run.
+function settleSignedAdmissions(
+  judged: readonly NpmLanePackageJudgement[],
+  selected: NpmLanePackageJudgement,
+  log: ServerLogSink,
+  correlationId: string | undefined,
+): void {
+  for (const candidate of judged) {
+    if (candidate.signedPin === undefined) continue;
+    settleSignedRuntimeAdmission({
+      log,
+      correlationId,
+      pin: candidate.signedPin,
+      verdict: signedVerdict(candidate, selected),
+    });
+  }
+}
+
+function signedVerdict(
+  candidate: NpmLanePackageJudgement,
+  selected: NpmLanePackageJudgement,
+): SignedRuntimePackageVerdict {
+  if (candidate.discovery.outcome !== "activated") return "unverified";
+  return candidate === selected ? "selected" : "superseded";
 }
 
 function discoverNpmLanePackage(
@@ -310,8 +583,9 @@ function discoverNpmLanePackage(
   target: DevLaneOpenCodeTarget,
   approval: NpmLaneRuntimeApproval,
   retiredTrees?: ReadonlySet<string>,
+  signedPin?: OpenCodeRuntimeVersionPin,
 ): DevLaneOpenCodeDiscovery {
-  const selected = selectNpmLanePackage(runtimeRoot, target, approval, retiredTrees);
+  const selected = selectNpmLanePackage(runtimeRoot, target, approval, retiredTrees, signedPin);
   if (!selected.ok) return refused(selected.refusal);
   const { helper, helperPath, payload } = selected;
   // The supervisor belongs to the same coherent approval as the payload and helper it launches.
@@ -367,9 +641,7 @@ function npmLaneRuntimeSupervisor(
   if (pin === undefined) return { ok: false, refusal: "payload-unapproved" };
   const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
   if (!isRegularFile(path)) return { ok: false, refusal: "payload-missing" };
-  if (statSync(path).size !== pin.sizeBytes || sha256FileSync(path) !== pin.sha256) {
-    return { ok: false, refusal: "payload-tampered" };
-  }
+  if (!supervisorMatchesPin(path, pin)) return { ok: false, refusal: "payload-tampered" };
   return { ok: true, supervisor: { path, sha256: pin.sha256 } };
 }
 
@@ -391,17 +663,57 @@ function selectNpmLanePackage(
   target: DevLaneOpenCodeTarget,
   approval: NpmLaneRuntimeApproval,
   retiredTrees?: ReadonlySet<string>,
+  signedPin?: OpenCodeRuntimeVersionPin,
 ): SelectedNpmLanePackage {
   const helperPath = join(runtimeRoot, helperRelativePath(target));
-  const payload = verifiedPayload(join(runtimeRoot, SIDECAR_NAME), target, approval, retiredTrees);
+  const payload = verifiedPayload(
+    join(runtimeRoot, SIDECAR_NAME),
+    target,
+    approval,
+    retiredTrees,
+    signedPin,
+  );
   if (!payload.ok) return { ok: false, refusal: payload.refusal };
   if (!isRegularFile(helperPath)) return { ok: false, refusal: "secure-read-helper-missing" };
   const helperMatches =
     sha256FileSync(helperPath) === approval.helperSha256 &&
     statSync(helperPath).size === approval.helperSizeBytes;
-  return helperMatches
+  if (!helperMatches) return { ok: false, refusal: "secure-read-helper-stale" };
+  const launched = [join(runtimeRoot, SIDECAR_NAME, payload.sidecar.executablePath), helperPath];
+  const refusal = launchRefusal(target, launched);
+  return refusal === undefined
     ? { ok: true, payload, helper: approval, helperPath }
-    : { ok: false, refusal: "secure-read-helper-stale" };
+    : { ok: false, refusal };
+}
+
+/**
+ * Whether the files an npm copy runs in place can start: `undefined` when they can, else the
+ * refusal. A digest says nothing about the mode: a copy restored with normalized modes keeps its
+ * bytes but cannot start, so it must never win the selection over a copy that runs (#4698 review);
+ * a `noexec` mount answers the same, rightly. A file removed after its digest was taken is missing,
+ * never tampered. The packer already requires these bits (scripts/build-coding-runtime-npm-package.mjs);
+ * Windows records none, so its rules are unchanged. The pinned ripgrep is judged at launch and
+ * degrades search instead of refusing the lane, so it is not checked here.
+ */
+function launchRefusal(
+  target: DevLaneOpenCodeTarget,
+  paths: readonly string[],
+): DevLaneOpenCodeRefusalReason | undefined {
+  if (target === "windows-x64") return undefined;
+  for (const path of paths) {
+    try {
+      accessSync(path, constants.X_OK);
+    } catch (error) {
+      if (isPermissionDenied(error)) return "payload-not-executable";
+      if (isNotFoundError(error)) return "payload-missing";
+      throw error;
+    }
+  }
+  return undefined;
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "EACCES";
 }
 
 function targetFromDiscoveryInput(
@@ -669,6 +981,7 @@ function verifiedPayload(
   target: DevLaneOpenCodeTarget,
   approved: ApprovedDevLaneSidecar,
   retiredTrees: ReadonlySet<string> = NPM_LANE_RETIRED_EXECUTABLE_TREES,
+  signedPin?: OpenCodeRuntimeVersionPin,
 ): VerifiedDevLanePayload {
   const executablePath = `payload/bin/${target === "windows-x64" ? "opencode.exe" : "opencode"}`;
   const licensePath = "payload/evidence/LICENSE";
@@ -692,7 +1005,11 @@ function verifiedPayload(
   if (mismatch !== undefined) return { ok: false, refusal: mismatch };
   // The approved version selects its own producer-derived handshake identity (#3908); the raw
   // schema digest stays the catalog's, which the approvals validator pins to the same version.
-  const pin = openCodeRuntimeVersionPin(approved.upstreamVersion);
+  // A signed candidate counts only for the version it names; everything else is the lookup's.
+  const pin =
+    signedPin?.version === approved.upstreamVersion
+      ? signedPin
+      : openCodeRuntimeVersionPin(approved.upstreamVersion);
   if (pin === undefined) return { ok: false, refusal: "payload-unapproved" };
   return {
     ok: true,

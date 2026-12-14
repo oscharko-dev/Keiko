@@ -17,7 +17,7 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
-import type { ReactElement } from "react";
+import { useReducer, useRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -40,11 +40,17 @@ import type {
   WorkspaceInstance,
   WorkspaceTrustStatus,
 } from "@oscharko-dev/keiko-contracts";
-import type { CodingWorkbenchRuntimeActions } from "@/lib/useCodingWorkbenchRuntime";
+import type {
+  CodingWorkbenchRuntimeActions,
+  UseCodingWorkbenchRuntimeResult,
+} from "@/lib/useCodingWorkbenchRuntime";
+import { useCodingWorkbenchRuntimeMutations } from "@/lib/coding-workbench-runtime-hooks";
+import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import type { UseCodingWorkbenchApprovalReviewResult } from "@/lib/useCodingWorkbenchApprovalReview";
 import {
+  codingWorkbenchRuntimeReducer,
   codingWorkbenchSourceFromManaged,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeState,
@@ -60,10 +66,14 @@ import {
   boundCheckoutBranch,
   CodingWorkbenchWindow,
   newTaskReferenceRoot,
+  continuedRunScope,
+  referenceRootOf,
+  shownRunScope,
   sessionGrowthKey,
   type CodingWorkbenchGitTarget,
 } from "./CodingWorkbenchWindow";
 import type { CodingTaskSession } from "./useCodingTaskSession";
+import type { CodingWorkbenchRunWorkspaceBinding } from "./useCodingWorkbenchRunWorkspace";
 import * as codingHistoryApi from "@/lib/coding-history-api";
 import { readCodingWorkbenchDraft, writeCodingWorkbenchDraft } from "@/lib/chat-draft-api";
 import { restoreConversation } from "./codingWorkbenchRestoredRun";
@@ -3061,6 +3071,56 @@ describe("CodingWorkbenchWindow", () => {
 
   // #4586: a long timeline has no scroller of its own any more; the one stream brings a newly raised
   // question into view even when the reader had scrolled up into the history.
+  // A closed Workbench leaves its live run in the slot; a Chat handoff that receives that slot must
+  // not put its text into the run's composer as a follow-up.
+  it("holds a Chat handoff while its slot shows a live run, and says how to take it", () => {
+    const running = liveState({
+      run: { status: "ready", error: null, value: snapshot({ state: "running", runId: "run-1" }) },
+    });
+    runtimeHookMock.mockReturnValue({ state: running, actions: actions() });
+    const onTaskSeedHandled = vi.fn();
+    render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:1", text: "Rename the helper" }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    expect(screen.queryByDisplayValue("Rename the helper")).toBeNull();
+    expect(screen.getByText(/A task from Chat is waiting for this window/u)).toBeInTheDocument();
+  });
+
+  it("fills a fresh composer with a Chat handoff once the slot's run is read", () => {
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ run: { status: "loading", error: null, value: null } }),
+      actions: actions(),
+    });
+    const onTaskSeedHandled = vi.fn();
+    const view = render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:2", text: "Rename the helper" }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ run: { status: "empty", error: null, value: null } }),
+      actions: actions(),
+    });
+    view.rerender(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:2", text: "Rename the helper" }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+    expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
+  });
+
   it("brings a newly raised question into view even when the reader had scrolled up", () => {
     activityHookMock.mockReturnValue({
       status: "live",
@@ -4766,6 +4826,26 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
     });
 
+    it("explains an unavailable host-memory reading while Retry waits", async () => {
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      renderWorkbench({
+        ...state,
+        run: {
+          ...state.run,
+          value: { ...state.run.value, startupMemoryWait: "observation-unavailable" },
+        },
+        mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
+      });
+
+      const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+      expect(
+        within(panel).getByRole("status", { name: "Reconcile before retrying" }),
+      ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
+      expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
+      expect(await axe(document.body)).toHaveNoViolations();
+    });
+
     // U-22a: the card claimed the last action may have gone through even when the run never started
     // a tool. The activity feed says so; when it cannot, the fail-safe wording stays.
     function recoveryFeed(
@@ -4871,12 +4951,139 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).not.toHaveBeenCalled();
     });
 
+    function deferredRetry(): {
+      readonly response: Promise<CodingWorkbenchRuntimeSnapshot>;
+      readonly resolve: (value: CodingWorkbenchRuntimeSnapshot) => void;
+    } {
+      let resolve: (value: CodingWorkbenchRuntimeSnapshot) => void = () => undefined;
+      const response = new Promise<CodingWorkbenchRuntimeSnapshot>((complete) => {
+        resolve = complete;
+      });
+      return { response, resolve };
+    }
+
+    it.each([
+      {
+        locale: "en",
+        instructions: "Task instructions",
+        recovery: "Reconcile before retrying",
+        retry: "Retry as a fresh run",
+        status: "Starting a fresh run…",
+        cancel: "Cancel retry",
+        newTask: "Start a new task",
+        stop: "Stop run",
+      },
+      {
+        locale: "de",
+        instructions: "Aufgabenanweisungen",
+        recovery: "Vor erneutem Versuch abgleichen",
+        retry: "Als neuen Lauf wiederholen",
+        status: "Ein neuer Lauf wird gestartet …",
+        cancel: "Wiederholung abbrechen",
+        newTask: "Neue Aufgabe starten",
+        stop: "Lauf anhalten",
+      },
+    ] as const)("announces and cancels a deferred recovery retry in $locale", async (copy) => {
+      await loadLocaleMessages(copy.locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, copy.locale);
+      const abandoned = deferredRetry();
+      const admitted = deferredRetry();
+      const retry = vi
+        .spyOn(runtimeApi, "retryCodingWorkbenchRuntime")
+        .mockReturnValueOnce(abandoned.response)
+        .mockReturnValueOnce(admitted.response);
+      const stop = vi.spyOn(runtimeApi, "stopCodingWorkbenchRuntime");
+      const newTask = vi.fn(() => Promise.resolve());
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
+      const base = actions();
+      runtimeHookMock.mockImplementation(
+        function useRetryRuntime(): UseCodingWorkbenchRuntimeResult {
+          const [state, dispatch] = useReducer(
+            codingWorkbenchRuntimeReducer,
+            {
+              ...recoveryState(true),
+              requestedMode: "governed-assist",
+            } satisfies CodingWorkbenchRuntimeState,
+            (initial): CodingWorkbenchRuntimeState =>
+              codingWorkbenchRuntimeReducer(initial, { kind: "pairing-set", pairing: "paired" }),
+          );
+          const stateRef = useRef(state);
+          stateRef.current = state;
+          const mutations = useCodingWorkbenchRuntimeMutations({
+            stateRef,
+            dispatch,
+            refreshRun: base.refreshRun,
+          });
+          return { state, actions: { ...base, ...mutations } };
+        },
+      );
+      try {
+        const user = userEvent.setup();
+        render(
+          <I18nProvider>
+            <CodingWorkbenchWindow selectedRoot="/repo" />
+          </I18nProvider>,
+        );
+        const card = screen.getByRole("region", { name: copy.recovery });
+        const newTaskButton = within(card).getByRole("button", { name: copy.newTask });
+        await user.type(screen.getByLabelText(copy.instructions), "Run the checks");
+        await user.click(within(card).getByRole("button", { name: copy.retry }));
+        await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+
+        const announced = within(card).getByRole("status", { name: copy.recovery });
+        expect(announced).toHaveTextContent(copy.status);
+        expect(announced).toBeVisible();
+        const cancel = within(card).getByRole("button", { name: copy.cancel });
+        expect(newTaskButton).toBeDisabled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
+        expect(screen.getAllByRole("button", { name: copy.cancel })).toEqual([cancel]);
+        expect(cancel).toHaveTextContent(copy.cancel);
+        expect(await axe(document.body)).toHaveNoViolations();
+        await user.dblClick(cancel);
+        expect(retry.mock.calls[0]?.[2]?.aborted).toBe(true);
+        expect(stop).not.toHaveBeenCalled();
+        expect(newTask).not.toHaveBeenCalled();
+        expect(within(card).getByRole("button", { name: copy.newTask })).toBe(newTaskButton);
+        expect(newTaskButton).toBeEnabled();
+        expect(screen.getByLabelText(copy.instructions)).toHaveValue("Run the checks");
+
+        const successor = snapshot({ state: "running", runId: "run-2", revision: 2 });
+        await act(() => {
+          abandoned.resolve(successor);
+        });
+        expect(screen.getByRole("region", { name: copy.recovery })).toBeVisible();
+        expect(within(card).queryByText(copy.status)).not.toBeInTheDocument();
+        const retryButton = within(card).getByRole("button", { name: copy.retry });
+        expect(retryButton).toBeEnabled();
+        expect(retryButton).toHaveFocus();
+        await user.click(retryButton);
+        await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
+        await act(() => {
+          admitted.resolve(successor);
+        });
+        expect(screen.queryByText(copy.status)).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: copy.cancel })).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: copy.stop })).toBeEnabled();
+      } finally {
+        cleanup();
+        retry.mockRestore();
+        stop.mockRestore();
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+        resetLoadedMessageCatalogs();
+      }
+    });
+
     it("retries only with the person's own description", async () => {
       const user = userEvent.setup();
       const liveActions = renderWorkbench(recoveryState(true));
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
-      expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo", []);
+      expect(liveActions.retry).toHaveBeenCalledWith(
+        "Try again",
+        "/repo",
+        { projectMemoryEnabled: true },
+        [],
+      );
     });
 
     // #4681: a retry states the branch the window shows a shared Local checkout on, like a start.
@@ -4890,7 +5097,13 @@ describe("CodingWorkbenchWindow", () => {
       );
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
-      expect(liveActions.retry).toHaveBeenCalledWith("Try again", "/repo", [], "main");
+      expect(liveActions.retry).toHaveBeenCalledWith(
+        "Try again",
+        "/repo",
+        { projectMemoryEnabled: true },
+        [],
+        "main",
+      );
     });
   });
 
@@ -8957,6 +9170,50 @@ describe("newTaskReferenceRoot", () => {
   it("is nothing without a selected repository, whatever workspace is active", () => {
     const workspace = activeWorkspaceWithBinding(REPOSITORY, "/worktrees/task-1");
     expect(newTaskReferenceRoot(workspace, null)).toBeNull();
+  });
+});
+
+describe("run-scoped reference roots", () => {
+  const REPOSITORY = "/repos/keiko";
+  const workspace = (): ActiveWorkspaceApi =>
+    activeWorkspaceWithBinding(REPOSITORY, "/worktrees/next-task");
+  const runIn = (state: "running" | "succeeded"): CodingWorkbenchRuntimeState["run"] => ({
+    status: "ready",
+    error: null,
+    value: snapshot({ state, runId: "run-1", revision: 3 }),
+  });
+  const noRun: CodingWorkbenchRuntimeState["run"] = { status: "ready", error: null, value: null };
+  const boundTo = (root: string | null): Pick<CodingWorkbenchRunWorkspaceBinding, "bound"> => ({
+    bound: { root, baseBranch: null, taskBranch: null, workspace: null, trust: null },
+  });
+  const unbound: Pick<CodingWorkbenchRunWorkspaceBinding, "bound"> = { bound: null };
+
+  // Every entry path that shows a run: a live run (start, retry, resume), a settled one (history,
+  // a finished run) and a reload adopting a live run before its binding resolved.
+  it.each([
+    ["a live run", runIn("running"), boundTo("/worktrees/run-1"), "/worktrees/run-1"],
+    ["a settled run", runIn("succeeded"), boundTo("/worktrees/run-1"), "/worktrees/run-1"],
+    ["a reload before the binding resolves", runIn("running"), unbound, null],
+    ["a binding without a root", runIn("running"), boundTo(null), null],
+    ["no run", noRun, unbound, "/worktrees/next-task"],
+  ] as const)("a diff opens in the shown run's own workspace: %s", (_n, run, binding, root) => {
+    expect(referenceRootOf(shownRunScope({ run }, binding), workspace(), REPOSITORY)).toBe(root);
+  });
+
+  it.each([
+    ["a live run", runIn("running"), boundTo("/worktrees/run-1"), "/worktrees/run-1"],
+    ["a reload before the binding resolves", runIn("running"), unbound, null],
+    [
+      "a settled run (the next message starts a new task)",
+      runIn("succeeded"),
+      boundTo("/x"),
+      "/worktrees/next-task",
+    ],
+    ["no run", noRun, unbound, "/worktrees/next-task"],
+  ] as const)("the composer picker reads the run it continues: %s", (_n, run, binding, root) => {
+    expect(referenceRootOf(continuedRunScope({ run }, binding), workspace(), REPOSITORY)).toBe(
+      root,
+    );
   });
 });
 

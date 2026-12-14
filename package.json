@@ -330,7 +330,7 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-sonarjs": "^4.2.1",
     "fallow": "3.35.0",
-    "knip": "6.50.0",
+    "knip": "6.51.0",
     "pdfjs-dist": "6.5.438",
     "prettier": "^3.0.0",
     "rolldown": "1.4.0",

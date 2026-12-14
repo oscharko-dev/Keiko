@@ -32,11 +32,17 @@ function failureMessage(status: number): string {
   if (status === 400) return "Provide exactly the requested fields for the current input revision.";
   return "The Jira input request changed or expired. Refresh its state before continuing.";
 }
+/**
+ * Every 400 answers the owner of a live request (ownership is established first), so it may say
+ * that the entry needs correcting; a missing, unowned, changed or expired request keeps the one
+ * constant refusal.
+ */
 function failure(ctx: RouteContext, status: number): RouteResult {
+  const code = status === 400 ? "VALIDATION_FAILED" : "JIRA_HUMAN_INPUT_UNAVAILABLE";
   return {
     status,
     headers: NO_STORE,
-    body: errorBody("JIRA_HUMAN_INPUT_UNAVAILABLE", failureMessage(status), ctx.correlationId),
+    body: errorBody(code, failureMessage(status), ctx.correlationId),
   };
 }
 function requestId(ctx: RouteContext): string | undefined {

@@ -38,6 +38,8 @@ type ToolDetail = Pick<
   | "taskDescription"
   | "taskPrompt"
   | "programKind"
+  | "addedLineCount"
+  | "removedLineCount"
 >;
 
 /** What one finished or running OpenCode tool part shows beside its state. */
@@ -57,7 +59,62 @@ export function openCodeToolDetail(
     ...present("durationMs", partDuration(part)),
     ...toolTexts(name, state),
     ...subagentDetail(name, state),
+    ...diffLineCounts(name, state),
   };
+}
+
+/** The native tools whose result is the diff they made. */
+const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "patch"]);
+
+/**
+ * A native file change's added and removed lines, counted on the whole diff the runtime reported:
+ * the row's preview keeps only the diff's ends, so the counts cannot come from it. Each hunk is read
+ * for exactly the old and new line counts its `@@ -a,b +c,d @@` header declares, so a file header
+ * (`--- a`, `+++ b`) after it is never taken for a changed line.
+ */
+function diffLineCounts(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+): Pick<ToolDetail, "addedLineCount" | "removedLineCount"> {
+  const diff = record(state.metadata)?.diff;
+  if (!FILE_CHANGE_TOOLS.has(name) || typeof diff !== "string") return {};
+  const hunk = { old: 0, new: 0, added: 0, removed: 0 };
+  for (const line of diff.split("\n")) {
+    if (hunk.old > 0 || hunk.new > 0) countHunkLine(line, hunk);
+    else openHunk(line, hunk);
+  }
+  return hunk.added + hunk.removed === 0
+    ? {}
+    : { addedLineCount: hunk.added, removedLineCount: hunk.removed };
+}
+
+interface HunkCount {
+  old: number;
+  new: number;
+  added: number;
+  removed: number;
+}
+
+const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u;
+
+function openHunk(line: string, hunk: HunkCount): void {
+  const header = HUNK_HEADER.exec(line);
+  if (header === null) return;
+  hunk.old = Number(header[1] ?? "1");
+  hunk.new = Number(header[2] ?? "1");
+}
+
+function countHunkLine(line: string, hunk: HunkCount): void {
+  if (line.startsWith("+")) {
+    hunk.added += 1;
+    hunk.new -= 1;
+  } else if (line.startsWith("-")) {
+    hunk.removed += 1;
+    hunk.old -= 1;
+  } else if (!line.startsWith("\\")) {
+    hunk.old -= 1;
+    hunk.new -= 1;
+  }
 }
 
 // Every call opens to what the model sent and what came back (#4586): a shell's command line, any

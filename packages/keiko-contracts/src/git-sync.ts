@@ -33,6 +33,7 @@ export type GitSyncOutcome =
   | "not-fast-forward" // pull --ff-only refused
   | "upstream-branch-missing" // pull: the remote no longer has the upstream branch (merged and deleted)
   | "authority-denied" // admitted authority changed or narrowed before remote dispatch
+  | "checkout-busy" // another run or operation prevents taking the checkout reservation
   | "auth-failed"
   | "github-connection-required"
   | "untrusted-host-key"
@@ -55,6 +56,7 @@ export const GIT_SYNC_OUTCOMES: readonly GitSyncOutcome[] = Object.freeze([
   "not-fast-forward",
   "upstream-branch-missing",
   "authority-denied",
+  "checkout-busy",
   "auth-failed",
   "github-connection-required",
   "untrusted-host-key",
@@ -89,6 +91,7 @@ export interface GitSyncExecuteRequest {
   readonly schemaVersion: typeof GIT_SYNC_SCHEMA_VERSION;
   readonly projectId: string;
   readonly remote?: string | undefined; // optional remote alias; validated by isSafeGitRef
+  readonly pullTarget?: string | undefined; // the target from an explicit Git Client Pull preview
 }
 
 export interface GitSyncPreview {
@@ -108,6 +111,7 @@ export interface GitSyncPreview {
   readonly dirty: boolean;
   readonly executable: boolean; // true when the op can run now
   readonly blockReason?: GitSyncBlockReason | undefined;
+  readonly pullTarget?: string | undefined; // opaque checkout, branch and upstream digest
 }
 
 export interface GitSyncExecuteResponse {
@@ -175,6 +179,21 @@ function validateSyncPreviewBranchFields(
   }
 }
 
+function validateSyncPreviewPullTarget(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+): void {
+  if (
+    input.pullTarget !== undefined &&
+    (input.operation !== "pull" ||
+      input.executable !== true ||
+      typeof input.pullTarget !== "string" ||
+      !/^[0-9a-f]{64}$/u.test(input.pullTarget))
+  ) {
+    reasons.push("pullTarget must be a SHA-256 digest on an executable pull preview");
+  }
+}
+
 function validateSyncPreviewFlags(
   input: Readonly<Record<string, unknown>>,
   reasons: string[],
@@ -224,6 +243,7 @@ export function validateGitSyncPreview(input: unknown): GitRepositoryValidation 
   validateSyncPreviewBranchFields(input, reasons);
   validateSyncPreviewFlags(input, reasons);
   validateSyncPreviewExecutableGate(input, reasons);
+  validateSyncPreviewPullTarget(input, reasons);
   return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
 }
 

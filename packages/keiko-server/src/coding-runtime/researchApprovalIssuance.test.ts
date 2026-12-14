@@ -245,6 +245,7 @@ describe("registerApprovedResearchGrant", () => {
     const events: unknown[] = [];
     const port = createResearchEgressPort({
       registry: f.registry,
+      activityLog: { write: () => undefined },
       resolveRunId: () => RUN,
       gatewayEgress: () => undefined,
       emitEvent: (event) => events.push(event),

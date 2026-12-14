@@ -525,6 +525,14 @@
   background: color-mix(in oklch, var(--feedback-danger) 7%, var(--surface-primary));
 }
 
+.cmpRecoveryCancelSlot {
+  display: inline-block;
+}
+
+.cmpRecoveryCancelUnavailable {
+  visibility: hidden;
+}
+
 .eyebrow,
 .label,
 .truthLabel {
@@ -578,6 +586,10 @@
 .boundaryNote,
 .emptyText {
   margin: var(--space-3) 0 0;
+}
+
+output.summary {
+  display: block;
 }
 
 .alert {
@@ -865,24 +877,8 @@
   min-width: 0;
 }
 
-.composerSubmitNotice {
-  margin: var(--space-2) 0 0;
-  color: var(--feedback-warning);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-  overflow-wrap: anywhere;
-}
-
-/* #3873 live review: a fixed 9rem chip cut "gemma-4-31b-it" to "gemma-4-…". The chip grows with
-   the model identifier up to a readable bound and ellipsizes only beyond it; its title and
-   accessible name always carry the full identifier. */
-.composerConfiguration > .modelControl {
-  flex: 0 1 auto;
-  min-width: min(9rem, 100%);
-  max-width: min(22rem, 100%);
-}
-
-.modelControl :global(.cmp-model-select),
+/* The reasoning chip, like the model chip (composer/composerParts.module.css), shows its whole
+   label instead of the select's default ellipsis bound. */
 .reasoningControl :global(.cmp-model-select) {
   max-width: none;
 }
@@ -1592,8 +1588,13 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   }
 }
 
+/* A tool row reads as one line: the tool's name, then what it worked on ("Read  src/a.ts"), which
+   gives way with an ellipsis before the name does. */
 .toolMeta {
+  display: flex;
   min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
 }
 
 /* A tool row's title takes the free width, so its duration, failure label and chevron share one
@@ -1603,6 +1604,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .toolMeta .timelineTitle {
+  flex: 0 0 auto;
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-body-sm);
@@ -1613,8 +1615,8 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 .toolName {
   display: inline-block;
+  min-width: 0;
   max-width: 100%;
-  margin-top: var(--space-1);
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -1635,6 +1637,22 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+}
+
+/* A file change's line counts, coloured as the Changes panel colours added and removed lines. */
+.cmpChangeStat {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpChangeAdded {
+  color: var(--accent-text);
+}
+
+.cmpChangeRemoved {
+  color: var(--danger);
 }
 
 /* A failed row says who caused it. Only a Keiko refusal that blocks the work is red; a command or
@@ -2569,6 +2587,14 @@ details[open] > .cmpCmdSummary {
 .cmp-skill-id {
   color: var(--text-primary);
   font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+
+.cmp-memory-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  color: var(--text-primary);
   font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }

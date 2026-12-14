@@ -28,7 +28,7 @@ import { carryMarkdownSkillRefusal } from "@/lib/markdown-skill-refusal";
 import * as atlassian from "@/lib/atlassian-connectors-api";
 import * as jiraTemplates from "@/lib/jira-templates-api";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
-import { MarkdownSkillControl } from "./MarkdownSkillControl";
+import { MarkdownSkillControl, MarkdownSkillNotice } from "./MarkdownSkillControl";
 import { MarkdownSkillDialog } from "./MarkdownSkillDialog";
 import { useMarkdownSkillLibrary } from "./useMarkdownSkillLibrary";
 
@@ -78,7 +78,13 @@ const SELECTED: MarkdownSkillSelectionView = {
 
 function Harness({ chatId = "chat-a" }: { readonly chatId?: string }): ReactNode {
   const skill = useChatMarkdownSkill(chatId);
-  return <MarkdownSkillControl skill={skill} disabled={false} />;
+  // The chat renders the control in its bar and the notice under its input.
+  return (
+    <>
+      <MarkdownSkillControl skill={skill} disabled={false} />
+      <MarkdownSkillNotice skill={skill} />
+    </>
+  );
 }
 
 beforeEach(() => {

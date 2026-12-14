@@ -25,8 +25,10 @@ import {
   gatewayFetch,
   OutboundHttpEgressError,
   readJsonCapped,
+  type GatewayFetchOptions,
   type OutboundHttpEgressErrorCode,
 } from "./http.js";
+import { resolveLogSink, type ModelGatewayLogSink } from "./observability.js";
 import type { OutboundHttpEgressConfig, RealtimeAuthMode } from "./types.js";
 import { providerSpeechLanguage } from "./provider-language.js";
 // #3409 AC6: a Realtime adapter that cannot represent tools must reject a caller-supplied `tools`
@@ -124,6 +126,9 @@ export interface RealtimeNegotiationRequest {
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly egress?: OutboundHttpEgressConfig | undefined;
+  /** Where the body-free transport lines of the negotiation go, under `correlationId`. */
+  readonly log?: ModelGatewayLogSink | undefined;
+  readonly correlationId?: string | undefined;
 }
 
 export type RealtimeSessionType = "dialogue" | "transcription";
@@ -313,10 +318,20 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
+function transportOptions(
+  request: RealtimeNegotiationRequest,
+): Pick<GatewayFetchOptions, "fetchImpl" | "egress" | "log" | "logContext"> {
+  return {
+    log: resolveLogSink(request.log),
+    logContext: { correlationId: request.correlationId },
+    ...(request.fetchImpl !== undefined ? { fetchImpl: request.fetchImpl } : {}),
+    ...(request.egress !== undefined ? { egress: request.egress } : {}),
+  };
+}
+
 async function dispatch(
   built: BuiltRequest,
-  fetchImpl: typeof fetch | undefined,
-  egress: OutboundHttpEgressConfig | undefined,
+  request: RealtimeNegotiationRequest,
 ): Promise<Response | RealtimeNegotiationErrorKind> {
   try {
     return await gatewayFetch(built.url, {
@@ -325,8 +340,7 @@ async function dispatch(
       body: built.body,
       signal: built.signal,
       maxResponseBytes: MAX_SDP_BYTES,
-      ...(fetchImpl !== undefined ? { fetchImpl } : {}),
-      ...(egress !== undefined ? { egress } : {}),
+      ...transportOptions(request),
     });
   } catch (error) {
     return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
@@ -455,8 +469,7 @@ async function requestEphemeralToken(
       body: buildClientSecretBody(request),
       signal: built.signal,
       maxResponseBytes: MAX_SDP_BYTES,
-      ...(request.fetchImpl !== undefined ? { fetchImpl: request.fetchImpl } : {}),
-      ...(request.egress !== undefined ? { egress: request.egress } : {}),
+      ...transportOptions(request),
     });
     if (!response.ok) {
       const kind = classifyStatus(response.status) ?? "transport";
@@ -492,8 +505,7 @@ async function dispatchWithEphemeralToken(
       body: built.offerSdp,
       signal: built.signal,
       maxResponseBytes: MAX_SDP_BYTES,
-      ...(request.fetchImpl !== undefined ? { fetchImpl: request.fetchImpl } : {}),
-      ...(request.egress !== undefined ? { egress: request.egress } : {}),
+      ...transportOptions(request),
     });
   } catch (error) {
     return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
@@ -528,7 +540,7 @@ export async function requestRealtimeNegotiation(
   const dispatched =
     normalizedRequest.realtimeAuthMode === "ephemeral-session"
       ? await dispatchWithEphemeralToken(built, normalizedRequest)
-      : await dispatch(built, normalizedRequest.fetchImpl, normalizedRequest.egress);
+      : await dispatch(built, normalizedRequest);
   if (typeof dispatched === "string") {
     return { ok: false, kind: dispatched };
   }

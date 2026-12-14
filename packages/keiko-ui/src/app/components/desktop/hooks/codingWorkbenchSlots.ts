@@ -53,3 +53,13 @@ export function allocatedCodingWindow(
   const { [NEW_WORKBENCH_CFG_KEY]: _request, ...rest } = cfg ?? {};
   return { id: codingWorkbenchWindowId(slot), cfg: { ...rest, workbenchSlot: slot } };
 }
+
+/**
+ * The cfg that hands a Chat answer to a coding task: always a further Workbench with the answer as
+ * its draft. An open Workbench may be running or paused on another task, and its composer would
+ * send the seed into that run under that run's repository and authority. At the parallel-session
+ * limit the add is refused and the limit notice names the open Workbenches to close.
+ */
+export function codingTaskHandoffCfg(text: string, seedId: string): AppWindow["cfg"] {
+  return { [NEW_WORKBENCH_CFG_KEY]: true, taskSeed: text, taskSeedId: seedId };
+}

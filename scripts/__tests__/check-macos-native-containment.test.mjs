@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { URL } from "node:url";
@@ -26,9 +34,9 @@ function executable(root, name, body) {
   chmodSync(path, 0o700);
 }
 
-function qualityShellFixture(containmentStatus) {
+function qualityShellFixture(containmentStatus, monitorStatus = 0) {
   const root = fixtureRoot();
-  const marker = join(root, "containment-invoked");
+  const marker = join(root, "quality-invocations");
   executable(
     root,
     "clang",
@@ -53,8 +61,12 @@ fi
     "node",
     `#!${process.execPath}
 const fs = require('node:fs');
+if (process.argv[2].endsWith('/test-qualification-monitor.mjs')) {
+  fs.appendFileSync(${JSON.stringify(marker)}, ${JSON.stringify("monitor\n")});
+  process.exit(${String(monitorStatus)});
+}
 if (process.argv[2].endsWith('/check-macos-native-containment.mjs')) {
-  fs.writeFileSync(${JSON.stringify(marker)}, 'invoked');
+  fs.appendFileSync(${JSON.stringify(marker)}, ${JSON.stringify("containment\n")});
   process.exit(${String(containmentStatus)});
 }
 `,
@@ -65,7 +77,8 @@ if (process.argv[2].endsWith('/check-macos-native-containment.mjs')) {
     env: { ...process.env, PATH: `${root}:/usr/bin:/bin` },
     timeout: 10_000,
   });
-  return { result, invoked: existsSync(marker) };
+  const invocations = existsSync(marker) ? readFileSync(marker, "utf8").trim().split("\n") : [];
+  return { result, invocations };
 }
 
 afterEach(() => {
@@ -74,15 +87,22 @@ afterEach(() => {
 
 describe("required macOS native quality containment wiring", () => {
   it("actually invokes the containment runner after the existing compiler controls", () => {
-    const { result, invoked } = qualityShellFixture(0);
+    const { result, invocations } = qualityShellFixture(0);
     expect(result.status).toBe(0);
-    expect(invoked).toBe(true);
+    expect(invocations).toEqual(["monitor", "containment"]);
   });
 
   it("does not report quality success when the containment runner refuses", () => {
-    const { result, invoked } = qualityShellFixture(7);
-    expect(invoked).toBe(true);
+    const { result, invocations } = qualityShellFixture(7);
+    expect(invocations).toEqual(["monitor", "containment"]);
     expect(result.status).toBe(7);
+    expect(result.stdout).not.toContain("macos-native-quality: PASS");
+  });
+
+  it("fails the quality gate before containment when the monitor proof refuses", () => {
+    const { result, invocations } = qualityShellFixture(0, 9);
+    expect(invocations).toEqual(["monitor"]);
+    expect(result.status).toBe(9);
     expect(result.stdout).not.toContain("macos-native-quality: PASS");
   });
 });

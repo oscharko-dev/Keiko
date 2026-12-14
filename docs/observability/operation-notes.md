@@ -799,6 +799,10 @@ absent for a branch that starts at a local branch (#4615).
 that has to be cleaned first); both are `errorKind: conflict`. `timeout`, `git-refused` (with
 `exitCode`) and `write-gate-timeout` name the other stops. `durationMs` is always present. File
 names, branches and pull request numbers stay out of the line.
+The switch rechecks the clean worktree and current approval under the checkout reservation and
+native write gate before dispatch. Stop while waiting records `git.delivery.dispatch.no-spawn` with
+`reason: cancelled`. A busy checkout or an expired wait reports the retryable `checkout-busy`
+result. Revoked authority keeps the `authority-denied` result.
 
 `github.sync.preflight` records the correlated binding outcome for a GitHub fetch or pull. An
 unbound anonymous fetch can succeed for a public repository. If it is refused for authentication,
@@ -895,11 +899,23 @@ write records both at `info` level, and `github.review.workflow` keeps `warn` fo
 
 ## Governed index transaction cleanup
 
+A competing Git effect reports `checkout-busy` when a reservation or an admitted or preparing
+Workbench run holds its checkout. Pull also refuses with that outcome if the checkout, branch,
+configured upstream or requested remote differs from the Git Client preview when checked under the
+reservation. The target digest stays out of the evidence. Pull and interactive Git mutations record
+`git.delivery.dispatch.no-spawn` with `reason: checkout-busy` and `errorKind: conflict` under the
+requesting correlation. Verified commit records its blocked `git.verified-commit` result with
+`reason: checkout-busy`. These refusals leave an unused approval valid until its existing deadline.
+Stopping a Pull while it waits for the native write gate releases the reservation and records
+`git.delivery.dispatch.no-spawn` with `reason: cancelled`. The approval remains unused. Revoked
+run authority still reports `authority-denied`. These operations omit the checkout path and the
+peer's identity.
+
 `git.index-transaction.cleanup-incomplete` is written once when a governed Git index transaction (`caller` `stage`, `unstage` or `turn-index-restore`), the branch ref locks or the HEAD lock of an unborn branch creation (`branch-ref-lock`), or the merge-state removal after a bound commit (`commit-state`) finished but its cleanup could not remove everything. It is never written for a clean cleanup. The transaction's own result is already settled and is never replaced by the cleanup: every step (each quarantine directory, the private index copy, Git's lock, the lock's descriptor, each ref lock, each created ref directory) is its own guarded step, so one transient sharing violation (Windows `EBUSY` or `EPERM`) never skips another and never leaves `index.lock` behind because a quarantine could not be removed. The line carries counts and flags only: `quarantineFailures`, `temporaryIndexLeft` (also set when the gitdir was no longer the locked one, so the private copy could not be removed), `lockLeft` (the lock file stayed, or could not be proved to be this transaction's own and was therefore left alone; the next index write is blocked until it is removed), `descriptorFailures` (a lock descriptor that could not be closed, distinct from the lock file), `refLockFailures`, `directoryFailures` and `stateFileFailures` (`MERGE_MSG`, `MERGE_MODE` or `SQUASH_MSG` that a successful bound commit could not remove, as `git commit` removes them; the commit's success stands). It carries the mutation's `correlationId` when the caller has one (stage, unstage and ref locks); the turn-index undo has none and uses `UNKNOWN_CORRELATION_ID`. A report port that throws or is absent surfaces as the Node process warning `KEIKO_GIT_CLEANUP_UNREPORTED` instead of replacing the result (#4491).
 
 ## Undo and Restore changes: files and index
 
-`coding-runtime.revert.applied` and `coding-runtime.revert.refused` record an Undo and a Restore changes of the newest turn. The runtime's own file writes (`session.revert.stage` for an Undo, `session.revert.clear` for a Restore) run under a guard (`opencodeRevertGuard.ts`) inside a native-write gate (`nativeWriteGate.ts`). Keiko cannot make those writes conditional and never writes a version of a person's file back into the workspace, so it orders and checks instead. Every write a person makes through Keiko waits for a runtime write in flight and lands right after it, so the person's edit wins: the Files/Editor save, rename, delete, create and copy (`files.ts`), the patch apply (`patchApplyRoutes.ts`) and the search-and-replace apply (`workspaceSearchRoutes.ts`). The Editor agent changeset commit (`agentRoutes.ts`, reachable through `handleEditorAgentActions`), the Git pull (`gitDelivery/syncExecution.ts`; a fetch touches no worktree file) and the Local checkout's branch switch (`task-workspace/local-checkout.ts`) rewrite the worktree too. The pull waits in the gate like the rest; the changeset commit and the branch switch write synchronously and cannot wait, so while a runtime revert write of the workspace is queued or running they refuse instead (the changeset answers `failed` with the retry sentence, the switch `BRANCH_CONFLICT`; each writes `coding-runtime.revert.refused`, `operation: write`, `reason: write-gate-busy`) and, being synchronous, cannot start beside one that begins afterwards. The model's own branch tool (`runtimeGitBranch`) is not a person's write and never runs beside an Undo, which stops the turn first. Two writes are ordered when their roots are the same folder or one contains the other (roots are real paths, lowercased on macOS and Windows), a person's write loops until no related runtime write is queued or running, and both waits are bounded (30 s each) and fail closed: a person's write that waited that long does not run (`HumanWriteGateTimeoutError`; the routes answer 409 `BUSY` with "A Coding run is still writing these files. Try again in a moment." and `coding-runtime.revert.refused` records `operation: write`, `reason: write-gate-timeout` and the wait as `waitBucketMs`, under the request's correlation id or the unknown-correlation id; the Git pull answers `git-error` because the sync outcome vocabulary is a wire contract, and the refusal's reason is on that line); a runtime write that waited that long for a person's write sends nothing and fails as `revert-failed` with `errorKind: timeout`. The guard proves the files byte-for-byte as the last step before the request (a file not as proven refuses with `workspace-changed`, nothing is sent, the index returns to the undone state), then reads them once more and settles from the files alone, with no watching. Restore: the files equal the turn's content, so it is applied (a lost answer reports `settlement: response-lost` on `coding-runtime.revert.applied` and the index is finished with it); they equal the proven undone state and the request threw a proven refusal, so it is a failure; an answered request that left them at the proven state wrote nothing and is `uncertain` (`unexpected-content`), never applied; otherwise (`revert-failed`, the undo stays staged, the index returns); anything else is uncertain. Undo: the expected result is known per file where the runtime or the turn says it (`absent` for a file the stage reports as added, else the contents the turn's first native edit of the file found, read when that edit was admitted); a file that does not match is uncertain, and a request that threw is uncertain unless it is proven not applied (the runtime refused it with 400, 401, 403, 404, 409, 410, 412, 415 or 422, or the connection was refused before anything was sent; 408, 429 and other statuses that can arrive mid-processing do not count): a timeout, abort, reset or server error may have happened after the runtime began writing, so unchanged files are not proof, and the stage request counts as sent (a later "not applied" settle clears the runtime's own revert first). A clear the runtime refuses with a client error means it held nothing staged and ends the record. A file is proven only through directories that are what their names say: a link or junction in any parent directory, inside or outside the workspace, makes the file unverifiable, checked before and again after its bytes are read. The witness a later Restore proves is what the guard read inside the gate for a file with an expectation or one the stage left untouched; a changed file nothing covers (a file only a shell command changed, or one the stage reply names that the proof before the request did not cover) stays `unverifiable`, so a later Restore refuses it rather than writing the turn's content over what may be a person's edit. Uncertain ends as `coding-runtime.revert.refused` with reason `outcome-uncertain` and the closed `uncertainReason` (`unexpected-content`, `partial-write`, `call-failed-unknown`, `unreadable`). It is never a silent dead end: the record claims nothing staged, and the revert state carries `unsettled: true`, so the Workbench shows a notice in place of Undo and Restore that names the two ways out (bring the files back to the state before or after the turn, or end the run); it keeps a Restore's index moves; the person's next Undo or Restore reads the files again and settles it (files show the turn's content: applied; files show the state before the write: back to an ordinary staged undo with the index rolled back, or ended for an Undo, after the runtime's own staged revert is cleared explicitly when the stage request had been answered, logged as a `coding-runtime.revert.applied` line with `action: cleared`; neither: `workspace-changed`, nothing written); a turn that is admitted (after the agent selection that can refuse it) first reads the files again: a record they settle becomes an ordinary staged undo again (and then blocks the turn like any staged undo); a record they cannot settle is kept and holds the turn, because the runtime's next prompt would otherwise commit its staged revert: the turn is refused with the dispatch reason `revert-unsettled`, logged as operation `submit`, reason `outcome-uncertain` (and a `turn-blocked` line), under the submit request's correlation id, and the composer says that sending is blocked until the undo is settled. The next send reads the files again. An Undo or a Restore asked while the files still settle nothing answers `outcome-uncertain`. A rename, delete or copy proves its entry again, kind included, inside the gate, because the plan was made before the wait. The undo window's end does the same and never commits an uncertain record blindly; a record it cannot settle is not kept (the window closes and the run ends): `commitStagedRevert` answers `unsettled`, and `coding-runtime.undo-window` records `stagedRevert: unsettled` at warn together with a `commit` refusal. Residual: the gate orders only writes made through Keiko. An edit by a program Keiko does not control (an external editor) inside the one HTTP round trip between the proof and the runtime's write is overwritten, and for an Undo of a file with no expectation it is not taken as the stage (the witness stays unverifiable); only a conditional write in the runtime closes the round trip itself. A file the shell changed before the turn's native edit of it can read as a mismatch and end uncertain. A native call that hangs holds the gate for related runtime writes until it settles or their wait runs out, and a person's write queued behind it is refused with the retry sentence once its wait runs out. The index part of a Restore that cannot finish is rolled back; a rollback that is refused (a person restaged a path) or fails leaves the retained index outcome at `changed-after-turn` or `unavailable`, is logged as `coding-runtime.revert.refused` (operation `restore`, the request's `correlationId`), and drops the retained index moves so a later Restore still brings the files back without the index part, and that later Restore's `coding-runtime.revert.applied` line carries the kept `indexOutcome` (`changed-after-turn` or `unavailable`) instead of none. A transient rollback failure (a busy `index.lock`) is retried once after a short pause before the moves are dropped. An index move (Undo or Restore) never removes a staged entry that is not part of its plan: a planned path that would share its place with a person's staged entry outside the plan (a file where they staged something below the same name, or something below the name of a file they staged) is drift and answers `changed-after-turn`; the check runs before the private index copy is changed and again on the finished copy, so the copy is never promoted over such an entry (#4491). A planned path whose index entry carries a flag (`skip-worktree`, `assume-unchanged`; read with sparse checkout ignored, because Git hides `skip-worktree` otherwise) is not rewritten, since `update-index --cacheinfo` would clear the flag: the index outcome is `index-flags-changed` and the person's entry stays as it is. A turn whose governed index changes could not all be observed keeps its Undo offered even when nothing is restorable (`indexIncomplete: true`, `indexPathCount` 0) and reports the index `unavailable`, because equal images at the turn's start and end do not prove that nothing happened in between.
+`coding-runtime.revert.applied` and `coding-runtime.revert.refused` record an Undo and a Restore changes of the newest turn. The runtime's own file writes (`session.revert.stage` for an Undo, `session.revert.clear` for a Restore) run under a guard (`opencodeRevertGuard.ts`) inside a native-write gate (`nativeWriteGate.ts`). Keiko cannot make those writes conditional and never writes a version of a person's file back into the workspace, so it orders and checks instead. Every write a person makes through Keiko waits for a runtime write in flight and lands right after it, so the person's edit wins: the Files/Editor save, rename, delete, create and copy (`files.ts`), the patch apply (`patchApplyRoutes.ts`) and the search-and-replace apply (`workspaceSearchRoutes.ts`). The Editor agent changeset commit (`agentRoutes.ts`, reachable through `handleEditorAgentActions`), the Git pull (`gitDelivery/syncExecution.ts`; a fetch touches no worktree file) and the Local checkout's branch switch (`task-workspace/local-checkout.ts`) rewrite the worktree too. The pull waits in the gate like the rest; the changeset commit and the branch switch write synchronously and cannot wait, so while a runtime revert write of the workspace is queued or running they refuse instead (the changeset answers `failed` with the retry sentence, the switch `BRANCH_CONFLICT`; each writes `coding-runtime.revert.refused`, `operation: write`, `reason: write-gate-busy`) and, being synchronous, cannot start beside one that begins afterwards. The model's own branch tool (`runtimeGitBranch`) is not a person's write and never runs beside an Undo, which stops the turn first. Two writes are ordered when their roots are the same folder or one contains the other (roots are real paths, lowercased on macOS and Windows), a person's write loops until no related runtime write is queued or running, and both waits are bounded (30 s each) and fail closed: a person's write that waited that long does not run (`HumanWriteGateTimeoutError`; the routes answer 409 `BUSY` with "A Coding run is still writing these files. Try again in a moment." and `coding-runtime.revert.refused` records `operation: write`, `reason: write-gate-timeout` and the wait as `waitBucketMs`, under the request's correlation id or the unknown-correlation id; the Git pull answers `checkout-busy` and the wait timeout remains recorded on that line); a runtime write that waited that long for a person's write sends nothing and fails as `revert-failed` with `errorKind: timeout`. The guard proves the files byte-for-byte as the last step before the request (a file not as proven refuses with `workspace-changed`, nothing is sent, the index returns to the undone state), then reads them once more and settles from the files alone, with no watching. Restore: the files equal the turn's content, so it is applied (a lost answer reports `settlement: response-lost` on `coding-runtime.revert.applied` and the index is finished with it); they equal the proven undone state and the request threw a proven refusal, so it is a failure; an answered request that left them at the proven state wrote nothing and is `uncertain` (`unexpected-content`), never applied; otherwise (`revert-failed`, the undo stays staged, the index returns); anything else is uncertain. Undo: the expected result is known per file where the runtime or the turn says it (`absent` for a file the stage reports as added, else the contents the turn's first native edit of the file found, read when that edit was admitted); a file that does not match is uncertain, and a request that threw is uncertain unless it is proven not applied (the runtime refused it with 400, 401, 403, 404, 409, 410, 412, 415 or 422, or the connection was refused before anything was sent; 408, 429 and other statuses that can arrive mid-processing do not count): a timeout, abort, reset or server error may have happened after the runtime began writing, so unchanged files are not proof, and the stage request counts as sent (a later "not applied" settle clears the runtime's own revert first). A clear the runtime refuses with a client error means it held nothing staged and ends the record. A file is proven only through directories that are what their names say: a link or junction in any parent directory, inside or outside the workspace, makes the file unverifiable, checked before and again after its bytes are read. The witness a later Restore proves is what the guard read inside the gate for a file with an expectation or one the stage left untouched; a changed file nothing covers (a file only a shell command changed, or one the stage reply names that the proof before the request did not cover) stays `unverifiable`, so a later Restore refuses it rather than writing the turn's content over what may be a person's edit. Uncertain ends as `coding-runtime.revert.refused` with reason `outcome-uncertain` and the closed `uncertainReason` (`unexpected-content`, `partial-write`, `call-failed-unknown`, `unreadable`). It is never a silent dead end: the record claims nothing staged, and the revert state carries `unsettled: true`, so the Workbench shows a notice in place of Undo and Restore that names the two ways out (bring the files back to the state before or after the turn, or end the run); it keeps a Restore's index moves; the person's next Undo or Restore reads the files again and settles it (files show the turn's content: applied; files show the state before the write: back to an ordinary staged undo with the index rolled back, or ended for an Undo, after the runtime's own staged revert is cleared explicitly when the stage request had been answered, logged as a `coding-runtime.revert.applied` line with `action: cleared`; neither: `workspace-changed`, nothing written); a turn that is admitted (after the agent selection that can refuse it) first reads the files again: a record they settle becomes an ordinary staged undo again (and then blocks the turn like any staged undo); a record they cannot settle is kept and holds the turn, because the runtime's next prompt would otherwise commit its staged revert: the turn is refused with the dispatch reason `revert-unsettled`, logged as operation `submit`, reason `outcome-uncertain` (and a `turn-blocked` line), under the submit request's correlation id, and the composer says that sending is blocked until the undo is settled. The next send reads the files again. An Undo or a Restore asked while the files still settle nothing answers `outcome-uncertain`. A rename, delete or copy proves its entry again, kind included, inside the gate, because the plan was made before the wait. The undo window's end does the same and never commits an uncertain record blindly; a record it cannot settle is not kept (the window closes and the run ends): `commitStagedRevert` answers `unsettled`, and `coding-runtime.undo-window` records `stagedRevert: unsettled` at warn together with a `commit` refusal. Residual: the gate orders only writes made through Keiko. An edit by a program Keiko does not control (an external editor) inside the one HTTP round trip between the proof and the runtime's write is overwritten, and for an Undo of a file with no expectation it is not taken as the stage (the witness stays unverifiable); only a conditional write in the runtime closes the round trip itself. A file the shell changed before the turn's native edit of it can read as a mismatch and end uncertain. A native call that hangs holds the gate for related runtime writes until it settles or their wait runs out, and a person's write queued behind it is refused with the retry sentence once its wait runs out. The index part of a Restore that cannot finish is rolled back; a rollback that is refused (a person restaged a path) or fails leaves the retained index outcome at `changed-after-turn` or `unavailable`, is logged as `coding-runtime.revert.refused` (operation `restore`, the request's `correlationId`), and drops the retained index moves so a later Restore still brings the files back without the index part, and that later Restore's `coding-runtime.revert.applied` line carries the kept `indexOutcome` (`changed-after-turn` or `unavailable`) instead of none. A transient rollback failure (a busy `index.lock`) is retried once after a short pause before the moves are dropped. An index move (Undo or Restore) never removes a staged entry that is not part of its plan: a planned path that would share its place with a person's staged entry outside the plan (a file where they staged something below the same name, or something below the name of a file they staged) is drift and answers `changed-after-turn`; the check runs before the private index copy is changed and again on the finished copy, so the copy is never promoted over such an entry (#4491). A planned path whose index entry carries a flag (`skip-worktree`, `assume-unchanged`; read with sparse checkout ignored, because Git hides `skip-worktree` otherwise) is not rewritten, since `update-index --cacheinfo` would clear the flag: the index outcome is `index-flags-changed` and the person's entry stays as it is. A turn whose governed index changes could not all be observed keeps its Undo offered even when nothing is restorable (`indexIncomplete: true`, `indexPathCount` 0) and reports the index `unavailable`, because equal images at the turn's start and end do not prove that nothing happened in between.
 
 ## Commit drafts and stream recovery
 
@@ -1063,6 +1079,11 @@ the `permission` class the runtime asked about (an `edit` permission covers edit
 Code Mode program), `schedule`, `session`, `worktree`, `mcp` or `other`. It is derived from the
 evaluated permission (an MCP tool by its classification), never from a path, command or argument, so
 a log tells a command from a file edit or a scheduled-task change without any body.
+On a shared checkout, `workspace-busy` means that an overlapping native write or an Undo or
+Restore reservation prevented release of the tool call. Known edit targets can proceed on
+disjoint files. An admitted command with unknown targets holds the entire checkout until the
+host proves its process tree has exited. The event carries the requesting run's correlation
+and omits the path and the peer's identity.
 A read or list of an accepted external reference that the same call's approved
 `external_directory` card already named (exactly that target, still inside the approved directory)
 is recorded with `effect` `ask`, `outcome` `approved`, `approvalCarried` `external-directory` and no
@@ -1091,15 +1112,16 @@ branch move standing (#4491). The branch name reaches only the authenticated in-
 review channel (hash-bound to the approval digest), never the Activity Log. Removing a project that still holds Coding
 tasks is refused with `PROJECT_HAS_CODING_TASKS` and deletes nothing unless the person confirmed
 removing those tasks with it (`removeCodingHistory=true`), because a removed project takes its Coding
-tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a run of that repository (or
-of an unknown repository) is executing, awaits its recovery acknowledgement or holds the runtime slot
-unsettled, so a run's history never vanishes under it (#4666). The removal is decided and written
-inside the runtime's serial lane; a run of another repository never refuses it, a settled run still
-holding the slot is reaped, and the repository's own undo window closes only after the commit (#4667).
-The lane reads the repository's Coding tasks again before it writes: a plain removal that a first
-run's task overtook between the request and the lane is withdrawn as `refused-coding-tasks`, deletes
-nothing and leaves the undo window open (#4667). A scheduled wake continues only a task that is still active;
-for a completed task it keeps waiting (#4491).
+tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a run of that repository
+is being admitted, or while a live or unacknowledged recovery run belongs to that repository or
+has unresolved ownership. The check covers retired Workbenches and uses Coding History or a
+re-proven binding to identify the repository. A run of another repository leaves removal available
+while its admission waits. The final admission check and SQLite removal execute synchronously.
+A settled run still holding the repository's runtime is reaped, and its own undo window closes
+after the commit (#4667). The removal checks Coding tasks again before writing. If a first run's
+task overtakes a plain removal, the request reports `refused-coding-tasks`, keeps the repository
+and leaves its undo window open (#4667). A scheduled wake continues only a task that is still
+active. For a completed task it keeps waiting (#4491).
 
 `project.removal` records every removal of a repository from Keiko under the request's correlation
 id, never a path or a name: the closed `outcome` (`removed`, `refused-coding-tasks`,
@@ -1143,27 +1165,50 @@ more (#4667).
 manifests without root rows that an upgrade from a schema below 15 left behind. It carries only
 `removedCount`; an open with nothing to repair writes nothing (#4667).
 
-`coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
-left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:
+`coding-runtime.run.recovery-pending` is written for each unfinished run found in the global run
+ledger at server startup, under that run's diagnostic correlation. The run reports `recovery-required`
+including when its previous Workbench falls above the current configured limit. Fields are
 `runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
 when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
 `blockedBy` (`run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
-the slot. A repository removal that the repository's own run refuses writes the same line under the
-removal request's correlation id, beside its `project.removal` line with `refused-run-active` (#4667). Together they name what refuses every repository after a restart: the `activate` line alone
-carries only the `RUN_ACTIVE` code, not which run or why (#4666).
+the slot. A removal refused by a pending admission or a ledger run writes the same line under the
+removal request's correlation id beside `project.removal` with `refused-run-active` (#4667).
+The run id and closed cause are available when the blocking run's Workbench is retired.
 
-A start or retry that releases an acknowledged recovery names it in `coding-runtime.run.started` as
-`releasedRecoveryRunId`. The recovery is also the run's `predecessorRunId` (reason
+`coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
+These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
+lifecycle can be selected by the run's correlation in `keiko support analyze`.
+A start or retry that releases an acknowledged recovery names it in this operation as
+`releasedRecoveryRunId`. When a continuation also releases a different acknowledged recovery in
+its destination Workbench, the same operation records `releasedSlotRecoveryRunId`. Both releases
+commit with the successor. The task recovery is also the run's `predecessorRunId` (reason
 `acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
 recovery's whole predecessor chain is that task. A start of another task or in another repository
 releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
 start naming another issue is neither refused nor bound by it. A start whose first row cannot be
 written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
-under the run's correlation id, and the minted run is released (`manager.stop`, outcome `failed`), so
-the next start is admitted. Linked across two tasks, the CI-repair lineage refused
+under the run's correlation id. If authority was already minted, the host calls `manager.stop`
+with the outcome `failed`. An unproven stop retains the workspace and continuing-task reservations
+until the owning run can prove cleanup. A continuation's durable History binding commits with the
+successor row and the acknowledged predecessor releases. Linked across two tasks, the CI-repair lineage refused
 every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
 `coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
+
+A start whose workspace proof changes during preparation records the closed
+`stage=start-scope:reason=workspace-proof-changed` diagnostic under its run id and returns
+`workspace-selection-mismatch`. The workspace identity and branch stay out of this diagnostic.
+A competing checkout change reports the existing `RUN_ACTIVE` lifecycle refusal.
+Cancellation during issue intake records `coding-workbench.issue.resolved` with
+`outcome=cancelled` and `reason=aborted` under the pending run correlation. The admission
+refusal uses the same correlation and records its closed issue-intake stage. Cancelling a linked
+read ends the attachment with its existing cancellation evidence, including
+`coding-context.linked-issue-skipped` for the affected reference.
+
+A manual or scheduled continuation checks the same durable predecessor. Before acknowledgement,
+a start can report `active-run-conflict` and record `coding-runtime.start` with
+`stage=start-scope:reason=recovery-acknowledgement-required`. Scheduled work waits with
+`run-active` until that predecessor is acknowledged, including when its old Workbench is closed.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,
@@ -1171,6 +1216,42 @@ tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, 
 (`escalated`, `reaped`, `unproven`, `failed`) and `durationMs`; a failing step adds `frames` and
 `causeChain`. A run that needs recovery therefore names the step that left its tree unproven
 (#4491).
+
+A run ended by its native resource policy carries `native-memory-bound`, `native-process-bound`,
+or `native-resource-monitor-unavailable` as the closed `failureCode` on `coding-runtime.run.settled`
+under its own correlation. An exit diagnostic can carry the same closed reason if the supervisor
+has reported it by the time the exit arrives. The run stays `recovery-required` when reap proof is
+unavailable. The record carries no process names, PIDs, or memory samples. On Windows,
+`native-memory-bound` reflects commitment accounting on the run's owning Job Object.
+`native-process-bound` means a sample observed that Job's live count at its cap. The kernel
+enforces both caps between samples. A brief arrival at the process cap can pass unobserved, and a
+nested Job notification alone does not establish that the owning run reached its cap. ADR-0187
+records the platform policies and qualification cases.
+
+`coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
+`cancelled` state with its run correlation and the current pending and starting counts. A queued
+record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
+The host records a queued reason when it changes. A queued recovery Retry has its successor
+correlation before it has a durable run row. Admission reuses the same reservation through native
+startup. An ordinary Start already has a durable row while queued. A caller cancellation before
+native launch records the queue cancellation and a `coding-runtime.run.settled` event with the
+same run correlation and `cancelled` state after the host releases the prepared run. Memory
+readings and process details stay private. The owning Workbench reads the same closed reason
+while its Start or Retry is queued. Observation uses the admitted request and paired session,
+and the reason disappears when the wait settles.
+
+When retention removes a run with an active PR-description generation, `coding-runtime.description`
+records `pruned` with that run's correlation ID, the generation version and the closed
+`cancelled` classification. The generation releases its capacity so another run can proceed.
+After startup recovery of the owned run ledger, `orphan-pruned` records a description job whose
+run snapshot is already absent, with the original run correlation and generation version.
+The store removes and reports these jobs in bounded batches before reconciling interrupted
+generations for retained runs.
+
+`runner.subscriber.failed` records an event listener failure under the runner's correlation with
+the closed `runner` lane and lifecycle `eventKind`, plus safe `frames` and `causeChain`. Event
+delivery continues to the other listeners. Verification also writes its existing diagnostic.
+The line carries no event body, subscriber identity, absolute path or exception text.
 
 `coding-runtime.history.export` records the human's local export of a Coding History task (Export
 JSON or Export Markdown; the browser saves the file, nothing is uploaded): `requested`, then
@@ -1214,15 +1295,20 @@ never interpolated, a resolver never reads a `KEIKO_*` or provider variable, and
 user-level files are read.
 
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
-record scheduled continuations (#4271, ADR-0137): a schedule a native run's model created wakes its
-task at the due time while Keiko runs. The wake line records `started`, `waiting` (closed `wait`:
+record scheduled continuations (#4271, ADR-0137). The scheduler inspects retained tasks across all
+Workbenches and re-proves the task's workspace from its prior run. Controls resolve the task's
+owning run, and pending wake observations use the exact run that started the wake. The wake line
+records `started`, `waiting` (closed `wait`:
 `run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
 slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
 counts and the due lag; the control line records a human's pause, resume, delete or list, or the
 pause after three missed wakes (`initiator` `missed-wakes`), and a listing names its closed
 `scheduleSource`: `live` when the task's run held its session and the rows came from that run's
-database, `retained` otherwise; the lease line records Keiko's hold on
+database, `retained` otherwise. Controls for retained schedules remain available while all open
+Workbenches are admitting or running other tasks. A due schedule waits with `run-active` when
+execution capacity is unavailable or its own task is held by admission, an unresolved retention,
+or a recovery that requires acknowledgement. The lease line records Keiko's hold on
 the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired. Lines
 of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
@@ -1230,7 +1316,7 @@ derived from the schedule's digest. Never a schedule id, name, cadence or prompt
 `client.coding-workbench.interaction` records, at info and on the routine budget, what the human
 did on the Coding Workbench page (#3897): a disclosure opened or closed (`section`, `expanded`), the
 progress state (`progressState`), the agent picked (`build`, `plan` or `custom`, never a custom
-agent's name), a start the human gave up before it had a run (`start-cancelled`), a jump to a pending decision, a repository bound for trust (its two body-free ids)
+agent's name), a pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation), a jump to a pending decision, a repository bound for trust (its two body-free ids)
 and a changeset received for review (`fileCount`). It also records a history task of another
 repository or workspace that was not activated (`history-repository-switched`,
 `history-workspace-switched`; #4118), a window that kept the task picked from Coding History or
@@ -1242,8 +1328,8 @@ task-workspace state answered (`repository-seeded` from the shell's project or
 bridge registration
 (`bridge-registration-refused` with the closed `refusal` `root-boundary` or `lease`, under the
 refused request's correlation and the run as parent; #4117) and a diff that switched to the
-windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes` or
-`answer-diff`, and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
+windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes`,
+`answer-diff` or `tool-diff` (a file-change tool call's diff in the run timeline), and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
 never a path or diff text; #4108). An unpaired window names the missing pairing once, in the
 run status sentence, and holds its secondary notices until it is paired; each hold is recorded as
 `notice-held` with the closed `notice` (`task-session`, `skills`, `mcp`, `activity`, `questions`,
@@ -1253,8 +1339,10 @@ reported the run's model and agent (`modelReported`, `agentReported`) and its cl
 `primaryAgent` and `modelIdDigest`, never a model or custom agent name (#4068 W12). A run that changed code and
 ended without a passing check after its last change records why, on `coding-runtime.run.settled` as the closed
 `verificationGap` (`no-check-run`, `check-failed`, `check-not-started`, `budget-exhausted`; #4491) with
-`errorKind=validation-failed` unless a check was blocked, and why no
-continuation ran on `coding-runtime.run.verification-continuation` as `state: skipped` with the closed `skipReason`
+`errorKind=validation-failed` unless a check was blocked. A run entering recovery records
+`verificationDebtCarried: true` on its `coding-runtime.run.settled` line when a verification obligation
+from its own code changes or its predecessor remains open for its successor. A run that already passed the check
+omits the field. The run records why no continuation ran on `coding-runtime.run.verification-continuation` as `state: skipped` with the closed `skipReason`
 (`docs-only`, `no-failed-check`, `blocked`, `budget-exhausted`, `already-continued`, `target-unproven`); the one continuation that does
 run records `state: continued` with the failed `check`, its `failedCount` and never a path or output. The continuation is a write phase with the run's editable tools and the server cannot narrow what the model changes in it, so it starts only for a check the run itself broke: the same check target passed earlier in the run and fails after a later code edit. A red check that never passed in the run (`target-unproven`) is not repaired automatically; the run settles with its gap and the person decides (U-38, #4491 review). The continuation task still scopes the repair to the person's work, as model steering only; when the run still ends with that check red and no code change after it, `coding-runtime.run.settled` adds the closed `verificationGapDetail: unchanged-after-continuation` beside `verificationGap: check-failed`. What a delivery card showed is `delivery-step-shown` with the closed
 `deliveryStep` (`delivery-review`, `stage-review`, `unstage-review`, `commit-review`,
@@ -1311,34 +1399,60 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
 
+## Knowledge Pods, memory recall and signed runtime admission in a Coding run
+
+`coding-runtime.knowledge-pod` records one Knowledge Pod binding of a native run: `action` is `bind`
+or `unbind`, a refused bind names one closed `reason` (`unsupported-runtime`, `pod-unavailable`,
+`confirmation-unconfirmed`), and `count` is how many Pods the run was bound to, never their ids,
+names or documents.
+
+`coding-runtime.memory-recall` records the run's MemoriaViva recall server: `bind`, each answered
+`recall` with the `count` of memories it returned (never their ids or text), and `unbind`. A refused
+recall names `disabled`, `unavailable` or `invalid-question`; `name-taken` means a configured server
+the run selected already holds `keiko-memory`, so recall stepped aside for that run and the person's
+server stayed. Knowledge and GitHub Pods refuse the start instead (`mcp-server-name-reserved`), before
+the one-use start confirmation is consumed. The recall answer reaches the model fenced as
+`<untrusted-memory>` text, fitted at whole entries under the serialized MCP result bound, so `count`
+names exactly the memories the answer carries; a refused recall is an MCP error (`isError`). The
+memories count as used only once the relay delivered the answer, and a delivery receipt that throws
+is reported as a diagnostic under the server's own operation without changing the delivered result.
+The start context counts as used (`coding-runtime.project-memory.context` `included`) only once the
+native adapter reports that the runtime accepted the prompt that carried it, also when a deferred
+first turn builds that prompt later. The run's "Memories used" list lives in one ledger shared by
+every Workbench and keeps only the digest of each body the run received: a memory edited since is
+not listed. It settles when the run reaches a terminal state and is dropped when the run leaves the
+run ledger.
+
+`coding-runtime.signed-runtime-admission` records whether a signed OpenCode runtime approval shipped
+in the runtime package was `admitted` or `refused`, with one closed `reason` for a refusal
+(`unreadable`, `document-malformed`, `key-untrusted`, `signature-invalid`, `approval-malformed`,
+`target-mismatch`, `qualification-mismatch`, `not-newer`, `package-unverified`,
+`package-superseded`). A refused approval always falls back to the compiled pin. Approvals carry no
+expiry; withdrawing one means removing its key in a Keiko release.
+
 ## Parallel Chats and Coding Workbenches (2026-12-12)
 
 A refused further Chat or Coding Workbench window is recorded as the client stage `chat window
 limit` or `workbench window limit`: `started` when the notice opens, `settled` with how the person
 resolved it, under one correlation id, with no title, id or content. A request that finds no
 Coding Workbench to serve it is answered `409 WORKBENCH_SLOT_UNAVAILABLE` and records
-`coding-runtime.workbench-slot.refused` with the closed `reason`: `malformed` (the named slot cannot
-be read), `not-open` (it names a Workbench this server has not opened) or `run-owner-closed` (the
-run it is about lives in such a Workbench, for example after the limit was lowered); the slot number
-itself is never logged. A pause, handoff or Local branch switch of a workspace another Workbench's
-run executes in, or is starting in, is refused as `RUN_ACTIVE` on the task-workspace route lines. A
-Git Client branch switch of such a checkout answers the closed local failure `conflict` and records
-`coding-runtime.workbench-checkout.refused` with the closed `reason` `workbench-run-active` (a
-Workbench runs or starts there) or `git-mutation-in-flight` (another switch still holds it); while a
-switch runs, a Workbench start in that checkout is refused as `active-run-conflict`, a Workbench's
-Local selection of that checkout is refused as `LOCK_CONTENTION` with the same
-`git-mutation-in-flight` line. A run's governed task branch (`keiko_git_branch`) takes the same
-claim for its whole step: it is refused as `preflight-block` with the same refusal line while
-another Workbench's run uses the checkout or a switch holds it. A start that
-continues a task another Workbench holds is refused the same way (`stage=start-scope` diagnostic
-reasons `checkout-switching` and `task-held-elsewhere`). A governed commit that
-meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
+`coding-runtime.workbench-slot.refused` with a closed `reason`. `malformed` means the selection
+number could not be read, and `not-open` means the Workbench is outside the configured limit.
+Reports from the per-slot release can contain the historical `run-owner-closed` reason. The
+runtime resolves known run ids through the ledger independently of the current selection limit.
+Workspace transitions that conflict with an admitted run report `RUN_ACTIVE`. Shared checkout
+claims record `coding-runtime.workbench-checkout.refused` with a closed reason such as
+`workbench-run-active` or `git-mutation-in-flight`. A governed commit that meets a held index lock
+records the closed commit refusal cause `index-locked` (class `conflict`).
 
-Startup reconciliation runs in every open Workbench, each for its own runs. Known limits of the
-per-slot copies, tracked for the run-scoped follow-up (ADR-0187, #4682): scheduled wakes run in the
-first Workbench only (a wake never starts a task another Workbench holds live), and a run left in a
-Workbench above a lowered limit stays unsettled, and is not reconciled after a restart, until the
-limit is raised again.
+A Local, folder, or managed selection emits its successful activation after the workspace row and
+pointer commit. A shared Local switch clears the affected peer pointers in that commit. When a
+failed Local switch leaves the checkout outcome unverifiable, `task-workspace.lifecycle` records
+`POINTER_DRIFT` with `retry-required` under the selection's correlation id. A checkout admission
+probe that cannot inspect the Git binding records `verify-head` with `REPOSITORY_UNREACHABLE` and
+the hashed workspace identity. If a binding observer fails after commit,
+`task-workspace.binding-observer.failed` records the failure without the exception text, repository
+details, or the actor. Other observers still receive the committed change.
 
 ## Coding Workbench request deadlines, Editor and window binding
 
@@ -1347,13 +1461,12 @@ request the Coding Workbench gave up on at its own client-side deadline (#4109):
 (`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `recovery-ack`, `pause`,
 `resume`, `follow-up`, `revert`, `inbox`, `research-revoke`, `question-answer`,
 `question-reject`) and `deadlineMs`, under the failed request's correlation id; a mutation that
-Stop preempted is not a timeout and is not reported. The deadlines come from measurements: 10 s for
-status and snapshot reads, 15 s for Stop, 180 s for start (a cold start is unmeasured) and 60 s for
-every other, unmeasured, mutation. A start that hit its deadline re-reads the run, because the
-server may have started it; when the client hung up before a run existed, the server creates none
-and records `coding-runtime.operation.refused` with the route-level reason `start-abandoned`, a
-reason never stored or sent as a failure code. Stop is never queued behind another mutation: it ends the client
-wait of the one in flight (no alert, no failure) and drops those still waiting, and stays enabled
+Stop preempted is excluded. Readiness, status and snapshot reads have a 10 s client deadline.
+Stop has 15 s and the remaining bounded controls have 60 s. Start and recovery Retry use the
+server's readiness and launch deadlines. When the caller cancels an admission before its run exists,
+the server records `coding-runtime.operation.refused` with the route reason `start-abandoned`.
+The browser reconciles a timed-out transport against the server's run state. Stop cancels the
+client wait of the mutation in flight, drops queued mutations, and stays enabled
 while another mutation is pending. Closed values and one duration only.
 
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's
@@ -1846,7 +1959,10 @@ discarded (a repair's first answer, a rejected tool call) remains in the run's c
 roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it (`discardedAttemptCount`,
 `discardedPromptTokens`, `discardedCompletionTokens`). A turn whose model wrote its tool call as text
 (finish `stop`, no native call, markup naming an advertised tool) is re-requested by the gateway at
-most twice with one fixed hint (ADR-0137, live defect M-1); `coding-sidecar.gateway.outcome` then
+most twice with one fixed hint (ADR-0137, live defect M-1); when both retries still write text, or a
+live turn's prose already reached the runtime so a retry would duplicate it, the call fails as
+`invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome `failed`) and markup still held is
+never forwarded. `coding-sidecar.gateway.outcome` then
 carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries`,
 never the markup. The correction the model receives is one fixed
 sentence, and the failed answer's reasoning is never recorded. For default and shared-history profiles, runtime reasoning fields are

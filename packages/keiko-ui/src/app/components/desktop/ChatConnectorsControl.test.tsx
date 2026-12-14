@@ -425,6 +425,28 @@ describe("ChatConnectorsControl", () => {
     await waitFor(() => expect(within(panel).getByRole("switch", { name: /wiki/ })).toBeEnabled());
   });
 
+  // #4355: a refused Jira Pod binding carries a closed code, and the sentence says what to do.
+  it.each([
+    ["JIRA_POD_VERIFICATION_REQUIRED", "The Jira connection is not ready."],
+    ["JIRA_AUTHENTICATION_FAILED", "Jira rejected the token of this connection."],
+    ["INTERNAL", "Not saved. Try again."],
+    ["NOT_FOUND", "Not saved. Try again."],
+    ["INVALID_REQUEST", "Not saved. Try again."],
+  ])("words a failed change with code %s as: %s", async (code, expected) => {
+    const user = userEvent.setup();
+    const persist = vi
+      .fn<typeof updateGroundingScopes>()
+      .mockRejectedValue(new ApiError(code, "Private English detail", 400));
+    render(
+      <ChatConnectorsControl chat={CHAT} onChatChanged={vi.fn()} list={list} persist={persist} />,
+    );
+    const panel = await open(user);
+    await user.click(within(panel).getByRole("switch", { name: /build/ }));
+    const alert = await within(panel).findByRole("alert");
+    expect(alert).toHaveTextContent(expected);
+    expect(alert).not.toHaveTextContent("Private English detail");
+  });
+
   it("clears the failure on the next attempt", async () => {
     const user = userEvent.setup();
     const persist = vi

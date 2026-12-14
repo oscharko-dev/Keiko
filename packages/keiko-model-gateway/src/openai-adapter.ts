@@ -2471,6 +2471,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         signal: deadline.signal,
         fetchImpl: this.deps.fetchImpl,
         log: this.log,
+        logContext: { correlationId: logCorrelationId(this.log) },
         ...(config.egress !== undefined ? { egress: config.egress } : {}),
       });
       deadline.responseStarted();

@@ -7,7 +7,7 @@ import {
   RETAINED_SCHEDULE_MAX,
   UNADMITTED_AUTOMATION_PREDICATE,
 } from "./opencodeAutomationRows.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { runsUnderPinnedContracts } from "./opencodeRuntimeVersions.js";
 
 import type {
   EditEntryResult,
@@ -72,6 +72,7 @@ export interface RetainedTaskSchedules {
   readonly taskId: string;
   readonly sessionId: string;
   readonly retainedAtMs: number;
+  readonly retainedByRunId?: string | undefined;
   readonly schedules: readonly RetainedSchedule[];
 }
 
@@ -285,7 +286,7 @@ function schedulesOf(
   manifest: RetainedSessionManifest,
 ): readonly RetainedSchedule[] {
   if (manifest.scheduleModes === undefined) return [];
-  if (manifest.runtimeVersion !== OPENCODE_PINNED_VERSION) return removedSchedules(manifest);
+  if (!runsUnderPinnedContracts(manifest.runtimeVersion)) return removedSchedules(manifest);
   return readSchedules(database, manifest);
 }
 
@@ -301,6 +302,9 @@ export function listRetainedSchedules(
     taskId,
     sessionId: manifest.sessionId,
     retainedAtMs: manifest.retainedAtMs,
+    ...(manifest.retainedByRunId === undefined
+      ? {}
+      : { retainedByRunId: manifest.retainedByRunId }),
     schedules: schedulesOf(database, manifest),
   }));
 }

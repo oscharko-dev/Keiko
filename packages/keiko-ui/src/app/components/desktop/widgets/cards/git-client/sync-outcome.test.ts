@@ -60,6 +60,22 @@ describe("syncOutcomePresentation", () => {
     expect(view.message).toContain(DE_MESSAGES["gitClientWindow.sync.result.remoteUnavailable"]);
     expect(view.failed).toBe(true);
   });
+
+  it.each([
+    ["en", /Another Git operation has this repository locked.*then try again/u],
+    [
+      "de",
+      /Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt.*versuche es dann erneut/u,
+    ],
+  ] as const)("reports retryable Pull contention in %s", async (locale, guidance) => {
+    await loadLocaleMessages(locale);
+    const view = syncOutcomePresentation("Pull", "checkout-busy", translator(locale));
+    expect(view.message).toMatch(guidance);
+    expect(view.failed).toBe(true);
+    expect(
+      syncOutcomePresentation("Pull", "authority-denied", translator(locale)).message,
+    ).not.toMatch(guidance);
+  });
 });
 
 describe("pushOutcomePresentation", () => {

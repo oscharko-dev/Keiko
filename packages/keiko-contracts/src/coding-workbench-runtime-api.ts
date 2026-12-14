@@ -50,7 +50,7 @@ import {
   type CodingWorkbenchVerificationGapDetail,
 } from "./coding-workbench-runtime-constants.js";
 import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from "./gateway.js";
-import { isChatJiraPodId } from "./bff-wire.js";
+import { isChatJiraPodId, MAX_LOCAL_KNOWLEDGE_SOURCES } from "./bff-wire.js";
 import { isMcpServerName, MCP_SERVER_MAX } from "./mcp-servers.js";
 export {
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
@@ -897,6 +897,98 @@ function isBoundedExpectedText(value: unknown): boolean {
   );
 }
 
+/** A local Knowledge Pod a Coding run may read: one capsule or one capsule set, by id. */
+export type CodingWorkbenchKnowledgeScope =
+  | { readonly kind: "capsule"; readonly capsuleId: string }
+  | { readonly kind: "capsule-set"; readonly capsuleSetId: string };
+
+/** At most as many Knowledge Pods as a Chat may connect. */
+export const CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX = MAX_LOCAL_KNOWLEDGE_SOURCES;
+
+/** How a run came to use a memory: in its start context, or by asking MemoriaViva mid-run. */
+export type CodingWorkbenchRunMemoryVia = "start" | "recall";
+
+/** One memory a Coding run used, as the person reads it now; deleted memories drop out. */
+export interface CodingWorkbenchRunMemoryEntry {
+  readonly memoryId: string;
+  readonly bodyExcerpt: string;
+  readonly via: CodingWorkbenchRunMemoryVia;
+}
+
+/**
+ * `GET /api/coding-workbench/runtime/runs/:runId/memories` over the AUTHENTICATED app-session
+ * channel. `session` reflects only the caller's own cookie, never whether a run or a memory exists,
+ * so an unpaired caller gets one constant content-free payload (ADR-0141 D6).
+ */
+export interface CodingWorkbenchRunMemoriesChannelPayload {
+  readonly session: "active" | "unpaired";
+  readonly memories?: readonly CodingWorkbenchRunMemoryEntry[] | undefined;
+  /** True when the run used more memories than the list keeps: the list is not the whole count. */
+  readonly partial?: true | undefined;
+}
+
+/** The memories a run used as the server reads them now, and whether the list is cut. */
+export interface CodingWorkbenchRunMemoriesUsed {
+  readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
+  readonly partial: boolean;
+}
+
+/** The managed MCP server through which a run recalls MemoriaViva mid-run. */
+export const CODING_MEMORY_RECALL_SERVER_NAME = "keiko-memory";
+
+export function unpairedCodingWorkbenchRunMemoriesChannelPayload(): CodingWorkbenchRunMemoriesChannelPayload {
+  return { session: "unpaired" };
+}
+
+const RUN_MEMORY_VIAS: ReadonlySet<unknown> = new Set<CodingWorkbenchRunMemoryVia>([
+  "start",
+  "recall",
+]);
+
+function isRunMemoryEntry(value: unknown): value is CodingWorkbenchRunMemoryEntry {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    Object.keys(entry).length === 3 &&
+    typeof entry.memoryId === "string" &&
+    entry.memoryId.length > 0 &&
+    typeof entry.bodyExcerpt === "string" &&
+    RUN_MEMORY_VIAS.has(entry.via)
+  );
+}
+
+/** Reads a channel payload; an `unpaired` one never carries memories. */
+export function parseCodingWorkbenchRunMemoriesChannelPayload(
+  value: unknown,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const payload = value as Record<string, unknown>;
+  if (payload.session === "unpaired") return unpairedRunMemoriesPayload(payload);
+  if (payload.session !== "active") return undefined;
+  return activeRunMemoriesPayload(payload);
+}
+
+function unpairedRunMemoriesPayload(
+  payload: Record<string, unknown>,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  return payload.memories === undefined && payload.partial === undefined
+    ? { session: "unpaired" }
+    : undefined;
+}
+
+// `partial` is only ever `true`, and only beside a list it qualifies.
+function activeRunMemoriesPayload(
+  payload: Record<string, unknown>,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  const { memories, partial } = payload;
+  if (partial !== undefined && partial !== true) return undefined;
+  if (memories === undefined) return partial === undefined ? { session: "active" } : undefined;
+  if (!Array.isArray(memories) || !memories.every(isRunMemoryEntry)) return undefined;
+  return { session: "active", memories, ...(partial === true ? { partial: true } : {}) };
+}
+
+const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;
+
 export interface CodingWorkbenchRuntimeStartRequest {
   readonly requestId: string;
   /** Transient model input; no response, snapshot, SSE projection, or evidence may retain it. */
@@ -971,6 +1063,13 @@ export interface CodingWorkbenchRuntimeStartRequest {
   readonly jiraPodId?: string | undefined;
   /** Human selection of a repository-scoped GitHub Pod for this native run. */
   readonly githubPodId?: string | undefined;
+  /**
+   * The Knowledge Pods the human picked for this native run. The selection is the run's read grant
+   * for exactly these local capsules or capsule sets: the server checks each still exists before the
+   * start confirmation is consumed and offers the run Keiko's read-only Knowledge tools through the
+   * managed MCP relay. Absent or [] keeps the run exactly as before. Ids only, never content.
+   */
+  readonly knowledgeScopes?: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   /**
    * Additional human-selected connector grants for this start. Currently only
    * issue-tracker.admin is accepted, and only with jiraPodId. Absent or [] adds nothing;
@@ -1449,6 +1548,14 @@ export type CodingWorkbenchContextUsage =
       readonly updatedAt: string;
     };
 
+const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
+  "memory-pressure",
+  "in-flight-starts",
+  "observation-unavailable",
+] as const;
+export type CodingWorkbenchStartupMemoryWaitReason =
+  (typeof CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)[number];
+
 /**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
@@ -1458,6 +1565,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** Present only on the owning paired browser's status read for its pending admission. */
+  readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -1714,6 +1823,7 @@ export function parseCodingWorkbenchRuntimeStartRequest(
   if (value.githubPodId !== undefined && !isChatJiraPodId(value.githubPodId))
     errors.push("githubPodId is invalid");
   validateStartConnectorScopes(value.connectorScopes, value.jiraPodId, errors);
+  validateKnowledgeScopes(value.knowledgeScopes, errors);
   validateMcpServerSelection(value.mcpServers, errors);
   validateStartPromptInputs(value, errors);
   if (
@@ -1747,6 +1857,7 @@ const START_REQUEST_KEYS: readonly string[] = [
   "fork",
   "jiraPodId",
   "githubPodId",
+  "knowledgeScopes",
   "connectorScopes",
   "mcpServers",
 ];
@@ -1755,6 +1866,41 @@ const START_REQUEST_KEYS: readonly string[] = [
 // server against the caller's own, ready Pods, never by this shape.
 function validateJiraPodId(value: unknown, errors: string[]): void {
   if (value !== undefined && !isChatJiraPodId(value)) errors.push("jiraPodId is invalid");
+}
+
+function knowledgeScopeId(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= KNOWLEDGE_SCOPE_ID_MAX_CHARS &&
+    value.trim() === value
+    ? value
+    : undefined;
+}
+
+// Each selection kind names exactly one id field next to `kind`.
+const KNOWLEDGE_SCOPE_ID_FIELD = { capsule: "capsuleId", "capsule-set": "capsuleSetId" } as const;
+
+/** The canonical key of one Knowledge Pod selection, or `undefined` for a malformed entry. */
+export function codingWorkbenchKnowledgeScopeKey(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const entry = value as Record<string, unknown>;
+  const kind = entry.kind;
+  if (kind !== "capsule" && kind !== "capsule-set") return undefined;
+  const field = KNOWLEDGE_SCOPE_ID_FIELD[kind];
+  if (Object.keys(entry).length !== 2 || !(field in entry)) return undefined;
+  const id = knowledgeScopeId(entry[field]);
+  return id === undefined ? undefined : `${kind}:${id}`;
+}
+
+function validateKnowledgeScopes(value: unknown, errors: string[]): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX) {
+    errors.push("knowledgeScopes is invalid");
+    return;
+  }
+  const keys = value.map(codingWorkbenchKnowledgeScopeKey);
+  if (keys.includes(undefined) || new Set(keys).size !== keys.length)
+    errors.push("knowledgeScopes is invalid");
 }
 
 /** Start selections cannot invent scopes; Jira grants require an explicit Pod selection. */
@@ -1816,12 +1962,15 @@ function validateStartPromptInputs(value: Record<string, unknown>, errors: strin
   validateForkRequest(value, errors);
 }
 
-// A retry uses the identical request shape as the initial start; the distinct name documents the
-// retry call site's intent to readers without duplicating the validation logic.
+// A retry uses the start's request shape, and it must state the person's Project Memory choice:
+// a retry starts a fresh run, and a missing choice would read as "enabled" and include memories the
+// person switched off in the composer.
 export function parseCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStartRequest> {
-  return parseCodingWorkbenchRuntimeStartRequest(value);
+  const parsed = parseCodingWorkbenchRuntimeStartRequest(value);
+  if (!parsed.ok || parsed.value.projectMemory !== undefined) return parsed;
+  return invalid("a retry must state projectMemory");
 }
 
 export function parseCodingWorkbenchRuntimeFollowUpRequest(
@@ -1875,6 +2024,12 @@ export function parseCodingWorkbenchRuntimeReadinessRequest(
     errors.push("requestedMode is invalid");
   }
   return result(value, errors);
+}
+
+export function isCodingWorkbenchRuntimeRequestId(value: unknown): value is string {
+  const errors: string[] = [];
+  validateRequestId(value, errors);
+  return errors.length === 0;
 }
 
 export function parseCodingWorkbenchRuntimeStopRequest(
@@ -2000,6 +2155,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "state",
   "revision",
   "updatedAt",
+  "startupMemoryWait",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2030,6 +2186,12 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   if (!isRecord(value)) return invalid("runtime snapshot must be an object");
   const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
   validateSnapshotFields(value, errors);
+  if (
+    value.startupMemoryWait !== undefined &&
+    !isOneOf(value.startupMemoryWait, CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)
+  ) {
+    errors.push("startupMemoryWait is invalid");
+  }
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
   validateContextUsage(value.contextUsage, errors);

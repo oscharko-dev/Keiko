@@ -290,6 +290,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         "machine-rows",
         "job-rows",
         "blob-rows",
+        "space-rows",
         "copy-unreadable",
         "audit-unreadable",
         "count-invalid",

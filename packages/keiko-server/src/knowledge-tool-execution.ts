@@ -88,7 +88,7 @@ async function admittedRead(
     return knowledgeToolFailure(snapshot.refusals[0] ?? "no-knowledge-pod");
   const result = await read(environment);
   if (context.signal.aborted || !context.beforeEffect()) return knowledgeToolFailure("denied");
-  if (knowledgeDocumentSnapshot(deps, store, context.chatId).fingerprint !== snapshot.fingerprint)
+  if (knowledgeDocumentSnapshot(deps, store, context).fingerprint !== snapshot.fingerprint)
     return knowledgeToolFailure("source-changed");
   if (Buffer.byteLength(JSON.stringify(result.data)) > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX)
     return knowledgeToolFailure("result-bound");
@@ -122,7 +122,7 @@ export async function executeKnowledgeTool(
   try {
     if (!context.signal.aborted && context.beforeEffect()) {
       session = openKnowledgeStoreForDeps(deps, { recover: false });
-      const snapshot = knowledgeDocumentSnapshot(deps, session.store, context.chatId);
+      const snapshot = knowledgeDocumentSnapshot(deps, session.store, context);
       documentCount = snapshot.totalCount;
       result = await admittedRead(
         {

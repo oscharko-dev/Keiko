@@ -620,6 +620,7 @@ function attemptRetain(
       sessionId: run.sessionId ?? "",
       directory: run.workspaceRoot,
       sourceDatabase: runtimeDatabasePath(run.runRoot),
+      retainedByRunId: run.runId,
       ...(isCodingWorkbenchMode(run.mode) ? { scheduleConsentMode: run.mode } : {}),
     });
     if (result.ok) {

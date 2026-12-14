@@ -1741,6 +1741,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             mcp: admission.grants,
             mcpOAuth: admission.oauth,
             client: run.client,
+            mcpAuthorizationLifetime: new AbortController(),
           };
           const database = join(run.fixture.state, "state", "opencode.db");
           const port = createOpenCodeMcpAuthorizationRunPort({
@@ -1791,6 +1792,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             mcp: admission.grants,
             mcpOAuth: admission.oauth,
             client: run.client,
+            mcpAuthorizationLifetime: new AbortController(),
           };
           await seedMcpCredentials(mcpRun, run.client, store, evidence);
           const port = createOpenCodeMcpAuthorizationRunPort({
@@ -1830,6 +1832,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             mcp: admission.grants,
             mcpOAuth: admission.oauth,
             client: run.client,
+            mcpAuthorizationLifetime: new AbortController(),
           };
           const port = createOpenCodeMcpAuthorizationRunPort({
             readyRun: () => mcpRun,
@@ -1998,6 +2001,7 @@ describe("pinned native OpenCode MCP static credentials", () => {
               mcp: admission.grants,
               mcpOAuth: admission.oauth,
               client: run.client,
+              mcpAuthorizationLifetime: new AbortController(),
             }),
             activityLog: evidence,
           });

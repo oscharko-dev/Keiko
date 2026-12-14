@@ -961,6 +961,38 @@ it("keeps protected input metadata private from a different local principal", as
   });
   expect(f.requests.every((request) => request.method === "GET")).toBe(true);
 });
+it("tells the owner of a live request that the entry needs correcting, an unknown request stays unavailable", async () => {
+  const f = privateProfileFixture(true);
+  const pending = send(f);
+  void pending.catch(() => undefined);
+  const input = await pendingPrivateInput(f);
+  for (const body of [
+    { expectedRevision: input.revision },
+    { expectedRevision: input.revision, values: { password: PRIVATE_PASSWORD }, extra: 1 },
+    { expectedRevision: input.revision, values: { unexpected: "field" } },
+  ]) {
+    const refused = await handleSubmitJiraHumanInput(
+      context(body, { requestId: input.requestId }),
+      f.deps,
+    );
+    expect(refused).toMatchObject({ status: 400, body: { error: { code: "VALIDATION_FAILED" } } });
+  }
+  const unknown = await handleSubmitJiraHumanInput(
+    context(
+      { expectedRevision: input.revision, values: {} },
+      { requestId: `jhi_${"0".repeat(64)}` },
+    ),
+    f.deps,
+  );
+  expect(unknown).toMatchObject({
+    status: 404,
+    body: { error: { code: "JIRA_HUMAN_INPUT_UNAVAILABLE" } },
+  });
+  expect(privateProfileExchange(f)?.humanInput?.state).toBe("awaiting-input");
+  await handleCancelJiraHumanInput(context({}, { requestId: input.requestId }), f.deps);
+  await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+});
+
 it("refuses a stale protected revision without replacing the held input", async () => {
   const f = privateProfileFixture(true);
   const pending = send(f);

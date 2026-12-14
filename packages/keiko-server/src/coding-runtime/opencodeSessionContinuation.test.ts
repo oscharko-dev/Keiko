@@ -1056,6 +1056,7 @@ describe("retaining a settled run", () => {
           sessionId: SESSION,
           directory: WORKSPACE,
           sourceDatabase: join("/run/root", "state", "opencode.db"),
+          retainedByRunId: RUN,
         },
       ]);
       expect(h.calls.removed).toEqual([]);

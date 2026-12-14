@@ -1083,20 +1083,29 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
   const CLOSED_SWITCHES = [
     "all_flags",
     "artifacts",
+    "browser_stream_tunnel",
+    "codemode_agents",
+    "codemode_repl",
     "codemode_vm",
     "compaction_jobs",
     "console_watches",
+    "env_secrets",
     "full_codemode",
     "home_memory",
+    "identities",
     "image_generate",
+    "litellm",
     "location_idle_timeout",
+    "machine_relays",
     "machines",
+    "mcp_apps",
     "mcp_skills",
     "media_blob",
+    "model_promotions",
     "model_speeds",
     "opencode_api",
     "project_overlay",
-    "recommended_api",
+    "rich_media",
     "sqlite_fts",
     "video_generate",
   ] as const;
@@ -1136,6 +1145,17 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
     }
   });
 
+  it("withholds every built-in plugin 2.4.3 to 2.5.1 added unless an owner admits it (#4679)", () => {
+    for (const plugin of [
+      "opencode.tool.cancel",
+      "opencode.tool.classify",
+      "opencode.tool.codemode-agents",
+      "opencode.tool.env-secret",
+    ]) {
+      for (const profile of PROFILES) expect(composed(profile).plugins).toContain(`-${plugin}`);
+    }
+  });
+
   it.each(PROFILES)(
     "states every experimental switch and drops the removed ones (%s)",
     (profile) => {
@@ -1144,6 +1164,8 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
       expect(experimental).not.toHaveProperty("schedules");
       expect(experimental).not.toHaveProperty("background_compaction");
       expect(experimental).not.toHaveProperty("part_rows");
+      // 2.5.1 (#4679) removed the switch; a stale key is no statement about the producer.
+      expect(experimental).not.toHaveProperty("recommended_api");
       expect(experimental.todo).toBe(profile === "native" ? true : undefined);
     },
   );

@@ -52,6 +52,8 @@ export interface CodingRuntimeRunEffortRollUp extends CodingRuntimeHostRunEffort
 }
 
 export interface CodingRuntimeRunEffortRegistry {
+  readonly beginRun: (runId: string) => void;
+  readonly releaseRun: (runId: string) => void;
   readonly read: (runId: string) => CodingRuntimeHostRunEffort | undefined;
   /**
    * The run's model-gateway capability reserved the prompt estimate of a call it dispatches. Answers
@@ -189,13 +191,27 @@ export function createCodingRuntimeRunEffortRegistry(
   options: { readonly nowMs?: (() => number) | undefined } = {},
 ): CodingRuntimeRunEffortRegistry {
   const nowMs = options.nowMs ?? Date.now;
+  const live = new Map<string, HostEffortRecord>();
   const records = new Map<string, HostEffortRecord>();
   let nextModelCallId = 1;
+  const readRecord = (runId: string): HostEffortRecord | undefined =>
+    live.get(runId) ?? records.get(runId);
   const recordFor = (runId: string): HostEffortRecord =>
-    retained(records, runId, newHostRecord, MAX_RETAINED_RUNS);
+    live.get(runId) ?? retained(records, runId, newHostRecord, MAX_RETAINED_RUNS);
   return {
+    beginRun: (runId): void => {
+      live.set(runId, records.get(runId) ?? newHostRecord());
+      records.delete(runId);
+    },
+    releaseRun: (runId): void => {
+      const record = live.get(runId);
+      if (record === undefined) return;
+      live.delete(runId);
+      record.openModelCalls.length = 0;
+      retained(records, runId, () => record, MAX_RETAINED_RUNS);
+    },
     read: (runId): CodingRuntimeHostRunEffort | undefined => {
-      const record = records.get(runId);
+      const record = readRecord(runId);
       return record === undefined ? undefined : hostEffort(record);
     },
     modelCallReserved: (runId, reservedPromptTokens): number | undefined => {
@@ -208,7 +224,7 @@ export function createCodingRuntimeRunEffortRegistry(
       return id;
     },
     modelCallSettled: (runId, modelCallId, settledPromptTokens): void => {
-      const record = records.get(runId);
+      const record = readRecord(runId);
       if (record === undefined || modelCallId === undefined || !validCount(settledPromptTokens)) {
         return;
       }
@@ -283,6 +299,29 @@ export function elapsedMs(fromIso: string, toIso: string): number {
   return Number.isSafeInteger(elapsed) && elapsed > 0 ? elapsed : 0;
 }
 
+/** The same-process verification handoff of a settled run to its task's next run (#4492). */
+export interface CodingRuntimeVerificationDebt {
+  readonly has: (runId: string) => boolean;
+  readonly remember: (runId: string) => void;
+  readonly forget: (runId: string) => void;
+}
+
+export function createCodingRuntimeVerificationDebt(
+  retention: "recent" | "snapshots" = "recent",
+): CodingRuntimeVerificationDebt {
+  const debts = new Map<string, true>();
+  return {
+    has: (runId): boolean => debts.has(runId),
+    remember: (runId): void => {
+      if (retention === "snapshots") debts.set(runId, true);
+      else retained(debts, runId, () => true as const, MAX_SETTLED_DEBTS);
+    },
+    forget: (runId): void => {
+      debts.delete(runId);
+    },
+  };
+}
+
 /**
  * The orchestrator's share of a run's effort: verification summaries it ingested, operator
  * decisions it settled, and the time the run spent waiting on a human (awaiting an approval, or
@@ -291,9 +330,8 @@ export function elapsedMs(fromIso: string, toIso: string): number {
  */
 export class CodingRuntimeRunEffortLedger {
   private readonly runs = new Map<string, OrchestratorEffortRecord>();
-  // Settled runs that handed an inherited verification debt on (#4492), kept past `forget` so the
-  // task's next follow-up still owes the check; bounded like every record this process keeps.
-  private readonly settledDebts = new Map<string, true>();
+
+  constructor(private readonly settledDebts = createCodingRuntimeVerificationDebt()) {}
 
   begin(runId: string): void {
     this.runs.delete(runId);
@@ -310,11 +348,11 @@ export class CodingRuntimeRunEffortLedger {
     if (run !== undefined && unverifiedPredecessor) run.inheritedVerificationDebt = true;
   }
 
-  /** Whether the run inherited a verification debt and ended without a passing check for it. */
+  /** Whether the run has a retained or inherited obligation for the task's next run. */
   carriesVerificationDebt(runId: string): boolean {
+    if (this.settledDebts.has(runId)) return true;
     const run = this.runs.get(runId);
-    if (run === undefined) return this.settledDebts.has(runId);
-    return run.inheritedVerificationDebt && !everySelectedPassed(run);
+    return run?.inheritedVerificationDebt === true && !everySelectedPassed(run);
   }
 
   /**
@@ -322,7 +360,7 @@ export class CodingRuntimeRunEffortLedger {
    * so the task's next follow-up still owes the check although the run itself did not fail.
    */
   handVerificationDebtOn(runId: string): void {
-    retained(this.settledDebts, runId, () => true as const, MAX_SETTLED_DEBTS);
+    this.settledDebts.remember(runId);
   }
 
   /**
@@ -497,10 +535,14 @@ export class CodingRuntimeRunEffortLedger {
     };
   }
 
+  retainRecoveryVerificationDebt(runId: string): boolean {
+    if (!this.carriesVerificationDebt(runId) && !this.needsVerification(runId)) return false;
+    this.handVerificationDebtOn(runId);
+    return true;
+  }
+
   forget(runId: string): void {
-    if (this.carriesVerificationDebt(runId)) {
-      retained(this.settledDebts, runId, () => true as const, MAX_SETTLED_DEBTS);
-    }
+    if (this.carriesVerificationDebt(runId)) this.handVerificationDebtOn(runId);
     this.runs.delete(runId);
   }
 }

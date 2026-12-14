@@ -19,7 +19,7 @@ import {
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
 import {
-  gatewayFetch,
+  dispatchGatewayPost,
   OutboundHttpEgressError,
   readJsonCapped,
   type OutboundHttpEgressErrorCode,
@@ -510,23 +510,13 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
-async function dispatch(
+function dispatch(
   built: BuiltRequest,
   fetchImpl: typeof fetch | undefined,
   egress: OutboundHttpEgressConfig | undefined,
+  log: ModelGatewayLogSink,
 ): Promise<Response | SpeechToTextErrorKind> {
-  try {
-    return await gatewayFetch(built.url, {
-      method: "POST",
-      headers: built.headers,
-      body: built.body,
-      signal: built.signal,
-      ...(fetchImpl !== undefined ? { fetchImpl } : {}),
-      ...(egress !== undefined ? { egress } : {}),
-    });
-  } catch (error) {
-    return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
-  }
+  return dispatchGatewayPost(built, { fetchImpl, egress, log }, classifyDispatchError);
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -626,7 +616,12 @@ async function dispatchAndDecode(
   built: BuiltRequest,
   request: SpeechToTextRequest,
 ): Promise<DecodedOutcome & { readonly httpStatus?: number }> {
-  const dispatched = await dispatch(built, request.fetchImpl, request.egress);
+  const dispatched = await dispatch(
+    built,
+    request.fetchImpl,
+    request.egress,
+    withCorrelationId(resolveLogSink(request.log), request.correlationId),
+  );
   if (typeof dispatched === "string") {
     return { outcome: { ok: false, kind: dispatched } };
   }

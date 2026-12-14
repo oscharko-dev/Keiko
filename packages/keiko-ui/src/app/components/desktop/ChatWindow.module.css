@@ -470,20 +470,6 @@ article.cmpUserMessage[data-separate-tools="true"] {
   opacity: 1;
 }
 
-.cmpModelCheck {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
-.cmpModelCheckFailed {
-  color: var(--feedback-danger);
-}
-
 /* The model speed indicator under a streaming answer (owner decision 2026-12-12). */
 .cmpModelSpeedRow {
   display: flex;

@@ -200,6 +200,9 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     expect(dialog).toHaveTextContent("permanently deletes its chats");
     expect(dialog).toHaveTextContent("cannot be undone");
     expect(dialog).not.toHaveTextContent("cannot find this folder");
+    // Removal never touches memory; the dialog says so calmly, so nobody removes in fear.
+    expect(dialog).toHaveTextContent("What Keiko remembers about this repository stays stored.");
+    expect(dialog).toHaveTextContent("Add the folder again from the same place");
     // A screen reader names the folder with the question, not only the question (#4667).
     expect(dialog).toHaveAccessibleDescription(expect.stringContaining("/work/app"));
     expect(
@@ -314,7 +317,7 @@ describe("Coding Workbench removes a repository from Keiko", () => {
       const user = await openMenu({ onSelect, refresh });
       await user.click(screen.getByRole("option", { name: "Remove repository…" }));
       await user.click(screen.getByRole("button", { name: "Remove" }));
-      await waitFor(() => expect(onSelect).toHaveBeenCalledWith(""));
+      await waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith(""));
       expect(removed).toEqual([{ projectPath: "/work/app" }]);
       // The binding the window still holds names the removed repository: read the server's again.
       expect(refresh).toHaveBeenCalledTimes(1);
@@ -326,7 +329,8 @@ describe("Coding Workbench removes a repository from Keiko", () => {
   // The tab that hears of the removal may hold the list from before it, or have a read of it on its
   // way; neither may put the repository back into a picker that is already open (#4667).
   it("drops a repository another tab removed from an open picker, past an older list read", async () => {
-    const user = await openMenu({ others: [project("/work/other")] });
+    const onSelect = vi.fn();
+    const user = await openMenu({ others: [project("/work/other")], onSelect });
     expect(screen.getByRole("option", { name: /other/u })).toBeInTheDocument();
     const listed = (...paths: readonly string[]): Response =>
       new Response(JSON.stringify({ projects: paths.map(project) }), {
@@ -365,11 +369,32 @@ describe("Coding Workbench removes a repository from Keiko", () => {
         expect(screen.queryByRole("option", { name: /other/u })).not.toBeInTheDocument(),
       );
       expect(screen.getByRole("option", { name: /app/u })).toBeInTheDocument();
+      expect(onSelect).not.toHaveBeenCalled();
       await expect(fetchProjects()).resolves.toMatchObject({ projects: [{ path: "/work/app" }] });
     } finally {
       vi.unstubAllGlobals();
       clearProjectRequestForTests();
     }
+  });
+
+  it("clears the receiving Workbench selection and refreshes the detached binding", async () => {
+    const onSelect = vi.fn();
+    const refresh = vi.fn(() => Promise.resolve(true));
+    await openMenu({ onSelect, refresh, others: [project("/work/other")] });
+    selectableRepositories.mockResolvedValue([project("/work/other")]);
+    const readsBeforeRemoval = selectableRepositories.mock.calls.length;
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "keiko:project-removed",
+          newValue: "nonce\n/work/app",
+        }),
+      );
+    });
+    expect(selectableRepositories).toHaveBeenCalledTimes(readsBeforeRemoval + 1);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(deleteProject).not.toHaveBeenCalled();
   });
 
   it("removes nothing and notifies nothing when the person cancels", async () => {
@@ -680,6 +705,8 @@ describe("a removal that cannot be completed", () => {
     expect(await dialogAlert()).toHaveTextContent("workspace with several folders");
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
     expect(screen.queryByText("Try again", { exact: false })).not.toBeInTheDocument();
+    // Nothing is removed, so the memory reassurance gives way to the refusal.
+    expect(screen.queryByText(/stays stored/u)).not.toBeInTheDocument();
     // The refusal took the button that had focus; focus stays in the dialog, on Close (#4667).
     expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Close" }));

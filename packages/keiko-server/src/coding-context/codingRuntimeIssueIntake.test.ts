@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { CodingWorkbenchPolicyEffect } from "@oscharko-dev/keiko-contracts";
+import { deferred } from "../_support.js";
 import type { ServerLogEvent } from "../observability/index.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
@@ -28,6 +29,7 @@ import {
   resolvedLinkedIssueNumbers,
 } from "./codingRuntimeIssueIntake.js";
 import type { GitHubIssueResolutionDeps } from "./githubIssueResolution.js";
+import type { GitHubCodeContextApiPort } from "./githubCodeContextConnector.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -129,6 +131,34 @@ function fixture(overrides?: { readonly title?: string; readonly body?: string }
   return { deps, readJson, logged };
 }
 
+function holdIssueRead(
+  issueNumber: number,
+  reply: GitHubCodeContextApiPort["readJson"],
+): {
+  readonly entered: Promise<{ readonly signal: AbortSignal | undefined }>;
+  readonly release: (value: undefined) => void;
+  readonly readJson: GitHubCodeContextApiPort["readJson"];
+} {
+  const entered = deferred<{ readonly signal: AbortSignal | undefined }>();
+  const release = deferred<undefined>();
+  const pathSuffix = `/issues/${String(issueNumber)}`;
+  const readJson: GitHubCodeContextApiPort["readJson"] = (argv, context) => {
+    if (argv[1]?.endsWith(pathSuffix) !== true) return reply(argv);
+    const signal = context?.signal;
+    const onAbort = (): void => {
+      release.resolve(undefined);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    entered.resolve({ signal });
+    return release.promise.then(() => {
+      signal?.removeEventListener("abort", onAbort);
+      signal?.throwIfAborted();
+      return reply(argv);
+    });
+  };
+  return { entered: entered.promise, release: release.resolve, readJson };
+}
+
 describe("production coding-runtime issue-context attachment (epic #3384 correction 7)", () => {
   it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
     "attaches issue context in %s with a valid checkout grant",
@@ -157,6 +187,61 @@ describe("production coding-runtime issue-context attachment (epic #3384 correct
       expect(f.logged.some((event) => event.op === "coding-context.pack")).toBe(false);
     },
   );
+
+  it.each([
+    ["bound", 42],
+    ["linked", 43],
+  ] as const)("cancels the %s issue read during attachment", async (_kind, heldIssue) => {
+    const { deps, logged } = fixture();
+    const correlationId = "run-issue-attachment";
+    const replies = multiIssueReadJson({
+      boundIssueNumber: 42,
+      boundBody: "See #43",
+      failFor: new Set(),
+    });
+    const reader = createProductionCodingRuntimeIssueIntake({
+      ...deps,
+      codingContextGitHubPort: { readJson: replies },
+    });
+    const resolved = await reader.resolve({
+      repositoryRoot: root,
+      issueRef: "#42",
+      correlationId,
+    });
+    if (!resolved.ok) throw new Error("expected the bound issue");
+
+    const { entered, release, readJson } = holdIssueRead(heldIssue, replies);
+    const intake = createProductionCodingRuntimeIssueIntake({
+      ...deps,
+      codingContextGitHubPort: { readJson },
+    });
+    const caller = new AbortController();
+    const attachment = intake.buildContext({
+      runId: correlationId,
+      repositoryRoot: root,
+      binding: resolved.binding,
+      effectiveMode: "supervised-coding",
+      correlationId,
+      signal: caller.signal,
+    });
+    try {
+      const lookup = await Promise.race([entered, attachment.then(() => undefined)]);
+      expect(lookup?.signal).toBe(caller.signal);
+      caller.abort();
+      await expect(attachment).resolves.toMatchObject({ ok: false, failure: "cancelled" });
+      const cancellation = logged.find(
+        (line) =>
+          line.op === "coding-workbench.issue.resolved" && line.extra?.outcome === "cancelled",
+      );
+      expect(cancellation).toMatchObject({
+        correlationId,
+        extra: { outcome: "cancelled", reason: "aborted" },
+      });
+    } finally {
+      release(undefined);
+      await attachment;
+    }
+  });
 
   it("refuses issue-context attachment with authority-denied when the connector-read effect is denied", async () => {
     const f = fixture();

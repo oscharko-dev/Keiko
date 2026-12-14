@@ -13,7 +13,11 @@ import {
   handleGetMemoryEnablement,
   handlePutMemoryEnablement,
 } from "./memory-enablement-handlers.js";
-import { memoryEnablement, resolveMemoryOperatorSwitch } from "./memory-enablement.js";
+import {
+  memoryEnablement,
+  memoryLearningState,
+  resolveMemoryOperatorSwitch,
+} from "./memory-enablement.js";
 import type { RouteContext } from "./routes.js";
 
 const directories: string[] = [];
@@ -95,6 +99,20 @@ describe("memory enablement", () => {
       ).toMatchObject({ person: true, effective: false, decidedBy: "operator" });
     } finally {
       await deps.dispose?.();
+    }
+  });
+
+  it("keeps queued learning when the operator switch is unreadable, and drops it only when off", () => {
+    const off = start(stateDirectory(), "off");
+    const invalid = start(stateDirectory(), "enabled");
+    const on = start(stateDirectory());
+    try {
+      expect(memoryLearningState(off.deps)).toBe("off");
+      expect(memoryLearningState(invalid.deps)).toBe("indeterminate");
+      expect(memoryEnablement(invalid.deps).effective).toBe(false);
+      expect(memoryLearningState(on.deps)).toBe("on");
+    } finally {
+      for (const { deps } of [off, invalid, on]) deps.store.close();
     }
   });
 

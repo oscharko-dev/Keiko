@@ -290,14 +290,38 @@ identity. Before every delegation, the BFF re-resolves live facts and rejects ta
 project, branch, action/connector scope, budget, runtime source, or model source drift. Expiry,
 delegation replay, stop, and takeover fail closed. Each Coding Workbench slot permits exactly one
 active run; a concurrent start in the same slot returns `active-run-conflict` deterministically.
-**Parallel Workbenches — owner decision (2026-12-12).** The BFF composes one independent copy of the
-per-run stack (active-workspace pointer, live-run slot, runtime host, control plane, event hub,
-app-session channel) per slot, up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5, at most 16); slot 0
-is the Workbench that existed before. A request names its slot with `x-keiko-workbench-slot` or
-`?workbenchSlot=`; a run capability is routed to the slot whose authority minted it and a run-scoped
-route to the slot that owns the run, never by the header; a slot that is not open answers
-`409 WORKBENCH_SLOT_UNAVAILABLE`. Process-wide duties (orphan sweep, scheduled wakes) run in slot 0
-only. The pool is a thin facade over N copies, the seam for a later run-scoped refactor.
+**Parallel Workbenches — owner decision (2026-12-12, ADR-0187).**
+`KEIKO_PARALLEL_SESSION_LIMIT` remains 5 by default and 16 at maximum. Interactive requests name a
+Workbench selection with `x-keiko-workbench-slot` or `?workbenchSlot=`. An unavailable selection
+answers `409 WORKBENCH_SLOT_UNAVAILABLE`. A start persists the verified workspace identity and
+the digests of the binding and canonical root, and subsequent operations re-prove that binding by
+workspace id. The server routes capability and run-scoped requests by run identity. One local
+implementation of the run-host port owns runtime authority, supervision and per-run evidence. The
+Workbench keeps its selection and a serial admission lane. Reading an idle window allocates no
+run controller. A new run owns its controller. One RunResolver supplies its browser operations,
+content reads and retained record by run id. Coding History checks the requested task's starting or
+executing run before completing it. A Jira input advances the originating run's revision after its
+prompt is persisted. Process-wide startup recovery, orphan sweep and scheduled continuations use
+the whole durable run ledger. Schedule controls use the live session owner or retained task even
+when the open Workbenches have no execution capacity. Retained schedule counters settle a wake
+only when the retained entry identifies the same run as its producer.
+An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.
+A Retry re-proves that run's workspace before launching its replacement.
+An explicit Retry can close an available Workbench lane's Undo window as part of admission.
+A scheduled continuation waits for the Undo window to end. Selection transactions publish binding
+changes after the workspace record and pointer are durable. A Local branch change invalidates
+other selections of the same workspace in that transaction.
+A retained Workbench PR description keeps its originating run's workspace proof and proposal
+state. Review and apply recheck the exact description grant and keep the existing approval binding.
+Grants for the same checkout and snapshot retain the producing run's mode and expiry independently.
+Manual and scheduled continuations recover a verified draft through the shared run ledger when its
+workspace, task, operator and Coding History conversation identify a unique source. A new
+conversation starts with its own draft history.
+The run host projects a native memory, process-count, or observation failure from its own
+supervisor. It records that cause after a proven reap, including when Stop or takeover joins the
+same reap. Shutdown waits for each active or preparing actor before closing MCP connections and
+the durable stores. ADR-0187 records the platform-specific
+accounting and enforcement rules.
 
 **Default envelope widened — owner decision (2026-10-07, PR #3876; the duration default is superseded below).** Raising the duration
 default widens the default Authority Envelope of every installation: four times the duration, and
@@ -399,7 +423,13 @@ generic "verification is not complete" request at the end of a run. Three facts 
   all (owner decision 2026-11-28): that run, the gap `no-check-run`, keeps the outcome its turn
   reported (`succeeded` stays `succeeded`), carries no failure code, and records the gap body-free as
   the `not-evidenced` continuation line; its task still hands the verification debt to the next
-  follow-up. The other gaps settle `failed` as above, and the settlement carries the concrete gap as
+  follow-up. The next actor inherits the outstanding check by the predecessor's run ID. The
+  same-process handoff follows the predecessor's retained snapshot across Workbenches and is
+  removed with that snapshot. Recovery carries forward an unpaid obligation from either the
+  interrupted run's own code changes or its predecessor. An explicit Retry follows its proven
+  recovery predecessor even when the request omits
+  the conversation ID. A passing check clears the obligation. A different task or fork on the same
+  checkout keeps its own verification state. The other gaps settle `failed` as above, and the settlement carries the concrete gap as
   the closed `verificationGap`: `check-failed`, `check-not-started` or `budget-exhausted` (a stored
   row of an older Keiko may still carry `no-check-run`, so the value and its column constraint
   stay), decided with the most concrete fact first: `check-failed`, then
@@ -1093,12 +1123,16 @@ and bounded, and it is never authority, because a later run mints, bounds and ap
 
 ### D5 — Process-tree ownership and platform qualification are fail-closed invariants
 
-The BFF process supervisor owns the complete spawned runtime process tree from the first spawn until
+Each run's local process supervisor owns its complete spawned runtime process tree from the first spawn until
 it has observed and recorded that every descendant is reaped. Stop, takeover, runtime crash, Keiko
 shutdown, and product update first revoke the run's Authority Envelope and block new delegations,
 then terminate the complete tree. A run reaches a terminal/reusable slot only after the supervisor
 proves tree exit. If complete exit cannot be proven, state becomes `recovery-required`; the active-run
 slot remains occupied and no replacement run may start until reconciliation proves reap.
+Command and verification runners schedule work across run ids so one run's queued work cannot take
+every admission opportunity. Keiko bounds its retained per-run evidence and runner output. Native
+process confinement follows the qualified platform. Per-tree RSS enforcement remains a qualification
+item.
 
 The `starting` state admits the same `stopping` path as an established run. Its server-owned
 startup cancellation signal covers asynchronous preparation, handshake and initial context loading;
@@ -2963,15 +2997,19 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   reject or reorder). Only a last message that cannot carry text (an assistant prefill, a system
   message, content parts) gets a short user message. It is made at most twice per runtime request
   (a loop guard, not a work limit:
-  once spent, the response passes through unchanged, exactly as before). The text is never parsed
+  once spent, the call fails as an invalid tool call (`invalid-tool-call`, `runtimeRetry=refused`), so
+  the run settles failed with that cause instead of reporting success on a call that never ran, and
+  the markup never reaches the runtime; the last attempt is held like the first). The text is never parsed
   into a tool call and nothing is executed from it. A buffered answer is simply discarded. A live
   (streamed) turn holds back, from the first character that can start markup (a `<` followed by a
   letter or `/`, or a line-leading code fence, `{` or `[`; never `a < b`), the rest of the attempt
   until it finishes, so a discarded attempt never reaches the runtime; a held text that turns out to
   be an ordinary answer is released in one frame, and a hold past 32 KiB is released unexamined. When
   prose already reached the runtime before the markup began, a retry would deliver that prose and
-  then the retry's output, so the live turn is not retried and passes through as before
-  (`retry-skipped`): nothing is ever duplicated. The reasoning of a retried live attempt is not
+  then the retry's output, so the live turn is not retried (`retry-skipped`): it fails as an invalid
+  tool call like a spent recovery, the prose already shown stays (markup that streamed after a
+  first line settled as prose is not recalled), markup still held is dropped, and
+  nothing is ever duplicated. A textual tool call never passes through as an answer. The reasoning of a retried live attempt is not
   forwarded (the first attempt's was shown), a discarded attempt's usage is counted beside the final
   answer's (`discardedAttemptUsage`), and when a retry fails or is cancelled the discarded attempts'
   prompt tokens still settle into the run's reservation beside the estimate of the attempt that never
@@ -3030,8 +3068,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     came back to read a report, stops every background job of the run with `shell.remove`
     (`DELETE /api/shell/{id}`), and settles on two consecutive inactive reads; budget exhaustion
     and every settled turn reap the whole process tree through the manager. Evidence:
-    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`; counts only,
-    `activeShellCount` for jobs, a line per change, never per poll).
+    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`, and the
+    warning `unsettled` when the interrupt's time ran out first; counts only, `activeShellCount` for
+    jobs, a line per change, never per poll).
   - *Questions.* `opencodeNativeQuestions.ts` lists the pending forms of the primary session and of
     its owned children. The producer scopes this list by location: Keiko queries the run's workspace
     and its admitted moved locations explicitly, never the runtime service's default directory.
@@ -3114,7 +3153,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   #3907: `abortTask` advances the run's `interruptSeq` around the interrupt) ends like a read of a gone
   run, with no `.refused` line; a failure on a live, uninterrupted run still logs it. A stop closes
   the read before it revokes anything (`OpenCodeLifecycleAdapter.beginStop`, #3907), so a read
-  between the revocation and the reaping never reaches the dying runtime.
+  between the revocation and the reaping never reaches the dying runtime. A read already under way
+  when a person's Stop begins asks the coordinator, if it fails, whether the run is stopping, ended
+  or replaced, and then leaves no `.refused` line either. A run that waits for an approval is live.
 - **A healthy settled native run keeps its undo for a bounded window (#3904 AC3).** A run used to settle when its turn ended and to remove its private state,
   snapshots included, so a settled turn could not be undone, unlike standalone OpenCode. Now a
   native run that succeeded or failed with an undoable newest turn (`session.diff` names a file, or an undo
@@ -3281,7 +3322,12 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     its current session only through the same strict database and binding audit as a successful run.
     Grants, credentials, pending input, staged reverts, unknown state or schema drift still refuse
     retention, remove the stale entry and use history replay. No persisted authority is restored.
-    Unsettled runs retain nothing.
+    Unsettled runs retain nothing. A stop therefore ends the turn in flight before it ends the
+    process: once the run's authority is revoked, `OpenCodeLifecycleAdapter.quiesce` interrupts the
+    session tree and waits at most 3 s for it to settle. Killed mid-turn, the runtime leaves the turn
+    suspended and the audit refuses it as `pending-input`, which is what happened to all 22
+    stopped runs in the Activity Log of 2026-12-12. An incomplete revocation, a timeout or an error never delays the reap
+    further. A message still queued in the inbox keeps refusing retention.
   - **Not done.** The mapped (non-native) profile retains nothing; `session.update` (rename) stays
     refused; a fork inside the run the timeline shows is offered only as a whole-task fork.
 
@@ -3326,9 +3372,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       in: a retain keeps the narrower of the recorded and the settled run's mode, a new id takes the
       settled run's mode, and an edit through the store never widens it.
     - *The wake.* While Keiko runs, `CodingScheduledWakes` looks at the retained schedules every 15
-      seconds. A due schedule waits while any run holds the runtime slot (live, held for undo, or to
-      be recovered), while its task's workspace is not the active one or the task is not the
-      operator's, and for at least a minute after the task's previous wake. Otherwise the server
+      seconds across all retained tasks. A due schedule waits for its task's existing run to stop
+      holding the session, for run admission, for a verified workspace and operator binding, and
+      for at least a minute after the task's previous wake. The task's latest run identifies that
+      workspace. When these conditions hold, the server
       starts a scheduled continuation run: the ordinary start of the task's retained session, in the
       narrower of the schedule's consent and the requested mode of the task's latest run, clamped by
       the deployment ceiling like every start. This is the one start the server originates; it uses
@@ -3352,7 +3399,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     - *Evidence.* `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and
       `coding-runtime.schedule.lease` record closed outcomes, counts, durations and digests of the
       task and the schedule; never an id, a name, a cadence or a prompt.
-    - *Limits.* Nothing fires while Keiko is not running. A schedule due during a person's run fires
+    - *Limits.* A schedule fires while Keiko is running. A schedule due during its task's run fires
       after it, as its own wake run. A passed repeating slot fires once, late. A wake carries no Jira
       Pod or MCP selection of the run that created the schedule, and it keeps the delivery authority
       of the task it continues.
@@ -3547,3 +3594,26 @@ refused `replayed`, a reuse of only its action id or idempotency key is a `confl
 positive can only refuse a brand-new identity. Live and claimed identities always keep counting
 against the bound, and a run that is revoked drops its filter. A long run therefore no longer turns
 `busy` for good after its 2,048th governed edit.
+
+## Amendment — Knowledge Pods and MemoriaViva recall in a native run (2026-12-14, #4698)
+
+### D11 — Keiko-owned run servers are read-only, bound at start and named apart
+
+A native run may carry Keiko-owned MCP servers that read local Keiko state for it: `keiko-knowledge`
+(the Knowledge Pods the person selected) and `keiko-memory` (MemoriaViva recall within the run's
+repository scopes). The launch resolver binds them once, in `withBoundPods`, together with the Jira
+and GitHub Pods, and their digests join the start confirmation claim. Each run reads through its own
+relay entry and reader identity; nothing is shared between runs or Workbench slots except the
+run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
+"Memories used" list whichever Workbench serves it.
+
+- A configured server the run selected under a Pod's managed name refuses the start
+  (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
+  repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
+  is an offer the person did not pick per run.
+- Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded
+  only after the relay delivered the answer, and the relay guards every delivery receipt so a failed
+  receipt is reported and never changes the delivered result.
+- The run-memory ledger settles at the orchestrator's terminal transition and forgets a run that
+  leaves the run ledger. Memory text rides only the authenticated `GET /runs/:runId/memories`
+  channel (ADR-0141), never the snapshot, the SSE projection or the Activity Log.

@@ -2767,6 +2767,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "GitHub-Werkzeuge stehen erst zur Verfügung, wenn dieses Modell die Werkzeugprüfung in den Einstellungen bestanden hat.",
   "chat.connectors.githubUnavailable": "GitHub-Pod nicht verfügbar",
   "chat.connectors.githubVerify": "Verbindung des GitHub-Pods aktualisieren",
+  "chat.connectors.knowledge": "Knowledge Pods",
+  "chat.connectors.noKnowledgePods": "Noch keine Knowledge Pods",
+  "chat.connectors.knowledgeLoadFailed": "Knowledge Pods konnten nicht geladen werden.",
+  "chat.connectors.knowledgePolicyDenied": "Seine Richtlinie erlaubt Modellen kein Lesen",
+  "chat.connectors.knowledgeLimit":
+    "Limit: {limit} Knowledge Pods pro Aufgabe. Schalte einen aus, um einen anderen zu wählen.",
+  "chat.connectors.knowledgeNotReady": "Noch nicht bereit",
+  "chat.connectors.knowledgeHelp": "Die Aufgabe liest nur die hier eingeschalteten Pods.",
   "chat.grounding.githubOnly": "Nur GitHub-Pod",
   "chat.grounding.jiraAndGithub": "Nur Jira- und GitHub-Pod",
   "githubPods.create": "GitHub-Pod erstellen",
@@ -3366,7 +3374,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.textLeftOut": "Der Text dieses Eintrags passt nicht auf diese Seite.",
   "githubResults.diffDialogTitle": "Kombinierter Diff",
   "githubResults.diffDialogClose": "Diff-Fenster schließen",
-  "githubResults.diffDialogDone": "Schließen",
   "githubResults.diffCopy": "Diff kopieren",
   "githubResults.diffCopied": "Diff kopiert.",
   "githubResults.diffPartial":
@@ -3380,6 +3387,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffLayoutUnified": "Untereinander",
   "githubResults.diffLayoutSplit": "Nebeneinander",
   "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffChanges": "Änderungen",
   "githubResults.diffRawText": "Diff-Text",
   "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",
   "githubResults.diffRefused":
@@ -3554,6 +3562,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Änderung wurde vorgenommen. Der Vorgang verletzt bereits diese Vorlagenregeln in Feldern, die diese Änderung nicht berührt hat. Bitte Keiko, sie zu beheben, oder korrigiere sie in Jira.",
   "chat.jira.outcome.failure.releaseScope":
     "Anhänge gehören nicht zu diesem Release, deshalb wurde in Jira nichts geändert. Beschreibe die Datei stattdessen in einem Kommentar oder füge sie direkt in Jira hinzu.",
+  "chat.jira.failure.unavailable":
+    "Diese Anfrage ist nicht mehr verfügbar. Sie wurde bereits entschieden, ist abgelaufen oder wurde zurückgezogen. Lade den Chat neu und prüfe den Stand in Jira.",
+  "chat.jira.failure.invalid":
+    "Keiko konnte das so nicht annehmen. Prüfe die Eingaben und versuche es noch einmal.",
+  "chat.jira.failure.tooLarge":
+    "Das ist zu groß zum Senden. Verkleinere die Auswahl und versuche es noch einmal.",
+  "chat.jira.failure.connection":
+    "Die Jira-Verbindung ist nicht bereit. Öffne das Fenster Lokales Wissen und verifiziere die Verbindung.",
+  "chat.jira.failure.authentication":
+    "Jira hat das Token dieser Verbindung abgelehnt. Öffne das Fenster Lokales Wissen und ersetze das Token am Jira Pod.",
+  "chat.jira.failure.unsupportedVersion":
+    "Diese Jira-Version wird nicht unterstützt: Keiko benötigt Jira Data Center 10.3.0 oder neuer. Aktualisiere Jira oder wähle einen anderen Jira Pod.",
   "chat.jira.tool": "Jira-Aktion",
   "chat.jira.catalog.discover": "Jira-Aktionen finden",
   "chat.jira.catalog.describe": "Jira-Aktionen auswählen",
@@ -4129,7 +4149,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.confirm.branchSwitch.action": "Branch wechseln",
   "gitClientWindow.confirm.pull.title": "Pull bestätigen",
   "gitClientWindow.confirm.pull.body":
-    "Remote-Änderungen in den Arbeitsbaum übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
+    "Änderungen von {upstream} in {branch} übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
   "gitClientWindow.confirm.pull.action": "Änderungen übernehmen",
   "gitClientWindow.confirm.cancel": "Abbrechen",
   "gitClientWindow.branch.createdPendingSwitch":
@@ -4720,6 +4740,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitDelivery.remediation.internal": "Wird intern behandelt",
   "gitDelivery.blockReason.authority-denied":
     "Die Laufzeitberechtigung erlaubt diese Aktion nicht mehr",
+  "gitDelivery.blockReason.checkout-busy":
+    "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
   "gitDelivery.blockReason.policy-pack-blocked": "Durch das Richtlinienpaket abgelehnt",
   "gitDelivery.blockReason.protected-branch": "Ziel ist ein geschützter Branch",
   "gitDelivery.blockReason.provider-capability-absent": "Erforderliche Provider-Fähigkeit fehlt",
@@ -5604,6 +5626,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle die Antwort manuell aus und kopiere sie.",
   "chat.copy.copied": "Kopiert",
   "chat.copy.message": "Antwort kopieren",
+  "chat.answer.startCodingTask": "Coding-Aufgabe aus dieser Antwort starten",
   "chat.regenerate.cancelled": "Regenerierung abgebrochen",
   "chat.regenerate.running": "Antwort wird neu generiert",
   "chat.regenerate.cancel": "Regenerierung abbrechen",
@@ -6886,7 +6909,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Es werden nur die ersten {count} Einträge angezeigt — dieser Ordner enthält weitere.",
   "filesWidget.directory.showMore": "{count} weitere Einträge anzeigen",
   "filesWidget.directory.empty": "Leerer Ordner.",
-  "filesWidget.diff.backToFiles": "Zurück zu den Dateien",
   "filesWidget.diff.langLabel": "Git-Diff",
   "filesWidget.diff.close": "Diff schließen",
   "filesWidget.diff.loading": "Diff wird geladen…",
@@ -7399,7 +7421,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.update": "Aktualisieren",
   "runtimeHub.ui.commands": "Befehle",
   "runtimeHub.ui.containers": "Container",
-  "gitClientWindow.ui.new": "Neu",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
   "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
   "gitClientWindow.ui.repositoryUnreadableNote":

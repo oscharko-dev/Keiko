@@ -40,7 +40,6 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
   GIT_DELIVERY_LOCAL_OPERATOR_ID,
-  parseGitDeliveryApprovalRequest,
   resolveGitDeliveryApprovalRequirement,
   type ParsedGitDeliveryApprovalRequest,
 } from "./approvalStore.js";
@@ -53,60 +52,24 @@ import {
   readMergeProviderReadiness,
   type GitDeliveryMergeSeams,
 } from "./mergeExecution.js";
+import { isOwnerAndRepo, isPrNumberString, isSafeGitRef } from "./requestGuards.js";
 import {
-  hasOnlyAllowedKeys,
-  isNonEmptyString,
-  isOwnerAndRepo,
-  isPlainObject,
-  isPrNumberString,
-  isSafeGitRef,
-  scanForbiddenStrings,
-  scanUnsafeFormatChars,
-} from "./requestGuards.js";
-import {
+  createGitDeliveryMutationValidator,
+  createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
   prepareGitDeliveryRequest,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityIdentity,
-  type GitDeliveryRequestErrors,
+  type GitDeliveryWorktreeErrorCode,
 } from "./requestPreparation.js";
 import type { GitDeliveryDeliveredPullRequestAdmission } from "./runBoundAuthority.js";
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
-export type GitDeliveryMergeErrorCode =
-  | "GIT_DELIVERY_MERGE_BAD_REQUEST"
-  | "GIT_DELIVERY_MERGE_PAYLOAD_TOO_LARGE"
-  | "GIT_DELIVERY_MERGE_FORBIDDEN_PAYLOAD"
-  | "GIT_DELIVERY_MERGE_UNKNOWN_PROJECT"
-  | "GIT_DELIVERY_MERGE_WORKTREE_UNAVAILABLE"
-  | "GIT_DELIVERY_MERGE_REPOSITORY_MISMATCH";
+export type GitDeliveryMergeErrorCode = GitDeliveryWorktreeErrorCode<"MERGE">;
 
-const SAFE_MESSAGES: Readonly<Record<GitDeliveryMergeErrorCode, string>> = {
-  GIT_DELIVERY_MERGE_BAD_REQUEST: "The request body is not a valid governed merge.",
-  GIT_DELIVERY_MERGE_PAYLOAD_TOO_LARGE: "The governed merge request exceeds the maximum size.",
-  GIT_DELIVERY_MERGE_FORBIDDEN_PAYLOAD:
-    "The request contained a forbidden field. Requests may not carry credentials or auth headers.",
-  GIT_DELIVERY_MERGE_UNKNOWN_PROJECT: "The requested project is not a known workspace.",
-  GIT_DELIVERY_MERGE_WORKTREE_UNAVAILABLE:
-    "The repository worktree could not be inspected. Confirm the project is a Git repository.",
-  // #3384 B5-8: the workspace's own `origin` remote does not resolve to the requested repository.
-  GIT_DELIVERY_MERGE_REPOSITORY_MISMATCH:
-    "The requested repository does not match this project's own Git remote.",
-};
-
-const errResult = (status: number, code: GitDeliveryMergeErrorCode): RouteResult => ({
-  status,
-  body: { error: { code, message: SAFE_MESSAGES[code] } },
-});
-
-const MERGE_REQUEST_ERRORS: GitDeliveryRequestErrors = {
-  tooLarge: errResult(413, "GIT_DELIVERY_MERGE_PAYLOAD_TOO_LARGE"),
-  badRequest: errResult(400, "GIT_DELIVERY_MERGE_BAD_REQUEST"),
-  unknownProject: errResult(404, "GIT_DELIVERY_MERGE_UNKNOWN_PROJECT"),
-  repositoryMismatch: errResult(403, "GIT_DELIVERY_MERGE_REPOSITORY_MISMATCH"),
-};
+const MERGE_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("MERGE");
 
 // #3384 B5-8: the ONE place this route group names its request's GitHub mutation target for
 // `prepareGitDeliveryRequest`'s repository-binding check.
@@ -142,10 +105,6 @@ interface ValidatedRequest {
   readonly approval: ParsedGitDeliveryApprovalRequest;
 }
 
-type Validation =
-  | { readonly kind: "ok"; readonly value: ValidatedRequest }
-  | { readonly kind: "err"; readonly result: RouteResult };
-
 function optionalBool(value: unknown): boolean | undefined {
   if (value === undefined) return false;
   return typeof value === "boolean" ? value : undefined;
@@ -155,16 +114,6 @@ function parseExpectedHeadRefHash(value: unknown): { ok: true; value?: string } 
   if (value === undefined) return { ok: true };
   if (typeof value === "string" && SHA_RE.test(value)) return { ok: true, value };
   return { ok: false };
-}
-
-function scanError(parsed: Record<string, unknown>): RouteResult | undefined {
-  if (scanForbiddenStrings(parsed)) {
-    return errResult(400, "GIT_DELIVERY_MERGE_FORBIDDEN_PAYLOAD");
-  }
-  if (scanUnsafeFormatChars(parsed)) {
-    return errResult(400, "GIT_DELIVERY_MERGE_BAD_REQUEST");
-  }
-  return undefined;
 }
 
 function buildMergeCommand(parsed: Record<string, unknown>): GitMergeCommand | undefined {
@@ -195,17 +144,11 @@ function buildMergeCommand(parsed: Record<string, unknown>): GitMergeCommand | u
   };
 }
 
-function validate(parsed: unknown): Validation {
-  const bad: Validation = { kind: "err", result: errResult(400, "GIT_DELIVERY_MERGE_BAD_REQUEST") };
-  if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
-  if (parsed.schemaVersion !== "1" || !isNonEmptyString(parsed.projectId)) return bad;
-  const scanErr = scanError(parsed);
-  if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  const command = buildMergeCommand(parsed);
-  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
-  if (command === undefined || approval === undefined) return bad;
-  return { kind: "ok", value: { projectId: parsed.projectId, command, approval } };
-}
+const validate = createGitDeliveryMutationValidator({
+  allowedKeys: ALLOWED_KEYS,
+  errors: MERGE_REQUEST_ERRORS,
+  buildCommand: buildMergeCommand,
+});
 
 // Shared by preview/approve/execute — the identical read/validate/resolve-workspace prologue plus
 // the #3384 B5-8 repository-binding check against `mergeOwnerAndRepoOf`. Extracted purely to keep
@@ -417,7 +360,7 @@ async function dispatchGovernedMerge(input: GovernedMergeDispatch): Promise<Rout
       return guards.authorityDenialCapture.result;
     return { status: 200, body: deps.redactor(gitDeliveryMergeExecuteResponse(result)) };
   } catch {
-    return errResult(409, "GIT_DELIVERY_MERGE_WORKTREE_UNAVAILABLE");
+    return MERGE_REQUEST_ERRORS.worktreeUnavailable;
   }
 }
 
@@ -449,7 +392,7 @@ async function handleMergeExecute(
     },
     nowMs: (seams.now ?? Date.now)(),
   });
-  if (verifiedApproval === undefined) return errResult(400, "GIT_DELIVERY_MERGE_BAD_REQUEST");
+  if (verifiedApproval === undefined) return MERGE_REQUEST_ERRORS.badRequest;
   return dispatchGovernedMerge({
     ctx,
     deps,

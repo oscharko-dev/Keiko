@@ -40,6 +40,11 @@ export interface RuntimeCapabilityStore {
   revokeRun(runId: string): void;
 }
 
+export interface RuntimeCapabilityDirectory extends RuntimeCapabilityStore {
+  /** Retire an admitted run's revoked credentials after its final reap. */
+  forgetRun(runId: string): void;
+}
+
 export interface RuntimeCapabilityStoreOptions {
   readonly maxRecords?: number | undefined;
   readonly nowMs?: (() => number) | undefined;
@@ -65,11 +70,11 @@ const DEFAULT_MAX_RECORDS = 64;
  */
 export function createInMemoryRuntimeCapabilityStore(
   options: RuntimeCapabilityStoreOptions = {},
-): RuntimeCapabilityStore {
+): RuntimeCapabilityDirectory {
   return new InMemoryRuntimeCapabilityStore(options);
 }
 
-class InMemoryRuntimeCapabilityStore implements RuntimeCapabilityStore {
+class InMemoryRuntimeCapabilityStore implements RuntimeCapabilityDirectory {
   private readonly maxRecords: number;
   private readonly nowMs: () => number;
   private readonly newCapability: () => string;
@@ -129,6 +134,35 @@ class InMemoryRuntimeCapabilityStore implements RuntimeCapabilityStore {
       .reduce((latest, record) => Math.max(latest, record.binding.expiresAtMs), 0);
     if (expiry > this.nowMs()) this.revokedRuns.set(runId, expiry);
   }
+
+  public forgetRun(runId: string): void {
+    for (const [hash, record] of this.records) {
+      if (record.binding.runId === runId) this.records.delete(hash);
+    }
+    this.revokedRuns.delete(runId);
+  }
+}
+
+/** Limit an individual supervisor's credential lookup and revocation to that supervisor's run. */
+export function capabilitiesForRun(
+  directory: RuntimeCapabilityStore,
+  runId: string,
+): RuntimeCapabilityStore {
+  return {
+    issue: (binding) =>
+      binding.runId === runId ? directory.issue(binding) : { ok: false, reason: "invalid" },
+    authenticate: (capability, nowMs): RuntimeCapabilityResolution => {
+      const result = directory.authenticate(capability, nowMs);
+      return result.ok && result.binding.runId !== runId
+        ? { ok: false, reason: "invalid" }
+        : result;
+    },
+    resolve: (input) =>
+      input.runId === runId ? directory.resolve(input) : { ok: false, reason: "invalid" },
+    revokeRun: (id): void => {
+      if (id === runId) directory.revokeRun(id);
+    },
+  };
 }
 
 function defaultCapability(): string {

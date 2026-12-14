@@ -10,10 +10,21 @@ import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeLaunchResolutionError,
   classifyLaunchRejection,
+  classifyManagerStartFailure,
   launchModelRefusalReason,
   launchRejectionDiagnosticReason,
   refusedLaunch,
+  CodingRuntimeKnowledgePodRefusedError,
+  CodingRuntimeMcpServerNameReservedError,
 } from "./launchFailure.js";
+
+it.each([
+  "native-memory-bound",
+  "native-process-bound",
+  "native-resource-monitor-unavailable",
+] as const)("keeps the supervisor's startup resource cause %s", (reason) => {
+  expect(classifyManagerStartFailure(reason)).toBe(reason);
+});
 
 // #3603: a start refused because the chosen model's window cannot hold a coding run's prompt, or
 // because the verification that could prove a larger window is still running, names that reason
@@ -77,6 +88,21 @@ describe("classifyLaunchRejection", () => {
     expect(classifyLaunchRejection(rejection)).toBe("invalid-intent");
     expect(launchRejectionDiagnosticReason(rejection)).toBe("jira-pod:pod-not-ready");
     expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
+  });
+
+  it("names a selected Knowledge Pod or a taken managed server name as the start's own cause", () => {
+    const unavailable = new CodingRuntimeKnowledgePodRefusedError("unavailable");
+    expect(refusedLaunch(unavailable)).toEqual({
+      ok: false,
+      failureCode: "knowledge-pod-unavailable",
+    });
+    expect(launchRejectionDiagnosticReason(unavailable)).toBe("knowledge-pod:unavailable");
+    expect(refusedLaunch(new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime"))).toEqual(
+      { ok: false, failureCode: "knowledge-pod-runtime-unsupported" },
+    );
+    const reserved = new CodingRuntimeMcpServerNameReservedError();
+    expect(refusedLaunch(reserved)).toEqual({ ok: false, failureCode: "mcp-server-name-reserved" });
+    expect(launchRejectionDiagnosticReason(reserved)).toBe("mcp-server-name-reserved");
   });
 
   it("maps an adapter profile mismatch to the source-drift code the contract already defines", () => {

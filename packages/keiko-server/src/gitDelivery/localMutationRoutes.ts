@@ -364,24 +364,23 @@ async function executeLocalMutationRoute({
   seams,
   correlationId,
 }: LocalMutationExecutionInput): Promise<RouteResult> {
-  const verifiedApproval = resolveGitDeliveryApprovalRequirement(approval, {
-    store: seams.approvalStore,
-    binding: { projectId, operation: "local-mutation", command },
-    nowMs: (seams.now ?? Date.now)(),
-  });
-  if (verifiedApproval === undefined) {
-    return errResult(400, "GIT_DELIVERY_LOCAL_BAD_REQUEST");
-  }
   try {
     const result = await executeGovernedMutation(
       command,
-      verifiedApproval,
+      () =>
+        resolveGitDeliveryApprovalRequirement(approval, {
+          store: seams.approvalStore,
+          binding: { projectId, operation: "local-mutation", command },
+          nowMs: (seams.now ?? Date.now)(),
+        }),
       workspace,
       deps,
       seams,
       correlationId,
     );
-    return { status: 200, body: deps.redactor(gitDeliveryMutationResponse(result)) };
+    return result === undefined
+      ? errResult(400, "GIT_DELIVERY_LOCAL_BAD_REQUEST")
+      : { status: 200, body: deps.redactor(gitDeliveryMutationResponse(result)) };
   } catch {
     // The live worktree could not be read (not a git repository, git unavailable). The kernel itself
     // never throws — only the read-only snapshot step can — so this is a precondition failure, not a
@@ -448,7 +447,9 @@ function holdCheckoutForHeadMove(
   command: GitMutationCommand,
   correlationId: string | undefined,
 ): (() => void) | "refused" | undefined {
-  if (!gitCommandMovesCheckoutHead(command)) return undefined;
+  // The composed kernel claims before redeeming approval and retains the proved effect root.
+  if (deps.reserveCodingCheckoutMutation !== undefined || !gitCommandMovesCheckoutHead(command))
+    return undefined;
   return claimWorkbenchCheckout(
     repositoryRoot,
     (root) => workbenchRunsInCheckout(deps, root),

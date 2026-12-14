@@ -1,18 +1,25 @@
 // Read-only report of what an OpenCode upgrade changes for Keiko. It fetches the two tagged protocol
 // schemas, source trees and release notes, reuses the server's own projection and inventory diffs,
 // and prints the facts the upgrade runbook asks for, including the ready-to-paste pin entry.
-// It writes nothing and needs a prior `npm run build:packages`.
+// It writes nothing and needs a prior `npm run build:packages`. With `--watch` it only answers
+// whether upstream published a release newer than the current pin (the weekly OpenCode watch lane);
+// that answer needs neither an install nor a build.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
-import { projectOpenCodeV2ProtocolSurface } from "../packages/keiko-server/dist/coding-runtime/opencodeProtocolSurface.js";
-import {
-  diffOpenCodeConfigurationPaths,
-  diffOpenCodeServiceOperations,
-  extractOpenCodeConfigurationPaths,
-  extractOpenCodeServiceOperations,
-} from "../packages/keiko-server/dist/coding-runtime/opencodeServiceInventory.js";
+/**
+ * The server's own protocol projection and inventory diffs, loaded only for a detailed report: the
+ * watch answer needs only the pin file and the upstream release list, so it runs without an
+ * install or a build (#4698 review).
+ */
+async function serverModules() {
+  const [surface, inventory] = await Promise.all([
+    import("../packages/keiko-server/dist/coding-runtime/opencodeProtocolSurface.js"),
+    import("../packages/keiko-server/dist/coding-runtime/opencodeServiceInventory.js"),
+  ]);
+  return { ...surface, ...inventory };
+}
 
 const PINS = JSON.parse(
   readFileSync(
@@ -263,7 +270,7 @@ async function fetched(deps, url) {
 const fetchJson = async (deps, url) => (await fetched(deps, url)).json();
 const fetchText = async (deps, url) => (await fetched(deps, url)).text();
 
-async function tagFacts(deps, version) {
+async function tagFacts(deps, version, server) {
   const tag = `v${version}`;
   const [schemaText, commit, tree] = await Promise.all([
     fetchText(deps, `${RAW_BASE}/${tag}/${PINS.upstream.schemaPath}`),
@@ -278,7 +285,7 @@ async function tagFacts(deps, version) {
     commit: commit.sha,
     rawSchemaSha256: createHash("sha256").update(schemaText).digest("hex"),
     document,
-    projection: projectOpenCodeV2ProtocolSurface(document),
+    projection: server.projectOpenCodeV2ProtocolSurface(document),
     files: tree.tree.filter((entry) => entry.type === "blob"),
   };
 }
@@ -304,9 +311,10 @@ export async function buildUpgradeReport(to, deps) {
     to,
   );
   if (!versions.includes(to)) throw new Error(`${to} is not a release after ${from}`);
+  const server = await serverModules();
   const [previous, next, notes] = await Promise.all([
-    tagFacts(deps, from),
-    tagFacts(deps, to),
+    tagFacts(deps, from, server),
+    tagFacts(deps, to, server),
     Promise.all(versions.map((version) => releaseNotes(deps, version))),
   ]);
   return renderUpgradeReport({
@@ -320,13 +328,13 @@ export async function buildUpgradeReport(to, deps) {
       rawSchemaSha256: next.rawSchemaSha256,
       protocolSurfaceSha256: next.projection.digest,
     },
-    operations: diffOpenCodeServiceOperations(
-      extractOpenCodeServiceOperations(previous.document),
-      extractOpenCodeServiceOperations(next.document),
+    operations: server.diffOpenCodeServiceOperations(
+      server.extractOpenCodeServiceOperations(previous.document),
+      server.extractOpenCodeServiceOperations(next.document),
     ),
-    configuration: diffOpenCodeConfigurationPaths(
-      extractOpenCodeConfigurationPaths(previous.document),
-      extractOpenCodeConfigurationPaths(next.document),
+    configuration: server.diffOpenCodeConfigurationPaths(
+      server.extractOpenCodeConfigurationPaths(previous.document),
+      server.extractOpenCodeConfigurationPaths(next.document),
     ),
     admitted: admittedSurfaceDiff(previous.projection, next.projection),
     tree: {
@@ -336,10 +344,56 @@ export async function buildUpgradeReport(to, deps) {
   });
 }
 
+const RELEASES_PER_PAGE = 100;
+// Upstream lists a few hundred releases; a listing longer than this is not read as complete.
+export const RELEASE_PAGE_LIMIT = 20;
+
+/**
+ * Every upstream release, page by page. A page shorter than a full one ends the listing; a listing
+ * still full at the page limit, or a page that is not a list, fails the run, so an incomplete
+ * listing is never read as "current".
+ */
+async function allReleases(deps) {
+  const releases = [];
+  for (let page = 1; page <= RELEASE_PAGE_LIMIT; page += 1) {
+    const url = `${API_BASE}/releases?per_page=${String(RELEASES_PER_PAGE)}&page=${String(page)}`;
+    const entries = await fetchJson(deps, url);
+    if (!Array.isArray(entries)) throw new Error(`${url} did not answer a release list`);
+    releases.push(...entries);
+    if (entries.length < RELEASES_PER_PAGE) return releases;
+  }
+  throw new Error(
+    `upstream lists more than ${String(RELEASE_PAGE_LIMIT * RELEASES_PER_PAGE)} releases; the listing is incomplete`,
+  );
+}
+
+/**
+ * The newest published upstream release when it is newer than the current pin, else `undefined`.
+ * Drafts and prereleases never count, and the highest version wins: GitHub's "latest" is the most
+ * recently created release, which a backport on an older line would take.
+ */
+export async function newerUpstreamRelease(deps, current = PINS.pins[0].version) {
+  const releases = await allReleases(deps);
+  const versions = releases
+    .filter((release) => release?.draft === false && release.prerelease === false)
+    .map((release) => String(release.tag_name ?? "").replace(/^v/u, ""))
+    .filter((version) => VERSION_PATTERN.test(version))
+    .sort(compareVersions);
+  const newest = versions.at(-1);
+  if (newest === undefined) throw new Error("upstream lists no published release version");
+  return compareVersions(newest, current) > 0 ? newest : undefined;
+}
+
+/** The watch lane's one-line answer: `current`, or `newer=<version>`. */
+export async function watchAnswer(deps, current = PINS.pins[0].version) {
+  const newer = await newerUpstreamRelease(deps, current);
+  return newer === undefined ? "current" : `newer=${newer}`;
+}
+
 function parseTarget(argv) {
   const [flag, value, ...rest] = argv;
   if (flag !== "--to" || value === undefined || rest.length > 0) {
-    throw new Error("usage: node scripts/opencode-upgrade-report.mjs --to <version>");
+    throw new Error("usage: node scripts/opencode-upgrade-report.mjs --to <version> | --watch");
   }
   const version = value.replace(/^v/u, "");
   if (!VERSION_PATTERN.test(version)) throw new Error("--to must be a release version");
@@ -348,11 +402,16 @@ function parseTarget(argv) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    const report = await buildUpgradeReport(parseTarget(process.argv.slice(2)), {
+    const deps = {
       fetchFn: globalThis.fetch,
       token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-    });
-    process.stdout.write(report);
+    };
+    const argv = process.argv.slice(2);
+    if (argv.length === 1 && argv[0] === "--watch") {
+      process.stdout.write(`${await watchAnswer(deps)}\n`);
+    } else {
+      process.stdout.write(await buildUpgradeReport(parseTarget(argv), deps));
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

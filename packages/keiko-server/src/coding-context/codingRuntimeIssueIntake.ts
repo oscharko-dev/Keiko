@@ -66,6 +66,10 @@ type ContextInput = Parameters<CodingRuntimeIssueIntake["buildContext"]>[0];
 type ContextResult = Awaited<ReturnType<CodingRuntimeIssueIntake["buildContext"]>>;
 type ResolvedIssue = Extract<Awaited<ReturnType<typeof resolveGitHubIssue>>, { ok: true }>;
 
+function attachmentCancelled(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 async function buildContext(
   deps: GitHubIssueResolutionDeps,
   input: ContextInput,
@@ -74,6 +78,7 @@ async function buildContext(
     repositoryRoot: input.repositoryRoot,
     issueRef: `#${String(input.binding.issueNumber)}`,
     correlationId: input.correlationId,
+    signal: input.signal,
   });
   if (!resolution.ok) return resolution;
   if (canonicalise(resolution.binding) !== canonicalise(input.binding)) {
@@ -85,8 +90,11 @@ async function buildContext(
     boundIssue: input.binding.issueNumber,
     correlationId: input.correlationId,
     runId: input.runId,
+    signal: input.signal,
   });
+  if (attachmentCancelled(input.signal)) return { ok: false, failure: "cancelled" };
   const pack = await buildPack(deps, input, [resolution, ...linked]);
+  if (attachmentCancelled(input.signal)) return { ok: false, failure: "cancelled" };
   if (pack.status === "blocked") {
     logPackBlocked(deps, input, pack);
     return { ok: false, failure: "authority-denied" };

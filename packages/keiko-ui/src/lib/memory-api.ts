@@ -27,13 +27,16 @@ export function fetchMemoryEnablement(signal: AbortSignal): Promise<MemoryEnable
   return bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", { signal });
 }
 
-export function writeMemoryEnablement(
+export async function writeMemoryEnablement(
   update: UpdateMemoryEnablementWire,
 ): Promise<MemoryEnablementWire> {
-  return bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", {
+  const result = await bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", {
     method: "PUT",
     body: JSON.stringify(update),
   });
+  // Switching memory on or off changes what every memory view may show.
+  notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+  return result;
 }
 
 // ---------------------------------------------------------------------------

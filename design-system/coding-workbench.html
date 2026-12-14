@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Coding Workbench · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="keiko-ai.css" />
+    <style>
+      /* Page-local specimen styles. They mirror the product's component-scoped classes in
+         packages/keiko-ui/.../coding-workbench/CodingWorkbenchWindow.module.css and use the same
+         tokens; the product never imports this page. */
+      .wb-run {
+        display: grid;
+        gap: 10px;
+        max-width: 760px;
+        padding: 22px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        font-size: 14px;
+      }
+      .wb-you {
+        justify-self: end;
+        max-width: 80%;
+        padding: 10px 14px;
+        background: var(--card-2);
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius);
+      }
+      .wb-you small {
+        display: block;
+        color: var(--fg-faint);
+        font-size: 12px;
+      }
+      .wb-think {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        min-width: 0;
+        padding: 4px 0 4px 10px;
+        border-left: 2px solid var(--line-strong);
+        color: var(--fg-muted);
+      }
+      .wb-think b {
+        flex: none;
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .wb-think i {
+        overflow: hidden;
+        color: var(--fg-faint);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .wb-think .wb-live {
+        color: var(--fg);
+      }
+      .wb-row {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        min-width: 0;
+        padding: 4px 0;
+      }
+      .wb-row .ic {
+        flex: none;
+        width: 14px;
+        color: var(--fg-faint);
+        text-align: center;
+      }
+      .wb-row .ic.run {
+        color: var(--accent-text);
+      }
+      .wb-row .ic.warn {
+        color: var(--warn);
+      }
+      .wb-row .nm {
+        flex: none;
+        font-weight: 500;
+      }
+      .wb-row .sub {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--fg-faint);
+        font: 12px var(--font-mono);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .wb-row .end {
+        flex: none;
+        margin-left: auto;
+        color: var(--fg-faint);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .wb-add {
+        color: var(--accent-text);
+        font-family: var(--font-mono);
+      }
+      .wb-del {
+        color: var(--danger);
+        font-family: var(--font-mono);
+      }
+      .wb-group {
+        padding: 4px 0;
+        color: var(--fg-muted);
+      }
+      .wb-cmd {
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+      }
+      .wb-cmd.fail {
+        border-color: var(--warn);
+      }
+      .wb-cmd .hd {
+        display: flex;
+        gap: 10px;
+        align-items: baseline;
+        padding: 6px 10px;
+        font-family: var(--font-mono);
+      }
+      .wb-cmd .hd .p {
+        color: var(--accent-text);
+      }
+      .wb-cmd .hd .end {
+        margin-left: auto;
+        color: var(--fg-faint);
+        font: 12px var(--font-ui);
+      }
+      .wb-cmd .exit {
+        padding: 0 5px;
+        border-radius: 4px;
+        color: var(--danger);
+        background: color-mix(in oklch, var(--danger) 16%, transparent);
+        font-family: var(--font-mono);
+      }
+      .wb-cmd pre {
+        margin: 0 8px 8px;
+        padding: 8px;
+        overflow-x: auto;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-sm);
+        background: var(--inset);
+        font: 12px/1.6 var(--font-mono);
+      }
+      .wb-cmd .hidden {
+        display: block;
+        margin: 2px 0;
+        padding: 2px 0;
+        border-block: 1px dashed var(--line);
+        color: var(--fg-faint);
+        font-family: var(--font-ui);
+      }
+      .wb-diff {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--inset);
+        font: 12px/1.7 var(--font-mono);
+      }
+      .wb-diff .fh {
+        display: flex;
+        justify-content: space-between;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .wb-diff .ln {
+        display: grid;
+        grid-template-columns: 34px 34px 16px 1fr;
+        white-space: pre;
+      }
+      .wb-diff .ln span:nth-child(-n + 2) {
+        padding-right: 8px;
+        color: var(--fg-faint);
+        text-align: right;
+      }
+      .wb-diff .ln.a {
+        background: color-mix(in oklch, var(--ok) 14%, transparent);
+      }
+      .wb-diff .ln.d {
+        background: color-mix(in oklch, var(--danger) 14%, transparent);
+      }
+      .wb-wait {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 6px 10px;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-sm);
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .wb-states {
+        display: grid;
+        grid-template-columns: 170px 1fr 1fr;
+        gap: 0;
+        font-size: 13px;
+      }
+      .wb-states > div {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .wb-states > .h {
+        color: var(--fg-faint);
+        font-size: 12px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .wb-rules {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .wb-rules .card {
+        padding: 18px 20px;
+      }
+      .wb-rules h3 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .wb-rules ul {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--fg-muted);
+        line-height: 1.6;
+      }
+      @media (max-width: 900px) {
+        .wb-rules {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Patterns · Coding Workbench</div>
+        <h1>The run <span class="dim">transcript.</span></h1>
+        <p class="lead">
+          A professional developer hands a task to an agent and wants to watch it work: what it
+          thinks, which tool it calls with which arguments, how long each step takes, what it
+          changed and where it waits. The transcript shows every step the run's public event stream
+          reports, in one calm column, and never invents a fact the stream did not carry.
+        </p>
+      </header>
+
+      <!-- 01 ANATOMY -->
+      <section class="sec" id="anatomy">
+        <div class="sec-head">
+          <div class="num">01 — ANATOMY</div>
+          <h2>One column, in the order it happened</h2>
+          <p>
+            The person's request, the model's reasoning, its words, the plan and every tool call
+            follow each other in time. No avatars, no chat bubbles for the agent: the agent's work
+            is the page. Settled work gets quieter; the newest live step is the one thing that
+            moves.
+          </p>
+        </div>
+        <div class="wb-run" role="img" aria-label="Specimen of a coding run transcript">
+          <div class="wb-you"><small>You</small>Durations under 10 s should show one decimal.</div>
+          <div class="wb-think">
+            <b>Thought</b
+            ><i>The formatter lives in src/format/duration.ts. I should read it first…</i>
+          </div>
+          <div>I'll read the formatter and its callers first.</div>
+          <div class="wb-group">Read 1 file · Ran 1 search ⌄</div>
+          <div class="wb-row">
+            <span class="ic">✓</span><span class="nm">Edit file</span
+            ><span class="sub">src/format/duration.ts</span
+            ><span class="end"><span class="wb-add">+4</span> <span class="wb-del">-2</span></span>
+          </div>
+          <div class="wb-cmd fail">
+            <div class="hd">
+              <span class="p">$</span>npm test -- duration<span class="end"
+                ><span class="exit">exit 1</span> 18 lines · Took 4.2 s</span
+              >
+            </div>
+          </div>
+          <div class="wb-row">
+            <span class="ic">✓</span><span class="nm">Subagent</span
+            ><span class="sub">explore — Find every caller of formatDuration</span
+            ><span class="end">Took 18.4 s</span>
+          </div>
+          <div class="wb-row">
+            <span class="ic run">◌</span><span class="nm">Run command</span
+            ><span class="sub">npm test -- duration</span><span class="end">Running for 3 s</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02 REASONING -->
+      <section class="sec" id="reasoning">
+        <div class="sec-head">
+          <div class="num">02 — REASONING</div>
+          <h2>Thinking, visible but never loud</h2>
+          <p>
+            Reasoning models return their reasoning beside the answer. Keiko shows it as the model
+            wrote it, under a plain <b>Thinking…</b> while the model still thinks and
+            <b>Thought</b> once it answers or calls a tool. The closed block previews one dimmed
+            line: the newest while thinking, the first once settled.
+          </p>
+        </div>
+        <div class="wb-run">
+          <div class="wb-think">
+            <b class="wb-live">Thinking…</b
+            ><i>Negative and NaN inputs need a neutral placeholder.</i>
+          </div>
+          <div class="wb-think">
+            <b>Thought</b
+            ><i>The test expects 2 s for 1500 ms, but the new rule says one decimal…</i>
+          </div>
+        </div>
+        <div class="wb-rules" style="margin-top: 16px">
+          <div class="card">
+            <h3>Do</h3>
+            <ul>
+              <li>
+                Keep reasoning collapsed by default, also while it streams; the reader opens it.
+              </li>
+              <li>Remember the reader's open or closed choice per message for the run.</li>
+              <li>Show the whole reasoning; read the part the feed does not carry on open.</li>
+              <li>Render it as escaped text with a left rule, visually apart from the answer.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Don't</h3>
+            <ul>
+              <li>Announce streaming reasoning to screen readers (the stream is a live log).</li>
+              <li>Label it "Unverified" in warning colour; the timeline states that once.</li>
+              <li>Show a thinking duration: the stream carries no reasoning timestamps.</li>
+              <li>Keep it in history, evidence or the Activity Log. It is live content only.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03 TOOL ROWS -->
+      <section class="sec" id="tools">
+        <div class="sec-head">
+          <div class="num">03 — TOOL CALLS</div>
+          <h2>One line per call: what, on what, how it went</h2>
+          <p>
+            A row reads left to right: state icon, the tool's name in words, its subject in mono
+            (the file, pattern, address or agent and task the model passed), then a right-hand
+            column with counts, duration or state, and the disclosure chevron. The subject yields to
+            an ellipsis before the name does; the full value is its tooltip. An unknown tool (an MCP
+            server's, a newer runtime's) reads "Tool" and keeps its raw id in the tooltip.
+          </p>
+        </div>
+        <div class="wb-run">
+          <div class="wb-row">
+            <span class="ic">✓</span><span class="nm">Read file</span
+            ><span class="sub">src/format/duration.ts</span>
+          </div>
+          <div class="wb-row">
+            <span class="ic">✓</span><span class="nm">Search in files</span
+            ><span class="sub">formatDuration\(</span>
+          </div>
+          <div class="wb-row">
+            <span class="ic">✓</span><span class="nm">Read file</span
+            ><span class="sub">…/src/ui/RunHeader.tsx</span>
+          </div>
+          <div class="wb-row">
+            <span class="ic run">◌</span><span class="nm">Fetch web page</span
+            ><span class="sub">https://vitest.dev/api/</span
+            ><span class="end">Running for 2 s</span>
+          </div>
+        </div>
+        <p class="sub-head" style="margin-top: 26px">States</p>
+        <div class="card" style="padding: 6px 10px">
+          <div class="wb-states">
+            <div class="h">State</div>
+            <div class="h">Row shows</div>
+            <div class="h">Opens by itself</div>
+            <div>Pending</div>
+            <div>Badge "Pending"</div>
+            <div>No</div>
+            <div>Running</div>
+            <div>Badge + live "Running for 12 s" (1 s tick)</div>
+            <div>Commands only</div>
+            <div>Waiting for approval</div>
+            <div>Badge on exactly the held call, never a guess</div>
+            <div>Yes</div>
+            <div>Succeeded</div>
+            <div>Quiet check; duration from 1 s (shorter calls name none); file-change counts</div>
+            <div>No</div>
+            <div>Command failed / tool error</div>
+            <div>Amber, origin label in words + icon</div>
+            <div>Yes, with the reason</div>
+            <div>Refused by Keiko</div>
+            <div>Red, the governance reason</div>
+            <div>Yes</div>
+            <div>Cancelled / stopped</div>
+            <div>Muted label</div>
+            <div>No</div>
+          </div>
+        </div>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 12px">
+          Amber means the agent can recover: a failed command or tool is its ordinary way forward.
+          Red is reserved for Keiko's governance stopping the work, which the person must resolve.
+        </p>
+        <p class="sub-head" style="margin-top: 26px">Opened row</p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          Every call opens to what went in and what came out (owner decision 2026-11-30): a shell's
+          command or any other tool's arguments as indented JSON, the result as its first and last
+          lines with the lines between counted, and the error the tool returned. All of it is
+          untrusted workspace text: rendered as text, under the credential floor, never logged.
+        </p>
+      </section>
+
+      <!-- 04 COMMANDS -->
+      <section class="sec" id="commands">
+        <div class="sec-head">
+          <div class="num">04 — COMMANDS</div>
+          <h2>A shell call is a console card</h2>
+          <p>
+            The command line verbatim behind a <code>$</code>, its exit status, line count and
+            duration, and its output as one console panel. A command never folds into a group. A
+            failed command opens by itself and shows what it printed rather than a sentence about
+            it.
+          </p>
+        </div>
+        <div class="wb-run">
+          <div class="wb-cmd fail">
+            <div class="hd">
+              <span class="p">$</span>npm test -- duration<span class="end"
+                ><span class="exit">exit 1</span> 18 lines · Took 4.2 s</span
+              >
+            </div>
+            <pre>
+ FAIL  src/format/duration.test.ts &gt; formats seconds
+ AssertionError: expected '1.5 s' to be '2 s'<span class="hidden">14 lines hidden</span>Test Files  1 failed (1)</pre>
+          </div>
+          <div class="wb-cmd">
+            <div class="hd">
+              <span class="p">$</span>npm test -- duration<span class="end"
+                >2 lines · Took 3 s</span
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05 FILE CHANGES -->
+      <section class="sec" id="diffs">
+        <div class="sec-head">
+          <div class="num">05 — FILE CHANGES</div>
+          <h2>Diffs inline, counted, never folded away</h2>
+          <p>
+            An edit, write or patch is the result a developer reviews, so its row stays in view with
+            the file and <span class="wb-add">+added</span>
+            <span class="wb-del">-removed</span> line counts. Opened, it shows the diff in the
+            Changes panel's own diff view (same gutter, colours and syntax highlighting). Counts and
+            the diff view appear only when the stream carries the whole diff; a diff with hidden
+            lines stays text. The +/- counts are counted by the server on the whole diff the runtime
+            reported, so a long edit keeps exact counts even when its preview shows only the diff's
+            ends.
+          </p>
+        </div>
+        <div class="wb-run">
+          <div class="wb-row">
+            <span class="ic">✓</span><span class="nm">Edit file</span
+            ><span class="sub">src/format/duration.ts</span
+            ><span class="end"><span class="wb-add">+4</span> <span class="wb-del">-2</span></span>
+          </div>
+          <div class="wb-diff">
+            <div class="fh">
+              <span>src/format/duration.ts</span
+              ><span><span class="wb-add">+4</span> <span class="wb-del">-2</span></span>
+            </div>
+            <div class="ln">
+              <span>12</span><span>12</span><span> </span
+              ><span>export function formatDuration(ms: number): string {</span>
+            </div>
+            <div class="ln d">
+              <span>13</span><span></span><span>-</span
+              ><span> if (ms &lt; 1000) return `${ms} ms`;</span>
+            </div>
+            <div class="ln a">
+              <span></span><span>13</span><span>+</span
+              ><span> if (!Number.isFinite(ms) || ms &lt; 0) return "–";</span>
+            </div>
+            <div class="ln a">
+              <span></span><span>14</span><span>+</span
+              ><span> if (ms &lt; 1000) return `${Math.round(ms)} ms`;</span>
+            </div>
+          </div>
+        </div>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          Screen readers hear "Lines added: 4, removed: 2"; the signs are visual. The +/- sign stays
+          in every diff line, so colour is never the only cue (also in forced-colours mode).
+        </p>
+      </section>
+
+      <!-- 06 GROUPING -->
+      <section class="sec" id="grouping">
+        <div class="sec-head">
+          <div class="num">06 — GROUPING &amp; DENSITY</div>
+          <h2>Fold the routine, keep what matters in view</h2>
+          <p>
+            Consecutive succeeded reads, searches, listings and fetches fold into one summary in
+            verbs, in a fixed order: "Read 3 files · Ran 2 searches · Fetched 1 page". Opening it
+            mounts the rows, each with its subject. Never folded: commands, native file changes,
+            failures, refusals, held or running calls, anything that waits for a person.
+          </p>
+        </div>
+        <div class="wb-rules">
+          <div class="card">
+            <h3>Density</h3>
+            <ul>
+              <li>Tool row: one line, body-sm name, caption mono subject.</li>
+              <li>
+                Vertical rhythm: <code>--space-1</code> between rows; settled rows stay quiet.
+              </li>
+              <li>
+                Long runs virtualize from 60 rows; opened rows keep their state when remounted.
+              </li>
+              <li>No inner scrollers: output is bounded by the stream, long lines wrap.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Motion</h3>
+            <ul>
+              <li>Only the live step moves: the running clock ticks once a second.</li>
+              <li>
+                Disclosure opens without animation; the chevron turns 180° over
+                <code>--dur-fast</code>.
+              </li>
+              <li>Streaming text appends; the view follows only while the reader is at the end.</li>
+              <li><code>prefers-reduced-motion</code> removes every transition and pulse.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 07 SUBAGENTS -->
+      <section class="sec" id="subagents">
+        <div class="sec-head">
+          <div class="num">07 — SUBAGENTS</div>
+          <h2>A subagent is a step with its own brief and report</h2>
+          <p>
+            The row names the agent and its task ("explore — Find every caller"), runs its clock
+            while the child works and opens to the prompt it was given and the report it sent back.
+            When the public event stream carries the child's own steps, they nest under this row
+            with the same row anatomy, indented one level; until then Keiko does not fake them.
+          </p>
+        </div>
+        <div class="wb-run">
+          <div class="wb-row">
+            <span class="ic run">◌</span><span class="nm">Subagent</span
+            ><span class="sub">explore — Find every caller of formatDuration</span
+            ><span class="end">Running for 9 s</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 08 WAITS -->
+      <section class="sec" id="waits">
+        <div class="sec-head">
+          <div class="num">08 — WAITS &amp; STATUS</div>
+          <h2>Every wait says what it waits for</h2>
+          <p>
+            Keiko runs on the customer's own gateway, which can be slow at peak times. Keiko keeps
+            waiting and never aborts healthy work on its own, so a wait must read as a wait, not as
+            a hang: what it waits for, since when, and what the person can do.
+          </p>
+        </div>
+        <div class="wb-run">
+          <div class="wb-wait">◌ Waiting for the model's first step…</div>
+          <div class="wb-wait">◌ Still working — the model is slow to answer.</div>
+          <div class="wb-wait">↻ Model gateway unavailable, retrying</div>
+          <div class="wb-wait">⏸ Run command · <code>npm install</code> · Waiting for approval</div>
+        </div>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          Every wait reads from what the run reported: the first-step wait, the gateway retry and
+          the held call. A new wait (for example a throughput hint for slow gateways) joins this
+          list as a quiet caption; it informs and never turns red for a slow gateway.
+        </p>
+      </section>
+
+      <!-- 09 LANGUAGE & ACCESS -->
+      <section class="sec" id="a11y">
+        <div class="sec-head">
+          <div class="num">09 — LANGUAGE, THEMES, ACCESS</div>
+          <h2>Built for every reader</h2>
+        </div>
+        <div class="wb-rules">
+          <div class="card">
+            <h3>German and English</h3>
+            <ul>
+              <li>Every label lives in both Workbench catalogs; a run keeps one language.</li>
+              <li>Tool names are words ("Datei lesen"), never raw ids in the row text.</li>
+              <li>Numbers and durations use the locale ("Dauer 4,2 s").</li>
+              <li>
+                Model text, commands and paths are never translated (<code>translate="no"</code>).
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Accessibility</h3>
+            <ul>
+              <li>The transcript is a <code>role="log"</code>; rows are native disclosures.</li>
+              <li>Arrow keys move between row summaries; every row is reachable by keyboard.</li>
+              <li>State is words + icon, never colour alone; counts have a spoken sentence.</li>
+              <li>Light, dark and high contrast use tokens only; the timeline's tests run axe.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10 BENCHMARKS -->
+      <section class="sec" id="benchmarks">
+        <div class="sec-head">
+          <div class="num">10 — BENCHMARKS</div>
+          <h2>Learned from proven agent tools, in Keiko's own language</h2>
+          <p>
+            Claude Code and Codex set the bar developers compare against. Keiko takes their proven
+            patterns and keeps its own calm, token-driven design language.
+          </p>
+        </div>
+        <div class="wb-rules">
+          <div class="card">
+            <h3>Adopted</h3>
+            <ul>
+              <li>One line per tool call with its key argument ("Read src/a.ts").</li>
+              <li>Collapsible reasoning with a one-line preview.</li>
+              <li>Routine steps folded into a verb summary ("Read 3 files · Ran 2 searches").</li>
+              <li>File changes always visible with +/- counts and an inline diff.</li>
+              <li>A live clock on the running step.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Deliberately different</h3>
+            <ul>
+              <li>Commands are never folded: every executed command stays on its own row.</li>
+              <li>Failures name their origin (command, tool, Keiko, clock, stop) in words.</li>
+              <li>
+                Nothing is inferred: no durations, counts or child steps the stream did not report.
+              </li>
+              <li>
+                Governance moments (approval, refusal) are rows in the same column, not modals.
+              </li>
+            </ul>
+          </div>
+        </div>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          Implementation: <code>CodingWorkbenchTimeline.tsx</code>,
+          <code>CodingWorkbenchToolDetail.tsx</code> and
+          <code>codingWorkbenchToolSubject.ts</code> in
+          <code>packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/</code>. Data:
+          the safe-activity feed (<code>keiko-contracts/src/coding-safe-activity.ts</code>), which
+          the server projects from OpenCode's public event stream only.
+        </p>
+      </section>
+    </main>
+    <script src="theme-control.js"></script>
+  </body>
+</html>

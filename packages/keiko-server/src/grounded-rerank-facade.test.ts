@@ -39,6 +39,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 
 type EgressConfig = NonNullable<GatewayConfig["egress"]>;
 
@@ -211,7 +212,7 @@ describe("rerankSelection", () => {
     });
 
     expect(captured?.log).toBeDefined();
-    expect(captured?.logContext).toBeUndefined();
+    expect(captured?.logContext).toEqual({ correlationId: UNKNOWN_CORRELATION_ID });
     deps.store.close();
   });
 

@@ -22,7 +22,7 @@ import type { CodingWorkbenchCodeTaskDeliveryAction } from "@oscharko-dev/keiko-
 
 export interface VerifiedCommitRuntimeDependencies extends Omit<
   VerifiedCommitServiceOptions,
-  "context" | "policyAllowsWithoutApproval"
+  "context" | "policyAllowsWithoutApproval" | "reserveCheckoutMutation"
 > {
   readonly resolveWorkspace: (root: string) => WorkspaceInfo | undefined;
   readonly buffersClean: (root: string, runId: string) => boolean;
@@ -34,6 +34,7 @@ export interface VerifiedCommitRuntimeDependencies extends Omit<
 }
 export interface VerifiedCommitRuntimeBinding {
   readonly runId: string;
+  readonly reserveCheckoutMutation?: VerifiedCommitServiceOptions["reserveCheckoutMutation"];
   readonly envelopeDigest: string;
   readonly context: CodingRuntimeTrustedContext;
   readonly stillAuthorized: () => boolean;
@@ -50,6 +51,7 @@ export function createProductionVerifiedCommitService(
     : createVerifiedCommitService({
         ...deps,
         context: () => resolveVerifiedCommitContext(deps, binding),
+        reserveCheckoutMutation: binding.reserveCheckoutMutation,
         policyAllowsWithoutApproval: binding.policyAllowsWithoutApproval ?? ((): boolean => false),
       });
 }
@@ -157,6 +159,7 @@ export function createProductionRuntimeGitService(
     : new RuntimeGitService({
         ...deps,
         context: () => resolveVerifiedCommitContext(deps, binding),
+        reserveCheckoutMutation: binding.reserveCheckoutMutation,
         mode,
         invalidateVerification,
         ...(taskBranch === undefined

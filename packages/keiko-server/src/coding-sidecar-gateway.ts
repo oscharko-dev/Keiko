@@ -81,7 +81,6 @@ import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparator
 import { CODING_WORKBENCH_MINIMUM_CODING_CONTEXT_PROMPT_TOKENS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type {
   CodingWorkbenchGatewayEventKind,
-  CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchTurnFailureCode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
@@ -987,9 +986,9 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
     ...OUTPUT_REPAIR_FIELDS,
     // Live defect M-1: the model wrote its tool call as text and the gateway re-requested it. Present
     // only on a turn that needed the recovery: `retried-native` when a retry ended without markup,
-    // `retry-exhausted` when the retries were spent and the response passed through unchanged,
-    // `retry-skipped` when prose had already reached the runtime so a retry would have duplicated it
-    // (the response passes through), `retry-interrupted` when a retry failed or was cancelled. The
+    // `retry-exhausted` when the retries were spent, `retry-skipped` when prose had already reached
+    // the runtime so a retry would have duplicated it — both then fail as an invalid tool call, the
+    // prose already shown kept — and `retry-interrupted` when a retry failed or was cancelled. The
     // retry count is the number of extra model requests; the markup itself is never recorded.
     textualToolCallRecovery: {
       type: "string",
@@ -2652,14 +2651,13 @@ function reportGatewayTurnFailure(
   },
 ): boolean {
   const { failureCode, runtimeRetry, error } = failure;
-  const snapshot = deps.codingRuntimeOrchestrator?.getSnapshot(runId);
-  if (snapshot?.state !== "running" && snapshot?.state !== "paused") return false;
+  const run = liveRunSnapshot(deps, runId);
+  if (run === undefined) return false;
   const providerUnavailable = failureCode === "provider-failed" && providerUnavailableFault(error);
-  const publicationReason = gatewayTurnFailurePublication(deps, runId, snapshot, failureCode, {
+  const publicationReason = gatewayTurnFailurePublication(deps, runId, run, failureCode, {
     providerUnavailable,
     gatewayCut: failure.gatewayCut === true,
   });
-  const run = { revision: snapshot.revision, state: snapshot.state };
   logGatewayTurnFailure(
     ctx,
     runId,
@@ -2702,7 +2700,7 @@ type GatewayFailurePublicationReason =
 function gatewayTurnFailurePublication(
   deps: UiHandlerDeps,
   runId: string,
-  snapshot: CodingWorkbenchRuntimeSnapshot,
+  snapshot: LiveRunSnapshot,
   failureCode: CodingWorkbenchTurnFailureCode,
   evidence: { readonly providerUnavailable: boolean; readonly gatewayCut: boolean },
 ): GatewayFailurePublicationReason {
@@ -2820,7 +2818,7 @@ interface LiveRunSnapshot {
 // The run's state while it can still show a status: running or paused. Any other run (stopping,
 // settled, unknown) has none, and the gateway's own retry line is its record.
 function liveRunSnapshot(deps: UiHandlerDeps, runId: string): LiveRunSnapshot | undefined {
-  const snapshot = deps.codingRuntimeOrchestrator?.getSnapshot(runId);
+  const snapshot = deps.resolveCodingRun?.(runId)?.orchestrator?.getSnapshot(runId);
   if (snapshot?.state !== "running" && snapshot?.state !== "paused") return undefined;
   return { state: snapshot.state, revision: snapshot.revision };
 }
@@ -3870,6 +3868,8 @@ interface TextualRecoveryState {
   readonly discarded: DiscardedAttempts;
   retries: number;
   outcome?: TextualToolCallRecoveryOutcome;
+  /** The final attempt once the retries were spent: never delivered, but measured and paid for. */
+  exhausted?: NormalizedResponse;
 }
 
 function textualRecoveryStateFor(
@@ -3895,7 +3895,9 @@ function textualRecoveryRecord(state: TextualRecoveryState): TextualRecoveryReco
 
 // The reservation of a call that failed or was cancelled: the attempts the recovery discarded were
 // paid for, so their prompt tokens settle with it (beside the estimate of the attempt that never
-// finished) and the usage line names them. A no-op once the reservation was settled.
+// finished) and the usage line names them. A recovery that spent its retries did finish its final
+// attempt: that attempt settles from its own measured usage, as a delivered answer would. A no-op
+// once the reservation was settled.
 function settleReservationAfterFailure(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -3903,6 +3905,13 @@ function settleReservationAfterFailure(
   reservation: PromptTokenReservation,
   state: TextualRecoveryState,
 ): void {
+  if (state.exhausted !== undefined) {
+    settleExhaustedRecovery(ctx, deps, runId, reservation, {
+      final: state.exhausted,
+      discarded: state.discarded,
+    });
+    return;
+  }
   const alreadySettled = reservation.settled;
   const { discarded } = state;
   const settlement = settlePromptTokenReservation(
@@ -3925,6 +3934,34 @@ function settleReservationAfterFailure(
       discardedCompletionTokens: discarded.completionTokens,
     },
     "output-byte-estimate",
+    settlement,
+  );
+}
+
+// The final attempt of an exhausted recovery settles exactly like a delivered answer: its measured
+// prompt and completion usage, with the earlier discarded attempts beside it.
+function settleExhaustedRecovery(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  runId: string,
+  reservation: PromptTokenReservation,
+  attempts: { readonly final: NormalizedResponse; readonly discarded: DiscardedAttempts },
+): void {
+  if (reservation.settled) return;
+  const final = withDiscardedAttempts(attempts.final, attempts.discarded);
+  const settlement = settlePromptTokenReservation(
+    deps,
+    reservation,
+    final.usage,
+    discardedPromptTokens(final),
+  );
+  const output = outputMetrics(final);
+  const usage = completionUsage(final, output.outputBytes, 0);
+  logGatewayCompletionUsage(
+    ctx,
+    runId,
+    { ...output, completionTokens: usage.completionTokens, ...answerShares(final) },
+    usage.source,
     settlement,
   );
 }
@@ -4200,10 +4237,21 @@ function bufferedDeliveryRefusal(
 }
 
 /**
+ * A turn that still wrote its tool call as text after every corrective retry did not call a tool:
+ * the call fails as an invalid tool call, so the run never settles as succeeded on markup and the
+ * Workbench names the cause (lab run 2026-12-12). The markup itself is never forwarded or logged.
+ */
+function textualToolCallUnrecovered(): MalformedToolCallError {
+  return new MalformedToolCallError(
+    "model wrote its tool call as text after every corrective retry",
+  );
+}
+
+/**
  * One buffered model request, re-requested (at most `TEXTUAL_TOOL_CALL_MAX_RETRIES` times) while its
  * answer is a turn that wrote a tool call as text. Each retry resends the ORIGINAL request plus the
  * one fixed hint; the discarded answers never reach the runtime and their usage is counted beside
- * the final answer's. When the retries are spent the last answer passes through unchanged.
+ * the final answer's. When the retries are spent the call fails as an invalid tool call.
  */
 async function requestBufferedWithTextualRecovery(
   dispatch: GatewayChatDispatchContext,
@@ -4219,7 +4267,8 @@ async function requestBufferedWithTextualRecovery(
     }
     if (state.retries >= TEXTUAL_TOOL_CALL_MAX_RETRIES) {
       state.outcome = "retry-exhausted";
-      return recovered;
+      state.exhausted = response;
+      throw textualToolCallUnrecovered();
     }
     foldDiscardedAttempt(state.discarded, response);
     state.retries += 1;
@@ -4731,21 +4780,40 @@ async function settleTerminalResponse(
 }
 
 // A turn that wrote its tool call as text is asked for again, unless the retries are spent or text
-// already reached the runtime: a retry after forwarded prose would deliver that prose and then the
-// retry's output, so the response passes through instead (the safer of the two, `retry-skipped`).
+// already reached the runtime (a retry would then duplicate that prose): either way it then fails
+// as an invalid tool call (`retry-exhausted`, `retry-skipped`) and never passes through as an answer.
 async function settleTextualRecovery(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<"retry" | "deliver" | "stop"> {
-  const { state, proseForwarded } = session.recovery;
-  const textual = textualToolCallForm(response, state.tools) !== undefined;
-  if (textual && state.retries >= TEXTUAL_TOOL_CALL_MAX_RETRIES) state.outcome = "retry-exhausted";
-  else if (textual && proseForwarded) state.outcome = "retry-skipped";
-  else if (textual) {
-    await startTextualToolCallRetry(session, response);
+  const { state } = session.recovery;
+  if (textualToolCallForm(response, state.tools) !== undefined) {
+    await settleTextualAnswer(session, response);
     return "retry";
-  } else if (state.retries > 0) state.outcome = "retried-native";
+  }
+  if (state.retries > 0) state.outcome = "retried-native";
   return (await flushHeldText(session)) ? "deliver" : "stop";
+}
+
+// An answer that wrote its tool call as text: it is asked for again, or fails. A call that cannot be
+// asked for again — its retries are spent, or prose of this attempt already reached the runtime, so
+// a retry would duplicate it — fails as an invalid tool call, so a run never settles as a success on
+// a call that never ran. The prose already shown stays; markup still held is dropped, so the failure
+// path forwards nothing more of this attempt; its measured usage still settles there.
+async function settleTextualAnswer(
+  session: GatewayStreamSession,
+  response: NormalizedResponse,
+): Promise<void> {
+  const { state, proseForwarded } = session.recovery;
+  const retriesLeft = state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES;
+  if (retriesLeft && !proseForwarded) {
+    await startTextualToolCallRetry(session, response);
+    return;
+  }
+  state.outcome = retriesLeft ? "retry-skipped" : "retry-exhausted";
+  session.recovery.hold.restart(false);
+  state.exhausted = response;
+  throw textualToolCallUnrecovered();
 }
 
 // The held text turned out to be an ordinary answer: it reaches the runtime now, in one frame.
@@ -4766,7 +4834,8 @@ async function startTextualToolCallRetry(
   foldDiscardedAttempt(state.discarded, response);
   state.retries += 1;
   recovery.proseForwarded = false;
-  recovery.hold.restart(state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES);
+  // The last attempt is held too: markup it writes again must never reach the runtime as an answer.
+  recovery.hold.restart(true);
   await session.iterator.return?.();
   metrics.outputBytes = 0;
   metrics.completionTokens = 0;

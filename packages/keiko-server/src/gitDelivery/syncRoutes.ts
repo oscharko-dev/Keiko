@@ -24,7 +24,6 @@
 
 import type {
   GitDeliveryApprovalClaim,
-  GitDeliveryApprovalRequirement,
   GitSyncExecuteResponse,
   GitSyncOperation,
   GitSyncPreview,
@@ -52,20 +51,21 @@ import {
   isNonEmptyString,
   isPlainObject,
   isSafeGitRef,
-  scanForbiddenStrings,
-  scanUnsafeFormatChars,
 } from "./requestGuards.js";
 import {
+  createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
   logGitDeliveryAuthorityAdmission,
   prepareGitDeliveryRequest,
+  scanGitDeliveryWorktreeRequest,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityGate as GitDeliveryAuthorityGateResult,
   type GitDeliveryAuthorityIdentity,
-  type GitDeliveryRequestErrors,
+  type GitDeliveryWorktreeErrorCode,
 } from "./requestPreparation.js";
 import {
+  buildClientPullPreview,
   buildSyncPreview,
   runSyncExecute,
   type GitDeliverySyncSeams,
@@ -75,33 +75,9 @@ import { persistGitSyncResult } from "./syncEvidence.js";
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
-export type GitDeliverySyncErrorCode =
-  | "GIT_DELIVERY_SYNC_BAD_REQUEST"
-  | "GIT_DELIVERY_SYNC_PAYLOAD_TOO_LARGE"
-  | "GIT_DELIVERY_SYNC_FORBIDDEN_PAYLOAD"
-  | "GIT_DELIVERY_SYNC_UNKNOWN_PROJECT"
-  | "GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE";
+export type GitDeliverySyncErrorCode = GitDeliveryWorktreeErrorCode<"SYNC">;
 
-const SAFE_MESSAGES: Readonly<Record<GitDeliverySyncErrorCode, string>> = {
-  GIT_DELIVERY_SYNC_BAD_REQUEST: "The request body is not a valid git sync request.",
-  GIT_DELIVERY_SYNC_PAYLOAD_TOO_LARGE: "The git sync request exceeds the maximum size.",
-  GIT_DELIVERY_SYNC_FORBIDDEN_PAYLOAD:
-    "The request contained a forbidden field. Requests may not carry credentials, headers, or URLs.",
-  GIT_DELIVERY_SYNC_UNKNOWN_PROJECT: "The requested project is not a known workspace.",
-  GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE:
-    "The repository worktree could not be inspected. Confirm the project is a Git repository.",
-};
-
-const errResult = (status: number, code: GitDeliverySyncErrorCode): RouteResult => ({
-  status,
-  body: { error: { code, message: SAFE_MESSAGES[code] } },
-});
-
-const SYNC_REQUEST_ERRORS: GitDeliveryRequestErrors = {
-  tooLarge: errResult(413, "GIT_DELIVERY_SYNC_PAYLOAD_TOO_LARGE"),
-  badRequest: errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST"),
-  unknownProject: errResult(404, "GIT_DELIVERY_SYNC_UNKNOWN_PROJECT"),
-};
+const SYNC_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("SYNC");
 
 // ─── Options ────────────────────────────────────────────────────────────────────────────────
 
@@ -115,6 +91,7 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "remote",
   "approval",
   "userInitiated",
+  "pullTarget",
 ]);
 
 interface ValidatedRequest {
@@ -122,49 +99,52 @@ interface ValidatedRequest {
   readonly remote: string | undefined;
   readonly approval: ParsedGitDeliveryApprovalRequest;
   readonly userInitiated: boolean;
+  readonly pullTarget: string | undefined;
 }
 
 type Validation =
   | { readonly kind: "ok"; readonly value: ValidatedRequest }
   | { readonly kind: "err"; readonly result: RouteResult };
 
-// The credential-shape + unsafe-format-char boundary scans. Returns the typed error RouteResult or
-// undefined when the payload is clean.
-function scanError(parsed: Record<string, unknown>): RouteResult | undefined {
-  if (scanForbiddenStrings(parsed)) {
-    return errResult(400, "GIT_DELIVERY_SYNC_FORBIDDEN_PAYLOAD");
-  }
-  if (scanUnsafeFormatChars(parsed)) {
-    return errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST");
-  }
-  return undefined;
-}
-
 function isValidUserInitiatedMarker(value: unknown): boolean {
   return value === undefined || value === true;
 }
 
-function validate(parsed: unknown): Validation {
-  const bad: Validation = { kind: "err", result: errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST") };
+function validate(parsed: unknown, executing?: GitSyncOperation): Validation {
+  const bad: Validation = { kind: "err", result: SYNC_REQUEST_ERRORS.badRequest };
   if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
   if (parsed.schemaVersion !== GIT_SYNC_SCHEMA_VERSION || !isNonEmptyString(parsed.projectId)) {
     return bad;
   }
   if (!isValidUserInitiatedMarker(parsed.userInitiated)) return bad;
-  const scanErr = scanError(parsed);
+  const scanErr = scanGitDeliveryWorktreeRequest(parsed, SYNC_REQUEST_ERRORS);
   if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  if (parsed.remote !== undefined && !isSafeGitRef(parsed.remote)) return bad;
-  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
-  if (approval === undefined) return bad;
+  const dispatch = validateSyncDispatch(parsed, executing);
+  if (dispatch === undefined) return bad;
   return {
     kind: "ok",
     value: {
       projectId: parsed.projectId,
-      remote: parsed.remote,
-      approval,
-      userInitiated: parsed.userInitiated === true,
+      ...dispatch,
     },
   };
+}
+
+function validateSyncDispatch(
+  parsed: Record<string, unknown>,
+  executing: GitSyncOperation | undefined,
+): Omit<ValidatedRequest, "projectId"> | undefined {
+  if (parsed.remote !== undefined && !isSafeGitRef(parsed.remote)) return undefined;
+  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
+  const userInitiated = parsed.userInitiated === true;
+  const pullTarget = validatePullTarget(parsed.pullTarget, executing === "pull" && userInitiated);
+  if (approval === undefined || pullTarget === false) return undefined;
+  return { remote: parsed.remote, approval, userInitiated, pullTarget };
+}
+
+function validatePullTarget(value: unknown, required: boolean): string | undefined | false {
+  if (!required) return value === undefined ? undefined : false;
+  return typeof value === "string" && /^[0-9a-f]{64}$/u.test(value) ? value : false;
 }
 
 // ─── Preview handler (read-only) ────────────────────────────────────────────────────────────────
@@ -183,10 +163,12 @@ export const createHandleSyncPreview = (
     const { workspace } = prepared;
     const { remote } = prepared.value;
     try {
-      const preview = await buildSyncPreview(operation, workspace.root, remote, seams);
+      const preview = await (operation === "pull"
+        ? buildClientPullPreview(workspace.root, remote, seams)
+        : buildSyncPreview(operation, workspace.root, remote, seams));
       return { status: 200, body: deps.redactor(preview) };
     } catch {
-      return errResult(409, "GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE");
+      return SYNC_REQUEST_ERRORS.worktreeUnavailable;
     }
   };
 };
@@ -222,6 +204,7 @@ interface SyncDispatchInput {
   readonly before: GitSyncPreview;
   readonly remote: string | undefined;
   readonly authority: GitDeliveryAuthorityIdentity | undefined;
+  readonly redeemApproval: () => boolean;
 }
 
 interface SyncDispatchResult {
@@ -230,12 +213,16 @@ interface SyncDispatchResult {
 }
 
 async function dispatchSync(input: SyncDispatchInput): Promise<SyncDispatchResult> {
+  const seams = {
+    ...input.seams,
+    reserveCheckoutMutation: input.deps.reserveCodingCheckoutMutation,
+  };
   if (input.authority === undefined) {
     const result = await runSyncExecute(
       input.operation,
       input.workspace.root,
       input.remote,
-      input.seams,
+      seams,
       input.before,
     );
     return { result };
@@ -252,17 +239,14 @@ async function dispatchSync(input: SyncDispatchInput): Promise<SyncDispatchResul
     admitted: input.authority,
     next: input.seams.beforeRemoteDispatch,
     denialCapture,
-    // Final-audit F2 repair: the up-front admission gate already verified AND consumed a real,
-    // matching approval claim for this exact request (see `handleSyncExecute`'s
-    // `resolveGitDeliveryApprovalRequirement` call, which runs before `dispatchSync` is ever
-    // reached) when the mode required one. Peeking the store again here would find that record
-    // already gone and spuriously deny a request this same admission chain just admitted, so the
-    // continuity re-check defers instead — it still re-verifies the run authority hasn't changed
-    // (`admitted`/`expectedAuthority`), just not the approval a second time.
+    // Admission peeks at the claim. The first dispatch check redeems it after any checkout
+    // reservation and before the effect. Later checks verify authority without reusing the claim.
     audit: { logSink: input.seams.activityLog, deliveryApprovalDeferred: true },
   });
   const beforeRemoteDispatch = (): boolean => {
-    const allowed = authorityGuard();
+    const continuous = authorityGuard();
+    const allowed = continuous && input.redeemApproval();
+    if (continuous && !allowed) denialCapture.result = SYNC_REQUEST_ERRORS.badRequest;
     if (!allowed) {
       logGitDeliveryNoSpawnRefusal(activityLog, input.operation, input.seams.correlationId);
     }
@@ -272,7 +256,7 @@ async function dispatchSync(input: SyncDispatchInput): Promise<SyncDispatchResul
     input.operation,
     input.workspace.root,
     input.remote,
-    { ...input.seams, beforeRemoteDispatch },
+    { ...seams, beforeRemoteDispatch },
     input.before,
   );
   if (denialCapture.result === undefined) return { result };
@@ -427,21 +411,19 @@ function syncAuthorityGate({
   );
 }
 
-// The single real, single-use consumption of the claim the admission gate above only peeked at —
-// mirrors `localMutationRoutes.ts`'s own `resolveGitDeliveryApprovalRequirement` call exactly.
-// Returns `{ required: false }` (never `undefined`) when no claim was offered at all, which is the
-// ordinary autonomous-delivery / no-approval-needed path.
-function resolveSyncApproval(
+function syncApprovalRedemption(
   approval: ParsedGitDeliveryApprovalRequest,
   binding: GitDeliveryApprovalBinding,
   seams: GitDeliverySyncSeams,
-  nowMs: number,
-): GitDeliveryApprovalRequirement | undefined {
-  return resolveGitDeliveryApprovalRequirement(approval, {
-    store: seams.approvalStore,
-    binding,
-    nowMs,
-  });
+): () => boolean {
+  let redeemed: boolean | undefined;
+  return (): boolean =>
+    (redeemed ??=
+      resolveGitDeliveryApprovalRequirement(approval, {
+        store: seams.approvalStore,
+        binding,
+        nowMs: (seams.now ?? Date.now)(),
+      }) !== undefined);
 }
 
 type SyncAdmission =
@@ -449,8 +431,7 @@ type SyncAdmission =
   | { readonly ok: false; readonly result: RouteResult };
 
 // Extracted purely to keep `handleSyncExecute` under the repo's max-lines-per-function bar
-// (AGENTS.md §6) — no behavioral seam of its own. Runs the admission gate (peek), then the single
-// real consumption, in that order.
+// (AGENTS.md §6). Admission checks a claim without consuming it.
 interface AdmitSyncExecuteInput {
   readonly ctx: RouteContext;
   readonly deps: UiHandlerDeps;
@@ -511,9 +492,6 @@ function admitSyncExecute({
     nowIso: new Date(nowMs).toISOString(),
   });
   if (!authority.allowed) return { ok: false, result: authority.result };
-  if (resolveSyncApproval(approval, binding, seams, nowMs) === undefined) {
-    return { ok: false, result: errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST") };
-  }
   return { ok: true, authority };
 }
 
@@ -544,10 +522,12 @@ async function handleSyncExecute(
   operation: GitSyncOperation,
   seams: GitDeliverySyncSeams,
 ): Promise<RouteResult> {
-  const prepared = await prepareGitDeliveryRequest(ctx, deps, SYNC_REQUEST_ERRORS, validate);
+  const prepared = await prepareGitDeliveryRequest(ctx, deps, SYNC_REQUEST_ERRORS, (parsed) =>
+    validate(parsed, operation),
+  );
   if (!prepared.ok) return prepared.result;
   const { workspace } = prepared;
-  const { projectId, remote, approval, userInitiated } = prepared.value;
+  const { projectId, remote, approval, userInitiated, pullTarget } = prepared.value;
   const nowMs = (seams.now ?? Date.now)();
   const binding = syncApprovalBinding(projectId, operation, remote);
   const admission = admitSyncExecute({
@@ -566,18 +546,19 @@ async function handleSyncExecute(
   try {
     before = await buildSyncPreview(operation, workspace.root, remote, seams);
   } catch {
-    return errResult(409, "GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE");
+    return SYNC_REQUEST_ERRORS.worktreeUnavailable;
   }
   return finishSyncExecute({
     ctx,
     deps,
     projectId,
     operation,
-    seams,
+    seams: { ...seams, expectedPullTarget: pullTarget },
     workspace,
     before,
     remote,
     authority: admission.authority,
+    redeemApproval: syncApprovalRedemption(approval, binding, seams),
   });
 }
 

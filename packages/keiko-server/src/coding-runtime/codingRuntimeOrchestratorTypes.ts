@@ -1,9 +1,12 @@
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
+import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
+import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import type {
   CodingWorkbenchAgent,
+  CodingWorkbenchMode,
   CodingWorkbenchIssueBinding,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
@@ -14,9 +17,12 @@ import type {
   CodingWorkbenchRuntimeQuestionsResponse,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
+  CodingWorkbenchRunMemoriesUsed,
+  MemoryId,
   MemoryScope,
   MemoryWorkflowContext,
   SkillDiscoveryResultV1,
+  WorkspaceInstance,
 } from "@oscharko-dev/keiko-contracts";
 
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
@@ -39,8 +45,13 @@ import type { PendingResearchApprovals } from "./researchApprovalIssuance.js";
 import type { ResearchGrantRegistry } from "./researchGrantRegistry.js";
 import type { CodingRuntimeIssueIntake } from "./codingRuntimeIssueIntake.js";
 import type { CodingRuntimeRepositoryInstructionsPort } from "./codingRuntimeRepositoryInstructions.js";
-import type { CodingRuntimeHostRunEffort } from "./codingRuntimeRunEffort.js";
+import type {
+  CodingRuntimeHostRunEffort,
+  CodingRuntimeVerificationDebt,
+} from "./codingRuntimeRunEffort.js";
 import type { CodingRuntimeTerminalFacts } from "./codingRuntimeTerminalCause.js";
+
+export type { CodingRuntimeAdmissionAuthority } from "./codingRuntimeManager.js";
 
 export interface CodingRuntimeLaunchResolver {
   /** Bounded server-only reads before the existing start-confirmation claim is consumed. */
@@ -49,7 +60,7 @@ export interface CodingRuntimeLaunchResolver {
   ) => Promise<void>;
   /** Resolves server-only launch material; the intent remains transient and must not be persisted. */
   resolve(input: {
-    /** Ends a preparation's wait when the client gave the start up; only `prepare` reads it. */
+    /** Ends a preparation's wait when its admission is abandoned. */
     readonly abandoned?: AbortSignal | undefined;
     readonly runId: string;
     readonly requestId: string;
@@ -80,6 +91,15 @@ export interface CodingRuntimeLaunchResolver {
     readonly jiraPodId?: string | undefined;
     readonly githubPodId?: string | undefined;
     readonly githubPod?: CodingGitHubPodBinding | undefined;
+    /** The Knowledge Pods the human picked for the run; the resolver binds them as `knowledgePod`. */
+    readonly knowledgeScopes?: CodingWorkbenchRuntimeStartRequest["knowledgeScopes"];
+    readonly knowledgePod?: CodingKnowledgePodBinding | undefined;
+    /**
+     * The run's project memory scopes while memory is on for it; a native run may then ask
+     * MemoriaViva mid-run. The resolver binds them as `memoryRecall`; without one nothing is offered.
+     */
+    readonly memoryRecallScopes?: readonly MemoryScope[] | undefined;
+    readonly memoryRecall?: CodingMemoryRecallBinding | undefined;
     readonly connectorScopes?: CodingWorkbenchRuntimeStartRequest["connectorScopes"];
     /** The Pod identity the resolver bound the run to; the resolver sets it, the orchestrator never. */
     readonly jiraPod?: CodingJiraPodBinding | undefined;
@@ -102,7 +122,11 @@ export interface CodingRuntimeProjectMemoryRequest {
 }
 
 export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext {
-  readonly recordUse?: (() => void) | undefined;
+  /**
+   * Commits the use once the text reached the run. `delivered` names the memories it actually
+   * carried when a bound cut the rest; absent, every included memory was delivered.
+   */
+  readonly recordUse?: ((delivered?: readonly MemoryId[]) => void) | undefined;
 }
 
 export interface CodingRuntimeProjectMemoryPort {
@@ -110,14 +134,35 @@ export interface CodingRuntimeProjectMemoryPort {
   readonly getContextForRun: (
     request: CodingRuntimeProjectMemoryRequest,
   ) => Promise<CodingRuntimeProjectMemoryContext>;
+  /**
+   * A run asking MemoriaViva mid-run (`memory.recall`); `taskIntent` is the run's question. The
+   * memories it returns count as used at once, because the model receives them with the answer.
+   */
+  readonly recallForRun?: (
+    request: CodingRuntimeProjectMemoryRequest,
+  ) => Promise<CodingRuntimeProjectMemoryContext>;
+  /** The memories a run used, start context and recalls, as they read now in the run's scopes. */
+  readonly memoriesUsedInRun?: (runId: string) => CodingWorkbenchRunMemoriesUsed;
+  /** The run ended: its list may now give way to newer runs', never while it is still live. */
+  readonly runSettled?: (runId: string) => void;
+  /** The run left the run ledger: its list is dropped, so a purged run never lists memories. */
+  readonly runForgotten?: (runId: string) => void;
 }
 
 export interface CodingRuntimeApprovalAuthority {
   readonly issue: (request: CodingRuntimeApprovalIssueRequest) => CodingRuntimeApprovalIssueResult;
 }
 
+export interface CodingRuntimeSettledFacts {
+  readonly acceptedMode: CodingWorkbenchMode | undefined;
+  readonly identity: Pick<CodingWorkbenchRuntimeSnapshot, "modelId" | "agent"> | undefined;
+}
+
 export interface CodingRuntimeOrchestratorDeps {
   readonly history?: CodingRuntimeHistory | undefined;
+  readonly verificationDebt?: CodingRuntimeVerificationDebt | undefined;
+  readonly settledFacts?: Map<string, CodingRuntimeSettledFacts> | undefined;
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
   /**
    * Native session continuity (S02/S03, #3904): how the orchestrator asks a run to resume a task's
    * saved session or fork it, and learns whether the run's runtime holds the task's history itself.
@@ -131,6 +176,15 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly approvalAuthority: CodingRuntimeApprovalAuthority;
   readonly eventHub: CodingRuntimeEventHub;
   readonly snapshots: CodingRuntimeSnapshotStore;
+  readonly claimContinuingTask?:
+    ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
+  readonly claimRecoveryRetry?:
+    ((predecessorRunId: string) => (() => void) | undefined) | undefined;
+  /** Keeps checkout-changing operations out until the start has written its row or stopped. */
+  readonly reserveStartingWorkspace?:
+    ((runId: string, workspace: WorkspaceInstance) => (() => void) | undefined) | undefined;
+  /** A known run whose former Workbench falls outside the current UI admission limit. */
+  readonly isDetachedRecovery?: ((runId: string) => boolean) | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
   readonly workspaceLifecycle: WorkspaceLifecycleService;
   readonly launchResolver: CodingRuntimeLaunchResolver;

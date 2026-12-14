@@ -519,6 +519,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.projectMemory.disable": "Projekt-Memory für diesen Lauf ausschalten",
   "codingWorkbench.composer.help":
     "Pausiere den Lauf, um die Rückfrage zu senden. Für diesen Lauf ist keine Warteschlange verfügbar.",
+  "codingWorkbench.composer.taskSeedWaiting":
+    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Es zeigt noch einen Lauf; drücke „Neue Aufgabe“, um die Aufgabe in das Eingabefeld zu übernehmen.",
+  "codingWorkbench.composer.taskSeedUnread":
+    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Sie kommt in das Eingabefeld, sobald dieses Fenster seinen Coding-Lauf lesen konnte; beim Zurückkehren zu diesem Fenster wird er erneut gelesen.",
   "codingWorkbench.composer.activeRunElsewhere":
     "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",
   "codingWorkbench.composer.workspaceMismatch":
@@ -597,11 +601,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeAction": "Repository entfernen…",
   "codingWorkbench.repository.removeTitle": "{name} aus Keiko entfernen?",
   "codingWorkbench.repository.removeBody":
-    "Keiko vergisst dieses Repository und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+    "Keiko nimmt dieses Repository aus seiner Liste und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeWithTasksBody":
     "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus der Coding History gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeUnavailableNote":
     "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst. Hast du den Ordner verschoben, füge ihn mit „Ordner öffnen…“ an seinem neuen Ort hinzu: Seine Chats bleiben bei diesem Eintrag, und beim Entfernen des Eintrags werden sie endgültig gelöscht.",
+  "codingWorkbench.repository.removeMemoryNote":
+    "Was Keiko sich zu diesem Repository gemerkt hat, bleibt gespeichert. Fügst du den Ordner später vom selben Ort wieder hinzu, nutzt Keiko es wieder.",
   "codingWorkbench.repository.removeConfirm": "Entfernen",
   "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
   "codingWorkbench.repository.removeWithTasksCheck": "Auch seine Coding-Aufgaben endgültig löschen",
@@ -856,6 +862,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diffWindow.notice":
     "Dieses Diff ist groß: {rows} Zeilen in {files} Dateien, insgesamt {size}. Es wird jeweils nur eine Datei mit bis zu {page} ihrer Zeilen angezeigt, nichts wird ausgelassen. Wähle eine Datei oder eine Seite, um den Rest zu lesen.",
   "codingWorkbench.diffWindow.files": "Dateien in diesem Diff",
+  "codingWorkbench.diff.openInEditor": "{path} im Editor öffnen",
   "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} Zeilen",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binärdatei",
   "codingWorkbench.diffWindow.position":
@@ -1205,6 +1212,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Freigabe passt nicht mehr zu diesem Vorschlag. Fordere eine neue Prüfung an.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Die aktuelle Berechtigung erlaubt diesen Commit nicht.",
+  "codingWorkbench.commitResult.reason.checkout-busy":
+    "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Beende ihn oder bestätige seine Wiederherstellung und versuche denselben Commit erneut.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Führe die erforderliche Verifizierung aus, bevor du diesen Commit vorschlägst.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1417,6 +1426,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.summaryNoAction":
     "Laut dem Aktivitätsprotokoll von Keiko hatte keine Aktion begonnen. Prüfe deinen Arbeitsbereich, wenn du unsicher bist, und wiederhole dann den Lauf.",
   "codingWorkbench.recovery.retry": "Als neuen Lauf wiederholen",
+  "codingWorkbench.recovery.retryPending": "Ein neuer Lauf wird gestartet …",
+  "codingWorkbench.recovery.cancelRetry": "Wiederholung abbrechen",
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
   "codingWorkbench.recovery.retryHint":
@@ -1436,6 +1447,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.cancelled": "Angehalten",
   "codingWorkbench.runState.taken-over": "Übernommen",
   "codingWorkbench.runState.recovery-required": "Wiederherstellung erforderlich",
+  "codingWorkbench.runStatus.memoryWait.memory-pressure": "Wartet auf mehr freien Arbeitsspeicher.",
+  "codingWorkbench.runStatus.memoryWait.in-flight-starts":
+    "Wartet, bis die anderen Läufe gestartet sind.",
+  "codingWorkbench.runStatus.memoryWait.observation-unavailable":
+    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Die Messung wird wiederholt.",
   "codingWorkbench.runStatus.elapsed": "Läuft seit {duration}",
   "codingWorkbench.runStatus.duration": "Dauer {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1559,6 +1575,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Dieser Schritt konnte nicht abgeschlossen werden. Versuche es erneut. Tritt der Fehler wieder auf, erstelle unten einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":
     "Der Lauf hat sein Zeitlimit aufgebraucht – wie lange ein Lauf arbeiten darf –, deshalb endete er, bevor die Aufgabe erledigt war. Das ist ein Limit, kein Fehler. Deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich: Starte die Aufgabe als neuen Lauf mit frischem Zeitlimit erneut oder teile sie in kleinere Aufgaben auf. Das Limit wird mit KEIKO_CODING_RUNTIME_MAX_DURATION_MINUTES eingestellt, bis höchstens 480 Minuten; das ist auch der Standard. Keiko liest die Einstellung nur beim Start: Nach einer Änderung muss Keiko neu gestartet werden.",
+  "codingWorkbench.event.failure.native-memory-bound":
+    "Keiko hat den Lauf beendet, weil seine Prozesse das Speicherlimit erreicht haben.",
+  "codingWorkbench.event.failure.native-process-bound":
+    "Keiko hat den Lauf beendet, weil die Höchstzahl gleichzeitig laufender Prozesse erreicht wurde.",
+  "codingWorkbench.event.failure.native-resource-monitor-unavailable":
+    "Keiko konnte die Ressourcenüberwachung für diesen Lauf nicht bestätigen.",
   "codingWorkbench.event.failure.output-limit-reached":
     "Das Modell hat das Ausgabekontingent eines Schritts aufgebraucht, meist weil es lange nachgedacht hat, bevor es geantwortet oder ein Werkzeug genutzt hat. Deshalb hat Keiko den Lauf beendet. Deine bisherigen Änderungen bleiben im Aufgaben-Arbeitsbereich. Starte die Aufgabe erneut oder teile sie in kleinere Schritte auf. Tritt es wieder auf, wähle ein anderes Modell oder bitte deine Administration, das Ausgabelimit des Modells zu erhöhen.",
   "codingWorkbench.event.failure.output-exhausted-repeated":
@@ -1591,7 +1613,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.turnFailure.empty-answer":
     "Das Modell hat diesen Schritt ohne Text und ohne Werkzeugaufruf beendet. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
   "codingWorkbench.event.turnFailure.invalid-tool-call":
-    "Das Modell hat bei jedem Versuch ein Werkzeug mit Argumenten aufgerufen, die nicht zum Werkzeug passen. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
+    "Das Modell hat bei keinem Versuch ein Werkzeug gültig aufgerufen: Entweder passten die Argumente nicht zum Werkzeug, oder es hat den Aufruf nur als Text geschrieben. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
   "codingWorkbench.event.turnCause.provider-failed":
     "Das Modell-Gateway hat diesen Schritt nicht abgeschlossen.",
   "codingWorkbench.event.turnCause.stream-incomplete":
@@ -1731,6 +1753,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
   "codingWorkbench.activity.subagentReport": "Bericht",
   "codingWorkbench.activity.output": "Ausgabe",
+  "codingWorkbench.activity.changeStat": "Zeilen hinzugefügt: {added}, entfernt: {removed}",
+  "codingWorkbench.activity.diffRegion": "Diff dieser Dateiänderung",
   "codingWorkbench.activity.hiddenLines": "{count} Zeilen ausgeblendet",
   "codingWorkbench.activity.hiddenLines.one": "1 Zeile ausgeblendet",
   "codingWorkbench.activity.linesShortened": "Lange Zeilen wurden gekürzt.",
@@ -1819,6 +1843,14 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.skills.retry": "Erneut versuchen",
   "codingWorkbench.skills.reason.budgetExhausted": "Budget erschöpft",
   "codingWorkbench.mcp.summary": "MCP-Server ({count})",
+  "codingWorkbench.memories.summary": "Genutzte Erinnerungen ({count})",
+  "codingWorkbench.memories.help":
+    "Dieser Lauf hat diese Erinnerungen aus MemoriaViva genutzt. Ändern oder vergessen kannst du sie in MemoriaViva.",
+  "codingWorkbench.memories.summaryPartial": "Genutzte Erinnerungen ({count}+)",
+  "codingWorkbench.memories.partial":
+    "Der Lauf hat mehr Erinnerungen genutzt, als diese Liste festhält; hier stehen die ersten {count}.",
+  "codingWorkbench.memories.viaStart": "Zum Start",
+  "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
   "codingWorkbench.mcp.status.connected": "Verbunden",
   "codingWorkbench.mcp.status.needsAuthorization": "Autorisierung erforderlich",
   "codingWorkbench.mcp.status.failed": "Nicht verbunden",
@@ -1864,6 +1896,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das gebundene Repository konnte für einen Coding-Lauf nicht qualifiziert werden ({code}). Wähle das Repository erneut über „Browse…“, damit sein echter Pfad gebunden wird, und starte erneut.",
   "codingWorkbench.alert.startRefusedSelectionMismatch":
     "Das Repository, das du siehst, ist nicht das, das Keiko für diesen Start geöffnet hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko versucht jetzt, das angezeigte Repository zu öffnen. Prüfe seinen Namen und drücke erneut auf Start, sobald es geöffnet ist.",
+  "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
+    "Es wurde nichts gestartet ({code}). Ein ausgewählter Knowledge Pod ist nicht mehr verfügbar. Aktualisiere ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
+    "Es wurde nichts gestartet ({code}). Diese Coding-Runtime kann keine Knowledge Pods lesen. Entferne die Pods aus dieser Aufgabe oder wähle eine Runtime, die sie unterstützt, und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedMcpServerNameReserved":
+    "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server trägt einen Namen, den Keiko für eigene Werkzeuge nutzt (keiko-memory, keiko-knowledge, keiko-github). Benenne diesen Server in den Einstellungen um und starte dann erneut.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":
     "Dieses Fenster ist veraltet und hat nicht mitgeteilt, welches Repository es zeigt, deshalb wurde nichts gestartet und nichts geändert ({code}). Lade dieses Fenster neu und drücke dann erneut auf Start.",
   "codingWorkbench.alert.startRefusedBranchChanged":
@@ -1914,6 +1952,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.error.multiple-issues":
     "Dieser Prompt nennt mehrere Issues. Wähle ein Haupt-Issue für diese Aufgabe und sende ihn erneut.",
   "codingWorkbench.issue.retry": "Erneut versuchen",
+  "codingWorkbench.diff.commentOnLine.added": "Zeile {line} in {path} kommentieren",
+  "codingWorkbench.diff.commentOnLine.removed": "Entfernte Zeile {line} in {path} kommentieren",
+  "codingWorkbench.diff.lineReference.added": "{code}",
+  "codingWorkbench.diff.lineReference.removed": "{code} (entfernte Zeile {line})",
+  "codingWorkbench.jiraIssue.hint":
+    "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira Pod „{pod}“ kann der Agent es lesen.",
+  "codingWorkbench.jiraIssue.use": "Diesen Jira Pod verwenden",
   "codingWorkbench.issue.cancel": "Abbrechen",
   "codingWorkbench.issue.accepted": "Issue {issue} · Basis {baseRef}",
   "codingWorkbench.issue.error.invalid-reference":

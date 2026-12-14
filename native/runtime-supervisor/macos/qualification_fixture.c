@@ -95,9 +95,42 @@ static int orphan_fixture(int pause_supervisor) {
   for (;;) pause();
 }
 
+static int await_resource_release(void) {
+  char release;
+  ssize_t size;
+  do {
+    size = read(STDIN_FILENO, &release, sizeof(release));
+  } while (size < 0 && errno == EINTR);
+  return size == sizeof(release) && release == 1;
+}
+
+static int hold_resources(int allocate) {
+  if (allocate) {
+    const size_t bytes = 64u * 1024u * 1024u;
+    volatile unsigned char *pages = malloc(bytes);
+    if (pages == NULL) return 14;
+    for (size_t offset = 0; offset < bytes; offset += 4096u) pages[offset] = 1;
+  }
+  for (;;) pause();
+}
+
+static int resource_fixture(const char *mode) {
+  const char ready[] = {'K', 'R', 'R', '1'};
+  if (write(STDOUT_FILENO, ready, sizeof(ready)) != (ssize_t)sizeof(ready) ||
+      !await_resource_release()) return 15;
+  if (strcmp(mode, "--resource-peer") == 0) return 0;
+  /* Fork first so each member touches its own allocation. Either allocation alone fits the cap. */
+  if (fork() < 0) return 16;
+  return hold_resources(strcmp(mode, "--resource-memory") == 0);
+}
+
 int main(int argc, char **argv) {
   unsigned char observation[12] = {'K', 'R', 'Q', '1', 0, 0, 0, 0, 0, 0, 0, 0};
   pid_t child;
+  if (argc == 2 && (strcmp(argv[1], "--resource-peer") == 0 ||
+                   strcmp(argv[1], "--resource-memory") == 0 ||
+                   strcmp(argv[1], "--resource-processes") == 0))
+    return resource_fixture(argv[1]);
   if (argc == 2 && strcmp(argv[1], "--foreign-orphan") == 0) return orphan_fixture(0);
   if (argc != 3) return 2;
   if (strcmp(argv[1], "--unobserved-orphan") == 0) return orphan_fixture(1);

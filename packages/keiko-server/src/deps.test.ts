@@ -120,6 +120,7 @@ import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { RuntimeShutdownCleanup } from "./deps-activity.js";
 import { createCodingSafeActivityProjection } from "./coding-runtime/codingSafeActivityProjection.js";
+import { createCodingRuntimeRunStore } from "./coding-runtime/codingRuntimeSnapshotStore.js";
 import { resolvePrDescriptionApplicationServiceForContext } from "./gitDelivery/prDescriptionRoutes.js";
 import { createUpdateRemediationManager } from "./update-remediation.js";
 import { createUpdateLocalStateManager } from "./update-local-state.js";
@@ -152,6 +153,38 @@ function tmp(prefix: string): string {
   const d = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   tmpDirs.push(d);
   return d;
+}
+
+function seedShutdownRecoveries(uiDbPath: string): void {
+  using db = new DatabaseSync(uiDbPath);
+  const runs = createCodingRuntimeRunStore(db);
+  const at = "2026-12-12T00:00:00.000Z";
+  const digest = "a".repeat(64);
+  for (const slot of [0, 4]) {
+    runs.create(
+      {
+        schemaVersion: "1",
+        runId: `run-shutdown-${String(slot)}`,
+        state: "starting",
+        revision: 0,
+        requestedMode: "governed-assist",
+        runtimeSource: "keiko-sidecar",
+        modelSource: "keiko-model-gateway",
+        createdAt: at,
+        updatedAt: at,
+        taskDigest: digest,
+        workspaceDigest: digest,
+        operatorDigest: digest,
+        authorityDigest: digest,
+        bindingDigest: digest,
+        provenanceDigest: digest,
+        patchByteCount: 0,
+        modelRequestCount: 0,
+      },
+      undefined,
+      slot,
+    );
+  }
 }
 
 function snapshotWorkspace(): WorkspaceInfo {
@@ -315,6 +348,7 @@ describe("the repository credential relay of the deps graph (#4522)", () => {
           method: "GET",
           headers: {},
           signal: AbortSignal.timeout(5_000),
+          correlationId: "relay-run",
           deniedLoopbackPorts: [9],
           allowPrivateNetwork: true,
           allowLoopback: true,
@@ -864,6 +898,80 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     expect(shutdown[0]?.correlationId).toMatch(/^[0-9a-f-]{36}$/u);
     expect(JSON.stringify(shutdown)).not.toContain(stateDir);
   }, 15000);
+
+  it("disposes an idle graph after its public UI store closes", async () => {
+    const records: ServerLogEvent[] = [];
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("public-store-shutdown-evidence-"),
+      env: {},
+      uiDbPath: join(tmp("public-store-shutdown-"), "keiko-ui.db"),
+      activityLog: { write: (event): void => void records.push(event) },
+    });
+    if (deps.mcpConnections === undefined || deps.gitChangeSnapshotService === undefined)
+      throw new Error("Expected the server's cleanup services");
+    const closeMcp = vi.spyOn(deps.mcpConnections, "close");
+    const closeSnapshot = vi.spyOn(deps.gitChangeSnapshotService, "close");
+    deps.store.close();
+    expect(() => deps.store.listProjects()).toThrow();
+    await expect(deps.dispose?.()).resolves.toBeUndefined();
+    expect(closeMcp).toHaveBeenCalledOnce();
+    expect(closeSnapshot).toHaveBeenCalledOnce();
+
+    const shutdown = records.filter((event) => event.op === "server.runtime.shutdown");
+    expect(shutdown).toMatchObject([
+      { extra: { state: "started", activeRunCount: 0 } },
+      {
+        extra: {
+          state: "completed",
+          activeRunCount: 0,
+          runtimeShutdown: "ended",
+          cleanup: "completed",
+        },
+      },
+    ]);
+    expect(shutdown[0]?.correlationId).toBe(shutdown[1]?.correlationId);
+  });
+
+  it.each([
+    ["open", false, "refused"],
+    ["closed", true, "faulted"],
+  ] as const)(
+    "counts all restarted recoveries with the public store %s",
+    async (_label, closeFirst, runtimeShutdown) => {
+      const records: ServerLogEvent[] = [];
+      const options = {
+        configPath: undefined,
+        evidenceDir: tmp("shutdown-recovery-evidence-"),
+        env: { KEIKO_PARALLEL_SESSION_LIMIT: "1" },
+        uiDbPath: join(tmp("shutdown-recovery-db-"), "keiko-ui.db"),
+      };
+      await buildUiHandlerDeps(options).dispose?.();
+      seedShutdownRecoveries(options.uiDbPath);
+      const deps = buildUiHandlerDeps({
+        ...options,
+        activityLog: { write: (event): void => void records.push(event) },
+      });
+      for (const runId of ["run-shutdown-0", "run-shutdown-4"]) {
+        expect(deps.codingRuntimeSnapshotStore?.get(runId)).toMatchObject({
+          runId,
+          state: "recovery-required",
+        });
+      }
+      if (closeFirst) {
+        deps.store.close();
+        await expect(deps.dispose?.()).rejects.toThrow();
+      } else {
+        await expect(deps.dispose?.()).resolves.toBeUndefined();
+      }
+      const shutdown = records.filter((event) => event.op === "server.runtime.shutdown");
+      expect(shutdown).toMatchObject([
+        { extra: { state: "started", activeRunCount: 2 } },
+        { extra: { state: "completed", activeRunCount: 2, runtimeShutdown, cleanup: "completed" } },
+      ]);
+      expect(shutdown[0]?.correlationId).toBe(shutdown[1]?.correlationId);
+    },
+  );
 
   // A process that owns its Activity Log (keiko ui, the dev BFF) wrote these shutdown lines after its
   // own close, so it exited with an active segment the next start recovered as an orphan, on every

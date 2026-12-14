@@ -162,6 +162,14 @@ export interface CodingWorkbenchMutationState {
   };
 }
 
+export function pendingCodingWorkbenchAdmission(
+  mutation: CodingWorkbenchMutationState,
+): string | undefined {
+  return mutation.status === "pending" && (mutation.kind === "start" || mutation.kind === "retry")
+    ? (mutation.requestId ?? undefined)
+    : undefined;
+}
+
 export interface CodingWorkbenchRuntimeState {
   readonly requestedMode: CodingWorkbenchMode;
   /**
@@ -240,7 +248,11 @@ export type CodingWorkbenchRuntimeStateAction =
       readonly kind: "workspace-set";
       readonly workspace: CodingWorkbenchWorkspaceProjection | null;
     }
-  | { readonly kind: "run-set"; readonly snapshot: CodingWorkbenchRuntimeSnapshot }
+  | {
+      readonly kind: "run-set";
+      readonly snapshot: CodingWorkbenchRuntimeSnapshot;
+      readonly admissionRequestId?: string | undefined;
+    }
   | { readonly kind: "stream-set"; readonly stream: CodingWorkbenchStreamProjection }
   | { readonly kind: "stream-reconnecting" }
   | {
@@ -369,6 +381,36 @@ function isStreamableSnapshot(snapshot: CodingWorkbenchRuntimeSnapshot | null): 
 
 function isUnboundIdle(snapshot: CodingWorkbenchRuntimeSnapshot): boolean {
   return snapshot.runId === undefined && snapshot.state === "idle";
+}
+
+function withoutStartupMemoryWait(
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+): CodingWorkbenchRuntimeSnapshot {
+  if (snapshot.startupMemoryWait === undefined) return snapshot;
+  const { startupMemoryWait, ...run } = snapshot;
+  return run;
+}
+
+function acceptStatusRead(
+  state: CodingWorkbenchRuntimeState,
+  { snapshot, admissionRequestId }: Extract<CodingWorkbenchRuntimeStateAction, { kind: "run-set" }>,
+): CodingWorkbenchRuntimeState {
+  if (admissionRequestId === undefined)
+    return acceptSnapshot(state, withoutStartupMemoryWait(snapshot));
+  if (admissionRequestId !== pendingCodingWorkbenchAdmission(state.mutation)) return state;
+  if (state.mutation.kind !== "retry") return acceptSnapshot(state, snapshot);
+
+  // Retry is run-addressed and can use another admission lane. Its status poll only updates the
+  // wait on the local predecessor. The mutation response acknowledges the durable successor.
+  const predecessor = state.run.value;
+  if (predecessor?.state !== "recovery-required") return state;
+  const memoryWait = snapshot.startupMemoryWait;
+  if (memoryWait === predecessor.startupMemoryWait) return state;
+  const value =
+    memoryWait === undefined
+      ? withoutStartupMemoryWait(predecessor)
+      : { ...predecessor, startupMemoryWait: memoryWait };
+  return { ...state, run: { ...state.run, value } };
 }
 
 function shouldRetainTerminalRun(
@@ -845,7 +887,7 @@ const runtimeActionHandlers = {
       ...state,
       workspace: action.workspace ? ready(action.workspace) : emptyResource("empty"),
     }),
-  "run-set": (state, action): CodingWorkbenchRuntimeState => acceptSnapshot(state, action.snapshot),
+  "run-set": acceptStatusRead,
   "stream-set": (state, action): CodingWorkbenchRuntimeState =>
     acceptStreamProjection(state, action.stream),
   "stream-reconnecting": (state): CodingWorkbenchRuntimeState => markStreamReconnecting(state),
@@ -863,6 +905,10 @@ const runtimeActionHandlers = {
   "mutation-start": (state, action): CodingWorkbenchRuntimeState =>
     projectReadiness({
       ...state,
+      run:
+        state.run.value?.startupMemoryWait === undefined
+          ? state.run
+          : { ...state.run, value: withoutStartupMemoryWait(state.run.value) },
       mutation: {
         status: "pending",
         kind: action.mutation,

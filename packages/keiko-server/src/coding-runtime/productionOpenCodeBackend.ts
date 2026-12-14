@@ -3,11 +3,23 @@ import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJourna
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import { codingRunMcpServers, selectedRunMcpServers } from "./codingJiraPodBinding.js";
 import {
-  CODING_GITHUB_SERVER_NAME,
   codingGitHubServerDefinition,
   type CodingGitHubPodBinding,
   type CodingGitHubPods,
 } from "./codingGitHubPodMcp.js";
+import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubNativeCall.js";
+import {
+  CODING_KNOWLEDGE_SERVER_NAME,
+  codingKnowledgeServerDefinition,
+  type CodingKnowledgePodBinding,
+  type CodingKnowledgePods,
+} from "./codingKnowledgePodMcp.js";
+import {
+  CODING_MEMORY_SERVER_NAME,
+  codingMemoryServerDefinition,
+  type CodingMemoryRecall,
+  type CodingMemoryRecallBinding,
+} from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { codingJiraCatalogAccounting } from "./codingJiraCatalogBudget.js";
 import { createCodingJiraRunNames } from "./codingJiraWriteReview.js";
@@ -16,7 +28,8 @@ import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
+import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { delimiter, dirname, join, win32 } from "node:path";
 
 import type {
@@ -65,10 +78,10 @@ import {
 } from "./devLanePortableCodingRuntime.js";
 import {
   codingSafeActivityTtlMs,
-  createCodingSafeActivityProjection,
   type CodingSafeActivityProjection,
   type CodingSafeActivitySignal,
 } from "./codingSafeActivityProjection.js";
+import { createCodingSafeActivityRunDirectory } from "./codingSafeActivityRunDirectory.js";
 import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
 import {
   createOperatorPluginsPort,
@@ -128,7 +141,10 @@ import {
   createRuntimeProcessSupervisor,
   type RuntimeProcessSupervisor,
 } from "./runtimeProcessSupervisor.js";
-import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
+import {
+  CodingRuntimeLaunchRejectedError,
+  CodingRuntimeMcpServerNameReservedError,
+} from "./launchFailure.js";
 import { codingRuntimeFactDigest } from "./runtimeAuthorityService.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
@@ -255,6 +271,10 @@ export interface ProductionOpenCodeBackendInput {
    */
   readonly codingJiraPods?: CodingJiraPods | undefined;
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
+  /** The Knowledge Pods a native run may read through the same managed relay. */
+  readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
+  /** MemoriaViva's mid-run recall, served through the same managed relay. */
+  readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
   /** Pulls the operator's remote skill sources for a Full access native run (#3903 AC3). */
   readonly remoteSkills?: RemoteSkillsPort | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
@@ -298,21 +318,29 @@ export function createProductionOpenCodeBackend(
 ): ProductionRuntimeBackendResolver {
   const toolProfile = input.gatewayReadiness.toolProfile ?? "direct";
   openCodeVisibleToolNames(toolProfile);
-  const safeActivityProjection =
-    input.safeActivityProjection ??
-    createCodingSafeActivityProjection({
-      diagnostics: input.diagnostics,
-      activityLog: input.activityLog ?? processServerLogSink(),
-      ttlMs:
-        input.runtimeMaxDurationMs === undefined
-          ? undefined
-          : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
-    });
+  const directory =
+    input.safeActivityProjection === undefined
+      ? createCodingSafeActivityRunDirectory({
+          diagnostics: input.diagnostics,
+          activityLog: input.activityLog ?? processServerLogSink(),
+          ttlMs:
+            input.runtimeMaxDurationMs === undefined
+              ? undefined
+              : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
+        })
+      : undefined;
+  const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
+  if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
   return Object.freeze({
     toolProfile,
+    startupMemoryAdmission: nativeHostMemoryAdmission(input),
     safeActivityProjection,
+    scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
       createOpenCodeRun(input, run, safeActivityProjection, toolProfile),
+    refuseReservedServerNames: (request: ProductionRuntimeBackendInput["request"]): void => {
+      refuseReservedPodServerNames(input, request);
+    },
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
       sweepOrphanedOpenCodeRunState({
         stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
@@ -320,6 +348,18 @@ export function createProductionOpenCodeBackend(
         diagnostics: input.diagnostics,
       });
     },
+  });
+}
+
+function nativeHostMemoryAdmission(
+  input: ProductionOpenCodeBackendInput,
+): NativeRuntimeStartupMemoryAdmission | undefined {
+  if (input.portable.target === "linux-x64" || input.createSupervisor !== undefined)
+    return undefined;
+  return new NativeRuntimeStartupMemoryAdmission({
+    physicalBytes: totalmem(),
+    availableBytes: () => process.availableMemory(),
+    activityLog: input.activityLog ?? processServerLogSink(),
   });
 }
 
@@ -446,9 +486,8 @@ function createOpenCodeRun(
     const turnPort = createOpenCodeRuntimeTurnPort(composition.runPort);
     const questionPort = createOpenCodeRuntimeQuestionPort(composition.runPort);
     const permissionPort = createOpenCodeRuntimePermissionPort(composition.runPort);
-    openSafeActivity(run, safeActivityProjection);
     return {
-      manager: composition.manager,
+      manager: openActivityOnStart(composition.manager, run, safeActivityProjection),
       launch,
       turnPort,
       questionPort,
@@ -604,22 +643,38 @@ function withMcpExecutableDirectories(
 function mcpRelayFor(
   input: LaunchInput,
   jira: BoundJira | undefined,
-  github: BoundGitHub | undefined,
+  pods: RunPods,
 ): Pick<OpenCodeRuntimeCompositionInput, "mcpRelay"> {
   if (input.mcpRelay === undefined) return {};
-  const managed =
+  const withJira =
     jira === undefined
       ? input.mcpConnections
       : jira.pods.connections(input.mcpConnections, jira.binding, jira.authority);
+  const withGitHub =
+    pods.github === undefined
+      ? withJira
+      : pods.github.pods.connections(withJira, pods.github.binding, pods.github.authority);
+  const withKnowledge =
+    pods.knowledge === undefined
+      ? withGitHub
+      : pods.knowledge.pods.connections(
+          withGitHub,
+          pods.knowledge.binding,
+          pods.knowledge.authority,
+        );
   return {
     mcpRelay: {
       relay: input.mcpRelay,
       origin: new URL(input.gatewayUrl).origin,
       secrets: input.processEnv ?? {},
       managed:
-        github === undefined
-          ? managed
-          : github.pods.connections(managed, github.binding, github.authority),
+        pods.memory === undefined
+          ? withKnowledge
+          : pods.memory.recall.connections(
+              withKnowledge,
+              pods.memory.binding,
+              pods.memory.authority,
+            ),
     },
   };
 }
@@ -709,25 +764,136 @@ function boundGitHub(
   return { pods: input.codingGitHubPods, binding, authority: run.jiraAuthority };
 }
 
+interface BoundKnowledge {
+  readonly pods: CodingKnowledgePods;
+  readonly authority: CodingJiraRunAuthority;
+  readonly binding: CodingKnowledgePodBinding;
+}
+
+function boundKnowledge(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): BoundKnowledge | undefined {
+  const binding = run.request.knowledgePod;
+  if (binding === undefined) return undefined;
+  if (
+    input.codingKnowledgePods === undefined ||
+    input.mcpRelay === undefined ||
+    run.jiraAuthority === undefined
+  )
+    throw new Error("knowledge-pod-unavailable");
+  return { pods: input.codingKnowledgePods, binding, authority: run.jiraAuthority };
+}
+
+interface BoundMemory {
+  readonly recall: CodingMemoryRecall;
+  readonly authority: CodingJiraRunAuthority;
+  readonly binding: CodingMemoryRecallBinding;
+}
+
+// Recall is an offer: a launch that cannot serve it simply leaves it out. Where a configured server
+// the run selected already holds the recall server's name, the person's server stays and recall
+// steps aside for this run (its server and its relay connection alike), with a log line.
+function boundMemory(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): BoundMemory | undefined {
+  const binding = run.request.memoryRecall;
+  if (
+    binding === undefined ||
+    input.codingMemoryRecall === undefined ||
+    input.mcpRelay === undefined ||
+    run.jiraAuthority === undefined
+  )
+    return undefined;
+  const { runId } = run.request;
+  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, run.request.mcpServers) };
+  if (selectsServerNamed(selected, runId, CODING_MEMORY_SERVER_NAME)) {
+    input.codingMemoryRecall.stepAside(runId);
+    return undefined;
+  }
+  return { recall: input.codingMemoryRecall, binding, authority: run.jiraAuthority };
+}
+
+interface RunPods {
+  readonly github: BoundGitHub | undefined;
+  readonly knowledge: BoundKnowledge | undefined;
+  readonly memory: BoundMemory | undefined;
+}
+
+type RunMcpServers = Pick<OpenCodeRuntimeCompositionInput, "mcpServers" | "mcpGrantedServers">;
+
+// A Pod's managed server is granted its reads: the human's selection of the Pod is that grant.
+// Managed servers carry Keiko's own `keiko-` names, so a person's own server under a common name
+// ("memory", "knowledge") stays beside them; one under a managed name is refused, never hidden.
+/** Whether the run's configured, selected servers already hold this name (read for the run). */
+export function selectsServerNamed(selected: RunMcpServers, runId: string, name: string): boolean {
+  return (selected.mcpServers?.(runId) ?? []).some((server) => server.name === name);
+}
+
+/**
+ * The start-time half of the reserved-name rule: the resolver asks before it consumes the one-use
+ * confirmation, so a refused start leaves the confirmation valid for the corrected configuration.
+ * Memory recall is absent on purpose: it steps aside for a configured `keiko-memory` instead.
+ */
+function refuseReservedPodServerNames(
+  input: ProductionOpenCodeBackendInput,
+  request: ProductionRuntimeBackendInput["request"],
+): void {
+  const reserved = [
+    ...(request.githubPod === undefined ? [] : [CODING_GITHUB_SERVER_NAME]),
+    ...(request.knowledgePod === undefined ? [] : [CODING_KNOWLEDGE_SERVER_NAME]),
+  ];
+  if (reserved.length === 0) return;
+  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, request.mcpServers) };
+  if (reserved.some((name) => selectsServerNamed(selected, request.runId, name)))
+    throw new CodingRuntimeMcpServerNameReservedError();
+}
+
+/**
+ * Adds a managed server Keiko serves itself (a Pod, memory recall). A configured server the run
+ * selected under the same name is refused, never hidden: the check reads the run's own registry
+ * load (memoized per run, the same one the runtime composition reads), so the start is refused
+ * before anything exists, and the composed list fails closed should the two ever differ.
+ */
+export function withPodServer(
+  selected: RunMcpServers,
+  definition: McpServerDefinition,
+  runId: string,
+): RunMcpServers {
+  if (selectsServerNamed(selected, runId, definition.name))
+    throw new CodingRuntimeMcpServerNameReservedError();
+  return {
+    mcpServers: (correlationId): readonly McpServerDefinition[] => {
+      const configured = selected.mcpServers?.(correlationId) ?? [];
+      if (configured.some(({ name }) => name === definition.name))
+        throw new CodingRuntimeMcpServerNameReservedError();
+      return [...configured, definition];
+    },
+    mcpGrantedServers: new Set([...(selected.mcpGrantedServers ?? []), definition.name]),
+  };
+}
+
 // The registry's servers the human selected, plus the Pod tools for a bound run.
 function mcpServersFor(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
   jira: BoundJira | undefined,
-  github: BoundGitHub | undefined,
-): Pick<OpenCodeRuntimeCompositionInput, "mcpServers" | "mcpGrantedServers"> {
+  pods: RunPods,
+): RunMcpServers {
+  const { runId } = run.request;
   const selected = codingRunMcpServers(input.mcpServers, jira?.binding, run.request.mcpServers);
-  if (github === undefined) return selected;
-  const definition = codingGitHubServerDefinition(github.binding);
-  return {
-    mcpServers: (correlationId) => [
-      ...(selected.mcpServers?.(correlationId) ?? []).filter(
-        ({ name }) => name !== CODING_GITHUB_SERVER_NAME,
-      ),
-      definition,
-    ],
-    mcpGrantedServers: new Set([...(selected.mcpGrantedServers ?? []), CODING_GITHUB_SERVER_NAME]),
-  };
+  const withGitHub =
+    pods.github === undefined
+      ? selected
+      : withPodServer(selected, codingGitHubServerDefinition(pods.github.binding), runId);
+  const withKnowledge =
+    pods.knowledge === undefined
+      ? withGitHub
+      : withPodServer(withGitHub, codingKnowledgeServerDefinition(pods.knowledge.binding), runId);
+  return pods.memory === undefined
+    ? withKnowledge
+    : withPodServer(withKnowledge, codingMemoryServerDefinition(pods.memory.binding), runId);
 }
 
 function nativeConnectorInputs(
@@ -745,9 +911,14 @@ function nativeConnectorInputs(
 > {
   const jira = boundJira(input, run, contextGeometry);
   const github = boundGitHub(input, run);
+  const pods: RunPods = {
+    github,
+    knowledge: boundKnowledge(input, run),
+    memory: boundMemory(input, run),
+  };
   return {
-    ...mcpServersFor(input, run, jira, github),
-    ...mcpRelayFor(input, jira, github),
+    ...mcpServersFor(input, run, jira, pods),
+    ...mcpRelayFor(input, jira, pods),
     ...jiraWritePreflightFor(jira),
     ...jiraWriteReviewFor(jira),
     githubWriteReview: github?.pods.reviewAdmission?.(github.binding, github.authority),
@@ -1002,7 +1173,12 @@ function configDocumentsFor(
     const global = readGlobalConfigDocuments(directory).documents;
     if (source === undefined) return global;
     const project = await readProjectConfigDocuments(
-      exactWorkspaceRead(source, run.workspaceIsCurrent, "workspace-unavailable"),
+      exactWorkspaceRead(
+        source,
+        run.workspaceIsCurrent,
+        "workspace-unavailable",
+        run.minted.authorityRef.runId,
+      ),
       signal,
     );
     return [...global, ...project.documents];
@@ -1038,7 +1214,12 @@ function operatorPluginsFor(
     readWorkspaceText: (relativePath, signal) =>
       source === undefined
         ? Promise.resolve({ ok: false, reason: "workspace-unavailable" })
-        : exactWorkspaceRead(source, run.workspaceIsCurrent, "workspace-unavailable").readText({
+        : exactWorkspaceRead(
+            source,
+            run.workspaceIsCurrent,
+            "workspace-unavailable",
+            run.minted.authorityRef.runId,
+          ).readText({
             relativePath,
             ...(signal === undefined ? {} : { signal }),
           }),
@@ -1095,6 +1276,20 @@ const MAX_SAFE_ACTIVITY_TOOL_CORRELATION_BYTES = 128 * 1_024;
 interface BoundedCorrelations<T> {
   readonly values: Map<string, T>;
   bytes: number;
+}
+
+function openActivityOnStart(
+  manager: QualifiedProductionRuntimeRun["manager"],
+  run: ProductionRuntimeBackendInput,
+  projection: CodingSafeActivityProjection,
+): QualifiedProductionRuntimeRun["manager"] {
+  const start = manager.start.bind(manager);
+  manager.start = (request): ReturnType<typeof start> => {
+    // The control plane starts the manager only after the run has a durable snapshot.
+    if (request.runId === run.minted.authorityRef.runId) openSafeActivity(run, projection);
+    return start(request);
+  };
+  return manager;
 }
 
 function openSafeActivity(
@@ -1623,6 +1818,7 @@ function runtimeSupervisor(
     return appSandboxSupervisor(input.portable, input, run, toolProfile);
   }
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: input.portable.nativeHelperPath,
@@ -1663,6 +1859,7 @@ function linuxNamespaceGatewaySupervisor(
   toolProfile: OpenCodeToolProfile,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     backend: createDevLaneRuntimeProcessBackend({
       identity: {
         platform: "linux",
@@ -1690,6 +1887,7 @@ function devLaneSupervisor(
   // (ADR-0043 D21).
   const supervisorPin = localLaneWindowsGatewayHelperPin(portable);
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: portable.nativeHelperPath,
@@ -1731,6 +1929,7 @@ function appSandboxSupervisor(
   toolProfile: OpenCodeToolProfile,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     backend: createDevLaneRuntimeProcessBackend({
       identity: {
         platform: "darwin",

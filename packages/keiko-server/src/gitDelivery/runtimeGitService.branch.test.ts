@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -118,9 +118,12 @@ function port(): RuntimeGitTaskBranchPort {
   };
 }
 
-function service(taskBranch: RuntimeGitTaskBranchPort | "none" = port()): RuntimeGitService {
+function service(
+  taskBranch: RuntimeGitTaskBranchPort | "none" = port(),
+  readContext = context,
+): RuntimeGitService {
   return new RuntimeGitService({
-    context,
+    context: readContext,
     snapshots: createCodingRuntimeSnapshotStore(db),
     mutationDeps: {
       redactor: (value): unknown => value,
@@ -233,6 +236,40 @@ describe("the name checks of a governed task branch", () => {
 });
 
 describe("a governed task branch through the Git kernel (#3907)", () => {
+  it("verifies and moves HEAD in the checkout proved by its branch claim", async () => {
+    const alias = join(base, "selected-checkout");
+    const other = join(base, "unrelated-checkout");
+    mkdirSync(other);
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync(root, alias, linkType);
+    const aliasedContext = (): VerifiedCommitRunContext => {
+      const current = context();
+      return { ...current, workspace: { ...current.workspace, root: alias } };
+    };
+    const branchPort: RuntimeGitTaskBranchPort = {
+      ...port(),
+      claimCheckout: (correlationId) => {
+        const canonicalRoot = realpathSync(alias);
+        const release = claimWorkbenchCheckout(canonicalRoot, () => false, correlationId);
+        if (release === "refused") return release;
+        try {
+          rmSync(alias);
+          symlinkSync(other, alias, linkType);
+          return Object.assign(release, { canonicalRoot });
+        } catch (error) {
+          release();
+          throw error;
+        }
+      },
+    };
+
+    await expect(branch(service(branchPort, aliasedContext), "feature/x")).resolves.toMatchObject({
+      status: "succeeded",
+    });
+    expect(git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("feature/x");
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
   it("creates the branch at the current commit, switches to it, carries the changes and adopts it", async () => {
     writeFileSync(join(root, "code.js"), "export const value = 2;\n");
     const head = git(root, ["rev-parse", "HEAD"]);

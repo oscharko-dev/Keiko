@@ -43,6 +43,7 @@ import {
   UNADMITTED_AUTOMATION_PREDICATE,
 } from "./opencodeAutomationRows.js";
 import { SCHEDULER_LEASE_KEY } from "./opencodeScheduleLease.js";
+import { openCodeContractVersion } from "./opencodeRuntimeVersions.js";
 import {
   OPENCODE_PERSISTENCE_SCHEMAS,
   OPENCODE_PERSISTENCE_TABLE_CLASSES,
@@ -105,6 +106,7 @@ const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,251}$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const RUNTIME_VERSION = /^\d+\.\d+\.\d+$/u;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const HASH_CHUNK_BYTES = MIB;
 
 /** The closed vocabulary the Activity Log and the caller use for every refusal. */
@@ -139,6 +141,7 @@ export type RetentionAuditCheck =
   | "job-rows"
   | "blob-rows"
   | "schedule-rows"
+  | "space-rows"
   | "copy-unreadable"
   | "audit-unreadable"
   | "count-invalid"
@@ -173,6 +176,8 @@ export interface RetainedSessionManifest extends RetainedSessionBinding {
   readonly databaseBytes: number;
   readonly databaseSha256: string;
   readonly retainedAtMs: number;
+  /** The run whose private database was copied. Older entries lack this provenance. */
+  readonly retainedByRunId?: string | undefined;
   /** Absent when the session holds no schedule. */
   readonly scheduleModes?: RetainedScheduleModes | undefined;
 }
@@ -239,6 +244,7 @@ export interface RetainedSessionStore {
     readonly sessionId: string;
     readonly directory: string;
     readonly sourceDatabase: string;
+    readonly retainedByRunId?: string | undefined;
     /**
      * The settled run's effective mode: a schedule the entry did not hold before is recorded with
      * it, and a schedule it held keeps the narrower of the two. Absent records the narrowest mode.
@@ -347,7 +353,11 @@ class Store {
   }
 
   public retain(input: Parameters<RetainedSessionStore["retain"]>[0]): RetainResult {
-    if (!validBinding(input.binding) || !SESSION_ID.test(input.sessionId)) {
+    if (
+      !validBinding(input.binding) ||
+      !SESSION_ID.test(input.sessionId) ||
+      !validRetentionRunId(input.retainedByRunId)
+    ) {
       return { ok: false, reason: "session-mismatch" };
     }
     const staging = join(this.root, `.staging-${randomBytes(8).toString("hex")}`);
@@ -534,7 +544,7 @@ class Store {
       return { ok: false, reason: "schema-unknown", check: "copy-unreadable" };
     }
     this.protectPrivatePath(database);
-    dropSchedulerLease(database);
+    dropProcessLifetimeRows(database);
     const audit = auditDatabase(database, {
       sessionId: input.sessionId,
       directory: input.directory,
@@ -557,6 +567,7 @@ class Store {
       databaseBytes: hashed.bytes,
       databaseSha256: hashed.sha256,
       retainedAtMs: this.now(),
+      ...(input.retainedByRunId === undefined ? {} : { retainedByRunId: input.retainedByRunId }),
       ...(scheduleModes === undefined ? {} : { scheduleModes }),
     };
     writeFileSync(join(staging, MANIFEST_FILE), JSON.stringify(manifest), { mode: 0o600 });
@@ -825,7 +836,7 @@ function compareKeys(a: string, b: string): number {
 function parseManifest(value: unknown): RetainedSessionManifest | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const keys = Object.keys(value)
-    .filter((key) => key !== "continuationRouteDigest" && key !== "scheduleModes")
+    .filter((key) => !OPTIONAL_MANIFEST_KEYS.has(key))
     .sort(compareKeys);
   if (keys.length !== MANIFEST_KEYS.length || keys.some((key, i) => key !== MANIFEST_KEYS[i])) {
     return undefined;
@@ -833,9 +844,20 @@ function parseManifest(value: unknown): RetainedSessionManifest | undefined {
   const candidate = value as RetainedSessionManifest;
   return validBinding(candidate) &&
     validManifestEvidence(candidate) &&
+    validRetentionRunId(candidate.retainedByRunId) &&
     validScheduleModes(candidate.scheduleModes)
     ? candidate
     : undefined;
+}
+
+const OPTIONAL_MANIFEST_KEYS = new Set([
+  "continuationRouteDigest",
+  "retainedByRunId",
+  "scheduleModes",
+]);
+
+function validRetentionRunId(runId: unknown): boolean {
+  return runId === undefined || (typeof runId === "string" && RUN_ID.test(runId));
 }
 
 function validManifestEvidence(manifest: RetainedSessionManifest): boolean {
@@ -955,8 +977,9 @@ function editDatabase<Value>(path: string, edit: (database: DatabaseSync) => Val
 
 /** Whether the classified rows of an edited copy are ones a retain would refuse. */
 function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boolean {
-  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, manifest.runtimeVersion)
-    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[manifest.runtimeVersion]
+  const contractVersion = openCodeContractVersion(manifest.runtimeVersion);
+  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, contractVersion)
+    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[contractVersion]
     : undefined;
   if (classes === undefined) return true;
   const database = new DatabaseSync(path, { readOnly: true });
@@ -968,22 +991,33 @@ function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boo
 }
 
 /**
- * The lease row is process-lifetime state: Keiko's own hold (`opencodeScheduleLease.ts`) or a
- * runtime's lease left behind when its process was ended. The staged copy drops exactly that row;
- * every other `kv` row still refuses the copy, and every checkout writes Keiko's hold afresh.
+ * Rows the runtime keeps for its own process, never for the session, that the staged copy drops:
+ * - the scheduler lease: Keiko's own hold (`opencodeScheduleLease.ts`) or a runtime's lease left
+ *   behind when its process was ended; every checkout writes Keiko's hold afresh;
+ * - the sync epoch (2.5.1 `space`, server space `""`, key `epoch`): the database's identity for
+ *   client sync, which a runtime that finds none creates again at start.
+ * Every other `kv` or `space` row still refuses the copy.
  */
-function dropSchedulerLease(path: string): void {
+export function dropProcessLifetimeRows(path: string): void {
   const database = new DatabaseSync(path);
   try {
-    const table = database
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kv'")
-      .get();
-    if (table !== undefined) {
+    if (hasTable(database, "kv")) {
       database.prepare("DELETE FROM kv WHERE key = ?").run(SCHEDULER_LEASE_KEY);
+    }
+    if (hasTable(database, "space")) {
+      database.prepare("DELETE FROM space WHERE space = '' AND key = 'epoch'").run();
     }
   } finally {
     database.close();
   }
+}
+
+function hasTable(database: DatabaseSync, name: string): boolean {
+  return (
+    database
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(name) !== undefined
+  );
 }
 
 /** A ledger names the runtime's automations, or the schedules of an entry retained under 2.2.5. */
@@ -1066,6 +1100,7 @@ const UNKNOWN_STATE_CHECKS: Readonly<Record<string, RetentionAuditCheck>> = {
   job: "job-rows",
   blob: "blob-rows",
   blob_ref: "blob-rows",
+  space: "space-rows",
 };
 
 interface SessionRow {
@@ -1117,8 +1152,9 @@ export function auditDatabase(path: string, expected: AuditExpectation): AuditRe
 }
 
 function auditOpenDatabase(database: DatabaseSync, expected: AuditExpectation): AuditResult {
-  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, expected.version)
-    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[expected.version]
+  const contractVersion = openCodeContractVersion(expected.version);
+  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, contractVersion)
+    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[contractVersion]
     : undefined;
   const refusal =
     classes === undefined
@@ -1204,8 +1240,10 @@ interface SchemaObjectRow {
  * tables are the engine's, not the producer's.
  */
 function matchesPersistenceContract(database: DatabaseSync, version: string): boolean {
-  const contract = Object.hasOwn(OPENCODE_PERSISTENCE_SCHEMAS, version)
-    ? OPENCODE_PERSISTENCE_SCHEMAS[version]
+  // A signed admission runs under the schema of the pin it was qualified against (#4679).
+  const contractVersion = openCodeContractVersion(version);
+  const contract = Object.hasOwn(OPENCODE_PERSISTENCE_SCHEMAS, contractVersion)
+    ? OPENCODE_PERSISTENCE_SCHEMAS[contractVersion]
     : undefined;
   if (contract === undefined) return false;
   const objects = database

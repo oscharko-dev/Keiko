@@ -85,15 +85,23 @@ export function memoryEffectivelyEnabled(deps: MemoryEnablementDeps): boolean {
 }
 
 /**
- * Whether queued learning may run now. `indeterminate` means the person's setting could not be
- * read: memory stays off, but waiting learning is kept for when the setting is readable again,
- * because a fault is not the person's decision to switch memory off.
+ * Whether queued learning may run now. `indeterminate` means a switch could not be read (the
+ * person's setting, or an operator value that is neither on nor off): memory stays off, but waiting
+ * learning is kept for when the switch is readable again, because a fault or a typo is nobody's
+ * decision to switch memory off.
  */
 export function memoryLearningState(deps: MemoryEnablementDeps): "on" | "off" | "indeterminate" {
-  if ((deps.memoryOperatorSwitch ?? "on") !== "on") return "off";
+  const operator = deps.memoryOperatorSwitch ?? "on";
+  if (operator === "off") return "off";
+  if (operator !== "on") return "indeterminate";
   const person = readPersonState(deps);
   if (person === "unreadable") return "indeterminate";
   return person;
+}
+
+/** Whether a turn written now may wait for learning: never while the operator value is not on. */
+export function memoryTurnMayBeNoted(deps: MemoryEnablementDeps): boolean {
+  return (deps.memoryOperatorSwitch ?? "on") === "on" && memoryLearningState(deps) !== "off";
 }
 
 export type MemoryCaptureDisabledReason = "memory-off-operator" | "memory-off-person";

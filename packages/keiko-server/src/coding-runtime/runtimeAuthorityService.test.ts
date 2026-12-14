@@ -36,6 +36,7 @@ import {
   type CodingRuntimeTrustedContext,
 } from "./runtimeAuthorityService.js";
 import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import { RuntimeRunAuthorities } from "./runtimeRunAuthorities.js";
 import type { CiRepairBudgetBlockReason } from "./codingRuntimeCiRepairBudgetTypes.js";
 import {
   CLOSED_RUNTIME_LAUNCH_PROFILE,
@@ -321,6 +322,41 @@ function resolve(
     deploymentCeiling: "autonomous-delivery",
     nowIso: NOW,
   });
+}
+
+function bindBudgetRun(
+  authorities: RuntimeRunAuthorities,
+  runId: string,
+): {
+  readonly authority: CodingRuntimeAuthorityService;
+  readonly capability: string;
+} {
+  const authority = authorities.begin(runId);
+  const trusted = context();
+  const confirmation = authority.confirmStart(intent, trusted.taskId, trusted.operatorId, NOW);
+  const minted = authority.mintStartForRun(runId, intent, trusted, confirmation, NOW);
+  if (!minted.ok) throw new Error(`Expected runtime mint: ${minted.reason}`);
+  expect(authority.transition(runId, "ready", NOW)).toBe(true);
+  expect(authority.transition(runId, "running", NOW)).toBe(true);
+  return { authority, capability: minted.toolFacadeCapability };
+}
+
+function budgetDelegation(
+  capability: string,
+  delegationId: string,
+  toolCalls: number,
+): Parameters<CodingRuntimeAuthorityService["resolveCapabilityForDelegation"]>[0] {
+  return {
+    capability,
+    adapterKind: "model-gateway-sidecar",
+    liveFacts: facts(),
+    delegationId,
+    idempotencyKey: `key-${delegationId}`,
+    usage: { toolCalls, patchBytes: 0 },
+    workspaceRoot: ROOT,
+    deploymentCeiling: "autonomous-delivery",
+    nowIso: NOW,
+  };
 }
 
 function serviceInState(state: CodingWorkbenchRuntimeStateName): {
@@ -1267,6 +1303,48 @@ describe("CodingRuntimeAuthorityService", () => {
     ).toEqual({ ok: false, reason: "authority-budget-exceeded" });
     expect(authority.toolBudgetExhausted("run-1")).toBe(true);
     expect(authority.toolBudgetExhausted("run-other")).toBe(false);
+  });
+
+  it("serves another run after one run's tool allowance is exhausted on the shared host", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(NOW));
+    try {
+      const authorities = new RuntimeRunAuthorities(new EditorAgentAuthorityRegistry());
+      const first = bindBudgetRun(authorities, "run-0001");
+      const second = bindBudgetRun(authorities, "run-0002");
+      const spend = context().budget.maxToolCalls;
+      expect(authorities.authenticate(first.capability, "tool-facade")).toMatchObject({
+        ok: true,
+        binding: { runId: "run-0001" },
+      });
+      expect(
+        first.authority.resolveCapabilityForDelegation(
+          budgetDelegation(first.capability, "spend-1", spend),
+        ),
+      ).toMatchObject({ ok: true });
+      expect(
+        first.authority.resolveCapabilityForDelegation(
+          budgetDelegation(first.capability, "over-budget", 1),
+        ),
+      ).toEqual({ ok: false, reason: "authority-budget-exceeded" });
+      expect(first.authority.toolBudgetExhausted("run-0001")).toBe(true);
+      expect(
+        second.authority.resolveCapabilityForDelegation(
+          budgetDelegation(first.capability, "cross-run", 1),
+        ),
+      ).toMatchObject({ ok: false });
+      expect(authorities.authenticate(second.capability, "tool-facade")).toMatchObject({
+        ok: true,
+        binding: { runId: "run-0002" },
+      });
+      expect(
+        second.authority.resolveCapabilityForDelegation(
+          budgetDelegation(second.capability, "spend-2", spend),
+        ),
+      ).toMatchObject({ ok: true });
+      expect(second.authority.toolBudgetExhausted("run-0002")).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("authenticates the server-private capability before live-fact and replay admission", () => {

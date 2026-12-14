@@ -63,7 +63,9 @@ import {
 } from "./evidence.js";
 import type {
   ActiveWorkspaceView,
+  BoundWorkspaceView,
   SetActiveWorkspaceRequest,
+  WorkspaceActivateRequest,
   WorkspaceLifecycleActionRequest,
   WorkspaceLifecycleActionResult,
   WorkspaceLifecycleService,
@@ -564,58 +566,63 @@ async function setActiveImpl(
   // The write guard before anything changes, so a refusal leaves the target and its lock as they
   // were; it runs again right before the pointer write (see SetActiveWorkspaceRequest).
   request.admit?.({ kind: "pointer" });
-  // Delegate the lifecycle walk (paused/active → active, drift + lock checks, persistence, evidence)
-  // to the #445 service. That call already serializes on the target's `ws:` key (#449, ADR-0093 D1), so
-  // we must NOT re-acquire `ws:` here — the in-process mutex is not reentrant. Only on success do we
-  // record the active pointer — the switch is atomic from the surfaces' view because the derived binding
-  // flips in one persisted step.
-  // activate validates the workspace under its lock; avoid an unlocked duplicate store read here.
-  const result = await ctx.deps.provisioning.activate({
+  // Acquire active: before the provisioning service takes ws:, in the mutex's canonical order.
+  const target = ctx.deps.store.getById(request.workspaceId);
+  const keys = target === undefined ? [] : [activePointerKey(target.repositoryId)];
+  return ctx.deps.mutex.runExclusive(keys, () => activateSelection(ctx, request));
+}
+
+async function activateSelection(
+  ctx: LifecycleCtx,
+  request: SetActiveWorkspaceRequest,
+): Promise<ActiveWorkspaceView> {
+  let pointer: ActiveWorkspaceView["pointer"] | undefined;
+  const { activePointerStore, provisioning } = ctx.deps;
+  const admit = activationAdmission(request);
+  const commitActivation: NonNullable<WorkspaceActivateRequest["commitActivation"]> = (
+    current,
+    activate,
+  ) =>
+    activePointerStore.transaction(() => {
+      admit();
+      if (ctx.deps.repositoryRegistered?.(current.repositoryRoot) === false)
+        throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
+      const activated = activate();
+      assertBindableManagedPath(ctx, activated.instance);
+      pointer = activePointerStore.set({
+        workspaceId: activated.instance.workspaceId,
+        setBy: request.requestedBy,
+        atIso: isoFrom(ctx.deps.now()),
+      });
+      return activated;
+    });
+  const result = await provisioning.activate({
     workspaceId: request.workspaceId,
-    // taskId "" intentionally skips activate's optional taskId cross-check — at switch time identity is
-    // the workspaceId only, and the store lookup by workspaceId is the authoritative identity gate.
+    // The selected workspace id is authoritative, so no separate task id is needed.
     taskId: "",
     requestedBy: request.requestedBy,
     acquireLock: request.acquireLock,
     correlationId: request.correlationId,
-    // The activation writes the target's row, so the guard also checks that row is free.
-    ...(request.admit === undefined ? {} : { admit: activationAdmission(request) }),
+    ...(request.admit === undefined ? {} : { admit }),
+    commitActivation,
   });
-  // The pointer flip is serialized per repository under the `active:` key so two concurrent switches in
-  // the same repository cannot tear the singleton pointer write. Sequenced AFTER activate (whose `ws:`
-  // lock has already drained), never nested inside it. Because `ws:` was released between activate and
-  // here, a concurrent pause/abandon/cleanup on the same workspace may have moved it out of `active`; we
-  // RE-VERIFY the live state inside the `active:` critical section before binding the singleton pointer,
-  // so the switch can never durably advertise a paused/abandoned task as active (#449 AC1, ADR-0093 D1).
-  // getById + set are synchronous here, so no flow can interleave between the check and the write.
-  const pointer = await ctx.deps.mutex.runExclusive(
-    [activePointerKey(result.instance.repositoryId)],
-    () => {
-      const current = ctx.deps.store.getById(result.instance.workspaceId);
-      if (current?.lifecycleState !== "active") {
-        throw new TaskWorkspaceError(
-          "LOCK_CONTENTION",
-          "workspace state changed during activation; retry",
-        );
-      }
-      assertBindableManagedPath(ctx, current);
-      // The write guard's last check, right before the pointer moves (see SetActiveWorkspaceRequest).
-      request.admit?.({ kind: "pointer" });
-      return ctx.deps.activePointerStore.set({
-        workspaceId: current.workspaceId,
-        setBy: request.requestedBy,
-        atIso: isoFrom(ctx.deps.now()),
-      });
-    },
-  );
-  return { instance: result.instance, binding: result.binding, pointer };
+  if (pointer === undefined)
+    throw new TaskWorkspaceError("PROVISIONING_FAILED", "Activation did not commit its selection.");
+  return { ...result, pointer };
 }
 
-// The active read's self-healing writes (a drift flag, clearing the pointer) deliberately do not
-// pass the Workbench write guard: they are no action of another Workbench but the fail-closed answer
-// to a fact the read proved (the worktree is gone, its identity changed, its root cannot be
-// authorized). Exposing that root to a run instead would cross the trust boundary; the run's own
-// root-access check refuses the same root (parallel Workbenches, 2026-12-12).
+function proveBoundWorkspace(
+  ctx: LifecycleCtx,
+  instance: WorkspaceInstance,
+  correlationId: string | undefined,
+): BoundWorkspaceView | undefined {
+  if (!exposableOrThrow(ctx, instance, correlationId)) return undefined;
+  // Older instances can lack managed-root Project/Manifest identity. The same proof repairs
+  // server-owned identity for selection and runs while preserving the operator's trust decision.
+  if (!activeIdentityAvailable(ctx, instance, correlationId)) return undefined;
+  return { instance, binding: buildBinding(instance) };
+}
+
 function getActiveImpl(
   ctx: LifecycleCtx,
   correlationId: string | undefined,
@@ -623,26 +630,13 @@ function getActiveImpl(
   const pointer = ctx.deps.activePointerStore.get();
   if (pointer === undefined) return undefined;
   const instance = ctx.deps.store.getById(pointer.workspaceId);
-  if (instance === undefined) {
-    // Defensive: a dangling pointer (instance deleted without the FK cascade firing) self-heals to
-    // unbound mode rather than reporting a phantom active workspace.
-    ctx.deps.activePointerStore.clear();
-    return undefined;
-  }
-  if (instance.executionLocation === "local") return undefined;
-  if (!exposableOrThrow(ctx, instance, correlationId)) {
-    ctx.deps.activePointerStore.clear();
-    return undefined;
-  }
-  // Persisted active pointers can outlive the server version that introduced managed-root
-  // Project/Manifest identity. Repair that server-owned identity before any surface receives the
-  // binding; this seam deliberately cannot initialize trust. Failure clears the pointer and leaves
-  // the application unbound instead of exposing a root that verification cannot authorize.
-  if (!activeIdentityAvailable(ctx, instance, correlationId)) {
-    ctx.deps.activePointerStore.clear();
-    return undefined;
-  }
-  return { instance, binding: buildBinding(instance), pointer };
+  if (instance?.executionLocation === "local") return undefined;
+  const workspace =
+    instance === undefined ? undefined : proveBoundWorkspace(ctx, instance, correlationId);
+  if (workspace !== undefined) return { ...workspace, pointer };
+  // A dangling or definitively invalid selection is no longer visible in the Workbench.
+  ctx.deps.activePointerStore.clear();
+  return undefined;
 }
 
 function listImpl(ctx: LifecycleCtx, repositoryRoot: string): readonly WorkspaceInstance[] {
@@ -745,6 +739,11 @@ export function createWorkspaceLifecycleService(
       deps.store.listAll().filter((instance) => instance.executionLocation !== "local"),
     getActive: (correlationId?: string): ActiveWorkspaceView | undefined =>
       getActiveImpl(ctx, correlationId),
+    getBoundWorkspace: (workspaceId, correlationId): BoundWorkspaceView | undefined => {
+      const instance = deps.store.getById(workspaceId);
+      if (instance === undefined || instance.executionLocation === "local") return undefined;
+      return proveBoundWorkspace(ctx, instance, correlationId);
+    },
     setActive: (request: SetActiveWorkspaceRequest): Promise<ActiveWorkspaceView> =>
       runLoggedSetActive(ctx, request),
     activeWorkspaceId: (): string | undefined => deps.activePointerStore.get()?.workspaceId,

@@ -2795,6 +2795,45 @@ describe("coding runtime manager", () => {
     expect(manager.health()).toEqual({ status: "stopped" });
   });
 
+  it("reports a measured resource failure even when the reaped helper exits cleanly", async () => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const supervisor = testSupervisor(harness.spawn);
+    const spawn = supervisor.spawnOwnedTree.bind(supervisor);
+    vi.spyOn(supervisor, "spawnOwnedTree").mockImplementation((request) => {
+      const started = spawn(request);
+      if (started.ok) {
+        Object.assign(started.tree, {
+          resourceLimitReason: (): "native-memory-bound" => "native-memory-bound",
+        });
+      }
+      return started;
+    });
+    const events: CodingWorkbenchRuntimeEvent[] = [];
+    const manager = createTestCodingRuntimeManager({
+      supervisor,
+      processEnv: {},
+      onRuntimeEvent: (event) => {
+        events.push(event);
+      },
+    });
+    const request = launchRequest(
+      fixture.workspaceRoot,
+      fixture.managedRoot,
+      fixture.executablePath,
+    );
+    expect(await manager.start(request)).toMatchObject({ ok: true });
+    harness.children[0]?.exit(0);
+    await settle();
+
+    expect(manager.result(request.runId)).toMatchObject({
+      status: "failed",
+      exitCode: 0,
+      resourceLimitReason: "native-memory-bound",
+    });
+    expect(events.at(-1)).toMatchObject({ runId: request.runId, kind: "failure-redacted" });
+  });
+
   it("normalizes permission requests from the sidecar stream into content-free runtime events", async () => {
     const fixture = createManagedFixture();
     const harness = createSpawnHarness();
@@ -3021,6 +3060,35 @@ describe("coding runtime manager", () => {
     });
 
     expect(result).toEqual({ ok: false, failureCode: "start-aborted", retryable: true });
+    expect(harness.captures).toEqual([]);
+    expect(harness.children).toEqual([]);
+    expect(manager.health()).toEqual({ status: "stopped" });
+  });
+
+  it("rechecks browser authority at spawn after asynchronous OpenCode preparation", async () => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const signal = new AbortController().signal;
+    let sessionLive = true;
+    const manager = createTestCodingRuntimeManager({
+      supervisor: testSupervisor(harness.spawn),
+      processEnv: {},
+      openCodeLifecycleAdapter: {
+        prepare: async () => {
+          await settle();
+          sessionLive = false;
+          return { ok: true, env: {} };
+        },
+        handshake: () => Promise.resolve({ ok: true }),
+      },
+    });
+
+    await expect(
+      manager.start({
+        ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+        startupAuthority: { signal, isCurrent: () => sessionLive },
+      }),
+    ).resolves.toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
     expect(harness.captures).toEqual([]);
     expect(harness.children).toEqual([]);
     expect(manager.health()).toEqual({ status: "stopped" });
@@ -4647,6 +4715,58 @@ describe("coding runtime manager", () => {
       `revoke:${started.runId}`,
       `dispose:${started.runId}`,
     ]);
+  });
+
+  // A runtime killed mid-turn left its task without native history (22 of 22 stopped runs, Activity
+  // Log 2026-12-12). The turn is ended only once nothing can act for the run any more.
+  it.each([
+    { name: "a person's Stop", status: undefined, revoked: true, quiesced: true },
+    { name: "a failed run", status: "failed", revoked: true, quiesced: true },
+    { name: "a run that succeeded", status: "succeeded", revoked: true, quiesced: false },
+    { name: "a revocation that failed", status: undefined, revoked: false, quiesced: false },
+  ] as const)("ends the turn in flight between revocation and reap: $name", async (control) => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const order: string[] = [];
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      supervisor: testSupervisor(
+        () => ({
+          ...child.handle,
+          kill: (): void => {
+            order.push("reap");
+            child.exit(0);
+          },
+        }),
+        { setTimer: (callback): unknown => (callback(), undefined) },
+      ),
+      revokeRuntime: (): boolean => {
+        order.push("revoke");
+        return control.revoked;
+      },
+      openCodeLifecycleAdapter: {
+        handshake: () => Promise.resolve({ ok: true }),
+        quiesce: (): Promise<void> => {
+          order.push("quiesce");
+          // A runtime that does not answer never keeps the process alive.
+          return Promise.reject(new Error("fixture-quiesce-failed"));
+        },
+        dispose: (): true => true,
+      },
+    });
+    const started = await manager.start(
+      launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+    );
+    if (!started.ok) throw new Error("the fixture run did not start");
+
+    await expect(manager.stop(started.runId, control.status)).resolves.toMatchObject({
+      ok: control.revoked,
+    });
+
+    expect(order.slice(0, control.quiesced ? 3 : 2)).toEqual(
+      control.quiesced ? ["revoke", "quiesce", "reap"] : ["revoke", "reap"],
+    );
+    expect(order.includes("quiesce")).toBe(control.quiesced);
   });
 
   it("prepares the fixed OpenCode invocation before spawn and never forwards caller arguments", async () => {

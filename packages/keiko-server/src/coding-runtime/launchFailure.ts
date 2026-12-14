@@ -21,6 +21,7 @@ import type {
 import type { CodingJiraPodRefusal } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeFailureCode } from "./codingRuntimeManager.js";
 import { isSupervisorRefusalFailureCode } from "./supervisorRefusal.js";
+import { isNativeRuntimeResourceLimitReason } from "./runtimeProcessSupervisor.js";
 
 /** A launch refused by a runtime backend, carrying the manager's structured failure code. */
 export class CodingRuntimeLaunchRejectedError extends Error {
@@ -114,6 +115,25 @@ export class CodingRuntimeJiraPodRefusedError extends Error {
   }
 }
 
+export class CodingRuntimeKnowledgePodRefusedError extends Error {
+  public constructor(readonly reason: "unavailable" | "unsupported-runtime") {
+    super(`knowledge-pod:${reason}`);
+    this.name = "CodingRuntimeKnowledgePodRefusedError";
+  }
+}
+
+/**
+ * A configured MCP server the run selected has the name of a server Keiko adds itself (a Pod or
+ * memory recall). Both cannot be one name in the runtime's tool namespace, and the person's server
+ * must never disappear behind Keiko's: the start is refused with this closed cause.
+ */
+export class CodingRuntimeMcpServerNameReservedError extends Error {
+  public constructor() {
+    super("mcp-server-name-reserved");
+    this.name = "CodingRuntimeMcpServerNameReservedError";
+  }
+}
+
 export class CodingRuntimeGitHubPodRefusedError extends Error {
   public constructor(readonly reason: "unavailable" | "unsupported-runtime") {
     super(`github-pod:${reason}`);
@@ -134,6 +154,9 @@ export function launchRejectionDiagnosticReason(error: unknown): string | undefi
   if (error instanceof CodingRuntimeInputsUnsupportedError) return "inputs-unsupported";
   if (error instanceof CodingRuntimeJiraPodRefusedError) return `jira-pod:${error.reason}`;
   if (error instanceof CodingRuntimeGitHubPodRefusedError) return `github-pod:${error.reason}`;
+  if (error instanceof CodingRuntimeKnowledgePodRefusedError)
+    return `knowledge-pod:${error.reason}`;
+  if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
   return undefined;
 }
 
@@ -186,6 +209,12 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
   if (error instanceof CodingRuntimeInputsUnsupportedError) return "invalid-intent";
   if (error instanceof CodingRuntimeJiraPodRefusedError) return "invalid-intent";
   if (error instanceof CodingRuntimeGitHubPodRefusedError) return "invalid-intent";
+  // A selected Knowledge Pod names its own cause, so the Workbench points at the Pod (#4698).
+  if (error instanceof CodingRuntimeKnowledgePodRefusedError)
+    return error.reason === "unavailable"
+      ? "knowledge-pod-unavailable"
+      : "knowledge-pod-runtime-unsupported";
+  if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
   if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
   return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";
 }
@@ -199,6 +228,7 @@ export function classifyManagerStartFailure(
   failureCode: CodingRuntimeFailureCode,
 ): CodingWorkbenchRuntimeFailureCode {
   if (failureCode === "workspace-unqualified") return failureCode;
+  if (isNativeRuntimeResourceLimitReason(failureCode)) return failureCode;
   // #4068: a launch the Windows supervisor refused keeps the refusing step's name.
   return isSupervisorRefusalFailureCode(failureCode) ? failureCode : "runtime-failed";
 }

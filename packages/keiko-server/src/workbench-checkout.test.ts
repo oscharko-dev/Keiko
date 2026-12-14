@@ -1,114 +1,153 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
-
+import { createCodingRunAdmission } from "./coding-runtime/codingRunAdmission.js";
 import {
-  createTaskBranchCheckoutClaim,
+  checkoutReservation,
   holdWorkbenchCheckout,
+  registerWorkbenchRunCheckouts,
+  sameCheckout,
   workbenchCheckoutHeld,
+  workbenchCheckoutOwned,
 } from "./workbench-checkout.js";
 
-// #4681 (owner decision 2026-12-12): the shared-checkout claim of a Workbench's governed task
-// branches, as the server composes it per slot. Its own run is the one switching; any other slot's
-// run in the same checkout refuses it, and a different checkout or worktree does not.
-
+// #4681: a run owns a checkout by its immutable run ID and workspace, independent of its window.
 let base: string;
 let checkout: string;
+let checkoutAlias: string;
 let otherCheckout: string;
-// What each slot's `workbenchRunCheckout` reader reports.
-let runCheckouts: Map<number, () => string | undefined>;
+let runRoots: Map<string, string>;
+let unregister: (() => void) | undefined;
 
-function local(repositoryRoot: string): WorkspaceInstance {
-  return { executionLocation: "local", repositoryRoot } as WorkspaceInstance;
-}
-
-function claimFor(
-  slot: number,
-  instance: WorkspaceInstance | undefined = local(checkout),
-): ReturnType<typeof createTaskBranchCheckoutClaim> {
-  return createTaskBranchCheckoutClaim({
-    slot,
-    runCheckouts,
-    getInstance: (workspaceId) => (workspaceId === "ws" ? instance : undefined),
+function reservation(
+  runId: string,
+  workspaceRoot = checkout,
+  admission = createCodingRunAdmission(),
+): ReturnType<typeof checkoutReservation> {
+  return checkoutReservation({
+    admission,
+    hasBlockingRun: () => false,
+    runId,
+    workspaceRoot,
   });
 }
 
 beforeEach(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), "keiko-workbench-checkout-")));
   checkout = join(base, "repo");
+  checkoutAlias = join(base, "repo-alias");
   otherCheckout = join(base, "worktree");
-  runCheckouts = new Map();
+  // Path identities are tested by the production callback, including a symlink spelling.
+  mkdirSync(checkout);
+  symlinkSync(checkout, checkoutAlias, "dir");
+  runRoots = new Map();
+  unregister = registerWorkbenchRunCheckouts((root, exceptRunId) =>
+    [...runRoots].some(
+      ([runId, runningRoot]) => runId !== exceptRunId && sameCheckout(runningRoot, root),
+    ),
+  );
 });
 
 afterEach(() => {
+  unregister?.();
+  unregister = undefined;
   rmSync(base, { recursive: true, force: true });
 });
 
-describe("the shared-checkout claim of a governed task branch (#4681)", () => {
-  it("refuses while another slot's run uses the same checkout", () => {
-    runCheckouts.set(0, () => checkout);
-    runCheckouts.set(1, () => checkout);
-    expect(claimFor(1)("ws", "corr")).toBe("refused");
+describe("the run-owned shared-checkout reservation (#4681)", () => {
+  it("refuses while another exact run owns the same physical checkout", () => {
+    runRoots.set("run-peer", checkoutAlias);
+    expect(reservation("run-current").reserve()).toBeUndefined();
     expect(workbenchCheckoutHeld(checkout)).toBe(false);
   });
 
-  it("holds the checkout when only its own slot's run uses it, until released", () => {
-    runCheckouts.set(1, () => checkout);
-    runCheckouts.set(2, () => undefined);
-    const claim = claimFor(1)("ws", "corr");
-    if (claim === "refused") throw new Error("expected the claim to be granted");
+  it("excludes only the exact owner run and holds the checkout through its branch step", () => {
+    runRoots.set("run-current", checkoutAlias);
+    const claim = reservation("run-current").reserve();
+    if (claim === undefined) throw new Error("expected the owning run to reserve its checkout");
     expect(workbenchCheckoutHeld(checkout)).toBe(true);
-    // A second claim (another slot's task branch or the Git Client) is refused meanwhile.
-    expect(claimFor(2)("ws", "corr")).toBe("refused");
+    expect(reservation("run-peer").reserve()).toBeUndefined();
     claim();
     expect(workbenchCheckoutHeld(checkout)).toBe(false);
   });
 
-  it("allows a peer run in a different checkout or worktree", () => {
-    runCheckouts.set(0, () => otherCheckout);
-    const claim = claimFor(1)("ws", undefined);
+  it("allows a run in a different checkout", () => {
+    runRoots.set("run-peer", otherCheckout);
+    const claim = reservation("run-current").reserve();
     expect(typeof claim).toBe("function");
-    if (typeof claim === "function") claim();
+    claim?.();
+  });
+
+  it("refuses a second run while native admission reserves the exact checkout", () => {
+    const admission = createCodingRunAdmission();
+    const release = admission.reserveStartingWorkspace("run-starting", {
+      managedWorktreePath: checkout,
+    } as WorkspaceInstance);
+    if (release === undefined) throw new Error("expected native start to reserve the checkout");
+    try {
+      expect(reservation("run-other", checkoutAlias, admission).reserve()).toBeUndefined();
+    } finally {
+      release();
+    }
+    const after = reservation("run-after", checkoutAlias, admission).reserve();
+    expect(typeof after).toBe("function");
+    after?.();
   });
 
   it("refuses while the Git Client's branch switch holds the checkout", () => {
     const release = holdWorkbenchCheckout(checkout);
     try {
-      expect(claimFor(1)("ws", undefined)).toBe("refused");
+      expect(reservation("run-current").reserve()).toBeUndefined();
     } finally {
       release?.();
     }
   });
 
-  it("refuses a workspace that is no Local checkout or is unknown (fail closed) and logs why", () => {
+  it("rejects a released checkout reservation after the same directory is reserved again", () => {
+    const first = holdWorkbenchCheckout(checkout);
+    if (first === undefined) throw new Error("Expected the first checkout reservation");
+    expect(workbenchCheckoutOwned(checkoutAlias, first)).toBe(true);
+    first();
+    const next = holdWorkbenchCheckout(checkoutAlias);
+    if (next === undefined) throw new Error("Expected the replacement checkout reservation");
+    try {
+      expect(workbenchCheckoutOwned(checkout, first)).toBe(false);
+      first();
+      expect(workbenchCheckoutOwned(checkout, next)).toBe(true);
+    } finally {
+      next();
+    }
+  });
+
+  it("fails closed when the native checkout directory cannot be proved", () => {
+    const missing = join(base, "missing-checkout");
+    const checkoutClaim = reservation("run-current", missing);
+    expect(checkoutClaim.blocked()).toBe(true);
+    expect(checkoutClaim.reserve()).toBeUndefined();
+  });
+
+  it("logs a refused reservation without exposing a checkout path", () => {
+    runRoots.set("run-peer", checkout);
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     try {
-      expect(
-        claimFor(1, {
-          executionLocation: "worktree",
-          repositoryRoot: checkout,
-        } as WorkspaceInstance)("ws", "corr-not-local"),
-      ).toBe("refused");
-      expect(claimFor(1)("unknown", undefined)).toBe("refused");
+      expect(reservation("run-current").reserve()).toBeUndefined();
     } finally {
       resetServerLogger();
     }
     const refused = sink.events.filter(
       (event) => event.op === "coding-runtime.workbench-checkout.refused",
     );
-    expect(refused).toHaveLength(2);
+    expect(refused).toHaveLength(1);
     expect(refused[0]).toMatchObject({
-      correlationId: "corr-not-local",
-      extra: { reason: "workspace-not-local" },
+      extra: { reason: "workbench-run-active" },
     });
-    expect(workbenchCheckoutHeld(checkout)).toBe(false);
+    expect(JSON.stringify(refused)).not.toContain(checkout);
   });
 });

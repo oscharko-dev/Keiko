@@ -53,6 +53,9 @@ import {
   validateCodingWorkbenchRuntimeReadiness,
   validateCodingWorkbenchRuntimeSseEvent,
   validateCodingWorkbenchRuntimeStatus,
+  codingWorkbenchKnowledgeScopeKey,
+  CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
+  parseCodingWorkbenchRunMemoriesChannelPayload,
 } from "./coding-workbench-runtime-api.js";
 
 const AT = "2026-07-13T12:00:00.000Z";
@@ -66,6 +69,11 @@ const TERMINAL_RUN_CAUSES = [
   "provider-unavailable",
   "model-turn-failed",
 ] as const;
+
+// A retry states the person's Project Memory choice, as the Workbench's composer does.
+function withMemoryChoice<T extends object>(input: T): T & { projectMemory: { enabled: boolean } } {
+  return { projectMemory: { enabled: true }, ...input };
+}
 
 describe("Coding Workbench runtime API contracts", () => {
   it("requires the repository the person sees, exact-keyed and bounded", () => {
@@ -166,7 +174,9 @@ describe("Coding Workbench runtime API contracts", () => {
       ok: true,
       value: beforeMessage,
     });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(beforeMessage)).toMatchObject({ ok: true });
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(beforeMessage))).toMatchObject({
+      ok: true,
+    });
   });
 
   it.each([
@@ -212,7 +222,12 @@ describe("Coding Workbench runtime API contracts", () => {
     };
 
     expect(parseCodingWorkbenchRuntimeStartRequest(start)).toEqual({ ok: true, value: start });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(start)).toEqual({ ok: true, value: start });
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(start))).toEqual({
+      ok: true,
+      value: withMemoryChoice(start),
+    });
+    // A retry must state the Project Memory choice; the start may leave it to the default.
+    expect(parseCodingWorkbenchRuntimeRetryRequest(start).ok).toBe(false);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" })).toMatchObject({
       ok: false,
     });
@@ -325,7 +340,9 @@ describe("Coding Workbench runtime API contracts", () => {
         ok: true,
         value: { ...start, agent },
       });
-      expect(parseCodingWorkbenchRuntimeRetryRequest({ ...start, agent })).toMatchObject({
+      expect(
+        parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice({ ...start, agent })),
+      ).toMatchObject({
         ok: true,
       });
     }
@@ -1206,9 +1223,9 @@ describe("Coding Workbench issue binding contract (#3385)", () => {
         ok: true,
         value: request,
       });
-      expect(parseCodingWorkbenchRuntimeRetryRequest(request), issueRef).toEqual({
+      expect(parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice(request)), issueRef).toEqual({
         ok: true,
-        value: request,
+        value: withMemoryChoice(request),
       });
     }
   });
@@ -2368,9 +2385,10 @@ describe("Coding Workbench slash commands and first-prompt references", () => {
       "/init takes no arguments",
     ).toBe(true);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" }).ok).toBe(false);
-    expect(parseCodingWorkbenchRuntimeRetryRequest({ ...start, references, command }).ok).toBe(
-      true,
-    );
+    expect(
+      parseCodingWorkbenchRuntimeRetryRequest(withMemoryChoice({ ...start, references, command }))
+        .ok,
+    ).toBe(true);
   });
 
   it("refuses start references outside the follow-up's bounds, and a command beside an issue", () => {
@@ -2874,5 +2892,87 @@ describe("attached prompt files", () => {
   it("tells an attached file from a workspace reference", () => {
     expect(isCodingWorkbenchPromptAttachedFile({ attached: { name: "a", data: png } })).toBe(true);
     expect(isCodingWorkbenchPromptAttachedFile({ path: "a" })).toBe(false);
+  });
+});
+
+describe("Knowledge Pods selected for a Coding run", () => {
+  const request = {
+    requestId: "knowledge-start",
+    taskIntent: "Implement the requirement",
+    requestedMode: "governed-assist",
+    expectedWorkspace: { root: "/work/repository-b" },
+  };
+  it("accepts capsules and capsule sets by id, and an empty selection", () => {
+    for (const knowledgeScopes of [
+      [],
+      [{ kind: "capsule", capsuleId: "cap-1" }],
+      [
+        { kind: "capsule", capsuleId: "cap-1" },
+        { kind: "capsule-set", capsuleSetId: "set-1" },
+      ],
+    ])
+      expect(
+        parseCodingWorkbenchRuntimeStartRequest({ ...request, knowledgeScopes }),
+      ).toMatchObject({ ok: true });
+  });
+  it("refuses malformed, duplicate, padded, extra-keyed and oversized selections", () => {
+    for (const knowledgeScopes of [
+      "cap-1",
+      [null],
+      [{ kind: "capsule" }],
+      [{ kind: "capsule", capsuleId: "" }],
+      [{ kind: "capsule", capsuleId: " cap-1" }],
+      [{ kind: "capsule", capsuleId: "x".repeat(201) }],
+      [{ kind: "capsule-set", capsuleId: "cap-1" }],
+      [{ kind: "capsule", capsuleId: "cap-1", name: "Specs" }],
+      [{ kind: "folder", capsuleId: "cap-1" }],
+      [
+        { kind: "capsule", capsuleId: "cap-1" },
+        { kind: "capsule", capsuleId: "cap-1" },
+      ],
+      Array.from({ length: CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX + 1 }, (_unused, index) => ({
+        kind: "capsule",
+        capsuleId: `cap-${String(index)}`,
+      })),
+    ])
+      expect(
+        parseCodingWorkbenchRuntimeStartRequest({ ...request, knowledgeScopes }),
+      ).toMatchObject({ ok: false });
+  });
+  it("names one selection by a canonical key", () => {
+    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule", capsuleId: "a" })).toBe("capsule:a");
+    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleSetId: "a" })).toBe(
+      "capsule-set:a",
+    );
+    expect(
+      codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleId: "a" }),
+    ).toBeUndefined();
+  });
+});
+
+describe("parseCodingWorkbenchRunMemoriesChannelPayload", () => {
+  const entry = { memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "recall" };
+
+  it("keeps a cut list's partial flag only next to its memories", () => {
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({
+        session: "active",
+        memories: [entry],
+        partial: true,
+      }),
+    ).toEqual({ session: "active", memories: [entry], partial: true });
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({ session: "active", memories: [entry] }),
+    ).toEqual({ session: "active", memories: [entry] });
+  });
+
+  it("refuses a partial flag that is not true or that stands without memories", () => {
+    for (const payload of [
+      { session: "active", memories: [entry], partial: false },
+      { session: "active", memories: [entry], partial: "yes" },
+      { session: "active", partial: true },
+      { session: "unpaired", partial: true },
+    ])
+      expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
   });
 });

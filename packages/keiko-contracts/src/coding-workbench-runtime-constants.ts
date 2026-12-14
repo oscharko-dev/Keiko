@@ -66,6 +66,9 @@ export type CodingWorkbenchRuntimeFailureCode =
   | "authority-budget-exceeded"
   | "source-drift"
   | "runtime-failed"
+  | "native-memory-bound"
+  | "native-process-bound"
+  | "native-resource-monitor-unavailable"
   | "revoked"
   | "recovery-required"
   // KEIKO-0722: distinct code for the per-run replay-dedup bookkeeping cap being exhausted
@@ -166,12 +169,20 @@ export type CodingWorkbenchRuntimeFailureCode =
  * `expected-workspace-missing` is the same kind: the start stated no repository at all (a window
  * whose bundle predates the field), so the guard above cannot run. The start stays refused, and the
  * window is told to reload rather than shown a contract error.
+ * `knowledge-pod-unavailable` and `knowledge-pod-runtime-unsupported` name a selected Knowledge Pod
+ * that blocked the start (it went away since the picker read it, or the runtime cannot serve Pods),
+ * so the Workbench can ask the person to refresh or remove the Pod instead of checking their files.
+ * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
+ * Keiko's own managed servers: it is refused, never hidden behind the managed one.
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
   | "workspace-location-unsupported"
   | "workspace-volume-unsupported"
   | "workspace-selection-mismatch"
-  | "expected-workspace-missing";
+  | "expected-workspace-missing"
+  | "knowledge-pod-unavailable"
+  | "knowledge-pod-runtime-unsupported"
+  | "mcp-server-name-reserved";
 
 /** What a refused start answers with: a run failure code, or a start-only refusal (#4068). */
 export type CodingWorkbenchRuntimeStartFailureCode =
@@ -276,6 +287,9 @@ export const CODING_WORKBENCH_RUNTIME_FAILURE_CODES: readonly CodingWorkbenchRun
     "authority-budget-exceeded",
     "source-drift",
     "runtime-failed",
+    "native-memory-bound",
+    "native-process-bound",
+    "native-resource-monitor-unavailable",
     "revoked",
     "recovery-required",
     "replay-cap-exhausted",

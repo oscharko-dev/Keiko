@@ -47,13 +47,32 @@ export interface CodingRuntimeRunOperation {
   readonly expectedRevision: number;
 }
 
+/**
+ * A context composed at the native send boundary, with the receipt its adapter commits once the
+ * runtime accepted the prompt that carried it (#4698 review): building the text is not delivering
+ * it, and a deferred first turn builds it only after the dispatch was accepted.
+ */
+export interface CodingRuntimePresentedContext {
+  readonly resolve: () => string | undefined;
+  readonly presented: () => void;
+}
+
 /** Composed at the native send boundary when the context depends on a live setting. */
-export type CodingRuntimeInitialContext = string | (() => string | undefined);
+export type CodingRuntimeInitialContext =
+  string | (() => string | undefined) | CodingRuntimePresentedContext;
 
 export function resolveCodingRuntimeInitialContext(
   context: CodingRuntimeInitialContext | undefined,
 ): string | undefined {
-  return typeof context === "function" ? context() : context;
+  if (typeof context === "function") return context();
+  return typeof context === "object" ? context.resolve() : context;
+}
+
+/** The runtime accepted the prompt built from `context` last: its receipt, if any, commits. */
+export function presentCodingRuntimeInitialContext(
+  context: CodingRuntimeInitialContext | undefined,
+): void {
+  if (typeof context === "object") context.presented();
 }
 
 export interface CodingRuntimeTaskDispatchRequest extends CodingRuntimeRunOperation {
@@ -155,9 +174,14 @@ export interface CodingRuntimeTaskDispatcher {
    */
   readonly revert?:
     ((request: CodingRuntimeRevertRequest) => Promise<CodingRuntimeRevertResult>) | undefined;
-  /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
+  /**
+   * The counts the Workbench shows beside the undo control; absent when no undo is available.
+   * `ended` says whether the run is ending or gone: a read that fails then was overtaken by that end
+   * and is no failure.
+   */
   readonly revertState?:
-    ((runId: string) => Promise<CodingRuntimeRevertState | undefined>) | undefined;
+    | ((runId: string, ended?: () => boolean) => Promise<CodingRuntimeRevertState | undefined>)
+    | undefined;
   /**
    * Commits an undo left staged in a held run when its post-completion undo window closes (#3904
    * AC3); `none` when nothing is staged. Never rejects.
@@ -243,6 +267,7 @@ function runtimeInteractionPorts(
 // supplied?" — is a single loop over the closed key list instead of N branches.
 const OPTIONAL_RUNTIME_CAPABILITY_KEYS = [
   "safeActivityProjection",
+  "scopeSafeActivityProjection",
   "researchGrants",
   "approvedSkills",
   "pendingResearchApprovals",

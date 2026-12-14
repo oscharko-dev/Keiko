@@ -568,7 +568,9 @@ Coding Workbench also honors its existing per-run project-memory control. Git ch
 and the native Workflow route have no active memory input.
 
 Disabling memory suppresses pending learning, cancels an active learning pass and prevents new
-marks. A capture must recheck enablement after embedding before it can write to the vault.
+marks. An invalid operator value or an unreadable personal setting disables memory too, but keeps
+pending learning for when the switch is readable again: a fault or a typo is nobody's decision. A
+capture must recheck enablement after embedding before it can write to the vault.
 Chat rechecks enablement after preparing its prompt. Each provider attempt, including a retry,
 must still be allowed to send any prepared memory, including in grounded synthesis.
 Pending forgets retain the information required for a retry. Viewing, correcting and

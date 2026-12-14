@@ -43,7 +43,12 @@ import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gatewa
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createCodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
 import { createCodingRuntimeContextUsageRegistry } from "./codingRuntimeContextUsage.js";
-import type { CodingJiraPods } from "./codingJiraPodMcp.js";
+import type {
+  CodingJiraConnections,
+  CodingJiraPods,
+  CodingJiraRunAuthority,
+} from "./codingJiraPodMcp.js";
+import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { createRepositoryCredentialRelay } from "../repository-relay/repositoryCredentialRelay.js";
 import {
@@ -66,7 +71,13 @@ import {
   windowsFilesystemGrants,
   windowsWorkspaceCapability,
 } from "./productionOpenCodeBackend.js";
-import { CodingRuntimeLaunchRejectedError, refusedLaunch } from "./launchFailure.js";
+import {
+  CodingRuntimeLaunchRejectedError,
+  CodingRuntimeMcpServerNameReservedError,
+  refusedLaunch,
+} from "./launchFailure.js";
+import { CODING_MEMORY_SERVER_NAME, type CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
+import { CODING_KNOWLEDGE_SERVER_NAME, type CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
 import type { OpenCodeRipgrepResolution } from "./opencodeRipgrepLaunch.js";
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import type {
@@ -141,6 +152,24 @@ describe("production OpenCode backend composition", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it.each(["macos-arm64", "windows-x64", "linux-x64"] as const)(
+    "composes the platform's host-memory gate for %s",
+    (target) => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-host-admission-"));
+      try {
+        const fixture =
+          target === "windows-x64"
+            ? windowsDevLaneRuntime(root)
+            : { ...scriptedFunctionalPortable(root), target };
+        const backend = createProductionOpenCodeBackend(backendInput(root, fixture));
+        if (target === "linux-x64") expect(backend.startupMemoryAdmission).toBeUndefined();
+        else expect(backend.startupMemoryAdmission).toBeDefined();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   // Audit finding 8: a run that crashed, or whose disposal failed, left its state directory behind.
   it("sweeps the per-run state directories no live or recoverable run owns, under the owned base", () => {
@@ -228,6 +257,31 @@ describe("production OpenCode backend composition", () => {
       }
     },
   );
+
+  it("keeps the preceding view until a materialized run reaches manager start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-prepared-activity-"));
+    try {
+      const backend = createProductionOpenCodeBackend(
+        backendInput(root, windowsDevLaneRuntime(root)),
+      );
+      const projection = backend.safeActivityProjection;
+      if (projection === undefined) throw new Error("Missing activity port");
+      projection.open({
+        runId: "run-preceding",
+        workspaceId: "workspace-windows",
+        authorityExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        workspaceIsCurrent: () => true,
+      });
+      const run = backend.createRun(runInput(root));
+      try {
+        expect(projection.currentContent()?.feed.runId).toBe("run-preceding");
+      } finally {
+        await run.dispose?.();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it("owns presented facts when bridge completion arrives before the native call identity", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-tool-presentation-race-"));
@@ -973,6 +1027,95 @@ describe("production OpenCode backend composition", () => {
       }
     },
   );
+
+  it("keeps a selected configured server that holds a managed name: recall steps aside, a Pod refuses", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-managed-name-")));
+    try {
+      const own = (name: string): McpServerDefinition => ({
+        name,
+        description: undefined,
+        enabled: true,
+        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+        tools: {},
+      });
+      const stepAside = vi.fn<(runId: string) => void>();
+      const recall = {
+        attach: () => undefined,
+        useProjectMemory: () => undefined,
+        resolve: () => undefined,
+        recordBind: () => undefined,
+        connections: vi.fn((base: CodingJiraConnections | undefined) => base),
+        closeRun: () => Promise.resolve(),
+        stepAside,
+        close: () => Promise.resolve(),
+      } as unknown as CodingMemoryRecall;
+      const knowledgePods = {
+        attach: () => undefined,
+        resolve: () => undefined,
+        recordBind: () => undefined,
+        connections: (base: CodingJiraConnections | undefined) => base,
+        closeRun: () => Promise.resolve(),
+        close: () => Promise.resolve(),
+      } as unknown as CodingKnowledgePods;
+      const input = runInput(root);
+      const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+        codingMemoryRecall: recall,
+        codingKnowledgePods: knowledgePods,
+        mcpRelay: createMcpCredentialRelay(),
+        mcpServers: () => [own(CODING_MEMORY_SERVER_NAME), own(CODING_KNOWLEDGE_SERVER_NAME)],
+      });
+      const authority: CodingJiraRunAuthority = {
+        runId: input.request.runId,
+        currentScopes: () => [],
+      };
+      const digest = "d".repeat(64);
+      const run = backend.createRun({
+        ...input,
+        request: { ...input.request, memoryRecall: { scopes: [], digest } },
+        jiraAuthority: authority,
+      });
+      expect(stepAside).toHaveBeenCalledWith(input.request.runId);
+      expect(recall.connections).not.toHaveBeenCalled();
+      const composed = compose.mock.calls.at(-1)?.[0];
+      expect(composed?.mcpServers?.(input.request.runId).map(({ name }) => name)).toEqual([
+        CODING_MEMORY_SERVER_NAME,
+        CODING_KNOWLEDGE_SERVER_NAME,
+      ]);
+      await run.dispose?.();
+      expect(() =>
+        backend.createRun({
+          ...input,
+          request: {
+            ...input.request,
+            knowledgePod: { scopes: [{ kind: "capsule", capsuleId: "cap" }], digest },
+          },
+          jiraAuthority: authority,
+        }),
+      ).toThrow(CodingRuntimeMcpServerNameReservedError);
+      expect(refusedLaunch(new CodingRuntimeMcpServerNameReservedError())).toEqual({
+        ok: false,
+        failureCode: "mcp-server-name-reserved",
+      });
+      // The same refusal at start time, before the resolver consumes the one-use confirmation;
+      // recall steps aside instead, and a run without a Pod is never asked about names.
+      const knowledgePod = { scopes: [{ kind: "capsule" as const, capsuleId: "cap" }], digest };
+      expect(() => backend.refuseReservedServerNames?.({ ...input.request, knowledgePod })).toThrow(
+        CodingRuntimeMcpServerNameReservedError,
+      );
+      expect(() =>
+        backend.refuseReservedServerNames?.({
+          ...input.request,
+          memoryRecall: { scopes: [], digest },
+        }),
+      ).not.toThrow();
+      expect(() => backend.refuseReservedServerNames?.(input.request)).not.toThrow();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
 
   it("composes Jira selection with this run's observed context and live prompt budget", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-jira-model-budget-")));

@@ -1,4 +1,7 @@
-import type { CodingWorkbenchStartOptions } from "./coding-workbench-runtime-actions";
+import type {
+  CodingWorkbenchRunContextSelection,
+  CodingWorkbenchStartOptions,
+} from "./coding-workbench-runtime-actions";
 import type {
   CodingWorkbenchAgent,
   CodingWorkbenchBuiltInAgent,
@@ -159,6 +162,28 @@ function startPromptInputs(options: CodingWorkbenchStartOptions): {
   };
 }
 
+/** The selected run context as request fields; a retry states it exactly like a start. */
+function runContextFields(
+  context: CodingWorkbenchRunContextSelection,
+): Pick<
+  CodingWorkbenchRuntimeStartRequest,
+  | "projectMemory"
+  | "jiraPodId"
+  | "githubPodId"
+  | "knowledgeScopes"
+  | "connectorScopes"
+  | "mcpServers"
+> {
+  return {
+    projectMemory: { enabled: context.projectMemoryEnabled },
+    ...(context.jiraPodId === undefined ? {} : { jiraPodId: context.jiraPodId }),
+    ...(context.githubPodId === undefined ? {} : { githubPodId: context.githubPodId }),
+    ...(context.knowledgeScopes === undefined ? {} : { knowledgeScopes: context.knowledgeScopes }),
+    ...(context.connectorScopes === undefined ? {} : { connectorScopes: context.connectorScopes }),
+    ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
+  };
+}
+
 /**
  * What the Workbench showed when the person submitted (#4681): the root, and the branch its binding
  * named for that root, so the server refuses a start once another window switched a shared Local
@@ -189,14 +214,10 @@ function startRequest(
       options.expectedWorkspaceBranch,
     ),
     runtimePreference: current.runtimePreference,
-    projectMemory: { enabled: options.projectMemoryEnabled },
+    ...runContextFields(options),
     ...managedGatewayModelSelection(current),
     ...startAgentSelection(current),
     ...startPromptInputs(options),
-    ...(options.jiraPodId === undefined ? {} : { jiraPodId: options.jiraPodId }),
-    ...(options.githubPodId === undefined ? {} : { githubPodId: options.githubPodId }),
-    ...(options.connectorScopes === undefined ? {} : { connectorScopes: options.connectorScopes }),
-    ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
   };
   if (options.issue === undefined) return request;
   return {
@@ -512,6 +533,7 @@ export function createRetryMutation(
   taskIntent: string,
   current: CodingWorkbenchRuntimeState,
   expectedWorkspaceRoot: string,
+  context: CodingWorkbenchRunContextSelection,
   references: readonly CodingWorkbenchPromptReference[] = [],
   expectedWorkspaceBranch?: string | null,
 ): CodingWorkbenchMutationCommand {
@@ -533,6 +555,9 @@ export function createRetryMutation(
           requestedMode: current.requestedMode,
           expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
           runtimePreference: current.runtimePreference,
+          // The replacement run reads exactly what the composer shows: memory switched off stays
+          // off, and the chosen Pods come along.
+          ...runContextFields(context),
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),
           ...(references.length === 0 ? {} : { references }),

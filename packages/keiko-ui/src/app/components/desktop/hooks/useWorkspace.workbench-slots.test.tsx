@@ -7,7 +7,7 @@ import type { ReactElement } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "./useWorkspace";
-import { NEW_WORKBENCH_CFG_KEY } from "./codingWorkbenchSlots";
+import { codingTaskHandoffCfg, NEW_WORKBENCH_CFG_KEY } from "./codingWorkbenchSlots";
 
 function Harness(): ReactElement {
   const wsRef = useRef<HTMLDivElement>(null);
@@ -18,6 +18,29 @@ function Harness(): ReactElement {
       <output data-testid="wins">{ws.wins?.map((win) => win.id).join(",") ?? "loading"}</output>
       <output data-testid="returned">{returned.map((id) => id ?? "null").join(",")}</output>
       <output data-testid="focused">{ws.selection.focusedWindowId ?? "none"}</output>
+      <output data-testid="seeds">
+        {ws.wins
+          ?.filter((win) => win.type === "coding")
+          .map((win) => `${win.id}=${String(win.cfg["taskSeed"] ?? "")}`)
+          .join(",") ?? "loading"}
+      </output>
+      <button
+        type="button"
+        onClick={() => {
+          ws.api.add("coding", { draftIntent: "the running task" });
+        }}
+      >
+        open the workbench
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const id = ws.api.add("coding", codingTaskHandoffCfg("Fix the flaky test", "seed:1"));
+          setReturned((previous) => [...previous, id]);
+        }}
+      >
+        hand a chat answer to a coding task
+      </button>
       <button
         type="button"
         onClick={() => {
@@ -59,5 +82,34 @@ describe("further Coding Workbenches at the parallel-session limit", () => {
     );
     expect(screen.getByTestId("wins").textContent).toBe("coding,coding-slot-1");
     expect(screen.getByTestId("focused").textContent).toBe("coding-slot-1");
+  });
+
+  it("hands a chat answer to a further Workbench, never into the open one's composer", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("wins").textContent).not.toBe("loading"));
+    act(() => {
+      screen.getByRole("button", { name: "open the workbench" }).click();
+    });
+    const handOff = screen.getByRole("button", { name: "hand a chat answer to a coding task" });
+    act(() => {
+      handOff.click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("seeds").textContent).toBe(
+        "coding=,coding-slot-1=Fix the flaky test",
+      ),
+    );
+    expect(screen.getByTestId("focused").textContent).toBe("coding-slot-1");
+    // At the limit the handoff is refused (the limit notice names the Workbenches to close) and the
+    // open Workbenches' drafts stay untouched.
+    act(() => {
+      handOff.click();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("returned").textContent).toBe("coding-slot-1,null"),
+    );
+    expect(screen.getByTestId("seeds").textContent).toBe(
+      "coding=,coding-slot-1=Fix the flaky test",
+    );
   });
 });

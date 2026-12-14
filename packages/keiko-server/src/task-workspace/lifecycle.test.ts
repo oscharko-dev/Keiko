@@ -95,17 +95,22 @@ function fakeProvisioning(
 ): WorkspaceProvisioningService {
   return {
     provision: () => Promise.reject(new Error("provision not used in lifecycle tests")),
-    activate: ({ workspaceId }): Promise<WorkspaceActivateResult> => {
+    activate: ({ workspaceId, commitActivation }): Promise<WorkspaceActivateResult> => {
       const inst = store.getById(workspaceId);
       if (inst === undefined) {
         return Promise.reject(new TaskWorkspaceError("WORKSPACE_NOT_FOUND", "not found"));
       }
-      const next = store.upsert({
-        ...inst,
-        lifecycleState: "active",
-        updatedAt: "2026-06-26T01:00:00.000Z",
-      });
-      return Promise.resolve({ instance: next, binding: buildBinding(next) });
+      const activate = (): WorkspaceActivateResult => {
+        const next = store.upsert({
+          ...inst,
+          lifecycleState: "active",
+          updatedAt: "2026-06-26T01:00:00.000Z",
+        });
+        return { instance: next, binding: buildBinding(next) };
+      };
+      return Promise.resolve(
+        commitActivation === undefined ? activate() : commitActivation(inst, activate),
+      );
     },
     getInstance: (id) => store.getById(id),
     ...(ensureIdentity === "omit" ? {} : { ensureIdentity }),
@@ -489,6 +494,7 @@ describe("the workspace write guard inside the lifecycle", () => {
     );
     expect(admit).toHaveBeenCalledTimes(2);
     expect(pointerStore.get()?.workspaceId).toBe(a.workspaceId);
+    expect(store.getById(b.workspaceId)).toEqual(b);
   });
 
   it("refuses a pause of a workspace a run uses and keeps it active and selected", async () => {

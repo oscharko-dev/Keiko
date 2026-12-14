@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { ModelCapability } from "@/lib/types";
 import { AttachButton, AttachDropZone, AttachmentStrip } from "../../AttachmentStrip";
-import promptStyles from "./CodingWorkbenchPromptInputs.module.css";
+import composerParts from "../../composer/composerParts.module.css";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { WorkbenchAttachments } from "./useCodingWorkbenchAttachments";
 
@@ -23,7 +23,7 @@ export function WorkbenchAttachmentIntake({
       <AttachDropZone enabled={attachments.enabled} onFiles={attachments.add} />
       <AttachmentStrip attachments={attachments.attachments} onRemove={attachments.remove} />
       {attachments.rejection === undefined ? null : (
-        <p role="alert" className={promptStyles.cmpNotice} data-state="failed">
+        <p role="alert" className={composerParts.cmpComposerNotice} data-state="failed">
           {t(`codingWorkbench.attach.rejected.${attachments.rejection}`)}
         </p>
       )}

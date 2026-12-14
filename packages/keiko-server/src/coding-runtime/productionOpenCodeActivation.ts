@@ -10,7 +10,6 @@ import type {
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
 import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
-import { withWorkbenchSlot } from "../workbench-slots.js";
 import { KEIKO_RUNTIME_PORT_ENV } from "../runtime-loopback.js";
 import {
   createFetchEditorAgentHttpTransport,
@@ -77,7 +76,10 @@ import type {
 import { createPackagedSecureWorkspaceTextReadPort } from "./packagedSecureWorkspaceTextRead.js";
 import type { ProductionCodingRuntimeResolverInput } from "./productionCodingRuntimeResolver.js";
 import { portableInstallLayoutPresent } from "./productionPortableCodingRuntime.js";
-import type { SecureWorkspaceTextReadPort } from "./secureWorkspaceTextRead.js";
+import type {
+  SecureWorkspaceTextReadDeps,
+  SecureWorkspaceTextReadPort,
+} from "./secureWorkspaceTextRead.js";
 
 type ProductionOpenCodePorts = Pick<
   ProductionCodingRuntimeResolverInput,
@@ -160,6 +162,7 @@ const CODING_RUNTIME_DEV_LANE_REFUSED_OPERATION = defineActivityLogOperation({
         "native-helper-directory-untrusted",
         "secure-read-helper-missing",
         "secure-read-helper-stale",
+        "payload-not-executable",
       ],
     },
   },
@@ -235,6 +238,8 @@ export interface ProductionOpenCodeActivationInput {
   /** The Jira Pods a Coding run may be started with (owner decision 2026-10-30). */
   readonly codingJiraPods?: ProductionOpenCodeBackendInput["codingJiraPods"];
   readonly codingGitHubPods?: ProductionOpenCodeBackendInput["codingGitHubPods"];
+  readonly codingKnowledgePods?: ProductionOpenCodeBackendInput["codingKnowledgePods"];
+  readonly codingMemoryRecall?: ProductionOpenCodeBackendInput["codingMemoryRecall"];
   readonly env: NodeJS.ProcessEnv;
   /** Host identity injection for deterministic tests; production omits both. */
   readonly platform?: NodeJS.Platform | undefined;
@@ -252,9 +257,8 @@ export interface ProductionOpenCodeActivationInput {
   readonly gatewayCodingModelIds?: (() => readonly string[]) | undefined;
   /** Explicit test/composition override; packaged production constructs its own verified port. */
   readonly secureWorkspaceTextRead?: SecureWorkspaceTextReadPort | undefined;
-  /** Live active-task-workspace root resolution for the dev-lane secure-read port. */
-  readonly resolveWorkspaceRoot?:
-    (() => string | undefined | Promise<string | undefined>) | undefined;
+  /** Live run-workspace proof for the secure-read port. */
+  readonly resolveWorkspaceRoot?: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"] | undefined;
   readonly editorAgentClient?:
     ProductionCodingRuntimeResolverInput["editorAgentClient"] | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
@@ -393,6 +397,8 @@ function nativeMcpBackendInputs(
     ...(input.mcpConnections ? { mcpConnections: input.mcpConnections } : {}),
     ...(input.codingJiraPods ? { codingJiraPods: input.codingJiraPods } : {}),
     ...(input.codingGitHubPods ? { codingGitHubPods: input.codingGitHubPods } : {}),
+    ...(input.codingKnowledgePods ? { codingKnowledgePods: input.codingKnowledgePods } : {}),
+    ...(input.codingMemoryRecall ? { codingMemoryRecall: input.codingMemoryRecall } : {}),
   };
 }
 
@@ -466,20 +472,11 @@ function activatedPorts(
       new EditorAgentHttpClient({
         baseUrl: endpoints.bffOrigin,
         // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
-        transport: createFetchEditorAgentHttpTransport(editorDispatchFetch(input, endpoints)),
+        transport: createFetchEditorAgentHttpTransport(
+          bffInternalDispatchFetch(endpoints.bffOrigin, input.fetch ?? fetch),
+        ),
       }),
   };
-}
-
-// The Editor bridge's own BFF calls, naming the Workbench slot this runtime serves.
-function editorDispatchFetch(
-  input: Pick<ProductionOpenCodeActivationInput, "fetch" | "workbenchSlot">,
-  endpoints: { readonly bffOrigin: string },
-): typeof fetch {
-  return bffInternalDispatchFetch(
-    endpoints.bffOrigin,
-    withWorkbenchSlot(input.fetch ?? fetch, input.workbenchSlot ?? 0),
-  );
 }
 
 /**
@@ -712,6 +709,8 @@ const DEV_LANE_REFUSAL_REASONS: Readonly<
   // #4359: an earlier OpenCode's package is refused, and the person is told to update Keiko.
   "payload-outdated": "runtime-outdated",
   "native-helper-directory-untrusted": "payload-tampered",
+  // The bytes are the approved ones but cannot start: not a release mismatch, a damaged install.
+  "payload-not-executable": "payload-tampered",
 });
 
 function devLaneRefusalReason(

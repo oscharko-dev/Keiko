@@ -58,7 +58,9 @@ import {
 } from "./codingRuntimeCiRepairController.js";
 import { codingRuntimeTerminalFacts } from "./codingRuntimeControlPlane.js";
 import { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
+import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import { classifyTerminalFailure } from "./codingRuntimeTerminalCause.js";
+import { codingRuntimeIdleSnapshot } from "./codingRuntimeOrchestratorState.js";
 import { createInMemoryRuntimeCapabilityStore } from "./runtimeCapabilityStore.js";
 import {
   CodingRuntimeAuthorityService,
@@ -312,6 +314,13 @@ function gatewayDeps(
     capabilities: [capability()],
   };
   let call = 0;
+  const projection: Pick<CodingWorkbenchRuntimeControl, "getSnapshot"> = {
+    getSnapshot: (runId) =>
+      runId === RUN_ID
+        ? { ...codingRuntimeIdleSnapshot(NOW), runId, state: "running", revision: 5 }
+        : undefined,
+  };
+  const orchestrator = projection as CodingWorkbenchRuntimeControl;
   return {
     config,
     configPresent: true,
@@ -354,9 +363,10 @@ function gatewayDeps(
             },
           }),
     },
-    codingRuntimeOrchestrator: {
-      getSnapshot: () => ({ state: "running", revision: 5 }),
-    } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+    resolveCodingRun: (runId) =>
+      runId === RUN_ID
+        ? { orchestrator, host: { operations: orchestrator, events: hub } }
+        : undefined,
     codingRuntimeEventHub: hub,
     codingSidecarGatewayEvidenceAggregator: codingSidecarGatewayEvidenceRecorder(
       { observe: () => undefined },
@@ -429,6 +439,19 @@ function turnFailureFrames(hub: CodingRuntimeEventHub): readonly unknown[] {
 }
 
 describe("terminal model-call cause through the coding sidecar gateway route (F9)", () => {
+  it("resolves only the run that owns the gateway capability", () => {
+    const deps = gatewayDeps(mintedAuthority(), new CodingRuntimeEventHub(), [answered()]);
+    expect(deps.resolveCodingRun?.(RUN_ID)?.orchestrator?.getSnapshot(RUN_ID)).toMatchObject({
+      runId: RUN_ID,
+      state: "running",
+      revision: 5,
+    });
+    expect(deps.resolveCodingRun?.("run-foreign")).toBeUndefined();
+    expect(
+      deps.resolveCodingRun?.(RUN_ID)?.orchestrator?.getSnapshot("run-foreign"),
+    ).toBeUndefined();
+  });
+
   // Keiko does not limit tokens (#4346). The run's cumulative prompt allowance (2,000,000 tokens by
   // default) used to refuse the call that crossed it with a 403; the route now answers every call of
   // a live run, however many prompt tokens the provider reports for the run as a whole.

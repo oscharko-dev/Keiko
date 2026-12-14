@@ -143,6 +143,7 @@ export const CHAT_GIT_PLAN_REASONS = [
   "start-point-not-found",
   "some-paths-not-staged",
   "some-paths-unchanged",
+  "turn-aborted",
   "unavailable",
   "unborn-head",
   "unrepresentable-path",
@@ -841,7 +842,12 @@ async function runSync(
     kind,
     root,
     remote,
-    { ...seams, beforeRemoteDispatch: approval.current, destinationPin },
+    {
+      ...seams,
+      reserveCheckoutMutation: context.deps.reserveCodingCheckoutMutation,
+      beforeRemoteDispatch: approval.current,
+      destinationPin,
+    },
     before,
   );
   if (changed.destination) return CHANGED_SINCE_REVIEW;
@@ -865,6 +871,7 @@ function settledSync(
   // Only a fetch of one pull request's head can miss it; any other missing ref keeps its outcome.
   if (sync.fetchRefspec !== undefined && result.remoteRefMissing === true)
     return { outcome: "blocked", reason: "pull-request-not-found" };
+  if (result.outcome === "checkout-busy") return { outcome: "blocked", reason: result.outcome };
   if (!SYNC_COMPLETED.has(result.outcome)) return { outcome: "failed", reason: result.outcome };
   return sync.afterFetch === undefined
     ? { outcome: "completed", reason: result.outcome }
@@ -1362,8 +1369,7 @@ type CheckoutGit = (
 type ObserveGit = (base: GitProcessRunner) => GitProcessRunner;
 
 /** Git on the connected repository for a checkout; the caller hands it an observed runner. */
-function checkoutGit(context: ChatGitWriteContext): CheckoutGit {
-  const root = context.workspace.root;
+function checkoutGit(context: ChatGitWriteContext, root = context.workspace.root): CheckoutGit {
   return (run, args, expectedExitCodes, timeoutMs = PULL_REQUEST_CHECKOUT_TIMEOUT_MS) =>
     run([...GIT_BASE_ARGS, "-C", root, ...args], {
       cwd: root,
@@ -1405,18 +1411,15 @@ function switchToFetchedBranch(
   };
 }
 
+interface FetchedBranchSelection {
+  readonly context: ChatGitWriteContext;
+  readonly log: ServerLogSink;
+  readonly runWith: CheckoutGit;
+  readonly observe: ObserveGit;
+}
+
 async function switchFetched(
-  {
-    context,
-    log,
-    runWith,
-    observe,
-  }: {
-    context: ChatGitWriteContext;
-    log: ServerLogSink;
-    runWith: CheckoutGit;
-    observe: ObserveGit;
-  },
+  { context, log, runWith, observe }: FetchedBranchSelection,
   { branch, ownedRef }: { branch: string; ownedRef: string },
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
@@ -1426,33 +1429,46 @@ async function switchFetched(
     ownedRef,
   );
   if (sha === undefined) return CHANGED_SINCE_REVIEW;
-  const state = await planningSnapshot(context);
-  if (isRefusal(state)) return { outcome: "blocked", reason: state.reason ?? "unavailable" };
-  // HEAD must still be on a branch, as the plan required, and the tree as clean as it was.
-  if (
-    state.currentBranchName === undefined ||
-    hasLocalChanges(state) ||
-    state.existingLocalBranchNames.includes(branch)
-  )
-    return CHANGED_SINCE_REVIEW;
-  if (!approval.current()) return { outcome: "blocked", reason: "authority-denied" };
   // The switch runs as the person's own pull does, their configuration applying and hooks off, and
   // is not held to the fetch's short time: a checkout of a large tree takes as long as it takes.
   return switchToPullRequestBranch({
+    reserveCheckoutMutation: context.deps.reserveCodingCheckoutMutation,
     root: context.workspace.root,
     branch,
     sha,
     activityLog: log,
     correlationId: context.correlationId,
-    run: (args) =>
-      runWith(observe(gitWorktreeWriteRunner), args, [], PULL_REQUEST_SWITCH_TIMEOUT_MS),
-    ignoredInTheWay: () =>
+    signal: context.signal,
+    current: approval.current,
+    checkCheckout: (root) => checkPullRequestCheckout(context, root, branch),
+    run: (args, root) =>
+      checkoutGit(context, root)(
+        observe(gitWorktreeWriteRunner),
+        args,
+        [],
+        PULL_REQUEST_SWITCH_TIMEOUT_MS,
+      ),
+    ignoredInTheWay: (root) =>
       ignoredFileWouldBeWritten(observe(defaultGitProcessRunner), sha, {
-        cwd: context.workspace.root,
+        cwd: root,
         maxBytes: 1_048_576,
         timeoutMs: SWITCH_CHECK_TIMEOUT_MS,
       }),
   });
+}
+
+async function checkPullRequestCheckout(
+  context: ChatGitWriteContext,
+  root: string,
+  branch: string,
+): Promise<ChatGitWriteResult | undefined> {
+  const checkout = { ...context, workspace: { ...context.workspace, root } };
+  const inProgress = await operationRefusal(checkout);
+  if (inProgress !== undefined) return { outcome: "blocked", reason: inProgress };
+  const state = await planningSnapshot(checkout);
+  if (isRefusal(state)) return { outcome: "blocked", reason: state.reason ?? "unavailable" };
+  // HEAD must still be on a branch, as the plan required, and the tree as clean as it was.
+  return pullRequestStartRefusal(state, branch) === undefined ? undefined : CHANGED_SINCE_REVIEW;
 }
 
 /** The reads that tell an ignored file in the switch's way from an untracked one. */

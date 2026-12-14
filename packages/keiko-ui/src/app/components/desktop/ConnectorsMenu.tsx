@@ -7,6 +7,7 @@ import { autonomyOptions } from "./autonomyOptions";
 import { useContextDisclosure } from "./useContextDisclosure";
 import type { McpServerChoice } from "./useMcpServerChoices";
 import type { PodChoice } from "./useJiraPodChoices";
+import { jiraFailureKey } from "./jiraFailureText";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -23,6 +24,34 @@ export interface GitHubPodSelectionMenu {
   readonly onChange: (podId: string | null) => void;
 }
 
+/** A Knowledge Pod as the menu offers it; `unavailable` names why a listed Pod cannot be used. */
+export interface KnowledgePodChoice extends PodChoice {
+  readonly unavailable?: "policy-denied";
+}
+
+export interface KnowledgePodSelectionMenu {
+  readonly pods: readonly KnowledgePodChoice[];
+  readonly selected: readonly string[];
+  /**
+   * Chosen Pods that are unavailable for now: shown switched on (with their hint) and counted
+   * against the limit, never read while unavailable; switching one off frees its place.
+   */
+  readonly held?: readonly string[] | undefined;
+  readonly loading: boolean;
+  readonly failed: boolean;
+  /** How many Pods one task may read; at the limit only switching one off frees a place. */
+  readonly limit: number;
+  readonly onToggle: (podId: string, on: boolean) => void;
+}
+
+function knowledgePodHint(
+  pod: KnowledgePodChoice,
+  t: ReturnType<typeof useTranslate>,
+): string | undefined {
+  if (pod.unavailable === "policy-denied") return t("chat.connectors.knowledgePolicyDenied");
+  return pod.ready ? undefined : t("chat.connectors.knowledgeNotReady");
+}
+
 export interface ConnectorsMenuProps {
   readonly servers: readonly McpServerChoice[];
   /** Absent: every enabled server is offered. */
@@ -30,12 +59,16 @@ export interface ConnectorsMenuProps {
   readonly pods: readonly PodChoice[];
   readonly boundPodId: string | undefined;
   readonly github?: GitHubPodSelectionMenu | undefined;
+  /** Knowledge Pods a Coding run may read; several may be switched on at once. */
+  readonly knowledge?: KnowledgePodSelectionMenu | undefined;
   /** Explicit selection for the currently bound Jira Pod; absent never grants administration. */
   readonly jiraAdministrationEnabled?: boolean | undefined;
   readonly onJiraAdministrationChange?: ((enabled: boolean) => void) | undefined;
   readonly loading: boolean;
   readonly busy: boolean;
   readonly failed: boolean;
+  /** The closed code of the failed change, when it came with one: it decides the sentence. */
+  readonly failureCode?: string | undefined;
   readonly mode?: ConnectorsMenuMode | undefined;
   readonly onServersChange: (selection: readonly string[] | null) => void;
   readonly onPodChange: (podId: string | null) => void;
@@ -67,10 +100,13 @@ export function activeConnectorCount(
   selected: readonly string[] | undefined,
   boundPodId: string | undefined,
   githubPodId?: string,
+  knowledgePodCount = 0,
 ): number {
   const chosen = selected === undefined ? undefined : new Set(selected);
   const mcp = servers.filter((server) => chosen?.has(server.name) ?? true).length;
-  return mcp + Number(boundPodId !== undefined) + Number(githubPodId !== undefined);
+  return (
+    mcp + Number(boundPodId !== undefined) + Number(githubPodId !== undefined) + knowledgePodCount
+  );
 }
 
 function ConnectorsIcon(): ReactNode {
@@ -301,6 +337,76 @@ function GitHubPodSection({
   );
 }
 
+// The section's help: at the limit it says how to free a place, otherwise what the task reads.
+function KnowledgePodHelp({
+  id,
+  atLimit,
+  limit,
+}: {
+  readonly id: string;
+  readonly atLimit: boolean;
+  readonly limit: number;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <p id={id} className={styles.cmpEmpty}>
+      {atLimit
+        ? t("chat.connectors.knowledgeLimit", { limit })
+        : t("chat.connectors.knowledgeHelp")}
+    </p>
+  );
+}
+
+function KnowledgePodSection({
+  menu,
+  busy,
+  onManage,
+}: {
+  readonly menu: KnowledgePodSelectionMenu;
+  readonly busy: boolean;
+  readonly onManage: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  const helpId = useId();
+  const chosen = new Set([...menu.selected, ...(menu.held ?? [])]);
+  const atLimit = chosen.size >= menu.limit;
+  return (
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.knowledge")}>
+      <SectionHeader
+        title={t("chat.connectors.knowledge")}
+        manageLabel={t("chat.connectors.manage")}
+        onManage={onManage}
+      />
+      {menu.failed ? (
+        <p className={styles.cmpEmpty}>{t("chat.connectors.knowledgeLoadFailed")}</p>
+      ) : null}
+      {menu.pods.length === 0 && !menu.loading && !menu.failed ? (
+        <p className={styles.cmpEmpty}>{t("chat.connectors.noKnowledgePods")}</p>
+      ) : null}
+      {menu.pods.map((pod) => {
+        const on = chosen.has(pod.id);
+        return (
+          <SwitchRow
+            key={pod.id}
+            label={pod.name}
+            checked={on}
+            disabled={busy || menu.failed || (!on && (!pod.ready || atLimit))}
+            tone={pod.ready ? "connected" : "attention"}
+            hint={knowledgePodHint(pod, t)}
+            describedBy={helpId}
+            onToggle={(next) => {
+              menu.onToggle(pod.id, next);
+            }}
+          />
+        );
+      })}
+      {menu.pods.length === 0 ? null : (
+        <KnowledgePodHelp id={helpId} atLimit={atLimit} limit={menu.limit} />
+      )}
+    </section>
+  );
+}
+
 function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   const t = useTranslate();
   const helpId = useId();
@@ -363,10 +469,17 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
       {props.github === undefined ? null : (
         <GitHubPodSection menu={props.github} busy={props.busy} onManage={props.onManagePods} />
       )}
+      {props.knowledge === undefined ? null : (
+        <KnowledgePodSection
+          menu={props.knowledge}
+          busy={props.busy}
+          onManage={props.onManagePods}
+        />
+      )}
       {props.mode === undefined ? null : <ModeSection mode={props.mode} busy={props.busy} />}
       {props.failed ? (
         <p role="alert" className={styles.cmpError}>
-          {t("chat.connectors.failed")}
+          {t(jiraFailureKey(props.failureCode, "chat.connectors.failed"))}
         </p>
       ) : null}
     </>
@@ -387,6 +500,7 @@ export function ConnectorsMenu({ onOpen, ...body }: ConnectorsMenuProps): ReactN
     body.selectedServers,
     body.boundPodId,
     body.github?.boundPodId,
+    body.knowledge?.selected.length,
   );
   const label = t("chat.connectors.title");
   return (

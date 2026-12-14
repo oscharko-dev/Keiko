@@ -7,7 +7,14 @@ import type { GitEditorDiffFile } from "@oscharko-dev/keiko-contracts";
 import { reportCodingWorkbenchDiffWindowed } from "@/lib/coding-workbench-interaction";
 import { formatBytes } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
-import { DiffFileSection, type DiffViewLabels } from "../cards/shared/diffView";
+import {
+  DiffFileSection,
+  type DiffLineComment,
+  type DiffOpenFile,
+  type DiffViewLabels,
+} from "../cards/shared/diffView";
+import { useCodingWorkbenchLineComment } from "./codingWorkbenchLineComment";
+import { useCodingWorkbenchOpenFile } from "./codingWorkbenchOpenFile";
 import {
   DIFF_WINDOW_PAGE_ROWS,
   diffFileMetrics,
@@ -46,6 +53,7 @@ export function CodingWorkbenchDiffFiles({
   readonly labels: DiffViewLabels;
 }): ReactNode {
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
+  const { openFile, commentLine } = useDiffTargets(surface);
   if (windowed) {
     return <WindowedDiff surface={surface} files={files} idPrefix={idPrefix} labels={labels} />;
   }
@@ -59,6 +67,8 @@ export function CodingWorkbenchDiffFiles({
           idPrefix={idPrefix}
           sectionRef={ignoreSectionRef}
           labels={labels}
+          openFile={openFile}
+          commentLine={commentLine}
         />
       ))}
     </>
@@ -123,6 +133,17 @@ function useReportWindowed(
   }, [surface, files]);
 }
 
+/** Where a diff's file headers and changed line numbers lead on this surface. */
+function useDiffTargets(surface: ClientCodingWorkbenchDiffSurface): {
+  readonly openFile: DiffOpenFile | undefined;
+  readonly commentLine: DiffLineComment | undefined;
+} {
+  return {
+    openFile: useCodingWorkbenchOpenFile(surface),
+    commentLine: useCodingWorkbenchLineComment(surface),
+  };
+}
+
 function WindowedDiff({
   surface,
   files,
@@ -135,6 +156,7 @@ function WindowedDiff({
   readonly labels: DiffViewLabels;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const targets = useDiffTargets(surface);
   const formatNumber = useNumberFormat();
   const { fileIndex, file, view, selectFile, selectPage } = useDiffWindowState(surface, files);
   if (file === undefined || view === null) return null;
@@ -166,6 +188,7 @@ function WindowedDiff({
         view={view}
         idPrefix={idPrefix}
         labels={labels}
+        {...targets}
       />
       {pages}
     </>
@@ -178,12 +201,16 @@ function WindowedFileSection({
   view,
   idPrefix,
   labels,
+  openFile,
+  commentLine,
 }: {
   readonly file: GitEditorDiffFile;
   readonly fileIndex: number;
   readonly view: DiffPage;
   readonly idPrefix: string;
   readonly labels: DiffViewLabels;
+  readonly openFile: DiffOpenFile | undefined;
+  readonly commentLine: DiffLineComment | undefined;
 }): ReactNode {
   return (
     <DiffFileSection
@@ -195,6 +222,8 @@ function WindowedFileSection({
       labels={labels}
       windowHunks={view.hunks}
       showFileTruncated={view.page === view.pageCount - 1}
+      openFile={openFile}
+      commentLine={commentLine}
     />
   );
 }

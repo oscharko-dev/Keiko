@@ -76,7 +76,13 @@ function litellmRoute(): GatewayConfig {
   };
 }
 
-function refusingRouteDeps(eventHub: CodingRuntimeEventHub): UiHandlerDeps {
+function refusingRouteDeps(
+  eventHub: CodingRuntimeEventHub,
+  authenticatedRunId = RUN_ID,
+): UiHandlerDeps {
+  const orchestrator = {
+    getSnapshot: () => ({ state: "running", revision: 2 }),
+  } as unknown as NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>;
   return {
     config: litellmRoute(),
     configPresent: true,
@@ -91,14 +97,15 @@ function refusingRouteDeps(eventHub: CodingRuntimeEventHub): UiHandlerDeps {
     runtimeCapabilityAuthenticator: {
       authenticate: (capability: string, audience: "model-gateway" | "tool-facade") =>
         capability === CAPABILITY && audience === "model-gateway"
-          ? { ok: true, binding: { runId: RUN_ID } }
+          ? { ok: true, binding: { runId: authenticatedRunId } }
           : { ok: false },
-      admitModelCall: () => ({ ok: true, runId: RUN_ID }),
+      admitModelCall: () => ({ ok: true, runId: authenticatedRunId }),
     },
     codingRuntimeEventHub: eventHub,
-    codingRuntimeOrchestrator: {
-      getSnapshot: () => ({ state: "running", revision: 2 }),
-    } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+    resolveCodingRun: (runId) =>
+      runId === RUN_ID
+        ? { host: { operations: orchestrator, events: eventHub }, orchestrator }
+        : undefined,
   };
 }
 
@@ -161,5 +168,24 @@ describe("coding sidecar turn failure support reconstruction", () => {
     expect(serialized).not.toContain(PROVIDER_TEXT);
     expect(serialized).not.toContain(PROMPT_TEXT);
     expect(serialized).not.toContain("litellm-secret");
+  });
+
+  it("does not publish an authenticated unowned run's failure to the shared hub", async () => {
+    const eventHub = new CodingRuntimeEventHub();
+    const foreignRun = "run-unowned-turn-failure";
+    const refuse = vi.fn((): Promise<NormalizedResponse> =>
+      Promise.reject(new ProviderError(PROVIDER_TEXT, 400)),
+    );
+
+    await handleCodingSidecarGatewayChatCompletions(firstTurn(), {
+      ...refusingRouteDeps(eventHub, foreignRun),
+      codingSidecarGatewayChatFactory: () => refuse,
+    });
+
+    expect(refuse).toHaveBeenCalledOnce();
+    const foreignReplay = eventHub.replay(foreignRun);
+    const ownerReplay = eventHub.replay(RUN_ID);
+    expect(foreignReplay.ok && foreignReplay.events).toEqual([]);
+    expect(ownerReplay.ok && ownerReplay.events).toEqual([]);
   });
 });

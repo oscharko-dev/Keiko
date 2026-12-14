@@ -35,6 +35,7 @@ import {
   validateCodingWorkbenchRuntimeQuestionsChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
+  parseCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
@@ -44,6 +45,7 @@ import {
   validateCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeSnapshot,
   validateCodingWorkbenchRuntimeSseEvent,
+  type CodingWorkbenchRunMemoriesChannelPayload,
   type CodingWorkbenchRuntimeCommandsChannelPayload,
   type CodingWorkbenchRuntimeInboxChannelPayload,
   type CodingWorkbenchRuntimeInboxRequest,
@@ -83,38 +85,25 @@ import { secureRandomId } from "./secure-random";
 
 const RUNTIME_ROOT = "/api/coding-workbench/runtime";
 
-// A request the BFF accepts but never answers would hold the serialized mutation queue and the run
-// refresh join forever, taking away Stop/Approve/Deny (stability audit item 1). Every call kind has
-// its own client-side deadline, set from what was measured (issue #4109: real Gemma through LiteLLM
-// under shared load, warm models, n = 3..6 per call). A timeout is reported with its call kind and
-// deadline (`client.coding-workbench.request-timed-out`), so each bound can be judged from the log.
-//
-// - status and snapshot reads: p50 3.5 ms / p95 6 ms mid-turn (idle p95 4 ms). 10 s is about 1,700x
-//   the measured p95: a read that has not answered by then is hung, not slow.
-// - Stop: p50 1,568 ms / p95 2,558 ms (it waits for the runtime to settle). 15 s is about 6x the
-//   measured p95, and short enough that a hung Stop gives control back before a minute passes.
-// - start: p50 4,029 ms / p95 4,591 ms for a WARM model. A cold model load and a cold OpenCode start
-//   are not measured and a Start can wait on workspace preparation, so it keeps the longest bound
-//   (180 s, about 39x the warm p95) rather than being cut off while it is making progress.
-// - every other mutation (approve, deny, takeover, retry, recovery acknowledgement, pause, resume,
-//   follow-up, undo, inbox, research revoke, question answers) is NOT measured, so it keeps the 60 s
-//   bound it always had until a measurement justifies a tighter one.
+// Reads and controls have measured client deadlines (#4109). Status and snapshot reads measured
+// 6 ms at p95 and Stop measured 2,558 ms. Unmeasured run controls keep their existing 60 s bound.
+// Start and recovery Retry may wait for gateway readiness. Their caller can cancel that wait
+// while the server owns readiness and native startup deadlines (ADR-0137, ADR-0187).
 const RUNTIME_STATUS_TIMEOUT_MS = 10_000;
 const RUNTIME_STOP_TIMEOUT_MS = 15_000;
 const RUNTIME_MUTATION_TIMEOUT_MS = 60_000;
-const RUNTIME_START_TIMEOUT_MS = 180_000;
 
 // Exhaustive over the closed report vocabulary: a new call kind cannot ship without a decision on
 // its deadline.
-const RUNTIME_CALL_DEADLINE_MS: Readonly<Record<ClientCodingRuntimeCall, number>> = {
+const RUNTIME_CALL_DEADLINE_MS: Readonly<Record<ClientCodingRuntimeCall, number | null>> = {
   status: RUNTIME_STATUS_TIMEOUT_MS,
   readiness: RUNTIME_STATUS_TIMEOUT_MS,
   snapshot: RUNTIME_STATUS_TIMEOUT_MS,
-  start: RUNTIME_START_TIMEOUT_MS,
+  start: null,
   stop: RUNTIME_STOP_TIMEOUT_MS,
   approval: RUNTIME_MUTATION_TIMEOUT_MS,
   takeover: RUNTIME_MUTATION_TIMEOUT_MS,
-  retry: RUNTIME_MUTATION_TIMEOUT_MS,
+  retry: null,
   "recovery-ack": RUNTIME_MUTATION_TIMEOUT_MS,
   pause: RUNTIME_MUTATION_TIMEOUT_MS,
   resume: RUNTIME_MUTATION_TIMEOUT_MS,
@@ -155,13 +144,14 @@ export function isCodingWorkbenchPreempted(error: unknown): error is CodingWorkb
  * response could carry an id) is still reported under the id the BFF would have logged it by. Only
  * the call's own deadline is a timeout: a caller's abort, a preemption and a server refusal are not.
  */
-async function sendBounded<T>(
+async function sendRuntimeRequest<T>(
   call: ClientCodingRuntimeCall,
   callerSignal: AbortSignal | undefined,
-  send: (signal: AbortSignal, correlationId: string) => Promise<T>,
+  send: (signal: AbortSignal | null, correlationId: string) => Promise<T>,
   correlationId: string = newClientCorrelationId(),
 ): Promise<T> {
   const deadlineMs = RUNTIME_CALL_DEADLINE_MS[call];
+  if (deadlineMs === null) return send(callerSignal ?? null, correlationId);
   const deadline = AbortSignal.timeout(deadlineMs);
   const signal = callerSignal === undefined ? deadline : AbortSignal.any([callerSignal, deadline]);
   try {
@@ -391,14 +381,14 @@ function postSnapshot<T>(
   // A replay after a repair, and a Start that repairs its own marked refusal, never let the shared
   // client start a second repair of the same refusal (#4673).
   const repairSession = repairedCorrelationId === undefined && !ownsSessionRepair;
-  return sendBounded(
+  return sendRuntimeRequest(
     call,
     signal,
-    (deadline, correlationId) =>
+    (requestSignal, correlationId) =>
       bffFetchJson(
         path,
         withWorkbenchSlot(
-          { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: deadline },
+          { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: requestSignal },
           workbenchSlot,
         ),
         {
@@ -496,14 +486,13 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 // request, so a first read that never settled stood in for every later one. A read with its own
 // signal is never shared, which is what keeps one hung request from answering the rest.
 // Readiness, status and start are the runtime calls that name no run, so they carry the Workbench
-// slot in a header (owner decision 2026-12-12): their routes accept no other query. A run's own
-// routes find their slot by the run.
+// slot in a header (owner decision 2026-12-12). Run routes address the durable run ID.
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
   workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeReadiness> {
   const query = new URLSearchParams({ requestedMode });
-  return sendBounded("readiness", undefined, (signal, correlationId) =>
+  return sendRuntimeRequest("readiness", undefined, (signal, correlationId) =>
     bffFetchJson(
       `${RUNTIME_ROOT}/readiness?${query.toString()}`,
       withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
@@ -514,10 +503,15 @@ export function getCodingWorkbenchRuntimeReadiness(
 
 export function getCodingWorkbenchRuntimeStatus(
   workbenchSlot?: number,
+  admissionRequestId?: string,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
-  return sendBounded("status", undefined, (signal, correlationId) =>
+  const query =
+    admissionRequestId === undefined
+      ? ""
+      : `?${new URLSearchParams({ admission: admissionRequestId }).toString()}`;
+  return sendRuntimeRequest("status", undefined, (signal, correlationId) =>
     bffFetchJson(
-      `${RUNTIME_ROOT}/status`,
+      `${RUNTIME_ROOT}/status${query}`,
       withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: snapshotValidator, correlationId },
     ),
@@ -527,7 +521,7 @@ export function getCodingWorkbenchRuntimeStatus(
 export function getCodingWorkbenchRuntimeSnapshot(
   runId: string,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
-  return sendBounded("snapshot", undefined, (signal, correlationId) =>
+  return sendRuntimeRequest("snapshot", undefined, (signal, correlationId) =>
     bffFetchJson(
       runPath(runId),
       { cache: "no-store", signal },
@@ -537,7 +531,7 @@ export function getCodingWorkbenchRuntimeSnapshot(
 }
 
 // `signal` is the queue's preemption signal: Stop aborts the wait of a mutation it takes the place
-// of (#4109). Every mutation below takes one and joins it to its own deadline.
+// of (#4109). Bounded controls also observe their client deadline.
 /** A run-scoped lifecycle POST: every one validates and returns the run's snapshot. */
 function runSnapshotPost<Body>(
   call: ClientCodingRuntimeCall,
@@ -666,6 +660,24 @@ export function fetchCodingWorkbenchRuntimeMcp(
       validator: (path, value) =>
         parsedOrRefused(path, parseCodingWorkbenchRuntimeMcpChannelPayload(value)),
       unpairedProjection: () => unpairedObserved(unpairedCodingWorkbenchRuntimeMcpChannelPayload()),
+    },
+  );
+}
+
+/**
+ * The memories a run used, start context and mid-run recalls, over the authenticated app-session
+ * channel (MemoriaViva in the Workbench). An unpaired window receives `{ session: "unpaired" }`.
+ */
+export function fetchCodingWorkbenchRunMemories(
+  runId: string,
+  init?: { readonly signal?: AbortSignal | undefined },
+): Promise<CodingWorkbenchRunMemoriesChannelPayload> {
+  return bffFetchJson(
+    runPath(runId, "/memories"),
+    { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
+    {
+      validator: (path, value) =>
+        parsedOrRefused(path, parseCodingWorkbenchRunMemoriesChannelPayload(value)),
     },
   );
 }

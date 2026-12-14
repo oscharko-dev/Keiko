@@ -4,8 +4,9 @@
 // caller sees. Hermetic: every case injects `fetchImpl`, so no socket, DNS lookup, or proxy
 // negotiation happens.
 
-import { describe, expect, it, vi } from "vitest";
-import { gatewayFetch, OutboundHttpEgressError } from "./http.js";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { OutboundHttpEgressError, type GatewayFetchOptions } from "./http.js";
+import { unloggedGatewayFetch } from "./__fixtures__/unloggedGatewayFetch.js";
 import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
 import {
   expectActivityLogProof,
@@ -46,6 +47,23 @@ function respondWith(status: number): typeof fetch {
 }
 
 describe("gatewayFetch — activity log", () => {
+  it("refuses a request without a log or a correlation at compile time", () => {
+    const log = { write: (): void => undefined };
+    expectTypeOf({ log }).not.toExtend<GatewayFetchOptions>();
+    expectTypeOf({
+      logContext: { correlationId: "request-1" },
+    }).not.toExtend<GatewayFetchOptions>();
+    expectTypeOf({
+      log: undefined,
+      logContext: { correlationId: "request-1" },
+    }).not.toExtend<GatewayFetchOptions>();
+    expectTypeOf({ log, logContext: {} }).not.toExtend<GatewayFetchOptions>();
+    expectTypeOf({
+      log,
+      logContext: { correlationId: "request-1" },
+    }).toExtend<GatewayFetchOptions>();
+  });
+
   // THE ATTEMPT LINE. Every other line in this module is written when the call RETURNS, so a
   // wedged CONNECT or a gateway that accepts the socket and goes quiet produced nothing at all —
   // the log was empty for precisely the window under investigation. `info`, because a line only
@@ -57,7 +75,7 @@ describe("gatewayFetch — activity log", () => {
       opsAtDispatch = ops(log.events);
       return Promise.resolve(new Response("", { status: 200 }));
     };
-    await gatewayFetch("https://gateway.example:8443/v1/embeddings?key=sk-live", {
+    await unloggedGatewayFetch("https://gateway.example:8443/v1/embeddings?key=sk-live", {
       method: "POST",
       body: '{"input":"private document text"}',
       timeoutMs: 4_000,
@@ -101,7 +119,7 @@ describe("gatewayFetch — activity log", () => {
         answer = resolve;
         entered();
       });
-    const pending = gatewayFetch("https://gateway.example/v1/x", {
+    const pending = unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: wedged,
       log: log.sink,
     });
@@ -115,7 +133,7 @@ describe("gatewayFetch — activity log", () => {
   it("reports the attempt even for a call the egress policy refuses outright", async () => {
     const log = recorder();
     await expect(
-      gatewayFetch("http://127.0.0.1:9/blocked", {
+      unloggedGatewayFetch("http://127.0.0.1:9/blocked", {
         fetchImpl: respondWith(200),
         egress: { denyLoopback: true },
         log: log.sink,
@@ -132,7 +150,7 @@ describe("gatewayFetch — activity log", () => {
 
   it("reports bytes for a byte body and omits the field for a shape it will not measure", async () => {
     const bytes = recorder();
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       body: new Uint8Array(512),
       fetchImpl: respondWith(200),
       log: bytes.sink,
@@ -144,7 +162,7 @@ describe("gatewayFetch — activity log", () => {
     // A size field must never cost an allocation on the hot path or consume a body to obtain it,
     // so a shape this transport does not send verbatim reports nothing rather than being coerced.
     const other = recorder();
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       body: new URLSearchParams({ q: "x" }),
       fetchImpl: respondWith(200),
       log: other.sink,
@@ -165,7 +183,7 @@ describe("gatewayFetch — activity log", () => {
       },
       enabled: (level): boolean => level !== "debug",
     };
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: respondWith(200),
       log: gated,
     });
@@ -176,7 +194,7 @@ describe("gatewayFetch — activity log", () => {
     expect(ops(events)).toEqual(["http.gateway.fetch.started", "http.gateway.fetch.completed"]);
 
     const answered: ModelGatewayLogEvent[] = [];
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: respondWith(503),
       log: {
         write: (event): void => {
@@ -191,7 +209,7 @@ describe("gatewayFetch — activity log", () => {
 
   it("names the route the call took before it takes it", async () => {
     const log = recorder();
-    await gatewayFetch("https://gateway.example:8443/v1/chat/completions?key=sk-live", {
+    await unloggedGatewayFetch("https://gateway.example:8443/v1/chat/completions?key=sk-live", {
       fetchImpl: respondWith(200),
       log: log.sink,
     });
@@ -224,7 +242,7 @@ describe("gatewayFetch — activity log", () => {
   // is written whether or not the socket ever answers.
   it("logs a 2xx outcome at info and a non-2xx outcome at warn, with the status", async () => {
     const okLog = recorder();
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: respondWith(200),
       log: okLog.sink,
     });
@@ -239,7 +257,7 @@ describe("gatewayFetch — activity log", () => {
     expect(completedPersisted).toMatchObject({ status: 200, endpointClass: "hostname" });
 
     const errLog = recorder();
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: respondWith(503),
       log: errLog.sink,
     });
@@ -253,7 +271,7 @@ describe("gatewayFetch — activity log", () => {
   // alone — every line of a call has to name the operation that issued it.
   it("carries the caller's correlation id on every line of a call", async () => {
     const log = recorder();
-    await gatewayFetch("https://gateway.example/v1/embeddings", {
+    await unloggedGatewayFetch("https://gateway.example/v1/embeddings", {
       method: "POST",
       body: "{}",
       fetchImpl: respondWith(200),
@@ -270,7 +288,7 @@ describe("gatewayFetch — activity log", () => {
   it("carries the correlation id on a fail-closed refusal and on a transport rejection", async () => {
     const refused = recorder();
     await expect(
-      gatewayFetch("http://127.0.0.1:9/blocked", {
+      unloggedGatewayFetch("http://127.0.0.1:9/blocked", {
         fetchImpl: respondWith(200),
         egress: { denyLoopback: true },
         log: refused.sink,
@@ -282,7 +300,7 @@ describe("gatewayFetch — activity log", () => {
     const broken = recorder();
     const failing: typeof fetch = () => Promise.reject(new Error("no route"));
     await expect(
-      gatewayFetch("https://gateway.example/v1/x", {
+      unloggedGatewayFetch("https://gateway.example/v1/x", {
         fetchImpl: failing,
         log: broken.sink,
         logContext: { correlationId: "run-0044" },
@@ -293,7 +311,7 @@ describe("gatewayFetch — activity log", () => {
 
   it("leaves the lines uncorrelated when the caller supplies no context", async () => {
     const log = recorder();
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: respondWith(200),
       log: log.sink,
     });
@@ -308,7 +326,7 @@ describe("gatewayFetch — activity log", () => {
     // 3 bytes per ideograph, 2 per umlaut: 12 characters, 26 bytes.
     const body = '{"input":"日本語テキスト über"}';
     expect(body.length).toBeLessThan(Buffer.byteLength(body, "utf8"));
-    await gatewayFetch("https://gateway.example/v1/embeddings", {
+    await unloggedGatewayFetch("https://gateway.example/v1/embeddings", {
       method: "POST",
       body,
       fetchImpl: respondWith(200),
@@ -321,7 +339,7 @@ describe("gatewayFetch — activity log", () => {
 
   it("never writes the response body into the line", async () => {
     const log = recorder();
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: respondWith(500),
       log: log.sink,
     });
@@ -331,7 +349,7 @@ describe("gatewayFetch — activity log", () => {
   it("carries the egress taxonomy code for a fail-closed target refusal", async () => {
     const log = recorder();
     await expect(
-      gatewayFetch("http://127.0.0.1:9/blocked", {
+      unloggedGatewayFetch("http://127.0.0.1:9/blocked", {
         fetchImpl: respondWith(200),
         egress: { denyLoopback: true },
         log: log.sink,
@@ -355,7 +373,7 @@ describe("gatewayFetch — activity log", () => {
     const log = recorder();
     const prepareHeaders = vi.fn(() => new Headers({ authorization: "Bearer synthetic-only" }));
     await expect(
-      gatewayFetch("http://0.0.0.0:9/private-path", {
+      unloggedGatewayFetch("http://0.0.0.0:9/private-path", {
         prepareHeaders,
         body: "synthetic-private-body",
         fetchImpl: respondWith(200),
@@ -384,7 +402,7 @@ describe("gatewayFetch — activity log", () => {
         }),
       );
     await expect(
-      gatewayFetch("https://gateway.example/v1/x", { fetchImpl: failing, log: log.sink }),
+      unloggedGatewayFetch("https://gateway.example/v1/x", { fetchImpl: failing, log: log.sink }),
     ).rejects.toThrow();
     const failed = eventFor(log.events, "http.gateway.fetch.failed");
     expect(failed.errorKind).toBe("unavailable");
@@ -392,12 +410,12 @@ describe("gatewayFetch — activity log", () => {
   });
 
   it("stays silent — and behaviourally identical — when no sink is wired", async () => {
-    const response = await gatewayFetch("https://gateway.example/v1/x", {
+    const response = await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: respondWith(200),
     });
     expect(response.status).toBe(200);
     await expect(
-      gatewayFetch("http://127.0.0.1:9/blocked", {
+      unloggedGatewayFetch("http://127.0.0.1:9/blocked", {
         fetchImpl: respondWith(200),
         egress: { denyLoopback: true },
       }),
@@ -411,7 +429,7 @@ describe("gatewayFetch — activity log", () => {
       seenInit = init;
       return Promise.resolve(new Response("", { status: 200 }));
     };
-    await gatewayFetch("https://gateway.example/v1/x", {
+    await unloggedGatewayFetch("https://gateway.example/v1/x", {
       fetchImpl: capturing,
       log: log.sink,
       logContext: { correlationId: "corr-init" },

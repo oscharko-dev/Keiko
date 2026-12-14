@@ -659,3 +659,64 @@ describe("a Code Mode program row is named by the calls the runtime reports", ()
     expect(JSON.stringify(detail)).not.toContain("SECRET_BODY");
   });
 });
+
+describe("a file change's line counts", () => {
+  const edit = (name: string, diff: unknown): ReturnType<typeof openCodeToolDetail> =>
+    openCodeToolDetail(
+      name,
+      { type: "tool", id: "call", name },
+      { status: "completed", input: { filePath: "src/a.ts" }, metadata: { diff } },
+      "succeeded",
+    );
+  // A long edit: the row's preview keeps only its ends, the counts still cover every hunk line.
+  const long = [
+    "Index: src/a.ts",
+    "===================================================================",
+    "--- src/a.ts",
+    "+++ src/a.ts",
+    "@@ -1,40 +1,41 @@",
+    ...Array.from({ length: 40 }, (_, index) => `-old ${String(index)}`),
+    ...Array.from({ length: 41 }, (_, index) => `+new ${String(index)}`),
+    "\\ No newline at end of file",
+  ].join("\n");
+
+  it("counts every added and removed line of the whole diff, not of the preview", () => {
+    const detail = edit("edit", long);
+    expect(detail).toMatchObject({ addedLineCount: 41, removedLineCount: 40 });
+    expect(detail.output?.hiddenLineCount).toBeGreaterThan(0);
+    expect(isCodingSafeActivityToolPresentation(detail)).toBe(true);
+  });
+
+  it("reads each hunk for the lines its header declares, so a second file's header is no change", () => {
+    const twoFiles = [
+      "--- a/x.ts",
+      "+++ b/x.ts",
+      "@@ -1,2 +1,2 @@",
+      " keep",
+      "--- removed line that looks like a header",
+      "+++ added line that looks like a header",
+      "--- a/y.ts",
+      "+++ b/y.ts",
+      "@@ -3 +3,2 @@",
+      " same",
+      "+one",
+    ].join("\n");
+    expect(edit("patch", twoFiles)).toMatchObject({ addedLineCount: 2, removedLineCount: 1 });
+  });
+
+  it("counts nothing for another tool, a missing diff or a diff without changes", () => {
+    expect(edit("read", long)).not.toHaveProperty("addedLineCount");
+    expect(edit("write", undefined)).not.toHaveProperty("addedLineCount");
+    expect(edit("edit", "--- a\n+++ b\n@@ -1 +1 @@\n same")).not.toHaveProperty("addedLineCount");
+  });
+
+  it("rejects counts that do not come as a pair", () => {
+    expect(isCodingSafeActivityToolPresentation({ addedLineCount: 3 })).toBe(false);
+    expect(isCodingSafeActivityToolPresentation({ addedLineCount: 3, removedLineCount: -1 })).toBe(
+      false,
+    );
+    expect(isCodingSafeActivityToolPresentation({ addedLineCount: 0, removedLineCount: 2 })).toBe(
+      true,
+    );
+  });
+});

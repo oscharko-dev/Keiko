@@ -289,6 +289,8 @@ export interface McpUpstreamRequest {
   readonly headers: Readonly<Record<string, string>>;
   readonly body?: Uint8Array<ArrayBuffer> | undefined;
   readonly signal: AbortSignal;
+  /** The run the exchange belongs to. */
+  readonly correlationId: string;
 }
 
 export type McpRelayUpstream = (url: string, request: McpUpstreamRequest) => Promise<Response>;
@@ -296,6 +298,7 @@ export type McpRelayUpstream = (url: string, request: McpUpstreamRequest) => Pro
 /** The production upstream: Keiko's egress, no redirect, loopback and private targets refused. */
 export function egressMcpRelayUpstream(
   egress: () => OutboundHttpEgressConfig | undefined,
+  log: ServerLogSink,
 ): McpRelayUpstream {
   return (url, request) =>
     gatewayFetch(url, {
@@ -306,6 +309,8 @@ export function egressMcpRelayUpstream(
       egress: { ...egress(), denyLoopback: true, pinProxiedConnectTarget: true },
       maxResponseBytes: MCP_RELAY_RESPONSE_MAX_BYTES,
       signal: request.signal,
+      log,
+      logContext: { correlationId: request.correlationId },
     });
 }
 
@@ -516,6 +521,7 @@ async function exchange(
     headers: upstreamHeaders(request, admission.target),
     ...(body === undefined ? {} : { body }),
     signal,
+    correlationId: admission.target.runId,
   });
   if (upstream.status >= 300 && upstream.status < 400) {
     await upstream.body?.cancel();

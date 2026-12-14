@@ -21,6 +21,7 @@ import {
   CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS,
   validateCodingWorkbenchRuntimeApprovalReviewChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
+import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   CODING_WORKBENCH_SCHEMA_VERSION,
   decideCodingWorkbenchActionForMode,
@@ -98,6 +99,7 @@ import {
 import {
   CLOSED_RUNTIME_LAUNCH_PROFILE,
   createRuntimeProcessSupervisor,
+  type NativeRuntimeResourceLimitReason,
   type RuntimeProcessSupervisor,
   type RuntimeProcessTree,
   type RuntimeQualificationIdentity,
@@ -122,6 +124,7 @@ import {
 export type CodingRuntimeAdapterKind = "opencode-compatible" | "codex-cli";
 
 export type CodingRuntimeFailureCode =
+  | NativeRuntimeResourceLimitReason
   | "adapter-profile-mismatch"
   | "authority-resolution-failed"
   | "archive-digest-mismatch"
@@ -169,6 +172,18 @@ export type CodingRuntimeFailureCode =
 export type CodingRuntimeStatus =
   "ready" | "recovery-required" | "restart-denied" | "starting" | "stopped" | "stopping";
 
+/** An interactive approval remains current through admission, independently of the connection. */
+export interface CodingRuntimeAdmissionAuthority {
+  readonly ownerId?: string | undefined;
+  readonly signal: AbortSignal;
+  readonly isCurrent: () => boolean;
+}
+
+export interface CodingRuntimeStartupObservation {
+  readonly ownerId: string;
+  readonly requestId: string;
+}
+
 export interface CodingRuntimeLaunchRequest {
   readonly runId: string;
   /** Opaque backend-owned 128-bit process-tree recovery identity (32 lowercase hex chars). */
@@ -192,6 +207,8 @@ export interface CodingRuntimeLaunchRequest {
   readonly shutdownTimeoutMs: number;
   readonly startTimeoutMs: number;
   readonly signal?: AbortSignal | undefined;
+  readonly startupAuthority?: CodingRuntimeAdmissionAuthority | undefined;
+  readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
   readonly confinement?: RuntimeQualificationIdentity | undefined;
 }
 
@@ -205,6 +222,8 @@ export type CodingRuntimeStartResult =
       readonly ok: false;
       readonly failureCode: CodingRuntimeFailureCode;
       readonly retryable: boolean;
+      /** The host observed caller cancellation before native start and released the prepared run. */
+      readonly callerCancelledBeforeNativeStart?: true;
     };
 
 export type CodingRuntimeHealthReport =
@@ -247,6 +266,8 @@ export interface CodingRuntimeRunResult {
   readonly exitCode: number | null;
   readonly output: CodingRuntimeProcessSummary;
   readonly error: CodingRuntimeProcessSummary;
+  /** Process supervisor evidence used to choose the durable, body-free failure code. */
+  readonly resourceLimitReason?: NativeRuntimeResourceLimitReason | undefined;
 }
 
 export type CodingRuntimePauseResult =
@@ -423,6 +444,11 @@ export interface OpenCodeLifecycleAdapter {
   monitor?: ((request: OpenCodeLifecycleMonitorRequest) => (() => void) | undefined) | undefined;
   /** A stop began: called before anything is revoked, so reads the stop would break close first. */
   beginStop?: ((runId: string) => void) | undefined;
+  /**
+   * Ends the turn in flight of a stopping run. Called once everything the run may do is revoked and
+   * before its process ends; it bounds its own wait, and the process ends whatever it answers.
+   */
+  quiesce?: ((runId: string) => Promise<void>) | undefined;
   dispose?:
     | ((
         runId: string,
@@ -592,6 +618,15 @@ function mergedExitStatus(
 }
 
 export interface CodingRuntimeManager {
+  /** Reserves startup capacity for a minted replacement before it becomes durable. */
+  reserveStartup?(
+    runId: string,
+    signal: AbortSignal,
+    observation?: CodingRuntimeStartupObservation,
+  ): Promise<boolean>;
+  startupMemoryWait?(
+    observation: CodingRuntimeStartupObservation,
+  ): CodingWorkbenchStartupMemoryWaitReason | undefined;
   start(
     request: CodingRuntimeLaunchRequest,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult>;
@@ -614,7 +649,7 @@ export interface CodingRuntimeManager {
   hold?(runId: string, resultStatus?: "succeeded" | "failed"): Promise<CodingRuntimeHoldResult>;
   takeover(runId: string): Promise<CodingRuntimeStopResult>;
   reconcile(runId: string): Promise<CodingRuntimeStopResult>;
-  health(): CodingRuntimeHealthReport;
+  health(runId?: string): CodingRuntimeHealthReport;
   /**
    * The reviewable changeset facts of the ask the operator is deciding about (#2802). Bound to both
    * the active run and the exact pending request id, so a stale panel or a foreign run can never
@@ -868,11 +903,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   public constructor(private readonly deps: NormalizedCodingRuntimeManagerDeps) {}
 
   public start(
-    request: CodingRuntimeLaunchRequest,
+    input: CodingRuntimeLaunchRequest,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
     if (this.active !== undefined && this.active.status !== "stopped") {
       return failure("runtime-already-running", true);
     }
+    const request = launchWithAuthoritySignal(input);
     const cancelled = cancellationFailure(request, this.deps);
     if (cancelled !== undefined) return cancelled;
     const adapter = validateAdapterSelection(request);
@@ -975,7 +1011,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.stopRequested = true;
     active.status = "stopping";
     active.openCodeLifecycleAdapter?.beginStop?.(active.context.runId);
-    const receipt = await this.revokeAndTerminate(active);
+    const receipt = await this.revokeAndTerminate(active, () => this.quiesceTurn(active));
     if (receipt === undefined) {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
@@ -1586,11 +1622,29 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     return { ok: true, status: "stopped" };
   }
 
-  private async revokeAndTerminate(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async revokeAndTerminate(
+    active: ActiveRuntime,
+    quiesce?: () => Promise<void>,
+  ): Promise<RuntimeReapReceipt | undefined> {
     const barrierComplete = await this.runShutdownBarrier(active);
     active.shutdownBarrierComplete = barrierComplete;
+    // Only a runtime that can do nothing any more is given time; otherwise it ends at once.
+    if (barrierComplete) await quiesce?.();
     const receipt = await this.reapTree(active);
     return barrierComplete ? receipt : undefined;
+  }
+
+  /**
+   * A runtime killed mid-turn leaves the turn suspended, and its task loses the native history to
+   * continue from. A run that succeeded has no turn in flight. Never throws.
+   */
+  private async quiesceTurn(active: ActiveRuntime): Promise<void> {
+    if (active.stopResultStatus === "succeeded") return;
+    try {
+      await active.openCodeLifecycleAdapter?.quiesce?.(active.context.runId);
+    } catch (error) {
+      recordLaunchStepFailure(this.deps, active.context.runId, "quiesce-turn", error);
+    }
   }
 
   /** Every independent revocation barrier must fail closed without skipping termination. */
@@ -1737,7 +1791,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       active.context.runId,
       code,
       this.deps.now,
-      active.tree.failureReason?.(),
+      active.tree.resourceLimitReason?.() ?? active.tree.failureReason?.(),
     );
     // #3099 P1: publish the result-bearing crash teardown on `stopPromise` so a racing stop() /
     // takeover() / reconcile() awaits the REAL reap outcome — not a synthesized `{ok:true}` that
@@ -1751,13 +1805,15 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     status: CodingRuntimeRunResult["status"],
     exitCode: number | null,
   ): void {
+    const resourceLimitReason = active.tree.resourceLimitReason?.();
     this.lastResult = {
       runId: active.context.runId,
       result: {
-        status,
+        status: resourceLimitReason === undefined ? status : "failed",
         exitCode,
         output: active.outputSummary.snapshot(),
         error: active.errorSummary.snapshot(),
+        ...(resourceLimitReason === undefined ? {} : { resourceLimitReason }),
       },
     };
   }
@@ -2149,7 +2205,10 @@ function runtimeSpawnEligibilityFailure(
   deadline: number | undefined,
 ): FailureResult | undefined {
   try {
-    if (deps.canSpawnRuntime?.(request) === false)
+    if (
+      deps.canSpawnRuntime?.(request) === false ||
+      request.startupAuthority?.isCurrent() === false
+    )
       return failure("authority-resolution-failed", false);
   } catch (error) {
     emitServerDiagnostic(deps.diagnostics, {
@@ -2167,6 +2226,20 @@ function runtimeSpawnEligibilityFailure(
   return deadline !== undefined && deps.now() >= deadline
     ? failure("start-timeout", true)
     : undefined;
+}
+
+function launchWithAuthoritySignal(
+  request: CodingRuntimeLaunchRequest,
+): CodingRuntimeLaunchRequest {
+  const { startupAuthority, signal } = request;
+  if (startupAuthority === undefined) return request;
+  return {
+    ...request,
+    signal:
+      signal === undefined
+        ? startupAuthority.signal
+        : AbortSignal.any([signal, startupAuthority.signal]),
+  };
 }
 
 async function portableAvailabilityFailureAsync(
@@ -2968,7 +3041,7 @@ function qualifyCodexEgress(
 function recordLaunchStepFailure(
   deps: Pick<NormalizedCodingRuntimeManagerDeps, "diagnostics" | "now">,
   runId: string,
-  step: "revoke-runtime" | "abort-in-flight-actions" | "qualify-codex-egress",
+  step: "revoke-runtime" | "abort-in-flight-actions" | "quiesce-turn" | "qualify-codex-egress",
   error: unknown,
 ): void {
   const detail = describeError(error);
@@ -3112,7 +3185,9 @@ function failure(code: CodingRuntimeFailureCode, retryable: boolean): FailureRes
 // is its symptom. A person's own abort stays an abort.
 function refusedLaunchFailure(active: ActiveRuntime, observed: FailureResult): FailureResult {
   if (observed.failureCode === "start-aborted") return observed;
-  const refusal = supervisorRefusalFailureCode(active.tree.failureReason?.());
+  const refusal =
+    active.tree.resourceLimitReason?.() ??
+    supervisorRefusalFailureCode(active.tree.failureReason?.());
   return refusal === undefined ? observed : failure(refusal, false);
 }
 
@@ -3272,7 +3347,7 @@ function runtimeExitEvent(
   sequence: number,
   code: number | null,
 ): CodingWorkbenchRuntimeEvent {
-  if (code === 0) {
+  if (code === 0 && active.tree.resourceLimitReason?.() === undefined) {
     return runtimeEvent(active, sequence, "runtime-stopped", { health: "stopped" });
   }
   return runtimeEvent(active, sequence, "failure-redacted", {

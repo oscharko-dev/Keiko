@@ -286,15 +286,30 @@ function relayInvocationContext(
   permit: ManagedMcpMutationInvocation | undefined,
   readCapture: ManagedMcpReadCapture | undefined,
   observation: RelayObservation,
+  receipts: (() => void)[],
 ): ManagedMcpInvocationContext {
   const signal = AbortSignal.any([context.signal, input.signal]);
   return {
     ...context,
     signal,
+    // This call's own receipt queue: a sibling call of the same request never settles it.
+    onDelivered: (receipt): void => {
+      receipts.push(receipt);
+    },
     invocationId: permit?.invocationId ?? readCapture?.invocationId ?? context.invocationId,
     ...dispatchAdmission(input.connection, permit, observation),
     ...resultCapture(permit ?? readCapture, observation),
   };
+}
+
+/**
+ * The result goes to the client now: only from here, and only for a successful result, may its use
+ * be recorded. A structured error result (a managed host's refusal) drops the call's receipts.
+ */
+function settleReceipts(receipts: (() => void)[], result: CallToolResult): void {
+  const delivered = receipts.splice(0);
+  if (result.isError === true) return;
+  for (const receipt of delivered) receipt();
 }
 
 async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
@@ -305,8 +320,16 @@ async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
   const observation: RelayObservation = {
     dispatched: input.mutation && permit?.dispatch === undefined,
   };
+  const receipts: (() => void)[] = [];
   try {
-    const invocation = relayInvocationContext(input, context, permit, readCapture, observation);
+    const invocation = relayInvocationContext(
+      input,
+      context,
+      permit,
+      readCapture,
+      observation,
+      receipts,
+    );
     const result = await input.connection.call(input.name, input.argumentsValue, invocation);
     if (!isCallToolResult(result)) throw new ManagedMcpError("protocol-error");
     assertRetainedResult(result, observation);
@@ -318,6 +341,7 @@ async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
     }
     permit?.acknowledge();
     assertCurrent(context, input.active, invocation.signal);
+    settleReceipts(receipts, result);
     return result;
   } catch (error) {
     const { reason, effect } = failureOf(error);

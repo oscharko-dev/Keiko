@@ -134,8 +134,8 @@ before you change that area.
   workspace zoom sits in the header; no "New window" button or launcher palette; windows open from
   the left rail (New chat, Files, then the histories).
 - **Parallel sessions (2026-12-12):** up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and
-  Coding Workbenches are open at once, each Workbench an independent per-slot copy of the run stack;
-  a limit reached shows a notice, never a silent refusal (ADR-0137, ADR-0187).
+  Coding Workbenches are open at once. Each Coding run owns its workspace binding and runtime
+  authority. Reaching the limit shows a notice (ADR-0137, ADR-0187).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
@@ -329,6 +329,12 @@ layer, a memory subsystem, a connector layer, a workflow engine, and a design-sy
   connector, workflow, or UI subsystem when an existing one can be shaped for the need.
 - If existing code is close but not quite right, refactoring it is preferred over a second copy.
 - New surface area is justified only by a documented capability gap in the linked issue.
+
+- **UI follows the design system.** Before you build or restyle UI, read the surface's page in
+  [`design-system/`](design-system/index.html) and the rules in
+  [`docs/design-system/design-agent.md`](docs/design-system/design-agent.md); route design
+  questions to the design agent (`.claude/agents/design-system.md`). A UI change the page does not
+  cover updates the page in the same pull request.
 
 ---
 

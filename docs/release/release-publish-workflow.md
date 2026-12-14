@@ -217,10 +217,10 @@ is the only promotion path and preserves the current complete install on failure
 Sidecar execution authority is owned by the Coding Workbench runtime manager under ADR-0124: the
 manager launches only manifest-verified sidecar payloads from the attested managed install root.
 
-The schema-v2 OpenCode approval binds version `2.4.2` to commit
-`fc31a485317970bcf6be7b431a9830aaef875731` and HTTP/SSE compatibility to the raw bytes of
+The schema-v2 OpenCode approval binds version `2.5.1` to commit
+`d98c6c183c72d0f9aa66108721b2a27c04936df2` and HTTP/SSE compatibility to the raw bytes of
 `packages/protocol/openapi.json` at that commit (SHA-256
-`ad2b140ce534035fb7f36ac516c443b69cc453512d9ab1c4fc388499af5ca376`). Reformatted JSON does not
+`c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24`). Reformatted JSON does not
 satisfy this provenance. Codex is not an approved payload or support claim: pending redistribution
 or subscription-auth approval yields `redistribution-unapproved`, with no global-install fallback.
 
@@ -329,7 +329,12 @@ separate `receipt.json`. It checks the package name, version, architecture, nine
 original six plus the pinned ripgrep executable, its MIT text and its component SBOM; ten on
 Windows, which adds `runtime/native/keiko-runtime-supervisor.exe`), executable permissions (macOS
 only: a Windows package carries none), helper, supervisor, OpenCode and ripgrep bytes, licenses and
-SBOMs before sealing the artifacts.
+SBOMs before sealing the artifacts. A package signed for a newer OpenCode release (#4679,
+[opencode-upgrade.md](../coding-runtime/opencode-upgrade.md)) carries
+`runtime/opencode-runtime-approval.json` as its one extra file; `--pack` and `--verify` then run
+the shipping build's own admission (`judgeNpmLaneRuntimePackage`) on it, take the OpenCode identity
+from the signed approval that held, keep every helper pin compiled, and record the signing key as
+`signedApproval.keyId` in the receipt. An approval that does not hold refuses the candidate.
 It verifies the actual archive's ordinary-file inventory, permissions and bounded file bodies
 without extracting files into the filesystem. Changing both a tarball and its receipt's integrity
 cannot authorize unapproved bytes. The artifact directory must be empty; prepared candidates are

@@ -286,6 +286,8 @@ function historyBody(fixture: GitFixture): unknown {
   };
 }
 
+const PULL_TARGET = "a".repeat(64);
+
 function syncPreviewBody(
   operation: "fetch" | "pull",
   fixture: GitFixture,
@@ -313,6 +315,7 @@ function syncPreviewBody(
     hasUpstream: summary.upstream !== undefined,
     dirty: false,
     executable: true,
+    ...(operation === "pull" ? { pullTarget: PULL_TARGET } : {}),
   };
 }
 
@@ -691,6 +694,11 @@ async function verifyHistoryAndPullEvidence(
     schemaVersion: "1",
     projectId: fixture.browserProjectPath,
     remote: "origin",
+  });
+  expect(calls.syncExecutes.at(-1)).toMatchObject({
+    projectId: fixture.browserProjectPath,
+    remote: "origin",
+    pullTarget: PULL_TARGET,
   });
 
   await expectEvidenceSurfaceIsPathFree(gitWindow, fixture);

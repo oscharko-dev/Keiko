@@ -477,6 +477,10 @@ export const EN_MESSAGES = {
     "The Jira connection changed after this chat chose its Jira Pod. Choose the Jira Pod again.",
   "chat.error.jiraPodConnectionChanged.remediation":
     "Open the Connectors menu above the conversation and switch the Jira Pod on again, then send your message again.",
+  "chat.error.jiraPodUnsupportedVersion.title": "This Jira release is not supported",
+  "chat.error.jiraPodUnsupportedVersion.message":
+    "The Jira Pod runs a release Keiko cannot work with: Keiko requires Jira Data Center 10.3.0 or later.",
+  "chat.error.jiraPodUnsupportedVersion.remediation": "Upgrade Jira, or choose another Jira Pod.",
   "chat.error.gatewayTimeout.title": "Model gateway did not answer in time",
   "chat.error.gatewayTimeout.message":
     "The model gateway did not complete the request within Keiko's wait limit. Keiko keeps waiting for minutes on a slow gateway, so this usually means the gateway or the model stalled — not that the request was too large.",
