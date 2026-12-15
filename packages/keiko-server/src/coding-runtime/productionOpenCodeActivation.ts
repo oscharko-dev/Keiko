@@ -22,7 +22,7 @@ import {
 
 import { codingSidecarDisabledByPolicy } from "../coding-sidecar-gateway.js";
 import type { OpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
-import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { newCorrelationId, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerDiagnosticSink } from "../diagnostics-log.js";
 import type { ServerLogSink } from "../observability/index.js";
 import { loadMcpServerRegistry } from "../mcp/mcpServerRegistry.js";
@@ -570,11 +570,15 @@ export function createSharedOpenCodeRuntimeDiscovery(): OpenCodeRuntimeDiscovery
 }
 
 function resolveRuntime(input: RuntimeDiscoveryHost): ResolvedRuntime {
+  const activityLog = input.activityLog ?? processServerLogSink();
+  const correlationId = newCorrelationId();
   const host = {
     env: input.env,
     platform: input.platform,
     arch: input.arch,
     diagnostics: input.diagnostics,
+    activityLog,
+    correlationId,
   };
   const found = discoverRuntimeLane(host);
   if (found?.lane === "packaged") {
@@ -587,14 +591,9 @@ function resolveRuntime(input: RuntimeDiscoveryHost): ResolvedRuntime {
   if (found !== undefined && found.lane !== "packaged-refused") {
     // The trusted dev launcher's checkout selection (refusal included) outranks an optional npm
     // dependency left from a released installation; a normal npm install keeps its own outcome.
-    recordDevLaneDiscovery(
-      input.activityLog ?? processServerLogSink(),
-      found.discovery,
-      found.lane,
-    );
+    recordDevLaneDiscovery(activityLog, found.discovery, found.lane, correlationId);
     return devLaneRuntime(found.discovery);
   }
-  const activityLog = input.activityLog ?? processServerLogSink();
   const unavailableReason = unqualifiedInstallReason(host);
   recordUnqualifiedInstall(activityLog, unavailableReason);
   return { unavailableReason };
@@ -630,13 +629,14 @@ function recordDevLaneDiscovery(
   activityLog: ServerLogSink,
   discovery: DevLaneOpenCodeDiscovery,
   lane: DevLaneName,
+  correlationId: string,
 ): void {
   if (discovery.outcome === "inactive") return;
   if (discovery.outcome === "activated") {
     activityLog.write(
       activityLogEvent(
         CODING_RUNTIME_DEV_LANE_ACTIVATED_OPERATION,
-        { correlationId: UNKNOWN_CORRELATION_ID },
+        { correlationId },
         {
           lane: discovery.runtime.lane,
           target: discovery.runtime.target,
@@ -657,7 +657,7 @@ function recordDevLaneDiscovery(
       CODING_RUNTIME_DEV_LANE_REFUSED_OPERATION,
       {
         level: "warn",
-        correlationId: UNKNOWN_CORRELATION_ID,
+        correlationId,
         errorKind: devLaneRefusalErrorKind(discovery.reason),
       },
       { lane, reason: discovery.reason },

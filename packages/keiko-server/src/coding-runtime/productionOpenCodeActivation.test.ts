@@ -254,11 +254,13 @@ describe("production OpenCode activation", () => {
     );
 
     expect(result.unavailableReason).toBe("payload-missing");
+    const correlationId = activity[0]?.correlationId;
+    expect(correlationId).toMatch(/^[a-f0-9-]{36}$/u);
     expect(activity).toEqual([
       {
         category: "process",
         op: "coding-runtime.dev-lane.refused",
-        correlationId: UNKNOWN_CORRELATION_ID,
+        correlationId,
         level: "warn",
         errorKind: "unavailable",
         extra: {
@@ -274,7 +276,7 @@ describe("production OpenCode activation", () => {
       formatActivityLogProofLine(activity[0] ?? {}),
     );
     expect(refusedProof).toMatchObject({
-      correlationId: UNKNOWN_CORRELATION_ID,
+      correlationId,
       lane: "dev-checkout",
       reason: "payload-missing",
     });
@@ -578,9 +580,9 @@ describe("production OpenCode activation", () => {
     expect(event).toMatchObject({
       category: "process",
       op: "coding-runtime.dev-lane.activated",
-      correlationId: UNKNOWN_CORRELATION_ID,
       extra: { lane: "dev-checkout", target: "windows-x64" },
     });
+    expect(event.correlationId).toMatch(/^[a-f0-9-]{36}$/u);
     expect(event.extra?.runtimeSupervisorSha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(event.extra?.secureReadByteCap).toBe(1_048_576);
     expect(event.extra?.secureReadHelperSha256).toMatch(/^[a-f0-9]{64}$/u);
@@ -589,7 +591,7 @@ describe("production OpenCode activation", () => {
       formatActivityLogProofLine(event),
     );
     expect(activatedProof).toMatchObject({
-      correlationId: UNKNOWN_CORRELATION_ID,
+      correlationId: event.correlationId,
       lane: "dev-checkout",
       target: "windows-x64",
       evidenceClass: "functional-not-platform-qualified",

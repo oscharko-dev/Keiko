@@ -232,6 +232,7 @@ export function discoverNpmLaneOpenCode(
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
   const log = input.activityLog ?? processServerLogSink();
+  const correlationId = input.correlationId ?? randomUUID();
   try {
     const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
     const judged = judgedInRankOrder(
@@ -242,7 +243,7 @@ export function discoverNpmLaneOpenCode(
             target,
             compiled: approval,
             log,
-            correlationId: input.correlationId,
+            correlationId,
             diagnostics: input.diagnostics,
             trustedKeys: input.runtimeApprovalTrustedKeys,
             retiredTrees: input.npmLaneRetiredTrees,
@@ -253,7 +254,7 @@ export function discoverNpmLaneOpenCode(
     );
     const selected = selectedNpmLanePackage(judged);
     if (selected === undefined) return { outcome: "inactive" };
-    settleSignedAdmissions(judged, selected, log, input.correlationId);
+    settleSignedAdmissions(judged, selected, { log, target, correlationId });
     return selected.discovery;
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
@@ -261,7 +262,7 @@ export function discoverNpmLaneOpenCode(
     emitServerDiagnostic(
       input.diagnostics,
       serverDiagnosticFromError({
-        correlationId: input.correlationId ?? randomUUID(),
+        correlationId,
         operation: "coding.runtime.discover",
         source: "coding.runtime.discovery",
         error,
@@ -634,9 +635,13 @@ function selectedNpmLanePackage(
 function settleSignedAdmissions(
   judged: readonly NpmLanePackageJudgement[],
   selected: NpmLanePackageJudgement,
-  log: ServerLogSink,
-  correlationId: string | undefined,
+  options: {
+    readonly log: ServerLogSink;
+    readonly target: DevLaneOpenCodeTarget;
+    readonly correlationId: string;
+  },
 ): void {
+  const { log, target, correlationId } = options;
   for (const candidate of judged) {
     if (candidate.signedPin === undefined) continue;
     settleSignedRuntimeAdmission({
@@ -646,7 +651,14 @@ function settleSignedAdmissions(
       verdict: signedVerdict(candidate, selected),
       ...(candidate.signedKeyId === undefined || candidate.approvalSha256 === undefined
         ? {}
-        : { approval: { keyId: candidate.signedKeyId, sha256: candidate.approvalSha256 } }),
+        : {
+            approval: {
+              keyId: candidate.signedKeyId,
+              sha256: candidate.approvalSha256,
+              target,
+              upstreamVersion: candidate.signedPin.version,
+            },
+          }),
     });
   }
 }

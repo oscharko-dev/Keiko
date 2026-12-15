@@ -19425,6 +19425,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         maxLength: 64,
       },
+      target: {
+        type: "string",
+        dataClass: "safe-platform-class",
+        required: false,
+        values: ["macos-arm64", "macos-x64", "windows-x64"],
+      },
+      upstreamVersion: {
+        type: "string",
+        dataClass: "safe-version",
+        required: false,
+        maxLength: 64,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
