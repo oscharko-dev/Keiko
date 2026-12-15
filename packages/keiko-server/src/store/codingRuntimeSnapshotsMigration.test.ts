@@ -394,7 +394,7 @@ describe("V97 native resource run causes (#4682)", () => {
 
     runMigrations(db);
 
-    // V98 appended `start_selection`, V99 `allowed_mode`, V100 `admitted_identities` and V101
+    // V98 appended `start_selection`, V99 `allowed_mode`, V100 `admitted_identities` and V102
     // `fresh_session_reason`: NULL on rows that predate them,
     // everything else unchanged.
     expect({ runs: runs(), indexes: indexes(), journal: journal() }).toEqual({

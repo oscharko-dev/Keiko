@@ -1197,7 +1197,7 @@ describe("stopCause persistence (schema v85)", () => {
 });
 
 // #4698 review: a run's fresh-session notice rides on its own row, so it outlives the process.
-describe("freshSessionReason persistence (schema v101)", () => {
+describe("freshSessionReason persistence (schema v102)", () => {
   it("keeps the reason across transitions and a new ledger view, and removes it with the run", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);

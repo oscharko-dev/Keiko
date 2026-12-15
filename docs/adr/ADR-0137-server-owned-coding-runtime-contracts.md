@@ -3752,7 +3752,7 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   `memory-provenance-unknown`; an entry retained before provenance existed counts as unknown).
   Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
   `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
-  context notice. Every `freshSessionReason` is written to the run's own snapshot row (V101
+  context notice. Every `freshSessionReason` is written to the run's own snapshot row (V102
   `fresh_session_reason`) only once the fresh session exists, so a run that fails or is cancelled
   before then announces nothing, and the notice survives a restart and leaves with the run. A follow-up inside a session that is still running is not re-seeded; the check
   applies where a session is continued. So a Forget never promises more than holds: the

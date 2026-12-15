@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 101;
+export const SCHEMA_VERSION = 102;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3855,6 +3855,14 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 101,
+    // #4698 review: a person's named Forget is kept for the learning pass whatever the memory switch
+    // said when they wrote it, so the pass can erase a pending fact it names before storing it. Rows
+    // written before keep 0; an earlier forget still reaches what is pending through its own mark.
+    sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_erasure INTEGER NOT NULL DEFAULT 0
+      CHECK (memory_learning_erasure IN (0, 1));`,
+  },
+  {
+    version: 102,
     // #4698 review: why a run that asked to continue its task's session works in a fresh one,
     // written only once that fresh session exists, so the notice survives a restart and stays with
     // the run's own row. Rows written before stay NULL.

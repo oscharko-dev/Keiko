@@ -107,6 +107,8 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   "memory_learning_source",
   // V94 keeps a single bit for whether the pending mark may still be learned.
   "memory_learning_suppressed",
+  // V101 keeps a single bit for whether the message is a Forget the pass applies (#4698).
+  "memory_learning_erasure",
 ]);
 
 // V44 retains private per-chat composer text and its CAS revision, without provider metadata.
@@ -126,7 +128,7 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   // and a SHA-256 of the bound Jira Pod's credential identity (#4698). Names and digests only, never
   // an endpoint, header, account or credential.
   "admitted_identities",
-  // V101: why a run works in a fresh session instead of its task's earlier one (#4698). A closed
+  // V102: why a run works in a fresh session instead of its task's earlier one (#4698). A closed
   // class name only.
   "fresh_session_reason",
   // V96: immutable opaque workspace reference accepted when the run started.

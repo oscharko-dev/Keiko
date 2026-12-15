@@ -69,10 +69,14 @@ affected candidate. The cancelled turn stays pending for the next pass.
 - **Failed**: other extraction errors are recorded as body-free diagnostics and retried. After three
   attempts the turn is skipped so it cannot hold the Chat back.
 
-A forget the pass reaches in Chat order ("Vergiss, dass …") is applied again to the facts the pass
-has just learned from the same Chat's earlier messages, which were still pending when the person
-asked. A forget that refers to the previous message ("Vergiss das") leaves its tombstone at message
-time, which keeps that message from being learned.
+A forget that names a fact ("Vergiss, dass …") is noted for the pass whatever the switch said when
+the person wrote it: an invalid `KEIKO_MEMORY` value, memory off or a Chat that opted out only keep
+it out of learning (#4698). While it waits, a fact learned from the same Chat's earlier pending
+messages that the forget names is never stored, so it is never shown on its way to being erased.
+A forget noted before #4698 carries no such note: the pass reaches it in Chat order and applies it
+again to the facts it has just learned from the same Chat's earlier messages. A forget that refers
+to the previous message ("Vergiss das") leaves its tombstone at message time, which keeps that
+message from being learned.
 
 An edited message is a new turn: Chat messages are not edited in place, so the edit is learned as
 the person's later words and the ordinary supersession rules (ADR-0146 D4c) decide whether it

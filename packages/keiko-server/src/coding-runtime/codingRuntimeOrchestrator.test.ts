@@ -368,7 +368,7 @@ interface FixtureOptions {
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly claimContinuingTask?: CodingRunAdmission["claim"] | undefined;
   readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
-  // The fresh-session reasons the run rows hold (V101); one map, so a test can share it with its
+  // The fresh-session reasons the run rows hold (V102); one map, so a test can share it with its
   // continuity service the way the server shares the snapshot store.
   readonly freshSessionReasons?: Map<string, CodingWorkbenchFreshSessionReason> | undefined;
   // The server has no active workspace: its pointer was invalidated (a repository deleted and
@@ -516,7 +516,7 @@ function fixtureLaunchResolver(prepareLaunch: CodingRuntimeLaunchResolver["prepa
   };
 }
 
-/** The V101 fresh-session reasons of the fixture's rows, like the production store's own column. */
+/** The V102 fresh-session reasons of the fixture's rows, like the production store's own column. */
 function freshReasonStore(
   rows: ReadonlyMap<string, CodingRuntimeSnapshot>,
   reasons = new Map<string, CodingWorkbenchFreshSessionReason>(),
