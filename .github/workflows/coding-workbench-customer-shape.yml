@@ -27,12 +27,21 @@ on:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
         type: boolean
         default: false
+      npm_runtime_candidate:
+        description: "Qualify this reviewed npm runtime version in a temporary candidate before selecting it"
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      qualify_npm_runtime:
+        type: boolean
+        required: true
 
 permissions: {}
 
 jobs:
   published-install:
-    if: github.event_name == 'workflow_dispatch' && inputs.published_install
+    if: github.event_name == 'workflow_dispatch' && inputs.published_install && !inputs.qualify_npm_runtime
     name: Published package on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -93,6 +102,7 @@ jobs:
           } finally { Pop-Location }
   qualify:
     name: Qualify staged Coding Workbench on macOS 15
+    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -136,6 +146,7 @@ jobs:
     # Seatbelt boundary and the repository credential relay (ADR-0184). A wrong login never passes.
     # #4519: the whole acceptance task runs as a standard account the job creates.
     name: Coding acceptance with a password-protected repository on macOS 15
+    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -201,3 +212,98 @@ jobs:
           npx vitest run packages/keiko-server/src/coding-runtime/nativeRepositoryRelay.clients.test.ts \
             --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/relay-clients.json"
           node scripts/check-vitest-report-ran.mjs "$RUNNER_TEMP/relay-clients.json"
+
+  qualify-npm-runtime:
+    name: Qualify fresh npm runtime admission on ${{ matrix.target }}
+    if: ${{ inputs.qualify_npm_runtime || inputs.npm_runtime_candidate }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: macos-arm64
+            platform: darwin
+            arch: arm64
+          - runner: macos-15-intel
+            target: macos-x64
+            platform: darwin
+            arch: x64
+          - runner: windows-2025
+            target: windows-x64
+            platform: win32
+            arch: x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify the exact checkout, native hardware and toolchain
+        shell: pwsh
+        env:
+          EXPECTED_PLATFORM: ${{ matrix.platform }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -or $sha -ne $env:GITHUB_SHA) { throw 'Unexpected candidate checkout' }
+          node scripts/check-runtime-toolchain.mjs --exact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((node -p process.platform) -ne $env:EXPECTED_PLATFORM -or (node -p process.arch) -ne $env:EXPECTED_ARCH) {
+            throw 'Unexpected Node platform or architecture'
+          }
+          if ($IsMacOS) {
+            $brand = sysctl -n machdep.cpu.brand_string
+            if ($env:EXPECTED_ARCH -eq 'x64' -and ((uname -m) -ne 'x86_64' -or $brand -notmatch 'Intel')) { throw 'Expected an Intel Mac' }
+            if ($env:EXPECTED_ARCH -eq 'arm64' -and ((uname -m) -ne 'arm64' -or $brand -notmatch 'Apple')) { throw 'Expected an Apple silicon Mac' }
+          } elseif ((Get-CimInstance Win32_Processor).Architecture -ne 9) {
+            throw 'Expected native Windows x64'
+          }
+      - name: Prepare temporary runtime selection
+        if: ${{ inputs.npm_runtime_candidate }}
+        shell: pwsh
+        env:
+          NPM_RUNTIME_CANDIDATE: ${{ inputs.npm_runtime_candidate }}
+        run: |
+          @'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "./scripts/lib/coding-runtime-releases.mjs";
+          import { requiredPlatformRuntimePackageNames } from "./scripts/release-workspace-policy.mjs";
+          const version = process.env.NPM_RUNTIME_CANDIDATE;
+          const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+          const names = new Set(reviewedRelease(JSON.parse(readFileSync(CODING_RUNTIME_RELEASES_FILE, "utf8")), version).map((runtime) => runtime.name));
+          for (const name of requiredPlatformRuntimePackageNames) {
+            if (!names.has(name)) throw new Error("the candidate runtime release does not carry every required target");
+            manifest.optionalDependencies[name] = version;
+          }
+          writeFileSync("package.json", JSON.stringify(manifest, null, 2) + "\n");
+          '@ | node --input-type=module
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm install --package-lock-only --include=optional --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Build the unpublished root package
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run prepare:bin
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:ui
+      - name: Install and admit the npm runtime from the reviewed registry artifact
+        shell: pwsh
+        env:
+          RUNTIME_TARGET: ${{ matrix.target }}
+        run: node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-target $env:RUNTIME_TARGET (Join-Path $env:RUNNER_TEMP "npm-runtime-receipt.json")
+      - name: Retain the identity and admission evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-runtime-qualification-${{ matrix.target }}
+          path: ${{ runner.temp }}/npm-runtime-receipt.json
+          if-no-files-found: error

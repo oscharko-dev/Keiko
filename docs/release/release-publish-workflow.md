@@ -446,8 +446,8 @@ The `relay-confinement` job built it from `27cc4f19f` in CI run 49596134207, art
 The secure-read helper, patched step Node.js, ripgrep and both macOS runtime payloads retain their
 approved bytes. Two independent candidate preparations produced byte-identical tarballs and receipts
 for every target. The release owner publishes 1.1.11 on npm from `dev` after #4698 merges. The manifest
-and lockfile selection then follows in #4707 after npm reports the registered integrity. Until that
-follow-up, the root `optionalDependencies` keep 1.1.9 and the release gate
+and lockfile selection then follows in #4707 after the three native fresh-install and
+runtime-admission checks pass. Until that follow-up, the root `optionalDependencies` keep 1.1.9 and the release gate
 `selectedCodingRuntimeFailures` blocks a product release.
 
 Run the trusted publisher as an allowlisted release owner:
@@ -456,9 +456,31 @@ Run the trusted publisher as an allowlisted release owner:
 gh workflow run coding-runtime-publish.yml --repo oscharko-dev/Keiko --ref dev -f version=1.1.11
 ```
 
-This command supersedes the 1.1.10 publication handoff in #4698. Verify all three npm
-`dist.integrity` values against the release register before selecting 1.1.11 in the manifest and
-lockfile.
+This command supersedes the 1.1.10 publication handoff in #4698. After it succeeds, verify all three
+npm `dist.integrity` values against the release register. Run the native qualification with the
+release candidate's Git ref in `CANDIDATE_REF` before committing its manifest and lockfile selection.
+
+```sh
+gh workflow run coding-workbench-customer-shape.yml --repo oscharko-dev/Keiko \
+  --ref "$CANDIDATE_REF" -f npm_runtime_candidate=1.1.11
+```
+
+The workflow sets the candidate pins and resolves its lockfile in a temporary checkout. Each native
+runner (macOS arm64, Intel macOS and Windows x64) packs the unpublished root, installs it with npm
+against the public registry, and requires the verified npm runtime to admit and complete a synthetic
+Coding Workbench run. Download the three receipts once the qualification run finishes successfully.
+
+```sh
+gh run download "$QUALIFICATION_RUN_ID" --repo oscharko-dev/Keiko \
+  --pattern 'npm-runtime-qualification-*'
+```
+
+Record the run with the three target receipts in #4707. Each receipt names the candidate commit,
+manifest and lockfile digests, the packed root digest, the target, and that target's exact 1.1.11
+package identity, registry integrity, and successful admission. Select the verified candidate pins
+only once every receipt agrees with the release register and the candidate inputs. The tagged
+product publish workflow independently requires the same native matrix on the exact release
+checkout before the publish job can access release credentials.
 
 _Reproducing the pinned bytes._ The reviewed 1.1.7 candidate has 10 files, every file mode 0644
 (`--pack` fixes the modes of a `windows-x64` package by target, so a POSIX host cannot change the

@@ -141,6 +141,7 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
       "authorize",
       "qualify-customer-shape",
       "native-boundary",
+      "qualify-npm-runtime",
     ]);
   });
 });

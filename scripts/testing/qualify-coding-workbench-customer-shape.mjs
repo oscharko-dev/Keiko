@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -11,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -20,6 +22,7 @@ import { encodeCodingAppSessionPairingFragment } from "../../packages/keiko-cont
 import { mintLauncherPairingAttestation } from "../../packages/keiko-server/dist/index.js";
 import {
   installIntoWithYarn,
+  packRoot,
   persistentVendorSeedDir,
   seedThenPack,
   seedVendoredRegistry,
@@ -35,6 +38,8 @@ import {
 } from "../lib/customer-shape-litellm-twin.mjs";
 import {
   activityLogLines,
+  assertNpmRuntimeAdmission,
+  assertNpmRuntimeReadiness,
   completedTurnEvidence,
   completedToolRoundTripEvidence,
   customerShapeChooserClass,
@@ -46,7 +51,20 @@ import {
   customerShapeSupportTimelineEvidence,
   customerShapeWorkbenchFolderFacts,
   linkedFailureEvidence,
+  npmRuntimeCandidateIdentity,
+  npmRuntimeInstalledPath,
 } from "../lib/customer-shape-evidence.mjs";
+import { CODING_RUNTIME_RELEASES_FILE } from "../lib/coding-runtime-releases.mjs";
+import { sha256 } from "../lib/digest.mjs";
+import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { hostNpmInvocation } from "../lib/host-npm-invocation.mjs";
+import { platformRuntimePackages } from "../release-workspace-policy.mjs";
+import {
+  openApiSession,
+  selectLabCheckout,
+  stopUnfinishedRun,
+} from "./coding-workbench-lab/lab-common.mjs";
+import { startRun as startApiRun, watchRun } from "./coding-workbench-lab/wb-run.mjs";
 
 const CSRF = { "X-Keiko-CSRF": "1" };
 const TURN_TIMEOUT_MS = 120_000;
@@ -100,11 +118,23 @@ function createRepository(root, remote) {
   run("git", ["remote", "add", "origin", remote], { cwd: root });
 }
 
-function lifecycle(project, stateDir, port, configPath, pairingSecret) {
+function lifecycle(
+  project,
+  stateDir,
+  port,
+  configPath,
+  pairingSecret,
+  { npmRuntime = false } = {},
+) {
   const bin = join(project, "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js");
   const args = ["--host", "127.0.0.1", "--port", String(port), "--state-dir", stateDir];
+  const inherited = npmRuntime
+    ? Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("KEIKO_")),
+      )
+    : process.env;
   const env = {
-    ...process.env,
+    ...inherited,
     KEIKO_OS_KEYCHAIN: "off",
     KEIKO_CONFIG_FILE: configPath,
     KEIKO_DEFAULT_API_KEY: CUSTOMER_SHAPE_API_KEY,
@@ -112,7 +142,7 @@ function lifecycle(project, stateDir, port, configPath, pairingSecret) {
     KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
     // OpenCode's glob and grep need ripgrep and the installed tree carries none (#3897): hand the
     // runtime the provisioned, digest-verified executable instead of letting it try to download.
-    ...customerShapeRipgrepEnvironment(),
+    ...(npmRuntime ? {} : customerShapeRipgrepEnvironment()),
   };
   return (action) =>
     run(process.execPath, [bin, action, ...args, ...(action === "start" ? ["--no-open"] : [])], {
@@ -759,6 +789,176 @@ async function main() {
   }
 }
 
-// Fail before the expensive pack and install when the pinned ripgrep is not provisioned.
-customerShapeRipgrepEnvironment();
-await main();
+function installCandidateWithNpm(project, artifact, runtime) {
+  const archive = readFileSync(artifact.tarballPath);
+  const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
+  const npm = hostNpmInvocation(resolveHostExecutable("npm"));
+  run(
+    npm.command,
+    [
+      ...npm.args,
+      "install",
+      artifact.tarballPath,
+      "--include=optional",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--registry=https://registry.npmjs.org/",
+      "--cache",
+      join(project, "npm-cache"),
+    ],
+    { cwd: project, timeout: 600_000 },
+  );
+  const installedPath = npmRuntimeInstalledPath({
+    lockfile: readJson(join(project, "package-lock.json")),
+    product: artifact.manifest,
+    productIntegrity: integrity,
+    runtime,
+  });
+  const manifestPath = join(project, installedPath, "package.json");
+  const installed = readJson(manifestPath);
+  if (installed.name !== runtime.name || installed.version !== runtime.version) {
+    throw new Error("npm did not install the verified runtime package");
+  }
+  assertUniqueRuntimeLookup(project, artifact.manifest.name, runtime.name, manifestPath);
+  return sha256(archive);
+}
+
+function assertUniqueRuntimeLookup(project, productName, runtimeName, manifestPath) {
+  const require = createRequire(join(project, "node_modules", productName, "package.json"));
+  const matches = new Set(
+    (require.resolve.paths(runtimeName) ?? [])
+      .map((directory) => join(directory, runtimeName, "package.json"))
+      .filter((path) => existsSync(path))
+      .map((path) => realpathSync(path)),
+  );
+  if (matches.size !== 1 || !matches.has(realpathSync(manifestPath))) {
+    throw new Error("the installed Keiko could discover a different npm runtime package");
+  }
+}
+
+function readJson(path) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+async function admitNpmRuntime(port, pairingSecret, repository, runtime) {
+  const session = await openApiSession(`http://127.0.0.1:${port}`, {
+    KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
+  });
+  const mode = "supervised-coding";
+  const ready = await session.request(
+    "GET",
+    `/api/coding-workbench/runtime/readiness?requestedMode=${mode}`,
+  );
+  assertNpmRuntimeReadiness(ready, runtime.opencodeVersion);
+  const activated = await session.request(
+    "POST",
+    "/api/gateway/readiness",
+    { modelId: CUSTOMER_SHAPE_MODEL },
+    { timeoutMs: 30_000 },
+  );
+  if (activated.status >= 300) throw new Error("the synthetic model did not activate");
+  const post = (path, body) => session.request("POST", path, body);
+  await selectLabCheckout(post, repository, "main");
+  const runId = await startApiRun(session, {
+    repository,
+    text: "Reply briefly without using a tool or changing any file.",
+    mode: { id: mode, label: "Supervised workspace" },
+    model: CUSTOMER_SHAPE_MODEL,
+  });
+  if (typeof runId !== "string" || runId.length === 0) {
+    throw new Error("the installed runtime returned no run id");
+  }
+  const snapshot = await watchRun(session, runId, {
+    approve: "none",
+    deadline: Date.now() + TURN_TIMEOUT_MS,
+  });
+  await stopUnfinishedRun(post, runId, snapshot);
+  if (snapshot?.state !== "succeeded") throw new Error("the installed runtime did not succeed");
+  return runId;
+}
+
+async function qualifyNpmInstall(project, stateDir, target, runtime) {
+  const config = join(project, "gateway.json");
+  const port = await reservePort();
+  const pairingSecret = randomBytes(32).toString("hex");
+  const cli = lifecycle(project, stateDir, port, config, pairingSecret, { npmRuntime: true });
+  const twin = await startCustomerShapeLiteLlmTwin();
+  let started = false;
+  try {
+    writeCustomerShapeGatewayConfig(config, twin.baseUrl);
+    const repository = join(project, "synthetic-repository");
+    createRepository(repository, "https://code.example.invalid/team/synthetic.git");
+    cli("start");
+    started = true;
+    const runId = await admitNpmRuntime(port, pairingSecret, realpathSync(repository), runtime);
+    cli("stop");
+    started = false;
+    assertNpmRuntimeAdmission(activityLogLines(stateDir), target, runId);
+  } finally {
+    try {
+      if (started) cli("stop");
+    } finally {
+      await twin.close();
+    }
+  }
+}
+
+async function qualifyNpmRuntime(target, receiptPath) {
+  const platform = platformRuntimePackages[target];
+  if (platform?.os !== process.platform || platform?.cpu !== process.arch) {
+    throw new Error("the Node runtime does not match the qualification target");
+  }
+  const runtime = npmRuntimeCandidateIdentity({
+    target,
+    manifest: readJson("package.json"),
+    lockfile: readJson("package-lock.json"),
+    register: readJson(CODING_RUNTIME_RELEASES_FILE),
+  });
+  const commit = run("git", ["rev-parse", "HEAD"]).trim();
+  const scratch = realpathSync(mkdtempSync(join(homedir(), ".keiko-npm-runtime-")));
+  let artifact;
+  try {
+    const project = join(scratch, "consumer");
+    mkdirSync(project);
+    writeFileSync(
+      join(project, "package.json"),
+      '{"name":"keiko-npm-qualification","private":true}',
+    );
+    process.env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS = "1";
+    artifact = packRoot();
+    const productSha256 = installCandidateWithNpm(project, artifact, runtime);
+    await qualifyNpmInstall(project, join(scratch, "state"), target, runtime);
+    const receipt = {
+      schemaVersion: 1,
+      kind: "keiko-npm-runtime-qualification",
+      commit,
+      target,
+      platform: process.platform,
+      architecture: process.arch,
+      nodeVersion: process.versions.node,
+      manifestSha256: sha256(readFileSync("package.json")),
+      lockfileSha256: sha256(readFileSync("package-lock.json")),
+      productSha256,
+      runtime,
+      admission: "succeeded",
+    };
+    writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
+  } finally {
+    artifact?.cleanup();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const [mode, target, receiptPath] = process.argv.slice(2);
+if (mode === "--npm-runtime-target" && target !== undefined && receiptPath !== undefined) {
+  await qualifyNpmRuntime(target, receiptPath);
+} else if (mode === undefined) {
+  // Fail before packing when the earlier qualification's ripgrep is not provisioned.
+  customerShapeRipgrepEnvironment();
+  await main();
+} else {
+  throw new Error(
+    "usage: qualify-coding-workbench-customer-shape [--npm-runtime-target TARGET FILE]",
+  );
+}

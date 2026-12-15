@@ -11,6 +11,8 @@ import {
   DIAGNOSTIC_SUFFICIENCY_REASONS,
   diagnosticSufficiencyStatus,
 } from "../../packages/keiko-contracts/dist/observability.js";
+import { reviewedRelease } from "./coding-runtime-releases.mjs";
+import { platformRuntimePackageName } from "../release-workspace-policy.mjs";
 
 // The release failure report is printed to public CI logs. Only reviewed closed values may cross
 // that boundary; a future producer that changes its vocabulary is redacted until reviewed here.
@@ -566,4 +568,103 @@ export function activityLogLines(
       const segment = readListedSegment(logs, file, readText);
       return segment === undefined ? [] : parseSegmentLines(segment);
     });
+}
+
+const NPM_REGISTRY = "https://registry.npmjs.org";
+
+function assertRuntimeLockEntry(record, runtime) {
+  const filename = `${runtime.name.split("/").at(-1)}-${runtime.version}.tgz`;
+  if (
+    record?.version !== runtime.version ||
+    record?.integrity !== runtime.integrity ||
+    record?.resolved !== `${NPM_REGISTRY}/${runtime.name}/-/${filename}`
+  ) {
+    throw new Error("npm runtime lock entry does not match the reviewed registry artifact");
+  }
+}
+
+/** Match the candidate's declared and locked runtime to the exact reviewed registry artifact. */
+export function npmRuntimeCandidateIdentity({ target, manifest, lockfile, register }) {
+  const name = platformRuntimePackageName(target);
+  const version = manifest.optionalDependencies?.[name];
+  if (
+    typeof version !== "string" ||
+    lockfile.packages?.[""]?.optionalDependencies?.[name] !== version
+  ) {
+    throw new Error("the candidate manifest and lockfile do not select the same npm runtime");
+  }
+  const approved = reviewedRelease(register, version).find((entry) => entry.target === target);
+  if (approved?.name !== name || approved.provenance !== "compiled") {
+    throw new Error("the candidate does not select a reviewed compiled npm target");
+  }
+  const runtime = {
+    name,
+    version,
+    integrity: approved.integrity,
+    opencodeVersion: approved.opencodeVersion,
+  };
+  assertRuntimeLockEntry(lockfile.packages[`node_modules/${name}`], runtime);
+  return runtime;
+}
+
+/** Find the one npm-resolved runtime in the fresh consumer of the exact staged root tarball. */
+export function npmRuntimeInstalledPath({ lockfile, product, productIntegrity, runtime }) {
+  const productPath = `node_modules/${product.name}`;
+  const installedProduct = lockfile.packages?.[productPath];
+  if (
+    installedProduct?.version !== product.version ||
+    installedProduct?.integrity !== productIntegrity ||
+    installedProduct?.optionalDependencies?.[runtime.name] !== runtime.version
+  ) {
+    throw new Error("npm did not install the staged Keiko tarball with its runtime selection");
+  }
+  const runtimePath = `node_modules/${runtime.name}`;
+  const candidates = [runtimePath, `${productPath}/${runtimePath}`].filter(
+    (path) => lockfile.packages[path] !== undefined,
+  );
+  if (candidates.length !== 1) throw new Error("expected exactly one installed npm runtime");
+  const [path] = candidates;
+  assertRuntimeLockEntry(lockfile.packages[path], runtime);
+  return path;
+}
+
+/** Prove installed-lane activation and a successful, terminal run in the same fresh server. */
+export function assertNpmRuntimeAdmission(lines, target, runId) {
+  const activated = lines.find(
+    (line) =>
+      line.op === "coding-runtime.dev-lane.activated" &&
+      line.extra?.lane === "npm-runtime-package" &&
+      line.extra?.target === target &&
+      line.extra?.evidenceClass === "functional-not-platform-qualified",
+  );
+  const settled = lines.some((line) => {
+    const fields = line.extra ?? {};
+    return (
+      line.op === "coding-runtime.run.settled" &&
+      line.instanceId === activated?.instanceId &&
+      line.correlationId === runId &&
+      fields.runtimeSource === "keiko-sidecar" &&
+      fields.modelSource === "keiko-model-gateway" &&
+      fields.state === "succeeded" &&
+      fields.terminal === true
+    );
+  });
+  if (activated === undefined || typeof activated.instanceId !== "string" || !settled) {
+    throw new Error("the installed npm runtime did not produce native activation and run evidence");
+  }
+}
+
+/** The installed server must name the verified runtime and its pinned OpenCode version. */
+export function assertNpmRuntimeReadiness(response, opencodeVersion) {
+  const { runtimeVersion, runtimeAvailable, runtimeEvidenceClass } = response.json;
+  if (
+    response.status !== 200 ||
+    runtimeAvailable !== true ||
+    runtimeEvidenceClass !== "functional-not-platform-qualified" ||
+    runtimeVersion?.origin !== "npm-runtime-package" ||
+    runtimeVersion?.opencode !== opencodeVersion ||
+    runtimeVersion?.pinned !== opencodeVersion
+  ) {
+    throw new Error("the installed runtime was not ready under the reviewed OpenCode version");
+  }
 }

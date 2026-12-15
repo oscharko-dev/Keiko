@@ -99,10 +99,15 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
     expect(JSON.stringify(authorize)).not.toMatch(/secrets\./u);
   });
 
-  it("starts the publish only after authorization and macOS qualification succeeded", () => {
-    expect(publish.needs).toStrictEqual(["authorize", "qualify-customer-shape", "native-boundary"]);
+  it("starts the publish only after authorization and all native qualifications succeeded", () => {
+    expect(publish.needs).toStrictEqual([
+      "authorize",
+      "qualify-customer-shape",
+      "native-boundary",
+      "qualify-npm-runtime",
+    ]);
     expect(normalized(publish.if)).toBe(
-      "${{ !cancelled() && needs.authorize.result == 'success' && needs.qualify-customer-shape.result == 'success' && needs.native-boundary.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
+      "${{ !cancelled() && needs.authorize.result == 'success' && needs.qualify-customer-shape.result == 'success' && needs.native-boundary.result == 'success' && needs.qualify-npm-runtime.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
     );
     expect(impliedSuccessTraps(release)).toStrictEqual([]);
   });

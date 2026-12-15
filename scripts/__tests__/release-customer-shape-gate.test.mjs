@@ -2,6 +2,17 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
+import {
+  assertNpmRuntimeAdmission,
+  assertNpmRuntimeReadiness,
+  npmRuntimeCandidateIdentity,
+  npmRuntimeInstalledPath,
+} from "../lib/customer-shape-evidence.mjs";
+import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "../lib/coding-runtime-releases.mjs";
+import {
+  platformRuntimePackageName,
+  requiredPlatformRuntimePackageNames,
+} from "../release-workspace-policy.mjs";
 
 const workflowPath = resolve(
   import.meta.dirname,
@@ -30,6 +41,138 @@ const qualifierPath = resolve(
   "qualify-coding-workbench-customer-shape.mjs",
 );
 const qualifier = readFileSync(qualifierPath, "utf8");
+
+const register = JSON.parse(readFileSync(CODING_RUNTIME_RELEASES_FILE, "utf8"));
+const product = { name: "@oscharko-dev/keiko", version: "1.5.15" };
+const productIntegrity = "sha512-test-package";
+
+function npmRuntimeFixture(entry) {
+  const { name, target, integrity, opencodeVersion } = entry;
+  const version = "1.1.11";
+  const pin = { [name]: version };
+  const runtimePath = `node_modules/${name}`;
+  const productPath = `node_modules/${product.name}`;
+  const packageName = name.split("/").at(-1);
+  const record = {
+    version,
+    integrity,
+    resolved: `https://registry.npmjs.org/${name}/-/${packageName}-${version}.tgz`,
+  };
+  return {
+    target,
+    manifest: { optionalDependencies: pin },
+    lockfile: {
+      packages: {
+        "": { optionalDependencies: pin },
+        [runtimePath]: record,
+      },
+    },
+    installed: {
+      packages: {
+        [productPath]: { ...product, integrity: productIntegrity, optionalDependencies: pin },
+        [runtimePath]: { ...record },
+      },
+    },
+    runtimePath,
+    productPath,
+    runtime: { name, version, integrity, opencodeVersion },
+    register,
+  };
+}
+
+describe("native npm runtime qualification", () => {
+  it("requires the reusable three-target qualification before exposing publication credentials", () => {
+    const release = parse(workflow);
+    expect(release.jobs["qualify-npm-runtime"]).toMatchObject({
+      needs: "authorize",
+      permissions: { contents: "read" },
+      uses: "./.github/workflows/coding-workbench-customer-shape.yml",
+      with: { qualify_npm_runtime: true },
+    });
+    expect(release.jobs.publish.needs).toContain("qualify-npm-runtime");
+    expect(release.jobs.publish.if).toContain("needs.qualify-npm-runtime.result == 'success'");
+    const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
+    expect(native.permissions).toEqual({ contents: "read" });
+    expect(native.environment).toBeUndefined();
+    expect(native.strategy.matrix.include).toEqual([
+      { runner: "macos-15", target: "macos-arm64", platform: "darwin", arch: "arm64" },
+      { runner: "macos-15-intel", target: "macos-x64", platform: "darwin", arch: "x64" },
+      { runner: "windows-2025", target: "windows-x64", platform: "win32", arch: "x64" },
+    ]);
+    const packages = native.strategy.matrix.include.map(({ target }) =>
+      platformRuntimePackageName(target),
+    );
+    expect(packages.toSorted()).toEqual(requiredPlatformRuntimePackageNames.toSorted());
+    expect(native.steps.at(-1)?.with?.["if-no-files-found"]).toBe("error");
+  });
+
+  it.each(reviewedRelease(register, "1.1.11"))("binds the installed $target archive", (entry) => {
+    const f = npmRuntimeFixture(entry);
+    expect(npmRuntimeCandidateIdentity(f)).toEqual(f.runtime);
+    const install = { lockfile: f.installed, product, productIntegrity, runtime: f.runtime };
+    expect(npmRuntimeInstalledPath(install)).toBe(f.runtimePath);
+
+    f.lockfile.packages[f.runtimePath].integrity = "unexpected";
+    expect(() => npmRuntimeCandidateIdentity(f)).toThrow(/reviewed registry artifact/u);
+    f.installed.packages[f.runtimePath].resolved = "https://mirror.invalid/runtime.tgz";
+    expect(() => npmRuntimeInstalledPath(install)).toThrow(/reviewed registry artifact/u);
+    f.installed.packages[f.productPath].integrity = "different-root";
+    expect(() => npmRuntimeInstalledPath(install)).toThrow(/staged Keiko tarball/u);
+  });
+
+  it("refuses readiness without the selected native npm lane and same-instance terminal run", () => {
+    const target = "macos-arm64";
+    const runId = "run-qualification-fixture";
+    const activation = {
+      op: "coding-runtime.dev-lane.activated",
+      instanceId: "first-instance",
+      extra: {
+        lane: "npm-runtime-package",
+        target,
+        evidenceClass: "functional-not-platform-qualified",
+      },
+    };
+    const settlement = {
+      op: "coding-runtime.run.settled",
+      instanceId: "first-instance",
+      correlationId: runId,
+      extra: {
+        state: "succeeded",
+        terminal: true,
+        runtimeSource: "keiko-sidecar",
+        modelSource: "keiko-model-gateway",
+      },
+    };
+    expect(() => assertNpmRuntimeAdmission([activation, settlement], target, runId)).not.toThrow();
+    expect(() => assertNpmRuntimeAdmission([activation], target, runId)).toThrow();
+    expect(() =>
+      assertNpmRuntimeAdmission([activation, settlement], "windows-x64", runId),
+    ).toThrow();
+    expect(() =>
+      assertNpmRuntimeAdmission(
+        [activation, { ...settlement, instanceId: "second-instance" }],
+        target,
+        runId,
+      ),
+    ).toThrow();
+  });
+
+  it("requires readiness from the npm runtime under the candidate's approved OpenCode version", () => {
+    const version = "2.5.1";
+    const ready = {
+      status: 200,
+      json: {
+        runtimeAvailable: true,
+        runtimeEvidenceClass: "functional-not-platform-qualified",
+        runtimeVersion: { origin: "npm-runtime-package", opencode: version, pinned: version },
+      },
+    };
+    expect(() => assertNpmRuntimeReadiness(ready, version)).not.toThrow();
+    expect(() => assertNpmRuntimeReadiness(ready, "2.4.2")).toThrow();
+    ready.json.runtimeVersion.origin = "portable-release";
+    expect(() => assertNpmRuntimeReadiness(ready, version)).toThrow();
+  });
+});
 
 // The installed qualifier must reconstruct the failed turn through its run id: the validated
 // timeline of the validated private run alias must carry its typed turn failure (#3598, #3534).
