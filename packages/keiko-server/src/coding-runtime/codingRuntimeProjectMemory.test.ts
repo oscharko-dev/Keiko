@@ -11,6 +11,7 @@ import {
   vaultWithProjectFact,
 } from "./test-support/projectMemory.js";
 import type { MemoryEdgeId, MemoryId } from "@oscharko-dev/keiko-contracts";
+import { UNCONFIRMED_MEMORY_UPDATE_REASON } from "@oscharko-dev/keiko-contracts/memory";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   admittedProjectMemoryContext,
@@ -610,6 +611,22 @@ describe("admitting memory text at the send boundary", () => {
     );
   });
 
+  it("leaves out a pinned unconfirmed update once it is unpinned before the send (#4698)", async () => {
+    const { vault, port } = setup();
+    vault.updateMemory(
+      PROJECT_FACT_ID,
+      { pinned: true, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON },
+      NOW,
+    );
+    const retrieved = await port.recallForRun?.({ ...request, runId: "run-unpin" });
+    if (retrieved === undefined) throw new Error("Expected a recall path.");
+    expect(admittedProjectMemoryContext(retrieved).text).toContain(PROJECT_FACT_BODY);
+    vault.updateMemory(PROJECT_FACT_ID, { pinned: false }, NOW);
+    const admitted = admittedProjectMemoryContext(retrieved);
+    expect(admitted.includedMemoryIds).toEqual([SECOND_ID]);
+    expect(admitted.text).not.toContain(PROJECT_FACT_BODY);
+  });
+
   it("admits nothing once Memory is off or no memory holds", async () => {
     let enabled = true;
     const { vault, port } = setup(() => enabled);
@@ -681,6 +698,18 @@ describe("whether a retained session's memory text still holds", () => {
       { validity: { validFrom: 1_700_000_000_000, validUntil: NOW } },
       NOW,
     );
+    expect(portFor(vault).sessionContinuity?.holds(held, scopes)).toBe(false);
+  });
+
+  it("no longer holds an unconfirmed update once it is unpinned (#4698)", () => {
+    const vault = vaultWithProjectFact("/repo");
+    vault.updateMemory(
+      PROJECT_FACT_ID,
+      { pinned: true, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON },
+      NOW,
+    );
+    expect(portFor(vault).sessionContinuity?.holds(held, scopes)).toBe(true);
+    vault.updateMemory(PROJECT_FACT_ID, { pinned: false }, NOW);
     expect(portFor(vault).sessionContinuity?.holds(held, scopes)).toBe(false);
   });
 
