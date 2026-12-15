@@ -188,85 +188,66 @@ function dateTimeFormatter(
   return formatter;
 }
 
-// A value that is no date shows as it came when it is text, and as nothing otherwise: a missing
-// timestamp from an older record must never break the whole list it sits in.
-function formattedOr(value: number | string, format: (date: Date) => string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";
-  return format(date);
-}
-
-/** "Mar 3, 2026, 09:41" / "3. März 2026, 09:41"; a value that is no date is returned as it is. */
-export function formatDate(value: number | string, locale: string): string {
-  return formattedOr(value, (date) =>
-    dateTimeFormatter(locale, "date-time", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(date),
-  );
-}
-
-/** The medium date and short time style: "Mar 3, 2026, 9:41 AM" / "03.03.2026, 09:41". */
-export function formatMediumDateTime(value: number | string, locale: string): string {
-  return formattedOr(value, (date) =>
-    dateTimeFormatter(locale, "medium-short", { dateStyle: "medium", timeStyle: "short" }).format(
-      date,
-    ),
-  );
-}
-
-/** A day and time without the year, for lists: "Mar 03, 09:41 AM" / "03. März, 09:41". */
-export function formatShortDateTime(value: number | string, locale: string): string {
-  return formattedOr(value, (date) =>
-    dateTimeFormatter(locale, "day-time", {
-      month: "short",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(date),
-  );
-}
-
-/** Hours and minutes: "9:41 AM" / "09:41"; `seconds` adds the seconds. */
-export function formatClockTime(value: number | string, locale: string, seconds = false): string {
-  return formattedOr(value, (date) =>
-    dateTimeFormatter(locale, seconds ? "time-seconds" : "time", {
-      hour: "2-digit",
-      minute: "2-digit",
-      ...(seconds ? { second: "2-digit" as const } : {}),
-    }).format(date),
-  );
-}
-
-/** A count with the grouping of the person's language: "1,234" / "1.234". */
-export function formatCount(value: number, locale: string): string {
-  return value.toLocaleString(locale);
-}
-
-/**
- * A date in the language the person chose in Keiko, never the browser's own: "Mar 3, 2026" or
- * "3. März 2026". Returns undefined for a value that is no date.
- */
-export function formatCalendarDate(value: number, locale: string): string | undefined {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return date.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
-}
-
-/** Date and time in the language the person chose in Keiko. Undefined for a value that is no date. */
-export function formatCalendarDateTime(value: number, locale: string): string | undefined {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return date.toLocaleString(locale, {
+const DATE_SHAPES = {
+  date: { year: "numeric", month: "short", day: "numeric" },
+  "date-time": {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  });
+  },
+  "medium-short": { dateStyle: "medium", timeStyle: "short" },
+  "day-time": { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" },
+  time: { hour: "2-digit", minute: "2-digit" },
+  "time-seconds": { hour: "2-digit", minute: "2-digit", second: "2-digit" },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+export type DateShape = keyof typeof DATE_SHAPES;
+
+/**
+ * The one date formatter: `value` in the person's language and the given shape, or undefined when
+ * it is no date. A caller decides what an unknown date reads as ("—", "some time ago", the raw text).
+ */
+export function formatDateValue(
+  value: number | string,
+  locale: string,
+  shape: DateShape,
+): string | undefined {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return dateTimeFormatter(locale, shape, DATE_SHAPES[shape]).format(date);
+}
+
+// For lists: a value that is no date shows as it came when it is text, and as nothing otherwise, so
+// a missing timestamp from an older record never breaks the list it sits in.
+function formattedOr(value: number | string, locale: string, shape: DateShape): string {
+  return formatDateValue(value, locale, shape) ?? (typeof value === "string" ? value : "");
+}
+
+/** "Mar 3, 2026, 09:41" / "3. März 2026, 09:41"; a value that is no date is returned as it is. */
+export function formatDate(value: number | string, locale: string): string {
+  return formattedOr(value, locale, "date-time");
+}
+
+/** The medium date and short time style: "Mar 3, 2026, 9:41 AM" / "03.03.2026, 09:41". */
+export function formatMediumDateTime(value: number | string, locale: string): string {
+  return formattedOr(value, locale, "medium-short");
+}
+
+/** A day and time without the year, for lists: "Mar 03, 09:41 AM" / "03. März, 09:41". */
+export function formatShortDateTime(value: number | string, locale: string): string {
+  return formattedOr(value, locale, "day-time");
+}
+
+/** Hours and minutes: "9:41 AM" / "09:41"; `seconds` adds the seconds. */
+export function formatClockTime(value: number | string, locale: string, seconds = false): string {
+  return formattedOr(value, locale, seconds ? "time-seconds" : "time");
+}
+
+/** A count with the grouping of the person's language: "1,234" / "1.234". */
+export function formatCount(value: number, locale: string): string {
+  return value.toLocaleString(locale);
 }
 
 /**

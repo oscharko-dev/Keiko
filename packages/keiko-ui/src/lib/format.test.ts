@@ -6,6 +6,7 @@ import {
   formatClockTime,
   formatCount,
   formatDate,
+  formatDateValue,
   formatMediumDateTime,
   formatShortDateTime,
   formatDurationCompact,
@@ -143,6 +144,16 @@ describe("format presenters", () => {
     expect(formatClockTime(Number.NaN, "en")).toBe("");
     // An older record without a timestamp reaches the formatter as undefined at run time.
     expect(formatShortDateTime(undefined as unknown as number, "de")).toBe("");
+  });
+
+  it("returns undefined for a value that is no date, so the caller picks how it reads", () => {
+    // Local noon is 3 March in every time zone.
+    const value = new Date(2026, 2, 3, 12).getTime();
+    expect(formatDateValue(value, "de", "date")).toBe("3. März 2026");
+    expect(formatDateValue(value, "en", "date")).toBe("Mar 3, 2026");
+    expect(formatDateValue(value, "de", "date-time")).toBe(formatDate(value, "de"));
+    expect(formatDateValue(Number.NaN, "de", "date")).toBeUndefined();
+    expect(formatDateValue("not a date", "en", "date-time")).toBeUndefined();
   });
 
   it("converts valid epoch-ms/ISO values to an ISO string and fails closed on invalid ones", () => {

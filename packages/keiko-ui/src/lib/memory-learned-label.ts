@@ -1,5 +1,5 @@
 import type { MemoryProvenance } from "@oscharko-dev/keiko-contracts";
-import { formatCalendarDate } from "./format";
+import { formatDateValue } from "./format";
 import type { Locale } from "./i18n";
 import type { OptionalWidgetTranslate } from "./optional-widget-i18n";
 
@@ -26,7 +26,7 @@ export function learnedLabel(
   locale: Locale,
   chatTitle?: string,
 ): string {
-  const formatted = formatCalendarDate(provenance.capturedAt, locale) ?? "";
+  const formatted = formatDateValue(provenance.capturedAt, locale, "date") ?? "";
   const origin = provenance.sourceSurface;
   if (origin === undefined && chatTitle === undefined) {
     return historicalLabel(provenance, formatted, t);

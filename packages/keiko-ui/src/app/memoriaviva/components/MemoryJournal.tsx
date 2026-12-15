@@ -1,7 +1,7 @@
 "use client";
 
 import { measureMemoryWindowAction } from "@/lib/memory-window-diagnostics";
-import { formatCalendarDateTime, toSafeIsoString } from "@/lib/format";
+import { formatDateValue, toSafeIsoString } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate as useTranslate,
@@ -144,7 +144,7 @@ function CaptureTime({
   return (
     <time dateTime={toSafeIsoString(occurredAt)}>
       {t("memoria.journal.capturedAt", {
-        time: formatCalendarDateTime(occurredAt, locale) ?? "—",
+        time: formatDateValue(occurredAt, locale, "date-time") ?? "—",
       })}
     </time>
   );
