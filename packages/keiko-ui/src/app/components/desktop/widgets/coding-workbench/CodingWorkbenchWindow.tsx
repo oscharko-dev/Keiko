@@ -126,6 +126,7 @@ import { useAutonomyModePolicy } from "../../hooks/useAutonomyModePolicy";
 import {
   codingWorkbenchVisibleIdentity,
   offeredCodingWorkbenchAgents,
+  offeredCodingWorkbenchMcpSelection,
   offeredCodingWorkbenchPodTools,
   offeredCodingWorkbenchPromptInputs,
   type CodingWorkbenchClientError,
@@ -2358,7 +2359,7 @@ function WorkbenchColumns(
   const composerHandle = useRef<ComposerHandle | null>(null);
   const draftSettlement = useDraftSettlement(state.mutation);
   const connectors = withPodTools(
-    useCodingWorkbenchConnectors(),
+    useCodingWorkbenchConnectors(undefined, offeredCodingWorkbenchMcpSelection(state)),
     offeredCodingWorkbenchPodTools(state),
   );
   const issueIntake = useCodingWorkbenchIssueIntake(

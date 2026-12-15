@@ -7,6 +7,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
+import type { CodingWorkbenchMcpSelectionPolicy } from "@/lib/coding-workbench-live-state";
 
 import type { ConnectorsMenuProps } from "../../ConnectorsMenu";
 import { gitHubPodChoices, useGitHubPodsCatalog } from "../../useGitHubPodChoices";
@@ -128,6 +129,8 @@ export type CodingWorkbenchConnectors = Pick<
   ConnectorsMenuProps,
   | "servers"
   | "selectedServers"
+  | "configuredMcpSelection"
+  | "serverSelectionPending"
   | "pods"
   | "boundPodId"
   | "github"
@@ -147,7 +150,14 @@ export type CodingWorkbenchConnectors = Pick<
   | "podsUnsupported"
 >;
 
-type WorkbenchConnectorSelection = ReturnType<typeof useCodingWorkbenchConnectors>;
+interface WorkbenchConnectorSelection {
+  readonly menu: CodingWorkbenchConnectors;
+  readonly jiraPodId: string | undefined;
+  readonly githubPodId: string | undefined;
+  readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
+  readonly connectorScopes: readonly CodingWorkbenchConnectorScope[] | undefined;
+  readonly mcpServers: readonly string[] | undefined;
+}
 
 /**
  * The one place the runtime's Pod capability meets the selection (#4698 review): only a runtime
@@ -177,32 +187,49 @@ export function withPodTools(
   };
 }
 
+function useConfiguredMcpPicks(policy: CodingWorkbenchMcpSelectionPolicy): {
+  readonly servers: readonly string[] | undefined;
+  readonly update: ConnectorsMenuProps["onServersChange"];
+} {
+  const [picked, setPicked] = useState<{
+    readonly policy: CodingWorkbenchMcpSelectionPolicy;
+    readonly servers: readonly string[] | undefined;
+  }>({ policy, servers: undefined });
+  // Picks belong to the policy that gave those switches their meaning.
+  const current = picked.policy === policy ? picked.servers : undefined;
+  if (picked.policy !== policy) setPicked({ policy, servers: undefined });
+  return {
+    servers: current ?? (policy === "implicit" ? undefined : []),
+    update: (servers): void => {
+      if (policy !== "pending") setPicked({ policy, servers: servers ?? undefined });
+    },
+  };
+}
+
 /**
  * The connectors the human selects for the next run (owner decision 2026-11-02): the centrally
- * configured MCP servers, every one offered until the person narrows them, and at most one Jira
- * Pod, none by default. The selection is sent with the start; the server alone decides what the
+ * configured MCP servers and at most one Jira Pod. A backend can require explicit server picks,
+ * beginning with an empty selection. The selection is sent with the start; the server decides what the
  * run may use. It is never remembered beyond this window. A chosen Pod that is not ready stays
  * chosen and shown as unavailable, and the server refuses the start, so it never rides along or
  * drops out unseen (`heldPick`).
  */
-export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
-  readonly menu: CodingWorkbenchConnectors;
-  readonly jiraPodId: string | undefined;
-  readonly githubPodId: string | undefined;
-  readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
-  readonly connectorScopes: readonly CodingWorkbenchConnectorScope[] | undefined;
-  readonly mcpServers: readonly string[] | undefined;
-} {
+export function useCodingWorkbenchConnectors(
+  list = listAtlassianConnectors,
+  mcpSelectionPolicy: CodingWorkbenchMcpSelectionPolicy = "implicit",
+): WorkbenchConnectorSelection {
   const servers = useMcpServerChoices();
   const { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked } =
     useJiraRunSelection(list);
   const github = useGitHubRunSelection();
   const knowledge = useCodingWorkbenchKnowledgePods();
-  const [mcpServers, setMcpServers] = useState<readonly string[] | undefined>(undefined);
+  const mcp = useConfiguredMcpPicks(mcpSelectionPolicy);
   return {
     menu: {
       servers: servers.servers,
-      selectedServers: mcpServers,
+      selectedServers: mcp.servers,
+      configuredMcpSelection: mcpSelectionPolicy === "explicit" ? "explicit" : undefined,
+      serverSelectionPending: mcpSelectionPolicy === "pending",
       pods: catalog.pods,
       boundPodId: jiraPodId,
       github: github.menu,
@@ -218,7 +245,7 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       podsLoading: catalog.loading,
       podsFailed: catalog.failed,
       onRetryPods: catalog.reload,
-      onServersChange: (selection) => setMcpServers(selection ?? undefined),
+      onServersChange: mcp.update,
       onPodChange: (podId): void => {
         if (!admitsNewPick(catalog, podId)) return;
         setAdministrationPodId(undefined);
@@ -232,6 +259,6 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
     githubPodId: github.menu.boundPodId,
     knowledgeScopes: knowledge.knowledgeScopes,
     connectorScopes: jiraAdministrationEnabled ? ["issue-tracker.admin"] : undefined,
-    mcpServers,
+    mcpServers: mcp.servers,
   };
 }

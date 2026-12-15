@@ -815,6 +815,30 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("accepts only the explicit configured MCP selection override", () => {
+    const readiness = {
+      schemaVersion: "1",
+      requestedMode: "governed-assist",
+      deploymentCeiling: "governed-assist",
+      effectiveMode: "governed-assist",
+      runtimeAvailable: true,
+      runtimeEvidenceClass: "functional-not-platform-qualified",
+      selectableAgents: ["build"],
+      toolProfile: "mapped",
+    };
+    expect(validateCodingWorkbenchRuntimeReadiness(readiness)).toMatchObject({ ok: true });
+    const explicit = { ...readiness, configuredMcpSelection: "explicit" };
+    expect(validateCodingWorkbenchRuntimeReadiness(explicit)).toEqual({
+      ok: true,
+      value: explicit,
+    });
+    for (const invalid of ["all", true, null]) {
+      expect(
+        validateCodingWorkbenchRuntimeReadiness({ ...readiness, configuredMcpSelection: invalid }),
+      ).toMatchObject({ ok: false });
+    }
+  });
+
   it("projects a content-free runtime snapshot with no authority details", () => {
     const snapshot = {
       schemaVersion: "1",

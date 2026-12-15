@@ -59,6 +59,7 @@ import type {
   CodingWorkbenchOperatorDecision,
   CodingWorkbenchRuntimeEvent,
   CodingWorkbenchRuntimeIntent,
+  CodingWorkbenchRuntimeReadiness,
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
@@ -245,6 +246,8 @@ export interface ProductionRuntimeBackendResolver {
   readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** The same configured MCP selection policy this backend enforces at start. */
+  readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;
   readonly scopeSafeActivityProjection?: QualifiedProductionCodingRuntime["scopeSafeActivityProjection"];

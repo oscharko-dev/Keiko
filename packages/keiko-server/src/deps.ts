@@ -173,6 +173,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchModelSource,
   CodingWorkbenchRuntimeEvidenceClass,
+  CodingWorkbenchRuntimeReadiness,
   CodingWorkbenchRuntimeVersion,
   CodingWorkbenchRuntimeUnavailableReason,
   CommandTerminationEvidence,
@@ -1022,6 +1023,7 @@ interface CodingWorkbenchReadinessDependencies {
   /** Evidence defaults to unverified when the host does not supply a class. */
   readonly codingRuntimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
   readonly codingRuntimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
+  readonly codingRuntimeConfiguredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   /** Readiness reports the same deployment ceiling that the runtime authority enforces. */
   readonly codingRuntimeDeploymentCeiling?: CodingWorkbenchMode | undefined;
 }
@@ -7742,6 +7744,7 @@ interface CodingRuntimeControlPlaneDeps {
   codingRuntimeUnavailableReason?: UiHandlerDeps["codingRuntimeUnavailableReason"];
   codingRuntimeEvidenceClass?: UiHandlerDeps["codingRuntimeEvidenceClass"];
   codingRuntimeVersion?: UiHandlerDeps["codingRuntimeVersion"];
+  codingRuntimeConfiguredMcpSelection?: UiHandlerDeps["codingRuntimeConfiguredMcpSelection"];
   codingSidecarGatewayCancellationRegistry?: UiHandlerDeps["codingSidecarGatewayCancellationRegistry"];
   runtimeCapabilityAuthenticator?: UiHandlerDeps["runtimeCapabilityAuthenticator"];
   gitDeliveryAuthority?: UiHandlerDeps["gitDeliveryAuthority"];
@@ -7791,11 +7794,11 @@ function buildCodingRuntimeControlPlaneDeps(
   controlPlane: ReturnType<typeof createCodingRuntimeControlPlane> | undefined,
   composition: Pick<
     ProductionRuntimeComposition,
-    "unavailableReason" | "evidenceClass" | "runtimeVersion"
+    "unavailableReason" | "evidenceClass" | "runtimeVersion" | "configuredMcpSelection"
   >,
 ): CodingRuntimeControlPlaneDeps {
   if (controlPlane === undefined) return {};
-  const { unavailableReason, evidenceClass, runtimeVersion } = composition;
+  const { unavailableReason, evidenceClass, runtimeVersion, configuredMcpSelection } = composition;
   return {
     codingRuntimeOrchestrator: controlPlane.orchestrator,
     codingRuntimeEventHub: controlPlane.eventHub,
@@ -7808,6 +7811,7 @@ function buildCodingRuntimeControlPlaneDeps(
       ? { codingRuntimeUnavailableReason: unavailableReason ?? "runtime-unqualified" }
       : {
           codingRuntimeEvidenceClass: evidenceClass ?? "functional-not-platform-qualified",
+          codingRuntimeConfiguredMcpSelection: configuredMcpSelection,
           ...(runtimeVersion === undefined ? {} : { codingRuntimeVersion: runtimeVersion }),
         }),
     ...(controlPlane.cancellationRegistry !== undefined
@@ -7892,6 +7896,7 @@ interface ProductionRuntimeComposition {
   readonly unavailableReason: CodingWorkbenchRuntimeUnavailableReason | undefined;
   readonly evidenceClass: CodingWorkbenchRuntimeEvidenceClass | undefined;
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
+  readonly configuredMcpSelection?: ProductionCodingRuntimePorts["backend"]["configuredMcpSelection"];
   readonly runtimeMutationLease?: CodingRuntimeEditorMutationLeasePort | undefined;
   readonly materializedPatches?: MaterializedPatchRegistry | undefined;
   readonly dispose?: (() => void) | undefined;
@@ -7905,7 +7910,10 @@ interface ProductionRuntimePortResolution {
   readonly activated: boolean;
 }
 
-type ActivatedRuntimeFacts = Pick<ProductionRuntimeComposition, "evidenceClass" | "runtimeVersion">;
+type ActivatedRuntimeFacts = Pick<
+  ProductionRuntimeComposition,
+  "evidenceClass" | "runtimeVersion" | "configuredMcpSelection"
+>;
 
 function unqualifiedComposition(
   unavailableReason: CodingWorkbenchRuntimeUnavailableReason,
@@ -8295,6 +8303,7 @@ function activatedRuntimeFacts(resolution: ProductionRuntimePortResolution): Act
     // Fail-closed default: an unthreaded activation degrades to the weak class, never to verified.
     evidenceClass: resolution.evidenceClass ?? "functional-not-platform-qualified",
     runtimeVersion: resolution.runtimeVersion,
+    configuredMcpSelection: resolution.ports?.backend.configuredMcpSelection,
   };
 }
 

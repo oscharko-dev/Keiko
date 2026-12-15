@@ -11,7 +11,10 @@ import {
   startsShown,
 } from "./_restoredConversationTestSupport";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { SELECTION_MISMATCH_ERROR_CODE } from "@/lib/coding-workbench-runtime-mutations";
+import {
+  createStartMutation,
+  SELECTION_MISMATCH_ERROR_CODE,
+} from "@/lib/coding-workbench-runtime-mutations";
 import userEvent from "@testing-library/user-event";
 import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
@@ -46,6 +49,7 @@ import type {
 } from "@/lib/useCodingWorkbenchRuntime";
 import { useCodingWorkbenchRuntimeMutations } from "@/lib/coding-workbench-runtime-hooks";
 import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
+import * as taskWorkspaceApi from "@/lib/task-workspace-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import type { UseCodingWorkbenchApprovalReviewResult } from "@/lib/useCodingWorkbenchApprovalReview";
@@ -140,11 +144,15 @@ vi.mock("../../hooks/useChatSession", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useChatSession")>()),
   useGatewayModelCatalogSettled: (): boolean => catalogRefreshMock.settled,
 }));
-// The central MCP read is not part of what this file proves; a stable empty list keeps it hermetic.
-vi.mock("../../useMcpServerChoices", () => {
-  const choices = { servers: [], loading: false, failed: false, reload: (): void => undefined };
-  return { useMcpServerChoices: (): typeof choices => choices };
-});
+const mcpServerChoices = vi.hoisted(() => ({
+  servers: [] as readonly { readonly name: string; readonly state: "connected" }[],
+  loading: false,
+  failed: false,
+  reload: (): void => undefined,
+}));
+vi.mock("../../useMcpServerChoices", () => ({
+  useMcpServerChoices: (): typeof mcpServerChoices => mcpServerChoices,
+}));
 const selectableRepositoriesMock = vi.hoisted(() =>
   vi.fn((): Promise<readonly ProjectWithAvailability[]> => Promise.resolve([])),
 );
@@ -444,6 +452,7 @@ function liveState(
       error: null,
     },
     run: { status: "ready", value: snapshot(), error: null },
+    configuredMcpSelection: "implicit",
     canStart: true,
     ...overrides,
   };
@@ -598,6 +607,7 @@ beforeEach(() => {
   chatCatalogMock.configuredModelIds = undefined;
   chatCatalogMock.modelCatalogRead = undefined;
   catalogRefreshMock.settled = false;
+  mcpServerChoices.servers = [];
   // Every other suite in this file leaves the journey read unmocked-in-spirit: it never sets up an
   // observed outcome, so it must keep resolving to a valid "nothing observed" envelope rather than
   // silently reusing whatever a mark-ready test configured last (AGENTS.md §7: hermetic tests, no
@@ -1350,6 +1360,101 @@ describe("CodingWorkbenchWindow", () => {
       expectedWorkspaceRoot: "/repo",
     });
   });
+
+  it.for(["single server", "pending readiness", "implicit readiness"] as const)(
+    "starts with only the explicitly selected server after %s",
+    async (prior, { onTestFinished }) => {
+      const user = userEvent.setup();
+      mcpServerChoices.servers = [{ name: "wiki", state: "connected" }];
+      if (prior !== "single server") {
+        mcpServerChoices.servers = [
+          ...mcpServerChoices.servers,
+          { name: "build", state: "connected" },
+        ];
+      }
+      const state = liveState();
+      if (state.runtime.value === null) throw new Error("Missing ready runtime fixture");
+      const ready = codingWorkbenchRuntimeReducer(state, {
+        kind: "runtime-set",
+        readiness: { ...state.runtime.value, configuredMcpSelection: "explicit" },
+      });
+      const startable = { ...ready, canStart: true };
+      const { activeInstance, activeBinding } = activeWorkspaceWithBinding("/repo", "/repo");
+      if (activeInstance === null || activeBinding === null) {
+        throw new Error("Missing active workspace fixture");
+      }
+      const active = vi.spyOn(taskWorkspaceApi, "getActiveTaskWorkspace").mockResolvedValue({
+        instance: activeInstance,
+        binding: activeBinding,
+        pointer: {
+          workspaceId: activeInstance.workspaceId,
+          setBy: "operator",
+          setAt: AT,
+          updatedAt: AT,
+        },
+      });
+      const start = vi
+        .spyOn(runtimeApi, "startCodingWorkbenchRuntime")
+        .mockResolvedValue(snapshot());
+      onTestFinished(() => {
+        active.mockRestore();
+        start.mockRestore();
+      });
+      const liveActions: CodingWorkbenchRuntimeActions = {
+        ...actions(),
+        start: async (intent, context) => {
+          await createStartMutation(intent, startable, context).run(new AbortController().signal);
+        },
+      };
+      const initial = createInitialCodingWorkbenchRuntimeState();
+      const pending = {
+        ...state,
+        canStart: false,
+        runtime: initial.runtime,
+        configuredMcpSelection: initial.configuredMcpSelection,
+      };
+      const states = {
+        "single server": startable,
+        "pending readiness": pending,
+        "implicit readiness": state,
+      };
+      runtimeHookMock.mockReturnValue({ state: states[prior], actions: liveActions });
+      const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      const initialLabel = prior === "implicit readiness" ? "Connectors: 2 selected" : "Connectors";
+      await user.click(screen.getByRole("button", { name: initialLabel }));
+      if (prior === "pending readiness") {
+        const pendingWiki = screen.getByRole("switch", { name: "wiki" });
+        expect(pendingWiki).toBeDisabled();
+        expect(pendingWiki).not.toBeChecked();
+        await user.click(pendingWiki);
+      }
+      if (prior === "implicit readiness") {
+        const implicitWiki = screen.getByRole("switch", { name: "wiki" });
+        expect(implicitWiki).toBeChecked();
+        await user.click(implicitWiki);
+        expect(screen.getByRole("switch", { name: "build" })).toBeChecked();
+      }
+      runtimeHookMock.mockReturnValue({ state: startable, actions: liveActions });
+      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      if (prior !== "single server") {
+        expect(screen.getByRole("switch", { name: "build" })).not.toBeChecked();
+      }
+      const wiki = screen.getByRole("switch", { name: "wiki" });
+      expect(wiki).not.toBeChecked();
+      expect(wiki).toBeEnabled();
+      await user.click(wiki);
+      expect(wiki).toBeChecked();
+      await user.click(screen.getByRole("button", { name: "Connectors: 1 selected" }));
+      await user.type(screen.getByLabelText("Task instructions"), "Read the wiki");
+      await user.click(screen.getByRole("button", { name: "Start coding run" }));
+      await waitFor(() =>
+        expect(start).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ taskIntent: "Read the wiki", mcpServers: ["wiki"] }),
+          expect.any(AbortSignal),
+        ),
+      );
+    },
+  );
 
   // #4681: two Workbenches share one Local checkout. The start states the branch this window shows,
   // so the server refuses it once the other window switched the checkout to another branch.

@@ -239,6 +239,23 @@ describe("ConnectorsMenu", () => {
     expect(within(panel).getByRole("switch", { name: /wiki/ })).not.toHaveTextContent("Check");
   });
 
+  it("emits the exact list when an explicit-only chooser selects its only server", async () => {
+    const user = userEvent.setup();
+    const onServersChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({ servers: [{ name: "wiki", state: "connected" }], pods: [], onServersChange })}
+        configuredMcpSelection="explicit"
+      />,
+    );
+
+    const panel = await openMenu(user, "Connectors");
+    const wiki = within(panel).getByRole("switch", { name: "wiki" });
+    expect(wiki).not.toBeChecked();
+    await user.click(wiki);
+    expect(onServersChange).toHaveBeenCalledExactlyOnceWith(["wiki"]);
+  });
+
   it("reflects an explicit server selection", async () => {
     const user = userEvent.setup();
     render(<ConnectorsMenu {...props({ selectedServers: ["wiki"] })} />);

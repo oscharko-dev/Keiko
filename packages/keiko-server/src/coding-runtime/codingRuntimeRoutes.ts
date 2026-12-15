@@ -755,7 +755,7 @@ function composedProfileReadiness(
   deps: UiHandlerDeps,
 ): Pick<
   CodingWorkbenchRuntimeReadiness,
-  "selectableAgents" | "promptInputs" | "toolProfile" | "podTools"
+  "selectableAgents" | "promptInputs" | "toolProfile" | "podTools" | "configuredMcpSelection"
 > {
   const profile = deps.openCodeGatewayReadinessRegistry?.toolProfile ?? "direct";
   return {
@@ -767,6 +767,10 @@ function composedProfileReadiness(
     // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
     // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", profile),
+    ...(deps.codingRuntimeHostQualified === true &&
+    deps.codingRuntimeConfiguredMcpSelection !== undefined
+      ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection }
+      : {}),
   };
 }
 

@@ -776,6 +776,8 @@ export interface CodingWorkbenchRuntimeReadiness {
    * the server refuses a selected Pod as `pod-runtime-unsupported`.
    */
   readonly podTools?: boolean | undefined;
+  /** A qualified backend needs explicit configured MCP picks, with none selected by default. */
+  readonly configuredMcpSelection?: "explicit" | undefined;
   /**
    * The version facts of the activated runtime (#3904 AC4), only when it is available. Absent reads
    * as not reported, never as the pinned version: a server that cannot name the runtime it
@@ -1113,8 +1115,9 @@ export interface CodingWorkbenchRuntimeStartRequest {
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   /**
    * The centrally configured MCP servers the human selected for this run (owner decision
-   * 2026-11-02). Absent offers every enabled server; an empty list offers none. The selection only
-   * narrows the operator's registry, never widens it; an unknown or disabled name offers nothing.
+   * 2026-11-02). An empty list offers none. An omitted list offers every enabled server when the
+   * runtime permits implicit selection. An explicit-only runtime requires names. The selection
+   * narrows the operator's registry. An unknown or disabled name offers nothing.
    */
   readonly mcpServers?: readonly string[] | undefined;
 }
@@ -2758,6 +2761,7 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "promptInputs",
   "toolProfile",
   "podTools",
+  "configuredMcpSelection",
   "runtimeVersion",
   "executionLocations",
 ] as const;
@@ -2786,6 +2790,12 @@ export function validateCodingWorkbenchRuntimeReadiness(
   if (value.podTools !== undefined && typeof value.podTools !== "boolean") {
     errors.push("podTools is invalid");
   }
+  validateOptionalEnum(
+    value.configuredMcpSelection,
+    ["explicit"],
+    "configuredMcpSelection",
+    errors,
+  );
   validateRuntimeVersion(value, errors);
   validateExecutionLocations(value.executionLocations, errors);
   validateReadinessEffectiveMode(value, errors);

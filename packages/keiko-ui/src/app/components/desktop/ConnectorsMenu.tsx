@@ -60,8 +60,10 @@ function knowledgePodHint(
 
 export interface ConnectorsMenuProps {
   readonly servers: readonly McpServerChoice[];
-  /** Absent: every enabled server is offered. */
+  /** Absent defaults to every enabled server unless this runtime requires explicit picks. */
   readonly selectedServers: readonly string[] | undefined;
+  readonly configuredMcpSelection?: "explicit" | undefined;
+  readonly serverSelectionPending?: boolean | undefined;
   readonly pods: readonly PodChoice[];
   readonly boundPodId: string | undefined;
   readonly github?: GitHubPodSelectionMenu | undefined;
@@ -106,20 +108,24 @@ export interface ConnectorsMenuProps {
 }
 
 /**
- * The next server selection after one switch. Selecting every enabled server stores no selection
- * (`null`), so a server added centrally later is offered too; anything narrower is stored sorted.
+ * The next server selection after one switch. An implicit chooser stores `null` when every enabled
+ * server is selected. An explicit chooser always stores the sorted names themselves.
  */
 export function nextServerSelection(
   servers: readonly McpServerChoice[],
   selected: readonly string[] | undefined,
   name: string,
   on: boolean,
+  configuredMcpSelection?: "explicit",
 ): readonly string[] | null {
   const known = servers.map((server) => server.name);
-  const current = new Set((selected ?? known).filter((entry) => known.includes(entry)));
+  const implicit = configuredMcpSelection !== "explicit";
+  const current = new Set(
+    (selected ?? (implicit ? known : [])).filter((entry) => known.includes(entry)),
+  );
   if (on) current.add(name);
   else current.delete(name);
-  if (known.every((entry) => current.has(entry))) return null;
+  if (implicit && known.every((entry) => current.has(entry))) return null;
   return [...current].sort((left, right) => left.localeCompare(right));
 }
 
@@ -235,6 +241,8 @@ type ServerSectionProps = Pick<
   ConnectorsMenuProps,
   | "servers"
   | "selectedServers"
+  | "configuredMcpSelection"
+  | "serverSelectionPending"
   | "loading"
   | "busy"
   | "serversFailed"
@@ -280,12 +288,18 @@ function ServerSection(props: ServerSectionProps): ReactNode {
           key={server.name}
           label={server.name}
           checked={chosen?.has(server.name) ?? true}
-          disabled={props.busy}
+          disabled={props.busy || props.serverSelectionPending === true}
           tone={server.state}
           hint={server.state === "attention" ? t("chat.connectors.attention") : undefined}
           onToggle={(on) =>
             props.onServersChange(
-              nextServerSelection(props.servers, props.selectedServers, server.name, on),
+              nextServerSelection(
+                props.servers,
+                props.selectedServers,
+                server.name,
+                on,
+                props.configuredMcpSelection,
+              ),
             )
           }
         />
@@ -722,10 +736,14 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
  * centrally configured MCP server and per Jira Pod. What is switched off is not offered to the
  * model at all: no tools, no context.
  */
-export function ConnectorsMenu({ onOpen, ...body }: ConnectorsMenuProps): ReactNode {
+export function ConnectorsMenu({ onOpen, ...input }: ConnectorsMenuProps): ReactNode {
   const t = useTranslate();
   const id = useId();
   const disclosure = useContextDisclosure();
+  const body =
+    input.configuredMcpSelection === "explicit" && input.selectedServers === undefined
+      ? { ...input, selectedServers: [] }
+      : input;
   const count = menuConnectorCount(body);
   const label = t("chat.connectors.title");
   return (

@@ -173,6 +173,8 @@ export function pendingCodingWorkbenchAdmission(
     : undefined;
 }
 
+export type CodingWorkbenchMcpSelectionPolicy = "pending" | "implicit" | "explicit";
+
 export interface CodingWorkbenchRuntimeState {
   readonly requestedMode: CodingWorkbenchMode;
   /**
@@ -195,6 +197,8 @@ export interface CodingWorkbenchRuntimeState {
    * one did. Only `true` offers Pods: the start would refuse them anywhere else.
    */
   readonly podTools: boolean | null;
+  /** The last readiness selection policy, kept while readiness is re-read. */
+  readonly configuredMcpSelection: CodingWorkbenchMcpSelectionPolicy;
   /** The run whose identity this window already adopted, so later snapshots cannot undo a choice. */
   readonly identityAdoptedRunId: string | null;
   /**
@@ -328,6 +332,7 @@ export function createInitialCodingWorkbenchRuntimeState(
     selectableAgents: [DEFAULT_CODING_WORKBENCH_AGENT],
     toolProfile: null,
     podTools: null,
+    configuredMcpSelection: "pending",
     identityAdoptedRunId: null,
     promptInputs: NO_CODING_WORKBENCH_PROMPT_INPUTS,
     runtimePreference,
@@ -655,6 +660,13 @@ export function offeredCodingWorkbenchPodTools(
   return state.runtimePreference === "managed-gateway" ? state.podTools : false;
 }
 
+/** Configured MCP selection follows the managed runtime's advertised policy. */
+export function offeredCodingWorkbenchMcpSelection(
+  state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "configuredMcpSelection">,
+): CodingWorkbenchMcpSelectionPolicy {
+  return state.runtimePreference === "managed-gateway" ? state.configuredMcpSelection : "implicit";
+}
+
 /**
  * Whether the browser may offer `agent` right now: a built-in the server lists, or a custom primary
  * agent (#3903 AC1) where the server's profile runs OpenCode's own agents, the one that offers
@@ -901,6 +913,9 @@ const runtimeActionHandlers = {
           selectableAgents: action.readiness.selectableAgents,
           toolProfile: action.readiness.toolProfile ?? null,
           podTools: action.readiness.podTools ?? false,
+          configuredMcpSelection: action.readiness.runtimeAvailable
+            ? (action.readiness.configuredMcpSelection ?? "implicit")
+            : "pending",
           promptInputs: action.readiness.promptInputs ?? NO_CODING_WORKBENCH_PROMPT_INPUTS,
         }),
       ),
