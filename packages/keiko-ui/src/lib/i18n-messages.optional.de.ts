@@ -5868,6 +5868,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.enablement.personUnreadable":
     "Deine Einstellung konnte nicht gelesen werden. Das Gedächtnis ist aus.",
   "memoria.enablement.retry": "Gedächtniseinstellung neu laden",
+  "memoria.enablement.runningTasks":
+    "Gilt ab der nächsten Nachricht. Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",
   "memoria.learned.title": "Woher Keiko das weiß",
   "memoria.learned.chat": "Im Chat gelernt am {date}",
   "memoria.learned.workflow": "In einem Workflow-Lauf gelernt am {date}",
@@ -5949,6 +5951,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.clearEntryCount":
     "{count} Einträge werden gelöscht, einschließlich angehefteter und früherer Einträge.",
   "memoria.clearOneEntry": "1 Eintrag wird gelöscht.",
+  "memoria.clearRunningTasks":
+    "Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",
   "memoria.nothingToDelete": "Es gibt keine Erinnerungen oder ungenutzten Vorschläge zum Löschen.",
   "memoria.deletedAll": "Die Erinnerungen und ungenutzten Vorschläge wurden gelöscht.",
   "memoria.deleteRecord": "Löschen",

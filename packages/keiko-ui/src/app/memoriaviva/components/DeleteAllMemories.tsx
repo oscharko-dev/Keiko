@@ -24,14 +24,8 @@ interface ConfirmDeleteAllProps {
   readonly onConfirm: () => void;
 }
 
-function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  const dialog = useRef<HTMLDivElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  const title = useId();
-  const description = useId();
-  useDialogTabTrap(dialog);
-  useModalInteractionLock({ initialFocusRef: cancel });
+// Escape cancels the confirmation before any other window handler sees the key.
+function useEscapeToCancel(onCancel: () => void): void {
   useEffect(() => {
     const escape = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
@@ -42,13 +36,25 @@ function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps)
     document.addEventListener("keydown", escape, true);
     return (): void => document.removeEventListener("keydown", escape, true);
   }, [onCancel]);
+}
+
+function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const dialog = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const title = useId();
+  const description = useId();
+  const runningTasks = useId();
+  useDialogTabTrap(dialog);
+  useModalInteractionLock({ initialFocusRef: cancel });
+  useEscapeToCancel(onCancel);
   return createPortal(
     <div className="mc-dialog-backdrop">
       <div
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={title}
-        aria-describedby={description}
+        aria-describedby={`${description} ${runningTasks}`}
         className="mc-dialog"
         ref={dialog}
         tabIndex={-1}
@@ -58,6 +64,9 @@ function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps)
         </h2>
         <p id={description} className="mc-dialog-body">
           {count === 1 ? t("memoria.clearOneEntry") : t("memoria.clearEntryCount", { count })}
+        </p>
+        <p id={runningTasks} className="mc-dialog-body">
+          {t("memoria.clearRunningTasks")}
         </p>
         <div className="mc-dialog-actions">
           <button ref={cancel} type="button" className="lk-btn lk-btn-ghost" onClick={onCancel}>

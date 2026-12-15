@@ -579,6 +579,17 @@ it, a scheduled wake resumes without memory, and every send boundary admits memo
 global switch. A later private window mode can set that selection without a new server path. Git
 change description and the native Workflow route have no active memory input.
 
+**A running Coding task keeps what it already received (#4698).** Every new memory delivery to a
+Coding run (start context, a recall answer up to its last byte, a seeded continuation) is admitted
+under the current switch and revision. Text a run's native session already received stays in that
+session's history, which the runtime replays into the run's later model requests and which Keiko
+cannot scrub through the runtime's public surfaces. So switching memory off, a Forget or a
+Delete-all takes effect from the next message for every new delivery, while a task that is already
+running keeps what it received until its run ends. The global switch and the Delete-all
+confirmation say so, and a Forget reports when a running task keeps, or may keep, the text
+(`liveCodingSessionKeeps`). A retained session is continued only while every memory it holds still
+holds (`admitSeededCopy`); otherwise the successor starts with fresh context.
+
 Disabling memory suppresses pending learning, cancels an active learning pass and prevents new
 marks. An invalid operator value or an unreadable personal setting disables memory too, but keeps
 pending learning for when the switch is readable again: a fault or a typo is nobody's decision. A

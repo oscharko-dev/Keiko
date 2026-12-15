@@ -5583,6 +5583,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.enablement.operatorInvalid": "Memory is off because of an operator setting.",
   "memoria.enablement.personUnreadable": "Your setting could not be read. Memory is off.",
   "memoria.enablement.retry": "Reload memory setting",
+  "memoria.enablement.runningTasks":
+    "Applies from the next message. A coding task that is already running keeps what it already received until its run ends.",
   "memoria.learned.title": "Where this comes from",
   "memoria.learned.chat": "Learned in a chat on {date}",
   "memoria.learned.workflow": "Learned in a workflow run on {date}",
@@ -5659,6 +5661,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.clearEntryCount":
     "{count} entries will be deleted, including pinned and earlier entries.",
   "memoria.clearOneEntry": "1 entry will be deleted.",
+  "memoria.clearRunningTasks":
+    "A coding task that is already running keeps what it already received until its run ends.",
   "memoria.nothingToDelete": "There are no memories or unused proposals to delete.",
   "memoria.deletedAll": "The memories and unused proposals have been deleted.",
   "memoria.deleteRecord": "Delete",

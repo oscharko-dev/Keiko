@@ -77,11 +77,16 @@ describe("MemoriaVivaWindow", () => {
         screen.getByRole("button", { name: "Journal" }),
       );
       expect(toggle).toBeChecked();
+      // #4698 review: the switch says what it changes and what a running coding task keeps.
+      expect(toggle).toHaveAccessibleDescription(
+        "Applies from the next message. A coding task that is already running keeps what it already received until its run ends.",
+      );
       await user.tab();
       expect(toggle).toHaveFocus();
       await user.keyboard(" ");
       await waitFor(() => expect(toggle).not.toBeChecked());
       expect(toggle).toHaveFocus();
+      expect(toggle).not.toHaveAccessibleDescription();
       expect(request).toHaveBeenCalledWith(
         "/api/memory/enablement",
         expect.objectContaining({ method: "PUT", body: JSON.stringify({ enabled: false }) }),
@@ -201,6 +206,10 @@ it("shows the server profile and records requesting, cancelling and confirming a
       expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus(),
     );
     expect(within(dialog).getByText("1 entry will be deleted.")).toBeVisible();
+    // #4698 review: deleting cannot take back what a running coding task already received.
+    expect(dialog).toHaveAccessibleDescription(
+      "1 entry will be deleted. A coding task that is already running keeps what it already received until its run ends.",
+    );
     expect(
       request.mock.calls.filter(([, init]) => ![undefined, "GET"].includes(init?.method)),
     ).toEqual([]);
