@@ -7,6 +7,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
+import { CODING_MCP_RELAY_MAX_BINDINGS } from "./codingRunCeilings.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
 import { bindNativeMcpRelays, recoverNativeMcpRun } from "./opencodeNativeMcpRelay.js";
 
@@ -85,7 +86,7 @@ describe("a native run's MCP relay bindings (#3903 AC3)", () => {
   // the launch as retryable instead of starting the run with part of its tools.
   it("refuses the launch, retryable and binding nothing, when the relay lacks room for every server", () => {
     const relay = createMcpCredentialRelay();
-    for (let index = 0; index < 255; index += 1)
+    for (let index = 0; index < CODING_MCP_RELAY_MAX_BINDINGS - 1; index += 1)
       expect(
         relay.bind({ runId: "run-other", url: "https://mcp.test/", headers: {}, secrets: [] }),
       ).toBeDefined();
