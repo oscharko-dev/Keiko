@@ -7871,6 +7871,39 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     },
   );
 
+  it.each(["pause", "resume"] as const)(
+    "checks the paired proof for %s inside the actor's serial admission",
+    async (operation) => {
+      const f = await runningFixture();
+      const body = { requestId: "run-1" };
+      if (operation === "resume") await f.orchestrator.pause("run-1", body);
+      f.manager[operation].mockClear();
+      f.eventHub.publish.mockClear();
+      const before = f.orchestrator.status();
+      const expires = new AbortController();
+      const proof = { signal: expires.signal, isCurrent: () => !expires.signal.aborted };
+
+      const pending = f.orchestrator[operation]("run-1", body, proof);
+      expires.abort();
+      expect(await pending).toEqual({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+        sessionAdmissionLost: true,
+      });
+      expect(f.orchestrator.status()).toEqual(before);
+      expect(f.manager[operation]).not.toHaveBeenCalled();
+      expect(f.eventHub.publish).not.toHaveBeenCalled();
+
+      const current = new AbortController();
+      const admitted = await f.orchestrator[operation]("run-1", body, {
+        signal: current.signal,
+        isCurrent: () => !current.signal.aborted,
+      });
+      expect(successfulSnapshot(admitted).state).toBe(operation === "pause" ? "paused" : "running");
+      expect(f.manager[operation]).toHaveBeenCalledOnce();
+    },
+  );
+
   it("settles a turn that completes while the run is paused as succeeded, not recovery-required", async () => {
     const f = fixture();
     let finish: ((outcome: "succeeded") => void) | undefined;

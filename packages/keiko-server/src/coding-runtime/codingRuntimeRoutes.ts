@@ -624,6 +624,7 @@ async function mutateReadBody(
   try {
     const result = await invoke(operations, body, correlationId, admission?.authority);
     if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
+    if (result.sessionAdmissionLost === true) return refuseLostAdmission(input, false);
     // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
     logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
     return failureResult(
@@ -894,19 +895,26 @@ function runMutationRoute(
     runId: string,
     body: unknown,
     correlationId?: string,
+    authority?: CodingRuntimeAdmissionAuthority,
   ) => ReturnType<CodingRunOperations["start"]>,
   concealment?: MutationConcealment,
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return (ctx, deps): Promise<RouteResult> => {
     const runId = ctx.params.runId;
     if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
+    const abandoned =
+      operationName === "pause" || operationName === "resume"
+        ? clientAbandonSignal(ctx)
+        : undefined;
     return mutation(
       ctx,
       deps,
       runId,
       operationName,
-      (runtime, body, correlationId) => invoke(runtime, runId, body, correlationId),
+      (runtime, body, correlationId, authority) =>
+        invoke(runtime, runId, body, correlationId, authority),
       concealment,
+      abandoned,
     );
   };
 }
@@ -946,12 +954,14 @@ export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
   (runtime, runId, body) => runtime.acknowledgeRecovery(runId, body),
 );
 
-export const handleCodingRuntimePause = runMutationRoute("pause", (runtime, runId, body) =>
-  runtime.pause(runId, body),
+export const handleCodingRuntimePause = runMutationRoute(
+  "pause",
+  (runtime, runId, body, _correlationId, authority) => runtime.pause(runId, body, authority),
 );
 
-export const handleCodingRuntimeResume = runMutationRoute("resume", (runtime, runId, body) =>
-  runtime.resume(runId, body),
+export const handleCodingRuntimeResume = runMutationRoute(
+  "resume",
+  (runtime, runId, body, _correlationId, authority) => runtime.resume(runId, body, authority),
 );
 
 // Revoking the #2387 internet research grant drops it for the parent run and every child in one

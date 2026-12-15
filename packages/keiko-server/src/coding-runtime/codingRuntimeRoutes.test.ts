@@ -2580,6 +2580,60 @@ describe("coding runtime routes", () => {
     ).resolves.toMatchObject({ status: 404 });
   });
 
+  it.each([
+    ["pause", handleCodingRuntimePause],
+    ["resume", handleCodingRuntimeResume],
+  ] as const)(
+    "carries the paired proof for %s and conceals lost admission",
+    async (operation, handler) => {
+      const session = pairedAppSession();
+      const expires = new AbortController();
+      const proof = {
+        ownerId: "paired-control-fixture",
+        signal: expires.signal,
+        isCurrent: () => !expires.signal.aborted,
+      };
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: { ...session.channel, observeAdmissionAuthority: () => proof },
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (actor === undefined) throw new Error("Missing test actor");
+      const control = vi.spyOn(actor, operation).mockImplementation(() => {
+        expires.abort();
+        const refusal = {
+          ok: false,
+          failureCode: "authority-resolution-failed",
+          sessionAdmissionLost: true,
+        } as const;
+        return Promise.resolve(refusal);
+      });
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const correlationId = "paired-control-fixture";
+      const result = await handler(
+        context("{}", { runId: "run-1" }, route, session.cookie, correlationId),
+        deps,
+      );
+      expect(control).toHaveBeenCalledExactlyOnceWith("run-1", {}, proof);
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          correlationId,
+          errorKind: "authority-denied",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            reason: "authority-resolution-failed",
+          },
+        }),
+      ]);
+      expect(result).toEqual(
+        await handler(context("{}", { runId: "run-1" }, route, undefined, correlationId), deps),
+      );
+    },
+  );
+
   it("detaches the SSE subscriber exactly once when the response closes", () => {
     const ctx = context("", { runId: "run-1" });
     let detached = 0;

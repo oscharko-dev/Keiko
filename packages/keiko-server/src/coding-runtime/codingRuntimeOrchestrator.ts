@@ -3380,8 +3380,12 @@ export class CodingRuntimeOrchestrator {
    * stop, and only a running run may be paused. A paused run still accepts inline answer/reject and
    * stop; it never accepts a widening mode change. Resume returns a paused run to running.
    */
-  pause(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
-    return this.serialValue(() => {
+  pause(
+    runId: string,
+    input: unknown,
+    authority?: CodingRuntimeAdmissionAuthority,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.admitPauseControl(authority, () => {
       const current = this.current();
       const parsed = parseCodingWorkbenchRuntimeStopRequest(input);
       if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "running")) {
@@ -3402,8 +3406,28 @@ export class CodingRuntimeOrchestrator {
     if (this.deps.manager.pause(runId).ok) this.transition(current, "paused");
   }
 
-  resume(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
-    return this.serial(() => this.resumeCurrent(runId, input));
+  resume(
+    runId: string,
+    input: unknown,
+    authority?: CodingRuntimeAdmissionAuthority,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.admitPauseControl(authority, () => this.resumeCurrent(runId, input));
+  }
+
+  private admitPauseControl(
+    authority: CodingRuntimeAdmissionAuthority | undefined,
+    apply: () => CodingRuntimeOrchestratorResult | Promise<CodingRuntimeOrchestratorResult>,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.serial(async () => {
+      if (authority?.isCurrent() === false) {
+        return {
+          ok: false,
+          failureCode: "authority-resolution-failed",
+          sessionAdmissionLost: true,
+        };
+      }
+      return apply();
+    });
   }
 
   private async resumeCurrent(

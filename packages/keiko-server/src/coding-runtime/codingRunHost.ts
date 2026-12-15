@@ -39,6 +39,12 @@ type RunMutation = (
   correlationId?: string,
 ) => Promise<CodingRuntimeOrchestratorResult>;
 
+type PauseControlMutation = (
+  runId: string,
+  input: unknown,
+  authority?: CodingRuntimeAdmissionAuthority,
+) => Promise<CodingRuntimeOrchestratorResult>;
+
 /** Workbench operations shared by a local runtime and a host reached over a transport. */
 export interface CodingRunOperations {
   readonly start: (
@@ -65,8 +71,8 @@ export interface CodingRunOperations {
     authority?: CodingRuntimeAdmissionAuthority,
   ) => Promise<CodingRuntimeStartResult>;
   readonly acknowledgeRecovery: RunMutation;
-  readonly pause: RunMutation;
-  readonly resume: RunMutation;
+  readonly pause: PauseControlMutation;
+  readonly resume: PauseControlMutation;
   readonly revokeResearch: RunMutation;
   readonly submitFollowUp: RunMutation;
   readonly submitRevert: RunMutation;
