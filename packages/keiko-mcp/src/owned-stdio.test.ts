@@ -20,10 +20,11 @@ it("only enables implemented process-group ownership", () => {
   expect(supportsOwnedMcpStdio("win32")).toBe(false);
   expect(
     supportsOwnedMcpStdio("win32", {
-      acquire: () => ({
-        path: "C:\\private\\owner.exe",
-        release: (): Promise<void> => Promise.resolve(),
-      }),
+      acquire: () =>
+        Promise.resolve({
+          path: "C:\\private\\owner.exe",
+          release: (): Promise<void> => Promise.resolve(),
+        }),
     }),
   ).toBe(true);
   expect(supportsOwnedMcpStdio("freebsd")).toBe(false);
@@ -93,16 +94,18 @@ it("requires a regular bounded artifact with the admitted digest immediately bef
 it("uses the leased Windows supervisor as the only executable handed to the SDK", async () => {
   const release = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const copy = { path: "C:\\private\\owner.exe", release };
-  const acquire = vi.fn(() => copy);
+  const acquire = vi.fn(() => Promise.resolve(copy));
   const command = ["C:\\Provider\\node.exe", "one argument"] as const;
   const options = { platform: "win32", systemRoot: "C:\\Windows" } as const;
-  expect(() => ownedStdioLaunch(command, {}, "C:\\private", options)).toThrow();
-  const launch = ownedStdioLaunch(command, { NODE_OPTIONS: "fixture-value" }, "C:\\private", {
+  await expect(ownedStdioLaunch(command, {}, "C:\\private", options)).rejects.toThrow();
+  const signal = new AbortController().signal;
+  const launch = await ownedStdioLaunch(command, { NODE_OPTIONS: "fixture-value" }, "C:\\private", {
     ...options,
     nativeOwner: { acquire },
     correlationId: "fixture-mcp",
+    signal,
   });
-  expect(acquire).toHaveBeenCalledExactlyOnceWith("fixture-mcp");
+  expect(acquire).toHaveBeenCalledExactlyOnceWith("fixture-mcp", signal);
   expect(launch.command).toBe(copy.path);
   expect(launch.args.at(0)).toBe("--stdio-owner");
   expect(launch.args.slice(3)).toEqual(["--native-job", ...command]);
@@ -112,9 +115,27 @@ it("uses the leased Windows supervisor as the only executable handed to the SDK"
   expect(release).toHaveBeenCalledTimes(1);
 });
 
+it("releases a Windows lease if cancellation lands during acquisition", async () => {
+  const abort = new AbortController();
+  const release = vi.fn(() => Promise.resolve());
+  const acquire = vi.fn(() => {
+    abort.abort();
+    return Promise.resolve({ path: "C:\\private\\owner.exe", release });
+  });
+  await expect(
+    ownedStdioLaunch(["C:\\Provider\\node.exe"], {}, "C:\\private", {
+      platform: "win32",
+      systemRoot: "C:\\Windows",
+      nativeOwner: { acquire },
+      signal: abort.signal,
+    }),
+  ).rejects.toBe(abort.signal.reason);
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
 it.skipIf(!supportsOwnedMcpStdio())(
   "isolates loader variables while preserving the provider environment",
-  () => {
+  async () => {
     const environment = {
       NODE_OPTIONS: "--max-old-space-size=64",
       LD_PRELOAD: "synthetic-loader",
@@ -122,7 +143,7 @@ it.skipIf(!supportsOwnedMcpStdio())(
       SECRET: "synthetic-secret",
       PATH: "/synthetic/bin",
     };
-    const launch = ownedStdioLaunch(
+    const launch = await ownedStdioLaunch(
       ["/synthetic/provider", "one argument"],
       environment,
       "/private/provider",

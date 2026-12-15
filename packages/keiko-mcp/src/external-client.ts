@@ -143,11 +143,24 @@ function boundInit(init: RequestInit | undefined, call: AbortSignal | undefined)
   return { ...init, signal: own === undefined ? call : AbortSignal.any([own, call]) };
 }
 
+interface ConnectAttempt {
+  readonly signal: AbortSignal;
+  readonly deadline: number;
+}
+
+function connectTimeRemaining({ signal, deadline }: ConnectAttempt): number {
+  if (signal.aborted) throw noEffectError(failureReason(undefined, signal));
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw noEffectError("deadline-exceeded");
+  return remaining;
+}
+
 function transportFor(
   options: ExternalMcpTransportOptions,
   contexts: AsyncLocalStorage<ManagedMcpInvocationContext>,
   callSignals: AsyncLocalStorage<AbortSignal>,
   stdio: OwnedStdioLaunch | undefined,
+  attempt: ConnectAttempt,
 ): Transport {
   if (options.kind === "remote") {
     if (!URL.canParse(options.url)) throw new ManagedMcpError("not-admitted");
@@ -176,26 +189,43 @@ function transportFor(
     });
   }
   if (stdio === undefined) throw new ManagedMcpError("not-admitted");
-  return new StdioClientTransport({
+  return guardedStdioTransport(stdio, options.cwd, attempt);
+}
+
+function guardedStdioTransport(
+  stdio: OwnedStdioLaunch,
+  cwd: string,
+  attempt: ConnectAttempt,
+): Transport {
+  const transport = new StdioClientTransport({
     command: stdio.command,
     args: stdio.args,
     env: stdio.env,
-    cwd: options.cwd,
+    cwd,
     stderr: "ignore",
     maxBufferSize: STDIO_FRAME_MAX_BYTES,
   });
+  // Keep the SDK's base transport so negotiation still uses its disposable probe sibling. The
+  // original transport starts later, after the probe, and must prove its admission again.
+  const start = transport.start.bind(transport);
+  transport.start = async (): Promise<void> => {
+    connectTimeRemaining(attempt);
+    await start();
+  };
+  return transport;
 }
 
-function stdioLaunchFor({
-  transport,
-  correlationId,
-}: ExternalMcpClientOptions): OwnedStdioLaunch | undefined {
+function stdioLaunchFor(
+  { transport, correlationId }: ExternalMcpClientOptions,
+  signal: AbortSignal,
+): Promise<OwnedStdioLaunch> | undefined {
   if (transport.kind !== "local") return undefined;
   if (!admittedLocalPath(transport.command[0]) || !admittedLocalPath(transport.cwd))
     throw new ManagedMcpError("not-admitted");
   return ownedStdioLaunch(transport.command, mcpStdioEnvironment(transport), transport.cwd, {
     nativeOwner: transport.nativeOwner,
     correlationId,
+    signal,
   });
 }
 
@@ -368,7 +398,10 @@ const CONFIRMATION_WAIT_MAX_MS = 3_600_000;
 
 /** Reject when `signal` aborts first; the wait itself never outlives the call it belongs to. */
 async function abortable<T>(wait: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) throw noEffectError("aborted");
+  if (signal.aborted) {
+    void wait.catch(() => undefined);
+    throw noEffectError(failureReason(undefined, signal));
+  }
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_resolve, reject) => {
     onAbort = (): void => {
@@ -406,8 +439,6 @@ class ExternalClient implements ExternalMcpConnection {
   readonly #contexts = new AsyncLocalStorage<ManagedMcpInvocationContext>();
   /** Set only while a `tools/call` frame is sent, so no other frame inherits a call's signal. */
   readonly #callSignals = new AsyncLocalStorage<AbortSignal>();
-  /** Ends the connection attempt when its one startup deadline passes; idle once connected. */
-  readonly #startup = new AbortController();
   readonly #client = new Client(
     { name: "keiko", version: "1" },
     {
@@ -449,9 +480,13 @@ class ExternalClient implements ExternalMcpConnection {
   constructor(
     private readonly options: ExternalMcpClientOptions,
     stdio: OwnedStdioLaunch | undefined,
+    private readonly attempt: ConnectAttempt,
   ) {
     this.#releaseOwner = stdio?.releaseOwner;
-    this.#transport = transportFor(options.transport, this.#contexts, this.#callSignals, stdio);
+    this.#transport = transportFor(options.transport, this.#contexts, this.#callSignals, stdio, {
+      ...attempt,
+      signal: this.attemptSignal,
+    });
     this.#allowed = options.allowedTools === undefined ? undefined : new Set(options.allowedTools);
     installExternalMetadataAdmission(
       this.#transport,
@@ -522,7 +557,7 @@ class ExternalClient implements ExternalMcpConnection {
   }
   /** Every cause that can end an attempt, for classifying a failed connect. */
   get attemptSignal(): AbortSignal {
-    return AbortSignal.any([this.options.signal, this.#lifetime.signal, this.#startup.signal]);
+    return AbortSignal.any([this.attempt.signal, this.#lifetime.signal]);
   }
   #abortAll(reason: ManagedMcpError): void {
     this.#lifetime.abort(reason);
@@ -588,33 +623,19 @@ class ExternalClient implements ExternalMcpConnection {
   }
   async connect(): Promise<void> {
     this.options.signal.addEventListener("abort", this.#abort, { once: true });
-    // ONE owned deadline over the whole attempt: transport start (a legacy SSE stream's endpoint
-    // event), the handshake, the initialized notification and the first listing. The SDK's own
-    // `timeout` bounds only its requests, so a stream that sends heartbeats without an endpoint,
-    // or a notification nobody answers, would otherwise keep the attempt pending for good. A
-    // native runtime that waits for this relay sizes its own startup allowance to it.
-    const timer = setTimeout(() => {
-      this.#startup.abort(new ManagedMcpError("deadline-exceeded"));
-    }, CONNECT_TIMEOUT_MS);
-    try {
-      await this.#handshake(Date.now());
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  async #handshake(startedAt: number): Promise<void> {
     const signal = this.attemptSignal;
+    const attempt = { ...this.attempt, signal };
+    const remaining = connectTimeRemaining(attempt);
     // The SDK can miss an abort that lands before its first request is dispatched (it then sends
     // into a transport that is already closing); the wait itself must still end with the abort.
     this.#sdkConnect = this.#client.connect(this.#transport, {
       signal,
-      timeout: CONNECT_TIMEOUT_MS,
+      timeout: remaining,
     });
     await abortable(this.#sdkConnect, signal);
-    const remainingMs = Math.max(1, CONNECT_TIMEOUT_MS - (Date.now() - startedAt));
     this.#connected = true;
-    const listed = await abortable(this.#listWithin(signal, remainingMs), signal);
-    if (this.options.signal.aborted || this.#closed) throw new ManagedMcpError("aborted");
+    const listed = await abortable(this.#listWithin(signal, connectTimeRemaining(attempt)), signal);
+    connectTimeRemaining(attempt);
     const catalog = admitCatalog(listed.tools, this.#allowed);
     this.#install(catalog, listingFingerprint(listed.tools));
     const processOwner = process.platform === "win32" ? "windows-job" : "posix-process-group";
@@ -930,26 +951,55 @@ export async function connectExternalMcp(
   options: ExternalMcpClientOptions,
 ): Promise<ExternalMcpConnection> {
   if (options.signal.aborted) throw new ManagedMcpError("aborted");
-  const stdio = stdioLaunchFor(options);
+  // One deadline across custody, transport start, handshake, initialization and the first list.
+  // The SDK's timeout alone does not bound a transport start or an unanswered notification.
+  const startup = new AbortController();
+  const attempt = {
+    signal: AbortSignal.any([options.signal, startup.signal]),
+    deadline: Date.now() + CONNECT_TIMEOUT_MS,
+  };
+  const timer = setTimeout(() => {
+    startup.abort(noEffectError("deadline-exceeded"));
+  }, CONNECT_TIMEOUT_MS);
   let client: ExternalClient | undefined;
-  try {
-    client = new ExternalClient(options, stdio);
-    await client.connect();
-    return client;
-  } catch (error) {
-    if (client === undefined) {
+  async function open(): Promise<ExternalClient> {
+    const stdio = await stdioLaunchFor(options, attempt.signal);
+    try {
+      connectTimeRemaining(attempt);
+      client = new ExternalClient(options, stdio, attempt);
+    } catch (error) {
       await stdio?.releaseOwner?.();
       throw error;
     }
-    const cause = connectCause(error, client.attemptSignal);
-    const failure = failureReason(error, client.attemptSignal);
-    const reason =
-      failure === "deadline-exceeded" || failure === "aborted" ? failure : "protocol-error";
-    recordManagedMcp(options.log, options.correlationId, "failed", 0, sha256Hex("[]"), reason, {
-      connectCause: cause,
-      ...(options.serverDigest === undefined ? {} : { serverDigest: options.serverDigest }),
-    });
-    await boundedCleanup(client);
-    throw new ManagedMcpError(reason);
+    await client.connect();
+    return client;
   }
+  try {
+    return await abortable(open(), attempt.signal);
+  } catch (error) {
+    const signal = client?.attemptSignal ?? attempt.signal;
+    const failure = failureReason(error, signal);
+    if (client === undefined && failure !== "aborted" && failure !== "deadline-exceeded")
+      throw error;
+    const refusal = recordConnectFailure(options, error, signal, failure);
+    if (client !== undefined) await boundedCleanup(client);
+    throw refusal;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function recordConnectFailure(
+  options: ExternalMcpClientOptions,
+  error: unknown,
+  signal: AbortSignal,
+  failure: ManagedMcpFailure,
+): ManagedMcpError {
+  const reason =
+    failure === "deadline-exceeded" || failure === "aborted" ? failure : "protocol-error";
+  recordManagedMcp(options.log, options.correlationId, "failed", 0, sha256Hex("[]"), reason, {
+    connectCause: connectCause(error, signal),
+    ...(options.serverDigest === undefined ? {} : { serverDigest: options.serverDigest }),
+  });
+  return new ManagedMcpError(reason);
 }

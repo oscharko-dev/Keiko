@@ -6,15 +6,23 @@ import {
   emitServerDiagnostic,
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
-import { assertMcpNativeStdioOwner, type McpNativeStdioOwner } from "@oscharko-dev/keiko-mcp";
+import {
+  assertMcpNativeStdioOwner,
+  MCP_NATIVE_STDIO_OWNER_MAX_BYTES,
+  type McpNativeStdioOwner,
+} from "@oscharko-dev/keiko-mcp";
 import {
   discardVerifiedHelperCopy,
+  prepareVerifiedHelperExecutionCopy,
   verifiedHelperExecutionCopy,
+  type VerifiedHelperExecutionCopy,
 } from "./coding-runtime/nativeRuntimeProcessBackend.js";
 import { discoverActivatedRuntime } from "./coding-runtime/runtimeLaneDiscovery.js";
 
 // Fresh verified copies can pay a cold process startup cost on Windows.
 const MCP_NATIVE_OWNER_PROBE_TIMEOUT_MS = 15_000;
+type NativeOwnerArtifact = Parameters<typeof assertMcpNativeStdioOwner>[0];
+type NativeOwnerLease = Awaited<ReturnType<McpNativeStdioOwner["acquire"]>>;
 
 /** Uses admitted first-party assets without requesting a model or Coding task authority. */
 export function discoverMcpNativeProcessOwner(
@@ -24,8 +32,10 @@ export function discoverMcpNativeProcessOwner(
 ): McpNativeStdioOwner | undefined {
   if (platform !== "win32") return undefined;
   try {
-    const owner = selectedOwner(env, diagnostics);
-    return owner === undefined ? undefined : probeOwner(owner, env, diagnostics);
+    const artifact = selectedArtifact(env, diagnostics);
+    return artifact !== undefined && probeOwner(artifact, env, diagnostics)
+      ? verifiedStdioOwner(artifact)
+      : undefined;
   } catch (error) {
     emitServerDiagnostic(diagnostics, {
       correlationId: randomUUID(),
@@ -41,11 +51,13 @@ export function discoverMcpNativeProcessOwner(
 }
 
 function probeOwner(
-  owner: McpNativeStdioOwner,
+  artifact: NativeOwnerArtifact,
   env: NodeJS.ProcessEnv,
   diagnostics: ServerDiagnosticSink | undefined,
-): McpNativeStdioOwner | undefined {
-  const copy = owner.acquire(randomUUID());
+): boolean {
+  const correlationId = randomUUID();
+  assertMcpNativeStdioOwner(artifact);
+  const copy = verifiedHelperExecutionCopy(artifact.executable, artifact.sha256, { correlationId });
   try {
     const probe = spawnSync(copy.path, ["--probe-stdio-owner"], {
       windowsHide: true,
@@ -60,15 +72,15 @@ function probeOwner(
       const code =
         probe.error !== undefined && "code" in probe.error ? probe.error.code : undefined;
       recordProbeRefusal(diagnostics, code === "ETIMEDOUT" ? "probe-timeout" : "probe-failed");
-      return undefined;
+      return false;
     }
     if (probe.stdout.trim() !== '{"schemaVersion":1,"ownedStdio":"windows-job"}') {
       recordProbeRefusal(diagnostics, "probe-mismatch");
-      return undefined;
+      return false;
     }
-    return owner;
+    return true;
   } finally {
-    void copy.release();
+    void releaseCopy(copy, correlationId);
   }
 }
 
@@ -88,10 +100,10 @@ function recordProbeRefusal(
   });
 }
 
-function selectedOwner(
+function selectedArtifact(
   env: NodeJS.ProcessEnv,
   diagnostics: ServerDiagnosticSink | undefined,
-): McpNativeStdioOwner | undefined {
+): NativeOwnerArtifact | undefined {
   const runtime = discoverActivatedRuntime({ env, platform: "win32", diagnostics });
   if (
     runtime?.target !== "windows-x64" ||
@@ -100,30 +112,32 @@ function selectedOwner(
     runtime.nativeHelperSha256 === undefined
   )
     return undefined;
-  return verifiedStdioOwner({
+  return {
     executable: runtime.nativeHelperPath,
     sha256: runtime.nativeHelperSha256,
+  };
+}
+
+function releaseCopy(copy: VerifiedHelperExecutionCopy, correlationId: string): Promise<void> {
+  return discardVerifiedHelperCopy(copy, {
+    operation: "mcp.connection",
+    source: "mcp.native-owner",
+    correlationId,
   });
 }
 
-function verifiedStdioOwner(
-  artifact: Parameters<typeof assertMcpNativeStdioOwner>[0],
-): McpNativeStdioOwner {
+function verifiedStdioOwner(artifact: NativeOwnerArtifact): McpNativeStdioOwner {
   return {
-    acquire(correlationId): ReturnType<McpNativeStdioOwner["acquire"]> {
-      assertMcpNativeStdioOwner(artifact);
-      const copy = verifiedHelperExecutionCopy(artifact.executable, artifact.sha256, {
+    async acquire(correlationId, signal): Promise<NativeOwnerLease> {
+      const copy = await prepareVerifiedHelperExecutionCopy(artifact.executable, artifact.sha256, {
         correlationId,
+        signal,
+        maxSourceBytes: MCP_NATIVE_STDIO_OWNER_MAX_BYTES,
       });
       let removal: Promise<void> | undefined;
       return {
         path: copy.path,
-        release: (): Promise<void> =>
-          (removal ??= discardVerifiedHelperCopy(copy, {
-            operation: "mcp.connection",
-            source: "mcp.native-owner",
-            correlationId,
-          })),
+        release: (): Promise<void> => (removal ??= releaseCopy(copy, correlationId)),
       };
     },
   };

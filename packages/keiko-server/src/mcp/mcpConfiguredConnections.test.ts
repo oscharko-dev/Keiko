@@ -19,6 +19,7 @@ import {
 } from "./mcpConfiguredConnections.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
+import { deferred } from "../_support.js";
 
 const roots: string[] = [];
 const managers: ConfiguredMcpConnections[] = [];
@@ -88,6 +89,38 @@ function probeRequest(): Request {
 }
 
 describe("configured MCP connections", () => {
+  it("closes a connection that arrives after its Settings generation is replaced", async () => {
+    const f = fixture();
+    const started = deferred<undefined>();
+    const receipt = deferred<Awaited<ReturnType<ConfiguredMcpConnections["connect"]>>>();
+    const close = vi.fn(() => Promise.resolve());
+    const manager = createConfiguredMcpConnections({
+      settings: f.store,
+      stateDir: f.root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      connect: () => {
+        started.resolve(undefined);
+        return receipt.promise;
+      },
+    });
+    managers.push(manager);
+    const connecting = manager.connect("notes", "test");
+    await started.promise;
+    f.store.update(
+      { expectedRevision: f.store.read("test").revision, servers: [], secrets: {} },
+      "test",
+    );
+    receipt.resolve({
+      signal: new AbortController().signal,
+      tools,
+      call: () => Promise.resolve({}),
+      close,
+    });
+    await expect(connecting).rejects.toMatchObject({ reason: "not-admitted" });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("never installs a stale connection's endpoint on its replacement generation", async () => {
     const f = fixture();
     const dispatch = vi.fn(() => Promise.resolve({ content: [{ type: "text", text: "fresh" }] }));

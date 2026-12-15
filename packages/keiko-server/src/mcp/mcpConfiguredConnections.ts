@@ -336,7 +336,6 @@ function credentialFreeQuestion(
 function admitMetadata(connection: ExternalMcpConnection, secrets: readonly string[]): void {
   const metadata = JSON.stringify([connection.tools, connection.refusedTools ?? []]);
   if (redactContent(metadata, "preserve", secrets) === metadata) return;
-  void connection.close().catch(() => undefined);
   throw new ManagedMcpError("not-admitted");
 }
 function guardedConnection(
@@ -499,12 +498,15 @@ async function openConnection(
     allowedTools: server.discovery === "automatic" ? undefined : Object.keys(server.tools),
     serverDigest: createHash("sha256").update(server.name).digest("hex"),
   });
-  currentGeneration(options, server, correlationId);
-  if (signal.aborted || client.signal.aborted) {
-    await client.close();
-    throw new ManagedMcpError("closed");
+  try {
+    currentGeneration(options, server, correlationId);
+    if (signal.aborted || client.signal.aborted) throw new ManagedMcpError("closed");
+    return guardedConnection(options, server, signal, client, health);
+  } catch (error) {
+    // The failed handoff never installs an entry that can close this connection later.
+    void client.close().catch(() => undefined);
+    throw error;
   }
-  return guardedConnection(options, server, signal, client, health);
 }
 /** A connection that ended on its own, other than by a catalog change, counts as a failure. */
 function noteEndedConnection(

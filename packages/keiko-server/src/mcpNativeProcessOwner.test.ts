@@ -1,6 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { assertMcpNativeStdioOwner } from "@oscharko-dev/keiko-mcp";
+import {
+  assertMcpNativeStdioOwner,
+  MCP_NATIVE_STDIO_OWNER_MAX_BYTES,
+} from "@oscharko-dev/keiko-mcp";
 import {
   discoverPortableOpenCode,
   portableInstallLayoutPresent,
@@ -13,12 +16,16 @@ import {
 import { emitServerDiagnostic } from "./diagnostics-log.js";
 import {
   discardVerifiedHelperCopy,
+  prepareVerifiedHelperExecutionCopy,
   verifiedHelperExecutionCopy,
 } from "./coding-runtime/nativeRuntimeProcessBackend.js";
 import { discoverMcpNativeProcessOwner } from "./mcpNativeProcessOwner.js";
 
 vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
-vi.mock("@oscharko-dev/keiko-mcp", () => ({ assertMcpNativeStdioOwner: vi.fn() }));
+vi.mock("@oscharko-dev/keiko-mcp", async (original) => ({
+  ...(await original<typeof import("@oscharko-dev/keiko-mcp")>()),
+  assertMcpNativeStdioOwner: vi.fn(),
+}));
 vi.mock("./coding-runtime/productionPortableCodingRuntime.js", () => ({
   discoverPortableOpenCode: vi.fn(),
   portableInstallLayoutPresent: vi.fn(),
@@ -29,6 +36,7 @@ vi.mock("./coding-runtime/devLanePortableCodingRuntime.js", () => ({
 }));
 vi.mock("./coding-runtime/nativeRuntimeProcessBackend.js", () => ({
   discardVerifiedHelperCopy: vi.fn(),
+  prepareVerifiedHelperExecutionCopy: vi.fn(),
   verifiedHelperExecutionCopy: vi.fn(),
 }));
 vi.mock("./diagnostics-log.js", () => ({
@@ -198,10 +206,20 @@ it("acquires a fresh private copy for each connection and releases it only once"
     ...probeCopy,
     path: "C:\\WindowsTemp\\connection\\owner.exe",
   };
-  vi.mocked(verifiedHelperExecutionCopy).mockReturnValueOnce(connectionCopy);
-  const execution = owner.acquire("fixture-connection");
+  const signal = new AbortController().signal;
+  vi.mocked(prepareVerifiedHelperExecutionCopy).mockResolvedValueOnce(connectionCopy);
+  const execution = await owner.acquire("fixture-connection", signal);
   expect(execution.path).toBe(connectionCopy.path);
-  expect(verifiedHelperExecutionCopy).toHaveBeenCalledTimes(2);
+  expect(verifiedHelperExecutionCopy).toHaveBeenCalledTimes(1);
+  expect(prepareVerifiedHelperExecutionCopy).toHaveBeenCalledExactlyOnceWith(
+    binding.nativeHelperPath,
+    binding.nativeHelperSha256,
+    {
+      correlationId: "fixture-connection",
+      signal,
+      maxSourceBytes: MCP_NATIVE_STDIO_OWNER_MAX_BYTES,
+    },
+  );
   expect(discardVerifiedHelperCopy).toHaveBeenCalledTimes(1);
   await Promise.all([execution.release(), execution.release()]);
   expect(discardVerifiedHelperCopy).toHaveBeenCalledTimes(2);

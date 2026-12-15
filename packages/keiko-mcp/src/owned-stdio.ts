@@ -6,13 +6,17 @@ import { isMcpLocalAbsolutePath } from "@oscharko-dev/keiko-contracts/runtime/mc
 import { ManagedMcpError } from "./definitions.js";
 
 export const MCP_STDIO_ENV_PREFIX = "KEIKO_MCP_STDIO_ENV_";
+export const MCP_NATIVE_STDIO_OWNER_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface McpNativeStdioOwner {
-  acquire(correlationId: string): {
+  acquire(
+    correlationId: string,
+    signal: AbortSignal,
+  ): Promise<{
     readonly path: string;
     /** Removes the verified copy; reports any persistent cleanup failure through safe diagnostics. */
     release(): Promise<void>;
-  };
+  }>;
 }
 
 interface McpNativeStdioArtifact {
@@ -25,6 +29,7 @@ interface OwnedStdioLaunchOptions {
   readonly correlationId?: string;
   readonly platform?: NodeJS.Platform;
   readonly systemRoot?: string;
+  readonly signal?: AbortSignal;
 }
 
 export interface OwnedStdioLaunch {
@@ -61,7 +66,7 @@ export function assertMcpNativeStdioOwner(owner: McpNativeStdioArtifact): void {
   const metadata = lstatSync(owner.executable);
   if (
     !metadata.isFile() ||
-    metadata.size > 4 * 1024 * 1024 ||
+    metadata.size > MCP_NATIVE_STDIO_OWNER_MAX_BYTES ||
     createHash("sha256").update(readFileSync(owner.executable)).digest("hex") !== owner.sha256
   )
     throw new ManagedMcpError("not-admitted");
@@ -89,14 +94,15 @@ export function guardianEnvironment(
 }
 
 /** Keep interpreter and loader variables away from the lifetime owner itself. */
-export function ownedStdioLaunch(
+export async function ownedStdioLaunch(
   command: readonly [string, ...string[]],
   environment: Readonly<Record<string, string>>,
   cwd: string,
   options: OwnedStdioLaunchOptions = {},
-): OwnedStdioLaunch {
+): Promise<OwnedStdioLaunch> {
   const { platform = process.platform, nativeOwner } = options;
   if (!supportsOwnedMcpStdio(platform, nativeOwner)) throw new ManagedMcpError("not-admitted");
+  options.signal?.throwIfAborted();
   const worker = fileURLToPath(
     new URL(
       import.meta.url.endsWith(".ts") ? "../dist/owned-stdio-worker.js" : "./owned-stdio-worker.js",
@@ -120,17 +126,31 @@ export function ownedStdioLaunch(
     ...encoded,
   };
   if (platform === "win32" && nativeOwner !== undefined) {
-    const copy = nativeOwner.acquire(options.correlationId ?? "unknown");
-    if (!isNativeMcpLocalAbsolutePath(copy.path, platform)) {
-      void copy.release();
-      throw new ManagedMcpError("not-admitted");
-    }
-    return {
-      command: copy.path,
-      args: ["--stdio-owner", process.execPath, worker, "--native-job", ...command],
+    const args = ["--stdio-owner", process.execPath, worker, "--native-job", ...command];
+    const signal = options.signal ?? new AbortController().signal;
+    return await acquireWindowsStdioLaunch(
+      nativeOwner,
+      args,
       env,
-      releaseOwner: (): Promise<void> => copy.release(),
-    };
+      options.correlationId ?? "unknown",
+      signal,
+    );
   }
   return { command: process.execPath, args: [worker, ...command], env };
+}
+
+async function acquireWindowsStdioLaunch(
+  owner: McpNativeStdioOwner,
+  args: string[],
+  env: Record<string, string>,
+  correlationId: string,
+  signal: AbortSignal,
+): Promise<OwnedStdioLaunch> {
+  const copy = await owner.acquire(correlationId, signal);
+  if (signal.aborted || !isNativeMcpLocalAbsolutePath(copy.path, "win32")) {
+    await copy.release();
+    signal.throwIfAborted();
+    throw new ManagedMcpError("not-admitted");
+  }
+  return { command: copy.path, args, env, releaseOwner: (): Promise<void> => copy.release() };
 }
