@@ -147524,14 +147524,14 @@
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:28",
+      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:33",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:69",
+      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:82",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

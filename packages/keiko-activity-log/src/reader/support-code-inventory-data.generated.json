@@ -4315,6 +4315,7 @@
     "ManagedMcpError",
     "ManualPodRequestError",
     "McpNativeOwnerProbeFailure",
+    "McpNativeOwnerProbeTimeout",
     "McpSettingsInputError",
     "MemoryCaptureProjectionReadError",
     "MemoryStorageError",
