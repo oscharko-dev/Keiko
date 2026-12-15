@@ -168,6 +168,9 @@ describe("Files canonical root while a child is loading", () => {
         />,
       );
       const nested = await screen.findByRole("treeitem", { name: /^nested$/u });
+      // Cleared before the swap: a read the widget already has in flight may observe the new root
+      // first, and its report must count (#4698: under load that report came before a later clear).
+      active.mockClear();
       const replacement = `${native.root}/Beta`;
       mkdirSync(`${replacement}/Alpha/nested`, { recursive: true });
       writeFileSync(
@@ -177,7 +180,6 @@ describe("Files canonical root while a child is loading", () => {
       unlinkSync(native.alias);
       symlinkSync(replacement, native.alias, "dir");
       expect((await native.tree(native.alias, "Alpha/nested")).root).toBe(replacement);
-      active.mockClear();
       fireEvent.click(nested);
       await screen.findByRole("treeitem", { name: /two\.ts/u });
       expect(active).toHaveBeenLastCalledWith(null, replacement, null);

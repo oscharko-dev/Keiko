@@ -843,6 +843,29 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(onToggle).toHaveBeenCalledWith("capsule:gone-one", false);
     expect(onToggle).toHaveBeenCalledWith("capsule:gone-two", false);
   });
+  // #4698 review: a parent may render the change frames later (it waits for its store); the
+  // hand-off still happens on that render instead of a frame that came before it.
+  it("hands focus on when the cleared row leaves several frames after the switch", async () => {
+    const user = userEvent.setup();
+    let held = ["capsule:gone-one", "capsule:gone-two"];
+    const onToggle = vi.fn((key: string) => {
+      held = held.filter((entry) => entry !== key);
+    });
+    const view = (): ReactNode => (
+      <ConnectorsMenu {...props({ servers: [], knowledge: knowledgeMenu({ held, onToggle }) })} />
+    );
+    const { rerender } = render(view());
+    const panel = await openMenu(user);
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    within(section).getByRole("switch", { name: "Knowledge Pod unavailable 1" }).focus();
+    await user.keyboard(" ");
+    for (let frame = 0; frame < 3; frame += 1)
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    rerender(view());
+    expect(
+      within(section).getByRole("switch", { name: "Knowledge Pod unavailable" }),
+    ).toHaveFocus();
+  });
   it("moves focus off a row that a failed read leaves disabled, and never moves a focus the row did not hold", async () => {
     const user = userEvent.setup();
     let selected = ["capsule:specs"];
