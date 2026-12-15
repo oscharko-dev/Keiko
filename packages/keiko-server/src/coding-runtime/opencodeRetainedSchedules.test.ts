@@ -193,10 +193,11 @@ function retain(
   sourceDatabase: string,
   scheduleConsentMode?: CodingWorkbenchMode,
   wakePredecessor?: RetainedWakePredecessor,
+  taskId = TASK,
 ): ReturnType<RetainedSessionStore["retain"]> {
   return f.store.retain({
     binding: {
-      taskId: TASK,
+      taskId,
       workspaceKey: WORKSPACE_KEY,
       runtimeVersion: VERSION,
       maxInputTokens: 24_000,
@@ -212,6 +213,7 @@ function retain(
 function wakeCopy(
   f: Fixture,
   destination = "wake-copy.db",
+  taskId = TASK,
 ): {
   readonly path: string;
   readonly fence: () => RetainedWakePredecessor;
@@ -219,7 +221,7 @@ function wakeCopy(
   const path = join(f.root, destination);
   const checkout = f.store.checkout({
     binding: {
-      taskId: TASK,
+      taskId,
       workspaceKey: WORKSPACE_KEY,
       runtimeVersion: VERSION,
       maxInputTokens: 24_000,
@@ -316,22 +318,33 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     expect(manifest(f)).toEqual(original);
   });
 
-  it("can discard the exact retired copy twice without pruning other directories", () => {
+  it("prunes only the fenced copy with a verified successor, including on repeated pruning", () => {
     const f = fixture();
     const root = join(f.root, "retained");
+    const unrelated = "task-unrelated";
     expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
       ok: true,
     });
-    const predecessor = wakeCopy(f).fence();
+    const copy = wakeCopy(f);
+    const predecessor = copy.fence();
     const hidden = hiddenPredecessor(root);
-    const unrelated = join(root, ".replaced-1234567890abcdef");
-    mkdirSync(unrelated);
 
-    predecessor.discard();
-    predecessor.discard();
+    const otherSource = f.source([schedule("aut_other")]);
+    expect(retain(f, otherSource, "governed-assist", undefined, unrelated)).toMatchObject({
+      ok: true,
+    });
+    wakeCopy(f, "unrelated-wake.db", unrelated).fence();
+    const otherName = readdirSync(root).find((name) =>
+      name.endsWith(retainedSessionKey(unrelated)),
+    );
+    if (otherName === undefined) throw new Error("Missing unrelated fenced predecessor");
 
+    expect(retain(f, copy.path, "autonomous-delivery", predecessor)).toMatchObject({ ok: true });
+    expect(f.store.prune().entryCount).toBe(2);
+    expect(f.store.prune().entryCount).toBe(2);
     expect(existsSync(hidden)).toBe(false);
-    expect(existsSync(unrelated)).toBe(true);
+    expect(existsSync(join(root, otherName, "opencode.db"))).toBe(true);
+    expect(f.store.listTaskIds()).toEqual([TASK]);
   });
 
   it("makes an interrupted handoff ineligible after reopening and pruning", () => {

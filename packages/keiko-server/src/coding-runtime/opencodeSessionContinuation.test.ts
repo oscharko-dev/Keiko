@@ -1,5 +1,5 @@
 import { NATIVE_SESSION_ANCESTRY_MAX_DEPTH } from "./opencodeNativeSessionTree.js";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -22,9 +22,11 @@ import {
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { releaseSchedulerLease } from "./opencodeScheduleLease.js";
 import {
   bindContinuedSession,
   retainSettledRun,
+  runtimeDatabasePath,
   ScheduledWakeBlockedError,
   seedContinuation,
   SESSION_MOVE_ARRIVAL_TIMEOUT_MS,
@@ -32,6 +34,7 @@ import {
   type ContinuationClient,
   type RunContinuation,
   type SessionContinuationContext,
+  type SettledContinuedRun,
 } from "./opencodeSessionContinuation.js";
 import {
   createRetainedSessionStore,
@@ -1289,6 +1292,74 @@ describe("keeping the earlier runs' messages out of a continued session's histor
   });
 });
 
+interface ReleasedWakeFixture {
+  readonly root: string;
+  readonly storeRoot: string;
+  readonly h: Harness;
+  readonly run: SettledContinuedRun;
+  readonly fencedDatabase: string;
+  readonly previousDatabase: Buffer;
+  readonly protectPath: ReturnType<typeof vi.fn<(path: string) => void>>;
+}
+
+function prepareReleasedWake(): ReleasedWakeFixture {
+  const root = tempRoot();
+  const storeRoot = join(root, "retained");
+  const protectPath = vi.fn<(path: string) => void>();
+  const store = createRetainedSessionStore({ root: storeRoot, protectPrivatePath: protectPath });
+  const retained = harness({ store, taskOfRun: () => TASK });
+  const originalRoot = join(root, "original");
+  mkdirSync(join(originalRoot, "state"), { recursive: true });
+  const originalDatabase = runtimeDatabasePath(originalRoot);
+  realisticDatabase(originalDatabase);
+  const original = new DatabaseSync(originalDatabase);
+  try {
+    original
+      .prepare(
+        "INSERT INTO automation (id, session_id, status, trigger, action, run_count) VALUES ('aut_previous', ?, 'active', ?, ?, 0)",
+      )
+      .run(
+        SESSION,
+        JSON.stringify({ type: "at", at: 1 }),
+        JSON.stringify({ type: "prompt", prompt: "Check task", to: { session: SESSION } }),
+      );
+  } finally {
+    original.close();
+  }
+  retainSettledRun(
+    retained.context,
+    { ...location(originalRoot), runId: "run-before-wake", sessionId: SESSION },
+    "succeeded",
+  );
+  expect(lines(retained)).toMatchObject([{ outcome: "retained" }]);
+  const previousDatabase = readFileSync(join(storeRoot, retainedSessionKey(TASK), "opencode.db"));
+  const h = harness({ store });
+  const runRoot = join(root, "wake");
+  mkdirSync(join(runRoot, "state"), { recursive: true });
+  const intent: ContinuityIntent = { kind: "resume", taskId: TASK, scheduled: true };
+  h.service.declare(RUN, intent);
+  const checkout = seedContinuation(h.context, location(runRoot));
+  if (checkout?.fenceWakePredecessor === undefined) throw new Error("Missing Wake predecessor");
+  const predecessor = checkout.fenceWakePredecessor();
+  expect(releaseSchedulerLease(runtimeDatabasePath(runRoot))).toBe("released");
+  const [fencedName] = readdirSync(storeRoot);
+  if (fencedName === undefined) throw new Error("Missing fenced predecessor");
+  return {
+    root,
+    storeRoot,
+    h,
+    protectPath,
+    previousDatabase,
+    fencedDatabase: join(storeRoot, fencedName, "opencode.db"),
+    run: {
+      ...location(runRoot),
+      sessionId: checkout.sessionId,
+      continuationIntent: intent,
+      scheduledWakeHandoff: { disposition: "released", predecessor },
+    },
+  };
+}
+
 describe("retaining a settled run", () => {
   const run = {
     runId: RUN,
@@ -1297,32 +1368,89 @@ describe("retaining a settled run", () => {
     sessionId: SESSION as string | undefined,
   };
 
-  it.each(["released", "uncertain"] as const)(
-    "keeps the predecessor fenced only after an uncertain handoff (%s)",
-    (disposition) => {
-      const h = harness({ results: { retain: { ok: false, reason: "schema-unknown" } } });
-      const discard = vi.fn();
-      retainSettledRun(
-        h.context,
-        {
-          ...run,
-          scheduledWakeHandoff: {
-            disposition,
-            predecessor: { discard, scheduleModes: undefined, restore: (): void => undefined },
-          },
+  it("keeps the predecessor fenced and skips retention after an uncertain handoff", () => {
+    const h = harness();
+    retainSettledRun(
+      h.context,
+      {
+        ...run,
+        scheduledWakeHandoff: {
+          disposition: "uncertain",
+          predecessor: { scheduleModes: undefined, restore: (): void => undefined },
         },
-        "failed",
+      },
+      "failed",
+    );
+
+    expect(h.calls.retains).toEqual([]);
+    expect(h.calls.removed).toEqual([]);
+    expect(lines(h)).toMatchObject([
+      { action: "retain", outcome: "refused", reason: "wake-handoff-uncertain" },
+    ]);
+  });
+
+  it.each([
+    { failure: "audit", terminalStatus: "succeeded", outcome: "refused", reason: "schema-unknown" },
+    { failure: "staging", terminalStatus: "failed", outcome: "failed", reason: "copy-failed" },
+    {
+      failure: "unsettled run",
+      terminalStatus: undefined,
+      outcome: "skipped",
+      reason: "not-succeeded",
+    },
+  ] as const)(
+    "keeps the fenced predecessor after a released wake with no successor ($failure)",
+    ({ failure, terminalStatus, outcome, reason }) => {
+      const fixture = prepareReleasedWake();
+      if (failure === "audit") {
+        const database = new DatabaseSync(runtimeDatabasePath(fixture.run.runRoot));
+        try {
+          database.exec("CREATE TABLE unattributed_wake_state (state)");
+        } finally {
+          database.close();
+        }
+      }
+      if (failure === "staging") {
+        fixture.protectPath.mockImplementationOnce((path): never => {
+          expect(path).toContain(".staging-");
+          throw new Error("test staging write failure");
+        });
+      }
+      retainSettledRun(fixture.h.context, fixture.run, terminalStatus);
+      expect(lines(fixture.h).at(-1)).toMatchObject({ action: "retain", outcome, reason });
+
+      rmSync(fixture.run.runRoot, { recursive: true, force: true });
+      const reopened = createRetainedSessionStore({ root: fixture.storeRoot });
+      expect(reopened.prune().entryCount).toBe(1);
+      expect(readFileSync(fixture.fencedDatabase)).toEqual(fixture.previousDatabase);
+      expect(reopened.listTaskIds()).toEqual([]);
+      expect(reopened.readEntry(TASK, () => SESSION)).toBeUndefined();
+      expect(reopened.editEntry(TASK, () => undefined)).toEqual({
+        ok: false,
+        reason: "no-retained-state",
+      });
+      const restart = harness({ store: reopened });
+      const successorRoot = join(fixture.root, "successor");
+      mkdirSync(join(successorRoot, "state"), { recursive: true });
+      restart.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+      expect(() => seedContinuation(restart.context, location(successorRoot))).toThrow(
+        ScheduledWakeBlockedError,
       );
 
-      expect(discard).toHaveBeenCalledTimes(disposition === "released" ? 1 : 0);
-      expect(h.calls.removed).toEqual([]);
-      expect(lines(h)).toMatchObject([
-        {
-          action: "retain",
-          outcome: "refused",
-          reason: disposition === "released" ? "schema-unknown" : "wake-handoff-uncertain",
-        },
-      ]);
+      realisticDatabase(runtimeDatabasePath(successorRoot));
+      const replacement = harness({ store: reopened, taskOfRun: () => TASK });
+      const successorRunId = "run-after-wake";
+      retainSettledRun(
+        replacement.context,
+        { ...location(successorRoot), runId: successorRunId, sessionId: SESSION },
+        "succeeded",
+      );
+      expect(lines(replacement)).toMatchObject([{ action: "retain", outcome: "retained" }]);
+      expect(reopened.listTaskIds()).toEqual([TASK]);
+      expect(existsSync(fixture.fencedDatabase)).toBe(false);
+      expect(reopened.readEntry(TASK, (_, manifest) => manifest.retainedByRunId)).toBe(
+        successorRunId,
+      );
     },
   );
 

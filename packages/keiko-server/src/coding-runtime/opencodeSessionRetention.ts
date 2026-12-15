@@ -245,8 +245,6 @@ export interface RetainedWakePredecessor {
   readonly scheduleModes: RetainedScheduleModes | undefined;
   /** Only a definitive refusal to release the lease can make the original eligible again. */
   readonly restore: () => void;
-  /** Discards only the retired directory. Already-removed directories need no further work. */
-  readonly discard: () => void;
 }
 
 export type CheckoutResult =
@@ -708,9 +706,6 @@ class Store {
           assertWakeDirectory(aside, expected.directory);
           renameSync(aside, entry);
           rewriteWakeManifest(entry, expected, "restore");
-        },
-        discard: (): void => {
-          discardWakePredecessor(aside, expected.directory);
         },
       };
     };
@@ -1250,14 +1245,6 @@ function rewriteWakeManifest(
   } finally {
     closeSync(fd);
   }
-}
-
-function discardWakePredecessor(aside: string, expected: BigIntStats): void {
-  const actual = lstatSync(aside, { bigint: true, throwIfNoEntry: false });
-  if (actual === undefined) return;
-  if (!actual.isDirectory() || !sameRetainedInode(actual, expected))
-    throw new Error("retained-wake-predecessor-changed");
-  if (!removeUnlessHeld(aside)) throw new Error("retained-wake-predecessor-held");
 }
 
 function fileSize(path: string, kind: "source" | "retained" = "source"): number | undefined {

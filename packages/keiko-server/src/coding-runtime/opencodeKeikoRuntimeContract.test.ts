@@ -10,7 +10,7 @@ import { OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256 } from "./opencodeKeikoRuntimeCo
 describe("Keiko runtime contract digest", () => {
   it("pins the contract signed updates are qualified under", () => {
     expect(OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256).toBe(
-      "29666631f0d1b0a3a5c5e61111fb12f628d5e0218ef263e0f7310e281115daa5",
+      "90cf211e479d0f035d1d9aea6d860db39c98b004abab04486cc11dcac65c6bc8",
     );
   });
 });

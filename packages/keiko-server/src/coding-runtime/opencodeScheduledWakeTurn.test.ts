@@ -111,7 +111,6 @@ function wakeOptions(h: Harness): ScheduledWakeTurnOptions {
     fencePredecessor: () => ({
       scheduleModes: undefined,
       restore: (): void => undefined,
-      discard: (): void => undefined,
     }),
   };
 }

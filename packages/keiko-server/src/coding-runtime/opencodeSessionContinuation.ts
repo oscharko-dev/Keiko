@@ -644,7 +644,8 @@ type SessionRetentionLogContext = Pick<SessionContinuityRecord, "runId" | "actio
  * After the runtime is reaped, submits a terminal run's database to the existing strict audit.
  * Failed and cancelled turns may retain safe native history, without retaining authority or
  * pending effects. The previous entry stays until a continuation has successfully started.
- * For a scheduled wake, the lease handoff determines whether its copy can supersede the entry.
+ * A scheduled wake keeps its predecessor fenced through disposal. Only a verified successor in
+ * the retained store supersedes that copy.
  * Unsettled runs never retain. Never throws: a failure is one `failed` line with its cause.
  */
 export function retainSettledRun(
@@ -659,7 +660,6 @@ export function retainSettledRun(
     action: "retain" as const,
     ...(taskId === undefined ? {} : { taskId }),
   };
-  discardWakePredecessor(context, run.scheduledWakeHandoff, line);
   const outcome = context.service.outcome(run.runId);
   const reason = retainSkipReason(store, run, taskId, terminalStatus, outcome);
   if (reason === undefined && store !== undefined && taskId !== undefined) {
@@ -702,24 +702,6 @@ function retainedMemoryProvenance(
   return context.service.memory()?.provenanceOf(run.runId) ?? NO_MEMORY_PROVENANCE;
 }
 
-/** A released wake can discard the old copy; an uncertain wake keeps it fenced. */
-function discardWakePredecessor(
-  context: SessionContinuationContext,
-  handoff: ScheduledWakeHandoff | undefined,
-  line: SessionRetentionLogContext,
-): void {
-  try {
-    if (handoff?.disposition === "released") handoff.predecessor.discard();
-  } catch (error) {
-    recordSessionContinuity(context.activityLog, {
-      ...line,
-      outcome: "failed",
-      reason: "copy-failed",
-      error,
-    });
-  }
-}
-
 /** Removes a task's entry; a removal that fails is one `failed` line, never a failed disposal. */
 function removeEntry(
   context: SessionContinuationContext,
@@ -739,7 +721,7 @@ function removeEntry(
   }
 }
 
-/** An unstarted wake kept the original. An uncertain handoff cannot safely retain either copy. */
+/** An unstarted wake kept the original. An uncertain wake must leave the predecessor fenced. */
 function retainSkipReason(
   store: CodingSessionContinuity["store"],
   run: SettledContinuedRun,
@@ -829,7 +811,7 @@ function attemptRetain(
       ...(result.check === undefined ? {} : { auditCheck: result.check }),
     });
   } catch (error) {
-    // A wake's predecessor is already retired; another entry must not be deleted on failure.
+    // A wake's fenced predecessor remains until verified replacement or normal store pruning.
     if (mayRemove) removeEntry(context, store, taskId, line);
     recordSessionContinuity(context.activityLog, {
       ...line,
