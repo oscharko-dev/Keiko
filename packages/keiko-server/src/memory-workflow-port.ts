@@ -18,7 +18,7 @@ import { renderedVersionOf } from "./memory-admission.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { recordMemoryAudit, recordMemoryAudits } from "./memory-audit-handler.js";
-import { vaultAsQueryPort } from "./memory-conv-handlers.js";
+import { vaultAsQueryPort } from "./memory-query-port.js";
 
 interface WorkflowMemoryPortOptions {
   readonly vault: MemoryVaultStore;

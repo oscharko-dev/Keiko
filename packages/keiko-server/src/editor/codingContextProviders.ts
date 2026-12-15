@@ -66,7 +66,7 @@ import {
 import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContextConnector.js";
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
-import { vaultAsQueryPort } from "../memory-conv-handlers.js";
+import { vaultAsQueryPort } from "../memory-query-port.js";
 import { memoryEffectivelyEnabled } from "../memory-enablement.js";
 import { memoryCapturePolicyForDeps } from "../memory-capture-policy.js";
 import {

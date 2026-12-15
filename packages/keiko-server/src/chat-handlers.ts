@@ -229,7 +229,7 @@ import {
   memoryCapturePolicyForDeps,
   resolveMemoryCaptureAutonomyMode,
 } from "./memory-capture-policy.js";
-import { vaultAsQueryPort } from "./memory-conv-handlers.js";
+import { vaultAsQueryPort } from "./memory-query-port.js";
 import {
   conversationMemoryScopes,
   resolveConversationMemoryContext,
