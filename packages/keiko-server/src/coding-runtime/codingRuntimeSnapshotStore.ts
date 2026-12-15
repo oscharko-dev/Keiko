@@ -14,6 +14,8 @@ import type {
   CodingWorkbenchVerificationGap,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  CODING_WORKBENCH_FRESH_SESSION_REASONS,
+  type CodingWorkbenchFreshSessionReason,
   CODING_WORKBENCH_STOP_CAUSES,
   CODING_WORKBENCH_VERIFICATION_GAP_DETAILS,
   type CodingWorkbenchVerificationGapDetail,
@@ -312,6 +314,17 @@ export interface CodingRuntimeSnapshotStore {
    * The Workbench used to display the run. Optional only for injected legacy/test stores.
    */
   readonly workbenchSlotOf?: (runId: string) => number | undefined;
+  /**
+   * Records why a run that asked to continue its task's session works in a fresh one, once that
+   * fresh session exists. It rides on the run's own row, so it survives a restart and is removed
+   * with the run. Optional only for injected legacy/test stores.
+   */
+  readonly recordFreshSessionReason?: (
+    runId: string,
+    reason: CodingWorkbenchFreshSessionReason,
+  ) => void;
+  /** The recorded fresh-session reason of a run, or `undefined` when there is none. */
+  readonly freshSessionReason?: (runId: string) => CodingWorkbenchFreshSessionReason | undefined;
   /** Non-terminal rows, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
   readonly listRecentActive: (limit?: number) => readonly CodingRuntimeSnapshot[];
   /** Every row, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
@@ -352,6 +365,11 @@ export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
     workbenchSlot?: number,
   ) => CodingRuntimeSnapshot;
   readonly workbenchSlotOf: (runId: string) => number | undefined;
+  readonly recordFreshSessionReason: (
+    runId: string,
+    reason: CodingWorkbenchFreshSessionReason,
+  ) => void;
+  readonly freshSessionReason: (runId: string) => CodingWorkbenchFreshSessionReason | undefined;
   /** Tests all nonterminal runs that still hold this physical checkout. */
   readonly hasBlockingWorkspaceRun: (workspaceDigest: string, exceptRunId?: string) => boolean;
   /** Healthy parallel runs can share a checkout, but an unacknowledged recovery holds it. */
@@ -494,6 +512,14 @@ export function createCodingRuntimeRunStore(
   );
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
   const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
+  const freshReasonOf = db.prepare(
+    "SELECT fresh_session_reason FROM coding_runtime_snapshots WHERE run_id = ?",
+  );
+  // No revision bump: the run's next transition (it is still starting) publishes the fact, and an
+  // out-of-band bump would race the orchestrator's own revision.
+  const recordFreshReason = db.prepare(
+    "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = ?",
+  );
 
   const one = (runId: string): CodingRuntimeSnapshot | undefined =>
     map(get.get(runId) as Row | undefined);
@@ -642,6 +668,18 @@ export function createCodingRuntimeRunStore(
     get: one,
     workbenchSlotOf: (runId): number | undefined =>
       (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
+    recordFreshSessionReason(runId, reason): void {
+      assertId(runId, "runId");
+      if (!CODING_WORKBENCH_FRESH_SESSION_REASONS.includes(reason))
+        throw new Error("invalid freshSessionReason");
+      if (recordFreshReason.run(reason, runId).changes !== 1)
+        throw new Error("runtime snapshot was not found");
+    },
+    freshSessionReason: (runId): CodingWorkbenchFreshSessionReason | undefined =>
+      freshReasonFromRow(
+        (freshReasonOf.get(runId) as { fresh_session_reason: unknown } | undefined)
+          ?.fresh_session_reason,
+      ),
     hasBlockingWorkspaceRun: (workspaceDigest, exceptRunId): boolean =>
       blockingWorkspaceRun.get(workspaceDigest, exceptRunId ?? null, 0) !== undefined,
     hasUnacknowledgedWorkspaceRecovery: (workspaceDigest): boolean =>
@@ -1343,4 +1381,9 @@ function assertLimit(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > MAX_ROWS)
     throw new Error("invalid list limit");
   return value;
+}
+
+/** A stored reason outside the closed set reads as none: the notice is shown only when known. */
+function freshReasonFromRow(value: unknown): CodingWorkbenchFreshSessionReason | undefined {
+  return CODING_WORKBENCH_FRESH_SESSION_REASONS.find((reason) => reason === value);
 }

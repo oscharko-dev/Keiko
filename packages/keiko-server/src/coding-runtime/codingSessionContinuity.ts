@@ -201,12 +201,20 @@ export interface CodingSessionContinuity {
   take(runId: string): ContinuityIntent | undefined;
   settle(runId: string, outcome: ContinuityOutcome): void;
   outcome(runId: string): ContinuityOutcome | undefined;
+  /**
+   * The run's fresh session now exists: a fresh outcome's notice is recorded with the run, so the
+   * person is told only about a session that was actually started, and still is after a restart.
+   */
+  freshSessionBound(runId: string): void;
   forget(runId: string): void;
 }
 
 export interface CodingSessionContinuityInput {
   readonly store?: RetainedSessionStore | undefined;
   readonly taskOfRun: (runId: string) => string | undefined;
+  /** Where a bound fresh session's notice is kept: the run's own snapshot row. */
+  readonly recordFreshSession?:
+    ((runId: string, reason: CodingWorkbenchFreshSessionReason) => void) | undefined;
 }
 
 /** Only one run is live at a time; the bound keeps a run that never launched from accumulating. */
@@ -245,6 +253,10 @@ export function createCodingSessionContinuity(
       bounded(outcomes, runId, outcome);
     },
     outcome: (runId): ContinuityOutcome | undefined => outcomes.get(runId),
+    freshSessionBound: (runId): void => {
+      const notice = freshSessionNotice(outcomes.get(runId));
+      if (notice !== undefined) input.recordFreshSession?.(runId, notice);
+    },
     forget: (runId): void => {
       intents.delete(runId);
       outcomes.delete(runId);
@@ -280,6 +292,7 @@ export interface StateCodingSessionContinuityInput {
       }
     | undefined;
   readonly activityLog: ServerLogSink | undefined;
+  readonly recordFreshSession?: CodingSessionContinuityInput["recordFreshSession"];
 }
 
 /**
@@ -299,6 +312,7 @@ export function createStateCodingSessionContinuity(
   return createCodingSessionContinuity({
     store,
     taskOfRun: (runId) => input.history?.forRun(runId)?.id,
+    recordFreshSession: input.recordFreshSession,
   });
 }
 

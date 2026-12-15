@@ -36,6 +36,10 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 101,
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN fresh_session_reason;",
+  },
+  {
     version: 100,
     sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN admitted_identities;",
   },

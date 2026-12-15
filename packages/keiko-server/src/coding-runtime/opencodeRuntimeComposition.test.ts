@@ -13543,6 +13543,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     readonly retains: Parameters<RetainedSessionStore["retain"]>[0][];
     readonly removed: string[];
     readonly seededDirectoryExisted: boolean[];
+    readonly freshRecorded: [string, string][];
   }
 
   function continuedWorld(
@@ -13563,6 +13564,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       retains: [],
       removed: [],
       seededDirectoryExisted: [],
+      freshRecorded: [],
     };
     const store: RetainedSessionStore = {
       checkout: (input) => {
@@ -13604,6 +13606,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     const service = createCodingSessionContinuity({
       store,
       taskOfRun: (runId) => (runId === FIXTURE_RUN_ID ? TASK : undefined),
+      recordFreshSession: (runId, reason) => calls.freshRecorded.push([runId, reason]),
     });
     return {
       calls,
@@ -13808,6 +13811,8 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       // The fixture's own routes answered: a new session was created, as for any fresh run.
       expect(sessionCreateCalls).toEqual(["ses_tool"]);
       expect(world.continuity.requests).toEqual([]);
+      // #4698 review: the notice is recorded with the run once that fresh session exists.
+      expect(world.calls.freshRecorded).toEqual([[FIXTURE_RUN_ID, "runtime-changed"]]);
       expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({
         kind: "fresh",
         reason: "version-changed",

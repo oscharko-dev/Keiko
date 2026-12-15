@@ -1,4 +1,4 @@
-import { freshSessionNotice, type ForkBoundary } from "./codingSessionContinuity.js";
+import type { ForkBoundary } from "./codingSessionContinuity.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
 import { createHash, randomUUID } from "node:crypto";
@@ -7297,13 +7297,14 @@ export class CodingRuntimeOrchestrator {
   }
 
   // A follow-up that asked to continue its task's session and started a fresh one says why (lab,
-  // 2026-12-14): the person sees a calm notice instead of wondering where the context went.
+  // 2026-12-14): the person sees a calm notice instead of wondering where the context went. The
+  // reason is read from the run's own row, written once the fresh session existed (#4698 review).
   private withFreshSessionReason(
     snapshot: PublicSnapshot,
     runId: string | undefined,
   ): PublicSnapshot {
     if (runId === undefined) return snapshot;
-    const freshSessionReason = freshSessionNotice(this.deps.sessionContinuity?.outcome(runId));
+    const freshSessionReason = this.deps.snapshots.freshSessionReason?.(runId);
     return freshSessionReason === undefined ? snapshot : { ...snapshot, freshSessionReason };
   }
 

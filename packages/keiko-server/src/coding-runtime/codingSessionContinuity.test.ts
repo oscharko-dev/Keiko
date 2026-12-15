@@ -119,6 +119,25 @@ describe("the notice of a fresh session", () => {
     expect(freshSessionNotice(undefined)).toBeUndefined();
   });
 
+  // #4698 review: only a fresh session that exists is recorded, and only with a notice to give.
+  it("records a fresh outcome's notice once the fresh session is bound, and nothing else", () => {
+    const recorded: [string, string][] = [];
+    const service = createCodingSessionContinuity({
+      taskOfRun: () => undefined,
+      recordFreshSession: (runId, reason) => recorded.push([runId, reason]),
+    });
+    service.settle("run-fresh", { kind: "fresh", reason: "version-changed" });
+    service.settle("run-off", { kind: "fresh", reason: "disabled" });
+    service.settle("run-resumed", { kind: "resumed" });
+    expect(recorded).toEqual([]);
+
+    for (const runId of ["run-fresh", "run-off", "run-resumed", "run-unknown"]) {
+      service.freshSessionBound(runId);
+    }
+
+    expect(recorded).toEqual([["run-fresh", "runtime-changed"]]);
+  });
+
   it("says nothing when the configuration chose the fresh session", () => {
     expect(freshSessionNotice({ kind: "fresh", reason: "disabled" })).toBeUndefined();
     expect(freshSessionNotice({ kind: "fresh", reason: "not-native-profile" })).toBeUndefined();

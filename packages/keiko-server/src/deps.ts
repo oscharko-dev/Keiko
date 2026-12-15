@@ -8617,6 +8617,7 @@ function buildCodingSessionContinuity(
     retention: options.env[KEIKO_CODING_SESSION_RETENTION_ENV],
     history: bundle.uiStore.codingHistory,
     activityLog: processServerLogSink(),
+    recordFreshSession: bundle.codingRuntimeSnapshotStore?.recordFreshSessionReason,
   });
 }
 

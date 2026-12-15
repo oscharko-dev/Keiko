@@ -126,6 +126,9 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   // and a SHA-256 of the bound Jira Pod's credential identity (#4698). Names and digests only, never
   // an endpoint, header, account or credential.
   "admitted_identities",
+  // V101: why a run works in a fresh session instead of its task's earlier one (#4698). A closed
+  // class name only.
+  "fresh_session_reason",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

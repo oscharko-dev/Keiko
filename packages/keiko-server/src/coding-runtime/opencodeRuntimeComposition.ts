@@ -3926,6 +3926,18 @@ async function bindRunSession(
   return sessionId;
 }
 
+/** A run's own new session; only a session that exists is announced as started fresh (#4698). */
+async function bindFreshSession(
+  context: SessionContinuationContext | undefined,
+  run: PreparedRun,
+  client: OpenCodeV2HttpClient,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const sessionId = await createAndEchoV2Session(client, run.workspaceRoot, signal);
+  if (sessionId !== "") context?.service.freshSessionBound(run.runId);
+  return sessionId;
+}
+
 async function bindRunSessionOnce(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
@@ -3935,7 +3947,7 @@ async function bindRunSessionOnce(
   const continuation = run.continuation;
   const context = continuationContext(input);
   if (continuation === undefined || context === undefined) {
-    return createAndEchoV2Session(client, run.workspaceRoot, signal);
+    return bindFreshSession(context, run, client, signal);
   }
   const line = continuedSessionLine(context, run, continuation);
   let bound: Awaited<ReturnType<typeof bindContinuedSession>>;

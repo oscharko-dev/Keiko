@@ -1196,6 +1196,43 @@ describe("stopCause persistence (schema v85)", () => {
   });
 });
 
+// #4698 review: a run's fresh-session notice rides on its own row, so it outlives the process.
+describe("freshSessionReason persistence (schema v101)", () => {
+  it("keeps the reason across transitions and a new ledger view, and removes it with the run", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.forWorkbench(1).create(snapshot());
+    expect(ledger.freshSessionReason("run-1")).toBeUndefined();
+
+    ledger.forWorkbench(1).recordFreshSessionReason?.("run-1", "memory-changed");
+    ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
+
+    expect(createCodingRuntimeRunStore(db).freshSessionReason("run-1")).toBe("memory-changed");
+    ledger.delete("run-1");
+    expect(ledger.freshSessionReason("run-1")).toBeUndefined();
+  });
+
+  it("refuses a reason outside the closed set and a run that does not exist", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.create(snapshot());
+    expect(() => {
+      ledger.recordFreshSessionReason("run-1", "disabled" as never);
+    }).toThrow("invalid freshSessionReason");
+    expect(() => {
+      ledger.recordFreshSessionReason("run-missing", "runtime-changed");
+    }).toThrow("runtime snapshot was not found");
+    expect(() =>
+      db
+        .prepare("UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = ?")
+        .run("unknown", "run-1"),
+    ).toThrow(/CHECK constraint/u);
+    expect(ledger.freshSessionReason("run-1")).toBeUndefined();
+  });
+});
+
 // U-38: what the check-failed gap adds is durable, and only beside that gap.
 describe("verificationGapDetail persistence (schema v86)", () => {
   function failedWith(

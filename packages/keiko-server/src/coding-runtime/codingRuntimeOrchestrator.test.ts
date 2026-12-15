@@ -110,7 +110,10 @@ import type {
   CodingWorkbenchRuntimeVersion,
 } from "@oscharko-dev/keiko-contracts";
 import { validateSkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
-import type { CodingWorkbenchTurnFailureCode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type {
+  CodingWorkbenchFreshSessionReason,
+  CodingWorkbenchTurnFailureCode,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_ISSUE_BINDING_FAILURES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import {
   draftDeliveryLineageRecord,
@@ -365,6 +368,9 @@ interface FixtureOptions {
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly claimContinuingTask?: CodingRunAdmission["claim"] | undefined;
   readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
+  // The fresh-session reasons the run rows hold (V101); one map, so a test can share it with its
+  // continuity service the way the server shares the snapshot store.
+  readonly freshSessionReasons?: Map<string, CodingWorkbenchFreshSessionReason> | undefined;
   // The server has no active workspace: its pointer was invalidated (a repository deleted and
   // cloned again at the same path), while the Workbench still shows the repository.
   // `proof-failed`: the identity proof could not run, which is not a missing pointer.
@@ -510,6 +516,20 @@ function fixtureLaunchResolver(prepareLaunch: CodingRuntimeLaunchResolver["prepa
   };
 }
 
+/** The V101 fresh-session reasons of the fixture's rows, like the production store's own column. */
+function freshReasonStore(
+  rows: ReadonlyMap<string, CodingRuntimeSnapshot>,
+  reasons = new Map<string, CodingWorkbenchFreshSessionReason>(),
+): Pick<CodingRuntimeSnapshotStore, "recordFreshSessionReason" | "freshSessionReason"> {
+  return {
+    recordFreshSessionReason: (runId, reason) => {
+      if (!rows.has(runId)) throw new Error("runtime snapshot was not found");
+      reasons.set(runId, reason);
+    },
+    freshSessionReason: (runId) => reasons.get(runId),
+  };
+}
+
 function fixtureFrom({
   activityProjection,
   clock,
@@ -542,12 +562,14 @@ function fixtureFrom({
   activeTaskBranch,
   claimContinuingTask,
   checkoutHeld,
+  freshSessionReasons,
 }: FixtureOptions) {
   const rows = new Map<string, CodingRuntimeSnapshot>(seededRows.map((row) => [row.runId, row]));
   const activeLookups: (string | undefined)[] = [];
   const listPrunableSettled = vi.fn((): readonly string[] => []);
   const deletePruned = vi.fn();
   const fixtureStore: CodingRuntimeSnapshotStore = {
+    ...freshReasonStore(rows, freshSessionReasons),
     adoptDraftDeliveryFromPredecessor: vi.fn(() => {
       throw new Error("unexpected draft adoption");
     }),
@@ -13245,10 +13267,15 @@ describe("native session continuity requested by a start", () => {
       .spyOn(history, "beginFork")
       .mockReturnValue({ task: FORKED_TASK, ...PLAN });
     const initialContext = vi.spyOn(history, "initialContext").mockReturnValue("HISTORY-CONTEXT");
-    const continuity = createCodingSessionContinuity({ taskOfRun: () => undefined });
+    const freshSessionReasons = new Map<string, CodingWorkbenchFreshSessionReason>();
+    const continuity = createCodingSessionContinuity({
+      taskOfRun: () => undefined,
+      recordFreshSession: (runId, reason) => freshSessionReasons.set(runId, reason),
+    });
     const workspace = fixtureActiveWorkspace(undefined, "/workspace");
     if (workspace === undefined) throw new Error("expected a workspace fixture");
     const f = fixtureFrom({
+      freshSessionReasons,
       seededRows: [
         {
           ...settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3),
@@ -13272,9 +13299,14 @@ describe("native session continuity requested by a start", () => {
   }
 
   /** The runtime reporting what it did, as the composition does while it prepares the run. */
-  function runtimeSettles(w: World, outcome: Parameters<typeof w.continuity.settle>[1]): void {
+  function runtimeSettles(
+    w: World,
+    outcome: Parameters<typeof w.continuity.settle>[1],
+    sessionBinds = true,
+  ): void {
     w.f.manager.start.mockImplementationOnce((request) => {
       w.continuity.settle(request.runId, outcome);
+      if (sessionBinds) w.continuity.freshSessionBound(request.runId);
       return { ok: true, runId: request.runId, status: "ready" };
     });
   }
@@ -13945,6 +13977,30 @@ describe("native session continuity requested by a start", () => {
       expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: notice });
     },
   );
+
+  // #4698 review: the notice says a fresh session started, so it waits for that session to exist.
+  it("says nothing while the fresh session the fallback asked for was never created", async () => {
+    const w = world();
+    runtimeSettles(w, { kind: "fresh", reason: "version-changed" }, false);
+
+    await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+
+    expect(w.f.orchestrator.snapshot().freshSessionReason).toBeUndefined();
+  });
+
+  // #4698 review: the notice is the run's own fact, not an entry of a bounded in-memory table.
+  it("keeps the notice with the run after the continuity service forgot it, as after a restart", async () => {
+    const w = world();
+    runtimeSettles(w, { kind: "fresh", reason: "version-changed" });
+    const started = await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+    const runId = started.ok ? started.snapshot.runId : undefined;
+    if (runId === undefined) throw new Error("expected the run to start");
+
+    w.continuity.forget(runId);
+
+    expect(w.continuity.outcome(runId)).toBeUndefined();
+    expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: "runtime-changed" });
+  });
 
   it.each([
     ["a resumed session", { kind: "resumed" }],

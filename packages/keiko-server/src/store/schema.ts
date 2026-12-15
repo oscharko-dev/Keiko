@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 100;
+export const SCHEMA_VERSION = 101;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3852,6 +3852,14 @@ export const MIGRATIONS: readonly Migration[] = [
     // Retry refuses a server changed under the same name. Rows written before stay NULL.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN admitted_identities TEXT
       CHECK (admitted_identities IS NULL OR (json_valid(admitted_identities) AND length(admitted_identities) <= 65536));`,
+  },
+  {
+    version: 101,
+    // #4698 review: why a run that asked to continue its task's session works in a fresh one,
+    // written only once that fresh session exists, so the notice survives a restart and stays with
+    // the run's own row. Rows written before stay NULL.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_session_reason TEXT
+      CHECK (fresh_session_reason IS NULL OR fresh_session_reason IN ('previous-session-not-kept', 'runtime-changed', 'workspace-changed', 'previous-session-unusable', 'memory-changed', 'model-keeps-no-history'));`,
   },
 ];
 
