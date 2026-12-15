@@ -105,7 +105,6 @@ function LocalRememberedConnection({
   readonly decision: BrowserDecision;
 }): ReactNode {
   const t = useTranslate();
-  const locale = useLocale();
   const [forgotten, setForgotten] = useState(false);
   const forget = (): void => {
     void decision.run(async (signal) => {
