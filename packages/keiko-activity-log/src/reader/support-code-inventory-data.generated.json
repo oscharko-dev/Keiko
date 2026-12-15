@@ -1813,6 +1813,7 @@
     "keiko-server/coding-runtime/codingRepositorySearchHandler",
     "keiko-server/coding-runtime/codingRunAdmission",
     "keiko-server/coding-runtime/codingRunAdmissionWindow",
+    "keiko-server/coding-runtime/codingRunCeilings",
     "keiko-server/coding-runtime/codingRunControlDirectory",
     "keiko-server/coding-runtime/codingRunHost",
     "keiko-server/coding-runtime/codingRunLiveness",

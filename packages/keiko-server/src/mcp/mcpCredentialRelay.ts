@@ -20,6 +20,7 @@ import {
   type ActivityActionLine,
   type ActivityCountFields,
 } from "../activity-line-fields.js";
+import { CODING_MCP_RELAY_MAX_BINDINGS } from "../coding-runtime/codingRunCeilings.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
 import { awaitSseDrain, whenSseWritable } from "../sse-write.js";
 import {
@@ -103,6 +104,7 @@ export interface McpCredentialRelay {
 
 class InMemoryMcpCredentialRelay implements McpCredentialRelay {
   private readonly store = new RelayCapabilityStore<McpRelayTarget>({
+    maxBindings: CODING_MCP_RELAY_MAX_BINDINGS,
     freeze: (target): McpRelayTarget =>
       Object.freeze({
         ...target,

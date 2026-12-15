@@ -1,6 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { MCP_SERVER_MAX } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import {
+  CODING_MAX_LIVE_RUNS,
+  CODING_RUN_MCP_SERVER_MAX,
+} from "../coding-runtime/codingRunCeilings.js";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { decodeHtmlEntities } from "@oscharko-dev/keiko-workspace";
 import {
@@ -19,6 +25,7 @@ import {
   type McpCredentialRelay,
   type McpRelayMethod,
   type McpRelayPauseEntry,
+  type McpRelayTarget,
   type McpRelayUpstream,
 } from "./mcpCredentialRelay.js";
 import {
@@ -231,15 +238,27 @@ describe("the MCP credential relay's bindings (#3903 AC3)", () => {
     expect(relay.authenticate(other?.relayId ?? "", other?.capability)).toBeDefined();
   });
 
-  it("refuses a further binding once it holds its maximum", () => {
+  // #4698 lab audit: the relay reserves a run's servers all or nothing, so its bound is derived
+  // from the limits; the largest setup they allow binds every server, and only a further one fails.
+  it("binds the largest setup the limits allow and refuses only a further binding", () => {
     const relay = createMcpCredentialRelay();
-    for (let index = 0; index < 256; index += 1)
-      expect(
-        relay.bind({ runId: RUN_ID, url: "https://mcp.test/", headers: {}, secrets: [] }),
-      ).toBeDefined();
-    expect(
-      relay.bind({ runId: RUN_ID, url: "https://mcp.test/", headers: {}, secrets: [] }),
-    ).toBeUndefined();
+    const server = (runId: string): McpRelayTarget => ({
+      runId,
+      url: "https://mcp.test/",
+      headers: {},
+      secrets: [],
+    });
+    expect(CODING_MAX_LIVE_RUNS).toBe(MAX_PARALLEL_SESSION_LIMIT * 2);
+    expect(CODING_RUN_MCP_SERVER_MAX).toBe(MCP_SERVER_MAX + 4);
+    for (let run = 0; run < CODING_MAX_LIVE_RUNS; run += 1) {
+      const runId = `run-${String(run)}`;
+      const servers = Array.from({ length: CODING_RUN_MCP_SERVER_MAX }, () => server(runId));
+      expect(relay.bindAll(servers), runId).toHaveLength(CODING_RUN_MCP_SERVER_MAX);
+    }
+    expect(relay.bind(server("run-over"))).toBeUndefined();
+    expect(relay.bindAll([server("run-over")])).toBeUndefined();
+    relay.releaseRun("run-0");
+    expect(relay.bindAll([server("run-next")])).toHaveLength(1);
   });
 
   it("resolves a credential header from Keiko's environment and refuses an unset or unsafe one", () => {
