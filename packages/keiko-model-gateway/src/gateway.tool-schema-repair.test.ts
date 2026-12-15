@@ -12,6 +12,10 @@ import { describe, expect, it, vi } from "vitest";
 import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { schemaMismatchGuidance } from "./toolSchemaCorrection.js";
 import { Gateway, type GatewayCallRequest, type GatewaySpendReservation } from "./gateway.js";
+import {
+  transportAttemptAdmission,
+  type TransportAttemptRequest,
+} from "./gateway-attempt-admission.js";
 import type { GatewaySendGate } from "./gateway-physical-send.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import { countGatewayPromptTokens } from "./prompt-token-accounting.js";
@@ -135,17 +139,16 @@ function adapterWithTransportCount(promptTokens: number, fetchImpl: typeof fetch
   });
   return {
     attemptAdmissionBoundary: "transport",
-    call: (input: GatewayCallRequest, provider): Promise<NormalizedResponse> =>
-      adapter.call(
-        {
-          ...input,
-          attemptAdmission: (
-            admission,
-          ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> =>
-            input.attemptAdmission?.({ ...admission, promptTokens }),
-        },
-        provider,
-      ),
+    call: (input: TransportAttemptRequest, provider): Promise<NormalizedResponse> => {
+      const admit = input[transportAttemptAdmission];
+      if (admit === undefined) throw new Error("Missing message-aware transport admission");
+      const intercepted: TransportAttemptRequest = {
+        ...input,
+        [transportAttemptAdmission]: (admission, messages): ReturnType<typeof admit> =>
+          admit({ ...admission, promptTokens }, messages),
+      };
+      return adapter.call(intercepted, provider);
+    },
   };
 }
 
