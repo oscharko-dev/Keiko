@@ -3084,15 +3084,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   the run settles failed with that cause instead of reporting success on a call that never ran, and
   the markup never reaches the runtime; the last attempt is held like the first). The text is never parsed
   into a tool call and nothing is executed from it. A buffered answer is simply discarded. A live
-  (streamed) turn holds back, from the first character that can start markup (a `<` followed by a
-  letter or `/`, or a line-leading code fence, `{` or `[`; never `a < b`), the rest of the attempt
-  until it finishes, so a discarded attempt never reaches the runtime; a held text that turns out to
-  be an ordinary answer is released in one frame, and a hold past 32 KiB is released unexamined. When
-  prose already reached the runtime before the markup began, a retry would deliver that prose and
-  then the retry's output, so the live turn is not retried (`retry-skipped`): it fails as an invalid
-  tool call like a spent recovery, the prose already shown stays (markup that streamed after a
-  first line settled as prose is not recalled), markup still held is dropped, and
-  nothing is ever duplicated. A textual tool call never passes through as an answer. The reasoning of a retried live attempt is not
+  (streamed) turn holds the part of its answer that might be a call until classification finishes.
+  A leading ordinary code sample streams through its closing line. If the held text that follows
+  is a textual call, a correction preserves the visible sample and delivers the corrected answer's
+  projected deltas after removing an exact repeated sample. Ordinary held text is released at
+  completion. A hold past 32 KiB is released unexamined. Prose already sent outside the recoverable
+  code prefix makes a correction unsafe to deliver. The gateway reports `retry-skipped` and
+  `invalid-tool-call` and discards any remaining held markup. The reasoning of a retried live attempt is not
   forwarded (the first attempt's was shown), a discarded attempt's usage is counted beside the final
   answer's (`discardedAttemptUsage`), and when a retry fails or is cancelled the discarded attempts'
   prompt tokens still settle into the run's reservation beside the estimate of the attempt that never

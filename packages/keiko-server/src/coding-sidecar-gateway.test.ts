@@ -92,6 +92,7 @@ import {
   MINIMUM_ADMITTED_OUTPUT_TOKENS,
   admissiblePromptTokens,
   admittedOutputTokens,
+  outputByteBackstop,
   MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV,
 } from "./coding-sidecar-gateway.js";
 import {
@@ -14079,6 +14080,88 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
       outcome: "accepted",
       textualToolCallRetries: 2,
+    });
+  });
+
+  async function mixedSampleRecovery(exceedLimit: boolean): Promise<{
+    readonly result: RouteResult | typeof STREAMING;
+    readonly sink: BufferedServerLogSink;
+    readonly seq: Sequence;
+    readonly body: string;
+    readonly beforeRetry: string;
+    readonly sample: string;
+    readonly leading: string;
+    readonly continuation: string;
+  }> {
+    const sink = captureServerLog("info");
+    const leading = exceedLimit ? "  " : "";
+    const opening = "```javascript\n";
+    const body = "const count = 1;\n```\n";
+    const sample = opening + body;
+    const call = `<read path="${"folder/".repeat(32)}example.txt"/>`;
+    const continuation = "Reading it now.";
+    const first = textual(leading + sample + call);
+    const seq = sequence([first, nativeCall()]);
+    const response = mockResponse({ captureBody: true });
+    let beforeRetry = "";
+
+    async function* stream(request: GatewayRequest): AsyncGenerator<GatewayStreamChunk> {
+      const attempt = await seq.chat(request);
+      if (attempt !== first) {
+        const content = exceedLimit
+          ? sample + "x".repeat(outputByteBackstop(request.maxOutputTokens ?? 1) - sample.length)
+          : sample + continuation;
+        yield* streamedResponse({ ...attempt, content });
+        return;
+      }
+      if (leading !== "") yield { type: "delta", token: leading };
+      yield { type: "delta", token: opening };
+      yield { type: "delta", token: body.slice(0, -2) };
+      yield { type: "delta", token: body.slice(-2) + call };
+      beforeRetry = liveText(response.body());
+      yield { type: "done", response: attempt };
+    }
+
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      {
+        ...authenticatedContext({
+          model: "coding",
+          stream: true,
+          messages: TASK_MESSAGES,
+          tools: NATIVE_RECOVERY_TOOLS,
+        }),
+        res: response.res,
+      },
+      recoveryDeps(seq.chat, stream),
+    );
+
+    return { result, sink, seq, body: response.body(), beforeRetry, sample, leading, continuation };
+  }
+
+  it("recovers a textual call after a streamed sample without repeating the sample", async () => {
+    const { result, sink, seq, body, beforeRetry, sample, continuation } =
+      await mixedSampleRecovery(false);
+    expect(result).toBe(STREAMING);
+    expect(beforeRetry).toBe(sample);
+    expect(seq.requests).toHaveLength(2);
+    expect(liveText(body)).toBe(sample + continuation);
+    expect(body).toContain('"tool_calls"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "accepted",
+      textualToolCallRecovery: "retried-native",
+      textualToolCallRetries: 1,
+    });
+  });
+
+  it("counts leading whitespace already sent against the recovered turn's byte bound", async () => {
+    const { result, sink, seq, body, beforeRetry, sample, leading } =
+      await mixedSampleRecovery(true);
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(2);
+    expect(beforeRetry).toBe(leading + sample);
+    expect(Buffer.byteLength(liveText(body))).toBe(Buffer.byteLength(leading + sample));
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
     });
   });
 

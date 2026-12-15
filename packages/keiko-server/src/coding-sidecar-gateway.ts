@@ -4771,6 +4771,8 @@ interface GatewayStreamSession {
     // O-11: set when the stream failed and the provider had reported its completion tokens.
     providerCompletionTokens?: number;
     previousDeltaEndedWithHighSurrogate: boolean;
+    forwardedAnswerBytes: number;
+    previousForwardedAnswerEndedWithHighSurrogate: boolean;
     // #3878: the model reasoning forwarded so far, bounded apart from the answer's output budget.
     reasoningFrames: number;
     forwardedReasoningBytes: number;
@@ -4789,6 +4791,9 @@ interface StreamTextualRecovery {
   readonly restart: (request: GatewayRequest) => AsyncIterator<GatewayStreamChunk>;
   /** Whether text other than whitespace already reached the runtime during this attempt. */
   proseForwarded: boolean;
+  /** A complete leading sample kept visible while a corrective attempt replaces its unseen tail. */
+  visibleSamplePrefix: string | undefined;
+  continuationText: string;
 }
 
 function createStreamTextualRecovery(dispatch: GatewayChatDispatchContext): StreamTextualRecovery {
@@ -4802,6 +4807,8 @@ function createStreamTextualRecovery(dispatch: GatewayChatDispatchContext): Stre
         modelAlias,
       )(request)[Symbol.asyncIterator](),
     proseForwarded: false,
+    visibleSamplePrefix: undefined,
+    continuationText: "",
   };
 }
 
@@ -4830,6 +4837,8 @@ function createGatewayStreamSession(
       promptTokens: 0,
       outputBytes: 0,
       previousDeltaEndedWithHighSurrogate: false,
+      forwardedAnswerBytes: 0,
+      previousForwardedAnswerEndedWithHighSurrogate: false,
       reasoningFrames: 0,
       forwardedReasoningBytes: 0,
       previousReasoningEndedWithHighSurrogate: false,
@@ -4971,9 +4980,8 @@ async function settleTerminalResponse(
   return "ended";
 }
 
-// A turn that wrote its tool call as text is asked for again, unless the retries are spent or text
-// already reached the runtime (a retry would then duplicate that prose): either way it then fails
-// as an invalid tool call (`retry-exhausted`, `retry-skipped`) and never passes through as an answer.
+// Retry a textual call while its candidate markup is unseen. A complete leading sample can stay
+// visible while its held tail is replaced.
 async function settleTextualRecovery(
   session: GatewayStreamSession,
   response: NormalizedResponse,
@@ -4988,17 +4996,18 @@ async function settleTextualRecovery(
 }
 
 // An answer that wrote its tool call as text: it is asked for again, or fails. A call that cannot be
-// asked for again — its retries are spent, or prose of this attempt already reached the runtime, so
-// a retry would duplicate it — fails as an invalid tool call, so a run never settles as a success on
-// a call that never ran. The prose already shown stays; markup still held is dropped, so the failure
-// path forwards nothing more of this attempt; its measured usage still settles there.
+// asked for again fails as an invalid tool call. Any text already shown stays, and held markup
+// is discarded. The failed attempt's provider usage still settles.
 async function settleTextualAnswer(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<void> {
-  const { state, proseForwarded } = session.recovery;
+  const { recovery } = session;
+  const { state, proseForwarded } = recovery;
+  const sample = recovery.hold.completedSamplePrefix;
   const retriesLeft = state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES;
-  if (retriesLeft && !proseForwarded) {
+  if (retriesLeft && (!proseForwarded || sample !== undefined)) {
+    if (sample !== undefined) recovery.visibleSamplePrefix = sample;
     await startTextualToolCallRetry(session, response);
     return;
   }
@@ -5008,15 +5017,36 @@ async function settleTextualAnswer(
   throw textualToolCallUnrecovered();
 }
 
-// The held text turned out to be an ordinary answer: it reaches the runtime now, in one frame.
+function continuationAfterSample(prefix: string, content: string): string {
+  const afterWhitespace = content.trimStart();
+  const sample = prefix.trimStart();
+  if (afterWhitespace.startsWith(sample)) return afterWhitespace.slice(sample.length);
+  return afterWhitespace.trimEnd() === sample.trimEnd() ? "" : content;
+}
+
+// Once a leading sample is visible, each correction stays unseen until it settles. A correction
+// can repeat the already-delivered sample; elide that exact prefix and deliver the remaining text.
 async function flushHeldText(session: GatewayStreamSession): Promise<boolean> {
-  const held = session.recovery.hold.release();
+  const { visibleSamplePrefix: prefix, continuationText, hold } = session.recovery;
+  if (prefix !== undefined) {
+    const text = continuationAfterSample(prefix, continuationText);
+    const { metrics } = session;
+    const counted = incrementalUtf8ByteCount(
+      text,
+      metrics.previousForwardedAnswerEndedWithHighSurrogate,
+    );
+    const visibleBytes = metrics.forwardedAnswerBytes + counted.bytes;
+    if (visibleBytes > outputByteBackstop(session.request.maxOutputTokens ?? 1))
+      return forwardStreamText(session, {}, "answer");
+    session.metrics.outputBytes = Math.max(session.metrics.outputBytes, visibleBytes);
+    return text.length === 0 || (await forwardStreamText(session, { content: text }, undefined));
+  }
+  const held = hold.release();
   return held.length === 0 || (await forwardStreamText(session, { content: held }, undefined));
 }
 
-// Discards the attempt that wrote its tool call as text, unseen, and asks again with the fixed hint.
-// The discarded attempt's output no longer counts against the next attempt's output bound; its
-// usage is counted beside the final answer's.
+// Discards the unseen call and asks again with the fixed hint. Discarded provider output counts
+// beside the final answer's usage, and an already-visible sample stays in its delivery byte bound.
 async function startTextualToolCallRetry(
   session: GatewayStreamSession,
   response: NormalizedResponse,
@@ -5026,6 +5056,7 @@ async function startTextualToolCallRetry(
   foldDiscardedAttempt(state.discarded, response);
   state.retries += 1;
   recovery.proseForwarded = false;
+  recovery.continuationText = "";
   // The last attempt is held too: markup it writes again must never reach the runtime as an answer.
   recovery.hold.restart(true);
   await session.iterator.return?.();
@@ -5057,13 +5088,15 @@ async function streamGatewayDelta(session: GatewayStreamSession, token: string):
   const budget = { completionTokens: metrics.completionTokens, outputBytes: metrics.outputBytes };
   // Mid-stream only the byte backstop applies: the token count here is an estimate.
   const overBudget = exceedsOutputBudget(budget, request.maxOutputTokens ?? 1, false);
-  const forwarded = overBudget ? token : session.recovery.hold.push(token);
+  if (overBudget) return forwardStreamText(session, {}, "answer");
+  if (session.recovery.visibleSamplePrefix !== undefined) {
+    // Buffer the gateway's credential-projected deltas, preserving their streaming projection.
+    session.recovery.continuationText += token;
+    return true;
+  }
+  const forwarded = session.recovery.hold.push(token);
   if (forwarded.length === 0) return true;
-  const sent = await forwardStreamText(
-    session,
-    { content: forwarded },
-    overBudget ? "answer" : undefined,
-  );
+  const sent = await forwardStreamText(session, { content: forwarded }, undefined);
   if (sent && forwarded.trim().length > 0) session.recovery.proseForwarded = true;
   return sent;
 }
@@ -5135,6 +5168,15 @@ async function forwardStreamText(
     await iterator.return?.();
     recordSessionOutcome(session, "cancelled", REPAIR_NOT_SETTLED);
     return false;
+  }
+  if (delta.content !== undefined) {
+    const { metrics } = session;
+    const counted = incrementalUtf8ByteCount(
+      delta.content,
+      metrics.previousForwardedAnswerEndedWithHighSurrogate,
+    );
+    metrics.forwardedAnswerBytes += counted.bytes;
+    metrics.previousForwardedAnswerEndedWithHighSurrogate = counted.endsWithHighSurrogate;
   }
   return true;
 }

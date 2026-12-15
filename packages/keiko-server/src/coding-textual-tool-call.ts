@@ -825,13 +825,33 @@ const PREFACE_WINDOW_MAX_CHARS = PREFACE_LINE_MAX_CHARS + 64;
 const CONTENT_LOOKAHEAD_MAX_CHARS = 160;
 const TOOL_CALL_KEY = /"(?:name|tool|tool_name|function|function_name|arguments|parameters)"\s*:/u;
 
+interface LeadingSample {
+  readonly opener: FenceOpener;
+  prefix: string;
+  partialLine: string;
+}
+
+/** Index just past the closing line, scanning each partial line only when it completes. */
+function closeSampleAt(sample: LeadingSample, token: string): number | undefined {
+  let start = 0;
+  for (let end = token.indexOf("\n"); end !== -1; end = token.indexOf("\n", start)) {
+    const line = sample.partialLine + token.slice(start, end);
+    sample.partialLine = "";
+    start = end + 1;
+    if (closesFence(line, sample.opener)) return start;
+  }
+  sample.partialLine += token.slice(start);
+  return undefined;
+}
+
 /**
  * Holds back a live answer that may turn out to be a tool call written as text. A detected call must
  * be essentially the whole answer (`MIN_MARKUP_SHARE`), and a turn whose prose already reached the
  * runtime is never retried (`retry-skipped`, it fails instead), so an answer is held while nothing but whitespace has
  * been forwarded. It is held from its first non-whitespace text when that is a tool fence, a `{`
- * or `[`, or a `<` naming an advertised tool, a wrapper tag or `function=`. A sample's complete
- * opening fence is enough to release it immediately. Local models also write a
+ * or `[`, or a `<` naming an advertised tool, a wrapper tag or `function=`. A leading sample streams
+ * through its closing line. What follows stays held so a textual call after it can still be
+ * corrected. Local models also write a
  * short preface first ("Ok." and then the call), so any other first line of at most
  * `PREFACE_LINE_MAX_CHARS` characters is held unforwarded too: when markup begins at the next line
  * start the whole attempt is held and a retry can discard it; otherwise the window is released at
@@ -846,6 +866,7 @@ export class LiveTextHold {
   private carry = "";
   // The first line of an answer and what follows it, unforwarded, while the window decides.
   private preface = "";
+  private sample: LeadingSample | undefined;
   private holding = false;
   private released = false;
   // Whether text other than whitespace was forwarded: from then on nothing is held.
@@ -863,7 +884,12 @@ export class LiveTextHold {
   push(token: string): string {
     if (!this.enabled || this.released || this.prose) return token;
     if (this.holding) return this.hold(token);
+    if (this.sample !== undefined) return this.streamSample(this.sample, token);
     if (this.preface !== "") return this.decidePreface(this.preface + token);
+    return this.classifyLeadingDelta(token);
+  }
+
+  private classifyLeadingDelta(token: string): string {
     const text = this.carry + token;
     this.carry = "";
     const start = text.search(/\S/u);
@@ -877,7 +903,7 @@ export class LiveTextHold {
       this.carry = text.slice(start);
       return text.slice(0, start);
     }
-    if (verdict === "sample") return this.settleAsProse(text);
+    if (verdict === "sample") return this.beginSample(text, start);
     return this.decidePreface(text);
   }
 
@@ -892,12 +918,14 @@ export class LiveTextHold {
     }
     const next = text.slice(newline + 1).search(/\S/u);
     if (next === -1) return this.waitWithinWindow(text, PREFACE_WINDOW_MAX_CHARS);
-    const verdict = lineStartVerdict(text.slice(newline + 1 + next), this.names);
+    const opening = newline + 1 + next;
+    const verdict = lineStartVerdict(text.slice(opening), this.names);
     if (verdict === "markup") {
       this.preface = "";
       this.holding = true;
       return this.hold(text);
     }
+    if (verdict === "sample") return this.beginSample(text, opening);
     return verdict === "pending"
       ? this.waitWithinWindow(text, PREFACE_WINDOW_MAX_CHARS + CONTENT_LOOKAHEAD_MAX_CHARS + 64)
       : this.settleAsProse(text);
@@ -918,14 +946,44 @@ export class LiveTextHold {
     return text;
   }
 
+  private beginSample(text: string, start: number): string {
+    const end = text.indexOf("\n", start);
+    const opener = fenceOpener({ line: text.slice(start, end), at: start });
+    if (opener === undefined) return this.settleAsProse(text);
+    const prefix = text.slice(0, opener.bodyStart);
+    const sample: LeadingSample = { opener, prefix, partialLine: "" };
+    this.preface = "";
+    this.sample = sample;
+    return prefix + this.streamSample(sample, text.slice(opener.bodyStart));
+  }
+
+  private streamSample(sample: LeadingSample, token: string): string {
+    if (sample.prefix.length + token.length > TEXTUAL_TOOL_CALL_HOLD_LIMIT_CHARS) {
+      this.sample = undefined;
+      return this.settleAsProse(token);
+    }
+    const close = closeSampleAt(sample, token);
+    const visible = token.slice(0, close);
+    sample.prefix += visible;
+    if (close === undefined) return visible;
+    this.holding = true;
+    return visible + this.hold(token.slice(close));
+  }
+
   private hold(token: string): string {
     this.held += token;
-    if (this.held.length <= TEXTUAL_TOOL_CALL_HOLD_LIMIT_CHARS) return "";
+    if (this.held.length + (this.sample?.prefix.length ?? 0) <= TEXTUAL_TOOL_CALL_HOLD_LIMIT_CHARS)
+      return "";
     return this.release();
   }
 
   get isHolding(): boolean {
     return this.holding;
+  }
+
+  /** The only already-sent prefix that a corrective attempt can safely preserve. */
+  get completedSamplePrefix(): string | undefined {
+    return this.holding ? this.sample?.prefix : undefined;
   }
 
   /** Stops holding and returns what was held; every later delta passes through. */
@@ -934,6 +992,7 @@ export class LiveTextHold {
     this.held = "";
     this.carry = "";
     this.preface = "";
+    this.sample = undefined;
     this.holding = false;
     this.released = true;
     return text;
@@ -944,6 +1003,7 @@ export class LiveTextHold {
     this.held = "";
     this.carry = "";
     this.preface = "";
+    this.sample = undefined;
     this.holding = false;
     this.released = false;
     this.prose = false;

@@ -2014,10 +2014,11 @@ discarded (a repair's first answer, a rejected tool call) remains in the run's c
 roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it (`discardedAttemptCount`,
 `discardedPromptTokens`, `discardedCompletionTokens`). A turn whose model wrote its tool call as text
 (finish `stop`, no native call, markup naming an advertised tool) is re-requested by the gateway at
-most twice with one fixed hint (ADR-0137, live defect M-1); when both retries still write text, or a
-live turn's prose already reached the runtime so a retry would duplicate it, the call fails as
-`invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome `failed`) and markup still held is
-never forwarded. `coding-sidecar.gateway.outcome` then
+most twice with one fixed hint (ADR-0137, live defect M-1). A live correction can preserve an
+already-sent leading code sample when the textual call remains held after its closing line. The
+correction delivers only the continuation when it repeats the exact sample. Exhausted retries or
+other text already sent yield `invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome
+`failed`) and discard the held markup. `coding-sidecar.gateway.outcome` then
 carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries`,
 never the markup. The correction the model receives is one fixed
 sentence, and the failed answer's reasoning is never recorded. For default and shared-history profiles, runtime reasoning fields are
