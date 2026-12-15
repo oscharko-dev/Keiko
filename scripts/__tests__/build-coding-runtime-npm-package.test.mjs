@@ -37,6 +37,8 @@ import { portableTargetByName } from "../portable-runtime.mjs";
 import { stageRipgrepTool } from "../stage-portable-runtime.mjs";
 import { hashHelperSourceTree } from "../stage-dev-coding-runtime.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { compiledPinIdentity } from "../lib/coding-runtime-releases.mjs";
+import { approvalCompiledPinIdentity } from "../lib/coding-runtime-compiled-pins.mjs";
 import {
   receiptAssetName,
   verifyCodingRuntimePackages,
@@ -298,6 +300,11 @@ describe("coding runtime npm package", () => {
     expect(receipt.helper.sourceCommit).toBe(fixture.approval.helperSourceCommit);
     expect(receipt.helper.sourceTreeSha256).toBe(fixture.approval.helperSourceTreeSha256);
     expect(receipt.tarball.integrity).toMatch(/^sha512-/u);
+    // #4698 review: the pack output names the identity of the pins the receipt was built against,
+    // the same one the release gate derives from the build's approval.
+    const printed = JSON.parse(lines.join("\n"));
+    expect(printed.compiledPinSha256).toBe(compiledPinIdentity(receipt));
+    expect(printed.compiledPinSha256).toBe(approvalCompiledPinIdentity(fixture.approval));
     expect(existsSync(join(fixture.artifactDir, receipt.tarball.filename))).toBe(true);
     expect(JSON.parse(lines[0]).receipt).toStrictEqual(receipt);
     expect(fixture.calls).toContain(fixture.approval.helperSourceCommit);
@@ -1271,6 +1278,7 @@ describe("windows-x64 package reproducibility", () => {
                 name,
                 opencodeVersion: catalogUpstreamVersion(),
                 provenance: "compiled",
+                compiledPinSha256: compiledPinIdentity(prepared.receipt),
                 tarball,
                 sizeBytes: bytes.length,
                 sha256: sha256Of(bytes),

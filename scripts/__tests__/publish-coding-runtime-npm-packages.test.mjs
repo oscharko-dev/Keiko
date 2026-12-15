@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { compiledPinIdentity } from "../lib/coding-runtime-releases.mjs";
 import {
   CODING_RUNTIME_RELEASES_FILE,
   main,
@@ -56,6 +57,7 @@ function pinned(assetDir, target, bytes) {
     name,
     opencodeVersion: OPENCODE,
     provenance: "compiled",
+    compiledPinSha256: compiledPinIdentity(JSON.parse(RECEIPT)),
     tarball,
     sizeBytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -162,6 +164,24 @@ describe("coding-runtime package publisher", () => {
     ).rejects.toThrow("does not carry the pinned OpenCode version");
   });
 
+  // #4698 review: a compiled entry names the pins its receipt was built against, so the product
+  // release gate can compare them with the releasing build's.
+  it("refuses a verified tarball whose receipt was built against other pins than its entry", async () => {
+    const assetDir = scratch();
+    const entry = pinned(assetDir, "macos-arm64", Buffer.from("runtime"));
+    const deps = { run: vi.fn(), verifyCandidate: vi.fn(() => Promise.resolve()) };
+    for (const compiledPinSha256 of ["d".repeat(64), undefined]) {
+      await expect(
+        verifyDownloadedRuntime(
+          { target: "macos-arm64", ...entry, compiledPinSha256 },
+          VERSION,
+          assetDir,
+          deps,
+        ),
+      ).rejects.toThrow("receipt was built against other pins than its compiledPinSha256");
+    }
+  });
+
   // #4698 review: the reviewed entry's provenance must match what the package's receipt proves.
   it("refuses a verified tarball whose receipt and reviewed entry disagree on a signed approval", async () => {
     const deps = { run: vi.fn(), verifyCandidate: vi.fn(() => Promise.resolve()) };
@@ -194,7 +214,12 @@ describe("coding-runtime package publisher", () => {
       join(assetDir, receiptAssetName(entry.tarball)),
       `${JSON.stringify({ opencode: { version: OPENCODE }, signedApproval: { keyId: "k" } })}\n`,
     );
-    const signed = { ...entry, provenance: "signed", shippingCommit: SHIPPING };
+    const signed = {
+      ...entry,
+      provenance: "signed",
+      shippingCommit: SHIPPING,
+      compiledPinSha256: undefined,
+    };
     const deps = { run: vi.fn(), verifyCandidate: vi.fn(() => Promise.resolve()) };
     for (const trustedKeyIds of [undefined, [], ["other"]]) {
       await expect(
@@ -209,7 +234,7 @@ describe("coding-runtime package publisher", () => {
     const assetDir = scratch();
     const arm64 = pinned(assetDir, "macos-arm64", Buffer.from("arm64"));
     const x64 = pinned(assetDir, "macos-x64", Buffer.from("x64"));
-    const signed = { provenance: "signed", shippingCommit: SHIPPING };
+    const signed = { provenance: "signed", shippingCommit: SHIPPING, compiledPinSha256: undefined };
     const read = (entries) =>
       reviewedRelease({ schemaVersion: 1, releases: { [VERSION]: entries } }, VERSION);
     expect(
@@ -234,7 +259,9 @@ describe("coding-runtime package publisher", () => {
   });
 
   it("verifies a signed version only with the reviewed, unmodified shipping build of dev's history", async () => {
-    const entries = [{ provenance: "signed", shippingCommit: SHIPPING }];
+    const entries = [
+      { provenance: "signed", shippingCommit: SHIPPING, compiledPinSha256: undefined },
+    ];
     const build = { verifyCodingRuntimeNpmCandidate: vi.fn(), loadRuntimeApproval: vi.fn() };
     const answers = (overrides = {}) => {
       const calls = [];
@@ -293,7 +320,7 @@ describe("coding-runtime package publisher", () => {
 
   it("publishes a signed version with the shipping build's verifier and approvals", async () => {
     const assetDir = scratch();
-    const signed = { provenance: "signed", shippingCommit: SHIPPING };
+    const signed = { provenance: "signed", shippingCommit: SHIPPING, compiledPinSha256: undefined };
     const arm64 = { ...pinned(assetDir, "macos-arm64", Buffer.from("arm64")), ...signed };
     writeFileSync(
       join(assetDir, receiptAssetName(arm64.tarball)),
@@ -341,7 +368,7 @@ describe("coding-runtime package publisher", () => {
   // the pinned bytes and this checkout's key policy, and imports no shipping code.
   it("publishes a signed version on the verify run's evidence without running its shipping build", async () => {
     const assetDir = scratch();
-    const signed = { provenance: "signed", shippingCommit: SHIPPING };
+    const signed = { provenance: "signed", shippingCommit: SHIPPING, compiledPinSha256: undefined };
     const arm64 = { ...pinned(assetDir, "macos-arm64", Buffer.from("arm64")), ...signed };
     const receiptPath = join(assetDir, receiptAssetName(arm64.tarball));
     writeFileSync(

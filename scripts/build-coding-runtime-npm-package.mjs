@@ -61,10 +61,14 @@ import {
 } from "../packages/keiko-server/src/coding-runtime/ripgrepRuntime.ts";
 import { NPM_PACK_STDIO_MAX_BUFFER } from "./package-surface-pack.mjs";
 import { compareStrings } from "./lib/compare-strings.mjs";
+import { compiledPinIdentity, compiledRuntimePins } from "./lib/coding-runtime-releases.mjs";
+import { compiledUpstream, loadRuntimeApproval } from "./lib/coding-runtime-compiled-pins.mjs";
 import {
   platformRuntimePackageName,
   platformRuntimePackages,
 } from "./release-workspace-policy.mjs";
+
+export { loadRuntimeApproval };
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SIDECAR_NAME = "opencode-compatible";
@@ -402,22 +406,6 @@ async function stagePackageStepNode(target, outDir, runStepNodeStage) {
   return { sha256: sha256File(stepNodePath), sizeBytes: statSync(stepNodePath).size };
 }
 
-/** The approval compiled into this checkout for one target, with its pinned ripgrep. */
-export async function loadRuntimeApproval(target) {
-  const { NPM_LANE_RUNTIME_APPROVALS } =
-    await import("../packages/keiko-server/dist/coding-runtime/npmLaneRuntimeApprovals.js");
-  const approval = NPM_LANE_RUNTIME_APPROVALS[target];
-  const portableTarget = portableTargetByName(target);
-  if (approval === undefined || portableTarget === undefined) {
-    throw new TypeError("unsupported npm runtime package target");
-  }
-  const ripgrep = ripgrepRuntimeApproval(
-    ripgrepRuntimeTargetKey(portableTarget.nodePlatform, portableTarget.nodeArchitecture),
-  );
-  if (ripgrep === undefined) throw new TypeError("unsupported npm runtime package target");
-  return { ...approval, ripgrep };
-}
-
 function verifyHelperSourceCommit(commit) {
   if (!/^[a-f0-9]{40}$/u.test(commit)) throw new TypeError("invalid helper source commit");
   execFileSync(
@@ -616,17 +604,9 @@ async function signedCandidateRelease({ target, packageDir, approval }, deps) {
 
 /** The OpenCode release a receipt names: the signed one, else the catalog's compiled pin. */
 function receiptOpenCode(approval, signed) {
-  if (signed !== undefined) {
-    return { version: signed.identity.upstreamVersion, commit: signed.commit };
-  }
-  const catalog = JSON.parse(
-    readFileSync(join(repoRoot, "portable-runtime-approvals.json"), "utf8"),
-  );
-  const upstream = catalog.sidecarRuntimes.find(
-    (runtime) => runtime.name === SIDECAR_NAME,
-  )?.upstream;
-  if (upstream?.version !== approval.upstreamVersion) throw new Error("OpenCode approval is stale");
-  return upstream;
+  return signed === undefined
+    ? compiledUpstream(approval)
+    : { version: signed.identity.upstreamVersion, commit: signed.commit };
 }
 
 /** The Windows supervisor must be the pinned binary of the supervisor source this checkout carries. */
@@ -651,18 +631,6 @@ function assertStepNodeCandidate(files, approval, layout) {
   }
 }
 
-/** The Windows-only pins a receipt carries: the supervisor and the patched step Node.js. */
-function windowsPins(approval) {
-  return {
-    ...(approval.runtimeSupervisor === undefined
-      ? {}
-      : { runtimeSupervisor: { ...approval.runtimeSupervisor } }),
-    ...(approval.stepNode === undefined
-      ? {}
-      : { stepNode: { ...approval.stepNode, patchSha256s: [...approval.stepNode.patchSha256s] } }),
-  };
-}
-
 function runtimeCandidateReceipt({
   target,
   version,
@@ -672,38 +640,26 @@ function runtimeCandidateReceipt({
   executableTreeSha256,
   signed,
 }) {
-  const upstream = receiptOpenCode(approval, signed);
+  const pins = compiledRuntimePins({
+    approval,
+    helper,
+    upstream: receiptOpenCode(approval, signed),
+    executableTreeSha256,
+  });
   return {
     schemaVersion: 1,
     name: approval.packageName,
     version,
     target,
-    helper: {
-      sha256: helper.sha256,
-      sizeBytes: helper.sizeBytes,
-      sourceCommit: approval.helperSourceCommit,
-      sourceTreeSha256: approval.helperSourceTreeSha256,
-      maxBytes: approval.helperMaxBytes,
-    },
-    ...windowsPins(approval),
-    opencode: {
-      version: upstream.version,
-      sourceCommit: upstream.commit,
-      executableTreeSha256,
-      licenseSha256: approval.licenseSha256,
-      sbomSha256: approval.sbomSha256,
-    },
+    helper: pins.helper,
+    ...(pins.runtimeSupervisor === undefined ? {} : { runtimeSupervisor: pins.runtimeSupervisor }),
+    ...(pins.stepNode === undefined ? {} : { stepNode: pins.stepNode }),
+    opencode: pins.opencode,
     // The owner key whose signature the shipping build's admission accepted; the approval file's
     // own digest is bound by `files` below.
     ...(signed === undefined ? {} : { signedApproval: { keyId: signed.keyId } }),
     // The release the server verifies `runtime/native/rg` against at every run launch.
-    ripgrep: {
-      version: approval.ripgrep.version,
-      sourceCommit: approval.ripgrep.sourceCommit,
-      archiveSha256: approval.ripgrep.archiveSha256,
-      binarySha256: approval.ripgrep.binarySha256,
-      licenseSha256: approval.ripgrep.licenseSha256,
-    },
+    ripgrep: pins.ripgrep,
     files,
   };
 }
@@ -828,6 +784,14 @@ export async function verifyCodingRuntimeNpmCandidate(input, deps = {}) {
 }
 
 /** The CLI stages a package or seals an existing package as a private, unpublished candidate. */
+// The reviewed register entry records a compiled package's `compiledPinSha256` beside its tarball
+// pins; a signed one records none.
+function withRegisterFacts(result) {
+  return result.receipt?.signedApproval === undefined
+    ? { ...result, compiledPinSha256: compiledPinIdentity(result.receipt) }
+    : result;
+}
+
 export async function main(
   argv,
   { build = buildCodingRuntimeNpmPackage, releaseDeps = {}, write = console } = {},
@@ -837,7 +801,7 @@ export async function main(
     const run =
       argv[0] === "--pack" ? packCodingRuntimeNpmCandidate : verifyCodingRuntimeNpmCandidate;
     const result = await run({ target, version, packageDir, artifactDir }, releaseDeps);
-    write.log(JSON.stringify(result, null, 2));
+    write.log(JSON.stringify(withRegisterFacts(result), null, 2));
     return 0;
   }
   const input = parseBuildArguments(argv);

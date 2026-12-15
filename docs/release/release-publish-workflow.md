@@ -582,7 +582,10 @@ publishes only reviewed bytes.
    `docs/release/coding-runtime-npm-packages.json`: for each target, the package name, the OpenCode
    version it carries (`opencodeVersion`), its `provenance` (`compiled`, or `signed` when the receipt
    names a `signedApproval`), the tarball name, its size, SHA-256 and npm integrity, all from the
-   `--pack` receipt. A `signed` entry also names `shippingCommit`, the Keiko release commit whose
+   `--pack` receipt. A `compiled` entry also records `compiledPinSha256`, which `--pack` prints: the
+   identity of the helper, supervisor, step Node.js, OpenCode payload and ripgrep pins the package
+   was built against. The publisher refuses a receipt built against other pins, and a product
+   release selects the package only when it equals the pins its own build compiles in. A `signed` entry also names `shippingCommit`, the Keiko release commit whose
    checkout qualified, signed and packed it; every target of one version shares one provenance and
    one shipping commit. Only a change merged to `dev` extends this file. The publisher refuses a
    tarball whose verified receipt names another OpenCode than its pin or another provenance than

@@ -44,7 +44,11 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 import * as localPackingBuild from "./build-coding-runtime-npm-package.mjs";
-import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "./lib/coding-runtime-releases.mjs";
+import {
+  CODING_RUNTIME_RELEASES_FILE,
+  compiledPinIdentity,
+  reviewedRelease,
+} from "./lib/coding-runtime-releases.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import { oidcTrustedPublishingAvailable } from "./lib/npm-publish-preflight.mjs";
@@ -72,7 +76,8 @@ function fileFacts(path) {
 
 /**
  * The reviewed entry must say what the verified receipt proves: the same OpenCode, the same
- * provenance, and for a signed package a key this checkout still trusts.
+ * provenance, for a compiled package the same compiled pins, and for a signed package a key this
+ * checkout still trusts.
  */
 function assertReceiptMatchesEntry(entry, receiptText, deps) {
   // The packing build's verifier binds the receipt to the bytes and to that build's approvals; the
@@ -91,6 +96,16 @@ function assertReceiptMatchesEntry(entry, receiptText, deps) {
     );
   }
   if (receiptProvenance === "signed") assertTrustedSigningKey(entry, receipt, deps.trustedKeyIds);
+  // A compiled entry records the companion pins its receipt was built against, so the product
+  // release gate can refuse a package built under other ones (#4698 review).
+  if (
+    receiptProvenance === "compiled" &&
+    entry.compiledPinSha256 !== compiledPinIdentity(receipt)
+  ) {
+    throw new Error(
+      `${entry.target} receipt was built against other pins than its compiledPinSha256`,
+    );
+  }
 }
 
 /** The key withdrawal policy is this checkout's: a key it no longer trusts publishes nothing. */
