@@ -33,7 +33,8 @@ import {
 } from "./memory-conversation-context.js";
 import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
 import { memoryLearningState, memoryTurnMayBeNoted } from "./memory-enablement.js";
-import { replayPendingForget } from "./memory-learning-forget.js";
+import { erasedByLaterForget, replayPendingForget } from "./memory-learning-forget.js";
+import { explicitStatementKind } from "@oscharko-dev/keiko-memory-capture";
 import {
   emptyLearningPassTally,
   logLearningPassSettled,
@@ -132,6 +133,15 @@ export function planLearningTurns(
   return { leadingEnd, turns };
 }
 
+function isForgetStatement(content: string | undefined): boolean {
+  return content !== undefined && explicitStatementKind(content) === "forget";
+}
+
+// Cheap first: a turn with memory on is noted; an opted-out one only when it is a Forget.
+function mayBeNoted(deps: UiHandlerDeps, memoryOn: boolean, messageId: string): boolean {
+  return memoryOn || isForgetStatement(deps.store.findMessageById(messageId)?.content);
+}
+
 function memoryContextOfChat(chat: {
   readonly id: string;
   readonly projectPath: string;
@@ -190,6 +200,8 @@ interface RunningPass {
 /** Records that a turn was written with memory on, so a later pass learns it. */
 export interface MemoryLearningMarkRequest extends MemoryLearningMark {
   readonly messageId: string;
+  /** The turn's own memory request was on. A turn that opted out is noted only as an erasure. */
+  readonly learning?: boolean;
 }
 
 interface CommittedMemoryTurn {
@@ -208,15 +220,17 @@ export function markCommittedTurnForLearning(
   correlationId: string,
 ): void {
   const { memory, sourceMessageId } = request;
-  if (memory?.enabled !== true || deps.memoryVault === undefined || sourceMessageId === undefined) {
-    return;
-  }
+  // A turn that opted out of memory is still noted when it is a Forget: the person's erasure acts
+  // in every mode, and the runtime keeps it out of learning (#4698).
+  if (deps.memoryVault === undefined || sourceMessageId === undefined) return;
+  if (!mayBeNoted(deps, memory?.enabled === true, sourceMessageId)) return;
   const source = contextWithMessageSurface(context, deps.store, sourceMessageId);
   memoryLearningRuntime(deps).noteTurn(
     {
       messageId: sourceMessageId,
-      surface: memory.surface ?? "desktop",
-      mode: memory.mode,
+      learning: memory?.enabled === true,
+      surface: memory?.surface ?? "desktop",
+      mode: memory?.mode,
       sourceSurface: requestMemorySurface(request, source.sourceSurface),
     },
     correlationId,
@@ -263,12 +277,19 @@ export class MemoryLearningRuntime {
   /** A turn was committed: learning waits until the person has paused. */
   noteTurn(mark: MemoryLearningMarkRequest, correlationId: string): void {
     const store = this.deps.store.memoryLearning;
+    if (store === undefined || this.disposed) return;
     // An unreadable setting still marks the turn: the pass learns it once the setting is readable.
-    // An operator value that is not on (off, or invalid) marks nothing new: the person was told that
-    // memory is off for this turn. What waited before an invalid value keeps waiting.
-    if (store === undefined || this.disposed || !memoryTurnMayBeNoted(this.deps)) return;
-    const { messageId, ...source } = mark;
-    store.markMessage(messageId, source);
+    // An operator value that is not on (off, or invalid) marks nothing new for learning: the person
+    // was told that memory is off for this turn. What waited before an invalid value keeps waiting.
+    // A Forget is noted whatever the switch says, kept out of learning, so the pass still erases what
+    // it names among the turns waiting before it (#4698).
+    const { messageId, learning = true, ...source } = mark;
+    const use = {
+      learning: learning && memoryTurnMayBeNoted(this.deps),
+      erasure: isForgetStatement(this.deps.store.findMessageById(messageId)?.content),
+    };
+    if (!use.learning && !use.erasure) return;
+    store.markMessage(messageId, source, use);
     this.notedTurnCorrelation = correlationId;
     this.arm("inactivity", correlationId);
   }
@@ -624,6 +645,7 @@ export class MemoryLearningRuntime {
         correlationId: turn.correlationId,
         parentCorrelationId: passId,
         sourcePosition: turn.user.position,
+        erasedLater: erasedByLaterForget(this.deps, { context, position: turn.user.position }),
       },
       signal,
     );

@@ -143209,7 +143209,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:464",
+      "site": "packages/keiko-server/src/memory-salience.ts:465",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147643,14 +147643,14 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-learning.ts:675",
+      "site": "packages/keiko-server/src/memory-learning.ts:697",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1369",
+      "site": "packages/keiko-server/src/memory-salience.ts:1378",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147734,7 +147734,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:382",
+      "site": "packages/keiko-server/src/memory-salience.ts:383",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

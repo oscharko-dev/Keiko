@@ -78,6 +78,7 @@ import {
 import { LEARNED_REFUSAL_REASONS, type LearnedRefusalReason } from "./memory-capture-projection.js";
 import {
   admitFreshMemoryCapture,
+  FORGOTTEN_MEMORY_SUPPRESSION_REASON,
   isPersistableMemoryCandidate,
   memoryCapturePolicyForDeps,
   memoryOperatorRestrictsAcceptance,
@@ -528,14 +529,16 @@ function rejectedCandidate(
   return { action: { kind: "rejected", reason }, disposition: "rejected" };
 }
 
-// The person forgot or rejected the fact's words, or the statement it was learned from.
-// The person forgot or rejected the fact, the message it rests on, or the reason it carries. One gate
-// for a new decision and for a reason added to a learned one (#4697).
+// The person forgot or rejected the fact, the message it rests on, or the reason it carries, or a
+// Forget they wrote later in the same Chat, still waiting, names it. One gate for a new decision and
+// for a reason added to a learned one (#4697, #4698).
 function personRefused(
   vault: MemoryVaultStore,
   record: MemoryRecord,
-  statement: string,
+  trace: Pick<LearningTrace, "statement" | "erasedLater">,
 ): MemoryCaptureSuppressionReason | null {
+  const { statement } = trace;
+  if (trace.erasedLater?.(record) === true) return FORGOTTEN_MEMORY_SUPPRESSION_REASON;
   const reason = reasonOfRecord(record);
   return (
     exactCaptureSuppressionReason(vault, record) ??
@@ -556,7 +559,7 @@ function noveltyOptions(
   const { seen } = trace;
   // The person may forget the turn while its embedding is computed.
   const refusedSinceStart = (record: MemoryRecord): MemoryCaptureSuppressionReason | null =>
-    personRefused(vault, record, trace.statement);
+    personRefused(vault, record, trace);
   const confirmDuplicate = (id: MemoryId): void => {
     const counted =
       !restsOn(vault.getMemory(id), trace.sourceMessageId) &&
@@ -628,6 +631,8 @@ interface LearningTrace {
   readonly statement: string;
   // How the facts the learner compared with stood before the model call.
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
+  // A pending turn only: whether a Forget written after it in the same Chat names the fact.
+  readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
 }
 
 function recordLearningConfirmation(
@@ -714,7 +719,7 @@ function addReasonToKnownDecision(
     !isOpenForReason(current, nowMs, trace.conversationId) ||
     !standsAsSeen(vault, outcome.memoryId, seen) ||
     memoryOperatorRestrictsAcceptance(deps) ||
-    personRefused(vault, { ...current, payload: outcome.payload }, trace.statement) !== null;
+    personRefused(vault, { ...current, payload: outcome.payload }, trace) !== null;
   if (refused) {
     recordRelation(outcome, "refused", trace);
     return { action: null, disposition: "none" };
@@ -794,7 +799,7 @@ function settleBeforeInsert(
   trace: LearningTrace,
   refuse: (reason: RejectionReason) => PersistedCandidate,
 ): PersistedCandidate | null {
-  const exactSuppression = personRefused(vault, record, trace.statement);
+  const exactSuppression = personRefused(vault, record, trace);
   if (exactSuppression !== null) return refuse(exactSuppression);
   if (learnedFromThisMessage(vault, record.body, trace)) {
     recordRelation(outcome, "merged", trace);
@@ -1200,6 +1205,7 @@ function activeSalienceVault(
 interface SalienceCaptureInputs extends TurnSalienceInputs {
   readonly sourceSurface?: CaptureContext["sourceSurface"];
   readonly surface: SalienceCaptureSurface;
+  readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
 }
 
 // The turn-scoped work `captureSalientFromTurn` runs inside its own try/catch. Split out so that
@@ -1254,6 +1260,7 @@ async function runSalienceCapture(
     signal: inputs.signal,
     statement: request.content,
     seen,
+    erasedLater: inputs.erasedLater,
   });
   if (outcomes.length > 0) logSettlement(deps, mode, summary, request, correlationId);
   return { kind: "captured", actions };
@@ -1329,6 +1336,8 @@ export interface StoredLearningTurn {
   /** The pass that learns the turn. */
   readonly parentCorrelationId: string;
   readonly sourcePosition?: MemoryLearningPosition | undefined;
+  /** Whether a Forget the person wrote later in the same Chat, still waiting, names a fact. */
+  readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
 }
 
 /**
@@ -1393,6 +1402,7 @@ export async function learnStoredTurn(
       correlationId: turn.correlationId,
       parentCorrelationId: turn.parentCorrelationId,
       sourcePosition: turn.sourcePosition,
+      erasedLater: turn.erasedLater,
       signal,
     });
     // A turn whose facts are stored is learned, even when the pass was cancelled meanwhile.

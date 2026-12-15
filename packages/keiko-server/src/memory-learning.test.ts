@@ -10,7 +10,12 @@ import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-me
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import type {
+  ConversationId,
+  MemoryRecord,
+  ProjectId,
+  WorkspaceId,
+} from "@oscharko-dev/keiko-contracts/memory";
 import type {
   OpenAIEmbeddingOutcome,
   OpenAIEmbeddingRequest,
@@ -20,9 +25,14 @@ import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js
 import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "./store/index.js";
 import { runSerializedChatTurn } from "./chat-turn-serializer.js";
 import { buildMemoryResult, type SendDesktopChatRequest } from "./chat-handlers.js";
-import { conversationMemoryScopes } from "./memory-conversation-context.js";
+import {
+  conversationMemoryScopes,
+  LOCAL_CONVERSATION_MEMORY_USER_ID,
+  type ConversationMemoryRuntimeContext,
+} from "./memory-conversation-context.js";
 import {
   disposeMemoryLearningRuntime,
+  markCommittedTurnForLearning,
   memoryLearningRuntime,
   planLearningTurns,
 } from "./memory-learning.js";
@@ -230,6 +240,28 @@ function learned(
     }
   }
   return [...byId.values()];
+}
+
+// A forget noted before #4698 carries no erasure flag: the pass reaches it only in Chat order, after
+// the fact it names was stored, and erases it by replay.
+function writeForgetNotedBeforeErasures(
+  deps: UiHandlerDeps,
+  chat: ChatFixture,
+  text: string,
+): void {
+  const { userId } = writeTurn(deps, chat, text, false);
+  if (deps.store.memoryLearning?.markMessage(userId, { surface: "desktop" }) !== true) {
+    throw new Error("expected the forget to be marked");
+  }
+}
+
+function chatContext(chat: ChatFixture): ConversationMemoryRuntimeContext {
+  return {
+    userId: LOCAL_CONVERSATION_MEMORY_USER_ID,
+    workspaceId: chat.projectPath as WorkspaceId,
+    projectId: chat.projectPath as ProjectId,
+    conversationId: chat.chatId as ConversationId,
+  };
 }
 
 function bodies(deps: UiHandlerDeps, chat: ChatFixture): readonly string[] {
@@ -1281,6 +1313,90 @@ describe("memory learning passes", () => {
     expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
   });
 
+  // #4698 review: a named Forget reaches the pending turn it names whatever the switch says when the
+  // person asks, and the named fact is never stored on its way to being erased.
+  it("applies a named forget written under an invalid operator value", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I live in Hamburg.");
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    const invalid: UiHandlerDeps = { ...deps, memoryOperatorSwitch: "invalid" };
+    writeTurn(invalid, chat, "Forget that I live in Hamburg.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+  });
+
+  it("applies a named forget written in a Chat that opted out of memory", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I live in Hamburg.");
+    const forget = writeTurn(deps, chat, "Forget that I live in Hamburg.", false);
+    markCommittedTurnForLearning(
+      deps,
+      { memory: { enabled: false }, sourceMessageId: forget.userId },
+      chatContext(chat),
+      forget.assistantId,
+    );
+    // Noting the erasure never makes the opted-out turn a source of learning.
+    const noted = deps.store.memoryLearning
+      ?.listPending(chat.chatId, 8)
+      .find((message) => message.id === forget.userId);
+    expect(noted?.learningSuppressed).toBe(true);
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual([]);
+  });
+
+  it("notes a forget through the committed-turn entry under an invalid value in an opted-out Chat", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I live in Hamburg.");
+    const invalid: UiHandlerDeps = { ...deps, memoryOperatorSwitch: "invalid" };
+    const forget = writeTurn(invalid, chat, "Forget that I live in Hamburg.", false);
+    markCommittedTurnForLearning(
+      invalid,
+      { memory: { enabled: false }, sourceMessageId: forget.userId },
+      chatContext(chat),
+      forget.assistantId,
+    );
+    const next = writeTurn(deps, chat, "It is a lovely city.");
+    // The noted forget is no pronoun context for the next turn.
+    expect(
+      deps.store.memoryLearning?.readPreviousUserText(chat.chatId, next.userId),
+    ).toBeUndefined();
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).not.toContain("I live in Hamburg.");
+  });
+
+  it("never stores a pending fact that a later pending forget names", async () => {
+    const deps = makeDeps();
+    const vault = vaultOf(deps);
+    const inserted: string[] = [];
+    const insert = vault.insertMemory.bind(vault);
+    vi.spyOn(vault, "insertMemory").mockImplementation((record) => {
+      inserted.push(record.body);
+      return insert(record);
+    });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I live in Hamburg.");
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "Forget that I live in Hamburg.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    expect(inserted).toEqual(["I write Atlas in Rust."]);
+  });
+
+  it("erases by replay what a forget noted before #4698 names", async () => {
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I live in Hamburg.");
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeForgetNotedBeforeErasures(deps, chat, "Forget that I live in Hamburg.");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+  });
+
   it("keeps a pinned fact a pending forget names (#4223)", async () => {
     const deps = makeDeps();
     const vault = vaultOf(deps);
@@ -1290,7 +1406,8 @@ describe("memory learning passes", () => {
     );
     const chat = makeChat(deps);
     writeTurn(deps, chat, "I live in Hamburg.");
-    writeTurn(deps, chat, "Forget that I live in Hamburg.");
+    // A forget noted before #4698 reaches the fact only by replay, once it is stored.
+    writeForgetNotedBeforeErasures(deps, chat, "Forget that I live in Hamburg.");
     await memoryLearningRuntime(deps).runPass("inactivity", undefined);
     // The id came from a word match, not from a row the person picked: the pin protects it.
     expect(bodies(deps, chat)).toEqual(["I live in Hamburg."]);
@@ -1316,7 +1433,7 @@ describe("memory learning passes", () => {
     const chat = makeChat(deps);
     const runtime = memoryLearningRuntime(deps);
     writeTurn(deps, chat, "I use Vim.");
-    writeTurn(deps, chat, "Forget that I use Vim.");
+    writeForgetNotedBeforeErasures(deps, chat, "Forget that I use Vim.");
     writeTurn(deps, chat, "I drink tea.");
 
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");

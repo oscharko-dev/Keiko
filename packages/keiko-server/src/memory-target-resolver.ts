@@ -164,6 +164,11 @@ function leftByLastTurn(
   return record.provenance.evidenceSpan === undefined && record.createdAt >= startedAt;
 }
 
+/** Whether a named Forget target names this record: every target word is a word of the fact. */
+export function forgetTargetNamesRecord(target: string, record: MemoryRecord): boolean {
+  return namesRecord(target, record);
+}
+
 function namesRecord(target: string, record: MemoryRecord): boolean {
   const body = tokenize(`${record.body} ${personMemoryTags(record.tags).join(" ")}`);
   const words = tokenize(target);
