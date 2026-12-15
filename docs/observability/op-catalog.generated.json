@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "fca299f3ffcf997f36116faffa194d322c12793741f07c468a8d5d5bb6afa4e9",
+    "catalogDigest": "e5589347eba12910e080a9ca41ed7b657b2485df8e7d2f21ec095e455e4f0ade",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -53041,7 +53041,7 @@
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:274",
           "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.ts:327",
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:352",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:389",
           "packages/keiko-server/src/coding-runtime/darwinRuntimeResourceMonitor.ts:134",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:600",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:672"
@@ -53341,7 +53341,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:197",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:385",
+          "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:422",
           "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.ts:648"
         ]
       },
@@ -57181,10 +57181,10 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.windows-owner-private.refused.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:41",
+        "registrationSite": "packages/keiko-security/src/windows-owner-private.ts:43",
         "emitterSites": [
-          "packages/keiko-security/src/windows-owner-private.ts:296",
-          "packages/keiko-security/src/windows-owner-private.ts:404"
+          "packages/keiko-security/src/windows-owner-private.ts:298",
+          "packages/keiko-security/src/windows-owner-private.ts:406"
         ]
       },
       {
@@ -140575,7 +140575,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 115,
+    "dynamicCount": 116,
     "unknownCategoryCount": 89,
     "authoritative": false
   },
@@ -142791,7 +142791,7 @@
     {
       "op": "security.windows-owner-private.refused",
       "category": "security",
-      "site": "packages/keiko-security/src/windows-owner-private.ts:44",
+      "site": "packages/keiko-security/src/windows-owner-private.ts:46",
       "package": "keiko-security"
     },
     {
@@ -142947,13 +142947,20 @@
     {
       "op": "<dynamic>",
       "category": "unknown",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:360",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:397",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:556",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:593",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/coding-runtime/nativeRuntimeProcessBackend.ts:762",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145669,6 +145676,13 @@
       "op": "coding.runtime.discover",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/coding-runtime/productionPortableCodingRuntime.ts:413",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "coding.runtime.native-helper",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/coding-runtime/windowsHelperCopyCustody.ts:42",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149189,6 +149203,7 @@
     "coding.jira-pod.audit",
     "coding.jira-pod.catalog-cleanup",
     "coding.runtime.discover",
+    "coding.runtime.native-helper",
     "command.terminated",
     "connector.standalone.lifecycle",
     "consolidation.log.sink-failed",
