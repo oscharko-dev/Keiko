@@ -1061,9 +1061,31 @@ function compactCopy(source: string, destination: string): "copied" | "unreadabl
   }
 }
 
+/**
+ * The one way to write a staged copy. A row deleted there may hold connector-provided content (MCP
+ * instructions, tool descriptions, skills) that the retained session must not keep, so SQLite
+ * overwrites every deleted cell and freed page before the copy is hashed and published. A build
+ * that does not turn secure deletion on fails the stage instead of publishing residue.
+ */
+function openStagedDatabase(path: string): DatabaseSync {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("PRAGMA secure_delete = ON");
+    const state = database.prepare("PRAGMA secure_delete").get() as
+      { readonly secure_delete?: unknown } | undefined;
+    if (state?.secure_delete !== 1) {
+      throw new Error("retained-session staging needs SQLite secure deletion");
+    }
+    return database;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
 /** Runs an edit on a private copy; closing the last connection leaves no journal beside it. */
 function editDatabase<Value>(path: string, edit: (database: DatabaseSync) => Value): Value {
-  const database = new DatabaseSync(path);
+  const database = openStagedDatabase(path);
   try {
     return edit(database);
   } finally {
@@ -1097,7 +1119,7 @@ function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boo
 export function dropProcessLifetimeRows(path: string, runtimeVersion: string): void {
   const rows = OPENCODE_PROCESS_LIFETIME_ROWS[openCodeContractVersion(runtimeVersion)];
   if (rows === undefined) return;
-  const database = new DatabaseSync(path);
+  const database = openStagedDatabase(path);
   try {
     if (hasTable(database, "kv")) {
       const exact = database.prepare("DELETE FROM kv WHERE key = ?");

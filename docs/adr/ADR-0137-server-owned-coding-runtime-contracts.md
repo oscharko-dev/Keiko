@@ -3311,7 +3311,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     the runtime process was reaped; an unsettled kill or timeout retains nothing) the run's `opencode.db`
     is copied with SQLite `VACUUM INTO` (a consistent, compacted copy) to
     `<stateDir>/coding-runtime/retained-sessions/<sha256(task)>/`, outside every workspace and run
-    root. One entry per task; a new entry replaces the previous one and a run that retains nothing
+    root. Every write to a staged copy (the dropped process-lifetime rows such as the MCP tool cache,
+    and a schedule edit) runs with `PRAGMA secure_delete = ON`, so no deleted cell or freed page
+    keeps connector-provided content when the copy is hashed and published; a SQLite that does not
+    turn it on fails the stage. One entry per task; a new entry replaces the previous one and a run that retains nothing
     removes it. The manifest binds the database's sha256 and size, the task, a digest of the workspace
     identity, the session id, the runtime version and the input window the history was built under.
     The copy must hold exactly one top-level session, the run's own, and no row in any grant,

@@ -541,6 +541,19 @@ describe("retaining a settled run's session state", () => {
     }
   });
 
+  // #4698 review: the dropped cache may carry connector instructions, tool descriptions and skills;
+  // none of their bytes may survive on a free page of the published copy.
+  it("leaves no byte of the dropped MCP tool cache in the published copy", () => {
+    const marker = "connector-instruction-residue-4698";
+    const value = JSON.stringify({ description: marker.repeat(200) });
+    const f = fixture({
+      alter: `INSERT INTO kv (key, value, time_created, time_updated) VALUES ('mcp/tools/${"c".repeat(64)}', '${value}', 1, 1);`,
+    });
+    expect(readFileSync(f.source).includes(marker)).toBe(true);
+    expect(retain(f)).toMatchObject({ ok: true });
+    expect(readFileSync(join(entryDirectory(f), "opencode.db")).includes(marker)).toBe(false);
+  });
+
   // #4546: a turn that ran subagents leaves their sessions under the run's session. The task keeps
   // its native session all the same; only the run's own session's messages are counted.
   it("retains the run's session with the subagent sessions its turns spawned", () => {
