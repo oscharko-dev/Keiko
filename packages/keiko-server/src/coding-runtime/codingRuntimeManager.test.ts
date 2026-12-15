@@ -6848,7 +6848,7 @@ describe("asynchronous native custody startup", () => {
     const fixture = createManagedFixture();
     const child = fakeChild();
     const handshake = deferred<{ readonly ok: true }>();
-    const entered = deferred<AbortSignal>();
+    const entered = deferred<AbortSignal | undefined>();
     let clock = 1_000;
     const manager = createTestCodingRuntimeManager({
       processEnv: {},
@@ -6879,7 +6879,7 @@ describe("asynchronous native custody startup", () => {
       const signal = await entered.promise;
       clock += 10;
       await vi.advanceTimersByTimeAsync(10);
-      expect(signal.aborted).toBe(true);
+      expect(signal?.aborted).toBe(true);
       await expect(starting).resolves.toMatchObject({ ok: false, failureCode: "start-timeout" });
     } finally {
       handshake.resolve({ ok: true });
@@ -6903,7 +6903,7 @@ describe("asynchronous native custody startup", () => {
           clock += 100;
           return Promise.resolve({ ok: true });
         },
-        handshake: vi.fn(() => Promise.resolve({ ok: true })),
+        handshake: vi.fn((): Promise<{ readonly ok: true }> => Promise.resolve({ ok: true })),
         dispose,
       },
     });

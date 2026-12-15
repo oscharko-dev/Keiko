@@ -362,7 +362,7 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     [4, "retention root"],
   ] as const)(
     "keeps the original when fsync %s fails at the successor's %s",
-    async (callToFail) => {
+    async (callToFail, _location) => {
       const f = fixture();
       const root = join(f.root, "retained");
       expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
