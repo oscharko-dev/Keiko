@@ -450,6 +450,16 @@ and lockfile selection then follows in #4707 after npm reports the registered in
 follow-up, the root `optionalDependencies` keep 1.1.9 and the release gate
 `selectedCodingRuntimeFailures` blocks a product release.
 
+Run the trusted publisher as an allowlisted release owner:
+
+```sh
+gh workflow run coding-runtime-publish.yml --repo oscharko-dev/Keiko --ref dev -f version=1.1.11
+```
+
+This command supersedes the 1.1.10 publication handoff in #4698. Verify all three npm
+`dist.integrity` values against the release register before selecting 1.1.11 in the manifest and
+lockfile.
+
 _Reproducing the pinned bytes._ The reviewed 1.1.7 candidate has 10 files, every file mode 0644
 (`--pack` fixes the modes of a `windows-x64` package by target, so a POSIX host cannot change the
 tarball), and the tarball SHA-256 `2c322007c9693ed6e198b0337f71b4a37adb3d845a7cb275f892f825fbcb401f`
