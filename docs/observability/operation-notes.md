@@ -1506,6 +1506,11 @@ Stop preempted is excluded. Readiness, status and snapshot reads have a 10 s cli
 Stop has 15 s and the remaining bounded controls have 60 s. Start and recovery Retry use the
 server's readiness and launch deadlines. When the caller cancels an admission before its run exists,
 the server records `coding-runtime.operation.refused` with the route reason `start-abandoned`.
+Pause and Resume check the paired session after every bounded request-body outcome and again at
+serialized control admission. Lost admission returns a concealed refusal and records
+`coding-runtime.operation.refused` with `authority-resolution-failed` and no run ID. If the client
+disconnects after acquiring an admission lease, `coding-app-session.operation.state` records an
+`aborted` release.
 The browser reconciles a timed-out transport against the server's run state. Stop cancels the
 client wait of the mutation in flight, drops queued mutations, and stays enabled
 while another mutation is pending. Closed values and one duration only.
