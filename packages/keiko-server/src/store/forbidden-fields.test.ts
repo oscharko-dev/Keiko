@@ -107,6 +107,8 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   "memory_learning_source",
   // V94 keeps a single bit for whether the pending mark may still be learned.
   "memory_learning_suppressed",
+  // V101 keeps a single bit for whether the message is a Forget the pass applies (#4698).
+  "memory_learning_erasure",
 ]);
 
 // V44 retains private per-chat composer text and its CAS revision, without provider metadata.
@@ -117,6 +119,18 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "run_id",
   // V95: which parallel Coding Workbench owns the run (a small integer, no content).
   "workbench_slot",
+  // V98: the selection a run was admitted with: Pod ids, Knowledge scope ids, MCP server names and
+  // the Project Memory switch (#4698). Identifiers only, never a prompt, body or credential.
+  "start_selection",
+  // V99: the mode a run was last allowed (a closed mode name, #4698). No content.
+  "allowed_mode",
+  // V100: the configured MCP servers a run admitted, as server name and a SHA-256 of the definition,
+  // and a SHA-256 of the bound Jira Pod's credential identity (#4698). Names and digests only, never
+  // an endpoint, header, account or credential.
+  "admitted_identities",
+  // V102: why a run works in a fresh session instead of its task's earlier one (#4698). A closed
+  // class name only.
+  "fresh_session_reason",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

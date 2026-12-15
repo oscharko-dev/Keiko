@@ -2,10 +2,15 @@
 // `Host` header (or `Origin`, when present) does not name the loopback interface on the bound port.
 // A rebinding attacker controls the victim's DNS but cannot forge the loopback host:port the
 // browser sends, so this check blocks cross-origin access to the local server. The one exception
-// is a confined Windows coding runtime's own bearer-authenticated request through its pipe relay
+// is a confined Windows coding runtime's own authenticated request through its pipe relay
 // (isRelayedRuntimeRequest below).
 
 import type { IncomingMessage } from "node:http";
+import {
+  isMcpRelayCapability,
+  MCP_RELAY_CAPABILITY_HEADER,
+  MCP_RELAY_PATH_PREFIX,
+} from "./mcp/mcpCredentialRelay.js";
 
 // Hostnames that legitimately resolve to the loopback interface.
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -69,7 +74,6 @@ const RUNTIME_ROUTES: ReadonlySet<string> = new Set([
   "/api/coding-sidecar/gateway/chat/completions",
   "/api/coding-sidecar/tool",
 ]);
-const RUNTIME_MCP_ROUTE_PREFIX = "/api/coding-sidecar/mcp/";
 // #4522: the repository relay's reads, `<prefix><relayId>/<repository path>`. A Maven client presents
 // its capability as the HTTP Basic password, so this prefix alone also accepts `Basic`.
 const RUNTIME_REPOSITORY_ROUTE_PREFIX = "/api/coding-sidecar/repository/";
@@ -109,16 +113,27 @@ function isRepositoryRelayRoute(url: string | undefined): boolean {
 function isRuntimeRoute(url: string | undefined): boolean {
   const pathname = runtimePathname(url);
   if (RUNTIME_ROUTES.has(pathname)) return true;
-  const relayId = pathname.slice(RUNTIME_MCP_ROUTE_PREFIX.length);
+  return isMcpRelayRoute(pathname) || isRepositoryRelayRoute(url);
+}
+
+function isMcpRelayRoute(pathname: string): boolean {
+  const relayId = pathname.slice(MCP_RELAY_PATH_PREFIX.length);
+  return pathname.startsWith(MCP_RELAY_PATH_PREFIX) && relayId !== "" && !relayId.includes("/");
+}
+
+function hasMcpRelayHostCredential(req: IncomingMessage): boolean {
+  const pathname = runtimePathname(req.url);
+  const relayId = pathname.slice(MCP_RELAY_PATH_PREFIX.length);
   return (
-    (pathname.startsWith(RUNTIME_MCP_ROUTE_PREFIX) && relayId !== "" && !relayId.includes("/")) ||
-    isRepositoryRelayRoute(url)
+    isMcpRelayRoute(pathname) &&
+    /^[A-Za-z0-9_-]{22}$/u.test(relayId) &&
+    isMcpRelayCapability(req.headers[MCP_RELAY_CAPABILITY_HEADER])
   );
 }
 
 function hasRuntimeCredential(req: IncomingMessage): boolean {
   const authorization = req.headers.authorization;
-  if (typeof authorization !== "string") return false;
+  if (typeof authorization !== "string") return hasMcpRelayHostCredential(req);
   return (
     authorization.startsWith("Bearer ") ||
     (authorization.startsWith("Basic ") && isRepositoryRelayRoute(req.url))
@@ -129,8 +144,8 @@ function hasRuntimeCredential(req: IncomingMessage): boolean {
  * #4068: a confined Windows runtime reaches this server through its run's pipe relay, whose
  * listener inside the AppContainer has its own loopback port, so the runtime's `Host` names that
  * port. Only the runtime's own routes accept it, only for a loopback host name, only without an
- * `Origin` (no browser sends such a request), and only with a bearer credential, which each of
- * those routes authenticates before it acts. A rebinding attacker controls the host name, which
+ * `Origin` (no browser sends such a request), and only with the route's transport credential.
+ * The route authenticates the capability before it acts; this check only recognizes its shape. A rebinding attacker controls the host name, which
  * stays limited to loopback; the port carries no authority there.
  */
 function isRelayedRuntimeRequest(req: IncomingMessage, host: string): boolean {

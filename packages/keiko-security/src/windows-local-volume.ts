@@ -11,9 +11,11 @@ import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from ".
 import {
   kernel32PInvokePrelude,
   runBoundedPowerShellProgram,
+  runBoundedPowerShellProgramAsync,
   WindowsProgramHostStartError,
   WindowsProgramWorkTimeoutError,
   type BoundedPowerShellResult,
+  type BoundedPowerShellRun,
   type WindowsProgramRunner,
 } from "./windows-powershell-program.js";
 import { resolveWindowsPowerShellExecutable } from "./windows-system-directory.js";
@@ -236,21 +238,23 @@ function reportLocalVolumeRefusal(
   throw new WindowsLocalVolumeError(refusalMessage(error), verdict, phase, error);
 }
 
-function verifyLocalVolume(
+function localVolumeProgram(
   path: string,
   executable: string,
   options: WindowsLocalVolumeOptions,
-): void {
-  const result = runBoundedPowerShellProgram({
+): Omit<BoundedPowerShellRun, "runner"> {
+  return {
     program: "local-volume",
     executable,
     source: QUERY,
     input: `${Buffer.from(path, "utf8").toString("base64")}\n`,
     workTimeoutMs: WINDOWS_LOCAL_VOLUME_TIMEOUT_MS,
     maxOutputBytes: WINDOWS_LOCAL_VOLUME_MAX_OUTPUT_BYTES,
-    runner: options.runner ?? spawnSync,
     securityLogSink: options.securityLogSink,
-  });
+  };
+}
+
+function assertVerifiedLocalVolume(result: BoundedPowerShellResult): void {
   if (!result.started || result.error !== undefined || result.status === null) {
     throw new WindowsLocalVolumeQueryNotRunError(result.error);
   }
@@ -268,8 +272,35 @@ export function assertWindowsLocalVolume(
     phase = "resolve";
     const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
     phase = "verify";
-    verifyLocalVolume(path, executable, options);
+    assertVerifiedLocalVolume(
+      runBoundedPowerShellProgram({
+        ...localVolumeProgram(path, executable, options),
+        runner: options.runner ?? spawnSync,
+      }),
+    );
   } catch (error) {
+    reportLocalVolumeRefusal(options.securityLogSink, phase, error);
+  }
+}
+
+export async function assertWindowsLocalVolumeAsync(
+  path: string,
+  signal: AbortSignal,
+  options: Omit<WindowsLocalVolumeOptions, "runner"> = {},
+): Promise<void> {
+  if ((options.platform ?? process.platform) !== "win32") return;
+  signal.throwIfAborted();
+  let phase: WindowsLocalVolumePhase = "input";
+  try {
+    assertUsablePath(path);
+    phase = "resolve";
+    const executable = options.resolvePowerShell?.() ?? resolveWindowsPowerShellExecutable();
+    phase = "verify";
+    assertVerifiedLocalVolume(
+      await runBoundedPowerShellProgramAsync(localVolumeProgram(path, executable, options), signal),
+    );
+  } catch (error) {
+    signal.throwIfAborted();
     reportLocalVolumeRefusal(options.securityLogSink, phase, error);
   }
 }

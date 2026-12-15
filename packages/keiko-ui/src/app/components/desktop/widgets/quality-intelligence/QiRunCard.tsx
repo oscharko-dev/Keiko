@@ -5,6 +5,7 @@
 // grid with per-candidate review), enterprise export, and any validation findings. Reuses the QI BFF
 // routes; never embeds raw prompts or secrets (the wire projection is already redacted upstream).
 
+import { useLocale } from "@/lib/i18n";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type {
@@ -90,6 +91,7 @@ function SummaryStrip({
   readonly detail: QualityIntelligenceUiRunDetail;
   readonly t: I18nTranslate;
 }): ReactNode {
+  const locale = useLocale();
   return (
     <dl className="qi-run-summary" aria-label={t("qi.run.summary")}>
       <div className="qi-run-summary-item">
@@ -118,12 +120,12 @@ function SummaryStrip({
       </div>
       <div className="qi-run-summary-item">
         <dt>{t("qi.run.requested")}</dt>
-        <dd>{formatDate(detail.requestedAt)}</dd>
+        <dd>{formatDate(detail.requestedAt, locale)}</dd>
       </div>
       {detail.completedAt !== null ? (
         <div className="qi-run-summary-item">
           <dt>{t("qi.run.completed")}</dt>
-          <dd>{formatDate(detail.completedAt)}</dd>
+          <dd>{formatDate(detail.completedAt, locale)}</dd>
         </div>
       ) : null}
     </dl>

@@ -18,8 +18,10 @@ import {
   type GitHubPodsCatalog,
 } from "./useGitHubPodChoices";
 import { usePodChoices } from "./useJiraPodChoices";
+import { jiraConnectorFailureCode, jiraFailureCode } from "./jiraFailureText";
 import { useMcpServerChoices } from "./useMcpServerChoices";
 import { beginChatConnectorEvidence } from "./chat-connector-evidence";
+import { admitsNewPick, type PickableList } from "./podPickAdmission";
 
 export interface ChatConnectorsControlProps {
   readonly chat: Chat;
@@ -114,10 +116,15 @@ function useChatConnectorPatch(
   chat: Chat,
   publication: ChatPublication,
   persist: typeof updateGroundingScopes,
-): { busy: boolean; failed: boolean; submit: (patch: UpdateChatInput) => void } {
+): {
+  busy: boolean;
+  failed: boolean;
+  failureCode: string | undefined;
+  submit: (patch: UpdateChatInput) => void;
+} {
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [failedChat, setFailedChat] = useState<string>();
+  const [failedChat, setFailedChat] = useState<{ chatId: string; code: string | undefined }>();
   const submit = (patch: UpdateChatInput): void => {
     if (locked.current) return;
     locked.current = true;
@@ -129,14 +136,15 @@ function useChatConnectorPatch(
       .catch((error: unknown) => {
         evidence.settle("failed");
         reportConnectorFailure("Chat connector selection failed.", error);
-        setFailedChat(chat.id);
+        setFailedChat({ chatId: chat.id, code: jiraFailureCode(error) });
       })
       .finally(() => {
         locked.current = false;
         setBusy(false);
       });
   };
-  return { busy, failed: failedChat === chat.id, submit };
+  const failure = failedChat?.chatId === chat.id ? failedChat : undefined;
+  return { busy, failed: failure !== undefined, failureCode: failure?.code, submit };
 }
 
 function selectedChatToolMode(chat: Chat): NonNullable<Chat["toolMode"]> {
@@ -158,14 +166,36 @@ function useCanonicalChatRefresh(publication: ChatPublication): void {
 }
 
 function connectorFeedback(
-  servers: Pick<ReturnType<typeof useMcpServerChoices>, "loading" | "failed">,
-  pods: Pick<ReturnType<typeof usePodChoices>, "loading" | "failed">,
-  patch: { readonly busy: boolean; readonly failed: boolean },
-): { readonly loading: boolean; readonly busy: boolean; readonly failed: boolean } {
+  servers: Pick<ReturnType<typeof useMcpServerChoices>, "loading" | "failed" | "reload">,
+  pods: Pick<ReturnType<typeof usePodChoices>, "loading" | "failed" | "reload">,
+  patch: {
+    readonly busy: boolean;
+    readonly failed: boolean;
+    readonly failureCode?: string | undefined;
+  },
+): {
+  readonly loading: boolean;
+  readonly busy: boolean;
+  readonly failed: boolean;
+  readonly failureCode: string | undefined;
+  readonly serversFailed: boolean;
+  readonly onRetryServers: () => void;
+  readonly podsLoading: boolean;
+  readonly podsFailed: boolean;
+  readonly onRetryPods: () => void;
+} {
   return {
-    loading: servers.loading || pods.loading,
+    loading: servers.loading,
+    serversFailed: servers.failed,
+    onRetryServers: servers.reload,
+    // The Jira rows and grant read the Jira list's own state (#4698 lab audit).
+    podsLoading: pods.loading,
+    podsFailed: pods.failed,
+    onRetryPods: pods.reload,
     busy: patch.busy,
-    failed: patch.failed || servers.failed || pods.failed,
+    // The save alert is the change's own: a list that did not load says so in its section.
+    failed: patch.failed,
+    failureCode: patch.failed ? jiraConnectorFailureCode(patch.failureCode) : undefined,
   };
 }
 
@@ -174,12 +204,28 @@ function gitHubMenu(
   boundPodId: string | undefined,
   submit: (patch: UpdateChatInput) => void,
 ): GitHubPodSelectionMenu {
+  const pods = gitHubPodChoices(catalog.pods);
   return {
-    pods: gitHubPodChoices(catalog.pods),
+    pods,
     boundPodId,
     loading: catalog.loading,
     failed: catalog.failed,
-    onChange: (githubPodId) => submit({ githubPodId }),
+    onChange: (githubPodId): void => {
+      if (admitsNewPick({ failed: catalog.failed, pods }, githubPodId)) submit({ githubPodId });
+    },
+    onRetry: catalog.reload,
+  };
+}
+
+// Switching the grant off always goes; switching it on follows the one pick rule (#4698).
+function administrationChange(
+  pods: PickableList,
+  podId: string | null,
+  submit: (patch: UpdateChatInput) => void,
+): (enabled: boolean) => void {
+  return (jiraAdministrationEnabled) => {
+    if (!jiraAdministrationEnabled || admitsNewPick(pods, podId))
+      submit({ jiraAdministrationEnabled });
   };
 }
 
@@ -205,10 +251,12 @@ export function ChatConnectorsControl({
       pods={pods.pods}
       boundPodId={chat.jiraPodBinding?.podId}
       github={gitHubMenu(github, chat.githubPodBinding?.podId, patch.submit)}
-      jiraAdministrationEnabled={!pods.failed && chat.jiraAdministrationEnabled === true}
-      onJiraAdministrationChange={(jiraAdministrationEnabled) =>
-        patch.submit({ jiraAdministrationEnabled })
-      }
+      jiraAdministrationEnabled={chat.jiraAdministrationEnabled === true}
+      onJiraAdministrationChange={administrationChange(
+        pods,
+        chat.jiraPodBinding?.podId ?? null,
+        patch.submit,
+      )}
       {...connectorFeedback(servers, pods, patch)}
       mode={{
         value: selectedChatToolMode(chat),
@@ -216,7 +264,10 @@ export function ChatConnectorsControl({
         onChange: (toolMode) => patch.submit({ toolMode }),
       }}
       onServersChange={(mcpServers) => patch.submit({ mcpServers })}
-      onPodChange={(jiraPodId) => patch.submit({ jiraPodId, jiraAdministrationEnabled: false })}
+      onPodChange={(jiraPodId) => {
+        if (admitsNewPick(pods, jiraPodId))
+          patch.submit({ jiraPodId, jiraAdministrationEnabled: false });
+      }}
       onOpen={() => {
         servers.reload();
         pods.reload();

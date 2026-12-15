@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Gateway } from "./gateway.js";
+import { Gateway, type GatewayCallRequest } from "./gateway.js";
+import { SendHeldError, type GatewaySendGate } from "./gateway-physical-send.js";
 import { OpenAiAdapter, resetChatCompatibilityMemoForTests } from "./openai-adapter.js";
 import { gatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
@@ -959,6 +960,83 @@ describe("OpenAI-compatible chat compatibility", () => {
         config,
       );
     }
+
+    // #4698 review: a compatibility re-dispatch is a second physical send inside one attempt; it
+    // passes the caller's gate and message refresh like the first send did.
+    it("passes every physical send, a re-dispatch included, through the caller's gate and refresh", async () => {
+      const bodies: Record<string, unknown>[] = [];
+      const order: string[] = [];
+      let refreshed = 0;
+      const adapter = new OpenAiAdapter({
+        requestId: "physical-send",
+        costClass: "low",
+        fetchImpl: (url, init): Promise<Response> => {
+          order.push("send");
+          return gpt5Deployment(bodies, false)(url, init);
+        },
+      });
+      await expect(
+        adapter.call(
+          {
+            modelId: ALIAS.modelId,
+            messages: [{ role: "user", content: "Context: stale" }],
+            maxOutputTokens: 256,
+            sendGate: {
+              held: (): boolean => {
+                order.push("gate");
+                return false;
+              },
+              released: (): Promise<void> => Promise.resolve(),
+            },
+            refreshAttemptMessages: (messages) => {
+              refreshed += 1;
+              order.push("refresh");
+              return refreshed === 1
+                ? messages
+                : messages.map((message) => ({ ...message, content: "Context: current" }));
+            },
+          },
+          ALIAS,
+        ),
+      ).resolves.toMatchObject({ content: "Synthetic answer." });
+      // Each send reads the gate before its transport is entered and again at the transport's last
+      // body preparation, where the refresh runs right before the send.
+      expect(order).toEqual(["gate", "gate", "refresh", "send", "gate", "gate", "refresh", "send"]);
+      expect(bodies.map((body) => JSON.stringify(body.messages))).toEqual([
+        JSON.stringify([{ role: "user", content: "Context: stale" }]),
+        JSON.stringify([{ role: "user", content: "Context: current" }]),
+      ]);
+    });
+
+    // A held gate ends the send before anything goes out, a re-dispatch included: the adapter never
+    // waits while its attempt holds provider admission; the gateway waits and admits it again.
+    it("sends nothing while the caller's gate holds, a re-dispatch included", async () => {
+      const bodies: Record<string, unknown>[] = [];
+      const adapter = new OpenAiAdapter({
+        requestId: "physical-send-gate",
+        costClass: "low",
+        fetchImpl: gpt5Deployment(bodies, false),
+      });
+      const gate = (held: () => boolean): GatewaySendGate => ({
+        held,
+        released: (): Promise<void> => Promise.resolve(),
+      });
+      const request = (sendGate: GatewaySendGate): GatewayCallRequest => ({
+        modelId: ALIAS.modelId,
+        messages: [{ role: "user", content: "Synthetic prompt" }],
+        maxOutputTokens: 256,
+        sendGate,
+      });
+      await expect(adapter.call(request(gate(() => true)), ALIAS)).rejects.toBeInstanceOf(
+        SendHeldError,
+      );
+      expect(bodies).toEqual([]);
+      // Held between the first send and its compatibility re-dispatch.
+      await expect(
+        adapter.call(request(gate(() => bodies.length > 0)), ALIAS),
+      ).rejects.toBeInstanceOf(SendHeldError);
+      expect(bodies).toHaveLength(1);
+    });
 
     it("retries once with the other field and keeps it for the endpoint", async () => {
       const bodies: Record<string, unknown>[] = [];

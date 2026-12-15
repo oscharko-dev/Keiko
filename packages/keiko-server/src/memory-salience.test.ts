@@ -21,6 +21,13 @@ import type {
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
@@ -81,6 +88,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetServerLogger();
   for (const v of activeVaults) {
     try {
       v.close();
@@ -289,7 +297,7 @@ describe("captureSalientFromTurn", () => {
 
   // #4212 review: a paraphrased repeat that names an end date reached only the semantic gate, which
   // confirmed the fact and dropped the date.
-  it("ends a known fact when a paraphrased repeat names an end date", async () => {
+  it("ends a known fact when a restated repeat names an end date", async () => {
     const vault = makeVault();
     const ctx = context();
     const config = salienceConfig("gpt-test", false);
@@ -327,7 +335,8 @@ describe("captureSalientFromTurn", () => {
       body: "Ich arbeite bei Acme",
       evidence: "Ich arbeite bei Acme",
     });
-    const paraphrase = "Ich arbeite in der Firma Acme";
+    // A restatement the one same-fact rule proves (#4698): only the case differs.
+    const paraphrase = "ich arbeite bei Acme";
     await say(`${paraphrase} bis Dezember 2027.`, {
       body: paraphrase,
       evidence: paraphrase,
@@ -339,6 +348,120 @@ describe("captureSalientFromTurn", () => {
     expect(live.map((record) => record.body)).toEqual([paraphrase]);
     expect(new Date(live[0]?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
   });
+
+  it("keeps both facts when a paraphrase labelled same names an end date (#4698)", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const config = salienceConfig("gpt-test", false);
+    const vector = Float32Array.from({ length: 3072 }, (_, i) => ((i + 1) % 7) / 7);
+    let answer = "";
+    const deps = makeDeps({
+      memoryVault: vault,
+      configPresent: true,
+      codingRuntimeDeploymentCeiling: "autonomous-delivery",
+      config: {
+        ...config,
+        providers: [
+          ...config.providers,
+          { ...config.providers[0], modelId: "text-embedding-3-large" } as never,
+        ],
+      },
+      modelPortFactory: () => fakeModel(answer),
+      localKnowledgeEmbeddingRequest: () =>
+        Promise.resolve({
+          ok: true as const,
+          value: { vector, modelId: "text-embedding-3-large" },
+        }),
+    });
+    const say = async (content: string, item: Record<string, unknown>): Promise<void> => {
+      answer = JSON.stringify([{ about: "self", type: "fact", ...item }]);
+      await captureSalientFromTurn(
+        deps,
+        { content, memory: { enabled: true, mode: "autonomous-delivery" } },
+        ctx,
+        "gpt-test",
+        "Gern.",
+      );
+    };
+    await say("Ich arbeite bei Acme.", {
+      body: "Ich arbeite bei Acme",
+      evidence: "Ich arbeite bei Acme",
+    });
+    // The words do not prove one fact, so the dated paraphrase is a second fact (#4698).
+    const paraphrase = "Ich arbeite in der Firma Acme";
+    await say(`${paraphrase} bis Dezember 2027.`, {
+      body: paraphrase,
+      evidence: paraphrase,
+      relation: "same",
+      related: 1,
+    });
+
+    const live = readMemories(vault, ctx).filter((record) => record.status === "accepted");
+    expect(live.map((record) => record.body).sort()).toEqual(
+      ["Ich arbeite bei Acme", paraphrase].sort(),
+    );
+    const dated = live.find((record) => record.body === paraphrase);
+    const kept = live.find((record) => record.body === "Ich arbeite bei Acme");
+    expect(new Date(dated?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
+    expect(kept?.validity.validUntil).toBeUndefined();
+  });
+
+  it.each([
+    ["a new time", "Ich starte den Lauf um 02:20", "Ich starte den Lauf täglich um 02:50", false],
+    ["a negation", "Ich nutze PostgreSQL für Atlas", "Ich nutze nicht PostgreSQL für Atlas", true],
+    ["another team", "Ich arbeite in Team A", "Ich arbeite in Team B", false],
+  ] as const)(
+    "never confirms %s labelled same, so no value is lost (#4698)",
+    async (_case, first, second, replacedByWords) => {
+      const vault = makeVault();
+      const ctx = context();
+      const config = salienceConfig("gpt-test", false);
+      const vector = Float32Array.from({ length: 3072 }, (_, i) => ((i + 1) % 7) / 7);
+      let answer = "";
+      const deps = makeDeps({
+        memoryVault: vault,
+        configPresent: true,
+        codingRuntimeDeploymentCeiling: "autonomous-delivery",
+        config: {
+          ...config,
+          providers: [
+            ...config.providers,
+            { ...config.providers[0], modelId: "text-embedding-3-large" } as never,
+          ],
+        },
+        modelPortFactory: () => fakeModel(answer),
+        localKnowledgeEmbeddingRequest: () =>
+          Promise.resolve({
+            ok: true as const,
+            value: { vector, modelId: "text-embedding-3-large" },
+          }),
+      });
+      const say = async (body: string, item: Record<string, unknown>): Promise<void> => {
+        answer = JSON.stringify([{ about: "self", type: "fact", body, evidence: body, ...item }]);
+        await captureSalientFromTurn(
+          deps,
+          { content: `${body}.`, memory: { enabled: true, mode: "autonomous-delivery" } },
+          ctx,
+          "gpt-test",
+          "Gern.",
+        );
+      };
+      await say(first, {});
+      await say(second, { relation: "same", related: 1 });
+
+      const bodiesWith = (status: MemoryRecord["status"]): string[] =>
+        conversationMemoryScopes(ctx)
+          .flatMap((scope) =>
+            vault.listMemoriesByScope(scope, { status: [status], includeExpired: true }),
+          )
+          .map((record) => record.body)
+          .sort();
+      // A negation the words prove replaces the fact and keeps it as an earlier value; anything
+      // else the words do not prove is stored beside it.
+      expect(bodiesWith("accepted")).toEqual(replacedByWords ? [second] : [first, second].sort());
+      expect(bodiesWith("superseded")).toEqual(replacedByWords ? [first] : []);
+    },
+  );
 
   it.each([
     [17, 2026],
@@ -870,8 +993,49 @@ describe("captureSalientFromTurn", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.modelId).toBe("salience-small");
     expect(seen[0]?.seed).toBe(204);
+    // A model that samples deterministically is asked at temperature zero (#4697).
+    expect(seen[0]?.temperature).toBe(0);
     expect(seen[0]?.responseFormat?.type).toBe("json_schema");
   });
+
+  it.each([
+    ["json-schema", true],
+    ["prompt", false],
+  ] as const)(
+    "names the %s path the request took in the extraction line, with the slow-gateway policy",
+    async (schemaPath, supportsResponseFormat) => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const seen: GatewayRequest[] = [];
+      const deps = makeDeps({
+        memoryVault: makeVault(),
+        config: salienceConfig("chat-heavy", supportsResponseFormat),
+        configPresent: true,
+        modelPortFactory: () => capturingModel(seen, () => JSON.stringify({ items: [] })),
+      });
+      await captureSalientFromTurn(
+        deps,
+        { content: USER_TEXT, memory: { enabled: true } },
+        context(),
+        "chat-heavy",
+        "ok",
+      );
+      expect(seen[0]).toMatchObject({
+        latencyProfile: "coding-workbench",
+        outagePolicy: "outage-window",
+      });
+      expect(seen[0]).not.toHaveProperty("temperature");
+      const line = sink.events.find((event) => event.op === "memory.learn.extraction");
+      if (line === undefined) throw new Error("expected a memory.learn.extraction line");
+      expect(
+        expectActivityLogProof("memory.learn.extraction.line", formatActivityLogProofLine(line)),
+      ).toMatchObject({
+        schemaPath,
+        decisionCandidateCount: 0,
+        reasonCandidateCount: 0,
+      });
+    },
+  );
 
   it("forwards assistant text to the salience model as a context-only assistant message", async () => {
     const vault = makeVault();

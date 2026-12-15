@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { Profiler, useState, type ReactElement } from "react";
@@ -1106,6 +1106,8 @@ describe("FilesWidget", () => {
     await userEvent.click(screen.getByRole("button", { name: "Open in editor" }));
 
     expect(onOpenFile).toHaveBeenCalledWith("/repo space", "package.json");
+    // The viewer steps aside for the Editor instead of covering it.
+    expect(screen.queryByRole("dialog", { name: "package.json" })).toBeNull();
   });
 
   it("opens a file directly when embedded in the editor workspace", async () => {
@@ -2061,24 +2063,29 @@ describe("FilesWidget", () => {
 
     await userEvent.click(await screen.findByRole("treeitem", { name: /package\.json/i }));
 
-    // Opening: focus lands on the Back button at the top of the preview surface.
-    const back = await screen.findByRole("button", { name: "Back to files" });
-    expect(back).toHaveFocus();
+    // Opening: the preview opens in the standard viewer and the focus moves into it, onto the
+    // file's scroll region once it is shown, so the keys scroll the file at once.
+    const viewer = await screen.findByRole("dialog", { name: "package.json" });
+    await waitFor(() => {
+      expect(viewer.contains(document.activeElement)).toBe(true);
+    });
+    // The tree stays in place behind the viewer.
+    expect(screen.getByRole("treeitem", { name: /package\.json/i })).toBeInTheDocument();
 
-    // Closing via Back: focus returns to the previewed file's tree row.
-    await userEvent.click(back);
+    // Closing via the close button: focus returns to the previewed file's tree row.
+    await userEvent.click(within(viewer).getByRole("button", { name: "Close preview" }));
     await waitFor(() => {
       expect(screen.getByRole("treeitem", { name: /package\.json/i })).toHaveFocus();
     });
 
-    // Escape inside the preview closes it as well (shortcut for Back/Close).
+    // Escape closes the viewer as well.
     await userEvent.click(screen.getByRole("treeitem", { name: /package\.json/i }));
-    await screen.findByRole("button", { name: "Back to files" });
+    await screen.findByRole("dialog", { name: "package.json" });
     await userEvent.keyboard("{Escape}");
     await waitFor(() => {
       expect(screen.getByRole("treeitem", { name: /package\.json/i })).toHaveFocus();
     });
-    expect(screen.queryByRole("button", { name: "Back to files" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "package.json" })).not.toBeInTheDocument();
   });
 
   it("exposes tree semantics, arrow-key navigation and focusable unreadable symlinks", async () => {

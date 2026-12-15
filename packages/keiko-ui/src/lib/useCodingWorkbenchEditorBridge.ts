@@ -233,18 +233,10 @@ export interface UseCodingWorkbenchEditorBridgeInput {
   /** True only while a run is live enough to receive tool-call actions. */
   readonly active: boolean;
   /**
-   * True while the active workspace binding itself is still resolving (loading or switching).
-   * Optional so existing callers with no such transitional state default to `false` — the same
-   * "already resolved" assumption `root` carried before this hook started locking it to the run.
+   * The run's own verified root (`useCodingWorkbenchRunWorkspace`): the session registers for it
+   * alone, never for the live root, and none while it is unresolved (#3381, #4698 review).
    */
-  readonly bindingPending?: boolean;
-  /**
-   * The root the run was submitted against, captured by the caller when Start was issued
-   * (`useCodingWorkbenchRunWorkspace`), and forwarded to the lock's own `submittedRoot`: without
-   * it, a Start whose response lands after the operator moved the workspace pointer locks this
-   * session onto the WRONG workspace, and the run's real root gets no session at all (#3381).
-   */
-  readonly submittedRoot?: string | null;
+  readonly runRoot: string | null;
 }
 
 export interface UseCodingWorkbenchEditorBridgeResult {
@@ -329,12 +321,7 @@ export function useCodingWorkbenchEditorBridge(
   // leaves the run's `applyChangeset` calls with no session to reach. The presentation surfaces
   // (`CodingWorkbenchChanges`, the composer chips) keep the opposite rule via `useRunBoundRoot`:
   // they report the divergence instead of showing one workspace's state under another's name.
-  const root = useRunLockedRoot({
-    runId: input.runId,
-    root: input.root,
-    bindingPending: input.bindingPending ?? false,
-    submittedRoot: input.submittedRoot ?? null,
-  });
+  const root = useRunLockedRoot({ runId: input.runId, root: input.root, runRoot: input.runRoot });
   const [pending, setPending] = useState<PendingChangeset | null>(null);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;

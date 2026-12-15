@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 97;
+export const SCHEMA_VERSION = 102;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3831,6 +3831,44 @@ export const MIGRATIONS: readonly Migration[] = [
     apply: backfillCodingRunWorkspaceIds,
   },
   { version: 97, sql: V97_SQL, rebuildsReferencedTable: true },
+  {
+    version: 98,
+    // #4698 R6: the consent a run was admitted with (Project Memory, Pods, scopes, MCP servers),
+    // frozen at admission so a recovery Retry inherits it. Rows written before stay NULL.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN start_selection TEXT
+      CHECK (start_selection IS NULL OR (json_valid(start_selection) AND length(start_selection) <= 65536));`,
+  },
+  {
+    version: 99,
+    // #4698 lab audit: the mode a run was last allowed (a Resume may narrow it), durable so a
+    // Retry and a scheduled wake after a restart never start broader. Rows written before stay
+    // NULL; they prove no granted mode, so `lastAllowedCodingRunMode` caps them at governed-assist.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN allowed_mode TEXT
+      CHECK (allowed_mode IS NULL OR allowed_mode IN ('governed-assist', 'supervised-coding', 'autonomous-delivery'));`,
+  },
+  {
+    version: 100,
+    // #4698 review: the configured MCP servers a run admitted, as name and definition digest, so a
+    // Retry refuses a server changed under the same name. Rows written before stay NULL.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN admitted_identities TEXT
+      CHECK (admitted_identities IS NULL OR (json_valid(admitted_identities) AND length(admitted_identities) <= 65536));`,
+  },
+  {
+    version: 101,
+    // #4698 review: a person's named Forget is kept for the learning pass whatever the memory switch
+    // said when they wrote it, so the pass can erase a pending fact it names before storing it. Rows
+    // written before keep 0; an earlier forget still reaches what is pending through its own mark.
+    sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_erasure INTEGER NOT NULL DEFAULT 0
+      CHECK (memory_learning_erasure IN (0, 1));`,
+  },
+  {
+    version: 102,
+    // #4698 review: why a run that asked to continue its task's session works in a fresh one,
+    // written only once that fresh session exists, so the notice survives a restart and stays with
+    // the run's own row. Rows written before stay NULL.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_session_reason TEXT
+      CHECK (fresh_session_reason IS NULL OR fresh_session_reason IN ('previous-session-not-kept', 'runtime-changed', 'workspace-changed', 'previous-session-unusable', 'memory-changed', 'model-keeps-no-history'));`,
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

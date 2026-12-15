@@ -348,6 +348,7 @@ describe("the repository credential relay of the deps graph (#4522)", () => {
           method: "GET",
           headers: {},
           signal: AbortSignal.timeout(5_000),
+          correlationId: "relay-run",
           deniedLoopbackPorts: [9],
           allowPrivateNetwork: true,
           allowLoopback: true,
@@ -1991,7 +1992,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     void deps.dispose?.();
   });
 
-  it("exposes the content-free runtime mutation lease broker for qualified production runs", () => {
+  it("exposes the runtime lease broker and configured MCP selection for qualified runs", () => {
     const deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: tmp("ev-runtime-lease-broker-"),
@@ -2000,6 +2001,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       codingRuntimeStartConfirmationConsumer: { consume: () => undefined },
       codingRuntimeProductionPorts: {
         backend: {
+          configuredMcpSelection: "explicit",
           createRun: (): never => {
             throw new Error("backend must not be reached");
           },
@@ -2015,6 +2017,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
 
     expect(deps.codingRuntimeHostQualified).toBe(true);
     expect(deps.runtimeMutationLease).toBeDefined();
+    expect(deps.codingRuntimeConfiguredMcpSelection).toBe("explicit");
     void deps.dispose?.();
   });
 

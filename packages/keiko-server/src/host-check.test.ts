@@ -78,6 +78,20 @@ describe("isAllowedHost for a relayed coding runtime request", () => {
     expect(isAllowedHost(relayed(url), PORT)).toBe(true);
   });
 
+  it("accepts the MCP capability header only on a canonical relay route", () => {
+    const path = `/api/coding-sidecar/mcp/${"A".repeat(22)}`;
+    const headers = { authorization: undefined, "x-keiko-mcp-relay": "c".repeat(43) };
+    expect(isAllowedHost(relayed(path, headers), PORT)).toBe(true);
+    expect(isAllowedHost(relayed("/api/coding-sidecar/tool", headers), PORT)).toBe(false);
+    expect(isAllowedHost(relayed(`${path}/%2e`, headers), PORT)).toBe(false);
+    expect(
+      isAllowedHost(relayed(path, { ...headers, origin: "http://127.0.0.1:50123" }), PORT),
+    ).toBe(false);
+    expect(
+      isAllowedHost(relayed(path, { ...headers, "x-keiko-mcp-relay": "unusable" }), PORT),
+    ).toBe(false);
+  });
+
   it("accepts the localhost name", () => {
     const req = relayed("/api/coding-sidecar/tool", { host: "localhost:50123" });
     expect(isAllowedHost(req, PORT)).toBe(true);

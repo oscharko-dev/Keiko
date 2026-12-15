@@ -36,12 +36,15 @@ import {
   OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
   projectOpenCodeV2ProtocolSurface,
 } from "./opencodeProtocolSurface.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of the undo semantics Keiko maps onto (B3, S04): the pinned native
@@ -422,7 +425,7 @@ async function withRun(body: (run: Run) => Promise<void>): Promise<void> {
   });
   try {
     const service = serviceAt(await childEndpoint(launched.child), launched.password);
-    expect((await service.client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(service.client);
     const session = await service.client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     await body({ fixture, gateway, service, sessionId: session.id });
@@ -870,7 +873,7 @@ describe("pinned native OpenCode undo semantics", () => {
           auditDatabase(copy, {
             sessionId: run.sessionId,
             directory: run.fixture.workspace,
-            version: OPENCODE_PINNED_VERSION,
+            version: realBinaryOpenCodeIdentity().version,
           }),
         ).toMatchObject({ ok: true });
       });

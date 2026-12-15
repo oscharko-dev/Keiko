@@ -32,7 +32,6 @@ import {
   type OpenCodeRuntimeAdapter,
 } from "./opencodeRuntimeAdapter.js";
 import { coalescedSyncHints, v2SyncHint } from "./opencodeRuntimeComposition.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HistoryProjection,
   OPENCODE_INVALID_ARGUMENTS_PREFIX,
@@ -42,6 +41,10 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of the native session tree (#3897 review, PR #4064): the pinned OpenCode
@@ -436,7 +439,7 @@ async function withRun(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const authorization = `Basic ${Buffer.from(`opencode:${launched.password}`).toString("base64")}`;
     const raw = async (method: string, path: string, payload?: unknown): Promise<unknown> => {
       const response = await fetch(`${endpoint}${path}`, {
@@ -488,7 +491,7 @@ async function startOwners(run: Run): Promise<Owners> {
       verifiedTarget: {
         executable: "/verified/opencode",
         attestationDigest: DIGEST,
-        version: OPENCODE_PINNED_VERSION,
+        version: realBinaryOpenCodeIdentity().version,
       },
       configDigest: DIGEST,
       verifyTargetAttestation: () => Promise.resolve(true),
@@ -497,7 +500,7 @@ async function startOwners(run: Run): Promise<Owners> {
       health: (authorization) =>
         Promise.resolve(
           authorization === "basic"
-            ? { status: 200, version: OPENCODE_PINNED_VERSION }
+            ? { status: 200, version: realBinaryOpenCodeIdentity().version }
             : { status: 401 },
         ),
       openApiDigest: () => Promise.resolve(DIGEST),
@@ -1072,7 +1075,8 @@ describe("pinned native OpenCode Code Mode cancellation", () => {
           expect(await activeIds(run)).toEqual([]);
           expect(Date.now() - stoppedAt).toBeLessThan(10_000);
           await turn.settled;
-          // The producer settles the program's part as aborted, its pending fetch with it.
+          // The producer settles the program's part as aborted and, since 2.5.1, names its pending
+          // fetch interrupted rather than failed.
           const program = (await run.client.messages(run.sessionId))
             .flatMap((message): unknown[] =>
               Array.isArray(message.content) ? (message.content as unknown[]) : [],
@@ -1082,7 +1086,7 @@ describe("pinned native OpenCode Code Mode cancellation", () => {
           expect(object(program?.state)).toMatchObject({
             status: "error",
             error: { type: "aborted" },
-            metadata: { toolCalls: [{ tool: "fetch", status: "error" }] },
+            metadata: { toolCalls: [{ tool: "fetch", status: "interrupted" }] },
           });
           expect(await sessionOutcome(run, run.sessionId)).toBe("interrupted");
           // The program never got an answer, and no later model call continued as if it had.
@@ -1487,11 +1491,13 @@ describe("pinned native OpenCode session tree: questions", () => {
           const [question] = await pending(owners);
           const refusedAt = Date.now();
           await expect(owners.questions.reject(question?.id ?? "")).resolves.toBe(true);
-          // The runtime interrupts the turn and writes no idle message: Keiko settles it from the
-          // runtime's own interruption, in a fraction of a second, not at the run's deadline.
+          // The runtime interrupts the turn, and since 2.5.1 records one idle message for it: Keiko
+          // settles it from the runtime's own interruption, in a fraction of a second, not at the
+          // run's deadline, and the idle message settles nothing a second time (the single
+          // `native-turn.interrupted` line below).
           await expect(turn.settled).resolves.toBe("interrupted");
           expect((turn.at() ?? Infinity) - refusedAt).toBeLessThan(5_000);
-          expect(await idleTimes(run)).toEqual([]);
+          expect(await idleTimes(run)).toHaveLength(1);
           expect(await activeIds(run)).toEqual([]);
           expect(
             owners.activityLog.events.filter(

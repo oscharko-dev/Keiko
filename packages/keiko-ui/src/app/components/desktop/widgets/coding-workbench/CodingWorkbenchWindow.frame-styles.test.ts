@@ -55,15 +55,28 @@ describe("Coding Workbench body notice flow", () => {
   });
 });
 
-describe("Coding Workbench composer model chip styles", () => {
+describe("Composer model chip styles", () => {
   // #3873 live review: a fixed 9rem chip ellipsized "gemma-4-31b-it" to "gemma-4-…". The chip grows
   // with its identifier up to a readable bound; only an identifier beyond that bound is ellipsized.
-  it("sizes the coding model chip to its identifier up to a bound", () => {
-    const block = cssBlock(".composerConfiguration > .modelControl");
+  // Chat and the Coding Workbench share this one chip rule (composerParts.module.css).
+  it("sizes the shared model chip to its identifier up to a bound", () => {
+    const shared = readFileSync(
+      join(import.meta.dirname, "../../composer/composerParts.module.css"),
+      "utf8",
+    );
+    const start = shared.indexOf(".cmpModelChip.cmpModelChip {");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const block = shared.slice(start, shared.indexOf("}", start) + 1);
 
     expect(block).toContain("flex: 0 1 auto;");
+    expect(block).toContain("min-width: min(9rem, 100%);");
     expect(block).toMatch(/max-width: min\(\d+rem, 100%\);/u);
-    expect(css).not.toMatch(/\.modelControl \{\s*flex: 0 0 9rem;/u);
+    // The fixed 9rem chip of #3873 must not return in either stylesheet.
+    expect(shared).not.toMatch(/flex: 0 0 9rem;/u);
+    expect(css).not.toMatch(/flex: 0 0 9rem;/u);
+    // The doubled class (0,2,0) outranks the row's `.composerConfiguration > div` (0,1,1) reset,
+    // which would otherwise let the chip shrink below 9rem again.
+    expect(css).toMatch(/\.composerConfiguration > div \{\s*min-width: 0;/u);
   });
 });
 

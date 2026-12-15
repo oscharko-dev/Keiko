@@ -272,13 +272,15 @@ it.each([
   },
 );
 
-it("stops a prepared grounded memory prompt before a provider attempt after Memory is disabled", async () => {
+// #4698 review: Memory switched off while a grounded answer waits leaves the prepared memory out of
+// the next provider attempt; the answer goes on without it and says so, never "send again".
+it("sends a prepared grounded memory prompt without its memory after Memory is disabled", async () => {
   const calls: GatewayCallRequest[] = [];
   const { deps, root, chatId } = fixture(calls);
   const switched = vi.fn(() => {
     deps.store.writeMemoryPersonSetting(false);
   });
-  await handleGroundedAsk(groundedRoute(root, chatId, CONTENT), {
+  const result = await handleGroundedAsk(groundedRoute(root, chatId, CONTENT), {
     ...deps,
     modelPortFactory: (modelId) => {
       const model = deps.modelPortFactory(modelId);
@@ -286,19 +288,58 @@ it("stops a prepared grounded memory prompt before a provider attempt after Memo
       return {
         call: (request, signal): Promise<NormalizedResponse> => {
           if (JSON.stringify(request.messages).includes(MEMORY)) switched();
+          // Stands in for the gateway's dispatch boundary of this attempt.
+          const messages = request.refreshAttemptMessages?.(request.messages) ?? request.messages;
           request.attemptAdmission?.({ promptTokens: 200, maxOutputTokens: 100 });
+          return model.call({ ...request, messages }, signal);
+        },
+      };
+    },
+  });
+  expect(switched).toHaveBeenCalled();
+  expect(result.status).toBe(200);
+  expect(`${texts(calls, "system")}\n${texts(calls, "user")}`).not.toContain(MEMORY);
+  expect(JSON.stringify(result.body)).not.toContain(MEMORY);
+  expect(result.body).toMatchObject({ memory: { context: { enabled: false } } });
+});
+
+// #4698 review: a slow gateway resends a grounded answer's prompt on every outage retry. A memory
+// the person forgets while the answer waits leaves the next attempt, and the answer still arrives.
+it("leaves a memory forgotten while a grounded answer waits out of the next attempt", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const sent: string[] = [];
+  const result = await handleGroundedAsk(groundedRoute(root, chatId, CONTENT), {
+    ...deps,
+    modelPortFactory: (modelId) => {
+      const model = deps.modelPortFactory(modelId);
+      if (model === undefined) return undefined;
+      return {
+        call: (request, signal): Promise<NormalizedResponse> => {
+          const refresh = request.refreshAttemptMessages;
+          if (refresh !== undefined && JSON.stringify(request.messages).includes(MEMORY)) {
+            // Stands in for the gateway: two attempts, the person forgets in between.
+            sent.push(JSON.stringify(refresh(request.messages)));
+            deps.memoryVault?.updateMemory(
+              "memory-numbers" as MemoryId,
+              { status: "forgotten" },
+              Date.now(),
+            );
+            const retried = refresh(request.messages);
+            sent.push(JSON.stringify(retried));
+            return model.call({ ...request, messages: retried }, signal);
+          }
           return model.call(request, signal);
         },
       };
     },
-  }).catch((error: unknown) => {
-    expect(error).toMatchObject({
-      status: 409,
-      message: "Memory was switched off. Send your message again.",
-    });
   });
-  expect(switched).toHaveBeenCalled();
-  expect(`${texts(calls, "system")}\n${texts(calls, "user")}`).not.toContain(MEMORY);
+  expect(result.status).toBe(200);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toContain(MEMORY);
+  expect(sent[1]).not.toContain(MEMORY);
+  // The answer's disclosure follows what the later attempt could still send.
+  expect(JSON.stringify(result.body)).not.toContain(MEMORY);
 });
 
 // PR #4568 review: compaction replaces the prompt with the model's summary, which no longer starts

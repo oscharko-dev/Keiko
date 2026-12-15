@@ -36,7 +36,9 @@ import {
   type CodingSafeActivityProjection,
 } from "./codingSafeActivityProjection.js";
 import {
+  presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
+  type CodingRuntimeInitialContext,
   type CodingRuntimeTaskDispatcher,
   type CodingRuntimeTaskOutcome,
   type CodingRuntimeTaskDispatchResult,
@@ -108,7 +110,10 @@ import type {
   CodingWorkbenchRuntimeVersion,
 } from "@oscharko-dev/keiko-contracts";
 import { validateSkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
-import type { CodingWorkbenchTurnFailureCode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type {
+  CodingWorkbenchFreshSessionReason,
+  CodingWorkbenchTurnFailureCode,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_ISSUE_BINDING_FAILURES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import {
   draftDeliveryLineageRecord,
@@ -178,6 +183,7 @@ function settledRow(runId: string, updatedAt: string, revision: number): CodingR
     state: "succeeded",
     revision,
     requestedMode: "supervised-coding",
+    allowedMode: "supervised-coding",
     runtimeSource: "keiko-sidecar",
     modelSource: "keiko-model-gateway",
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -362,6 +368,9 @@ interface FixtureOptions {
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly claimContinuingTask?: CodingRunAdmission["claim"] | undefined;
   readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
+  // The fresh-session reasons the run rows hold (V102); one map, so a test can share it with its
+  // continuity service the way the server shares the snapshot store.
+  readonly freshSessionReasons?: Map<string, CodingWorkbenchFreshSessionReason> | undefined;
   // The server has no active workspace: its pointer was invalidated (a repository deleted and
   // cloned again at the same path), while the Workbench still shows the repository.
   // `proof-failed`: the identity proof could not run, which is not a missing pointer.
@@ -507,6 +516,20 @@ function fixtureLaunchResolver(prepareLaunch: CodingRuntimeLaunchResolver["prepa
   };
 }
 
+/** The V102 fresh-session reasons of the fixture's rows, like the production store's own column. */
+function freshReasonStore(
+  rows: ReadonlyMap<string, CodingRuntimeSnapshot>,
+  reasons = new Map<string, CodingWorkbenchFreshSessionReason>(),
+): Pick<CodingRuntimeSnapshotStore, "recordFreshSessionReason" | "freshSessionReason"> {
+  return {
+    recordFreshSessionReason: (runId, reason) => {
+      if (!rows.has(runId)) throw new Error("runtime snapshot was not found");
+      reasons.set(runId, reason);
+    },
+    freshSessionReason: (runId) => reasons.get(runId),
+  };
+}
+
 function fixtureFrom({
   activityProjection,
   clock,
@@ -539,12 +562,14 @@ function fixtureFrom({
   activeTaskBranch,
   claimContinuingTask,
   checkoutHeld,
+  freshSessionReasons,
 }: FixtureOptions) {
   const rows = new Map<string, CodingRuntimeSnapshot>(seededRows.map((row) => [row.runId, row]));
   const activeLookups: (string | undefined)[] = [];
   const listPrunableSettled = vi.fn((): readonly string[] => []);
   const deletePruned = vi.fn();
   const fixtureStore: CodingRuntimeSnapshotStore = {
+    ...freshReasonStore(rows, freshSessionReasons),
     adoptDraftDeliveryFromPredecessor: vi.fn(() => {
       throw new Error("unexpected draft adoption");
     }),
@@ -713,12 +738,16 @@ function fixtureFrom({
   const eventHub = { publish: vi.fn(() => ({ ok: true })), deleteRuns: vi.fn() };
   const evidence = { observe: vi.fn(), settle: vi.fn(() => "evidence"), deletePruned: vi.fn() };
   const approvalAuthority = { issue: manager.issueApproval };
-  const dispatch = vi.fn<CodingRuntimeTaskDispatcher["dispatch"]>(() =>
-    Promise.resolve({
+  // Like both native adapters, the dispatch resolves the prompt's context at its send boundary and
+  // reports it presented once the runtime accepted the prompt.
+  const dispatch = vi.fn<CodingRuntimeTaskDispatcher["dispatch"]>((request) => {
+    resolveCodingRuntimeInitialContext(request.initialContext);
+    presentCodingRuntimeInitialContext(request.initialContext);
+    return Promise.resolve({
       ok: true as const,
       completion: new Promise<"succeeded">(() => undefined),
-    }),
-  );
+    });
+  });
   const replace = vi.fn<NonNullable<CodingRuntimeTaskDispatcher["replace"]>>(() =>
     Promise.resolve({
       ok: true as const,
@@ -1041,6 +1070,16 @@ const start = {
   taskIntent: "fix the bounded issue",
   requestedMode: "supervised-coding",
   expectedWorkspace: { root: ACTIVE_REPOSITORY_ROOT },
+} as const;
+// A retry states the person's Project Memory choice like the composer does (the contract requires it).
+// A Workbench Retry states its whole selection (R6, #4698): nothing means something by absence.
+const RETRY_SELECTION = {
+  projectMemory: { enabled: true },
+  jiraPodId: null,
+  githubPodId: null,
+  knowledgeScopes: [],
+  connectorScopes: [],
+  mcpServers: "all-enabled",
 } as const;
 const ISSUE_REF = "https://github.com/oscharko-dev/Keiko/issues/3385";
 const ISSUE_TITLE = "Start a Code task from a GitHub issue";
@@ -1998,7 +2037,246 @@ describe("CodingRuntimeOrchestrator", () => {
     ]);
   });
 
-  it("keeps the initial turn available when project memory use cannot be recorded", async () => {
+  // The run-memory ledger settles at the one terminal transition every run passes, not only where
+  // a recall server happened to be bound, so a run without recall still lets its list give way.
+  it("settles the run's memory list once the run ends, and not while it is live", async () => {
+    const settled: string[] = [];
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () => Promise.resolve({ text: "", includedMemoryIds: [] }),
+        runSettled: (runId) => settled.push(runId),
+      },
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(settled).toEqual([]);
+    await f.orchestrator.stop("run-1", { requestId: "run-1" });
+    expect(settled).toEqual(["run-1"]);
+  });
+
+  // #4698 review: every run is known to the memory list from its first moment, so a run that
+  // received no memory reads as "none", while a run the list never saw reads as unknown.
+  it("tells the memory list a run began before it asks for the run's memory, memory off too", async () => {
+    const events: string[] = [];
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: ({ runId }) => {
+          events.push(`context:${runId}`);
+          return Promise.resolve({ text: "", includedMemoryIds: [] });
+        },
+        runBegan: (runId) => events.push(`began:${runId}`),
+      },
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(events).toEqual(["began:run-1", "context:run-1"]);
+    await f.orchestrator.stop("run-1", { requestId: "run-1" });
+    expect(
+      await f.orchestrator.start({
+        ...start,
+        requestId: "req-2",
+        projectMemory: { enabled: false },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(events).toEqual(["began:run-1", "context:run-1", "began:run-2"]);
+  });
+
+  // #4698 review: building the prompt's text is not delivering it. A producer that refuses the
+  // first prompt received nothing, so its memories are never recorded as used.
+  it("records no project memory use when the runtime refuses the first prompt", async () => {
+    const captured = captureActivityLog();
+    const recordUse = vi.fn();
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse,
+          }),
+      },
+    });
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      resolveCodingRuntimeInitialContext(request.initialContext);
+      return Promise.resolve({ ok: false as const });
+    });
+
+    await f.orchestrator.start(start);
+    expect(recordUse).not.toHaveBeenCalled();
+    expect(
+      captured.records.filter(
+        (record) =>
+          record.op === "coding-runtime.project-memory.context" &&
+          record.extra?.outcome === "included",
+      ),
+    ).toEqual([]);
+  });
+
+  it("records a deferred first turn's project memory only once its prompt was presented", async () => {
+    const recordUse = vi.fn();
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse,
+          }),
+      },
+    });
+    // A deferred first turn (OpenCode waiting for the run's MCP servers): accepted at once, its
+    // prompt built and posted only later.
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(recordUse).not.toHaveBeenCalled();
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(recordUse).toHaveBeenCalledOnce();
+    presentCodingRuntimeInitialContext(deferred);
+    expect(recordUse).toHaveBeenCalledOnce();
+  });
+
+  // #4698 review: a deferred first prompt is built later; the port decides at that send boundary
+  // which memories may still go, and only those are carried and credited.
+  it("asks the port again at the deferred first prompt's send boundary", async () => {
+    const retrievedUse = vi.fn();
+    const admittedUse = vi.fn();
+    let forgotten = false;
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse: retrievedUse,
+            admit: () =>
+              forgotten
+                ? { text: "", includedMemoryIds: [] }
+                : {
+                    text: "Prefer the blue inventory badges.",
+                    includedMemoryIds: ["memory-1" as MemoryId],
+                    recordUse: admittedUse,
+                  },
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    forgotten = true;
+    expect(resolveCodingRuntimeInitialContext(deferred) ?? "").not.toContain("blue inventory");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(admittedUse).not.toHaveBeenCalled();
+    forgotten = false;
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(admittedUse).toHaveBeenCalledOnce();
+    expect(retrievedUse).not.toHaveBeenCalled();
+  });
+
+  // #4698 review: a resend reuses the input's id, so its acknowledgement does not say which send the
+  // runtime stored. Memory counts as delivered only when every send carried the same text; otherwise,
+  // and when no acknowledgement arrives at all, the run only possibly holds it.
+  it.each([
+    ["sends that carried different memory text", "accepted", true],
+    ["a send whose acknowledgement never arrived", "uncertain", false],
+  ] as const)("keeps memory possible, never credited, after %s", async (_case, outcome, resend) => {
+    const used = vi.fn();
+    const possible = vi.fn();
+    let forgotten = resend;
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            admit: () =>
+              forgotten
+                ? { text: "", includedMemoryIds: [] }
+                : {
+                    text: "Prefer the blue inventory badges.",
+                    includedMemoryIds: ["memory-1" as MemoryId],
+                    recordUse: used,
+                    recordPossibleUse: possible,
+                  },
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    if (resend) {
+      // A first send without the memory, then a resend with it: the runtime may hold either.
+      expect(resolveCodingRuntimeInitialContext(deferred) ?? "").not.toContain("blue inventory");
+      forgotten = false;
+    }
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory");
+    if (typeof deferred !== "object") throw new Error("Expected a presented context.");
+    if (outcome === "accepted") deferred.presented();
+    else deferred.uncertain?.();
+    expect(used).not.toHaveBeenCalled();
+    expect(possible).toHaveBeenCalledOnce();
+  });
+
+  it("credits memory when every send of the input carried the same text", async () => {
+    const used = vi.fn();
+    const possible = vi.fn();
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            admit: () => ({
+              text: "Prefer the blue inventory badges.",
+              includedMemoryIds: ["memory-1" as MemoryId],
+              recordUse: used,
+              recordPossibleUse: possible,
+            }),
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    resolveCodingRuntimeInitialContext(deferred);
+    resolveCodingRuntimeInitialContext(deferred);
+    presentCodingRuntimeInitialContext(deferred);
+    expect(used).toHaveBeenCalledOnce();
+  });
+
+  // #4698 review: the use is recorded only after the runtime accepted the prompt that carried the
+  // memory, so a receipt that fails cannot take the memory back out of a prompt already sent; the
+  // run goes on and the failure is evidence.
+  it("keeps the accepted initial turn when its project memory use cannot be recorded", async () => {
     const captured = captureActivityLog();
     const capturedDiag = captureDiagnostics();
     const f = fixtureFrom({
@@ -2017,14 +2295,101 @@ describe("CodingRuntimeOrchestrator", () => {
     });
 
     expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
-    expect(
-      firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext,
-    ).toBeUndefined();
+    expect(firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext).toContain(
+      "Prefer the blue inventory badges.",
+    );
     expectProjectMemoryLog(captured.records, { outcome: "failed", includedMemoryCount: 0 });
     expect(capturedDiag.records).toContainEqual(
       expect.objectContaining({ message: "coding-runtime-project-memory-context-failed" }),
     );
     expect(JSON.stringify(capturedDiag.records)).not.toContain("Unavailable memory audit");
+  });
+
+  // #4698 review: a retried first prompt keeps its message id, so the runtime's acknowledgement may
+  // name an earlier send; memory an earlier send carried is recorded as possibly delivered.
+  it("records memory an earlier send of the first prompt carried as possibly delivered", async () => {
+    const captured = captureActivityLog();
+    const possible = vi.fn();
+    const recordUse = vi.fn();
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            admit: () => ({
+              text: "Prefer the blue inventory badges.",
+              includedMemoryIds: ["memory-1" as MemoryId],
+              recordUse,
+              recordPossibleUse: possible,
+            }),
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    expect(possible).not.toHaveBeenCalled();
+    // The send is retried before any acknowledgement: the first send possibly delivered.
+    expect(resolveCodingRuntimeInitialContext(deferred)).toContain("blue inventory badges");
+    expect(possible).toHaveBeenCalledOnce();
+    const lines = captured.records.filter(
+      (record) => record.op === "coding-runtime.project-memory.context",
+    );
+    expect(lines.map((line) => line.extra?.outcome)).toContain("possibly-included");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(recordUse).toHaveBeenCalledOnce();
+    expect(possible).toHaveBeenCalledOnce();
+  });
+
+  // #4698 review: memory is optional context; a late check that fails sends the person's task
+  // without it, reported body-free like the first lookup's failure, and credits nothing.
+  it("sends the task without memory when the send boundary's memory check fails", async () => {
+    const captured = captureActivityLog();
+    const capturedDiag = captureDiagnostics();
+    const recordUse = vi.fn();
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      diagnostics: capturedDiag.diagnostics,
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse,
+            admit: () => {
+              throw new Error("Unreadable vault record");
+            },
+          }),
+      },
+    });
+    let deferred: CodingRuntimeInitialContext | undefined;
+    f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+      deferred = request.initialContext;
+      return Promise.resolve({
+        ok: true as const,
+        completion: new Promise<"succeeded">(() => undefined),
+      });
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(resolveCodingRuntimeInitialContext(deferred) ?? "").not.toContain("blue inventory");
+    presentCodingRuntimeInitialContext(deferred);
+    expect(recordUse).not.toHaveBeenCalled();
+    expectProjectMemoryLog(captured.records, { outcome: "failed", includedMemoryCount: 0 });
+    expect(capturedDiag.records).toContainEqual(
+      expect.objectContaining({ message: "coding-runtime-project-memory-context-failed" }),
+    );
+    expect(JSON.stringify(capturedDiag.records)).not.toContain("Unreadable vault record");
   });
 
   // The loader runs after the awaited project-memory retrieval. A workspace re-proof that returns
@@ -3666,6 +4031,8 @@ describe("CodingRuntimeOrchestrator", () => {
       updatedAt: "2026-01-01T00:03:00.000Z",
       runId: "run-newest",
       requestedMode: "supervised-coding",
+      // Never narrowed by a Resume: the bound a Retry reads is the started mode (#4698).
+      allowedMode: "supervised-coding",
       runtimeSource: "keiko-sidecar",
       modelSource: "keiko-model-gateway",
       result: {
@@ -4001,6 +4368,33 @@ describe("CodingRuntimeOrchestrator", () => {
       );
     },
   );
+
+  it("reports selected MCP startup failure and keeps its settled run", async () => {
+    const captured = captureDiagnostics();
+    const f = fixture(undefined, undefined, [], captured.diagnostics);
+    f.manager.start.mockResolvedValueOnce({
+      ok: false,
+      retryable: false,
+      failureCode: "mcp-server-unavailable",
+    });
+
+    await expect(f.orchestrator.start({ ...start, mcpServers: ["docs"] })).resolves.toEqual({
+      ok: false,
+      failureCode: "mcp-server-unavailable",
+      runId: "run-1",
+    });
+    expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({
+      state: "failed",
+      failureCode: "runtime-failed",
+    });
+    expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+    expect(captured.records).toContainEqual(
+      expect.objectContaining({
+        operation: "coding-runtime.start",
+        code: "stage=start:reason=mcp-server-unavailable",
+      }),
+    );
+  });
 
   // #3565 Observation 17: a model the gateway does not admit reached the customer as
   // `authority-resolution-failed` (403) and the log named no cause. The start now answers with
@@ -4472,7 +4866,7 @@ describe("CodingRuntimeOrchestrator", () => {
       expect(bare.launchResolver.resolve.mock.calls[0]?.[0]).not.toHaveProperty("jiraPodId");
     });
 
-    it("answers a start whose Jira Pod was refused with invalid-intent and a closed diagnostic", async () => {
+    it("answers a start whose Jira Pod was refused with jira-pod-unavailable and a closed diagnostic", async () => {
       const captured = captureDiagnostics();
       const f = fixture(undefined, undefined, [], captured.diagnostics);
       f.launchResolver.resolve.mockImplementationOnce(() => {
@@ -4481,7 +4875,7 @@ describe("CodingRuntimeOrchestrator", () => {
 
       expect(
         await f.orchestrator.start({ ...start, jiraPodId: "d5f5681e-ce98-4c3c-b27e-51d707c9d018" }),
-      ).toEqual({ ok: false, failureCode: "invalid-intent", runId: "run-1" });
+      ).toEqual({ ok: false, failureCode: "jira-pod-unavailable", runId: "run-1" });
       expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
       expect(captured.records).toContainEqual(
         expect.objectContaining({
@@ -4619,6 +5013,54 @@ describe("CodingRuntimeOrchestrator", () => {
         }),
       ).resolves.toMatchObject({ ok: true, snapshot: { revision: 5 } });
     });
+
+    // #4698 review: the predecessor's held calls stay held until the replacement took over, and a
+    // refused replacement returns the run to its pause instead of releasing the old task.
+    it.each([
+      ["accepted", true, "running"],
+      ["refused", false, "paused"],
+    ] as const)(
+      "keeps the paused task's calls held across a %s replacement",
+      async (_label, accepted, finalState) => {
+        const f = fixture();
+        const order: string[] = [];
+        Object.assign(f.manager, {
+          keepPauseHold: vi.fn(() => {
+            order.push("hold");
+            return {
+              endPredecessor: (): void => {
+                order.push("end-predecessor");
+              },
+              release: (): void => {
+                order.push("release");
+              },
+            };
+          }),
+        });
+        f.taskDispatcher.replace.mockImplementationOnce((request) => {
+          order.push("replace");
+          // The dispatcher calls it once the predecessor's turn is terminal.
+          request.predecessorSettled?.();
+          return Promise.resolve(
+            accepted
+              ? { ok: true as const, completion: new Promise<"succeeded">(() => undefined) }
+              : { ok: false as const },
+          );
+        });
+        await f.orchestrator.start(start);
+        await f.orchestrator.ingest(taskSubmitted());
+        const paused = await f.orchestrator.pause("run-1", { requestId: "run-1" });
+        f.manager.pause.mockClear();
+        await f.orchestrator.submitFollowUp("run-1", {
+          requestId: `follow-up-${_label}`,
+          expectedRevision: successfulSnapshot(paused).revision,
+          taskIntent: "do this instead",
+        });
+        expect(order).toEqual(["hold", "replace", "end-predecessor", "release"]);
+        expect(f.manager.pause).toHaveBeenCalledTimes(accepted ? 0 : 1);
+        expect(f.orchestrator.getSnapshot("run-1")?.state).toBe(finalState);
+      },
+    );
 
     it("hands a paused run's follow-up agent to the replacement dispatch", async () => {
       const f = fixture();
@@ -6032,6 +6474,206 @@ describe("CodingRuntimeOrchestrator", () => {
     );
   });
 
+  // #4698 review: the retry's durable start ends the acknowledged predecessor without a state
+  // transition, so it passes the one terminal hook there and its memory list stops counting as live.
+  it("settles a released recovery predecessor's memory list once its successor started", async () => {
+    const settled: string[] = [];
+    const f = fixtureFrom({
+      projectMemory: {
+        getContextForRun: () => Promise.resolve({ text: "", includedMemoryIds: [] }),
+        runSettled: (runId) => settled.push(runId),
+      },
+    });
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    expect(settled).not.toContain("run-1");
+    await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+    expect(f.rows.get("run-2")?.predecessorRunId).toBe("run-1");
+    expect(settled).toContain("run-1");
+    expect(settled).not.toContain("run-2");
+  });
+
+  // A retry starts a fresh run; without the person's stated memory choice it would read as enabled.
+  // R6 (#4698): a Retry starts from what its predecessor was admitted with. The macOS functional
+  // red was a capacity-waiting Retry whose body carried no memory choice: it must pass both ways.
+  describe("a recovery Retry and its predecessor's frozen start selection", () => {
+    async function acknowledgedRecovery(
+      first: typeof start & Record<string, unknown> = start,
+    ): Promise<ReturnType<typeof fixture>> {
+      const f = fixture();
+      await f.orchestrator.start(first);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      return f;
+    }
+
+    it("freezes the admitted selection on the run, every field stated", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+      expect(f.rows.get("run-1")?.startSelection).toEqual({
+        ...RETRY_SELECTION,
+        projectMemory: { enabled: false },
+      });
+      expect(f.orchestrator.snapshot()).toMatchObject({
+        startSelection: { projectMemory: { enabled: false }, mcpServers: "all-enabled" },
+      });
+      // The Workbench freezes a run's root only under the workspace the server bound it to.
+      const workspaceId = f.rows.get("run-1")?.workspaceId;
+      expect(workspaceId).toEqual(expect.any(String));
+      expect(f.orchestrator.snapshot().workspaceId).toBe(workspaceId);
+    });
+
+    // #4698 review: an implicit "every enabled server" is frozen as what the launch admitted, so a
+    // Retry never reaches a server enabled or added after the original run.
+    it("freezes an implicit MCP choice as the servers the launch admitted", async () => {
+      const f = fixture();
+      const resolve = f.launchResolver.resolve.getMockImplementation();
+      if (resolve === undefined) throw new Error("expected a launch resolver");
+      f.launchResolver.resolve.mockImplementation((input) => ({
+        ...resolve(input),
+        admittedMcpServers: ["docs"],
+      }));
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      expect(f.rows.get("run-1")?.startSelection).toMatchObject({ mcpServers: ["docs"] });
+
+      await f.orchestrator.retry("run-1", { ...start, requestId: "request-3" });
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mcpServers: ["docs"] }),
+      );
+    });
+
+    // #4698 lab audit: a predecessor whose row recorded no admission (NULL `admitted_identities`)
+    // is stated as "unrecorded", never read as "not a Retry", so the launch inherits nothing from
+    // it; a recorded one is handed over as recorded, and a new start states no predecessor.
+    it("states an unrecorded predecessor explicitly and a recorded one as recorded", async () => {
+      const f = await acknowledgedRecovery();
+      expect(f.rows.get("run-1")?.admittedIdentities).toBeUndefined();
+      expect(f.launchResolver.resolve.mock.calls[0]?.[0]).not.toHaveProperty(
+        "retryPredecessorIdentities",
+      );
+
+      await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ retryPredecessorIdentities: "unrecorded" }),
+      );
+
+      const recorded = await acknowledgedRecovery();
+      const identities = { mcpServers: { docs: "a".repeat(64) }, jiraPod: "b".repeat(64) };
+      const row = recorded.rows.get("run-1");
+      if (row === undefined) throw new Error("expected the recovered row");
+      recorded.rows.set("run-1", { ...row, admittedIdentities: identities });
+      await recorded.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+      expect(recorded.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ retryPredecessorIdentities: identities }),
+      );
+    });
+
+    it("inherits the predecessor's whole selection when the body states none", async () => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+
+      const retried = await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" });
+
+      expect(successfulSnapshot(retried).runId).toBe("run-2");
+      expect(f.launchResolver.resolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectMemoryEnabled: false }),
+      );
+      expect(f.launchResolver.resolve.mock.lastCall?.[0]).not.toHaveProperty("memoryRecallScopes");
+      expect(f.rows.get("run-2")?.startSelection).toMatchObject({
+        projectMemory: { enabled: false },
+      });
+    });
+
+    // #4698 review: a Retry inherits its predecessor's selection whole; a body that states one,
+    // narrower or wider, is refused and nothing it states is read.
+    it.each([
+      ["a narrower selection", { projectMemory: { enabled: false }, mcpServers: [] }],
+      ["a wider selection", { projectMemory: { enabled: true } }],
+      ["a Knowledge scope", { knowledgeScopes: [{ kind: "capsule", capsuleId: "capsule-1" }] }],
+    ])("refuses a Retry body that states %s", async (_name, stated) => {
+      const f = await acknowledgedRecovery({ ...start, projectMemory: { enabled: false } });
+
+      expect(
+        await f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "request-2",
+          selection: { ...RETRY_SELECTION, ...stated },
+        }),
+      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+      expect(f.rows.get("run-2")).toBeUndefined();
+    });
+
+    it("never reads a separate selection field on a Retry", async () => {
+      const f = await acknowledgedRecovery();
+
+      expect(
+        await f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "request-2",
+          projectMemory: { enabled: false },
+        }),
+      ).toEqual({ ok: false, failureCode: "invalid-intent" });
+    });
+
+    // #4698 review: a broader mode chosen for another task never reaches an old run's Retry.
+    it("refuses a Retry that asks for a broader mode than its predecessor was started with", async () => {
+      const f = await acknowledgedRecovery();
+
+      expect(
+        await f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "request-2",
+          requestedMode: "autonomous-delivery" as const,
+        }),
+      ).toEqual({
+        ok: false,
+        failureCode: "retry-selection-widened",
+        widenedSelectionField: "requestedMode",
+      });
+      expect(f.rows.get("run-2")).toBeUndefined();
+    });
+
+    // #4698 review: nothing to inherit is a closed, permanent refusal, and the snapshot says so
+    // before anyone presses Retry, so the Workbench offers a new task instead.
+    it("refuses a Retry of a predecessor whose frozen selection is unreadable", async () => {
+      const f = await acknowledgedRecovery();
+      const prior = f.rows.get("run-1");
+      if (prior === undefined) throw new Error("expected the predecessor row");
+      const { startSelection: _dropped, ...rest } = prior;
+      f.rows.set("run-1", { ...rest, startSelectionUnreadable: true });
+
+      expect(f.orchestrator.status()).toMatchObject({
+        runId: "run-1",
+        retryUnavailable: "start-selection-unreadable",
+      });
+      expect(f.orchestrator.status()).not.toHaveProperty("startSelection");
+      expect(await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" })).toEqual({
+        ok: false,
+        failureCode: "retry-predecessor-unreadable",
+      });
+    });
+
+    // #4698 review: a predecessor that never froze a selection has nothing to inherit, like an
+    // unreadable one: the snapshot offers no Retry and a Retry is refused as such.
+    it("refuses a Retry of a predecessor without a frozen selection", async () => {
+      const f = await acknowledgedRecovery();
+      const legacy = f.rows.get("run-1");
+      if (legacy === undefined) throw new Error("expected the predecessor row");
+      const { startSelection: _dropped, ...withoutSelection } = legacy;
+      f.rows.set("run-1", withoutSelection);
+
+      expect(f.orchestrator.status()).toMatchObject({
+        retryUnavailable: "start-selection-unreadable",
+      });
+      expect(await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" })).toEqual({
+        ok: false,
+        failureCode: "retry-predecessor-unreadable",
+      });
+      expect(f.rows.get("run-2")).toBeUndefined();
+    });
+  });
+
   it("keeps a stop-failure recovery slot addressable until acknowledgement and fresh retry", async () => {
     const f = fixture();
     await f.orchestrator.start(start);
@@ -6126,7 +6768,10 @@ describe("CodingRuntimeOrchestrator", () => {
       recoveryAcknowledged: true,
     });
 
-    const next = await f.orchestrator.retry("run-1", { ...start, requestId: "retry-again" });
+    const next = await f.orchestrator.retry("run-1", {
+      ...start,
+      requestId: "retry-again",
+    });
     expect(successfulSnapshot(next).runId).toBe("run-2");
   });
 
@@ -6145,7 +6790,10 @@ describe("CodingRuntimeOrchestrator", () => {
     };
     Object.assign(f.launchResolver, { prepare });
 
-    const retry = f.orchestrator.retry("run-1", { ...start, requestId: "retry-lost-release" });
+    const retry = f.orchestrator.retry("run-1", {
+      ...start,
+      requestId: "retry-lost-release",
+    });
     try {
       await expect(Promise.race([entered.promise, retry])).resolves.toBeUndefined();
       const released = snapshotStore.releaseRecoveryForRetry("run-1", "2026-01-01T00:00:01.000Z");
@@ -6188,7 +6836,10 @@ describe("CodingRuntimeOrchestrator", () => {
       await finishDisposal.promise;
       return { ok: true, status: "stopped" };
     });
-    const retry = f.orchestrator.retry("run-1", { ...start, requestId: "retry-during-shutdown" });
+    const retry = f.orchestrator.retry("run-1", {
+      ...start,
+      requestId: "retry-during-shutdown",
+    });
     const pending = await Promise.race([waiting.promise, retry.then(() => undefined)]);
     if (pending === undefined) throw new Error("Missing startup wait");
     const finished = vi.fn();
@@ -7183,6 +7834,9 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
 
   it("propagates pause and resume to the manager admission gate", async () => {
     const f = await runningFixture();
+    const release = vi.fn();
+    const keepPauseHold = vi.fn(() => ({ release, endPredecessor: vi.fn() }));
+    Object.assign(f.manager, { keepPauseHold });
     const paused = await f.orchestrator.pause("run-1", { requestId: "run-1" });
     expect(successfulSnapshot(paused).state).toBe("paused");
     expect(f.manager.pause).toHaveBeenCalledWith("run-1");
@@ -7191,10 +7845,31 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
     expect(successfulSnapshot(resumed).state).toBe("running");
     expect(f.manager.resume).toHaveBeenCalledWith("run-1", "supervised-coding");
-    expect(f.eventHub.publish.mock.invocationCallOrder[0]).toBeLessThan(
-      f.manager.resume.mock.invocationCallOrder[0] ?? 0,
-    );
+    expect(keepPauseHold).toHaveBeenCalledBefore(f.manager.resume);
+    expect(f.manager.resume).toHaveBeenCalledBefore(f.eventHub.publish);
+    expect(f.eventHub.publish).toHaveBeenCalledBefore(release);
   });
+
+  it.each(["pause", "resume"] as const)(
+    "rejects a stale %s request when the Workbench now owns another run",
+    async (operation) => {
+      const f = await runningFixture();
+      if (operation === "resume") await f.orchestrator.pause("run-1", { requestId: "run-1" });
+      f.manager.pause.mockClear();
+      f.manager.resume.mockClear();
+      f.eventHub.publish.mockClear();
+      const before = f.orchestrator.status();
+
+      expect(await f.orchestrator[operation]("prior-run", { requestId: "prior-run" })).toEqual({
+        ok: false,
+        failureCode: "invalid-intent",
+      });
+      expect(f.orchestrator.status()).toEqual(before);
+      expect(f.manager.pause).not.toHaveBeenCalled();
+      expect(f.manager.resume).not.toHaveBeenCalled();
+      expect(f.eventHub.publish).not.toHaveBeenCalled();
+    },
+  );
 
   it("settles a turn that completes while the run is paused as succeeded, not recovery-required", async () => {
     const f = fixture();
@@ -7264,33 +7939,48 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
 
   it("stops the paused manager when the durable resumed state cannot be published", async () => {
     const f = await runningFixture();
+    const release = vi.fn();
+    const keepPauseHold = vi.fn(() => ({ release, endPredecessor: vi.fn() }));
+    Object.assign(f.manager, { keepPauseHold });
     await f.orchestrator.pause("run-1", { requestId: "run-1" });
     f.eventHub.publish.mockReturnValueOnce({ ok: false });
 
     const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
 
     expect(successfulSnapshot(resumed).state).toBe("recovery-required");
-    expect(f.manager.resume).not.toHaveBeenCalled();
     expect(f.manager.stop).toHaveBeenCalledWith("run-1", "failed");
+    expect(keepPauseHold).toHaveBeenCalledBefore(f.manager.resume);
+    expect(f.manager.stop).toHaveBeenCalledBefore(release);
   });
 
-  it("stops and terminalizes when the manager rejects an already published resume", async () => {
-    const f = await runningFixture();
-    await f.orchestrator.pause("run-1", { requestId: "run-1" });
-    f.manager.resume.mockReturnValue({
-      ok: false,
-      failureCode: "authority-resolution-failed",
-      retryable: false,
-    });
+  it.each(["supervised-coding", "governed-assist"] as const)(
+    "settles an authority refusal before publishing a %s resume",
+    async (requestedMode) => {
+      const f = await runningFixture();
+      await f.orchestrator.pause("run-1", { requestId: "run-1" });
+      f.eventHub.publish.mockClear();
+      f.manager.resume.mockReturnValue({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+        retryable: false,
+      });
 
-    const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
+      const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1", requestedMode });
 
-    expect(successfulSnapshot(resumed)).toMatchObject({
-      state: "failed",
-      failureCode: "authority-resolution-failed",
-    });
-    expect(f.manager.stop).toHaveBeenCalledWith("run-1", "failed");
-  });
+      expect(successfulSnapshot(resumed)).toMatchObject({
+        state: "failed",
+        failureCode: "authority-resolution-failed",
+      });
+      expect(f.manager.stop).toHaveBeenCalledWith("run-1", "failed");
+      expect(f.rows.get("run-1")?.allowedMode).toBe("supervised-coding");
+      expect(f.eventHub.publish).not.toHaveBeenCalledWith(
+        expect.objectContaining({ state: "running" }),
+      );
+      expect(f.eventHub.publish).not.toHaveBeenCalledWith(
+        expect.objectContaining({ state: "awaiting-approval" }),
+      );
+    },
+  );
 
   it("persists a narrower resumed mode so a later mode-less resume cannot request widening", async () => {
     const f = await runningFixture();
@@ -7315,6 +8005,124 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
       requestedMode: "supervised-coding",
       effectiveMode: "governed-assist",
     });
+  });
+
+  it("does not dispatch a replacement when its paused predecessor cannot resume", async () => {
+    const f = await runningFixture();
+    const paused = successfulSnapshot(await f.orchestrator.pause("run-1", { requestId: "run-1" }));
+    f.eventHub.publish.mockClear();
+    f.taskDispatcher.replace.mockClear();
+    f.manager.resume.mockReturnValue({
+      ok: false,
+      failureCode: "authority-resolution-failed",
+      retryable: false,
+    });
+
+    await expect(
+      f.orchestrator.submitFollowUp("run-1", {
+        requestId: "follow-up-refused-resume",
+        expectedRevision: paused.revision,
+        taskIntent: "continue the task",
+      }),
+    ).resolves.toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
+
+    expect(f.taskDispatcher.replace).not.toHaveBeenCalled();
+    expect(f.eventHub.publish).not.toHaveBeenCalledWith(
+      expect.objectContaining({ state: "running" }),
+    );
+    expect(f.orchestrator.status()).toMatchObject({ state: "failed" });
+  });
+
+  // #4698 lab audit: the narrower mode a Resume allowed is durable, so after a restart a Retry
+  // can neither start broader nor be offered broader.
+  it("keeps a Resume's narrower mode across a restart for the Retry cap and the snapshot", async () => {
+    const f = await runningFixture();
+    f.manager.resume.mockImplementation((_runId, requestedMode) => ({
+      ok: true,
+      paused: false,
+      ...(requestedMode === undefined ? {} : { effectiveMode: requestedMode }),
+    }));
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    await f.orchestrator.resume("run-1", { requestId: "run-1", requestedMode: "governed-assist" });
+    expect(f.rows.get("run-1")?.allowedMode).toBe("governed-assist");
+
+    const restarted = fixture(undefined, undefined, [...f.rows.values()]);
+    await restarted.orchestrator.startupReconcile();
+    await restarted.orchestrator.acknowledgeRecovery("run-1", {
+      requestId: "run-1",
+      acknowledged: true,
+    });
+    expect(restarted.orchestrator.status()).toMatchObject({
+      requestedMode: "supervised-coding",
+      allowedMode: "governed-assist",
+    });
+    expect(
+      await restarted.orchestrator.retry("run-1", {
+        ...start,
+        requestId: "request-2",
+      }),
+    ).toEqual({
+      ok: false,
+      failureCode: "retry-selection-widened",
+      widenedSelectionField: "requestedMode",
+    });
+  });
+
+  // #4698 review: a Resume never widens the mode the run was last allowed. It is refused before
+  // the row is written or a snapshot published, so no reader ever sees the broader mode.
+  it("refuses a widening Resume before anything is stored or published", async () => {
+    const f = await runningFixture();
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const before = f.rows.get("run-1");
+    const published = f.orchestrator.status();
+    expect(
+      await f.orchestrator.resume("run-1", {
+        requestId: "run-1",
+        requestedMode: "autonomous-delivery",
+      }),
+    ).toMatchObject({ ok: false, failureCode: "invalid-intent" });
+    expect(f.manager.resume).not.toHaveBeenCalled();
+    expect(f.rows.get("run-1")).toEqual(before);
+    expect(f.orchestrator.status()).toEqual(published);
+  });
+
+  // #4698 review: a run recorded before its granted mode was proves none, so a Retry of it may
+  // ask only for the narrowest mode.
+  it("caps a Retry of a run recorded before its allowed mode at the narrowest mode", async () => {
+    const f = await runningFixture();
+    await f.orchestrator.pause("run-1", { requestId: "run-1" });
+    const row = f.rows.get("run-1");
+    if (row === undefined) throw new Error("expected the run");
+    const { allowedMode: _recorded, ...legacy } = row;
+    const restarted = fixture(undefined, undefined, [legacy]);
+    await restarted.orchestrator.startupReconcile();
+    await restarted.orchestrator.acknowledgeRecovery("run-1", {
+      requestId: "run-1",
+      acknowledged: true,
+    });
+    expect(restarted.orchestrator.status()).toMatchObject({ allowedMode: "governed-assist" });
+    expect(
+      await restarted.orchestrator.retry("run-1", {
+        ...start,
+        requestId: "request-2",
+      }),
+    ).toEqual({
+      ok: false,
+      failureCode: "retry-selection-widened",
+      widenedSelectionField: "requestedMode",
+    });
+  });
+
+  // #4698 lab audit: the launch may clamp the request; the run row records the granted mode, so a
+  // Retry after a restart cannot regain the broader mode the launch never granted.
+  it("records the launch's clamped mode as the mode the run was allowed", async () => {
+    const f = fixture();
+    await f.orchestrator.start({ ...start, requestedMode: "autonomous-delivery" });
+    expect(f.rows.get("run-1")).toMatchObject({
+      requestedMode: "autonomous-delivery",
+      allowedMode: "supervised-coding",
+    });
+    expect(f.orchestrator.status()).toMatchObject({ allowedMode: "supervised-coding" });
   });
 
   it("stashes a paused permission request until explicit resume", async () => {
@@ -10413,7 +11221,10 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
       const replace = (requestId: string): Promise<CodingRuntimeStartResult> =>
         entry === "start"
           ? f.orchestrator.start({ ...start, requestId })
-          : f.orchestrator.retry("start-run-1", { ...start, requestId });
+          : f.orchestrator.retry("start-run-1", {
+              ...start,
+              requestId,
+            });
       failNext = true;
 
       const refused = await replace("request-2");
@@ -12548,10 +13359,15 @@ describe("native session continuity requested by a start", () => {
       .spyOn(history, "beginFork")
       .mockReturnValue({ task: FORKED_TASK, ...PLAN });
     const initialContext = vi.spyOn(history, "initialContext").mockReturnValue("HISTORY-CONTEXT");
-    const continuity = createCodingSessionContinuity({ taskOfRun: () => undefined });
+    const freshSessionReasons = new Map<string, CodingWorkbenchFreshSessionReason>();
+    const continuity = createCodingSessionContinuity({
+      taskOfRun: () => undefined,
+      recordFreshSession: (runId, reason) => freshSessionReasons.set(runId, reason),
+    });
     const workspace = fixtureActiveWorkspace(undefined, "/workspace");
     if (workspace === undefined) throw new Error("expected a workspace fixture");
     const f = fixtureFrom({
+      freshSessionReasons,
       seededRows: [
         {
           ...settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3),
@@ -12575,9 +13391,14 @@ describe("native session continuity requested by a start", () => {
   }
 
   /** The runtime reporting what it did, as the composition does while it prepares the run. */
-  function runtimeSettles(w: World, outcome: Parameters<typeof w.continuity.settle>[1]): void {
+  function runtimeSettles(
+    w: World,
+    outcome: Parameters<typeof w.continuity.settle>[1],
+    sessionBinds = true,
+  ): void {
     w.f.manager.start.mockImplementationOnce((request) => {
       w.continuity.settle(request.runId, outcome);
+      if (sessionBinds) w.continuity.freshSessionBound(request.runId);
       return { ok: true, runId: request.runId, status: "ready" };
     });
   }
@@ -12965,9 +13786,20 @@ describe("native session continuity requested by a start", () => {
       // The latest run was Supervised workspace: the wider consent cannot widen it.
       expect(started).toEqual({ ok: true, runId: "run-2", mode: "supervised-coding" });
       expect(w.f.orchestrator.getSnapshot("run-2")?.requestedMode).toBe("supervised-coding");
-      expect(w.continuity.take("run-2")).toEqual({ kind: "resume", taskId: "task-prior" });
+      expect(w.continuity.take("run-2")).toEqual({
+        kind: "resume",
+        taskId: "task-prior",
+        scheduled: true,
+      });
       expect(w.spies.begin).toHaveBeenCalledWith(
-        expect.objectContaining({ taskIntent: "Check the build", conversationId: "task-prior" }),
+        expect.objectContaining({
+          taskIntent: "Check the build",
+          conversationId: "task-prior",
+          // No accepted grant carries project Memory to a wake (#4698 review).
+          projectMemory: { enabled: false },
+          // Nor any MCP server: an omitted list would offer every enabled one (#4698 review).
+          mcpServers: [],
+        }),
         expect.anything(),
         "run-2",
         { scheduled: true },
@@ -12976,6 +13808,86 @@ describe("native session continuity requested by a start", () => {
       expect(dispatched).toMatchObject({ origin: "schedule-wake" });
       expect(dispatched.initialContext).toBeUndefined();
       expect(w.spies.initialContext).not.toHaveBeenCalled();
+    });
+
+    it("reports a missed start when the resumed runtime refuses the wake handoff", async () => {
+      const w = world();
+      const host = w.f.orchestrator.scheduledWakeHost();
+      runtimeSettles(w, { kind: "resumed" });
+      w.f.taskDispatcher.dispatch.mockResolvedValueOnce({ ok: false });
+
+      const started = await host.start(plan("supervised-coding"));
+
+      expect(w.continuity.outcome("run-2")).toEqual({ kind: "resumed" });
+      expect(firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls)).toMatchObject({
+        runId: "run-2",
+        origin: "schedule-wake",
+      });
+      expect(w.f.orchestrator.getSnapshot("run-2")).toMatchObject({ state: "failed" });
+      expect(started).toEqual({ ok: false, refusal: "start-failed", runId: "run-2" });
+      expect(host.blocked()).toBeUndefined();
+    });
+
+    it("tracks an accepted wake handoff when Stop settles its snapshot during dispatch", async () => {
+      const w = world();
+      const entered = deferred<undefined>();
+      const admitted = deferred<Awaited<ReturnType<typeof w.f.taskDispatcher.dispatch>>>();
+      runtimeSettles(w, { kind: "resumed" });
+      w.f.taskDispatcher.dispatch.mockImplementationOnce(() => {
+        entered.resolve(undefined);
+        return admitted.promise;
+      });
+
+      const started = w.f.orchestrator.scheduledWakeHost().start(plan("supervised-coding"));
+      await entered.promise;
+      const stopped = await w.f.orchestrator.stop("run-2", { requestId: "run-2" });
+      admitted.resolve({ ok: true, completion: Promise.resolve("cancelled") });
+
+      expect(stopped).toMatchObject({ ok: true, snapshot: { state: "cancelled" } });
+      await expect(started).resolves.toEqual({
+        ok: true,
+        runId: "run-2",
+        mode: "supervised-coding",
+      });
+    });
+
+    // #4698 lab audit: a Resume that narrowed the latest run bounds its wake after a restart.
+    it("never wakes broader than the mode the latest run was last allowed", async () => {
+      const w = world();
+      const prior = w.f.rows.get("run-prior");
+      if (prior === undefined) throw new Error("expected the prior run");
+      w.f.rows.set("run-prior", { ...prior, allowedMode: "governed-assist" });
+      const resolve = w.f.launchResolver.resolve.getMockImplementation();
+      if (resolve === undefined) throw new Error("expected a launch resolver");
+      w.f.launchResolver.resolve.mockImplementation((input) => ({
+        ...resolve(input),
+        effectiveMode: input.requestedMode,
+      }));
+
+      await expect(
+        w.f.orchestrator.scheduledWakeHost().start(plan("autonomous-delivery")),
+      ).resolves.toMatchObject({ ok: true, mode: "governed-assist" });
+      expect(w.f.orchestrator.getSnapshot("run-2")?.requestedMode).toBe("governed-assist");
+    });
+
+    // #4698 review: a latest run recorded before its granted mode was proves none; its stored
+    // request cannot establish the cap, so the wake takes the narrowest mode.
+    it("wakes a run recorded before its allowed mode in the narrowest mode", async () => {
+      const w = world();
+      const prior = w.f.rows.get("run-prior");
+      if (prior === undefined) throw new Error("expected the prior run");
+      const { allowedMode: _recorded, ...legacy } = prior;
+      w.f.rows.set("run-prior", legacy);
+      const resolve = w.f.launchResolver.resolve.getMockImplementation();
+      if (resolve === undefined) throw new Error("expected a launch resolver");
+      w.f.launchResolver.resolve.mockImplementation((input) => ({
+        ...resolve(input),
+        effectiveMode: input.requestedMode,
+      }));
+
+      await expect(
+        w.f.orchestrator.scheduledWakeHost().start(plan("autonomous-delivery")),
+      ).resolves.toMatchObject({ ok: true, mode: "governed-assist" });
     });
 
     it("keeps a narrower consent than the latest run's mode", async () => {
@@ -13180,6 +14092,94 @@ describe("native session continuity requested by a start", () => {
     expect(
       firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls).initialContext,
     ).toContain("HISTORY-CONTEXT");
+  });
+
+  // Lab 2026-12-14: a follow-up whose previous session was not kept started fresh without a word.
+  it.each([
+    ["a refused retention", "no-retained-state", "previous-session-not-kept"],
+    ["a changed runtime", "version-changed", "runtime-changed"],
+    ["a changed workspace", "workspace-changed", "workspace-changed"],
+    ["an unusable copy", "integrity-failed", "previous-session-unusable"],
+    ["a forgotten memory", "memory-withdrawn", "memory-changed"],
+    ["memory text it cannot name", "memory-provenance-unknown", "memory-changed"],
+  ] as const)(
+    "tells the person why a follow-up started a fresh session after %s",
+    async (_name, reason, notice) => {
+      const w = world();
+      runtimeSettles(w, { kind: "fresh", reason });
+
+      const started = await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+
+      expect(started).toMatchObject({ snapshot: { freshSessionReason: notice } });
+      expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: notice });
+    },
+  );
+
+  // #4698 review: a scheduled wake declares itself, and one whose session the runtime could not
+  // continue reports the closed refusal instead of a started run, so its schedule waits.
+  // #4698 review: a session that cannot be continued pauses the schedule for the person; a copy that
+  // failed on a passing fault is a missed start, so the schedule's backoff decides.
+  it.each([
+    ["memory-withdrawn", "session-blocked"],
+    ["copy-failed", "start-failed"],
+  ] as const)("declares a scheduled wake and reports a %s block as %s", async (reason, refusal) => {
+    const w = world();
+    w.f.manager.start.mockImplementationOnce((request) => {
+      expect(w.continuity.take(request.runId)).toEqual({
+        kind: "resume",
+        taskId: "task-prior",
+        scheduled: true,
+      });
+      w.continuity.settle(request.runId, { kind: "blocked", reason });
+      return Promise.resolve({ ok: false, retryable: false, failureCode: "spawn-failed" });
+    });
+
+    const result = await w.f.orchestrator.scheduledWakeHost().start({
+      taskId: "task-prior",
+      scheduleId: "aut_1",
+      intent: "Check the build",
+      consentMode: "supervised-coding",
+    });
+
+    expect(result).toEqual({ ok: false, refusal, runId: "run-2" });
+    expect(w.f.orchestrator.snapshot().freshSessionReason).toBeUndefined();
+  });
+
+  // #4698 review: the notice says a fresh session started, so it waits for that session to exist.
+  it("says nothing while the fresh session the fallback asked for was never created", async () => {
+    const w = world();
+    runtimeSettles(w, { kind: "fresh", reason: "version-changed" }, false);
+
+    await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+
+    expect(w.f.orchestrator.snapshot().freshSessionReason).toBeUndefined();
+  });
+
+  // #4698 review: the notice is the run's own fact, not an entry of a bounded in-memory table.
+  it("keeps the notice with the run after the continuity service forgot it, as after a restart", async () => {
+    const w = world();
+    runtimeSettles(w, { kind: "fresh", reason: "version-changed" });
+    const started = await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+    const runId = started.ok ? started.snapshot.runId : undefined;
+    if (runId === undefined) throw new Error("expected the run to start");
+
+    w.continuity.forget(runId);
+
+    expect(w.continuity.outcome(runId)).toBeUndefined();
+    expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: "runtime-changed" });
+  });
+
+  it.each([
+    ["a resumed session", { kind: "resumed" }],
+    ["a session retention switched off", { kind: "fresh", reason: "disabled" }],
+    ["no report at all", undefined],
+  ] as const)("says nothing about the session after %s", async (_name, outcome) => {
+    const w = world();
+    if (outcome !== undefined) runtimeSettles(w, outcome);
+
+    await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+
+    expect(w.f.orchestrator.snapshot().freshSessionReason).toBeUndefined();
   });
 
   it("replays the inherited conversation of a fork whose runtime could not fork it", async () => {

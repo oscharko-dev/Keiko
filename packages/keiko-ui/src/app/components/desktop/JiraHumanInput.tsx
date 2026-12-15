@@ -31,6 +31,7 @@ import {
   jiraHumanInputReviewFacts,
   sameJiraHumanInputReview,
 } from "./jira-human-input-presentation";
+import { jiraFailureCode, jiraFailureKey } from "./jiraFailureText";
 import styles from "./JiraChatTools.module.css";
 
 function fieldKey(field: JiraHumanInputField): WidgetMessageKey {
@@ -169,14 +170,18 @@ function PrivateField({ field, view, value, node, change }: PrivateFieldProps): 
     />
   );
 }
+
+/** A failed observation or answer: false while none, else the closed code it came with (#4355). */
+type InputFailure = false | { readonly code: string | undefined };
+
 interface InputObservation {
   readonly view: JiraHumanInputView;
   readonly verified: boolean;
-  readonly failed: boolean;
+  readonly failed: InputFailure;
   readonly latest: RefObject<JiraHumanInputView>;
   readonly mounted: RefObject<boolean>;
   readonly setVerified: Dispatch<SetStateAction<boolean>>;
-  readonly setFailed: Dispatch<SetStateAction<boolean>>;
+  readonly setFailed: Dispatch<SetStateAction<InputFailure>>;
   readonly accept: (next: JiraHumanInputView) => void;
   readonly refresh: (signal?: AbortSignal) => Promise<void>;
 }
@@ -217,7 +222,7 @@ function useInputObservationEffects(
     } catch (error) {
       clear();
       setVerified(false);
-      setFailed(true);
+      setFailed({ code: jiraFailureCode(error) });
       reportInputFailure("refresh", error);
     }
   }, [accept, initial, clear, setVerified, setFailed]);
@@ -252,7 +257,7 @@ function useInputRefresh(
         reportInputFailure("refresh", error);
         if (mounted.current) {
           clear();
-          setFailed(true);
+          setFailed({ code: jiraFailureCode(error) });
         }
       }
     },
@@ -266,7 +271,7 @@ function useInputObservation(
 ): InputObservation {
   const [view, setView] = useState(initial);
   const [verified, setVerified] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<InputFailure>(false);
   const latest = useRef(initial);
   const mounted = useRef(true);
   const { requestId, purpose, expiresAt } = initial;
@@ -374,7 +379,7 @@ function useInputSubmission(
       );
     } catch (error) {
       reportInputFailure(cancel ? "cancel" : "submit", error);
-      if (mounted.current) setFailed(true);
+      if (mounted.current) setFailed({ code: jiraFailureCode(error) });
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -544,7 +549,9 @@ export function JiraHumanInput({ initial, turnState }: JiraHumanInputProps): Rea
         )}
       </p>
       <PrivateInputReview facts={reviewFacts} />
-      {failed ? <p role="alert">{t("chat.jira.humanInput.failed")}</p> : null}
+      {failed === false ? null : (
+        <p role="alert">{t(jiraFailureKey(failed.code, "chat.jira.humanInput.failed"))}</p>
+      )}
       <PrivateInputControls
         observation={observation}
         pending={pending}

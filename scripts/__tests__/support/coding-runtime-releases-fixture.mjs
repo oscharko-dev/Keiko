@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { currentCompiledPinIdentities } from "../../lib/coding-runtime-compiled-pins.mjs";
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+// The compiled pins of this checkout's build, as the release gate reads them.
+const CURRENT_COMPILED_PINS = await currentCompiledPinIdentities();
 
 function readRepoJson(...segments) {
   return JSON.parse(readFileSync(join(REPO_ROOT, ...segments), "utf8"));
@@ -18,7 +22,8 @@ export function approvedOpenCodeVersion() {
 
 /**
  * The reviewed runtime pins as they stand once the runtime packages the root manifest selects
- * carry `opencodeVersion`: by default the OpenCode this checkout approves, so the release
+ * carry `opencodeVersion` and were built against this checkout's compiled pins
+ * (`compiledPinSha256`): by default the OpenCode this checkout approves, so the release
  * orchestrator's runtime-selection gate (#4271) passes and a scenario reaches what it tests. A
  * scenario about that gate passes another version.
  */
@@ -30,7 +35,10 @@ export function codingRuntimeReleasesForPublishTest(opencodeVersion = approvedOp
     if (!name.startsWith("@oscharko-dev/keiko-coding-runtime-")) continue;
     const release = releases[version] ?? {};
     releases[version] = Object.fromEntries(
-      Object.entries(release).map(([target, entry]) => [target, { ...entry, opencodeVersion }]),
+      Object.entries(release).map(([target, entry]) => [
+        target,
+        { ...entry, opencodeVersion, compiledPinSha256: CURRENT_COMPILED_PINS.get(entry.name) },
+      ]),
     );
   }
   return { ...document, releases };

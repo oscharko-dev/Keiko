@@ -6,6 +6,7 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchRuntimeStartFailureCode,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
@@ -26,7 +27,9 @@ import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contrac
 import {
   CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
   isCodingWorkbenchRuntimeRequestId,
+  lastAllowedCodingRunMode,
   parseCodingWorkbenchRuntimeReadinessRequest,
+  unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
@@ -70,7 +73,7 @@ import type {
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
 import type { ScheduleControlReason } from "./codingScheduledWakes.js";
-import { openCodeSelectableAgents } from "./opencodeAgents.js";
+import { openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -133,6 +136,15 @@ const RUNTIME_REFUSAL_REASONS = [
   "expected-workspace-missing",
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
+  "knowledge-pod-unavailable",
+  "pod-runtime-unsupported",
+  "jira-pod-unavailable",
+  "github-pod-unavailable",
+  "mcp-server-name-reserved",
+  "mcp-server-unavailable",
+  "retry-selection-widened",
+  "retry-predecessor-unreadable",
+  "retry-binding-changed",
   "start-abandoned",
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
@@ -203,6 +215,15 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "expected-workspace-missing": "conflict",
   "workspace-location-unsupported": "conflict",
   "workspace-volume-unsupported": "conflict",
+  "knowledge-pod-unavailable": "unavailable",
+  "pod-runtime-unsupported": "conflict",
+  "jira-pod-unavailable": "unavailable",
+  "github-pod-unavailable": "unavailable",
+  "mcp-server-name-reserved": "conflict",
+  "mcp-server-unavailable": "unavailable",
+  "retry-selection-widened": "conflict",
+  "retry-predecessor-unreadable": "conflict",
+  "retry-binding-changed": "conflict",
   "active-run-conflict": "conflict",
   "recovery-required": "conflict",
   "task-drift": "conflict",
@@ -286,12 +307,23 @@ interface RunChannelRead {
  * channel's one constant payload BEFORE any run resolution, so no read is an existence oracle
  * (ADR-0141 D6); an unknown run is not found. Reading consumes no revision and no request id.
  */
+/**
+ * A passive read is one the UI polls on its own, without a person acting: it leaves the browser
+ * session's inactivity unchanged, so watching a finished run never keeps a session paired past its
+ * idle deadline (ADR-0141 D2, #4698 review).
+ */
+interface RunChannelReadOptions {
+  readonly passive?: boolean;
+}
+
 async function runChannelRead(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   unpaired: () => unknown,
+  options: RunChannelReadOptions = {},
 ): Promise<RunChannelRead | RouteResult> {
-  if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
+  const refresh = options.passive === true ? { refreshInactivity: false } : undefined;
+  if (resolveAppSessionReadAuthority(deps, ctx.req, refresh) === undefined) {
     return { status: 200, body: unpaired() };
   }
   const runId = ctx.params.runId;
@@ -306,9 +338,10 @@ async function runChannelRead(
 function runChannelProjection<Payload extends { readonly session: string }>(
   unpaired: () => Payload,
   project: (read: RunChannelRead, ctx: RouteContext) => Promise<Omit<NoInfer<Payload>, "session">>,
+  options: RunChannelReadOptions = {},
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return async (ctx, deps): Promise<RouteResult> => {
-    const read = await runChannelRead(ctx, deps, unpaired);
+    const read = await runChannelRead(ctx, deps, unpaired, options);
     if (isRouteResult(read)) return read;
     const fields: Record<string, unknown> = { ...(await project(read, ctx)) };
     const defined = Object.fromEntries(
@@ -318,19 +351,30 @@ function runChannelProjection<Payload extends { readonly session: string }>(
   };
 }
 
+// A start refused for a state the person can change answers 409; a malformed request 400.
+const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCode> = new Set([
+  "active-run-conflict",
+  "recovery-required",
+  "model-unavailable",
+  "workspace-unqualified",
+  "workspace-selection-mismatch",
+  "expected-workspace-missing",
+  "workspace-location-unsupported",
+  "workspace-volume-unsupported",
+  "knowledge-pod-unavailable",
+  "pod-runtime-unsupported",
+  "jira-pod-unavailable",
+  "github-pod-unavailable",
+  "mcp-server-name-reserved",
+  "mcp-server-unavailable",
+  "retry-selection-widened",
+  "retry-predecessor-unreadable",
+  "retry-binding-changed",
+]);
+
 function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): number {
-  if (failureCode === "active-run-conflict" || failureCode === "recovery-required") return 409;
   if (failureCode === "authority-resolution-failed") return 403;
-  if (
-    failureCode === "model-unavailable" ||
-    failureCode === "workspace-unqualified" ||
-    failureCode === "workspace-selection-mismatch" ||
-    failureCode === "expected-workspace-missing" ||
-    failureCode === "workspace-location-unsupported" ||
-    failureCode === "workspace-volume-unsupported"
-  )
-    return 409;
-  return 400;
+  return CONFLICT_START_FAILURES.has(failureCode) ? 409 : 400;
 }
 
 function failureResult(
@@ -338,6 +382,7 @@ function failureResult(
   correlationId?: string,
   issueBindingFailure?: CodingWorkbenchIssueBindingFailure,
   modelRefusalReason?: CodingWorkbenchModelRefusalReason,
+  widenedSelectionField?: CodingWorkbenchRetryWidenedField,
 ): RouteResult {
   const status = failureStatus(failureCode);
   return {
@@ -353,6 +398,7 @@ function failureResult(
       ),
       ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
       ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+      ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
     },
   };
 }
@@ -585,6 +631,7 @@ async function mutateReadBody(
       correlationId,
       result.issueBindingFailure,
       result.modelRefusalReason,
+      result.widenedSelectionField,
     );
   } finally {
     // Transfer inactivity protection to a successful run before dropping the request's lease.
@@ -706,13 +753,24 @@ async function readCodingRuntimeStatus(
  */
 function composedProfileReadiness(
   deps: UiHandlerDeps,
-): Pick<CodingWorkbenchRuntimeReadiness, "selectableAgents" | "promptInputs" | "toolProfile"> {
+): Pick<
+  CodingWorkbenchRuntimeReadiness,
+  "selectableAgents" | "promptInputs" | "toolProfile" | "podTools" | "configuredMcpSelection"
+> {
   const profile = deps.openCodeGatewayReadinessRegistry?.toolProfile ?? "direct";
   return {
     selectableAgents: openCodeSelectableAgents(profile),
     promptInputs: openCodePromptInputs(profile),
     // A mapped profile is never labeled native (#4068 W12).
     toolProfile: profile === "native" ? "native" : "mapped",
+    // The same rule the resolver binds Pods by (`runtimeServesPods`), for Keiko's sidecar, the
+    // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
+    // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
+    podTools: runtimeServesPods("keiko-sidecar", profile),
+    ...(deps.codingRuntimeHostQualified === true &&
+    deps.codingRuntimeConfiguredMcpSelection !== undefined
+      ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection }
+      : {}),
   };
 }
 
@@ -787,10 +845,11 @@ async function runtimeReadinessAuthority(
 }
 
 /**
- * States in which a run still holds the Authority Envelope minted for it. `effectiveMode` is fixed
- * at mint (`CodingRuntimeAuthorityService.mintConfirmedStartForRun`) and nothing re-mints it —
- * `resume` only clears the manager's paused flag — so for these states the run's own posture is
- * the only truthful answer to "what authority does this run actually hold".
+ * States in which a run still holds the Authority Envelope minted for it. The envelope's mode is
+ * fixed at mint and may only narrow afterwards: a Resume can re-admit the run under a narrower mode
+ * (`CodingRuntimeAuthorityService` resume admission), and the orchestrator persists that mode in the
+ * same transition. So for these states the run's last allowed mode is the only truthful answer to
+ * "what authority does this run actually hold".
  */
 const RUN_STATES_HOLDING_MINTED_AUTHORITY: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
   "starting",
@@ -804,17 +863,16 @@ const RUN_STATES_HOLDING_MINTED_AUTHORITY: ReadonlySet<CodingWorkbenchRuntimeSta
 /**
  * The server-confirmed effective mode is anchored to the live run (#2386), so the browser can
  * never display an authority the server did not grant — in EITHER direction. While a run holds a
- * minted envelope the answer is that run's ceiling-clamped posture: a widening request is not
- * granted, and a narrowing one is not applied either (0.3.0 release audit — the mode-change gate
- * admits a narrowing selection from `paused`, but no code path re-mints the live envelope, so
- * confirming it understated the authority the tool facade actually enforces). Once no envelope is
- * held, the next start or retry mints from the request, so the clamped request is the truth.
+ * minted envelope the answer is the mode that run was last allowed (`lastAllowedCodingRunMode`: the
+ * launch's clamped mode, narrowed by any accepted Resume): a widening request is not granted, and a
+ * narrowing selection that no Resume accepted is not reported either. Once no envelope is held, the
+ * next start or retry mints from the request, so the clamped request is the truth.
  */
 function liveRunAuthority(
   current: CodingWorkbenchRuntimeSnapshot | undefined,
 ): CodingWorkbenchMode | undefined {
   return current !== undefined && RUN_STATES_HOLDING_MINTED_AUTHORITY.has(current.state)
-    ? current.requestedMode
+    ? lastAllowedCodingRunMode(current)
     : undefined;
 }
 
@@ -1146,6 +1204,22 @@ export const handleCodingRuntimeSkills = runChannelProjection(
 );
 
 /**
+ * The memories a run used, as the person reads them now (MemoriaViva in the Workbench). Memory text
+ * is the person's own content, so it rides only the authenticated app-session channel, never the
+ * runtime snapshot or the SSE projection; an unpaired caller gets the constant payload first.
+ */
+export const handleCodingRuntimeMemories = runChannelProjection(
+  unpairedCodingWorkbenchRunMemoriesChannelPayload,
+  async ({ operations, runId }) => {
+    const { memories, partial, unavailable } = await operations.memoriesUsed(runId);
+    if (unavailable) return { memories: [], unavailable: true as const };
+    return { memories, ...(partial ? { partial: true as const } : {}) };
+  },
+  // The disclosure polls while it is shown, also for a finished run: a passive read.
+  { passive: true },
+);
+
+/**
  * The authenticated approval-review projection (#2802): which workspace files the pending edit
  * approval would write and how large the change is. A human cannot exercise control over a change
  * they are not shown (ADR-0129 D1) — and the paths are model-selected, so like the research ask
@@ -1431,6 +1505,11 @@ export const CODING_RUNTIME_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/skills",
     handler: handleCodingRuntimeSkills,
+  },
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/runtime/runs/:runId/memories",
+    handler: handleCodingRuntimeMemories,
   },
   {
     method: "GET",

@@ -16,6 +16,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import {
+  admittedRunMcpServers,
   CODING_JIRA_READS as CODING_READS,
   CODING_JIRA_SERVER_NAME,
   CODING_JIRA_TOOL_RISKS,
@@ -24,6 +25,7 @@ import {
   sameCodingJiraPodBinding,
   withCodingJiraServer,
   recordCodingJiraPod,
+  selectedRunMcpServers,
 } from "./codingJiraPodBinding.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -149,10 +151,27 @@ describe("a run's MCP servers", () => {
     tools: { search: "read" },
   };
 
-  it("keeps the operator's registry untouched and grants nothing for a run without a Pod", () => {
+  it("keeps the operator's enabled servers and grants nothing for a run without a Pod", () => {
     const registry = (): readonly McpServerDefinition[] => [operator];
-    expect(codingRunMcpServers(registry, undefined)).toEqual({ mcpServers: registry });
+    const servers = codingRunMcpServers(registry, undefined);
+    expect(servers.mcpServers?.("run-1")).toEqual([operator]);
+    expect(servers).not.toHaveProperty("mcpGrantedServers");
     expect(codingRunMcpServers(undefined, undefined)).toEqual({});
+  });
+
+  // #4698 review: a disabled server is never bound, so it is never admitted and owns no name.
+  it("admits only enabled servers, and of those only the selected ones", () => {
+    const disabled = { ...operator, name: "keiko-knowledge", enabled: false };
+    const search = { ...operator, name: "search" };
+    const registry = (): readonly McpServerDefinition[] => [operator, disabled, search];
+    expect(admittedRunMcpServers(registry(), undefined).map(({ name }) => name)).toEqual([
+      "docs",
+      "search",
+    ]);
+    expect(
+      admittedRunMcpServers(registry(), ["search", "keiko-knowledge"]).map(({ name }) => name),
+    ).toEqual(["search"]);
+    expect(selectedRunMcpServers(registry, undefined)?.("run-1")).toEqual([operator, search]);
   });
 
   it("adds the bound Pod beside the registry and grants only its reads", () => {

@@ -241,6 +241,14 @@ function validNativeTools(value: unknown): boolean {
   return true;
 }
 
+/** An OpenCode MCP alias outside Keiko's mapped tool namespace. */
+export function isGatewayMappedMcpToolName(name: string): boolean {
+  return (
+    name.length <= GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxToolNameChars &&
+    /^(?!keiko_)[a-z][a-z0-9-]*_[A-Za-z0-9_-]+$/u.test(name)
+  );
+}
+
 /** Bounded-shape admission of a native advertisement; never inspects what a tool would do. */
 export function isGatewayNativeToolAdvertisement(
   value: unknown,
@@ -258,7 +266,11 @@ export function isGatewayNativeToolAdvertisement(
   );
 }
 
-export type GatewayToolCatalogAdvertisement = ToolInvocationBinding & { readonly kind: "bound" };
+export type GatewayToolCatalogAdvertisement = ToolInvocationBinding & {
+  readonly kind: "bound";
+  /** Server-selected OpenCode MCP aliases served by the runtime's run-bound relay. */
+  readonly runtimeMcpTools?: GatewayNativeToolAdvertisement;
+};
 
 /** What a gateway request may advertise: the Keiko catalog projection, or the native tool set. */
 export type GatewayToolAdvertisement =

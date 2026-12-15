@@ -47,7 +47,13 @@ export type WindowsTreeKillDisposition = WindowsTreeKillResult | "not-attempted"
 
 /** Why a run was terminated. Closed vocabulary — never free text on a log line. */
 export type CommandTerminationReason =
-  "timeout" | "abort" | "output-cap" | "spawn-callback-error" | "child-process-error";
+  | "timeout"
+  | "abort"
+  | "output-cap"
+  | "spawn-callback-error"
+  | "child-process-error"
+  // The Windows step proved its own exit. Only its supervisor's cleanup failed or overstayed.
+  | "supervisor-cleanup";
 
 /**
  * Body-free evidence for one termination step. Every field is a count, an id, or a closed-vocabulary

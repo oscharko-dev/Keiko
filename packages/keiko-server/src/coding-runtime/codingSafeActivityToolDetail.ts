@@ -17,6 +17,7 @@ import {
   type CodingSafeActivityToolText,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
+import { CODING_MEMORY_RECALL_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { redactContent } from "@oscharko-dev/keiko-security";
 
 // A failed tool row has to say what failed and who caused it: the command, the error the tool
@@ -38,7 +39,17 @@ type ToolDetail = Pick<
   | "taskDescription"
   | "taskPrompt"
   | "programKind"
+  | "addedLineCount"
+  | "removedLineCount"
+  | "memoryRecallCount"
+  | "textsWithheld"
 >;
+
+/** What the projection knows about the run's tools beyond the row itself. */
+export interface OpenCodeToolDetailContext {
+  /** `keiko-memory_` rows are Keiko's own recall, not a server the run configured under that name. */
+  readonly managedMemoryRecall: boolean;
+}
 
 /** What one finished or running OpenCode tool part shows beside its state. */
 export function openCodeToolDetail(
@@ -46,7 +57,15 @@ export function openCodeToolDetail(
   part: Readonly<Record<string, unknown>>,
   state: Readonly<Record<string, unknown>>,
   displayState: CodingSafeActivityToolState,
+  context?: OpenCodeToolDetailContext,
 ): ToolDetail {
+  // Absent context reads as Keiko's own recall: fail closed, no memory text on the row.
+  if (context?.managedMemoryRecall !== false) {
+    if (normalizedToolName(name).startsWith(NESTED_RECALL_PREFIX))
+      return memoryRecallDetail(part, state);
+    if (name === "execute" && programMayRecall(state))
+      return recallingProgramDetail(name, part, state, displayState);
+  }
   // A Code Mode `execute` row is named by the nested calls the runtime reports it made
   // (`metadata.toolCalls`), never by the program's source text, which names what it mentions, not
   // what ran (#4491).
@@ -57,7 +76,135 @@ export function openCodeToolDetail(
     ...present("durationMs", partDuration(part)),
     ...toolTexts(name, state),
     ...subagentDetail(name, state),
+    ...diffLineCounts(name, state),
   };
+}
+
+/**
+ * A Keiko-managed recall row (#4698 review): its state, timing and the closed count, never the
+ * recalled text and never the model-written question, which can quote remembered text from the
+ * run's context. That text stays in the run's revalidated Memory view, so a Forget, an edit or
+ * Memory switched off takes it off the screen everywhere (ADR-0141). No result or error text is
+ * shown at all, so no path through the runtime's error message can carry a memory either; the
+ * failed state alone says that the recall failed.
+ */
+function memoryRecallDetail(
+  part: Readonly<Record<string, unknown>>,
+  state: Readonly<Record<string, unknown>>,
+): ToolDetail {
+  return {
+    ...present("durationMs", partDuration(part)),
+    ...present("memoryRecallCount", recalledMemoryCount(state)),
+    textsWithheld: true,
+  };
+}
+
+/**
+ * A Code Mode program that may have recalled memory shows its kind, state and timing only: its
+ * result, error and source can carry what a nested managed recall returned (#4698 review). The
+ * runtime reports every nested call a program made (`metadata.toolCalls`); a program that reports
+ * a call to Keiko's recall server is held body-free. Before the runtime reports its calls, a
+ * pending or running program whose source names that server is held as well, since its row would
+ * otherwise show the source until it settles. Every other program keeps its input and output
+ * (owner decision 2026-11-30).
+ */
+function recallingProgramDetail(
+  name: string,
+  part: Readonly<Record<string, unknown>>,
+  state: Readonly<Record<string, unknown>>,
+  displayState: CodingSafeActivityToolState,
+): ToolDetail {
+  return {
+    ...programDetail(name, state),
+    ...present("failureOrigin", failureOrigin(name, state, displayState)),
+    ...present("durationMs", partDuration(part)),
+    textsWithheld: true,
+  };
+}
+
+// Every spelling the runtime may give a nested call to Keiko's recall server (`keiko-memory_…`,
+// `keiko-memory.…`, `keiko_memory_…`) normalizes to this prefix.
+const NESTED_RECALL_PREFIX = `${CODING_MEMORY_RECALL_SERVER_NAME.replaceAll("-", "_")}_`;
+
+function programMayRecall(state: Readonly<Record<string, unknown>>): boolean {
+  const calls = record(state.metadata)?.toolCalls;
+  if (Array.isArray(calls) && calls.some((call) => namesRecallServer(record(call)?.tool)))
+    return true;
+  if (state.status !== "pending" && state.status !== "running") return false;
+  const code = record(state.input)?.code;
+  return typeof code === "string" && normalizedToolName(code).includes(NESTED_RECALL_PREFIX);
+}
+
+function namesRecallServer(tool: unknown): boolean {
+  return typeof tool === "string" && normalizedToolName(tool).startsWith(NESTED_RECALL_PREFIX);
+}
+
+function normalizedToolName(text: string): string {
+  return text.toLowerCase().replaceAll(/[^a-z0-9]/gu, "_");
+}
+
+// The count the recall reported in its own serialized result. Memory text inside it is JSON-escaped,
+// so this unescaped key sequence can only be the result's own; anything else names no count.
+const RECALL_COUNT = /"contentTrust":"untrusted-memory-text","memoryCount":(\d{1,9}),/u;
+
+function recalledMemoryCount(state: Readonly<Record<string, unknown>>): number | undefined {
+  if (state.status !== "completed") return undefined;
+  const digits = RECALL_COUNT.exec(contentText(state) ?? "")?.[1];
+  return digits === undefined ? undefined : Number(digits);
+}
+
+/** The native tools whose result is the diff they made. */
+const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "patch"]);
+
+/**
+ * A native file change's added and removed lines, counted on the whole diff the runtime reported:
+ * the row's preview keeps only the diff's ends, so the counts cannot come from it. Each hunk is read
+ * for exactly the old and new line counts its `@@ -a,b +c,d @@` header declares, so a file header
+ * (`--- a`, `+++ b`) after it is never taken for a changed line.
+ */
+function diffLineCounts(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+): Pick<ToolDetail, "addedLineCount" | "removedLineCount"> {
+  const diff = record(state.metadata)?.diff;
+  if (!FILE_CHANGE_TOOLS.has(name) || typeof diff !== "string") return {};
+  const hunk = { old: 0, new: 0, added: 0, removed: 0 };
+  for (const line of diff.split("\n")) {
+    if (hunk.old > 0 || hunk.new > 0) countHunkLine(line, hunk);
+    else openHunk(line, hunk);
+  }
+  return hunk.added + hunk.removed === 0
+    ? {}
+    : { addedLineCount: hunk.added, removedLineCount: hunk.removed };
+}
+
+interface HunkCount {
+  old: number;
+  new: number;
+  added: number;
+  removed: number;
+}
+
+const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u;
+
+function openHunk(line: string, hunk: HunkCount): void {
+  const header = HUNK_HEADER.exec(line);
+  if (header === null) return;
+  hunk.old = Number(header[1] ?? "1");
+  hunk.new = Number(header[2] ?? "1");
+}
+
+function countHunkLine(line: string, hunk: HunkCount): void {
+  if (line.startsWith("+")) {
+    hunk.added += 1;
+    hunk.new -= 1;
+  } else if (line.startsWith("-")) {
+    hunk.removed += 1;
+    hunk.old -= 1;
+  } else if (!line.startsWith("\\")) {
+    hunk.old -= 1;
+    hunk.new -= 1;
+  }
 }
 
 // Every call opens to what the model sent and what came back (#4586): a shell's command line, any

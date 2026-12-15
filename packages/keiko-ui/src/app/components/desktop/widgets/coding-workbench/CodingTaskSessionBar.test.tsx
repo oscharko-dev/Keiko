@@ -37,6 +37,7 @@ function session(): CodingTaskSession {
     visibleRun: false,
     pending: false,
     error: false,
+    handoff: "fresh",
     newTask: vi.fn(async () => undefined),
     finish: vi.fn(async () => undefined),
     retry: vi.fn(),

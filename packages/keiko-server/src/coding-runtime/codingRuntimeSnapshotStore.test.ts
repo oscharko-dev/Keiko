@@ -8,6 +8,7 @@ import { CODING_WORKBENCH_RUNTIME_FAILURE_CODES } from "@oscharko-dev/keiko-cont
 import {
   CODING_WORKBENCH_STOP_CAUSES,
   CODING_WORKBENCH_VERIFICATION_GAPS,
+  lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { CODING_WORKBENCH_OPERATOR_DECISIONS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { restoreV13SchemaFixture } from "../store/legacySchemaTestFixture.js";
@@ -470,6 +471,114 @@ describe("CodingRuntimeSnapshotStore", () => {
 });
 
 describe("CodingRuntimeSnapshotStore fail-closed validation", () => {
+  // R6 (#4698): the consent a run was admitted with survives the store and every transition.
+  it("keeps a run's frozen start selection through transitions", () => {
+    const s = store();
+    const startSelection = {
+      projectMemory: { enabled: false },
+      jiraPodId: null,
+      githubPodId: null,
+      knowledgeScopes: [],
+      connectorScopes: [],
+      mcpServers: ["docs"],
+    } as const;
+    s.create({ ...snapshot(), startSelection });
+    s.transition("run-1", { state: "running", revision: 2, updatedAt: at });
+
+    expect(s.get("run-1")?.startSelection).toEqual(startSelection);
+    expect(s.get("run-1")).not.toHaveProperty("startSelectionUnreadable");
+  });
+
+  // #4698 lab audit + review: the launch's granted mode and a Resume's narrowing survive the store,
+  // later transitions keep it, a widening write fails closed, and a row recorded before the mode
+  // was gets the narrowest mode.
+  it("keeps the mode a run was last allowed, narrowing only", () => {
+    const s = store();
+    s.create({ ...snapshot(), allowedMode: "supervised-coding" });
+    expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe("supervised-coding");
+    s.transition("run-1", {
+      state: "running",
+      revision: 2,
+      updatedAt: at,
+      allowedMode: "governed-assist",
+    });
+    s.transition("run-1", { state: "paused", revision: 3, updatedAt: at });
+    expect(s.get("run-1")?.allowedMode).toBe("governed-assist");
+    expect(() =>
+      s.transition("run-1", {
+        state: "running",
+        revision: 4,
+        updatedAt: at,
+        allowedMode: "autonomous-delivery",
+      }),
+    ).toThrow("coding run allowed mode can only narrow");
+    expect(s.get("run-1")).toMatchObject({ allowedMode: "governed-assist", revision: 3 });
+  });
+
+  it("caps a run recorded before its allowed mode at the narrowest mode", () => {
+    const s = store();
+    s.create({ ...snapshot(), requestedMode: "autonomous-delivery" });
+    expect(s.get("run-1")).not.toHaveProperty("allowedMode");
+    expect(lastAllowedCodingRunMode(s.get("run-1") ?? snapshot())).toBe("governed-assist");
+  });
+
+  // #4698 review: the configured MCP servers a run admitted (by name and digest) and the Jira Pod
+  // credential identity it bound are kept, and a record that no longer reads refuses the Retry
+  // instead of checking nothing.
+  it("keeps the admitted identities and marks an unreadable record", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const s = createCodingRuntimeSnapshotStore(db);
+    const identities = { mcpServers: { docs: "a".repeat(64) }, jiraPod: "b".repeat(64) };
+    s.create({ ...snapshot(), admittedIdentities: identities });
+    expect(s.get("run-1")?.admittedIdentities).toEqual(identities);
+    db.prepare("UPDATE coding_runtime_snapshots SET admitted_identities = ? WHERE run_id = ?").run(
+      '{"mcpServers":{}}',
+      "run-1",
+    );
+    expect(s.get("run-1")?.admittedIdentities).toEqual({ mcpServers: {} });
+    const digest = "a".repeat(64);
+    for (const stored of [
+      '{"docs":"' + digest + '"}',
+      '{"mcpServers":{"docs":"short"}}',
+      '{"mcpServers":["docs"]}',
+      '{"mcpServers":{"bad name!":"' + digest + '"}}',
+      '{"mcpServers":{},"jiraPod":"short"}',
+      '{"mcpServers":{},"jiraPod":null}',
+      '{"mcpServers":{},"extra":"' + digest + '"}',
+    ]) {
+      db.prepare(
+        "UPDATE coding_runtime_snapshots SET admitted_identities = ? WHERE run_id = ?",
+      ).run(stored, "run-1");
+      expect(s.get("run-1")).toMatchObject({ startSelectionUnreadable: true });
+      expect(s.get("run-1")).not.toHaveProperty("admittedIdentities");
+    }
+  });
+
+  it("keeps a row with an unreadable selection readable, marked so its Retry is refused", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const s = createCodingRuntimeSnapshotStore(db);
+    s.create({
+      ...snapshot(),
+      startSelection: {
+        projectMemory: { enabled: true },
+        jiraPodId: null,
+        githubPodId: null,
+        knowledgeScopes: [],
+        connectorScopes: [],
+        mcpServers: "all-enabled",
+      },
+    });
+    db.prepare(
+      "UPDATE coding_runtime_snapshots SET start_selection = ? WHERE run_id = 'run-1'",
+    ).run(JSON.stringify({ projectMemory: { enabled: true }, taskIntent: "smuggled" }));
+
+    expect(s.get("run-1")).toMatchObject({ runId: "run-1", startSelectionUnreadable: true });
+    expect(s.get("run-1")).not.toHaveProperty("startSelection");
+    expect(s.listAll().map((row) => row.runId)).toEqual(["run-1"]);
+  });
+
   // #2386 regression: "paused" is a persistable lifecycle state. The store's own state allowlist
   // silently rejected it (throw → opaque 400 at the route), so a green contract-level state
   // machine still could not pause a real run.
@@ -1084,6 +1193,43 @@ describe("stopCause persistence (schema v85)", () => {
       });
     }).toThrow("stopCause is only valid on a cancelled run");
     db.close();
+  });
+});
+
+// #4698 review: a run's fresh-session notice rides on its own row, so it outlives the process.
+describe("freshSessionReason persistence (schema v102)", () => {
+  it("keeps the reason across transitions and a new ledger view, and removes it with the run", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.forWorkbench(1).create(snapshot());
+    expect(ledger.freshSessionReason("run-1")).toBeUndefined();
+
+    ledger.forWorkbench(1).recordFreshSessionReason?.("run-1", "memory-changed");
+    ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
+
+    expect(createCodingRuntimeRunStore(db).freshSessionReason("run-1")).toBe("memory-changed");
+    ledger.delete("run-1");
+    expect(ledger.freshSessionReason("run-1")).toBeUndefined();
+  });
+
+  it("refuses a reason outside the closed set and a run that does not exist", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.create(snapshot());
+    expect(() => {
+      ledger.recordFreshSessionReason("run-1", "disabled" as never);
+    }).toThrow("invalid freshSessionReason");
+    expect(() => {
+      ledger.recordFreshSessionReason("run-missing", "runtime-changed");
+    }).toThrow("runtime snapshot was not found");
+    expect(() =>
+      db
+        .prepare("UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = ?")
+        .run("unknown", "run-1"),
+    ).toThrow(/CHECK constraint/u);
+    expect(ledger.freshSessionReason("run-1")).toBeUndefined();
   });
 });
 

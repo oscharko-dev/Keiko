@@ -81,7 +81,11 @@ export function MemoryEnablementControl(): ReactNode {
       </div>
     );
   }
-  const note = error ?? enablementMessage(state, t);
+  // Only a person who can switch memory reads what switching does; an operator note stands alone.
+  const note =
+    error ??
+    enablementMessage(state, t) ??
+    (state.person ? t("memoria.enablement.runningTasks") : undefined);
   return (
     <div className={styles.cmpSetting}>
       <div className="auto-text">

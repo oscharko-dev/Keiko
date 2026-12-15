@@ -27,7 +27,9 @@ export {
   type MemoryBudget,
   type MemoryContextBlock,
   type MemoryContextBlockEntry,
+  type MemoryValueVersion,
   type MemoryQueryPort,
+  type MemoryValidityView,
   type MemoryRetrievalRequest,
   type MemoryRetrievalResult,
   type OmittedMemory,
@@ -63,19 +65,27 @@ export {
 } from "./ranking.js";
 
 // ─── Diversity (MMR) ─────────────────────────────────────────────────────────
-export { cosineSimilarity, reorderByMmr, DEFAULT_MMR_LAMBDA, type MmrItem } from "./diversity.js";
+export {
+  cosineSimilarity,
+  reorderByMmr,
+  DEFAULT_MMR_LAMBDA,
+  type MmrItem,
+  type MmrSameFact,
+} from "./diversity.js";
 
 // ─── Context assembly ────────────────────────────────────────────────────────
 export {
   assembleContextBlock,
   estimateTokens,
   renderMemoryContextEntry,
+  isMemoryContextContinuationLine,
   TOKEN_PER_WORD_RATIO,
   type AssembleContextOptions,
 } from "./context.js";
 
 // ─── Top-level retrieval ─────────────────────────────────────────────────────
 export { retrieveMemoryContext } from "./retrieve.js";
+export { memorySourceSha256, memorySourceText } from "./source-digest.js";
 
 // ─── Standing profile (#4228) ────────────────────────────────────────────────
 export {
@@ -83,6 +93,7 @@ export {
   STANDING_PROFILE_TYPES,
   compareStandingProfileOrder,
   isStandingFact,
+  standingProfileIneligibility,
   standingProfileSuccession,
   standingProfileWithout,
   selectStandingProfile,

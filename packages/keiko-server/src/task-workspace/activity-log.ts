@@ -406,6 +406,7 @@ const TASK_WORKSPACE_ERROR_KINDS = {
 
 const RECONCILIATION_ERROR_KINDS = {
   healthy: "internal",
+  "run-owned": "conflict",
   missing: "unavailable",
   drifted: "target-mutated",
   locked: "conflict",

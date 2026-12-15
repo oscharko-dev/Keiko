@@ -51,43 +51,28 @@ function hasTable(database: DatabaseSync, name: string): boolean {
   );
 }
 
-function immediate(database: DatabaseSync, write: () => void): void {
+function immediate<Value>(database: DatabaseSync, write: () => Value): Value {
   database.exec("BEGIN IMMEDIATE");
   try {
-    write();
+    const result = write();
     database.exec("COMMIT");
+    return result;
   } catch (error) {
     database.exec("ROLLBACK");
     throw error;
   }
 }
 
-function writeLease(path: string, untilMs: number, onlyOwnHold: boolean): boolean {
+function withSchedulerDatabase<Value>(
+  path: string,
+  work: (database: DatabaseSync) => Value,
+): Value | undefined {
   // Opening a missing file would create an empty database: a run without one has no scheduler.
-  if (!existsSync(path)) return false;
+  if (!existsSync(path)) return undefined;
   const database = openWritable(path);
   try {
-    if (!hasTable(database, "kv") || !hasTable(database, AUTOMATION_TABLE)) return false;
-    const now = Date.now();
-    const value = JSON.stringify({ owner: SCHEDULER_HOLD_OWNER, until: untilMs });
-    immediate(database, () => {
-      if (onlyOwnHold) {
-        database
-          .prepare(
-            "UPDATE kv SET value = ?, time_updated = ? WHERE key = ? AND json_extract(value, '$.owner') = ?",
-          )
-          .run(value, now, SCHEDULER_LEASE_KEY, SCHEDULER_HOLD_OWNER);
-        return;
-      }
-      // Replaces any lease, the runtime's own included: its next claim then fails and it stops
-      // leading, because a lease of another owner that has not lapsed is never taken over.
-      database
-        .prepare(
-          "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, time_updated = excluded.time_updated",
-        )
-        .run(SCHEDULER_LEASE_KEY, value, now, now);
-    });
-    return true;
+    if (!hasTable(database, "kv") || !hasTable(database, AUTOMATION_TABLE)) return undefined;
+    return immediate(database, () => work(database));
   } finally {
     database.close();
   }
@@ -98,12 +83,49 @@ function writeLease(path: string, untilMs: number, onlyOwnHold: boolean): boolea
  * runtime version without automations); a database that cannot be written throws.
  */
 export function holdSchedulerLease(path: string): boolean {
-  return writeLease(path, HOLD_UNTIL_MS, false);
+  return (
+    withSchedulerDatabase(path, (database) => {
+      const now = Date.now();
+      const value = JSON.stringify({ owner: SCHEDULER_HOLD_OWNER, until: HOLD_UNTIL_MS });
+      // Replaces any lease, the runtime's own included: its next claim then fails and it stops
+      // leading, because a lease of another owner that has not lapsed is never taken over.
+      database
+        .prepare(
+          "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, time_updated = excluded.time_updated",
+        )
+        .run(SCHEDULER_LEASE_KEY, value, now, now);
+      return true;
+    }) ?? false
+  );
 }
 
-/** Lets Keiko's own lease lapse, so the runtime may take it at its next look. */
-export function releaseSchedulerLease(path: string): boolean {
-  return writeLease(path, 0, true);
+type SchedulerLeaseRelease = "released" | "still-held" | "unheld";
+const OWN_HOLD =
+  "key = ? AND json_extract(value, '$.owner') = ? AND json_extract(value, '$.until') = ?";
+const OWN_HOLD_VALUES = [SCHEDULER_LEASE_KEY, SCHEDULER_HOLD_OWNER, HOLD_UNTIL_MS] as const;
+
+/**
+ * Invokes the wake's fence only once SQLite has opened, locked and prepared the release.
+ * A zero-row write only proves an unstarted handoff when Keiko still holds the lease.
+ */
+export function releaseSchedulerLease(
+  path: string,
+  beforeWrite?: () => void,
+): SchedulerLeaseRelease {
+  return (
+    withSchedulerDatabase(path, (database) => {
+      const value = JSON.stringify({ owner: SCHEDULER_HOLD_OWNER, until: 0 });
+      const now = Date.now();
+      const update = database.prepare(
+        `UPDATE kv SET value = ?, time_updated = ? WHERE ${OWN_HOLD}`,
+      );
+      beforeWrite?.();
+      const { changes } = update.run(value, now, ...OWN_HOLD_VALUES);
+      if (Number(changes) === 1) return "released";
+      const held = database.prepare(`SELECT 1 FROM kv WHERE ${OWN_HOLD}`).get(...OWN_HOLD_VALUES);
+      return held === undefined ? "unheld" : "still-held";
+    }) ?? "unheld"
+  );
 }
 
 /** A fork never inherits its source task's automations: they wake the source, not the fork. */
@@ -112,11 +134,9 @@ export function removeInheritedSchedules(path: string): number {
   const database = openWritable(path);
   try {
     if (!hasTable(database, AUTOMATION_TABLE)) return 0;
-    let removed = 0;
-    immediate(database, () => {
-      removed = Number(database.prepare(`DELETE FROM ${AUTOMATION_TABLE}`).run().changes);
-    });
-    return removed;
+    return immediate(database, () =>
+      Number(database.prepare(`DELETE FROM ${AUTOMATION_TABLE}`).run().changes),
+    );
   } finally {
     database.close();
   }

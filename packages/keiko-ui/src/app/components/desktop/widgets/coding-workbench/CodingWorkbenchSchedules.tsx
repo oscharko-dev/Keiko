@@ -1,4 +1,6 @@
 "use client";
+import { formatDate } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   CodingWorkbenchSchedule,
@@ -46,6 +48,7 @@ export function CodingWorkbenchSchedules({
   readonly runActive: boolean;
   readonly onWakeMayHaveRun?: (() => Promise<boolean>) | undefined;
 }): ReactNode {
+  const locale = useLocale();
   const t = useCodingWorkbenchTranslate();
   const { schedules, failed, waiting, busy, act } = useTaskSchedules(
     taskId,
@@ -62,7 +65,7 @@ export function CodingWorkbenchSchedules({
       <ul>
         {schedules.map((schedule) => (
           <li key={schedule.id}>
-            <span>{scheduleSummary(schedule, t)}</span>
+            <span>{scheduleSummary(schedule, t, locale)}</span>
             <ScheduleActions
               schedule={schedule}
               label={scheduleLabel(schedule, t)}
@@ -405,7 +408,11 @@ function scheduleLabel(schedule: CodingWorkbenchSchedule, t: CodingWorkbenchTran
   return schedule.name ?? schedule.cadenceText ?? t("codingWorkbench.schedules.unnamed");
 }
 
-function scheduleSummary(schedule: CodingWorkbenchSchedule, t: CodingWorkbenchTranslate): string {
+function scheduleSummary(
+  schedule: CodingWorkbenchSchedule,
+  t: CodingWorkbenchTranslate,
+  locale: string,
+): string {
   const label = scheduleLabel(schedule, t);
   if (schedule.status === "paused") return t("codingWorkbench.schedules.paused", { label });
   if (schedule.status === "done") return t("codingWorkbench.schedules.done", { label });
@@ -418,6 +425,6 @@ function scheduleSummary(schedule: CodingWorkbenchSchedule, t: CodingWorkbenchTr
     return t("codingWorkbench.schedules.dueNow", { label });
   return t("codingWorkbench.schedules.next", {
     label,
-    time: new Date(schedule.dueAt).toLocaleString(),
+    time: formatDate(schedule.dueAt, locale),
   });
 }

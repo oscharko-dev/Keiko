@@ -2,6 +2,7 @@ import type {
   CodingWorkbenchMcpAuthorizationStart,
   CodingWorkbenchMcpAuthorizationState,
   CodingWorkbenchMcpServer,
+  CodingWorkbenchRunMemoriesUsed,
   CodingWorkbenchRuntimePendingApprovalReview,
   CodingWorkbenchRuntimePendingResearch,
   CodingWorkbenchRuntimeResearchGrant,
@@ -120,6 +121,8 @@ export interface CodingRunOperations {
     proposalId: string,
     snapshotDigest: string,
   ) => RunRead<PrDescriptionDraftPreview | undefined>;
+  /** The memories the run used, read now within its own scopes (MemoriaViva in the Workbench). */
+  readonly memoriesUsed: (runId: string) => RunRead<CodingWorkbenchRunMemoriesUsed>;
 }
 
 /** Run replay and live events use the same cursor contract at every host location. */
@@ -144,6 +147,8 @@ interface RetainedCodingRunOperationsInput {
   readonly records: CodingRetainedRunRecords;
   readonly retry: CodingRunOperations["retry"];
   readonly purge?: ((runId: string) => void) | undefined;
+  /** The shared run-memory ledger outlives the actor, so a retained run still lists its memories. */
+  readonly memoriesUsed?: ((runId: string) => CodingWorkbenchRunMemoriesUsed) | undefined;
 }
 
 const ACTOR_REQUIRED = { ok: false, failureCode: "invalid-intent" } as const;
@@ -151,6 +156,11 @@ const unavailableRunMutation = (): Promise<typeof ACTOR_REQUIRED> =>
   Promise.resolve(ACTOR_REQUIRED);
 const noActorRead = (): Promise<undefined> => Promise.resolve(undefined);
 const noActorProjection = (): undefined => undefined;
+const NO_MEMORIES_USED: CodingWorkbenchRunMemoriesUsed = {
+  memories: [],
+  partial: false,
+  unavailable: false,
+};
 
 const unavailableWithoutActor = {
   start: (): Promise<CodingRuntimeStartResult> =>
@@ -180,6 +190,17 @@ const unavailableWithoutActor = {
   pendingApprovalReview: noActorProjection,
 } satisfies Partial<CodingRunOperations>;
 
+/** A retained run's memories, from the shared ledger; nothing for another run or without one. */
+function retainedMemoriesUsed(
+  recordFor: (runId: string) => CodingRuntimeSnapshot | undefined,
+  memoriesUsed: RetainedCodingRunOperationsInput["memoriesUsed"],
+): CodingRunOperations["memoriesUsed"] {
+  return (runId): CodingWorkbenchRunMemoriesUsed =>
+    recordFor(runId) === undefined || memoriesUsed === undefined
+      ? NO_MEMORIES_USED
+      : memoriesUsed(runId);
+}
+
 /** The exact durable run remains readable after its actor retires. Live operations stay closed. */
 export function retainedCodingRunOperations({
   runId,
@@ -187,6 +208,7 @@ export function retainedCodingRunOperations({
   records,
   retry,
   purge,
+  memoriesUsed,
 }: RetainedCodingRunOperationsInput): CodingRunOperations {
   const recordFor = (requestedId: string): CodingRuntimeSnapshot | undefined => {
     const record = requestedId === runId ? read() : undefined;
@@ -225,6 +247,7 @@ export function retainedCodingRunOperations({
         ? undefined
         : records.reviewDescriptionDraft(record, proposalId, snapshotDigest);
     },
+    memoriesUsed: retainedMemoriesUsed(recordFor, memoriesUsed),
     stop: end("stop"),
     takeover: end("takeover"),
   };
@@ -247,7 +270,8 @@ type SynchronousRunOperations =
   | "researchGrant"
   | "approvedSkills"
   | "pendingApprovalReview"
-  | "reviewDescriptionDraft";
+  | "reviewDescriptionDraft"
+  | "memoriesUsed";
 
 /** Synchronous local reads and Workbench selection, history and maintenance operations. */
 export type CodingWorkbenchRuntimeControl = Omit<CodingRunOperations, SynchronousRunOperations> &

@@ -156,6 +156,7 @@ function baseInput(
     runId: RUN,
     changeSignal: null,
     bindingPending: false,
+    runRoot: ROOT,
     ...overrides,
   };
 }
@@ -349,6 +350,19 @@ describe("useCodingWorkbenchChanges", () => {
     expect(view.result.current.status).toBe("binding-lost");
     expect(view.result.current.files).toHaveLength(0);
     expect(view.result.current.diff).toBeNull();
+  });
+
+  // #4698 review: a recovered run whose own workspace is not yet identified used to arm from the
+  // live root, so the run's Changes showed the workspace the person had selected since.
+  it("reads nothing for a run whose own root is unresolved, whatever the live root", async () => {
+    const stub = client();
+    const view = renderHook(
+      (input: UseCodingWorkbenchChangesInput) => useCodingWorkbenchChanges(input),
+      { initialProps: { ...baseInput({ root: "/managed/other", runRoot: null }), client: stub } },
+    );
+    await flush();
+    expect(stub.getStatus).not.toHaveBeenCalled();
+    expect(view.result.current.files).toHaveLength(0);
   });
 
   it("switches to error status and blanks state when the refresh fetch rejects", async () => {

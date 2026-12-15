@@ -1,29 +1,48 @@
 import { NATIVE_SESSION_ANCESTRY_MAX_DEPTH } from "./opencodeNativeSessionTree.js";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
+
 import {
+  blockedWakeMayRetry,
   createCodingSessionContinuity,
+  freshSessionNotice,
   type CodingSessionContinuity,
   type ContinuityIntent,
   type ContinuityOutcome,
+  type RetainedMemoryProvenance,
+  type RetainedMemoryUse,
+  type SessionMemoryContinuity,
 } from "./codingSessionContinuity.js";
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { releaseSchedulerLease } from "./opencodeScheduleLease.js";
 import {
   bindContinuedSession,
   retainSettledRun,
+  runtimeDatabasePath,
+  ScheduledWakeBlockedError,
   seedContinuation,
   SESSION_MOVE_ARRIVAL_TIMEOUT_MS,
   withoutBaseline,
   type ContinuationClient,
   type RunContinuation,
   type SessionContinuationContext,
+  type SettledContinuedRun,
 } from "./opencodeSessionContinuation.js";
 import {
   createRetainedSessionStore,
@@ -75,6 +94,7 @@ function fakeStore(
         databaseBytes: 2048,
         messageCount: 9,
         ageMs: 4000,
+        memoryProvenance: { memories: [], complete: true },
       };
       if (result instanceof Error) throw result;
       return result;
@@ -290,6 +310,7 @@ describe("seeding a run's database from a task's retained entry", () => {
           messageCount: 9,
           ageMs: 4000,
           sourceDirectory: source.directory,
+          memoryProvenance: { memories: [], complete: true },
         },
       },
     });
@@ -383,6 +404,255 @@ describe("seeding a run's database from a task's retained entry", () => {
     expect(seedContinuation(elsewhere.context, location(refusedRoot))).toBeUndefined();
     expect(elsewhere.outcomes).toEqual([{ kind: "fresh", reason: "workspace-changed" }]);
     expect(lines(elsewhere)).toMatchObject([{ outcome: "refused", reason: "workspace-changed" }]);
+  });
+});
+
+const USED: RetainedMemoryUse = { memoryId: "mem-1", bodySha256: "a".repeat(64) };
+const WORKSPACE_SCOPE: MemoryScope = { kind: "workspace", workspaceId: "workspace-1" as never };
+
+interface MemoryFake {
+  readonly memory: SessionMemoryContinuity;
+  readonly asked: { memories: readonly RetainedMemoryUse[]; scopes: readonly MemoryScope[] }[];
+  readonly inherited: {
+    runId: string;
+    provenance: RetainedMemoryProvenance;
+    certainty: "certain" | "possible" | undefined;
+  }[];
+}
+
+function memoryFake(
+  holds: boolean,
+  provenance: RetainedMemoryProvenance = { memories: [], complete: true },
+): MemoryFake {
+  const asked: MemoryFake["asked"] = [];
+  const inherited: MemoryFake["inherited"] = [];
+  return {
+    asked,
+    inherited,
+    memory: {
+      heldByLiveRun: (): undefined => undefined,
+      provenanceOf: () => provenance,
+      inherit: (runId, _scopes, held, certainty): void => {
+        inherited.push({ runId, provenance: held, certainty });
+      },
+      holds: (memories, scopes): boolean => {
+        asked.push({ memories, scopes });
+        return holds;
+      },
+    },
+  };
+}
+
+/** A resume whose retained copy holds the given memory text, seeded into a real run root. */
+/** `memoryResume` for a seeding that throws: the harness and run root are assigned first. */
+function memoryResumeHarness(
+  provenance: RetainedMemoryProvenance | undefined,
+  fake: MemoryFake | undefined,
+  scopes: readonly MemoryScope[],
+  intent: ContinuityIntent,
+): { h: Harness; runRoot: string } {
+  const h = harness({
+    results: {
+      checkout: {
+        ok: true,
+        sessionId: SESSION,
+        databaseBytes: 2048,
+        messageCount: 9,
+        ageMs: 4000,
+        ...(provenance === undefined ? {} : { memoryProvenance: provenance }),
+      },
+    },
+  });
+  if (fake !== undefined) h.service.useMemory(fake.memory);
+  h.service.declare(RUN, intent);
+  const runRoot = tempRoot();
+  mkdirSync(join(runRoot, "state"), { recursive: true });
+  realisticDatabase(join(runRoot, "state", "opencode.db"));
+  blockedSeedings.push({ h, runRoot });
+  seedContinuation({ ...h.context, memoryScopes: scopes }, location(runRoot));
+  return { h, runRoot };
+}
+
+const blockedSeedings: { h: Harness; runRoot: string }[] = [];
+
+function memoryResume(
+  provenance: RetainedMemoryProvenance | undefined,
+  fake: MemoryFake | undefined,
+  scopes: readonly MemoryScope[],
+  intent: ContinuityIntent = RESUME,
+): { h: Harness; runRoot: string; result: ReturnType<typeof seedContinuation> } {
+  const h = harness({
+    results: {
+      checkout: {
+        ok: true,
+        sessionId: SESSION,
+        databaseBytes: 2048,
+        messageCount: 9,
+        ageMs: 4000,
+        ...(provenance === undefined ? {} : { memoryProvenance: provenance }),
+      },
+    },
+  });
+  if (fake !== undefined) h.service.useMemory(fake.memory);
+  h.service.declare(RUN, intent);
+  const runRoot = tempRoot();
+  mkdirSync(join(runRoot, "state"), { recursive: true });
+  realisticDatabase(join(runRoot, "state", "opencode.db"));
+  const result = seedContinuation({ ...h.context, memoryScopes: scopes }, location(runRoot));
+  return { h, runRoot, result };
+}
+
+describe("continuing a retained session only while its memory text still holds", () => {
+  const holding = { memories: [USED], complete: true };
+
+  it.each([
+    ["resume", RESUME, "certain"],
+    ["fork", { kind: "fork", sourceTaskId: "source-task", boundary: { kind: "end" } }, "possible"],
+  ] as const)(
+    "a %s continues while every memory the session holds still reads unchanged in this run's scopes",
+    (_case, intent, certainty) => {
+      const fake = memoryFake(true);
+      const { h, runRoot, result } = memoryResume(holding, fake, [WORKSPACE_SCOPE], intent);
+
+      expect(result).toMatchObject({ sessionId: SESSION });
+      expect(fake.asked).toEqual([{ memories: [USED], scopes: [WORKSPACE_SCOPE] }]);
+      // The continued session holds that text from the run's start: Memory names it as the run's own.
+      // A fork may cut the source before a memory was read, so it holds that text only possibly.
+      expect(fake.inherited).toEqual([{ runId: location().runId, provenance: holding, certainty }]);
+      expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(true);
+      expect(lines(h)).toEqual([]);
+    },
+  );
+
+  it("continues a session that never held memory text, even with Memory off for this run", () => {
+    const fake = memoryFake(false);
+    const { result } = memoryResume({ memories: [], complete: true }, fake, []);
+
+    expect(result).toMatchObject({ sessionId: SESSION });
+    expect(fake.asked).toEqual([]);
+  });
+
+  it.each([
+    ["a forgotten or changed memory", memoryFake(false), [WORKSPACE_SCOPE]],
+    ["Memory switched off for this run", memoryFake(true), []],
+    ["a server without a memory vault", undefined, [WORKSPACE_SCOPE]],
+  ] as const)("starts fresh after %s and says so", (_case, fake, scopes) => {
+    const { h, runRoot, result } = memoryResume(holding, fake, scopes);
+
+    expect(result).toBeUndefined();
+    expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
+    expect(fake?.inherited ?? []).toEqual([]);
+    expect(h.outcomes).toEqual([{ kind: "fresh", reason: "memory-withdrawn" }]);
+    expect(lines(h)).toMatchObject([
+      { action: "resume", outcome: "fresh", reason: "memory-withdrawn" },
+    ]);
+    expect(JSON.stringify(h.log.events)).not.toContain(USED.memoryId);
+  });
+
+  it.each([
+    ["an entry retained before provenance existed", undefined],
+    ["an entry whose provenance is incomplete", { memories: [USED], complete: false }],
+  ] as const)("starts fresh for %s, since its memory text cannot be named", (_case, provenance) => {
+    const fake = memoryFake(true);
+    const { h, runRoot, result } = memoryResume(provenance, fake, [WORKSPACE_SCOPE]);
+
+    expect(result).toBeUndefined();
+    expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
+    expect(fake.asked).toEqual([]);
+    expect(h.outcomes).toEqual([{ kind: "fresh", reason: "memory-provenance-unknown" }]);
+  });
+
+  // #4698 review: a wake posts no prompt and needs the session's schedules, so it never starts fresh.
+  it("blocks a scheduled wake whose session holds memory it may not have, and keeps the entry", () => {
+    const fake = memoryFake(true);
+    const wake: ContinuityIntent = { kind: "resume", taskId: TASK, scheduled: true };
+    expect(() => memoryResumeHarness(holding, fake, [], wake)).toThrow(ScheduledWakeBlockedError);
+    const seeded = blockedSeedings.at(-1);
+    if (seeded === undefined) throw new Error("expected the seeding");
+    const { h, runRoot } = seeded;
+
+    expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
+    expect(fake.inherited).toEqual([]);
+    expect(h.outcomes).toEqual([{ kind: "blocked", reason: "memory-withdrawn" }]);
+    expect(lines(h)).toMatchObject([
+      { action: "resume", outcome: "blocked", reason: "memory-withdrawn", level: "warn" },
+    ]);
+    expect(h.calls.removed).toEqual([]);
+
+    // Should the run ever settle, its retention leaves the task's entry and schedules as they were.
+    retainSettledRun(
+      h.context,
+      { runId: RUN, runRoot, workspaceRoot: WORKSPACE, sessionId: undefined },
+      "failed",
+    );
+    expect(h.calls.removed).toEqual([]);
+    expect(h.calls.retains).toEqual([]);
+    expect(lines(h).at(-1)).toMatchObject({ outcome: "skipped", reason: "wake-blocked" });
+  });
+
+  it("blocks a scheduled wake for a refused entry too, and resumes one that may continue", () => {
+    const refused = harness({
+      results: { checkout: { ok: false, reason: "version-changed", removed: false } },
+    });
+    refused.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+    expect(() => seedContinuation(refused.context, location())).toThrow(ScheduledWakeBlockedError);
+    expect(refused.outcomes).toEqual([{ kind: "blocked", reason: "version-changed" }]);
+
+    const { result } = memoryResume({ memories: [], complete: true }, memoryFake(false), [], {
+      kind: "resume",
+      taskId: TASK,
+      scheduled: true,
+    });
+    expect(result).toMatchObject({ sessionId: SESSION });
+  });
+
+  // #4698 review: a locked database or a full disk may pass, so a wake whose copy failed is a
+  // missed start (the schedule's backoff decides), never a fresh run and never a session the person
+  // has to look at. The entry stays either way.
+  it("blocks a scheduled wake whose copy failed as a failed start, and keeps the entry", () => {
+    const h = harness({ results: { checkout: new Error("SQLITE_BUSY: database is locked") } });
+    h.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+
+    expect(() => seedContinuation(h.context, location())).toThrow(ScheduledWakeBlockedError);
+
+    expect(h.outcomes).toEqual([{ kind: "blocked", reason: "copy-failed" }]);
+    expect(lines(h)).toMatchObject([
+      { action: "resume", outcome: "failed", reason: "copy-failed", level: "warn" },
+    ]);
+    expect(h.calls.removed).toEqual([]);
+    expect(blockedWakeMayRetry("copy-failed")).toBe(true);
+    for (const reason of ["memory-withdrawn", "version-changed", "integrity-failed"] as const)
+      expect(blockedWakeMayRetry(reason)).toBe(false);
+  });
+
+  it("retains the memory text Memory names for the run, inherited and received alike", () => {
+    const received: RetainedMemoryUse = { memoryId: "mem-2", bodySha256: "b".repeat(64) };
+    const h = harness();
+    h.service.useMemory(memoryFake(true, { memories: [USED, received], complete: true }).memory);
+
+    retainSettledRun(
+      h.context,
+      { runId: RUN, runRoot: "/run/root", workspaceRoot: WORKSPACE, sessionId: SESSION },
+      "succeeded",
+    );
+
+    expect(h.calls.retains[0]?.memoryProvenance).toEqual({
+      memories: [USED, received],
+      complete: true,
+    });
+  });
+
+  it("retains an unknown provenance when either side cannot name its memory text", () => {
+    const h = harness();
+    h.service.useMemory(memoryFake(true, { memories: [], complete: false }).memory);
+
+    retainSettledRun(
+      h.context,
+      { runId: RUN, runRoot: "/run/root", workspaceRoot: WORKSPACE, sessionId: SESSION },
+      "succeeded",
+    );
+
+    expect(h.calls.retains[0]?.memoryProvenance).toMatchObject({ complete: false });
   });
 });
 
@@ -1030,6 +1300,74 @@ describe("keeping the earlier runs' messages out of a continued session's histor
   });
 });
 
+interface ReleasedWakeFixture {
+  readonly root: string;
+  readonly storeRoot: string;
+  readonly h: Harness;
+  readonly run: SettledContinuedRun;
+  readonly fencedDatabase: string;
+  readonly previousDatabase: Buffer;
+  readonly protectPath: ReturnType<typeof vi.fn<(path: string) => void>>;
+}
+
+function prepareReleasedWake(): ReleasedWakeFixture {
+  const root = tempRoot();
+  const storeRoot = join(root, "retained");
+  const protectPath = vi.fn<(path: string) => void>();
+  const store = createRetainedSessionStore({ root: storeRoot, protectPrivatePath: protectPath });
+  const retained = harness({ store, taskOfRun: () => TASK });
+  const originalRoot = join(root, "original");
+  mkdirSync(join(originalRoot, "state"), { recursive: true });
+  const originalDatabase = runtimeDatabasePath(originalRoot);
+  realisticDatabase(originalDatabase);
+  const original = new DatabaseSync(originalDatabase);
+  try {
+    original
+      .prepare(
+        "INSERT INTO automation (id, session_id, status, trigger, action, run_count) VALUES ('aut_previous', ?, 'active', ?, ?, 0)",
+      )
+      .run(
+        SESSION,
+        JSON.stringify({ type: "at", at: 1 }),
+        JSON.stringify({ type: "prompt", prompt: "Check task", to: { session: SESSION } }),
+      );
+  } finally {
+    original.close();
+  }
+  retainSettledRun(
+    retained.context,
+    { ...location(originalRoot), runId: "run-before-wake", sessionId: SESSION },
+    "succeeded",
+  );
+  expect(lines(retained)).toMatchObject([{ outcome: "retained" }]);
+  const previousDatabase = readFileSync(join(storeRoot, retainedSessionKey(TASK), "opencode.db"));
+  const h = harness({ store });
+  const runRoot = join(root, "wake");
+  mkdirSync(join(runRoot, "state"), { recursive: true });
+  const intent: ContinuityIntent = { kind: "resume", taskId: TASK, scheduled: true };
+  h.service.declare(RUN, intent);
+  const checkout = seedContinuation(h.context, location(runRoot));
+  if (checkout?.fenceWakePredecessor === undefined) throw new Error("Missing Wake predecessor");
+  const predecessor = checkout.fenceWakePredecessor();
+  expect(releaseSchedulerLease(runtimeDatabasePath(runRoot))).toBe("released");
+  const [fencedName] = readdirSync(storeRoot);
+  if (fencedName === undefined) throw new Error("Missing fenced predecessor");
+  return {
+    root,
+    storeRoot,
+    h,
+    protectPath,
+    previousDatabase,
+    fencedDatabase: join(storeRoot, fencedName, "opencode.db"),
+    run: {
+      ...location(runRoot),
+      sessionId: checkout.sessionId,
+      continuationIntent: intent,
+      scheduledWakeHandoff: { disposition: "released", predecessor },
+    },
+  };
+}
+
 describe("retaining a settled run", () => {
   const run = {
     runId: RUN,
@@ -1037,6 +1375,110 @@ describe("retaining a settled run", () => {
     workspaceRoot: WORKSPACE,
     sessionId: SESSION as string | undefined,
   };
+
+  it("keeps the predecessor fenced and skips retention after an uncertain handoff", () => {
+    const h = harness();
+    retainSettledRun(
+      h.context,
+      {
+        ...run,
+        scheduledWakeHandoff: {
+          disposition: "uncertain",
+          predecessor: { scheduleModes: undefined, restore: (): void => undefined },
+        },
+      },
+      "failed",
+    );
+
+    expect(h.calls.retains).toEqual([]);
+    expect(h.calls.removed).toEqual([]);
+    expect(lines(h)).toMatchObject([
+      { action: "retain", outcome: "refused", reason: "wake-handoff-uncertain" },
+    ]);
+  });
+
+  it.each([
+    { failure: "audit", terminalStatus: "succeeded", outcome: "refused", reason: "schema-unknown" },
+    { failure: "staging", terminalStatus: "failed", outcome: "failed", reason: "copy-failed" },
+    {
+      failure: "unsettled run",
+      terminalStatus: undefined,
+      outcome: "skipped",
+      reason: "not-succeeded",
+    },
+  ] as const)(
+    "keeps the fenced predecessor after a released wake with no successor ($failure)",
+    ({ failure, terminalStatus, outcome, reason }) => {
+      const fixture = prepareReleasedWake();
+      if (failure === "audit") {
+        const database = new DatabaseSync(runtimeDatabasePath(fixture.run.runRoot));
+        try {
+          database.exec("CREATE TABLE unattributed_wake_state (state)");
+        } finally {
+          database.close();
+        }
+      }
+      if (failure === "staging") {
+        fixture.protectPath.mockImplementationOnce((path): never => {
+          expect(path).toContain(".staging-");
+          throw new Error("test staging write failure");
+        });
+      }
+      retainSettledRun(fixture.h.context, fixture.run, terminalStatus);
+      expect(lines(fixture.h).at(-1)).toMatchObject({ action: "retain", outcome, reason });
+
+      rmSync(fixture.run.runRoot, { recursive: true, force: true });
+      const reopened = createRetainedSessionStore({ root: fixture.storeRoot });
+      expect(reopened.prune().entryCount).toBe(1);
+      expect(readFileSync(fixture.fencedDatabase)).toEqual(fixture.previousDatabase);
+      expect(reopened.listTaskIds()).toEqual([]);
+      expect(reopened.readEntry(TASK, () => SESSION)).toBeUndefined();
+      expect(reopened.editEntry(TASK, () => undefined)).toEqual({
+        ok: false,
+        reason: "no-retained-state",
+      });
+      const restart = harness({ store: reopened });
+      const successorRoot = join(fixture.root, "successor");
+      mkdirSync(join(successorRoot, "state"), { recursive: true });
+      restart.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+      expect(() => seedContinuation(restart.context, location(successorRoot))).toThrow(
+        ScheduledWakeBlockedError,
+      );
+
+      realisticDatabase(runtimeDatabasePath(successorRoot));
+      const replacement = harness({ store: reopened, taskOfRun: () => TASK });
+      const successorRunId = "run-after-wake";
+      retainSettledRun(
+        replacement.context,
+        { ...location(successorRoot), runId: successorRunId, sessionId: SESSION },
+        "succeeded",
+      );
+      expect(lines(replacement)).toMatchObject([{ action: "retain", outcome: "retained" }]);
+      expect(reopened.listTaskIds()).toEqual([TASK]);
+      expect(readFileSync(fixture.fencedDatabase)).toEqual(fixture.previousDatabase);
+      expect(reopened.readEntry(TASK, (_, manifest) => manifest.retainedByRunId)).toBe(
+        successorRunId,
+      );
+    },
+  );
+
+  it.each(["aside", "canonical"] as const)(
+    "replaces the exact %s fence after a released Wake retains its checked-out session",
+    (layout) => {
+      const fixture = prepareReleasedWake();
+      const canonical = join(fixture.storeRoot, retainedSessionKey(TASK));
+      if (layout === "canonical") renameSync(dirname(fixture.fencedDatabase), canonical);
+      retainSettledRun(fixture.h.context, fixture.run, "succeeded");
+
+      expect(lines(fixture.h)).toMatchObject([{ action: "retain", outcome: "retained" }]);
+      const reopened = createRetainedSessionStore({ root: fixture.storeRoot });
+      const entryCount = process.platform === "win32" ? 2 : 1;
+      expect(reopened.prune().entryCount).toBe(entryCount);
+      expect(readdirSync(fixture.storeRoot)).toHaveLength(entryCount);
+      expect(reopened.listTaskIds()).toEqual([TASK]);
+      expect(reopened.readEntry(TASK, (_, manifest) => manifest.retainedByRunId)).toBe(RUN);
+    },
+  );
 
   it.each(["succeeded", "failed", "cancelled"] as const)(
     "audits and retains a reaped run that ended %s, recording counts only",
@@ -1057,6 +1499,7 @@ describe("retaining a settled run", () => {
           directory: WORKSPACE,
           sourceDatabase: join("/run/root", "state", "opencode.db"),
           retainedByRunId: RUN,
+          memoryProvenance: { memories: [], complete: true },
         },
       ]);
       expect(h.calls.removed).toEqual([]);
@@ -1234,4 +1677,16 @@ describe("provider continuation and native history", () => {
       });
     },
   );
+
+  // #4698 review: retention switched off is the configuration's choice and stays quiet, even for a
+  // model profile whose reasoning history cannot be replayed.
+  it("names retention switched off before the model profile's limitation", () => {
+    const h = harness({ store: null });
+    h.service.declare(RUN, RESUME);
+    expect(
+      seedContinuation({ ...h.context, freshReasoningHistory: true }, location()),
+    ).toBeUndefined();
+    expect(h.service.outcome(RUN)).toEqual({ kind: "fresh", reason: "disabled" });
+    expect(freshSessionNotice(h.service.outcome(RUN))).toBeUndefined();
+  });
 });

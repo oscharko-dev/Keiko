@@ -104,6 +104,18 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Aufgabe konnte nicht importiert werden. Bitte erneut versuchen.",
   "codingWorkbench.history.completedNotice":
     "Diese Aufgabe ist abgeschlossen. Deine nächste Nachricht öffnet sie wieder und setzt diesen Verlauf fort.",
+  "codingWorkbench.runContext.freshSession.previous-session-not-kept":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht behalten wurde. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.runtime-changed":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich Coding-Laufzeit oder Modell seit dem vorherigen Lauf geändert haben. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.workspace-changed":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich der Arbeitsbereich seit dem vorherigen Lauf geändert hat. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.previous-session-unusable":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht wieder geöffnet werden konnte. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.memory-changed":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil eine Erinnerung der vorherigen Sitzung vergessen, geändert oder in diesem Lauf nicht genutzt wird. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.model-keeps-no-history":
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich das Denken des gewählten Modells nicht in eine fortgesetzte Sitzung mitnehmen lässt. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
   "codingWorkbench.history.importedNotice":
     "„{title}“ wurde aus einer Datei importiert. Deine nächste Nachricht setzt sie als neue Aufgabe fort, die diesen Verlauf behält und „{title}“ nicht verändert.",
   "codingWorkbench.history.finish": "Aufgabe abschließen",
@@ -508,17 +520,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Agent analysiert und erstellt einen Plan, ohne Arbeitsbereichsdateien zu ändern.",
   "codingWorkbench.composer.agent.custom.description":
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
-  "codingWorkbench.composer.projectMemory.label": "MemoriaViva",
-  "codingWorkbench.composer.projectMemory.help":
-    "MemoriaViva verwendet in der Coding Workbench ausschließlich das aktive Projekt-Memory.",
-  "codingWorkbench.composer.projectMemory.help.enabled":
-    "Projekt-Memory ist für den nächsten Coding-Lauf aktiv.",
-  "codingWorkbench.composer.projectMemory.help.disabled":
-    "Projekt-Memory ist für den nächsten Coding-Lauf ausgeschaltet.",
-  "codingWorkbench.composer.projectMemory.enable": "Projekt-Memory für diesen Lauf einschalten",
-  "codingWorkbench.composer.projectMemory.disable": "Projekt-Memory für diesen Lauf ausschalten",
   "codingWorkbench.composer.help":
     "Pausiere den Lauf, um die Rückfrage zu senden. Für diesen Lauf ist keine Warteschlange verfügbar.",
+  "codingWorkbench.composer.taskSeedWaiting":
+    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Es zeigt noch einen Lauf; drücke „Neue Aufgabe“, um die Aufgabe in das Eingabefeld zu übernehmen.",
+  "codingWorkbench.composer.taskSeedUnread":
+    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Sie kommt in das Eingabefeld, sobald dieses Fenster seinen Coding-Lauf lesen konnte; beim Zurückkehren zu diesem Fenster wird er erneut gelesen.",
   "codingWorkbench.composer.activeRunElsewhere":
     "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",
   "codingWorkbench.composer.workspaceMismatch":
@@ -597,11 +604,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeAction": "Repository entfernen…",
   "codingWorkbench.repository.removeTitle": "{name} aus Keiko entfernen?",
   "codingWorkbench.repository.removeBody":
-    "Keiko vergisst dieses Repository und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+    "Keiko nimmt dieses Repository aus seiner Liste und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeWithTasksBody":
     "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus der Coding History gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeUnavailableNote":
     "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst. Hast du den Ordner verschoben, füge ihn mit „Ordner öffnen…“ an seinem neuen Ort hinzu: Seine Chats bleiben bei diesem Eintrag, und beim Entfernen des Eintrags werden sie endgültig gelöscht.",
+  "codingWorkbench.repository.removeMemoryNote":
+    "Was Keiko sich zu diesem Repository gemerkt hat, bleibt gespeichert. Fügst du den Ordner später vom selben Ort wieder hinzu, nutzt Keiko es wieder.",
   "codingWorkbench.repository.removeConfirm": "Entfernen",
   "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
   "codingWorkbench.repository.removeWithTasksCheck": "Auch seine Coding-Aufgaben endgültig löschen",
@@ -856,6 +865,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diffWindow.notice":
     "Dieses Diff ist groß: {rows} Zeilen in {files} Dateien, insgesamt {size}. Es wird jeweils nur eine Datei mit bis zu {page} ihrer Zeilen angezeigt, nichts wird ausgelassen. Wähle eine Datei oder eine Seite, um den Rest zu lesen.",
   "codingWorkbench.diffWindow.files": "Dateien in diesem Diff",
+  "codingWorkbench.diff.openInEditor": "{path} im Editor öffnen",
   "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} Zeilen",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binärdatei",
   "codingWorkbench.diffWindow.position":
@@ -1423,8 +1433,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.cancelRetry": "Wiederholung abbrechen",
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
+  "codingWorkbench.recovery.retryUnavailable":
+    "Dieser Lauf lässt sich nicht erneut versuchen: Keiko kann nicht mehr lesen, womit er gestartet wurde. Starte stattdessen eine neue Aufgabe.",
   "codingWorkbench.recovery.retryHint":
-    "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Oder starte eine neue Aufgabe.",
+    "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Eine Wiederholung nutzt die Konnektoren und die Memory-Wahl, mit denen dieser Lauf gestartet wurde; für eine andere Auswahl starte eine neue Aufgabe.",
   "codingWorkbench.header.notReady": "Nicht startbereit",
   "codingWorkbench.header.readyEvaluation": "Start — ungeprüfte Evaluations-Runtime",
   "codingWorkbench.runState.idle": "Bereit zum Starten",
@@ -1606,7 +1618,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.turnFailure.empty-answer":
     "Das Modell hat diesen Schritt ohne Text und ohne Werkzeugaufruf beendet. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
   "codingWorkbench.event.turnFailure.invalid-tool-call":
-    "Das Modell hat bei jedem Versuch ein Werkzeug mit Argumenten aufgerufen, die nicht zum Werkzeug passen. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
+    "Das Modell hat bei keinem Versuch ein Werkzeug gültig aufgerufen: Entweder passten die Argumente nicht zum Werkzeug, oder es hat den Aufruf nur als Text geschrieben. Der Anbieter hat geantwortet, es ist also kein Verbindungsproblem. Versuche den Schritt erneut; wiederholt es sich, formuliere die Aufgabe um oder wähle ein anderes Modell.",
   "codingWorkbench.event.turnCause.provider-failed":
     "Das Modell-Gateway hat diesen Schritt nicht abgeschlossen.",
   "codingWorkbench.event.turnCause.stream-incomplete":
@@ -1640,6 +1652,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.readBytes": "Gelesen: {bytes} Bytes",
   "codingWorkbench.activity.readFacts": "Gelesen: {bytes} Bytes · Ganze Datei: {lines} Zeilen",
   "codingWorkbench.activity.returnedPaths": "Zurückgegebene Pfade: {count}",
+  "codingWorkbench.activity.memoryRecallCount": "Zurückgegebene Erinnerungen: {count}.",
+  "codingWorkbench.activity.memoryRecallNone": "Es wurde keine Erinnerung zurückgegeben.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "Die Datei blieb unverändert, weil sie nicht als UTF-8-Text gespeichert ist.",
   "codingWorkbench.activity.editRefusal.DIRTY":
@@ -1746,6 +1760,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.attachments": "Mit dieser Nachricht gesendet",
   "codingWorkbench.activity.subagentReport": "Bericht",
   "codingWorkbench.activity.output": "Ausgabe",
+  "codingWorkbench.activity.changeStat": "Zeilen hinzugefügt: {added}, entfernt: {removed}",
+  "codingWorkbench.activity.diffRegion": "Diff dieser Dateiänderung",
   "codingWorkbench.activity.hiddenLines": "{count} Zeilen ausgeblendet",
   "codingWorkbench.activity.hiddenLines.one": "1 Zeile ausgeblendet",
   "codingWorkbench.activity.linesShortened": "Lange Zeilen wurden gekürzt.",
@@ -1834,6 +1850,23 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.skills.retry": "Erneut versuchen",
   "codingWorkbench.skills.reason.budgetExhausted": "Budget erschöpft",
   "codingWorkbench.mcp.summary": "MCP-Server ({count})",
+  "codingWorkbench.memories.summary": "Genutzte Erinnerungen ({count})",
+  "codingWorkbench.memories.help":
+    "Dieser Lauf hat diese Erinnerungen aus MemoriaViva genutzt. Ändern oder vergessen kannst du sie in MemoriaViva.",
+  "codingWorkbench.memories.summaryPartial": "Genutzte Erinnerungen ({count}+)",
+  "codingWorkbench.memories.partial": "{count} bestätigt. Die Liste ist vielleicht unvollständig.",
+  "codingWorkbench.memories.unavailable":
+    "Keiko kann nicht feststellen, ob dieser Lauf Erinnerungen genutzt hat.",
+  "codingWorkbench.memories.unlisted":
+    "Dieser Lauf hat vielleicht Erinnerungen genutzt, die diese Liste nicht zeigen kann.",
+  "codingWorkbench.memories.noneListed":
+    "Keine Erinnerung, die dieser Lauf genutzt hat, ist jetzt aufgeführt.",
+  "codingWorkbench.memories.summaryChecking": "Genutzte Erinnerungen",
+  "codingWorkbench.memories.checking": "Keiko prüft, welche Erinnerungen dieser Lauf genutzt hat …",
+  "codingWorkbench.memories.withdrawn":
+    "Eine Erinnerung, die dieser Lauf genutzt hat, wird nicht mehr aufgeführt. Sie wurde vergessen oder geändert, oder Memory wurde ausgeschaltet.",
+  "codingWorkbench.memories.viaStart": "Zum Start",
+  "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
   "codingWorkbench.mcp.status.connected": "Verbunden",
   "codingWorkbench.mcp.status.needsAuthorization": "Autorisierung erforderlich",
   "codingWorkbench.mcp.status.failed": "Nicht verbunden",
@@ -1879,6 +1912,26 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das gebundene Repository konnte für einen Coding-Lauf nicht qualifiziert werden ({code}). Wähle das Repository erneut über „Browse…“, damit sein echter Pfad gebunden wird, und starte erneut.",
   "codingWorkbench.alert.startRefusedSelectionMismatch":
     "Das Repository, das du siehst, ist nicht das, das Keiko für diesen Start geöffnet hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko versucht jetzt, das angezeigte Repository zu öffnen. Prüfe seinen Namen und drücke erneut auf Start, sobald es geöffnet ist.",
+  "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
+    "Es wurde nichts gestartet ({code}). Ein ausgewählter Knowledge Pod ist nicht mehr verfügbar. Aktualisiere ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedJiraPodUnavailable":
+    "Es wurde nichts gestartet ({code}). Der gewählte Jira Pod ist nicht bereit oder nicht mehr verfügbar. Prüfe ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedGitHubPodUnavailable":
+    "Es wurde nichts gestartet ({code}). Der gewählte GitHub Pod ist nicht bereit oder nicht mehr verfügbar. Prüfe ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedPodRuntime":
+    "Es wurde nichts gestartet ({code}). Diese Coding-Runtime kann keine Pods verwenden. Schalte die Pods für diese Aufgabe aus und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedRetryWidened":
+    "Nichts wurde gestartet ({code}). Dieser erneute Versuch verlangt einen weiteren Zugriffsmodus, als dem unterbrochenen Lauf zuletzt erlaubt war. Wiederhole ihn in diesem oder einem engeren Modus, oder starte eine neue Aufgabe.",
+  "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
+    "Nichts wurde gestartet ({code}). Keiko kann nicht mehr lesen, womit der unterbrochene Lauf gestartet wurde, deshalb lässt er sich nicht erneut versuchen. Starte stattdessen eine neue Aufgabe.",
+  "codingWorkbench.alert.startRefusedRetryBindingUnavailable":
+    "Es wurde nichts gestartet ({code}). Ein Pod oder MCP-Server, mit dem dieser Lauf gestartet wurde, ist nicht mehr so verfügbar wie damals. Stelle ihn wieder her (Pods unter Knowledge Pods, MCP-Server in den Einstellungen) und versuche es erneut, oder starte eine neue Aufgabe, um andere zu wählen.",
+  "codingWorkbench.alert.startRefusedRetryBindingChanged":
+    "Es wurde nichts gestartet ({code}). Ein Pod oder MCP-Server, mit dem dieser Lauf gestartet wurde, hat sich geändert oder ist so nicht mehr nutzbar, deshalb lässt sich dieser Lauf nicht erneut versuchen. Starte eine neue Aufgabe, um neu zu wählen.",
+  "codingWorkbench.alert.startRefusedMcpServerUnavailable":
+    "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server ist nicht mehr so verfügbar, wie er gewählt wurde: Er wurde in den Einstellungen ausgeschaltet, entfernt oder geändert. Öffne Connectors, entferne ihn oder wähle ihn erneut und starte dann noch einmal.",
+  "codingWorkbench.alert.startRefusedMcpServerNameReserved":
+    "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server trägt einen Namen, den Keiko für eigene Werkzeuge nutzt (keiko-memory, keiko-knowledge, keiko-github). Benenne diesen Server in den Einstellungen um und starte dann erneut.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":
     "Dieses Fenster ist veraltet und hat nicht mitgeteilt, welches Repository es zeigt, deshalb wurde nichts gestartet und nichts geändert ({code}). Lade dieses Fenster neu und drücke dann erneut auf Start.",
   "codingWorkbench.alert.startRefusedBranchChanged":
@@ -1929,6 +1982,16 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.error.multiple-issues":
     "Dieser Prompt nennt mehrere Issues. Wähle ein Haupt-Issue für diese Aufgabe und sende ihn erneut.",
   "codingWorkbench.issue.retry": "Erneut versuchen",
+  "codingWorkbench.diff.commentOnLine.added": "Zeile {line} in {path} kommentieren",
+  "codingWorkbench.diff.commentOnLine.removed": "Entfernte Zeile {line} in {path} kommentieren",
+  "codingWorkbench.diff.lineReference.added": "{code}",
+  "codingWorkbench.diff.lineReference.removed": "{code} (entfernte Zeile {line})",
+  "codingWorkbench.diff.lineReference.toolAdded": "{code} (aus der Änderung eines Tool-Aufrufs)",
+  "codingWorkbench.diff.lineReference.toolRemoved":
+    "{code} (entfernte Zeile {line}, aus der Änderung eines Tool-Aufrufs)",
+  "codingWorkbench.jiraIssue.hint":
+    "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira Pod „{pod}“ kann der Agent es lesen.",
+  "codingWorkbench.jiraIssue.use": "Diesen Jira Pod verwenden",
   "codingWorkbench.issue.cancel": "Abbrechen",
   "codingWorkbench.issue.accepted": "Issue {issue} · Basis {baseRef}",
   "codingWorkbench.issue.error.invalid-reference":

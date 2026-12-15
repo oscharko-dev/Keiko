@@ -1313,14 +1313,17 @@ export function taskWorkspaceDelegatedOwner(
 // keeps classification deterministic and 100%-testable, and (AC5) lets #446 UI and #448 health/audit/
 // cleanup/verification consume the SAME semantics without inventing their own.
 
-// The eight Issue-mandated reconciliation classifications. `partially-created` = a workspace that never
-// completed initial provisioning (lifecycle still provisioning/failed). `stale-pointer` = the worktree
+// The eight Issue-mandated reconciliation classifications plus `run-owned`. `partially-created` = a
+// workspace that never completed initial provisioning (lifecycle still provisioning/failed). `stale-pointer` = the worktree
 // directory exists but its `.git` linked-worktree pointer is missing/malformed or points elsewhere.
 // `unmanaged-path` = the persisted managed-worktree path no longer realpath-resolves inside the
 // Keiko-owned managed root (a containment escape — never auto-repairable). `locked` = a live lock held
-// by another actor, so reconciliation defers rather than racing it.
+// by another actor, so reconciliation defers rather than racing it. `run-owned` = a live Coding run
+// holds the workspace, so the pass left its row as the run admitted it: being busy is a state, not a
+// failure, and the run's own live state is what a surface shows (2026-12-14 lab).
 export type WorkspaceReconciliationStatus =
   | "healthy"
+  | "run-owned"
   | "missing"
   | "drifted"
   | "locked"
@@ -1331,6 +1334,7 @@ export type WorkspaceReconciliationStatus =
 
 export const WORKSPACE_RECONCILIATION_STATUSES: readonly WorkspaceReconciliationStatus[] = [
   "healthy",
+  "run-owned",
   "missing",
   "drifted",
   "locked",
@@ -1800,6 +1804,18 @@ export function workspaceEntryOperatorActionRequired(
   return recoveryHints.some((hint) => hint.operatorActionRequired);
 }
 
+// A row a live run holds is `run-owned` unless its persisted state already shows a containment
+// escape: an unsafe path is never reported settled, whoever holds it.
+function entryStatus(input: {
+  readonly lifecycleState: TaskWorkspaceLifecycleState;
+  readonly health: TaskWorkspaceHealth;
+  readonly driftMarkers: readonly TaskWorkspaceDriftMarker[];
+  readonly runOwned?: boolean;
+}): WorkspaceReconciliationStatus {
+  const persisted = reconciliationStatusFromInstance(input);
+  return input.runOwned === true && persisted !== "unmanaged-path" ? "run-owned" : persisted;
+}
+
 // Pure: build a content-free reconciliation entry from the persisted (content-free) instance fields.
 // The status is reconstructed from those fields so a read-only report matches what a live reconcile
 // last persisted, and the two derived booleans come from the recovery hints. Used by both the live and
@@ -1812,12 +1828,11 @@ export function deriveReconciliationEntry(input: {
   readonly driftMarkers: readonly TaskWorkspaceDriftMarker[];
   readonly recoveryHints: readonly WorkspaceRecoveryHint[];
   readonly lastVerifiedAt?: string;
+  // A live pass found the row held by a running Coding run and left it unwritten.
+  readonly runOwned?: boolean;
 }): WorkspaceReconciliationEntry {
-  const status = reconciliationStatusFromInstance({
-    lifecycleState: input.lifecycleState,
-    health: input.health,
-    driftMarkers: input.driftMarkers,
-  });
+  const status = entryStatus(input);
+  const settledByRun = status === "run-owned";
   return {
     schemaVersion: TASK_WORKSPACE_SCHEMA_VERSION,
     workspaceId: input.workspaceId,
@@ -1827,8 +1842,11 @@ export function deriveReconciliationEntry(input: {
     health: input.health,
     driftMarkers: input.driftMarkers,
     recoveryHints: input.recoveryHints,
-    repairable: workspaceEntryRepairable({ status, recoveryHints: input.recoveryHints }),
-    operatorActionRequired: workspaceEntryOperatorActionRequired(input.recoveryHints),
+    // Nothing is repaired or asked of a person while the run that holds the row lives.
+    repairable:
+      !settledByRun && workspaceEntryRepairable({ status, recoveryHints: input.recoveryHints }),
+    operatorActionRequired:
+      !settledByRun && workspaceEntryOperatorActionRequired(input.recoveryHints),
     ...(input.lastVerifiedAt !== undefined ? { lastVerifiedAt: input.lastVerifiedAt } : {}),
   };
 }
@@ -1859,8 +1877,8 @@ export function validateWorkspaceReconciliationEntry(input: unknown): TaskWorksp
 }
 
 // The active-workspace restoration decision after a startup reconciliation. `none` = nothing to
-// restore (no pointer; safe unbound mode). `restored` = the pointer target is healthy and stays
-// active. `recovery-required` = the pointer target drifted/missing and is kept visible but flagged
+// restore (no pointer; safe unbound mode). `restored` = the pointer target is healthy (or held by a live run) and
+// stays active. `recovery-required` = the pointer target drifted/missing and is kept visible but flagged
 // (never silently disappears, AC2). `cleared-dangling` = the pointer referenced a deleted instance
 // and was cleared. `ambiguous` = no pointer but ≥2 instances claim `active` lifecycle, so restoration
 // refuses to choose (SC: restart recovery never silently picks among ambiguous active workspaces).
@@ -1907,7 +1925,11 @@ export function resolveActiveRestoration(
   }
   const target = entries.find((entry) => entry.workspaceId === pointerWorkspaceId);
   if (target === undefined) return { kind: "cleared-dangling", workspaceId: pointerWorkspaceId };
-  if (target.status === "healthy") return { kind: "restored", workspaceId: pointerWorkspaceId };
+  // A run-owned target was admitted by the live run that holds it; the write guard keeps every
+  // transition off it until that run ends, so the binding stands as restored.
+  if (target.status === "healthy" || target.status === "run-owned") {
+    return { kind: "restored", workspaceId: pointerWorkspaceId };
+  }
   return { kind: "recovery-required", workspaceId: pointerWorkspaceId };
 }
 

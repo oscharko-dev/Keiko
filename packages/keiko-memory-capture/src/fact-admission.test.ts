@@ -1290,3 +1290,28 @@ describe("sentence extension keeps dotted dates whole (review thread kwDOSqilAM6
     expect(admission.admitted && admission.sentence).toBe("Ich arbeite bei Acme bis 31.12.2027.");
   });
 });
+
+// #4698 lab audit: what the person heard, read, knows or saw of someone else is never their own fact,
+// whatever the model's subject label. A non-self label never admits (fail closed).
+describe("statements about others the person perceived", () => {
+  it.each(
+    [
+      "I heard the team chose CockroachDB.",
+      "I read Peter prefers tea.",
+      "I know the intern uses Emacs.",
+      "I saw Tom choose CockroachDB.",
+    ].flatMap((text) => ["team", "other", "unclear"].map((about) => [about, text] as const)),
+  )("refuses under a %s label: %s", (about, text) => {
+    const evidence = text.slice(0, -1);
+    expect(admitProposedFact({ body: evidence, evidence, about }, text).admitted).toBe(false);
+  });
+
+  it.each(["team", "other", "unclear"])(
+    "refuses the person's own first-person choice the model labels %s (fail closed)",
+    (about) => {
+      const text = "I chose CockroachDB for the storage of project Atlas.";
+      const evidence = text.slice(0, -1);
+      expect(admitProposedFact({ body: evidence, evidence, about }, text).admitted).toBe(false);
+    },
+  );
+});

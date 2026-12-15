@@ -17,6 +17,7 @@ import {
 } from "./files-navigation-evidence";
 import { useFilesNavigation } from "@/app/components/desktop/widgets/cards/useFilesNavigation";
 import {
+  CLIENT_DIAGNOSTIC_POST_LIMITS,
   clientDiagnosticPostFailureCount,
   clientDiagnosticPostThrottledCount,
   fanOutClientDiagnostic,
@@ -1205,13 +1206,14 @@ describe("fanOutClientDiagnostic budgets", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
     vi.stubGlobal("fetch", fetchMock);
 
-    for (let ordinal = 1; ordinal <= 61; ordinal += 1) {
+    const limit = CLIENT_DIAGNOSTIC_POST_LIMITS.routine;
+    for (let ordinal = 1; ordinal <= limit + 1; ordinal += 1) {
       fanOutClientDiagnostic(`desktop window chunk #${String(ordinal)}: started`, {
         stageReport: { stage: "window chunk", phase: "started", ordinal },
       });
     }
 
-    expect(fetchMock).toHaveBeenCalledTimes(60);
+    expect(fetchMock).toHaveBeenCalledTimes(limit);
     expect(clientDiagnosticPostThrottledCount()).toBe(1);
   });
 

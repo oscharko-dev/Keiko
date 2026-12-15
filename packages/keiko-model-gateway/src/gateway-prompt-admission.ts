@@ -29,7 +29,11 @@ import {
   type PromptCalibrationLedger,
   type PromptCalibrationMark,
 } from "./prompt-calibration.js";
-import { countProviderPromptTokens, type ProviderTokenCount } from "./provider-token-counter.js";
+import {
+  countProviderPromptTokens,
+  uncountedStatus,
+  type ProviderTokenCount,
+} from "./provider-token-counter.js";
 
 const COUNTER_COOLDOWN_MS = 60_000;
 const COUNTER_COOLDOWN = defineActivityLogOperation({
@@ -131,6 +135,9 @@ export class ProviderPromptCounter {
     log: ModelGatewayLogSink,
     fetchImpl?: typeof fetch,
   ): Promise<ProviderTokenCount> {
+    // A call that counts locally neither waits out nor ends the counter's cooldown.
+    const uncounted = uncountedStatus(request, provider);
+    if (uncounted?.status === "withheld") return uncounted;
     const remaining = (this.unavailableUntil.get(provider.modelId) ?? 0) - this.now();
     if (remaining > 0) {
       this.logCooldown(request, provider, log, "suppressed", remaining);

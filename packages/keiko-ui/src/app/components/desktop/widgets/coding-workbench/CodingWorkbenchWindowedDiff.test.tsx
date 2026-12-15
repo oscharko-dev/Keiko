@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import {
   isClientDiagnosticIngestRequest,
@@ -23,7 +23,11 @@ import {
 } from "../cards/shared/diffWindow";
 import { diffLabels } from "./CodingWorkbenchChanges";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
+import { DiffBlockView } from "./CodingWorkbenchRichContent";
 import { ChangesetReviewPanel } from "./CodingWorkbenchWindow";
+import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
+import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { translateCodingWorkbench } from "./coding-workbench-i18n";
 
 const labels = diffLabels((key, values) => translateCodingWorkbench("en", key, values));
@@ -468,4 +472,465 @@ describe("windowing evidence (#4108, AGENTS.md section 8)", () => {
       expect(JSON.stringify(report)).not.toContain("module-000");
     },
   );
+});
+
+describe("opening a diff's file in the Editor", () => {
+  function opener(ok = true): Mock<(request: OpenEditorFileRequest) => OpenEditorFileResult> {
+    return vi.fn((_request: OpenEditorFileRequest): OpenEditorFileResult =>
+      ok ? { ok: true, windowId: "editor-1" } : { ok: false, message: "no" },
+    );
+  }
+
+  const DELETED = [
+    "diff --git a/src/gone.ts b/src/gone.ts",
+    "deleted file mode 100644",
+    "--- a/src/gone.ts",
+    "+++ /dev/null",
+    "@@ -1,1 +0,0 @@",
+    "-export const gone = 1;",
+    "",
+  ].join("\n");
+
+  it("shows the path as text when the window provides no Editor target", () => {
+    const { files } = parse(syntheticPatch(1, 1, 3));
+    render(
+      <CodingWorkbenchDiffFiles
+        surface="run-changes"
+        files={files}
+        idPrefix="t-no"
+        labels={labels}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    expect(screen.getByText("src/generated/module-000.ts")).toBeDefined();
+  });
+
+  it("opens the file at its first changed line, relative to the run's root", async () => {
+    const user = userEvent.setup();
+    const open = opener();
+    const { files } = parse(syntheticPatch(1, 2, 3));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={files}
+          idPrefix="t-open"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Open src/generated/module-000.ts in the Editor" }),
+    );
+    expect(open).toHaveBeenCalledWith({
+      root: "/work/task",
+      path: "src/generated/module-000.ts",
+      // The hunk starts with one line of context; its first change is new line 2.
+      lineStart: 2,
+    });
+  });
+
+  const hunkPatch = (...hunk: readonly string[]): string =>
+    ["diff --git a/src/a.ts b/src/a.ts", "--- a/src/a.ts", "+++ b/src/a.ts", ...hunk, ""].join(
+      "\n",
+    );
+
+  it.each([
+    {
+      name: "an insertion after leading context, at the inserted line",
+      patch: hunkPatch("@@ -100,4 +100,5 @@", " c100", " c101", " c102", "+added", " c103"),
+      line: 103,
+    },
+    {
+      name: "a replacement after leading context, at the new line",
+      patch: hunkPatch("@@ -20,3 +20,3 @@", " c20", "-old", "+new", " c22"),
+      line: 21,
+    },
+    {
+      name: "a removal, at the surviving line that now follows it",
+      patch: hunkPatch("@@ -10,4 +10,3 @@", " c10", "-gone", " c12", " c13"),
+      line: 11,
+    },
+    {
+      name: "a replaced last line without a final newline, at the new line",
+      patch: hunkPatch(
+        "@@ -5,2 +5,2 @@",
+        " c5",
+        "-old",
+        "\\ No newline at end of file",
+        "+new",
+        "\\ No newline at end of file",
+      ),
+      line: 6,
+    },
+    {
+      name: "a removal at the end of the file, at the surviving line before it",
+      patch: hunkPatch("@@ -10,2 +10,1 @@", " c10", "-gone"),
+      line: 10,
+    },
+  ])("opens $name", async ({ patch, line }) => {
+    const user = userEvent.setup();
+    const open = opener();
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(patch).files}
+          idPrefix="t-line"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open src/a.ts in the Editor" }));
+    expect(open).toHaveBeenCalledWith({ root: "/work/task", path: "src/a.ts", lineStart: line });
+  });
+
+  it("offers no button for a diff inside an answer, whose paths are model text", () => {
+    const open = opener();
+    const { files } = parse(syntheticPatch(1, 1, 3));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="answer-diff"
+          files={files}
+          idPrefix="t-answer"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    expect(screen.getByText("src/generated/module-000.ts")).toBeDefined();
+  });
+
+  it("offers no button for a deleted file and none without a root", () => {
+    const open = opener();
+    const { files } = parse(DELETED);
+    const view = render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={files}
+          idPrefix="t-del"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    view.rerender(
+      <CodingWorkbenchOpenFileProvider root={null} openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(syntheticPatch(1, 1, 3)).files}
+          idPrefix="t-del"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+  });
+
+  it("offers the button in the windowed view too", async () => {
+    const user = userEvent.setup();
+    const open = opener();
+    const { files } = parse(syntheticPatch(3, 3, 700));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="changeset-review"
+          files={files}
+          idPrefix="t-win"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Open src/generated/module-000.ts in the Editor" }),
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    "reports a body-free interaction with whether the Editor took it (%s)",
+    async (ok) => {
+      const user = userEvent.setup();
+      const writer = vi.fn();
+      setClientDiagnosticWriter(writer);
+      const { files } = parse(syntheticPatch(1, 1, 3));
+      render(
+        <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={opener(ok)}>
+          <CodingWorkbenchDiffFiles
+            surface="tool-diff"
+            files={files}
+            idPrefix="t-ev"
+            labels={labels}
+          />
+        </CodingWorkbenchOpenFileProvider>,
+      );
+      await user.click(screen.getByRole("button", { name: /in the Editor$/u }));
+      const reports = writer.mock.calls.filter((call) =>
+        JSON.stringify(call[1]).includes('"interaction":"file-opened-in-editor"'),
+      );
+      const interaction = {
+        interaction: "file-opened-in-editor",
+        surface: "tool-diff",
+        opened: ok,
+      };
+      expect(reports).toEqual([
+        [
+          "[keiko] coding workbench interaction: file-opened-in-editor",
+          { codingWorkbenchInteraction: interaction, correlationId: undefined },
+        ],
+      ]);
+      expect(
+        isClientDiagnosticIngestRequest({
+          message: "[keiko] coding workbench interaction: file-opened-in-editor",
+          clientTs: "2026-12-12T00:00:00.000Z",
+          codingWorkbenchInteraction: interaction,
+        }),
+      ).toBe(true);
+      const serialized = JSON.stringify(writer.mock.calls);
+      expect(serialized).not.toContain("module-000");
+      expect(serialized).not.toContain("/work/task");
+    },
+  );
+
+  it("has no axe violations with the open buttons", async () => {
+    const { files } = parse(syntheticPatch(2, 1, 3));
+    const { container } = render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={opener()}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={files}
+          idPrefix="t-axe"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe("a diff that names no file (#4698)", () => {
+  // A tool diff without file headers is shown under the "Diff" label; that label is not a path.
+  function renderBlock(text: string, add: (reference: string) => void, open: Mock): void {
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchLineCommentProvider value={add}>
+          <DiffBlockView text={text} standard={null} surface="tool-diff" />
+        </CodingWorkbenchLineCommentProvider>
+      </CodingWorkbenchOpenFileProvider>,
+    );
+  }
+
+  it.each([
+    ["plain added and removed lines", "-const old = 2;\n+const fresh = 2;\n"],
+    ["a hunk without file headers", "@@ -10,1 +10,1 @@\n-const old = 2;\n+const fresh = 2;\n"],
+  ])("offers no file-bound action for %s", (_case, text) => {
+    const add = vi.fn<(reference: string) => void>();
+    const open = vi.fn();
+    renderBlock(text, add, open);
+    expect(screen.getByText("const fresh = 2;")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Comment on/u })).toBeNull();
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("keeps the actions for a diff that names its file", () => {
+    const named = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,1 +10,1 @@",
+      "-const old = 2;",
+      "+const fresh = 2;",
+      "",
+    ].join("\n");
+    renderBlock(named, vi.fn<(reference: string) => void>(), vi.fn());
+    expect(screen.getByRole("button", { name: "Comment on line 10 of src/a.ts" })).toBeTruthy();
+  });
+});
+
+// #4698 review: a tool result's diff is one earlier call's change, so its lines need not be where
+// the file holds them now. It opens its file without a line jump and names that change in a reference.
+describe("a tool call's diff", () => {
+  const PATCH = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -10,1 +10,1 @@",
+    "-const old = 2;",
+    "+const fresh = 2;",
+    "",
+  ].join("\n");
+
+  it("opens its file without a line jump", async () => {
+    const user = userEvent.setup();
+    const open = vi.fn((_request: OpenEditorFileRequest): OpenEditorFileResult => ({
+      ok: true,
+      windowId: "e-1",
+    }));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <DiffBlockView text={PATCH} standard={null} surface="tool-diff" />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open src/a.ts in the Editor" }));
+    expect(open).toHaveBeenCalledExactlyOnceWith({ root: "/work/task", path: "src/a.ts" });
+  });
+
+  it("names the tool call's change in a line reference", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <DiffBlockView text={PATCH} standard={null} surface="tool-diff" />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Comment on line 10 of src/a.ts" }));
+    await user.click(
+      screen.getByRole("button", { name: "Comment on removed line 10 of src/a.ts" }),
+    );
+    expect(add.mock.calls).toEqual([
+      ["`src/a.ts:10` (from a tool call's change)"],
+      ["`src/a.ts` (removed line 10, from a tool call's change)"],
+    ]);
+  });
+});
+
+describe("referring to a changed line in the next message", () => {
+  const PATCH = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -10,2 +10,2 @@",
+    " const kept = 1;",
+    "-const old = 2;",
+    "+const fresh = 2;",
+    "",
+  ].join("\n");
+
+  function renderWith(add: ((reference: string) => void) | null): ReturnType<typeof render> {
+    return render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(PATCH).files}
+          idPrefix="t-line"
+          labels={labels}
+        />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+  }
+
+  it("adds a reference to an added line by its new number and to a removed one by its old", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    renderWith(add);
+    await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a.ts" }));
+    await user.click(
+      screen.getByRole("button", { name: "Comment on removed line 11 of src/a.ts" }),
+    );
+    expect(add.mock.calls).toEqual([["`src/a.ts:11`"], ["`src/a.ts` (removed line 11)"]]);
+  });
+
+  it("keeps a path with backticks exact, in a code span its backticks cannot end", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(PATCH.replaceAll("src/a.ts", "src/a`b.ts")).files}
+          idPrefix="t-tick"
+          labels={labels}
+        />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a`b.ts" }));
+    expect(add.mock.calls).toEqual([["``src/a`b.ts:11``"]]);
+  });
+
+  it("names a removed line of a renamed file by the path it had before the rename", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    const renamed = [
+      "diff --git a/src/old.ts b/src/new.ts",
+      "similarity index 80%",
+      "rename from src/old.ts",
+      "rename to src/new.ts",
+      "--- a/src/old.ts",
+      "+++ b/src/new.ts",
+      "@@ -20,2 +20,2 @@",
+      " const kept = 1;",
+      "-const old = 2;",
+      "+const fresh = 2;",
+      "",
+    ].join("\n");
+    render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(renamed).files}
+          idPrefix="t-rename"
+          labels={labels}
+        />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Comment on line 21 of src/new.ts" }));
+    await user.click(
+      screen.getByRole("button", { name: "Comment on removed line 21 of src/old.ts" }),
+    );
+    expect(add.mock.calls).toEqual([["`src/new.ts:21`"], ["`src/old.ts` (removed line 21)"]]);
+  });
+
+  it("offers no button for a context line or without a composer", () => {
+    const view = renderWith(vi.fn());
+    expect(screen.getAllByRole("button", { name: /^Comment on/u })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /line 10 of/u })).toBeNull();
+    view.rerender(
+      <CodingWorkbenchDiffFiles
+        surface="run-changes"
+        files={parse(PATCH).files}
+        idPrefix="t-line"
+        labels={labels}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /^Comment on/u })).toBeNull();
+  });
+
+  it("reports the surface and side only, never the path or the line", async () => {
+    const user = userEvent.setup();
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    renderWith(vi.fn());
+    await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a.ts" }));
+    const interaction = {
+      interaction: "diff-line-referenced",
+      surface: "run-changes",
+      side: "new",
+    };
+    expect(
+      writer.mock.calls.filter((call) =>
+        JSON.stringify(call).includes('"interaction":"diff-line-referenced"'),
+      ),
+    ).toEqual([
+      [
+        "[keiko] coding workbench interaction: diff-line-referenced",
+        { codingWorkbenchInteraction: interaction, correlationId: undefined },
+      ],
+    ]);
+    expect(
+      isClientDiagnosticIngestRequest({
+        message: "[keiko] coding workbench interaction: diff-line-referenced",
+        clientTs: "2026-12-12T00:00:00.000Z",
+        codingWorkbenchInteraction: interaction,
+      }),
+    ).toBe(true);
+    expect(JSON.stringify(writer.mock.calls)).not.toContain("src/a.ts");
+  });
+
+  it("has no axe violations with the line buttons", async () => {
+    const { container } = renderWith(vi.fn());
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });

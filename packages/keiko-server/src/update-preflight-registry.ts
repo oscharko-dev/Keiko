@@ -22,6 +22,8 @@ import {
   portableFetchFailureReason,
   type PortableFetchFailureReason,
 } from "./update-fetch-failure.js";
+import { processServerLogSink } from "./process-log-sink.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 
 export const PACKAGE_NAME = "@oscharko-dev/keiko";
 // Only `latest` is read. The dist-tags document stays a few bytes however many versions are
@@ -284,12 +286,15 @@ function registryLatest(latest: unknown, currentVersion: string): RegistryOutcom
 export async function fetchRegistryLatestVersion(
   deps: UiHandlerDeps,
   currentVersion: string,
+  correlationId?: string,
 ): Promise<RegistryOutcome> {
   try {
     const response = await gatewayFetch(REGISTRY_DIST_TAGS_URL, {
       method: "GET",
       headers: { Accept: "application/json" },
       fetchImpl: deps.gatewayReadinessFetch,
+      log: deps.activityLog ?? processServerLogSink(),
+      logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
       timeoutMs: UPDATE_PREFLIGHT_TIMEOUT_MS,
       maxResponseBytes: MAX_DIST_TAGS_BYTES,
       egress: currentGatewayEgressConfig(deps),
@@ -323,6 +328,7 @@ function githubReleaseUrl(targetVersion: string): string {
 export async function fetchGitHubRelease(
   deps: UiHandlerDeps,
   targetVersion: string,
+  correlationId?: string,
 ): Promise<GitHubReleaseOutcome> {
   try {
     const response = await gatewayFetch(githubReleaseUrl(targetVersion), {
@@ -332,6 +338,8 @@ export async function fetchGitHubRelease(
         "User-Agent": DEFAULT_RELEASE_TITLE_PREFIX,
       },
       fetchImpl: deps.gatewayReadinessFetch,
+      log: deps.activityLog ?? processServerLogSink(),
+      logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
       timeoutMs: UPDATE_PREFLIGHT_TIMEOUT_MS,
       maxResponseBytes: MAX_METADATA_BYTES,
       egress: currentGatewayEgressConfig(deps),

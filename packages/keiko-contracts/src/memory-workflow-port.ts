@@ -21,6 +21,35 @@ import type { MemoryId, MemoryScope } from "./memory-contracts.js";
 export interface MemoryWorkflowContext {
   readonly text: string;
   readonly includedMemoryIds: readonly MemoryId[];
+  /**
+   * The rendered lines of each included memory, in `text` order. A consumer with a byte bound
+   * of its own (an MCP result) fits whole entries under it and credits exactly the memories it
+   * delivered, never a cut-off one. Optional: a port that cannot provide them omits the field.
+   */
+  readonly entries?: readonly MemoryWorkflowContextEntry[];
+}
+
+/** One included memory as the context renders it. */
+export interface MemoryWorkflowContextEntry {
+  readonly memoryId: MemoryId;
+  readonly text: string;
+  /**
+   * The records this entry was rendered from (#4698 review). A send boundary checks exactly these
+   * against the vault: absent, nothing can be checked and the entry is never sent later.
+   */
+  readonly version?: MemoryRenderedVersion;
+}
+
+/** A rendered memory: its body digest and the earlier values it rendered, in render order. */
+export interface MemoryRenderedVersion {
+  readonly bodySha256: string;
+  readonly earlier: readonly MemoryRenderedValue[];
+}
+
+/** One record as it was rendered: its id and the SHA-256 of its body. */
+export interface MemoryRenderedValue {
+  readonly memoryId: MemoryId;
+  readonly bodySha256: string;
 }
 
 // Emitted by the port (NOT the workflow) when a context block was successfully assembled.
@@ -42,6 +71,15 @@ export interface MemoryOmittedEvent {
   readonly reason: string;
 }
 
+// How a workflow asks for its context. An on-demand question (a recall a model may repeat) takes
+// the strict relevance floor: only memories the question is about, with no exemption for pinned or
+// corrected ones, which a run's standing context already carries (#4228). Its audit stays bounded
+// per question: what it retrieved, and how many memories it left out per reason; the per-memory
+// omission inventory is recorded by the run's standing context (#4698 review).
+export interface MemoryWorkflowContextOptions {
+  readonly onDemand?: boolean;
+}
+
 export interface MemoryWorkflowPort {
   // Fetch a scoped memory context for the workflow run. Returns an empty block (text === ""
   // and includedMemoryIds === []) when no memory matches; the workflow MUST treat the empty
@@ -50,6 +88,7 @@ export interface MemoryWorkflowPort {
     scopes: readonly MemoryScope[],
     queryText?: string,
     budgetTokens?: number,
+    options?: MemoryWorkflowContextOptions,
   ) => Promise<MemoryWorkflowContext>;
   // Notify the host that the assembled context was actually USED in a model call. Optional
   // so a port can implement context-only and skip emit hooks. Workflow calls this exactly

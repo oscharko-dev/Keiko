@@ -7,7 +7,8 @@
 // Pipeline:
 //   1. Validate request (non-empty scopes, finite non-negative weights, finite integer
 //      budget/maxIncluded).
-//   2. For each scope in request.scopes -> port.listByScope(scope, {maxResults, include*}).
+//   2. For each scope in request.scopes -> port.listByScope(scope, {maxResults, include*}):
+//      one bounded window of records valid at nowMs, one of expired records (omitted only).
 //      Wrap any port throw as RetrievalError('port-failure', cause: original).
 //   3. Dedupe by memoryId (a record reachable from multiple scopes appears once).
 //   4. Apply suppression (status / validity / confidence) -> "suppressed-by-status".
@@ -30,11 +31,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
-import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
+import { DEFAULT_MMR_LAMBDA, reorderByMmr, type MmrSameFact } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
 import { sharedInformativeWordCountInText, tokenize } from "./relevance.js";
 import { rankMemories, type RankMemoriesQuery } from "./ranking.js";
+import { memorySourceSha256 } from "./source-digest.js";
 import { isMemorySuppressed } from "./suppression.js";
 import {
   DEFAULT_BUDGET_TOKENS,
@@ -43,9 +45,12 @@ import {
   DEFAULT_RANKING_WEIGHTS,
   DEFAULT_SEMANTIC_MIN_SCORE,
   DEFAULT_STALE_CONFIDENCE_THRESHOLD,
+  type EarlierMemoryValue,
   type IncludedMemory,
+  type ListByScopeOptions,
   type MemoryQueryPort,
   type MemoryRetrievalRequest,
+  type MemoryValidityView,
   type MemoryRetrievalResult,
   type OmittedMemory,
   type RankingWeights,
@@ -171,29 +176,99 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
   };
 }
 
+/**
+ * Reads the candidate window of each scope. Validity is decided before the bound (#4698 review):
+ * the window holds only records still valid at `nowMs`, so newer expired records cannot crowd an
+ * older valid one out of it. Expired records come from their own window, bounded the same way,
+ * and are read only so each one is omitted with its concrete reason: as fields only where the port
+ * offers that, so their bodies are never opened.
+ */
 function fetchScoped(
   port: MemoryQueryPort,
-  scopes: readonly MemoryScope[],
-  includeSuperseded: boolean,
-): readonly MemoryRecord[] {
-  const all: MemoryRecord[] = [];
-  for (const scope of scopes) {
-    try {
-      const batch = port.listByScope(scope, {
-        includeForgotten: true,
-        includeArchived: true,
-        includeExpired: true,
-        includeSuperseded,
-        maxResults: DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
-      });
-      for (const r of batch) all.push(r);
-    } catch (cause) {
-      throw new RetrievalError("port-failure", `listByScope threw for scope.kind=${scope.kind}`, {
-        cause,
+  request: MemoryRetrievalRequest,
+): { readonly valid: readonly MemoryRecord[]; readonly expired: readonly MemoryValidityView[] } {
+  const valid: MemoryRecord[] = [];
+  const expired: MemoryValidityView[] = [];
+  const shared = {
+    includeForgotten: true,
+    includeArchived: true,
+    includeSuperseded: request.includeSuperseded === true,
+    nowMs: request.nowMs,
+    maxResults: DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
+  } as const;
+  for (const scope of request.scopes) {
+    valid.push(...listScope(port, scope, { ...shared, includeExpired: false }));
+    expired.push(...listExpiredScope(port, scope, { ...shared, expiredOnly: true }));
+  }
+  return { valid, expired };
+}
+
+function listExpiredScope(
+  port: MemoryQueryPort,
+  scope: MemoryScope,
+  options: ListByScopeOptions,
+): readonly MemoryValidityView[] {
+  if (port.listExpiredByScope === undefined) return listScope(port, scope, options);
+  try {
+    return port.listExpiredByScope(scope, options);
+  } catch (cause) {
+    throw new RetrievalError(
+      "port-failure",
+      `listExpiredByScope threw for scope.kind=${scope.kind}`,
+      { cause },
+    );
+  }
+}
+
+/** Why an expired record is left out, in the order the filters decide it. */
+function expiredDetail(
+  status: MemoryValidityView["status"],
+  request: MemoryRetrievalRequest,
+): string {
+  if (status === "superseded" && request.includeSuperseded !== true) return "superseded";
+  if (status === "accepted" || status === "superseded") return "expired";
+  return status;
+}
+
+/**
+ * Each record whose validity ended, omitted with the reason the filters would give it: its type
+ * left out, history not asked for, or its validity over.
+ */
+function expiredOmissions(
+  records: readonly MemoryValidityView[],
+  request: MemoryRetrievalRequest,
+  seen: ReadonlySet<MemoryId>,
+): readonly OmittedMemory[] {
+  const omitted: OmittedMemory[] = [];
+  const reported = new Set<MemoryId>();
+  for (const r of records) {
+    if (seen.has(r.id) || reported.has(r.id)) continue;
+    reported.add(r.id);
+    if (request.types !== undefined && !request.types.includes(r.type)) {
+      omitted.push({ memoryId: r.id, reason: "type-filtered" });
+    } else {
+      omitted.push({
+        memoryId: r.id,
+        reason: "suppressed-by-status",
+        suppressionDetail: expiredDetail(r.status, request),
       });
     }
   }
-  return all;
+  return omitted;
+}
+
+function listScope(
+  port: MemoryQueryPort,
+  scope: MemoryScope,
+  options: ListByScopeOptions,
+): readonly MemoryRecord[] {
+  try {
+    return port.listByScope(scope, options);
+  } catch (cause) {
+    throw new RetrievalError("port-failure", `listByScope threw for scope.kind=${scope.kind}`, {
+      cause,
+    });
+  }
 }
 
 function dedupeById(records: readonly MemoryRecord[]): readonly MemoryRecord[] {
@@ -247,6 +322,25 @@ function applyFilters(
     candidates.push(r);
   }
   return { candidates, omitted };
+}
+
+/** The scopes' windows read, the valid records filtered, and every expired one omitted. */
+function fetchAndFilter(
+  port: MemoryQueryPort,
+  request: MemoryRetrievalRequest,
+  resolved: ResolvedRequest,
+): { readonly deduped: readonly MemoryRecord[]; readonly filtered: FilterStep } {
+  const fetched = fetchScoped(port, request);
+  const deduped = dedupeById(fetched.valid);
+  const valid = applyFilters(deduped, request, resolved);
+  const seen = new Set(deduped.map(({ id }) => id));
+  return {
+    deduped,
+    filtered: {
+      candidates: valid.candidates,
+      omitted: [...valid.omitted, ...expiredOmissions(fetched.expired, request, seen)],
+    },
+  };
 }
 
 function buildEdgesIndex(
@@ -478,11 +572,14 @@ interface EarlierValueSource {
  * then theirs. The list read leaves history out, so each one is fetched by edge; a seen-set ends
  * cycles and the walk stops once it holds EARLIER_VALUES_MAX values.
  */
-function earlierValuesOf(source: EarlierValueSource, record: MemoryRecord): readonly string[] {
+function earlierValuesOf(
+  source: EarlierValueSource,
+  record: MemoryRecord,
+): readonly EarlierMemoryValue[] {
   const { port, request } = source;
   const home = scopeCoordinateKey(record.scope);
   const seen = new Set<MemoryId>([record.id]);
-  const values: string[] = [];
+  const values: EarlierMemoryValue[] = [];
   let edges = source.candidateEdges;
   let frontier: readonly MemoryRecord[] = [record];
   while (edges !== undefined && frontier.length > 0 && values.length < EARLIER_VALUES_MAX) {
@@ -495,7 +592,13 @@ function earlierValuesOf(source: EarlierValueSource, record: MemoryRecord): read
       .map((id) => port.getMemory?.(id))
       .filter((candidate) => isEarlierValue(candidate, home, request))
       .sort(newestFirst);
-    values.push(...next.slice(0, EARLIER_VALUES_MAX - values.length).map((value) => value.body));
+    values.push(
+      ...next.slice(0, EARLIER_VALUES_MAX - values.length).map((value) => ({
+        memoryId: value.id,
+        body: value.body,
+        sourceSha256: memorySourceSha256(value),
+      })),
+    );
     frontier = next;
     edges =
       next.length === 0 || values.length >= EARLIER_VALUES_MAX
@@ -510,7 +613,9 @@ function earlierValueOption(
   source: EarlierValueSource,
 ): Pick<AssembleContextOptions, "earlierValuesOf"> {
   if (!asksAboutEarlierValues(source.request.queryText)) return {};
-  return { earlierValuesOf: (record): readonly string[] => earlierValuesOf(source, record) };
+  return {
+    earlierValuesOf: (record): readonly EarlierMemoryValue[] => earlierValuesOf(source, record),
+  };
 }
 
 interface StrictFloorInput {
@@ -641,9 +746,29 @@ function rankAdmitted(
 function reorderSelection(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
+  candidates: readonly MemoryRecord[],
 ): readonly IncludedMemory[] {
   if (request.embeddingById === undefined) return ranked;
-  return reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
+  return reorderByMmr(
+    ranked,
+    request.embeddingById,
+    request.mmrLambda ?? DEFAULT_MMR_LAMBDA,
+    sameFactById(request.sameFact, candidates),
+  );
+}
+
+// The caller's same-fact rule over the candidates' bodies; a memory without a body is no duplicate.
+function sameFactById(
+  sameFact: MemoryRetrievalRequest["sameFact"],
+  candidates: readonly MemoryRecord[],
+): MmrSameFact | undefined {
+  if (sameFact === undefined) return undefined;
+  const bodyById = new Map(candidates.map((record) => [record.id, record.body] as const));
+  return (a, b) => {
+    const bodyA = bodyById.get(a);
+    const bodyB = bodyById.get(b);
+    return bodyA !== undefined && bodyB !== undefined && sameFact(bodyA, bodyB);
+  };
 }
 
 export function retrieveMemoryContext(
@@ -654,9 +779,7 @@ export function retrieveMemoryContext(
   if (resolved.maxIncluded === 0 || resolved.budgetTokens === 0) {
     return emptyResult(request, resolved.budgetTokens);
   }
-  const fetched = fetchScoped(port, request.scopes, request.includeSuperseded === true);
-  const deduped = dedupeById(fetched);
-  const filtered = applyFilters(deduped, request, resolved);
+  const { deduped, filtered } = fetchAndFilter(port, request, resolved);
   const edgesByMemory = buildEdgesIndex(port, filtered.candidates);
   const semanticById = semanticScoresAboveFloor(request.semanticById, resolved.semanticMinScore);
   const relevanceRequest = requestWithSemanticFloor(
@@ -684,7 +807,7 @@ export function retrieveMemoryContext(
     strict: request.strictRelevanceFloor === true,
     edgesByMemory,
   });
-  const selectionOrder = reorderSelection(admittedOrder, request);
+  const selectionOrder = reorderSelection(admittedOrder, request, filtered.candidates);
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,

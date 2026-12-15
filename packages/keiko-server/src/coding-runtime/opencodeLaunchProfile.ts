@@ -9,6 +9,7 @@ import {
   EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 
+import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import {
   openCodeNativeFormatterDisposition,
   openCodeNativeFormatterAdmission,
@@ -155,6 +156,7 @@ export interface OpenCodeLaunchProfileInput {
    * configuration layer can add a server.
    */
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
+  readonly mappedMcpActions?: readonly string[] | undefined;
   /**
    * The native run's accepted external references (#3900 AC5, `opencodeNativeExternalRoots.ts`):
    * each gets an `external_directory` rule that hands the decision to the policy hook. Absent or
@@ -227,6 +229,13 @@ export const OPENCODE_WITHHELD_BUILT_IN_PLUGINS = Object.freeze([
   "opencode.tool.session-search",
   "opencode.tool.video-generate",
   "opencode.tools.mcp-events",
+  // 2.4.3 to 2.5.1 (#4679): a tool that cancels background work, a classifier that makes model calls
+  // of its own, child agents started from a Code Mode program and a tool that asks for a secret into
+  // the producer's own secret store.
+  "opencode.tool.cancel",
+  "opencode.tool.classify",
+  "opencode.tool.codemode-agents",
+  "opencode.tool.env-secret",
 ]);
 
 /**
@@ -258,28 +267,38 @@ const OPENCODE_NATIVE_PLUGIN_REMOVALS = Object.freeze(
  * Experimental switches stated explicitly, so a changed producer default cannot open one. The
  * switches 2.4.x added (#4546) are each a capability with no owner in Keiko: console watches,
  * machines, home memory, the project overlay, the in-process API for Code Mode, the full-text
- * index, video generation and the producer's wildcard. `part_rows` stays the producer's default,
+ * index, video generation and the producer's wildcard. The switches 2.4.3 to 2.5.1 added (#4679) are
+ * closed the same way. `part_rows` stays the producer's default,
  * which is its storage format and no capability.
  */
 const OPENCODE_CLOSED_EXPERIMENTS = Object.freeze({
   all_flags: false,
   artifacts: false,
+  browser_stream_tunnel: false,
+  codemode_agents: false,
+  codemode_repl: false,
   codemode_vm: false,
   compaction_jobs: false,
   console_watches: false,
+  env_secrets: false,
   full_codemode: false,
   home_memory: false,
+  identities: false,
   image_generate: false,
+  litellm: false,
   // A session idle for an hour would otherwise unload the directory's plugins and tools under a
   // run Keiko still holds; Keiko alone bounds the runtime's lifetime.
   location_idle_timeout: false,
+  machine_relays: false,
   machines: false,
+  mcp_apps: false,
   mcp_skills: false,
   media_blob: false,
+  model_promotions: false,
   model_speeds: false,
   opencode_api: false,
   project_overlay: false,
-  recommended_api: false,
+  rich_media: false,
   sqlite_fts: false,
   video_generate: false,
 });
@@ -305,6 +324,9 @@ export const OPENCODE_RUNTIME_READINESS_PROMPT = "Keiko runtime readiness handsh
 // a slow prefill of a self-hosted model is not aborted by the runtime at five minutes before
 // Keiko's own gateway bound applies).
 const OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS = 30 * 60_000;
+// A pause holds a model call before Keiko answers its headers (#4698 R10), so the header wait also
+// outlasts the longest hold; the hold itself ends at the run's own time limit.
+const OPENCODE_PROVIDER_HEADER_TIMEOUT_MS = outlastingPauseHold(OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS);
 
 export const OPENCODE_GOVERNED_COMPACTION_PROMPT = `Preserve the exact accepted coding task and enough verified state to continue it correctly. Retain acceptance criteria, constraints, current plan, relevant files and symbols, completed edits, observed failing-before evidence, later verification results, unresolved failures, and immediate next actions. Distinguish verified facts from assumptions. Never report an unrun check as passed, weaken or remove regression coverage, redo a completed failing-before step solely because of compaction, or lose the current user task.`;
 
@@ -376,6 +398,7 @@ export function buildOpenCodeLaunchProfile(
       stateRoot: input.stateRoot,
       formatter,
       mcp: input.mcp,
+      mappedMcpActions: input.mappedMcpActions,
       externalReadRoots: input.externalReadRoots,
       formatterDocuments: input.formatterDocuments,
       agentModels: input.agentModels,
@@ -428,6 +451,7 @@ function launchEnvironment(
     // not touch.
     OPENCODE_DISABLE_PROJECT_CONFIG: "true",
     ...(input.toolProfile === "native" ||
+    input.mappedMcpActions !== undefined ||
     input.contextGeometry?.reasoningContinuation === "required-with-tools"
       ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(nativeServerOwnedBinding(configValue)) }
       : {}),
@@ -585,7 +609,7 @@ function fixedOpenCodeProvider(
         // seconds and the wait between chunks to 900 seconds. Coding turns can legitimately prefill
         // or reason longer while Keiko's gateway enforces its own provider deadline; align both
         // child watchdogs with the outer hard turn/authority ceiling.
-        headerTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
+        headerTimeout: OPENCODE_PROVIDER_HEADER_TIMEOUT_MS,
         chunkTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
         headers: { Authorization: "Bearer {env:KEIKO_MODEL_GATEWAY_CAPABILITY}" },
       },
@@ -705,6 +729,7 @@ export interface OpenCodeNativeConfigOptions {
   readonly stateRoot?: string | undefined;
   readonly formatter?: OpenCodeNativeFormatterDisposition | undefined;
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
+  readonly mappedMcpActions?: readonly string[] | undefined;
   readonly externalReadRoots?: readonly string[] | undefined;
   readonly formatterDocuments?: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly agentModels?: OpenCodeAgentModelsInput | undefined;
@@ -735,7 +760,12 @@ export function createFixedOpenCodeV2Config(
       { disposition: formatter, documents: formatterDocuments },
       agentModels,
     );
-  return createGovernedOpenCodeV2Config(contextGeometry, unavailableOptionalTools, profile);
+  return createGovernedOpenCodeV2Config(
+    contextGeometry,
+    unavailableOptionalTools,
+    profile,
+    native.mappedMcpActions === undefined ? undefined : { mcp, actions: native.mappedMcpActions },
+  );
 }
 
 /**
@@ -765,6 +795,10 @@ function createGovernedOpenCodeV2Config(
   contextGeometry: OpenCodeContextGeometry,
   unavailableOptionalTools: ReadonlySet<OpenCodeOptionalToolName> | undefined,
   profile: Exclude<OpenCodeToolProfile, "native">,
+  mappedMcp?: {
+    readonly mcp: { readonly servers: Readonly<Record<string, unknown>> };
+    readonly actions: readonly string[];
+  },
 ): Readonly<Record<string, unknown>> {
   const unavailable = unavailableOptionalTools ?? new Set<OpenCodeOptionalToolName>();
   const permissions = [
@@ -774,11 +808,15 @@ function createGovernedOpenCodeV2Config(
     ...OPENCODE_TOOL_SOURCE_DEFINITIONS.filter(
       ({ name }) => !unavailable.has(name as OpenCodeOptionalToolName),
     ).map(({ name: action }) => ({ action, resource: "*", effect: "allow" })),
+    ...(mappedMcp?.actions ?? []).map((action) => ({ action, resource: "*", effect: "allow" })),
   ];
   return {
     update: "disable",
     share: "disabled",
     snapshots: false,
+    ...(mappedMcp === undefined
+      ? {}
+      : { mcp: { ...mappedMcp.mcp, timeout: OPENCODE_MCP_TIMEOUT } }),
     model: `${OPENCODE_RUNTIME_PROVIDER_ID}/${OPENCODE_RUNTIME_MODEL_ALIAS}`,
     default_agent: "build",
     providers: fixedOpenCodeV2Provider(contextGeometry, { image: false, pdf: false }),
@@ -935,7 +973,7 @@ function materializedConfiguration(
   input: OpenCodeLaunchProfileInput,
   config: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  if (input.toolProfile !== "native") return config;
+  if (input.toolProfile !== "native" && input.mappedMcpActions === undefined) return config;
   return Object.fromEntries(Object.entries(config).filter(([key]) => key !== "mcp"));
 }
 
@@ -1022,7 +1060,7 @@ function fixedOpenCodeV2Provider(
       },
       settings: {
         baseURL: "{env:KEIKO_MODEL_GATEWAY_URL}",
-        headerTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
+        headerTimeout: OPENCODE_PROVIDER_HEADER_TIMEOUT_MS,
         chunkTimeout: OPENCODE_PROVIDER_CHUNK_TIMEOUT_MS,
       },
       headers: { Authorization: "Bearer {env:KEIKO_MODEL_GATEWAY_CAPABILITY}" },

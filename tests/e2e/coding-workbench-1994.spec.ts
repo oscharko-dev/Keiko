@@ -39,6 +39,52 @@ test("stop, recovery acknowledgement, and fresh retry follow server lifecycle tr
   await expect(fixture.workbench).toHaveAttribute("data-state", "running");
 });
 
+// #4698 review: a Retry inherits the Pods and servers its run started with, so a Retry the server
+// refuses for them never sends the person to the Pods menu, which no longer affects a Retry. The
+// task text stays for the new task the sentence points at. KEIKO_E2E_SCREENSHOT_DIR keeps the
+// review screenshots.
+test.describe("refused Retry", () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  for (const refusal of [
+    {
+      code: "CODING_RUNTIME_JIRA_POD_UNAVAILABLE",
+      sentence: "Restore it (Pods in Knowledge Pods, MCP servers in Settings) and retry",
+      screenshot: "workbench-retry-refused-restore.png",
+    },
+    {
+      code: "CODING_RUNTIME_RETRY_BINDING_CHANGED",
+      sentence: "so this run cannot be retried. Start a new task to choose again.",
+      screenshot: "workbench-retry-refused-new-task.png",
+    },
+  ] as const) {
+    test(`names the next step when a Retry is refused with ${refusal.code}`, async ({ page }) => {
+      const fixture = await installLiveCodingWorkbenchRuntime(page, {
+        initialState: "running",
+        retryRefusalCode: refusal.code,
+      });
+      await fixture.open();
+      await page.getByRole("button", { name: "Stop run" }).click();
+      await page.getByRole("button", { name: "Acknowledge recovery" }).click();
+      const instructions = page.getByLabel("Task instructions");
+      await instructions.fill("Retry safely");
+      await page.getByRole("button", { name: "Retry as a fresh run" }).click();
+
+      const alert = fixture.workbench.getByRole("alert").filter({ hasText: refusal.sentence });
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText(refusal.code);
+      await expect(alert).not.toContainText("Pods menu");
+      await expect(fixture.workbench).toHaveAttribute("data-state", "recovery-required");
+      await expect(instructions).toHaveValue("Retry safely");
+      const directory = process.env.KEIKO_E2E_SCREENSHOT_DIR;
+      if (directory !== undefined && directory !== "") {
+        await fixture.workbench.screenshot({ path: `${directory}/${refusal.screenshot}` });
+      }
+      fixture.assertValidRequests();
+    });
+  }
+});
+
 test("autonomous closeout narrow viewport has no horizontal overflow @smoke", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 860 });
   const fixture = await installLiveCodingWorkbenchRuntime(page, {

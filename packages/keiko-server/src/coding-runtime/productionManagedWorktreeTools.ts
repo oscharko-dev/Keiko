@@ -2871,6 +2871,7 @@ function buildEgressAuthority(
     resolveRunId: (): string => input.authorityRef.runId,
     gatewayEgress: (): OutboundHttpEgressConfig | undefined => gatewayEgress(),
     emitEvent: input.onRuntimeEvent,
+    activityLog: input.activityLog ?? processServerLogSink(),
     ...(input.requestResearchApproval ? { onGrantMissing: input.requestResearchApproval } : {}),
     ...(input.researchFetchImpl ? { fetchImpl: input.researchFetchImpl } : {}),
     now: (): number => Date.now(),

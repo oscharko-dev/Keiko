@@ -1,13 +1,23 @@
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
-import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
+import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
+import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
+import type {
+  CodingJiraPodBinding,
+  CodingRunAdmittedIdentities,
+  CodingRunRetryPredecessor,
+} from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
-import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
+import type {
+  CodingSessionContinuity,
+  SessionMemoryContinuity,
+} from "./codingSessionContinuity.js";
 import type {
   CodingWorkbenchAgent,
   CodingWorkbenchMode,
   CodingWorkbenchIssueBinding,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchContextUsage,
   CodingWorkbenchRuntimeVersion,
   CodingWorkbenchRuntimeFailureCode,
@@ -15,6 +25,9 @@ import type {
   CodingWorkbenchRuntimeQuestionsResponse,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
+  CodingWorkbenchRunMemoriesUsed,
+  McpServerDefinition,
+  MemoryId,
   MemoryScope,
   MemoryWorkflowContext,
   SkillDiscoveryResultV1,
@@ -87,11 +100,34 @@ export interface CodingRuntimeLaunchResolver {
     readonly jiraPodId?: string | undefined;
     readonly githubPodId?: string | undefined;
     readonly githubPod?: CodingGitHubPodBinding | undefined;
+    /** The Knowledge Pods the human picked for the run; the resolver binds them as `knowledgePod`. */
+    readonly knowledgeScopes?: CodingWorkbenchRuntimeStartRequest["knowledgeScopes"];
+    readonly knowledgePod?: CodingKnowledgePodBinding | undefined;
+    /**
+     * The run's project memory scopes while memory is on for it; a native run may then ask
+     * MemoriaViva mid-run. The resolver binds them as `memoryRecall`; without one nothing is offered.
+     */
+    readonly memoryRecallScopes?: readonly MemoryScope[] | undefined;
+    readonly memoryRecall?: CodingMemoryRecallBinding | undefined;
     readonly connectorScopes?: CodingWorkbenchRuntimeStartRequest["connectorScopes"];
     /** The Pod identity the resolver bound the run to; the resolver sets it, the orchestrator never. */
     readonly jiraPod?: CodingJiraPodBinding | undefined;
     /** The MCP servers the human selected for the run; absent offers every enabled server. */
     readonly mcpServers?: readonly string[] | undefined;
+    /**
+     * The operator's MCP server definitions, read ONCE at start admission (#4698): the reserved-name
+     * check, the one-use confirmation, sandbox paths, issuer validation and the relay binding all
+     * read this one immutable snapshot. The backend sets it, the orchestrator never.
+     */
+    readonly mcpServerDefinitions?: readonly McpServerDefinition[] | undefined;
+    /**
+     * When this start retries a run: what that run was admitted with (#4698 review). A chosen MCP
+     * server whose definition differs now is refused (`mcp-server-unavailable`), and a Jira
+     * administration grant for another credential identity is refused (`pod-changed`).
+     * `"unrecorded"` when the predecessor recorded nothing: it inherits no grant and no server
+     * identity (`CodingRunRetryPredecessor`). Absent only for a new start.
+     */
+    readonly retryPredecessorIdentities?: CodingRunRetryPredecessor | undefined;
     readonly workspaceId: string;
     readonly workspaceRoot: string;
     readonly serverPrincipal: string;
@@ -99,6 +135,14 @@ export interface CodingRuntimeLaunchResolver {
     readonly issueBinding?: CodingWorkbenchIssueBinding | undefined;
   }): Omit<CodingRuntimeLaunchRequest, "runId" | "taskRef" | "workspaceRoot" | "requestedMode"> & {
     readonly taskRef: string;
+    /**
+     * The configured MCP servers the launch admitted, by name, from the run's one registry snapshot
+     * (#4698 review); absent when the runtime has no MCP surface. The run's frozen start selection
+     * states exactly these, so a Retry never widens to a server enabled later.
+     */
+    readonly admittedMcpServers?: readonly string[] | undefined;
+    /** What the launch admitted, content-free, recorded with the run for a Retry. */
+    readonly admittedIdentities?: CodingRunAdmittedIdentities | undefined;
   };
 }
 
@@ -109,7 +153,25 @@ export interface CodingRuntimeProjectMemoryRequest {
 }
 
 export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext {
-  readonly recordUse?: (() => void) | undefined;
+  /**
+   * Commits the use once the text reached the run. `delivered` names the memories it actually
+   * carried when a bound cut the rest; absent, every included memory was delivered.
+   */
+  readonly recordUse?: ((delivered?: readonly MemoryId[]) => void) | undefined;
+  /**
+   * The text may have reached the run, but that cannot be established (a response that ended
+   * unfinished after its result left, a send whose acknowledgement is ambiguous): the run possibly
+   * holds the versions `delivered` names (absent: every included memory), until a receipt of the
+   * same version makes it certain. Credits and discloses nothing (#4698 review).
+   */
+  readonly recordPossibleUse?: ((delivered?: readonly MemoryId[]) => void) | undefined;
+  /**
+   * The context as it may reach the run now, decided at the send boundary (#4698 review): Memory is
+   * on, and each memory still reads accepted, valid now and unchanged since retrieval within the
+   * run's scopes. A memory that no longer holds is taken out of the text and the receipt; when the
+   * text cannot be rebuilt without it, nothing is delivered. Absent, nothing could be checked.
+   */
+  readonly admit?: (() => CodingRuntimeProjectMemoryContext) | undefined;
 }
 
 export interface CodingRuntimeProjectMemoryPort {
@@ -117,6 +179,23 @@ export interface CodingRuntimeProjectMemoryPort {
   readonly getContextForRun: (
     request: CodingRuntimeProjectMemoryRequest,
   ) => Promise<CodingRuntimeProjectMemoryContext>;
+  /**
+   * A run asking MemoriaViva mid-run (`memory.recall`); `taskIntent` is the run's question. The
+   * memories it returns count as used at once, because the model receives them with the answer.
+   */
+  readonly recallForRun?: (
+    request: CodingRuntimeProjectMemoryRequest,
+  ) => Promise<CodingRuntimeProjectMemoryContext>;
+  /** The memories a run used, start context and recalls, as they read now in the run's scopes. */
+  readonly memoriesUsedInRun?: (runId: string) => CodingWorkbenchRunMemoriesUsed;
+  /** A run began: its memory use is known from now on, even when it receives no memory. */
+  readonly runBegan?: (runId: string) => void;
+  /** The run ended: its list may now give way to newer runs', never while it is still live. */
+  readonly runSettled?: (runId: string) => void;
+  /** The run left the run ledger: its list is dropped, so a purged run never lists memories. */
+  readonly runForgotten?: (runId: string) => void;
+  /** Memory's side of native session continuity: what a run received, and whether it still holds. */
+  readonly sessionContinuity?: SessionMemoryContinuity | undefined;
 }
 
 export interface CodingRuntimeApprovalAuthority {
@@ -242,6 +321,8 @@ export type CodingRuntimeOrchestratorResult =
       readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
       // #3603: the closed reason a start refused the chosen model with, for the Workbench's sentence.
       readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason | undefined;
+      // #4698: the selection field a refused recovery Retry would have widened.
+      readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;
       // #4271: the start's client hung up before a run existed; the refusal line names it.
       readonly startAbandoned?: true;
       // The run id a refused start had already minted (issue admission, launch resolution). The
@@ -253,8 +334,8 @@ export type CodingRuntimeOrchestratorResult =
     };
 
 /**
- * What a start answers: a start refused before any run exists may also answer a start-only refusal
- * (#4068), which no other operation and no run snapshot ever carries.
+ * The Start response can carry a start-only refusal, including when a failed attempt keeps its
+ * terminal run row. Runtime snapshots and other operations use run failure codes.
  */
 export type CodingRuntimeStartResult =
   | Extract<CodingRuntimeOrchestratorResult, { readonly ok: true }>

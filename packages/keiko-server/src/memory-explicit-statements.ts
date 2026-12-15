@@ -2,6 +2,7 @@
 // at once in every mode (ADR-0146 D4b). Everything destructive goes through the one forget
 // implementation in memory-handlers.ts.
 
+import { liveCodingSessionKeeps } from "./memory-live-coding-session.js";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import type {
   ConversationMemoryActionWire,
@@ -101,8 +102,11 @@ function statementRefused(reason: string): ConversationMemoryActionWire {
   return { kind: "rejected", reason, explicitStatement: true };
 }
 
-function forgotAction(memoryId: string): ConversationMemoryActionWire {
-  return { kind: "forget", memoryId, requiresConfirmation: false, forgotten: true };
+function forgotAction(
+  memoryId: string,
+  held: ReturnType<typeof liveCodingSessionKeeps> = {},
+): ConversationMemoryActionWire {
+  return { kind: "forget", memoryId, requiresConfirmation: false, forgotten: true, ...held };
 }
 
 export function forgetActionFromOutcome(
@@ -114,9 +118,9 @@ export function forgetActionFromOutcome(
   const { memoryId } = outcome.operation;
   // The forget leaves its own line on the Activity Log.
   const result = forgetMemoryFromStatement(deps, deps.memoryVault, memoryId, correlationId);
-  return result === "forgotten"
-    ? forgotAction(String(memoryId))
-    : statementRefused("forget-not-applied");
+  if (typeof result === "string") return statementRefused("forget-not-applied");
+  // Every version the forget removed: a live run may hold an older one, not only the chosen record.
+  return forgotAction(String(memoryId), liveCodingSessionKeeps(deps, result.forgotten.map(String)));
 }
 
 // A forget that acts only on a memory it names leaves no outcome when nothing matched; the turn is
@@ -239,8 +243,8 @@ async function storeUnlessKnownParaphrase(
       confirmed: false,
     };
   }
-  if (outcome.kind === "unconfirmed")
-    throw new Error("A statement is never held for confirmation.");
+  if (outcome.kind === "stale")
+    throw new Error("A statement is never restated against a snapshot.");
   const existing = vault.getMemory(outcome.mergedInto);
   if (existing === undefined) throw new Error("Merged memory disappeared during capture.");
   return {

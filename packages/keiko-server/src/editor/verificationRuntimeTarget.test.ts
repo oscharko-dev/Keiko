@@ -581,9 +581,10 @@ const STEP_SUPERVISOR: WindowsStepSupervisor = {
   admitReadRoot: (directory) => directory,
 };
 
-async function runtimeTargetDeps(
+async function observeRuntimeTargetInputs(
   probe: NetworkIsolationProbe,
-): Promise<Parameters<typeof tools.runCommand>[1] | undefined> {
+  supervisor: WindowsStepSupervisor = STEP_SUPERVISOR,
+): Promise<Parameters<typeof tools.runCommand> | undefined> {
   const workspace = fixture();
   const run = vi.spyOn(tools, "runCommand").mockResolvedValue(result(workspace));
   const empty = { workspaceRoot: workspace.root, steps: [] };
@@ -601,7 +602,7 @@ async function runtimeTargetDeps(
     isolation: {
       probe,
       durationMs: 0,
-      windowsStep: { supervisor: STEP_SUPERVISOR },
+      windowsStep: { supervisor },
       installed: {
         bubblewrap: false,
         unshare: false,
@@ -612,11 +613,12 @@ async function runtimeTargetDeps(
     },
   });
   expect(run).toHaveBeenCalledOnce();
-  return run.mock.calls[0]?.[1];
+  return run.mock.calls[0];
 }
 
 it("measures the runtime target with the backends the steps run under, so an unserved Docker never takes it", async () => {
-  const deps = await runtimeTargetDeps({ available: true, backend: "windows-appcontainer" });
+  const [, deps] =
+    (await observeRuntimeTargetInputs({ available: true, backend: "windows-appcontainer" })) ?? [];
   expect(deps?.sandboxAvailability).toEqual({
     bubblewrap: false,
     unshare: false,
@@ -626,11 +628,32 @@ it("measures the runtime target with the backends the steps run under, so an uns
     windowsAppContainer: true,
   });
   expect(deps?.windowsStepSupervisor).toBeDefined();
+  expect(deps).not.toHaveProperty("windowsStepPreparationTimeoutMs");
 });
 
 it("leaves the runtime target's backend choice to the host when the probe chose another backend", async () => {
-  const deps = await runtimeTargetDeps({ available: true, backend: "container-docker" });
+  const [command, deps] =
+    (await observeRuntimeTargetInputs({ available: true, backend: "container-docker" })) ?? [];
   expect(deps?.sandboxAvailability).toBeUndefined();
+  expect(deps).not.toHaveProperty("windowsStepPreparationTimeoutMs");
+  expect(command?.timeoutMs).toBe(RUNTIME_METADATA_TIMEOUT_MS);
+});
+
+it("gives the fixed Windows metadata probe a separate custody allowance and keeps its command short", async () => {
+  const supervisor: WindowsStepSupervisor = {
+    ...STEP_SUPERVISOR,
+    prepare: () =>
+      Promise.resolve({ acquire: STEP_SUPERVISOR.acquire, discard: () => Promise.resolve() }),
+  };
+  const [command, deps] =
+    (await observeRuntimeTargetInputs(
+      { available: true, backend: "windows-appcontainer" },
+      supervisor,
+    )) ?? [];
+  expect(command?.timeoutMs).toBe(RUNTIME_METADATA_TIMEOUT_MS);
+  expect(deps?.policy.defaultTimeoutMs).toBe(RUNTIME_METADATA_TIMEOUT_MS);
+  expect(deps?.windowsStepSupervisor).toBe(supervisor);
+  expect(deps).toHaveProperty("windowsStepPreparationTimeoutMs", 320_000);
 });
 
 it("logs only measured target digest within actual held workspace admission", async () => {

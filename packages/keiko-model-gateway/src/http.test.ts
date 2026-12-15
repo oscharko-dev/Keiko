@@ -11,14 +11,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as netConnect, type AddressInfo, type Socket } from "node:net";
-import { rootCertificates } from "node:tls";
+import { createSecureContext, rootCertificates } from "node:tls";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _resetRememberedCaBundleOriginsForTests,
   _resetWarnedCaBundlePaths,
   connectResponseHeaderExceedsLimit,
   gatewayTrustedCaCertificates,
-  gatewayFetch,
   GatewayResponseBodyValidationError,
   type GatewayFetchOptions,
   httpsProxyTunnelKey,
@@ -31,6 +30,8 @@ import {
   SseIdleTimeoutError,
   streamingResponseFromNode,
 } from "./http.js";
+import { unloggedGatewayFetch } from "./__fixtures__/unloggedGatewayFetch.js";
+import { SendHeldError } from "./gateway-physical-send.js";
 import { requestOpenAIEmbedding } from "./openai-embedding-adapter.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import {
@@ -180,6 +181,33 @@ function pipeBounded(
   });
 }
 
+function trackSockets(server: HttpsServer): Set<Socket> {
+  const sockets = new Set<Socket>();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  return sockets;
+}
+
+function connectToFixture(originPort: number, target: string): HttpsServer {
+  const proxy = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
+  proxy.on("connect", (req, client, head) => {
+    if (req.url !== `${target}:${String(originPort)}`) {
+      client.destroy();
+      return;
+    }
+    const upstream = netConnect(originPort, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      pipeBounded(upstream, client);
+      pipeBounded(client, upstream);
+    });
+    upstream.on("error", () => client.destroy());
+  });
+  return proxy;
+}
+
 // ---------------------------------------------------------------------------
 // gatewayFetch — success path with injected fetchImpl
 // ---------------------------------------------------------------------------
@@ -188,7 +216,7 @@ describe("gatewayFetch", () => {
   it("returns the injected fetchImpl response on success", async () => {
     const body = JSON.stringify({ ok: true });
     const fetchImpl: typeof fetch = () => Promise.resolve(new Response(body, { status: 200 }));
-    const response = await gatewayFetch("https://example.com/v1/models", { fetchImpl });
+    const response = await unloggedGatewayFetch("https://example.com/v1/models", { fetchImpl });
     expect(response.status).toBe(200);
     expect(await response.text()).toBe(body);
   });
@@ -196,11 +224,13 @@ describe("gatewayFetch", () => {
   it("blocks metadata and private literal targets before fetch unless explicitly allowed", async () => {
     const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response("ok")));
     await expect(
-      gatewayFetch("https://169.254.169.254/latest/meta-data", { fetchImpl }),
+      unloggedGatewayFetch("https://169.254.169.254/latest/meta-data", { fetchImpl }),
     ).rejects.toMatchObject({
       code: "PROXY_BLOCKED_BY_POLICY",
     });
-    await expect(gatewayFetch("https://10.0.0.5/v1/models", { fetchImpl })).rejects.toMatchObject({
+    await expect(
+      unloggedGatewayFetch("https://10.0.0.5/v1/models", { fetchImpl }),
+    ).rejects.toMatchObject({
       code: "PROXY_BLOCKED_BY_POLICY",
     });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -208,7 +238,7 @@ describe("gatewayFetch", () => {
 
   it("allows private literal targets only through the central egress opt-in", async () => {
     const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response("ok")));
-    const response = await gatewayFetch("https://10.0.0.5/v1/models", {
+    const response = await unloggedGatewayFetch("https://10.0.0.5/v1/models", {
       fetchImpl,
       egress: { allowPrivateNetwork: true },
     });
@@ -233,7 +263,7 @@ describe("gatewayFetch", () => {
         }),
       ),
     );
-    const response = await gatewayFetch("https://example.com/v1/models", { fetchImpl });
+    const response = await unloggedGatewayFetch("https://example.com/v1/models", { fetchImpl });
     expect(response.status).toBe(302);
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
@@ -243,7 +273,7 @@ describe("gatewayFetch", () => {
     const fetchImpl = vi.fn<typeof fetch>(() =>
       Promise.resolve(new Response(null, { status: 307, headers: { location: "/v2/models" } })),
     );
-    const response = await gatewayFetch("https://example.com/v1/models", { fetchImpl });
+    const response = await unloggedGatewayFetch("https://example.com/v1/models", { fetchImpl });
     expect(response.status).toBe(307);
     expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
   });
@@ -251,9 +281,9 @@ describe("gatewayFetch", () => {
   it("propagates a non-issuer fetch error without attempting the CA fallback", async () => {
     const networkError = Object.assign(new Error("ECONNREFUSED"), { code: "ECONNREFUSED" });
     const fetchImpl: typeof fetch = () => Promise.reject(networkError);
-    await expect(gatewayFetch("https://example.com/v1/models", { fetchImpl })).rejects.toThrow(
-      "ECONNREFUSED",
-    );
+    await expect(
+      unloggedGatewayFetch("https://example.com/v1/models", { fetchImpl }),
+    ).rejects.toThrow("ECONNREFUSED");
   });
 
   it("does not set rejectUnauthorized:false in the CA-bundle fallback path", () => {
@@ -280,7 +310,7 @@ describe("gatewayFetch", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      const response = await gatewayFetch(`http://127.0.0.1:${String(originPort)}/models`, {
+      const response = await unloggedGatewayFetch(`http://127.0.0.1:${String(originPort)}/models`, {
         egress: { httpProxy: `http://127.0.0.1:${String(proxyPort)}` },
       });
       expect(await response.json()).toEqual({ via: "proxy" });
@@ -311,7 +341,7 @@ describe("gatewayFetch", () => {
       try {
         const proxy =
           transport === "proxy" ? { httpProxy: `http://127.0.0.1:${String(port)}` } : {};
-        const response = await gatewayFetch(
+        const response = await unloggedGatewayFetch(
           `http://localhost:${String(port)}/requested_reviewers`,
           {
             method: "DELETE",
@@ -348,7 +378,7 @@ describe("gatewayFetch", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      const response = await gatewayFetch("http://127.0.0.1:9/audio/transcriptions", {
+      const response = await unloggedGatewayFetch("http://127.0.0.1:9/audio/transcriptions", {
         method: "POST",
         headers: {
           "content-type": "application/octet-stream",
@@ -388,7 +418,7 @@ describe("gatewayFetch", () => {
     });
     const originPort = await listen(origin);
     try {
-      const response = await gatewayFetch(
+      const response = await unloggedGatewayFetch(
         `https://127.0.0.1:${String(originPort)}/audio/transcriptions`,
         {
           method: "POST",
@@ -478,7 +508,7 @@ describe("gatewayFetch", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      const response = await gatewayFetch(
+      const response = await unloggedGatewayFetch(
         `https://127.0.0.1:${String(originPort)}/audio/transcriptions`,
         {
           method: "POST",
@@ -543,12 +573,12 @@ describe("gatewayFetch", () => {
     const proxyPort = await listen(proxy);
     const egress = { httpsProxy: `http://127.0.0.1:${String(proxyPort)}`, caBundlePath };
     try {
-      const first = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/first`, {
+      const first = await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/first`, {
         egress,
       });
       expect(await first.json()).toEqual({ path: "/first", count: 1 });
 
-      const empty = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/empty`, {
+      const empty = await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/empty`, {
         egress,
         method: "PUT",
       });
@@ -556,7 +586,7 @@ describe("gatewayFetch", () => {
       expect(empty.body).toBeNull();
       await new Promise<void>((resolve) => setImmediate(resolve));
 
-      const second = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/second`, {
+      const second = await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/second`, {
         egress,
       });
       expect(await second.json()).toEqual({ path: "/second", count: 3 });
@@ -581,7 +611,7 @@ describe("gatewayFetch", () => {
     const proxyPort = await listen(proxy);
     try {
       await expect(
-        gatewayFetch("http://127.0.0.1:65535/models", {
+        unloggedGatewayFetch("http://127.0.0.1:65535/models", {
           headers: { authorization: "Bearer provider-secret" },
           egress: { httpProxy: `http://127.0.0.1:${String(proxyPort)}` },
         }),
@@ -611,7 +641,7 @@ describe("gatewayFetch", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      const response = await gatewayFetch(`http://127.0.0.1:${String(originPort)}/models`, {
+      const response = await unloggedGatewayFetch(`http://127.0.0.1:${String(originPort)}/models`, {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
           noProxy: ["127.0.0.1"],
@@ -664,12 +694,15 @@ describe("gatewayFetch", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      const response = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/secure`, {
-        egress: {
-          httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
-          caBundlePath,
+      const response = await unloggedGatewayFetch(
+        `https://127.0.0.1:${String(originPort)}/secure`,
+        {
+          egress: {
+            httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
+            caBundlePath,
+          },
         },
-      });
+      );
       expect(await response.json()).toEqual({ secure: true });
       expect(proxyConnects).toBe(1);
       expect(originHits).toBe(1);
@@ -681,6 +714,56 @@ describe("gatewayFetch", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ["127.0.0.1", true],
+    ["127.0.0.2", false],
+  ] as const)(
+    "verifies the target IP identity through a configured HTTPS proxy (%s)",
+    async (target, matchesCertificate) => {
+      const dir = mkdtempSync(join(tmpdir(), "keiko-egress-"));
+      const caBundlePath = join(dir, "ca.pem");
+      writeFileSync(caBundlePath, TEST_TLS_CERT, "utf8");
+      const received = vi.fn();
+      const origin = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (req, res) => {
+        received(req.method);
+        res.writeHead(204, { connection: "close" });
+        res.end();
+      });
+      const sockets = trackSockets(origin);
+      const originPort = await listen(origin);
+      const proxy = connectToFixture(originPort, target);
+      const proxySockets = trackSockets(proxy);
+      const proxyPort = await listen(proxy);
+      const prepareAttemptBody = vi.fn(() => {
+        if (!matchesCertificate) throw new Error("Unexpected body preparation for fixture");
+        return "{}";
+      });
+      try {
+        const pending = unloggedGatewayFetch(`https://${target}:${String(originPort)}/secure`, {
+          method: "POST",
+          prepareHeaders: () => new Headers(),
+          prepareAttemptBody,
+          egress: { httpsProxy: `https://localhost:${String(proxyPort)}`, caBundlePath },
+        });
+        if (matchesCertificate) {
+          expect((await pending).status).toBe(204);
+          expect(received).toHaveBeenCalledExactlyOnceWith("POST");
+          expect(prepareAttemptBody).toHaveBeenCalledOnce();
+        } else {
+          await expect(pending).rejects.toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+          expect(received).not.toHaveBeenCalled();
+          expect(prepareAttemptBody).not.toHaveBeenCalled();
+        }
+      } finally {
+        for (const socket of proxySockets) socket.destroy();
+        for (const socket of sockets) socket.destroy();
+        await close(proxy);
+        await close(origin);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("classifies direct TLS trust failures as TLS_CA_FAILURE when no custom CA can verify the target", async () => {
     const originSockets = new Set<Socket>();
@@ -696,7 +779,7 @@ describe("gatewayFetch", () => {
     const events: ModelGatewayLogEvent[] = [];
     try {
       await expect(
-        gatewayFetch(`https://127.0.0.1:${String(originPort)}/secure`, {
+        unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/secure`, {
           useCaFallback: true,
           timeoutMs: 1_000,
           log: {
@@ -733,6 +816,254 @@ describe("gatewayFetch", () => {
       await close(origin);
     }
   });
+});
+
+// A request only claims its protected body when the transport is ready to carry it.
+describe("gatewayFetch reads a per-request body for every physical request", () => {
+  it("leaves body admission untouched when both TLS handshakes fail", async () => {
+    const originSockets = new Set<Socket>();
+    const origin = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (_req, res) => {
+      res.writeHead(204, { connection: "close" });
+      res.end();
+    });
+    origin.on("connection", (socket) => {
+      originSockets.add(socket);
+      socket.once("close", () => originSockets.delete(socket));
+    });
+    const originPort = await listen(origin);
+    const prepared: string[] = [];
+    try {
+      await expect(
+        unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/attempt-body`, {
+          method: "POST",
+          useCaFallback: true,
+          timeoutMs: 1_000,
+          prepareHeaders: () => new Headers({ "content-type": "application/json" }),
+          prepareAttemptBody: () => {
+            prepared.push("body");
+            return "{}";
+          },
+        }),
+      ).rejects.toMatchObject({ code: "TLS_CA_FAILURE" });
+      expect(prepared).toEqual([]);
+    } finally {
+      for (const socket of originSockets) socket.destroy();
+      await close(origin);
+    }
+  });
+
+  it.each([
+    "configured CA",
+    "CA fallback",
+    "explicit native fetch",
+    "HTTPS forward proxy",
+  ] as const)("prepares only on the connection ready to send using %s", async (transport) => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-attempt-body-"));
+    const caBundlePath = join(dir, "ca.pem");
+    writeFileSync(caBundlePath, TEST_TLS_CERT, "utf8");
+    const received: string[] = [];
+    const context = createSecureContext({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
+    let handshakes = 0;
+    const origin = createHttpsServer(
+      {
+        key: TEST_TLS_KEY,
+        cert: TEST_TLS_CERT,
+        SNICallback: (_servername, accept): void => {
+          handshakes += 1;
+          accept(null, context);
+        },
+      },
+      (req, res) => {
+        req.setEncoding("utf8");
+        req.on("data", (chunk: string) => received.push(chunk));
+        req.once("end", () => {
+          res.writeHead(204, { connection: "close" });
+          res.end();
+        });
+      },
+    );
+    try {
+      const port = await listen(origin);
+      const address = `https://localhost:${String(port)}`;
+      const proxy = transport === "HTTPS forward proxy";
+      const prepareAttemptBody = vi.fn(() => JSON.stringify({ handshakes }));
+      const response = await unloggedGatewayFetch(
+        proxy ? "http://127.0.0.1/attempt-body" : `${address}/attempt-body`,
+        {
+          method: "POST",
+          prepareHeaders: () => new Headers({ "content-type": "application/json" }),
+          prepareAttemptBody,
+          timeoutMs: 2_000,
+          egress: { caBundlePath, ...(proxy ? { httpProxy: address } : {}) },
+          singleAttempt: transport === "configured CA" || transport === "explicit native fetch",
+          ...(transport === "explicit native fetch" ? { fetchImpl: fetch } : {}),
+        },
+      );
+      expect(response.status).toBe(204);
+      expect(prepareAttemptBody).toHaveBeenCalledOnce();
+      expect(received.join("")).toBe(
+        JSON.stringify({ handshakes: transport === "CA fallback" ? 2 : 1 }),
+      );
+    } finally {
+      await close(origin);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels without claiming the protected body while a TLS handshake is held", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-attempt-body-abort-"));
+    const caBundlePath = join(dir, "ca.pem");
+    writeFileSync(caBundlePath, TEST_TLS_CERT, "utf8");
+    const context = createSecureContext({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
+    let holdHandshake = (_finish: () => void): void => {
+      throw new Error("Uninitialized handshake signal");
+    };
+    const handshake = new Promise<() => void>((resolve) => {
+      holdHandshake = resolve;
+    });
+    const reachedServer = vi.fn();
+    const origin = createHttpsServer(
+      {
+        key: TEST_TLS_KEY,
+        cert: TEST_TLS_CERT,
+        SNICallback: (_servername, accept): void => {
+          holdHandshake(() => {
+            accept(null, context);
+          });
+        },
+      },
+      reachedServer,
+    );
+    let finishHandshake: (() => void) | undefined;
+    try {
+      const port = await listen(origin);
+      const controller = new AbortController();
+      const prepareAttemptBody = vi.fn(() => "{}");
+      const log: ModelGatewayLogEvent[] = [];
+      const pending = unloggedGatewayFetch(`https://localhost:${String(port)}/attempt-body`, {
+        method: "POST",
+        egress: { caBundlePath },
+        singleAttempt: true,
+        signal: controller.signal,
+        timeoutMs: 2_000,
+        prepareHeaders: () => new Headers(),
+        prepareAttemptBody,
+        logContext: { correlationId: "late-body-test" },
+        log: {
+          write: (event): void => {
+            log.push(event);
+          },
+        },
+      });
+      finishHandshake = await Promise.race([
+        handshake,
+        pending.then(() => {
+          throw new Error("Transport answered before the TLS handshake finished");
+        }),
+      ]);
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(prepareAttemptBody).not.toHaveBeenCalled();
+      expect(reachedServer).not.toHaveBeenCalled();
+      expect(log.find((event) => event.op === "http.gateway.fetch.failed")).toMatchObject({
+        correlationId: "late-body-test",
+        errorKind: "cancelled",
+      });
+    } finally {
+      finishHandshake?.();
+      await close(origin);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prepares the body after the transport was entered and keeps the factory off fetch", async () => {
+    const events: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
+      events.push("fetch");
+      expect(init).not.toHaveProperty("prepareAttemptBody");
+      expect(init?.body).toBe('{"value":1}');
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    await unloggedGatewayFetch("https://example.test/attempt", {
+      method: "POST",
+      fetchImpl,
+      prepareHeaders: () => new Headers({ "content-type": "application/json" }),
+      prepareAttemptBody: () => {
+        events.push("body");
+        return '{"value":1}';
+      },
+      log: {
+        write: (event): void => {
+          if (event.op === "http.gateway.fetch.started") events.push("started");
+        },
+      },
+    });
+    expect(events).toEqual(["started", "body", "fetch"]);
+  });
+
+  it("preserves a connected send's refusal and closes the socket without dispatching", async () => {
+    const refusal = new SendHeldError();
+    const received = vi.fn();
+    const origin = createHttpServer(received);
+    const peerClosed = new Promise<void>((resolve) => {
+      origin.once("connection", (peer) => {
+        peer.once("close", () => {
+          resolve();
+        });
+      });
+    });
+    const log: ModelGatewayLogEvent[] = [];
+    try {
+      const port = await listen(origin);
+      await expect(
+        unloggedGatewayFetch(`http://127.0.0.1:${String(port)}/attempt-body`, {
+          method: "POST",
+          prepareHeaders: () => new Headers(),
+          prepareAttemptBody: () => {
+            throw refusal;
+          },
+          timeoutMs: 2_000,
+          logContext: { correlationId: "connected-send-held" },
+          log: {
+            write: (event): void => {
+              log.push(event);
+            },
+          },
+        }),
+      ).rejects.toBe(refusal);
+      await peerClosed;
+      expect(received).not.toHaveBeenCalled();
+      expect(log.filter((event) => event.op === "http.gateway.fetch.failed")).toMatchObject([
+        { correlationId: "connected-send-held", errorKind: "cancelled" },
+      ]);
+    } finally {
+      await close(origin);
+    }
+  });
+
+  it.each(["static-body", "one-use-body", "missing-headers"] as const)(
+    "refuses a per-request body beside %s",
+    async (mode) => {
+      const fetchImpl = vi.fn<typeof fetch>();
+      await expect(
+        unloggedGatewayFetch("https://example.test/attempt", {
+          method: "POST",
+          fetchImpl,
+          prepareAttemptBody: () => "{}",
+          ...(mode === "missing-headers"
+            ? {}
+            : {
+                prepareHeaders: (): Headers => new Headers({ "content-type": "application/json" }),
+              }),
+          ...(mode === "static-body" ? { body: "{}" } : {}),
+          ...(mode === "one-use-body"
+            ? { prepareBody: (): string => "{}", singleAttempt: true }
+            : {}),
+        }),
+      ).rejects.toThrow("A per-request body needs request headers and no other body.");
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // The default trust store rejects the origin, Keiko's CA set accepts it: the outcome is stable per
@@ -794,7 +1125,7 @@ describe("gatewayFetch remembers origins that need the CA bundle", () => {
     events: ModelGatewayLogEvent[],
     caBundle: string | null = caBundlePath,
   ): Promise<unknown> {
-    const response = await gatewayFetch(`https://127.0.0.1:${String(port)}/secure`, {
+    const response = await unloggedGatewayFetch(`https://127.0.0.1:${String(port)}/secure`, {
       timeoutMs: 2_000,
       log: recordingLog(events),
       ...(caBundle === null ? {} : { egress: { caBundlePath: caBundle } }),
@@ -883,7 +1214,7 @@ describe("gatewayFetch DNS lookup deadline (#3907 AC10)", () => {
   // A resolver whose answers the test releases by hand; every lookup stays pending until then.
   async function withHeldResolver(
     run: (
-      fetchVia: typeof gatewayFetch,
+      fetchVia: typeof unloggedGatewayFetch,
       lookup: ReturnType<typeof vi.fn>,
       answerAll: () => void,
     ) => Promise<void>,
@@ -900,7 +1231,8 @@ describe("gatewayFetch DNS lookup deadline (#3907 AC10)", () => {
     );
     vi.doMock("node:dns/promises", () => ({ lookup }));
     try {
-      const { gatewayFetch: boundedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: boundedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       await run(boundedGatewayFetch, lookup, () => {
         for (const answer of answers.splice(0)) answer();
       });
@@ -936,19 +1268,19 @@ describe("gatewayFetch DNS lookup deadline (#3907 AC10)", () => {
     });
   });
 
-  const timedOut = { timeoutMs: 20 } as const satisfies GatewayFetchOptions;
+  const timedOut = { timeoutMs: 20 } as const satisfies Partial<GatewayFetchOptions>;
 
   it.each([
-    ["its own timeout", (): GatewayFetchOptions => ({ timeoutMs: 50 }), "TimeoutError", 1],
+    ["its own timeout", (): Partial<GatewayFetchOptions> => ({ timeoutMs: 50 }), "TimeoutError", 1],
     [
       "its caller's cancellation",
-      (): GatewayFetchOptions => ({ signal: AbortSignal.timeout(50) }),
+      (): Partial<GatewayFetchOptions> => ({ signal: AbortSignal.timeout(50) }),
       "TimeoutError",
       1,
     ],
     [
       "an already cancelled caller, before any lookup starts",
-      (): GatewayFetchOptions => ({ signal: AbortSignal.abort() }),
+      (): Partial<GatewayFetchOptions> => ({ signal: AbortSignal.abort() }),
       "AbortError",
       0,
     ],
@@ -1010,7 +1342,8 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "127.0.0.1", family: 4 }])),
       }));
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       const response = await pinnedGatewayFetch(
         `http://pinned-target.invalid:${String(originPort)}/manual`,
       );
@@ -1031,7 +1364,8 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
       lookup: vi.fn(() => Promise.resolve([{ address: "169.254.169.254", family: 4 }])),
     }));
     try {
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       await expect(
         pinnedGatewayFetch("http://pinned-target.invalid/latest/meta-data"),
       ).rejects.toMatchObject({ code: "PROXY_BLOCKED_BY_POLICY" });
@@ -1051,7 +1385,8 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
       lookup: vi.fn(() => Promise.resolve([{ address: "169.254.169.254", family: 4 }])),
     }));
     try {
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       await expect(
         pinnedGatewayFetch("http://private-manual.invalid/latest/meta-data", {
           egress: { allowPrivateNetwork: true },
@@ -1074,7 +1409,8 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
     const lookup = vi.fn(() => Promise.resolve([{ address: "203.0.113.10", family: 4 }]));
     vi.doMock("node:dns/promises", () => ({ lookup }));
     try {
-      const { gatewayFetch: proxyGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: proxyGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       await expect(
         proxyGatewayFetch("https://public-looking.invalid/docs", {
           egress: {
@@ -1097,7 +1433,7 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
     // sidecar/model traffic must keep working, so the refusal must not be a blanket proxy ban.
     const fetchImpl = vi.fn(() => Promise.resolve(new Response("ok", { status: 200 })));
 
-    const response = await gatewayFetch("https://models.invalid/v1/chat", {
+    const response = await unloggedGatewayFetch("https://models.invalid/v1/chat", {
       fetchImpl,
       egress: { httpsProxy: "http://127.0.0.1:65535" },
     });
@@ -1118,7 +1454,7 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
     const httpProxy = `http://127.0.0.1:${String(proxyPort)}`;
     try {
       await expect(
-        gatewayFetch(target, {
+        unloggedGatewayFetch(target, {
           egress: { httpProxy },
           log: { write: (event) => logEvents.push(event) },
         }),
@@ -1128,7 +1464,7 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
         policyReason: "undelegated-proxied-hostname",
       });
 
-      const allowed = await gatewayFetch(target, {
+      const allowed = await unloggedGatewayFetch(target, {
         egress: { httpProxy, acknowledgeProxiedHostnamePolicy: true },
       });
       expect(allowed.status).toBe(200);
@@ -1153,7 +1489,7 @@ describe("gatewayFetch DNS-rebinding pinning (AUDIT-SEC-001)", () => {
     });
     const originPort = await listen(origin);
     try {
-      const response = await gatewayFetch(`http://127.0.0.1:${String(originPort)}/start`);
+      const response = await unloggedGatewayFetch(`http://127.0.0.1:${String(originPort)}/start`);
       expect(response.status).toBe(302);
       expect(response.headers.get("location")).toBe("http://169.254.169.254/latest/meta-data");
     } finally {
@@ -1225,7 +1561,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "127.0.0.1", family: 4 }])),
       }));
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       const response = await pinnedGatewayFetch("http://pinned-target.invalid/manual", {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
@@ -1268,7 +1605,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "127.0.0.1", family: 4 }])),
       }));
-      const { gatewayFetch: unpinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: unpinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       const response = await unpinnedGatewayFetch("http://pinned-target.invalid/manual", {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
@@ -1328,7 +1666,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "203.0.113.5", family: 4 }])),
       }));
-      const { gatewayFetch: freshGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: freshGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
 
       // First: unpinned. The literal hostname travels unchanged in the request line.
       const first = await freshGatewayFetch("http://pool-identity-plain.invalid/first", {
@@ -1399,7 +1738,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "127.0.0.1", family: 4 }])),
       }));
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       const response = await pinnedGatewayFetch(`https://localhost:${String(originPort)}/secure`, {
         egress: {
           httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
@@ -1475,7 +1815,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "127.0.0.1", family: 4 }])),
       }));
-      const { gatewayFetch: freshGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: freshGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
 
       // First: an UNPINNED fetch -- no pinProxiedConnectTarget -- exactly the shape a non-Atlassian
       // caller like the manual crawler makes. Establishes tunnel #1 and pools it (the origin
@@ -1571,7 +1912,7 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
     try {
       // First: a valid bundle (caBundleA === TEST_TLS_CERT, which validates the origin's own
       // self-signed certificate). Establishes tunnel #1 and pools it (keep-alive).
-      const first = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/first`, {
+      const first = await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/first`, {
         egress: { httpsProxy, caBundlePath: caBundlePathA },
       });
       expect(await first.json()).toEqual({ path: "/first", count: 1 });
@@ -1581,7 +1922,7 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       // idle window. Tolerate either outcome from the TLS handshake itself -- caBundleB is garbage
       // past byte 32, so Node may accept or reject it, and this test does not care which; only
       // whether a FRESH tunnel was attempted for it.
-      await gatewayFetch(`https://127.0.0.1:${String(originPort)}/second`, {
+      await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/second`, {
         egress: { httpsProxy, caBundlePath: caBundlePathB },
       }).catch(() => undefined);
 
@@ -1614,7 +1955,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "169.254.169.254", family: 4 }])),
       }));
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       await expect(
         pinnedGatewayFetch("https://metadata-behind-proxy.invalid/latest/meta-data", {
           egress: {
@@ -1646,7 +1988,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([])),
       }));
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       await expect(
         pinnedGatewayFetch("https://empty-resolution.invalid/path", {
           egress: {
@@ -1708,7 +2051,8 @@ describe("gatewayFetch proxied DNS pinning (pinProxiedConnectTarget, ADR-0038 D6
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "203.0.113.10", family: 4 }])),
       }));
-      const { gatewayFetch: researchGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: researchGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       const response = await researchGatewayFetch("http://research-target.invalid/docs", {
         egress: {
           denyLoopback: true,
@@ -2195,7 +2539,7 @@ describe("streamingResponseFromNode", () => {
 describe("parseProxyUrl (via gatewayFetch egress)", () => {
   it("rejects a credentialed proxy URL with PROXY_AUTH_REQUIRED", async () => {
     await expect(
-      gatewayFetch("http://target.example.invalid/path", {
+      unloggedGatewayFetch("http://target.example.invalid/path", {
         egress: { httpProxy: "http://user:pass@proxy.invalid:3128" },
       }),
     ).rejects.toMatchObject({ code: "PROXY_AUTH_REQUIRED" });
@@ -2203,7 +2547,7 @@ describe("parseProxyUrl (via gatewayFetch egress)", () => {
 
   it("rejects a non-http/https scheme with PROXY_EGRESS_FAILED", async () => {
     await expect(
-      gatewayFetch("http://target.example.invalid/path", {
+      unloggedGatewayFetch("http://target.example.invalid/path", {
         egress: { httpProxy: "ftp://proxy.invalid:21" },
       }),
     ).rejects.toMatchObject({ code: "PROXY_EGRESS_FAILED" });
@@ -2211,7 +2555,7 @@ describe("parseProxyUrl (via gatewayFetch egress)", () => {
 
   it("rejects a garbage proxy URL with PROXY_EGRESS_FAILED", async () => {
     await expect(
-      gatewayFetch("http://target.example.invalid/path", {
+      unloggedGatewayFetch("http://target.example.invalid/path", {
         egress: { httpProxy: "not-a-url" },
       }),
     ).rejects.toMatchObject({ code: "PROXY_EGRESS_FAILED" });
@@ -2228,7 +2572,7 @@ describe("mapProxyError (via OutboundHttpEgressError code assignment)", () => {
     const port = await listen(proxy);
     await close(proxy); // shut it down immediately so connection is refused
     await expect(
-      gatewayFetch(`http://127.0.0.1:${String(port)}/path`, {
+      unloggedGatewayFetch(`http://127.0.0.1:${String(port)}/path`, {
         egress: { httpProxy: `http://127.0.0.1:${String(port)}` },
       }),
     ).rejects.toMatchObject({ code: "PROXY_UNREACHABLE" });
@@ -2264,7 +2608,8 @@ describe("noProxyRuleMatches (via gatewayFetch bypassing proxy)", () => {
       vi.doMock("node:dns/promises", () => ({
         lookup: vi.fn(() => Promise.resolve([{ address: "127.0.0.1", family: 4 }])),
       }));
-      const { gatewayFetch: pinnedGatewayFetch } = await import("./http.js");
+      const { unloggedGatewayFetch: pinnedGatewayFetch } =
+        await import("./__fixtures__/unloggedGatewayFetch.js");
       const response = await pinnedGatewayFetch(`http://${host}:${String(originPort)}/models`, {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
@@ -2298,7 +2643,7 @@ describe("noProxyRuleMatches (via gatewayFetch bypassing proxy)", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      await gatewayFetch(`http://127.0.0.1:${String(originPort)}${targetPath}`, {
+      await unloggedGatewayFetch(`http://127.0.0.1:${String(originPort)}${targetPath}`, {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
           noProxy,
@@ -2352,7 +2697,7 @@ describe("noProxyRuleMatches (via gatewayFetch bypassing proxy)", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      await gatewayFetch(`http://127.0.0.1:${String(originPort)}/`, {
+      await unloggedGatewayFetch(`http://127.0.0.1:${String(originPort)}/`, {
         egress: { httpProxy: `http://127.0.0.1:${String(proxyPort)}`, noProxy: [rule] },
       });
       expect(proxyHits).toBe(1);
@@ -2387,7 +2732,7 @@ describe("noProxyRuleMatches (via gatewayFetch bypassing proxy)", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      await gatewayFetch(`http://127.0.0.1:${String(originPort)}/`, {
+      await unloggedGatewayFetch(`http://127.0.0.1:${String(originPort)}/`, {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
           noProxy: [`127.0.0.1:${String(originPort)}`],
@@ -2412,7 +2757,7 @@ describe("noProxyRuleMatches (via gatewayFetch bypassing proxy)", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      const response = await gatewayFetch("http://api.corp.example:1234/models", {
+      const response = await unloggedGatewayFetch("http://api.corp.example:1234/models", {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
           noProxy: ["corp.example:1234"],
@@ -2462,7 +2807,7 @@ describe("proxy CONNECT response status codes", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      await gatewayFetch("https://127.0.0.1:9999/path", {
+      await unloggedGatewayFetch("https://127.0.0.1:9999/path", {
         egress: {
           httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
           caBundlePath,
@@ -2520,7 +2865,7 @@ describe("proxy CONNECT response status codes", () => {
     });
     const proxyPort = await listen(proxy);
     try {
-      const response = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/split`, {
+      const response = await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/split`, {
         egress: {
           httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
           caBundlePath,
@@ -2555,7 +2900,7 @@ describe("proxy CONNECT response status codes", () => {
     const proxyPort = await listen(proxy);
     try {
       await expect(
-        gatewayFetch("https://127.0.0.1:9999/path", {
+        unloggedGatewayFetch("https://127.0.0.1:9999/path", {
           egress: {
             httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
             caBundlePath,
@@ -2612,7 +2957,7 @@ describe("gatewayFetch timeoutMs", () => {
     const proxyPort = await listen(proxy);
     try {
       await expect(
-        gatewayFetch("https://127.0.0.1:9999/path", {
+        unloggedGatewayFetch("https://127.0.0.1:9999/path", {
           egress: {
             httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
             caBundlePath,
@@ -2630,7 +2975,7 @@ describe("gatewayFetch timeoutMs", () => {
   it("does not affect behavior when timeoutMs is not set", async () => {
     const body = JSON.stringify({ ok: true });
     const fetchImpl: typeof fetch = () => Promise.resolve(new Response(body, { status: 200 }));
-    const response = await gatewayFetch("https://example.com/v1/models", { fetchImpl });
+    const response = await unloggedGatewayFetch("https://example.com/v1/models", { fetchImpl });
     expect(response.status).toBe(200);
   });
 });
@@ -2661,7 +3006,7 @@ describe("gatewayFetch maxResponseBytes override", () => {
     try {
       // Without override the default cap is 10MB — well above 200 bytes, so
       // a small cap of 100 should be overridable to 300.
-      const res = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/`, {
+      const res = await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/`, {
         useCaFallback: true,
         egress: { caBundlePath },
         maxResponseBytes: 300,
@@ -2692,7 +3037,7 @@ describe("gatewayFetch maxResponseBytes override", () => {
     });
     const originPort = await listen(origin);
     try {
-      const res = await gatewayFetch(`https://127.0.0.1:${String(originPort)}/`, {
+      const res = await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/`, {
         useCaFallback: true,
         egress: { caBundlePath },
         maxResponseBytes: 50,
@@ -2791,7 +3136,7 @@ describe("Host header via proxy (no default port)", () => {
     const proxyPort = await listen(proxy);
     // Use the standard https port so the host header should omit the port
     try {
-      await gatewayFetch(`https://127.0.0.1:${String(originPort)}/`, {
+      await unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/`, {
         egress: {
           httpsProxy: `http://127.0.0.1:${String(proxyPort)}`,
           caBundlePath,
@@ -2846,7 +3191,7 @@ describe("Host header via proxy (no default port)", () => {
     // We can't test a target on port 80 in test (privileged), so we verify that
     // the proxy-path Host header correctly includes the non-default port.
     try {
-      await gatewayFetch(`http://127.0.0.1:${String(originPort)}/`, {
+      await unloggedGatewayFetch(`http://127.0.0.1:${String(originPort)}/`, {
         egress: {
           httpProxy: `http://127.0.0.1:${String(proxyPort)}`,
         },
@@ -2968,7 +3313,7 @@ describe("final request preparation for governed effects", () => {
       expect(init?.body).toBe(JSON.stringify({ password: secret }));
       return Promise.resolve(new Response(null, { status: 204 }));
     });
-    await gatewayFetch("https://example.test/action", {
+    await unloggedGatewayFetch("https://example.test/action", {
       method: "POST",
       singleAttempt: true,
       fetchImpl,
@@ -3005,7 +3350,7 @@ describe("final request preparation for governed effects", () => {
       const port = await listen(server);
       const url = `http://127.0.0.1:${String(port)}/private-body`;
       try {
-        await gatewayFetch(url, {
+        await unloggedGatewayFetch(url, {
           method: "POST",
           singleAttempt: true,
           prepareHeaders: () => {
@@ -3033,7 +3378,7 @@ describe("final request preparation for governed effects", () => {
       const prepareBody = vi.fn(() => "{}");
       const fetchImpl = vi.fn<typeof fetch>();
       await expect(
-        gatewayFetch("https://example.test/action", {
+        unloggedGatewayFetch("https://example.test/action", {
           method: "POST",
           prepareBody,
           fetchImpl,
@@ -3052,7 +3397,7 @@ describe("final request preparation for governed effects", () => {
     const prepareBody = vi.fn(() => "{}");
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(
-      gatewayFetch("https://example.test/action", {
+      unloggedGatewayFetch("https://example.test/action", {
         method: "POST",
         singleAttempt: true,
         prepareBody,
@@ -3064,7 +3409,7 @@ describe("final request preparation for governed effects", () => {
     ).rejects.toThrow("synthetic-authority-refused");
     const controller = new AbortController();
     await expect(
-      gatewayFetch("https://example.test/action", {
+      unloggedGatewayFetch("https://example.test/action", {
         method: "POST",
         singleAttempt: true,
         prepareBody,
@@ -3090,7 +3435,7 @@ describe("final request preparation for governed effects", () => {
       ),
     );
     await expect(
-      gatewayFetch("https://example.test/action", {
+      unloggedGatewayFetch("https://example.test/action", {
         method: "POST",
         singleAttempt: true,
         useCaFallback: true,
@@ -3111,7 +3456,7 @@ describe("final request preparation for governed effects", () => {
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer synthetic-private");
       return Promise.resolve(new Response(null, { status: 204 }));
     });
-    await gatewayFetch("https://example.test/action", {
+    await unloggedGatewayFetch("https://example.test/action", {
       fetchImpl,
       prepareHeaders,
       singleAttempt: true,
@@ -3151,7 +3496,7 @@ describe("final request preparation for governed effects", () => {
       return new Headers();
     });
     try {
-      const pending = gatewayFetch(`http://127.0.0.1:${String(port)}/action`, {
+      const pending = unloggedGatewayFetch(`http://127.0.0.1:${String(port)}/action`, {
         method: "POST",
         body,
         prepareHeaders,
@@ -3184,7 +3529,7 @@ describe("final request preparation for governed effects", () => {
     const port = await listen(origin);
     const prepareHeaders = vi.fn(() => new Headers({ authorization: "Bearer synthetic-private" }));
     try {
-      const response = await gatewayFetch(`https://127.0.0.1:${String(port)}/action`, {
+      const response = await unloggedGatewayFetch(`https://127.0.0.1:${String(port)}/action`, {
         method: "POST",
         body: "{}",
         prepareHeaders,
@@ -3206,7 +3551,7 @@ it("refuses asynchronous header preparation before invoking any transport", asyn
   const fetchImpl = vi.fn<typeof fetch>();
   const prepareHeaders = (() => Promise.resolve(new Headers())) as unknown as () => Headers;
   await expect(
-    gatewayFetch("https://example.test/action", { fetchImpl, prepareHeaders }),
+    unloggedGatewayFetch("https://example.test/action", { fetchImpl, prepareHeaders }),
   ).rejects.toThrow("synchronously");
   expect(fetchImpl).not.toHaveBeenCalled();
 });
@@ -3221,7 +3566,7 @@ it("does not retry a single-attempt injected request after a TLS-shaped failure"
   });
   const prepareHeaders = vi.fn(() => new Headers());
   await expect(
-    gatewayFetch("https://example.invalid/action", {
+    unloggedGatewayFetch("https://example.invalid/action", {
       method: "PUT",
       body: "{}",
       fetchImpl,
@@ -3270,7 +3615,7 @@ it("rechecks authority after CONNECT and disposes a tunnel refused before target
   const prepareBody = vi.fn(() => JSON.stringify({ password: ["synthetic", "private"].join("-") }));
   try {
     await expect(
-      gatewayFetch(`https://127.0.0.1:${String(originPort)}/action`, {
+      unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/action`, {
         method: "POST",
         prepareBody,
         prepareHeaders,
@@ -3296,7 +3641,7 @@ it("observes cancellation raised by final preparation before injected transport"
   const controller = new AbortController();
   const fetchImpl = vi.fn<typeof fetch>();
   await expect(
-    gatewayFetch("https://example.test/action", {
+    unloggedGatewayFetch("https://example.test/action", {
       signal: controller.signal,
       fetchImpl,
       prepareHeaders: () => {

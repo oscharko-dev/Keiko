@@ -1,8 +1,10 @@
+import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import {
   GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
   GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
+import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import { GITHUB_NATIVE_CALL_FIELD, GITHUB_NATIVE_WRITE_ACTIONS } from "./codingGitHubNativeCall.js";
 
 /** The facade action the native policy hook sends; the composition's tool bridge answers it. */
@@ -11,9 +13,13 @@ export const OPENCODE_NATIVE_POLICY_MAX_RESOURCES = 64;
 export const OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS = 2_048;
 export const OPENCODE_NATIVE_POLICY_MAX_RESPONSE_BYTES = 64 * 1_024;
 export const OPENCODE_NATIVE_POLICY_MAX_MESSAGE_CHARS = 1_024;
-/** The hook waits as long as one human decision may take, plus the bridge's settlement grace. */
-export const OPENCODE_NATIVE_POLICY_WAIT_MS =
-  GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS;
+/**
+ * The hook waits as long as one human decision may take, plus the bridge's settlement grace, plus
+ * the longest pause hold that may come first (#4698 R10).
+ */
+export const OPENCODE_NATIVE_POLICY_WAIT_MS = outlastingPauseHold(
+  GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
+);
 
 /**
  * Code Mode's management tools that change state but assert no OpenCode permission (2.1.4, measured
@@ -144,14 +150,15 @@ const OVERSIZED_MESSAGE =
  * version needs this generator keyed by version first.
  */
 export function createGeneratedOpenCodeNativePolicyPlugin(
-  options: { readonly programReviewed?: boolean } = {},
+  options: { readonly programReviewed?: boolean; readonly mcpOnly?: boolean } = {},
 ): string {
   const programReviewed = options.programReviewed ?? true;
   return [
     ...pluginConstantsSource(programReviewed),
     ...mcpMutationSource(),
+    ...facadeFetchSource(),
     ...policyEvaluationSource(),
-    ...pluginBodySource(),
+    ...pluginBodySource(options.mcpOnly === true),
   ].join("\n");
 }
 
@@ -348,7 +355,7 @@ function policyEvaluationSource(): readonly string[] {
     '    const body = JSON.stringify({ action: ACTION, runId, sessionID: event.sessionID, agent: typeof event.agent === "string" ? event.agent : null, permission: String(event.action), resources, source: source(event.source), searchPath: searchPath(event), externalTarget: externalTarget(event), patchBytes: patchBytes(event), targetSessionID: event.targetSessionID ?? null, configured: event.effect, mcpInput: mcpInput(event) });',
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    '    const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
+    '    const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(WAIT_MS), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
     '    if (!response.ok || response.type === "opaqueredirect") return refusal;',
     "    const text = await response.text();",
     "    if (text.length > MAX_RESPONSE_BYTES) return refusal;",
@@ -363,19 +370,26 @@ function policyEvaluationSource(): readonly string[] {
   ];
 }
 
-function pluginBodySource(): readonly string[] {
-  return [
+function pluginBodySource(mcpOnly: boolean): readonly string[] {
+  const permissionHook = [
     "export default {",
     '  id: "keiko.native-policy",',
     "  async setup(ctx) {",
     '    await ctx.permission.hook("evaluate", async (event) => {',
     "      // An earlier hook's deny stands: this hook can only keep or narrow the configured effect.",
     '      if (event.effect === "deny") return;',
+    ...(mcpOnly ? ["      if (!isMcpTool(event.action)) return;"] : []),
     "      const decision = await evaluate(event);",
     "      event.effect = decision.effect;",
     "      if (decision.effect === 'allow') bindGitHubNativeCall(event);",
     "      if (decision.message !== undefined) event.message = decision.message;",
     "    });",
+  ];
+  return [...permissionHook, ...(mcpOnly ? [] : nativeEffectHooksSource()), "  },", "};"];
+}
+
+function nativeEffectHooksSource(): readonly string[] {
+  return [
     '    await ctx.shell.hook("create.before", (event) => {',
     "      for (const name of Object.keys(event.env ?? {})) {",
     '        if (ENV_DENYLIST.has(name) || name.startsWith("KEIKO_")) delete event.env[name];',
@@ -402,7 +416,5 @@ function pluginBodySource(): readonly string[] {
     '      const decision = await evaluate({ sessionID: event.sessionID, agent: event.agent, action: event.tool, resources, targetSessionID: managementTarget(event.tool, event.input), effect: "ask", source: { type: "tool", messageID: event.messageID, id: event.id } });',
     '      if (decision.effect !== "allow") throw new Error(decision.message ?? DENY_MESSAGE);',
     "    });",
-    "  },",
-    "};",
   ];
 }

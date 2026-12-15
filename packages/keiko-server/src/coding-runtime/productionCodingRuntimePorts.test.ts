@@ -199,6 +199,44 @@ describe("production coding runtime turn ports", () => {
       expect(submitTurn).not.toHaveBeenCalled();
     });
 
+    // #4698 review: the predecessor's calls end at the boundary between its terminal turn and the
+    // successor's submission, never earlier and never after the successor started.
+    it("ends the predecessor's paused calls after its turn is terminal and before the successor", async () => {
+      const order: string[] = [];
+      const dispatcher = createProductionRuntimeTaskDispatcher(
+        new Map([
+          [
+            "run-replace-boundary",
+            record("run-replace-boundary", {
+              abortTurn: () => {
+                order.push("interrupt");
+                return Promise.resolve(true);
+              },
+              waitForTerminal: () => {
+                order.push("terminal");
+                return Promise.resolve("succeeded" as const);
+              },
+              submitTurn: () => {
+                order.push("submit");
+                return Promise.resolve(true);
+              },
+            }),
+          ],
+        ]),
+      );
+      if (dispatcher.replace === undefined) throw new Error("replace dispatcher is unavailable");
+      await expect(
+        dispatcher.replace({
+          ...operation("run-replace-boundary", "follow-up-1", 2, "do this instead"),
+          predecessorSettled: () => {
+            order.push("end-predecessor");
+          },
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      // The successor's own terminal wait may follow; the boundary is what comes before it.
+      expect(order.slice(0, 4)).toEqual(["interrupt", "terminal", "end-predecessor", "submit"]);
+    });
+
     // r4368344091: the origin of Keiko's verification continuation reaches the run's port, which
     // marks the turn so an undo reaches back to the human's request; an operator's turn has none.
     it("hands the verification continuation's origin to the turn and the run port", async () => {
@@ -265,6 +303,32 @@ describe("production coding runtime turn ports", () => {
         undefined,
         "plan",
       );
+    });
+
+    // #4698 review: a Codex turn that failed to start may still hold the prompt, so the memory its
+    // context carried stays possible; it is never credited.
+    it("keeps a Codex context's receipt possible when its turn failed to start", async () => {
+      const startTurn = vi
+        .fn<CodexRuntimeControl["startTurn"]>()
+        .mockResolvedValue({ ok: false, code: "unavailable" });
+      const port = createCodexRuntimeTurnPort(
+        codexControl({
+          startThread: vi.fn(() => Promise.resolve({ ok: true as const, threadId: "thread-1" })),
+          startTurn,
+          statuses: new Map(),
+        }),
+      );
+      const presented = vi.fn();
+      const uncertain = vi.fn();
+      await expect(
+        port.submitTurn("run-codex", "build", {
+          resolve: () => "Prefer the blue inventory badges.",
+          presented,
+          uncertain,
+        }),
+      ).resolves.toBe(false);
+      expect(presented).not.toHaveBeenCalled();
+      expect(uncertain).toHaveBeenCalledOnce();
     });
 
     it("keeps a Codex run on its single agent: refuses plan and ignores the default", async () => {
@@ -3039,10 +3103,11 @@ describe("turn revert admission (B3, S04)", () => {
       ]),
     );
 
-    await expect(dispatcher.revertState?.("run-r")).resolves.toEqual(state);
+    const ended = (): boolean => false;
+    await expect(dispatcher.revertState?.("run-r", ended)).resolves.toEqual(state);
     await expect(dispatcher.revertState?.("run-codex")).resolves.toBeUndefined();
     await expect(dispatcher.revertState?.("run-missing")).resolves.toBeUndefined();
-    expect(revertState).toHaveBeenCalledExactlyOnceWith("run-r");
+    expect(revertState).toHaveBeenCalledExactlyOnceWith("run-r", ended);
   });
 
   it("exposes revert on the OpenCode turn port only when the run port offers it", () => {

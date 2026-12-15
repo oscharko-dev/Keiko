@@ -35,6 +35,15 @@ import type {
 export interface MemoryQueryPort {
   /** Fetch memories visible at the given scope. Cross-scope queries forbidden. */
   listByScope(scope: MemoryScope, options?: ListByScopeOptions): readonly MemoryRecord[];
+  /**
+   * The records of a scope whose validity ended, as fields only (#4698 review): retrieval reads
+   * them only to omit each with its reason, so it never opens their bodies, and a record whose
+   * body cannot be read never fails a recall it takes no part in.
+   */
+  listExpiredByScope?(
+    scope: MemoryScope,
+    options?: ListByScopeOptions,
+  ): readonly MemoryValidityView[];
   /** Fetch outgoing edges for graph-proximity scoring. */
   listOutgoingEdges?(memoryId: MemoryId): readonly MemoryEdge[];
   /** Fetch incoming edges. */
@@ -50,6 +59,14 @@ export interface MemoryQueryPort {
   ): ReadonlyMap<MemoryId, readonly MemoryEdge[]>;
 }
 
+/** What retrieval reads of a record it only omits: its identity, kind, status and validity. */
+export interface MemoryValidityView {
+  readonly id: MemoryId;
+  readonly type: MemoryRecord["type"];
+  readonly status: MemoryRecord["status"];
+  readonly validity: MemoryRecord["validity"];
+}
+
 export interface ListByScopeOptions {
   readonly includeForgotten?: boolean;
   readonly includeArchived?: boolean;
@@ -59,6 +76,13 @@ export interface ListByScopeOptions {
    * live record is never pushed out of a bounded read by replaced ones.
    */
   readonly includeSuperseded?: boolean;
+  /**
+   * Only records whose validity ended at `nowMs`. Retrieval reads them in their own bounded window
+   * so they never take a place in the window of valid records.
+   */
+  readonly expiredOnly?: boolean;
+  /** The instant validity is judged at; the retrieval request's `nowMs`. */
+  readonly nowMs?: number;
   readonly maxResults?: number;
 }
 
@@ -165,6 +189,10 @@ export interface MemoryRetrievalRequest {
   // relevance vs novelty (1 = pure relevance / inert, lower = more diverse); defaults to 0.7.
   readonly embeddingById?: ReadonlyMap<MemoryId, Float32Array>;
   readonly mmrLambda?: number;
+  // Whether two memory bodies state one fact: the save path's rule (#4698 lab). Diversity treats a
+  // candidate very close to a chosen memory as a duplicate only when this says so; absent, nothing
+  // is a duplicate, because similarity alone never decides it.
+  readonly sameFact?: (a: string, b: string) => boolean;
   // Signal-fusion strategy (#204, O-F2). Defaults to "weighted-sum" (the legacy ranking; with edges
   // supplied, a tied group straddling the graph cut is left out of the high-rank set in both modes);
   // "rrf" opts into rank-based Reciprocal Rank Fusion.
@@ -198,11 +226,35 @@ export interface MemoryContextBlockEntry {
   readonly status: MemoryStatus;
   readonly capturedAt: number;
   /**
+   * SHA-256 of the body of the very record this entry was rendered from (#4698 review): a send
+   * boundary checks the memory against this version, never against a later read.
+   */
+  readonly bodySha256: string;
+  /**
    * Excerpts of the values this memory replaced, nearest first (#4223): a corrected fact keeps its
    * superseded values as history, and only they answer what held before. Present only when the
    * memory has superseded predecessors in its own scope and the entry's share of the budget held them.
    */
   readonly earlierValues?: readonly string[];
+  /**
+   * The record each of `earlierValues` was rendered from, in the same order (#4698 review): only
+   * these values reach a model, so only they are checked again at a send boundary.
+   */
+  readonly earlierValueVersions?: readonly MemoryValueVersion[];
+}
+
+/** One memory record as it was rendered: its id and the SHA-256 of its body. */
+export interface MemoryValueVersion {
+  readonly memoryId: MemoryId;
+  readonly bodySha256: string;
+}
+
+/** A value a memory replaced, as the assembler may render it. */
+export interface EarlierMemoryValue {
+  readonly memoryId: MemoryId;
+  readonly body: string;
+  /** `memorySourceSha256` of the superseded record. */
+  readonly sourceSha256: string;
 }
 
 export interface MemoryContextBlock {

@@ -11,6 +11,7 @@ import {
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import { plainRecord } from "../operatorRegistryJson.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 /**
  * The authorization server an operator names for a remote MCP server, proven before a run may use
@@ -138,6 +139,8 @@ async function metadataDocument(url: string, check: McpOAuthIssuerCheck): Promis
     egress: { ...check.egress, denyLoopback: true, pinProxiedConnectTarget: true },
     timeoutMs: MCP_OAUTH_METADATA_TIMEOUT_MS,
     maxResponseBytes: MCP_OAUTH_METADATA_MAX_BYTES,
+    log: check.activityLog ?? processServerLogSink(),
+    logContext: { correlationId: check.correlationId },
     ...(check.fetchImpl === undefined ? {} : { fetchImpl: check.fetchImpl }),
     ...(check.signal === undefined ? {} : { signal: check.signal }),
   });

@@ -1,4 +1,5 @@
 import type { ProductionManagedWorktreeToolInput } from "./productionManagedWorktreeTools.js";
+import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   jiraPrivateSessionReference,
   jiraSessionBindingForInput,
@@ -35,10 +36,27 @@ import {
   CodingRuntimeAgentUnsupportedError,
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
+  CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
+import { createCodingKnowledgePods } from "./codingKnowledgePodMcp.js";
+import { createCodingMemoryRecall } from "./codingMemoryRecallMcp.js";
+import {
+  codingRuntimeProjectMemoryScopes,
+  createCodingRuntimeProjectMemoryPort,
+} from "./codingRuntimeProjectMemory.js";
+import { closeMemoryFixtures, vaultWithProjectFact } from "./test-support/projectMemory.js";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import { podFixture, specification } from "../_requirementSupport.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
-import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJiraPodBinding.js";
+import {
+  codingJiraPodBindingSha256,
+  mcpServerDefinitionSha256,
+  type CodingJiraPodBinding,
+  type CodingJiraPodResolution,
+} from "./codingJiraPodBinding.js";
 import { createExplicitSkillInvocationTracker } from "./explicitSkillInvocation.js";
 import { createServerApprovedSkillCatalog } from "./skillCatalog.js";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -973,6 +991,191 @@ describe("production coding runtime resolver", () => {
       },
     );
 
+    it.each([
+      [undefined, CodingRuntimeMcpServerUnavailableError],
+      [{ mcpServers: { docs: "a".repeat(64) } }, CodingRuntimeMcpServerUnavailableError],
+      ["unrecorded", CodingRuntimeRetryBindingChangedError],
+    ] as const)(
+      "refuses named MCP selection without a backend snapshot (predecessor %j)",
+      (predecessor, error) => {
+        const { host, createRun, request } = agentHost("direct");
+        expect(() =>
+          host.launchResolver.resolve({
+            ...request,
+            mcpServers: ["docs"],
+            retryPredecessorIdentities: predecessor,
+          }),
+        ).toThrow(error);
+        expect(createRun).not.toHaveBeenCalled();
+        // The corrected request does not need another one-use confirmation.
+        host.launchResolver.resolve(request);
+        expect(createRun).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("refuses a reserved MCP server name before the confirmation is consumed or a run exists", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      let clash = true;
+      const admitMcpServers = vi.fn((admitted: ProductionRuntimeBackendInput["request"]) => {
+        if (clash) throw new CodingRuntimeMcpServerNameReservedError();
+        return { ...admitted, mcpServerDefinitions: [] };
+      });
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", admitMcpServers },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      // The person confirmed the start the renamed registry admits: no configured server.
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+          admitMcpServers: (admitted) => ({ ...admitted, mcpServerDefinitions: [] }),
+        }),
+      );
+
+      // A caller can never supply the snapshot: admission always takes its own (#4698).
+      const forged = { ...request, mcpServerDefinitions: [{ name: "forged" }] };
+      expect(() => host.launchResolver.resolve(forged as unknown as typeof request)).toThrow(
+        CodingRuntimeMcpServerNameReservedError,
+      );
+      expect(admitMcpServers.mock.calls[0]?.[0]).not.toHaveProperty("mcpServerDefinitions");
+      expect(createRun).not.toHaveBeenCalled();
+      // The person renamed their server: the same confirmation still starts the run.
+      clash = false;
+      host.launchResolver.resolve(request);
+      expect(createRun).toHaveBeenCalledOnce();
+      expect(admitMcpServers).toHaveBeenCalledTimes(2);
+      // The admitted snapshot is what the run is launched with (#4698).
+      expect(createRun.mock.calls[0]?.[0].request.mcpServerDefinitions).toEqual([]);
+    });
+
+    const SEARCH_IDENTITY = mcpServerDefinitionSha256({
+      name: "search",
+      description: undefined,
+      enabled: true,
+      transport: { kind: "remote", url: "https://search.example.test/mcp" },
+      tools: {},
+    });
+
+    // #4698 review: the launch names the configured servers it admitted, so the run's frozen start
+    // selection states them and a Retry can never widen to a server enabled later.
+    // A server chosen by name that is disabled or gone refuses the start instead of running without
+    // it (restoring it mends that), and a Retry refuses a server whose definition changed since its
+    // predecessor admitted it as changed (only a new task mends that), even beside a missing one.
+    it.each([
+      [undefined, undefined, ["docs", "search"]],
+      [["search"], undefined, ["search"]],
+      [[], undefined, []],
+      [["search", "off"], undefined, "missing"],
+      [["search", "gone"], undefined, "missing"],
+      [["search"], { mcpServers: { search: SEARCH_IDENTITY } }, ["search"]],
+      [["search", "gone"], { mcpServers: { search: SEARCH_IDENTITY } }, "missing"],
+      [["search"], { mcpServers: { search: "0".repeat(64) } }, "changed"],
+      [["search", "gone"], { mcpServers: { search: "0".repeat(64) } }, "changed"],
+      // A predecessor that recorded nothing proves no server: any server, chosen by name or as
+      // every enabled one, needs a new task with fresh consent; none still starts.
+      [["search"], "unrecorded", "changed"],
+      [undefined, "unrecorded", "changed"],
+      [[], "unrecorded", []],
+    ] as const)(
+      "admits the MCP servers %j (predecessor %j) as %j",
+      (selection, predecessor, admitted) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+          backendRun(input.request.runId),
+        );
+        const server = (name: string, enabled = true): McpServerDefinition => ({
+          name,
+          description: undefined,
+          enabled,
+          transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+          tools: {},
+        });
+        const admitMcpServers = (
+          request: ProductionRuntimeBackendInput["request"],
+        ): ProductionRuntimeBackendInput["request"] => ({
+          ...request,
+          mcpServerDefinitions: [server("docs"), server("off", false), server("search")],
+        });
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile: "native", admitMcpServers },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = {
+          ...launchRequest(fixture.workspace),
+          ...(selection === undefined ? {} : { mcpServers: [...selection] }),
+          ...(predecessor === undefined ? {} : { retryPredecessorIdentities: predecessor }),
+        };
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+            admitMcpServers,
+          }),
+        );
+        if (admitted === "missing" || admitted === "changed") {
+          expect(() => host.launchResolver.resolve(request)).toThrow(
+            admitted === "missing"
+              ? CodingRuntimeMcpServerUnavailableError
+              : CodingRuntimeRetryBindingChangedError,
+          );
+          expect(createRun).not.toHaveBeenCalled();
+          return;
+        }
+        const launch = host.launchResolver.resolve(request);
+        expect(launch.admittedMcpServers).toEqual(admitted);
+        expect(Object.keys(launch.admittedIdentities?.mcpServers ?? {})).toEqual(admitted);
+      },
+    );
+
+    // #4698 review: the start confirmation binds the configured servers the run admits, so a
+    // registry change between confirmation and launch is another claim, and the start is refused.
+    it("refuses a start whose admitted MCP servers changed after its confirmation", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      let url = "https://docs.example.test/mcp";
+      const admitMcpServers = (
+        request: ProductionRuntimeBackendInput["request"],
+      ): ProductionRuntimeBackendInput["request"] => ({
+        ...request,
+        mcpServerDefinitions: [
+          {
+            name: "docs",
+            description: undefined,
+            enabled: true,
+            transport: { kind: "remote", url },
+            tools: {},
+          },
+        ],
+      });
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", admitMcpServers },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      const claim = resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+        admitMcpServers,
+      });
+      expect(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request).bindingDigest,
+      ).not.toBe(claim.bindingDigest);
+      confirmations.issue(claim);
+      url = "https://elsewhere.example.test/mcp";
+      expect(() => host.launchResolver.resolve(request)).toThrow("runtime-start-unconfirmed");
+      expect(createRun).not.toHaveBeenCalled();
+    });
+
     it.each(["native", "direct", "code-mode"] as const)(
       "launches an explicit default-agent request on the %s profile",
       (profile) => {
@@ -1296,6 +1499,73 @@ describe("production coding runtime resolver", () => {
       expect(launched?.jiraAuthority?.currentScopes("discovery")).toContain("issue-tracker.admin");
       expect(launched?.jiraAuthority?.currentScopes("effect")).toBeUndefined();
     });
+    // #4698 review: a Retry that keeps the Jira administration grant binds only the credential
+    // identity its predecessor was admitted with; another token, another account or a predecessor
+    // that recorded none refuses the start before the confirmation is consumed or a run exists.
+    it.each([
+      ["the same identity", { mcpServers: {}, jiraPod: codingJiraPodBindingSha256(BOUND) }, true],
+      [
+        "a replaced token",
+        {
+          mcpServers: {},
+          jiraPod: codingJiraPodBindingSha256({ ...BOUND, authenticationGeneration: 2 }),
+        },
+        false,
+      ],
+      ["no recorded identity", { mcpServers: {} }, false],
+      ["a predecessor that recorded nothing", "unrecorded", false],
+    ] as const)(
+      "lets an administrative Retry keep its grant only for %s",
+      (_label, predecessor, admitted) => {
+        const { host, createRun, pods, confirmations, fixture, request } = jiraHost();
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, {
+            ...request,
+            jiraPod: BOUND,
+            connectorScopes: ["issue-tracker.admin"],
+          }),
+        );
+        const retry = {
+          ...request,
+          jiraPodId: POD,
+          connectorScopes: ["issue-tracker.admin"],
+          retryPredecessorIdentities: predecessor,
+        } as const;
+        if (admitted) {
+          const launch = host.launchResolver.resolve(retry);
+          expect(launch.admittedIdentities?.jiraPod).toBe(codingJiraPodBindingSha256(BOUND));
+          expect(createRun).toHaveBeenCalledOnce();
+          return;
+        }
+        // The Pod is live, so no restore mends this: the wire says only a new task helps.
+        expect(() => host.launchResolver.resolve(retry)).toThrow(
+          CodingRuntimeRetryBindingChangedError,
+        );
+        expect(pods.recordBind).toHaveBeenCalledWith(
+          "run-1",
+          { outcome: "refused", reason: "pod-changed" },
+          expect.arrayContaining(["issue-tracker.admin"]),
+        );
+        expect(createRun).not.toHaveBeenCalled();
+      },
+    );
+
+    it("keeps a reading Retry on the live Pod identity", () => {
+      const { host, createRun, confirmations, fixture, request } = jiraHost();
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, {
+          ...request,
+          jiraPod: BOUND,
+        }),
+      );
+      host.launchResolver.resolve({
+        ...request,
+        jiraPodId: POD,
+        retryPredecessorIdentities: "unrecorded",
+      });
+      expect(createRun.mock.calls[0]?.[0].request.jiraPod).toEqual(BOUND);
+    });
+
     it("binds Jira private cleanup to the existing run controller through normal manager stop", async () => {
       const { host, createRun, confirmations, fixture, request, pods } = jiraHost();
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -1745,6 +2015,240 @@ describe("production coding runtime resolver", () => {
       correlationId: request.runId,
       extra: { action: "unbind", outcome: "completed" },
     });
+  });
+
+  async function knowledgeFixture(onTestFinished: (fn: () => void) => void) {
+    const pods = await podFixture(
+      [
+        { capsuleId: "cap-coding-specs", text: specification(2).text },
+        { capsuleId: "cap-coding-notes", text: specification(1).text },
+      ],
+      { bindPods: false },
+    );
+    onTestFinished(() => {
+      pods.cleanup();
+    });
+    const activity = createBufferedServerLogSink();
+    const native = createCodingKnowledgePods(activity);
+    native.attach(pods.deps);
+    const [first, second] = pods.capsuleIds;
+    if (first === undefined || second === undefined) throw new Error("Expected two capsules.");
+    return {
+      native,
+      activity,
+      first: { kind: "capsule" as const, capsuleId: first },
+      second: { kind: "capsule" as const, capsuleId: second },
+    };
+  }
+
+  it.for(["unsupported-runtime", "pod-unavailable", "confirmation-unconfirmed"] as const)(
+    "records a Knowledge Pod binding refusal without an unbind for %s",
+    async (reason, { onTestFinished }) => {
+      const workspace = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const request = {
+        ...launchRequest(workspace.workspace),
+        runId: "knowledge-coding-activity-test",
+      };
+      const knowledge = await knowledgeFixture(onTestFinished);
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+          backend: {
+            createRun,
+            toolProfile: reason === "unsupported-runtime" ? "direct" : "native",
+          },
+          knowledgePods: knowledge.native,
+        }),
+      );
+      if (host === undefined) throw new Error("Missing qualified Knowledge host");
+      const knowledgeScopes =
+        reason === "pod-unavailable"
+          ? [{ kind: "capsule" as const, capsuleId: "cap-removed" }]
+          : [knowledge.first];
+      expect(() => host.launchResolver.resolve({ ...request, knowledgeScopes })).toThrow(
+        expect.objectContaining({
+          name:
+            reason === "confirmation-unconfirmed"
+              ? "Error"
+              : "CodingRuntimeKnowledgePodRefusedError",
+        }),
+      );
+      await knowledge.native.closeRun(request.runId);
+      expect(createRun).not.toHaveBeenCalled();
+      const lines = knowledge.activity.events.filter(
+        ({ op }) => op === "coding-runtime.knowledge-pod",
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        correlationId: request.runId,
+        extra: { action: "bind", outcome: "refused", reason },
+      });
+    },
+  );
+
+  it("binds the confirmed Knowledge Pods into the run, refuses another selection, and unbinds on stop", async ({
+    onTestFinished,
+  }) => {
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const request = {
+      ...launchRequest(workspace.workspace),
+      runId: "run-71498232386635969776547670243483002382",
+    };
+    const knowledge = await knowledgeFixture(onTestFinished);
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile: "native" },
+        knowledgePods: knowledge.native,
+      }),
+    );
+    const bound = knowledge.native.resolve(request.runId, [knowledge.first]);
+    if (host === undefined || bound === undefined) throw new Error("Missing qualified host");
+    confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(workspace.authority, {
+        ...request,
+        knowledgePod: bound,
+      }),
+    );
+    const launch = host.launchResolver.resolve({ ...request, knowledgeScopes: [knowledge.first] });
+    const manager = host.createManager(vi.fn());
+    const started = await manager.start({
+      ...launch,
+      runId: request.runId,
+      workspaceRoot: workspace.workspace,
+      requestedMode: request.requestedMode,
+    });
+    expect(started).toMatchObject({ ok: true, runId: request.runId, status: "ready" });
+    expect(createRun.mock.calls[0]?.[0].request.knowledgePod).toEqual(bound);
+    expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
+    const lines = knowledge.activity.events.filter(
+      ({ op }) => op === "coding-runtime.knowledge-pod",
+    );
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { action: "bind", outcome: "completed", count: 1 },
+      { action: "unbind", outcome: "completed" },
+    ]);
+  });
+
+  it("refuses a confirmation issued for another Knowledge Pod selection", async ({
+    onTestFinished,
+  }) => {
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const request = {
+      ...launchRequest(workspace.workspace),
+      runId: "knowledge-coding-other-claim",
+    };
+    const knowledge = await knowledgeFixture(onTestFinished);
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile: "native" },
+        knowledgePods: knowledge.native,
+      }),
+    );
+    const one = knowledge.native.resolve(request.runId, [knowledge.first]);
+    if (host === undefined || one === undefined) throw new Error("Missing qualified host");
+    confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(workspace.authority, {
+        ...request,
+        knowledgePod: one,
+      }),
+    );
+    expect(() =>
+      host.launchResolver.resolve({
+        ...request,
+        knowledgeScopes: [knowledge.first, knowledge.second],
+      }),
+    ).toThrow("runtime-start-unconfirmed");
+    expect(createRun).not.toHaveBeenCalled();
+  });
+
+  function memoryRecallFixture(
+    onTestFinished: (fn: () => void) => void,
+    toolProfile: "native" | "direct",
+  ) {
+    onTestFinished(closeMemoryFixtures);
+    const activity = createBufferedServerLogSink();
+    const recall = createCodingMemoryRecall(activity);
+    recall.attach({});
+    recall.useProjectMemory(
+      createCodingRuntimeProjectMemoryPort({
+        vault: vaultWithProjectFact("/repo"),
+        evidenceStore: createInMemoryEvidenceStore(),
+        redactString: (value) => value,
+      }),
+    );
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile },
+        memoryRecall: recall,
+      }),
+    );
+    if (host === undefined) throw new Error("Missing qualified host");
+    return { recall, activity, workspace, confirmations, createRun, host };
+  }
+
+  it("offers MemoriaViva recall to a native run without changing its confirmation, and unbinds on stop", async ({
+    onTestFinished,
+  }) => {
+    const f = memoryRecallFixture(onTestFinished, "native");
+    const request = {
+      ...launchRequest(f.workspace.workspace),
+      runId: "run-28391746523018475629384756102938475610",
+    };
+    f.confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(f.workspace.authority, request),
+    );
+    const memoryRecallScopes = codingRuntimeProjectMemoryScopes("/repo");
+    const launch = f.host.launchResolver.resolve({ ...request, memoryRecallScopes });
+    const manager = f.host.createManager(vi.fn());
+    const started = await manager.start({
+      ...launch,
+      runId: request.runId,
+      workspaceRoot: f.workspace.workspace,
+      requestedMode: request.requestedMode,
+    });
+    expect(started).toMatchObject({ ok: true, runId: request.runId, status: "ready" });
+    expect(f.createRun.mock.calls[0]?.[0].request.memoryRecall?.scopes).toEqual(memoryRecallScopes);
+    expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
+    const lines = f.activity.events.filter(({ op }) => op === "coding-runtime.memory-recall");
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { action: "bind", outcome: "completed" },
+      { action: "unbind", outcome: "completed" },
+    ]);
+  });
+
+  it("leaves a run that cannot take recall with its start context, refusing nothing", ({
+    onTestFinished,
+  }) => {
+    const f = memoryRecallFixture(onTestFinished, "direct");
+    const request = {
+      ...launchRequest(f.workspace.workspace),
+      runId: "run-55018273645509182736455091827364550918",
+    };
+    f.confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(f.workspace.authority, request),
+    );
+    const launch = f.host.launchResolver.resolve({
+      ...request,
+      memoryRecallScopes: codingRuntimeProjectMemoryScopes("/repo"),
+    });
+    expect(launch).toBeDefined();
+    expect(f.activity.events.filter(({ op }) => op === "coding-runtime.memory-recall")).toEqual([]);
   });
 
   it("refuses a GitHub start confirmation after its Pod's repository scope changes", async ({

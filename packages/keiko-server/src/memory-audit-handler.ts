@@ -8,13 +8,11 @@
 //      record's status, pinned flag, and comparing against an in-memory
 //      `previousStatus: Map<MemoryId, MemoryStatus>` for transition derivation.
 //   2. Builds a redacted summary string (via the BFF redactString closure).
-//   3. Appends the audit event to a date-bucketed JSON manifest in the existing
-//      keiko-evidence ledger (runId = `memory-audit-YYYY-MM-DD`).
+//   3. Appends the audit event to the day's bounded segments in the existing keiko-evidence
+//      ledger (runId = `memory-audit-YYYY-MM-DD`, then `….s000001`, …).
 //
-// Persistence shape: ONE manifest per UTC date. Stores that expose `EvidenceStore.update()`
-// serialize the read-append-write step so concurrent audit appenders do not drop events.
-// Custom stores without that optional method still work through get+put, but the built-in
-// Node and in-memory stores use the safer update path.
+// Persistence shape: one UTC day is a run of bounded, hash-chained segments
+// (memory-audit-ledger.ts); an append rewrites only the day's newest segment, under its lock.
 //
 // Failure mode: ordinary post-commit bridge errors are caught and reported to the server's redacted
 // diagnostic sink (diagnostics-log.ts) so a noncritical audit sink cannot break already-committed
@@ -38,7 +36,7 @@
 // Retrieval/workflow-specific kinds are NOT vault-derived. The `recordMemoryAudit()`
 // helper exported below is the single emission point for those direct audit signals.
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type {
   MemoryAuditEvent,
   MemoryId,
@@ -61,6 +59,11 @@ import {
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
 import { sanitizeAuditEvent } from "./memory-scope-sanitizer.js";
+import {
+  appendMemoryAuditEvents,
+  assertMemoryAuditDayWritable,
+  auditRunIdFor,
+} from "./memory-audit-ledger.js";
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -127,223 +130,21 @@ export type MemoryAuditHandler = ((event: MemoryEvent) => void) & {
   readonly seed: (records: readonly MemoryAuditSeedRecord[]) => void;
 };
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-export const RUNID_PREFIX = "memory-audit-";
-const AUDIT_HASH_CHAIN_VERSION = "sha256-v1";
-const AUDIT_HASH_GENESIS = "0".repeat(64);
-
-interface MemoryAuditIntegrity {
-  readonly version: typeof AUDIT_HASH_CHAIN_VERSION;
-  readonly previousHash: string;
-  readonly eventHash: string;
-  readonly sequence: number;
-}
-
-type PersistedMemoryAuditEvent = MemoryAuditEvent & {
-  readonly integrity?: MemoryAuditIntegrity;
-};
-
-// ─── Pure helpers ─────────────────────────────────────────────────────────────
-
-// UTC date-bucket key. Stable across timezones; the audit ledger is local-only so a single
-// UTC bucket is unambiguous. Always 10 chars (`YYYY-MM-DD`), which combined with the
-// 13-char prefix yields a 23-char runId well under MAX_RUN_ID_LENGTH (256).
-export function auditRunIdFor(nowMs: number): string {
-  const iso = new Date(nowMs).toISOString();
-  // ISO format is `YYYY-MM-DDTHH:mm:ss.sssZ`; slice [0,10] is the date.
-  return `${RUNID_PREFIX}${iso.slice(0, 10)}`;
-}
-
 // ─── Persistence ──────────────────────────────────────────────────────────────
+// The ledger's bounded, hash-chained day segments live in memory-audit-ledger.ts (#4698).
 
-// Appends audit events to the date-bucketed manifest. The built-in evidence stores expose an
-// atomic update path; fallback stores still get parse-safe get+put behavior. Batch callers should
-// pass every event for one operation at once so the daily JSON manifest is parsed and rewritten once.
+export { auditRunIdFor, RUNID_PREFIX, verifyMemoryAuditHashChain } from "./memory-audit-ledger.js";
+
 function appendAuditEvents(
   store: EvidenceStore,
   runId: string,
   events: readonly MemoryAuditEvent[],
 ): void {
-  if (events.length === 0) {
-    return;
-  }
-  const append = (existingJson: string | undefined): string =>
-    JSON.stringify(appendIntegrity(parseExistingEvents(existingJson), events));
-
-  if (store.update !== undefined) {
-    store.update(runId, append);
-    return;
-  }
-
-  store.put(runId, append(store.get(runId)));
-}
-
-function parseExistingEvents(json: string | undefined): PersistedMemoryAuditEvent[] {
-  if (json === undefined) {
-    return [];
-  }
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) {
-      throw new TypeError("memory audit manifest has unexpected shape");
-    }
-    return parsed as PersistedMemoryAuditEvent[];
-  } catch (error) {
-    throw new Error(
-      `memory audit manifest is corrupt; refusing to overwrite existing audit evidence: ${
-        error instanceof Error ? error.message : "unknown"
-      }`,
-      { cause: error },
-    );
-  }
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
-
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort(compareCodeUnits)
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-type ParsedAuditIntegrity = Omit<MemoryAuditIntegrity, "version"> & {
-  readonly version: string;
-};
-
-type ParsedPersistedMemoryAuditEvent = Omit<PersistedMemoryAuditEvent, "integrity"> & {
-  readonly integrity?: ParsedAuditIntegrity;
-};
-
-function withoutIntegrity(event: ParsedPersistedMemoryAuditEvent): MemoryAuditEvent {
-  const rest: Record<string, unknown> = { ...event };
-  delete rest.integrity;
-  return rest as unknown as MemoryAuditEvent;
-}
-
-function hashAuditEvent(event: MemoryAuditEvent, previousHash: string, sequence: number): string {
-  return createHash("sha256")
-    .update(stableStringify({ event, previousHash, sequence, version: AUDIT_HASH_CHAIN_VERSION }))
-    .digest("hex");
-}
-
-function lastIntegrity(
-  existing: readonly PersistedMemoryAuditEvent[],
-): MemoryAuditIntegrity | undefined {
-  for (let i = existing.length - 1; i >= 0; i -= 1) {
-    const integrity = existing[i]?.integrity;
-    if (integrity !== undefined) return integrity;
-  }
-  return undefined;
-}
-
-function appendIntegrity(
-  existing: readonly PersistedMemoryAuditEvent[],
-  events: readonly MemoryAuditEvent[],
-): readonly PersistedMemoryAuditEvent[] {
-  const out: PersistedMemoryAuditEvent[] = [...existing];
-  const last = lastIntegrity(existing);
-  let previousHash = last?.eventHash ?? AUDIT_HASH_GENESIS;
-  let sequence = last === undefined ? existing.length : last.sequence + 1;
-  for (const event of events) {
-    const eventHash = hashAuditEvent(event, previousHash, sequence);
-    out.push({
-      ...event,
-      integrity: {
-        version: AUDIT_HASH_CHAIN_VERSION,
-        previousHash,
-        eventHash,
-        sequence,
-      },
-    });
-    previousHash = eventHash;
-    sequence += 1;
-  }
-  return out;
-}
-
-function parseAuditEvents(json: string): readonly ParsedPersistedMemoryAuditEvent[] | string {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return "memory audit manifest is not an array";
-    return parsed as readonly ParsedPersistedMemoryAuditEvent[];
-  } catch (error) {
-    return error instanceof Error ? error.message : "memory audit manifest is invalid JSON";
-  }
-}
-
-function verifyEventIntegrity(
-  event: ParsedPersistedMemoryAuditEvent,
-  expectedPreviousHash: string,
-  expectedSequence: number,
-): string | null {
-  const integrity = event.integrity;
-  if (integrity === undefined) return "missing integrity metadata after hash chain started";
-  if (integrity.version !== AUDIT_HASH_CHAIN_VERSION) {
-    return "unsupported audit hash chain version";
-  }
-  if (integrity.previousHash !== expectedPreviousHash) {
-    return "audit hash chain previousHash mismatch";
-  }
-  if (integrity.sequence !== expectedSequence) {
-    return "audit hash chain sequence mismatch";
-  }
-  const actualHash = hashAuditEvent(
-    withoutIntegrity(event),
-    integrity.previousHash,
-    integrity.sequence,
-  );
-  return integrity.eventHash === actualHash ? null : "audit hash chain eventHash mismatch";
-}
-
-export function verifyMemoryAuditHashChain(
-  json: string,
-): { ok: true } | { ok: false; error: string } {
-  const events = parseAuditEvents(json);
-  if (typeof events === "string") return { ok: false, error: events };
-  let expectedPreviousHash = AUDIT_HASH_GENESIS;
-  let expectedSequence = 0;
-  let sawIntegrity = false;
-  for (const event of events) {
-    if (event.integrity === undefined) {
-      if (!sawIntegrity) {
-        expectedSequence += 1;
-        continue;
-      }
-      return { ok: false, error: "missing integrity metadata after hash chain started" };
-    }
-    const error = verifyEventIntegrity(event, expectedPreviousHash, expectedSequence);
-    if (error !== null) return { ok: false, error };
-    sawIntegrity = true;
-    expectedPreviousHash = event.integrity.eventHash;
-    expectedSequence += 1;
-  }
-  return { ok: true };
+  appendMemoryAuditEvents(store, runId, events);
 }
 
 export function assertMemoryAuditWritable(store: EvidenceStore, nowMs: number): void {
-  const runId = auditRunIdFor(nowMs);
-  const keepExisting = (existingJson: string | undefined): string => {
-    parseExistingEvents(existingJson);
-    return existingJson ?? "[]";
-  };
-  if (store.update !== undefined) {
-    store.update(runId, keepExisting);
-    return;
-  }
-  store.put(runId, keepExisting(store.get(runId)));
+  assertMemoryAuditDayWritable(store, auditRunIdFor(nowMs));
 }
 
 // ─── Public factory ───────────────────────────────────────────────────────────

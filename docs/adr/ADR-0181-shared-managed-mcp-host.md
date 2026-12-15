@@ -323,8 +323,11 @@ requests and selecting a Pod alone preserve that absence.
 
 The start resolves the Pod before the one-use start confirmation is consumed: it must be the
 caller's own (server principal) and ready, on a native `keiko-sidecar` run with the managed relay;
-otherwise the start is refused as `invalid-intent` with a closed reason (`pod-not-found`,
-`pod-not-ready`, `unsupported-runtime`, `unavailable`). The Pod, its credential generation and
+otherwise the start is refused with a closed reason (`pod-not-found`, `pod-not-ready`,
+`unsupported-runtime`, `unavailable`). A runtime that cannot serve Pods at all (one rule,
+`runtimeServesPods`, for Jira, GitHub and Knowledge Pods) answers `pod-runtime-unsupported` on the
+wire, and readiness reports it as `podTools: false`, so the Workbench offers no Pod there and says
+why (#4698 review); the other reasons answer as the Pod's own unavailability. The Pod, its credential generation and
 its verification revision join the confirmation claim, so the binding cannot be swapped, and they
 are the `credentialGeneration` of the run's synthetic server definition (`jira`, a placeholder
 remote URL naming the Pod), which therefore also enters the native mutation journal's
@@ -686,6 +689,14 @@ automatic discovery treats unknown tools as writes. Literal header and environme
 in the import enter the same encrypted custody. Import does not start a process, make a request
 to the provider, connect a browser account or grant a tool permission. The registry size check uses
 the private writer's exact serialization and the registry reader's bound before staging secrets.
+
+The Windows mapped Coding profile admits configured MCP servers only when the person explicitly
+selects them for the run and the approved Windows gateway helper can serve their managed relay.
+A Settings connection must first save tool names and their risk classifications. The run freezes
+those definitions and starts only after every selected connection initialized and the authenticated
+readiness request offered a declared tool from every selected server. Unselected servers contribute
+no tools. A missing or failed selection refuses Start. Tools and writes use the existing managed
+relay, run-scoped permission policy and mutation journal.
 
 A native managed MCP write requires the owning run's recovery callback before dispatch. A lost,
 malformed or error result after invoking the write, including observed cancellation, synchronously

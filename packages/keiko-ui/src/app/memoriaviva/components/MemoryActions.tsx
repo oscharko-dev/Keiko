@@ -18,6 +18,7 @@ import type { ReactNode } from "react";
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
 import { deleteMemory, pinMemory, unpinMemory } from "@/lib/memory-api";
 import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
+import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 
 import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 import { EditMemoryDialog } from "./EditMemoryDialog";
@@ -26,21 +27,34 @@ type BusyAction = "pin" | "unpin" | "delete" | "refresh" | null;
 
 interface MemoryActionsProps {
   readonly contentPending?: boolean;
+  /** The shown text is not vouched for (changed elsewhere, not read again yet): no control shows or edits it. */
+  readonly textHidden?: boolean;
   readonly record: MemoryRecord;
-  readonly onRecordChange: (updated: MemoryRecord | null) => void;
+  /** `liveCodingSessionKeeps`: a running Coding task holds, or may hold, a deleted memory's text. */
+  readonly onRecordChange: (
+    updated: MemoryRecord | null,
+    liveCodingSessionKeeps?: LiveCodingSessionMemoryHold,
+    startedEpoch?: number,
+  ) => void;
+  /** The view's invalidation count; a write hands back the count it started under (#4698 review). */
+  readonly viewEpoch?: () => number;
+  readonly viewOrigin?: symbol | undefined;
+  readonly onRetryDraftRead?: (() => void) | undefined;
   readonly pinImpl?: typeof pinMemory;
   readonly unpinImpl?: typeof unpinMemory;
   readonly deleteImpl?: typeof deleteMemory;
 }
 
 function PinToggleButton({
-  preview,
+  body,
+  textHidden,
   pinned,
   busy,
   onPin,
   onUnpin,
 }: {
-  readonly preview: string;
+  readonly body: string;
+  readonly textHidden: boolean;
   readonly pinned: boolean;
   readonly busy: BusyAction;
   readonly onPin: () => void;
@@ -48,6 +62,9 @@ function PinToggleButton({
 }): ReactNode {
   const t = useTranslate();
   const current = pinned ? "unpin" : "pin";
+  const entryLabel = pinned ? "memoria.actions.unpinEntry" : "memoria.actions.pinEntry";
+  // Hidden text is named by no label either; the visible "Pin"/"Unpin" names the button then.
+  const label = textHidden ? undefined : t(entryLabel, { entry: body.slice(0, 60) });
   return (
     <button
       type="button"
@@ -55,13 +72,29 @@ function PinToggleButton({
       aria-disabled={busy !== null}
       aria-busy={busy === current}
       onClick={pinned ? onUnpin : onPin}
-      aria-label={t(pinned ? "memoria.actions.unpinEntry" : "memoria.actions.pinEntry", {
-        entry: preview,
-      })}
+      aria-label={label}
     >
       {t(pinned ? "memoria.actions.unpin" : "memoria.actions.pin")}
     </button>
   );
+}
+
+// A written record, with the invalidation count its write started under when the view counts them.
+function publishChange(
+  onRecordChange: MemoryActionsProps["onRecordChange"],
+  updated: MemoryRecord,
+  startedEpoch: number | undefined,
+): void {
+  if (startedEpoch === undefined) onRecordChange(updated);
+  else onRecordChange(updated, undefined, startedEpoch);
+}
+
+function changePinForView(
+  mutate: typeof pinMemory,
+  id: MemoryId,
+  origin: symbol | undefined,
+): ReturnType<typeof pinMemory> {
+  return origin === undefined ? mutate(id) : mutate(id, undefined, origin);
 }
 
 function useMemoryActionRunner(
@@ -100,7 +133,11 @@ function useMemoryActionRunner(
 export function MemoryActions({
   record,
   contentPending = false,
+  textHidden = false,
   onRecordChange,
+  viewEpoch,
+  viewOrigin,
+  onRetryDraftRead,
   pinImpl = pinMemory,
   unpinImpl = unpinMemory,
   deleteImpl = deleteMemory,
@@ -111,25 +148,36 @@ export function MemoryActions({
   const id = record.id as MemoryId;
   const unused = record.status !== "accepted";
 
+  const correctBlocked = busy !== null || textHidden;
   const handleOpenCorrect = useCallback((): void => {
-    if (busy === null) setShowCorrect(true);
-  }, [busy]);
+    if (!correctBlocked) setShowCorrect(true);
+  }, [correctBlocked]);
   const handleDelete = useCallback((): void => {
     run("delete", async () => {
-      await deleteImpl(id, undefined, record.updatedAt);
-      onRecordChange(null);
+      const deleted = await deleteImpl(id, undefined, record.updatedAt);
+      onRecordChange(null, deleted?.liveCodingSessionKeeps);
     });
   }, [deleteImpl, id, onRecordChange, record.updatedAt, run]);
   const handlePin = useCallback((): void => {
     run("pin", async () => {
-      onRecordChange((await pinImpl(id)).memory);
+      const startedEpoch = viewEpoch?.();
+      publishChange(
+        onRecordChange,
+        (await changePinForView(pinImpl, id, viewOrigin)).memory,
+        startedEpoch,
+      );
     });
-  }, [id, onRecordChange, pinImpl, run]);
+  }, [id, onRecordChange, pinImpl, run, viewEpoch, viewOrigin]);
   const handleUnpin = useCallback((): void => {
     run("unpin", async () => {
-      onRecordChange((await unpinImpl(id)).memory);
+      const startedEpoch = viewEpoch?.();
+      publishChange(
+        onRecordChange,
+        (await changePinForView(unpinImpl, id, viewOrigin)).memory,
+        startedEpoch,
+      );
     });
-  }, [id, onRecordChange, run, unpinImpl]);
+  }, [id, onRecordChange, run, unpinImpl, viewEpoch, viewOrigin]);
 
   return (
     <fieldset
@@ -142,14 +190,15 @@ export function MemoryActions({
           <button
             type="button"
             className="lk-btn lk-btn-ghost"
-            aria-disabled={busy !== null}
+            aria-disabled={correctBlocked}
             onClick={handleOpenCorrect}
             aria-label={t("memoria.actions.correctLabel")}
           >
             {t("memoria.actions.correct")}
           </button>
           <PinToggleButton
-            preview={record.body.slice(0, 60)}
+            body={record.body}
+            textHidden={textHidden}
             pinned={record.pinned}
             busy={busy}
             onPin={handlePin}
@@ -177,9 +226,14 @@ export function MemoryActions({
       {showCorrect ? (
         <EditMemoryDialog
           record={record}
-          onSave={(updated) => {
+          textHidden={textHidden}
+          textReading={contentPending}
+          viewEpoch={viewEpoch}
+          viewOrigin={viewOrigin}
+          onRetryDraftRead={onRetryDraftRead}
+          onSave={(updated, startedEpoch) => {
             setShowCorrect(false);
-            onRecordChange(updated);
+            publishChange(onRecordChange, updated, startedEpoch);
           }}
           onClose={() => {
             setShowCorrect(false);

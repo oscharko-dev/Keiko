@@ -5,6 +5,7 @@
 // finishing, opens a `qiRun` result card on the Workspace canvas (one card per run). The hub never
 // renders run results itself — it stays a compact launcher + list that lives beside the result cards.
 
+import { useLocale } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type {
@@ -88,6 +89,7 @@ function RunRow({
   // surviving row's Open button after the deleted row unmounts (GEN-UI-FOCUS-003, WCAG 2.4.3).
   readonly openButtonRef?: (id: string, el: HTMLButtonElement | null) => void;
 }): ReactNode {
+  const locale = useLocale();
   const [confirming, setConfirming] = useState(false);
 
   // Refs for focus management — focus Cancel when confirm appears; return to Delete on cancel.
@@ -158,7 +160,7 @@ function RunRow({
             they keep the computed name word-separated ("… AM Failed Review: Open …") in every
             accessible-name implementation instead of gluing the spans together. */}
         <span className="sr-only">{t("qi.hub.openRunTitle", { runId: run.id })},</span>{" "}
-        <span className="qi-run-title">{formatDate(run.requestedAt)}</span>{" "}
+        <span className="qi-run-title">{formatDate(run.requestedAt, locale)}</span>{" "}
         <StatusBadge status={run.status} degraded={run.degraded === true} />{" "}
         {/* Issue #282 A11y-2: review badge surfaces the run-as-artifact lifecycle state in the
             primary scanning view (AC1). Reuses ReviewBadge from qiShared — same CSS tokens,
@@ -185,7 +187,9 @@ function RunRow({
             margin: "0 6px 0 0",
             flexShrink: 0,
           }}
-          aria-label={t("qi.hub.deleteRunAria", { requestedAt: formatDate(run.requestedAt) })}
+          aria-label={t("qi.hub.deleteRunAria", {
+            requestedAt: formatDate(run.requestedAt, locale),
+          })}
           onClick={() => {
             setConfirming(true);
           }}
@@ -199,7 +203,7 @@ function RunRow({
         <fieldset
           className="qi-cand-actions"
           aria-label={t("qi.hub.confirmDeleteGroup", {
-            requestedAt: formatDate(run.requestedAt),
+            requestedAt: formatDate(run.requestedAt, locale),
           })}
           style={{
             ...NATIVE_FIELDSET_RESET_STYLE,
@@ -216,7 +220,7 @@ function RunRow({
             className="qi-btn qi-btn-reject"
             style={{ minWidth: 0, padding: "4px 10px", fontSize: 12, flexShrink: 0 }}
             aria-label={t("qi.hub.confirmDeleteAria", {
-              requestedAt: formatDate(run.requestedAt),
+              requestedAt: formatDate(run.requestedAt, locale),
             })}
             aria-busy={deleting || undefined}
             // aria-disabled keeps the button focusable while in-flight (mirrors GovernedActionButton).

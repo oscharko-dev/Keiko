@@ -34,6 +34,134 @@ features found while upgrading are recorded in the upgrade issue and delivered i
 request after the upgrade merged (owner decision, 2026-11-06), so the upgrade's own size stays
 reviewable.
 
+The weekly `OpenCode release watch` lane (`.github/workflows/opencode-release-watch.yml`) asks
+upstream for its newest published release, reading every page of the release listing. A listing
+that is not complete within its page limit fails the run and leaves the issue as it is. When it is newer than the pin, the lane files or updates
+one issue titled `OpenCode <version> is available` that carries the upgrade report of section 2,
+step 1. The first run after the pin caught up closes it, and an issue closed earlier by hand is filed
+again on the next run. Every write goes through one lookup
+(`scripts/opencode-release-watch-issue.mjs`): only an open issue the workflow opened itself, whose
+body starts with the marker, is edited or closed; more than one such issue fails the run without
+writing. The comparison runs in a read-only job that needs no install or build; only a newer
+release builds the packages for its report. A separate job, the only one holding `issues: write`,
+runs only on the default branch and consumes the report as data; a run dispatched on another ref
+only reports in its summary. The lane never bumps anything itself: the fixtures need the real binary.
+
+### Signed runtime update without a Keiko release
+
+A release that keeps the admitted protocol surface can reach installed Keikos without a Keiko
+release (#4679). The npm runtime package then carries `runtime/opencode-runtime-approval.json`, an
+approval signed with the owner's Ed25519 key. Keiko trusts only the public keys compiled into
+`packages/keiko-security/src/opencode-runtime-approval-trust.ts`. The approval names the release
+(version, tag, commit, raw schema digest), the package's payload digests (executable tree, license,
+SBOM) and what it was qualified against: the pin, its protocol surface, and the Keiko runtime
+contract (`keikoContractSha256`). Discovery
+(`packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts`) admits it only when:
+
+- the signature holds under a compiled key;
+- target and package name are this package's;
+- the qualified pin and its protocol surface digest are this build's;
+- the Keiko runtime contract digest is this build's
+  (`OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256` in `opencodeKeikoRuntimeContract.ts`: the declared
+  endpoints, the CLI, configuration and plugin dispositions, the retained-session bounds and a
+  revision that a change to launch, hooks or retention raises). An unrelated Keiko release keeps
+  the digest, so the approval keeps admitting; a contract change refuses it until the release is
+  qualified again (#4698 review);
+- the release is newer than the pin.
+
+The helper, supervisor and step Node.js pins stay the compiled ones. The service is still checked
+against the same surface digest before every run. Persistence schema, tool schemas and retained
+schedules follow the qualified pin. Any other approval is logged as
+`coding-runtime.signed-runtime-admission` with its closed refusal reason, and the package is judged
+against the compiled approval as before.
+
+The owner's steps:
+
+1. Once per key, on the Mac: `node scripts/opencode-runtime-approval.mjs keygen`. It stores the key
+   in the login keychain and prints only the public half, which a reviewed change adds to the
+   trusted keys.
+2. For each release, in a scratch checkout on a scratch branch: follow steps 1 to 4 of section 2. The
+   report must show an unchanged protocol surface digest; a changed one needs a regular upgrade.
+   Then build the runtime packages with `node scripts/build-coding-runtime-npm-package.mjs`. This
+   checkout now carries the new pin, so it cannot sign: its build refuses the release it just staged.
+3. Qualify the release against the unchanged shipping build, never against the scratch build. In a
+   second, separate, unmodified checkout of the Keiko version that installations run (its release
+   tag), built with `npm ci && npm run build:packages`, qualify each runtime package the scratch
+   checkout built:
+   `node scripts/opencode-runtime-approval.mjs qualify /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --receipt <receipt-file>`.
+   It runs every `opencode*.real.test.ts` suite of this build on the OpenCode inside that package
+   (`KEIKO_OPENCODE_REAL_BINARY` and `KEIKO_OPENCODE_REAL_RESOURCE_ROOT` set to its payload), with
+   the candidate's identity (`KEIKO_OPENCODE_REAL_CANDIDATE_VERSION`, `_COMMIT`,
+   `_RAW_SCHEMA_SHA256`) and every write flag cleared. The suites refuse a partial identity or a
+   version that is not newer than the pin, and before any check they prove that the binary
+   reports exactly that version and serves the pin's protocol surface
+   (`src/test-support/opencode-real-binary-identity.ts`). The candidate is then mapped onto the
+   pin's contracts as a signed approval maps it, so the shipping build's own fixtures, launch
+   profile, hooks, tool semantics, persistence guard and retention contract judge the new binary. An unchanged HTTP
+   digest does not prove any of those; a new SQLite table, for example, keeps the digest and is
+   still refused by the shipping retention guard. Every suite must pass unchanged. Only then does
+   `qualify` write the body-free receipt: the package and target, the candidate, the payload
+   digests the suites ran on (read again after they finished), the pin and protocol surface it was
+   qualified against, this checkout's commit and the test counts. A release that
+   needs a Keiko adapter, fixture or persistence change is not a signed update: it takes the
+   regular release path of section 2.
+4. Sign, verify and pack in that same shipping checkout, built as above. Its pin is the one the approval is
+   qualified against. For each package, pass the absolute path of the package staged in the scratch
+   checkout and its qualification receipt; `sign` refuses a receipt that names another package,
+   candidate, pin or checkout commit, or payload digests the package no longer has, so bytes
+   rebuilt after qualification are never signed as the qualified ones:
+   `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --qualification <receipt-file>`.
+   Then run the publication check `verify /absolute/path/to/scratch/<package-dir>`. `verify` runs
+   the shipping build's own package admission (`judgeNpmLaneRuntimePackage`, the one discovery
+   runs): the signature against the keys compiled into that build, then the OpenCode payload,
+   license and SBOM, the execute bits, and the secure-read helper, Windows supervisor and native
+   directory against that build's compiled pins. A package with a rebuilt or missing helper fails
+   here, not after installation. `--public-key <pem-file>` only prints a diagnostic line about that
+   key's signature and never makes the check pass: a key the shipping release does not trust is
+   refused there as `key-untrusted`, so a new key first ships in a Keiko release. Sign **before**
+   packing: `node scripts/build-coding-runtime-npm-package.mjs --pack <target> <new version>
+<package-dir> <artifact-dir>` admits `runtime/opencode-runtime-approval.json` as the one extra
+   file of a signed package, runs the same admission on it, and writes a receipt that names the
+   signed release and its key (`signedApproval.keyId`) and binds the approval file's digest. The
+   tarballs then take the governed publication path of
+   [the release publish workflow](../release/release-publish-workflow.md) (register entry, prerelease assets,
+   `coding-runtime-publish.yml`), whose publisher repeats that admission on the exact tarball it
+   submits; an approval that does not hold, or a payload that does not verify under it, refuses
+   the publication. The register entry names the signed release as its `opencodeVersion`, records
+   `"provenance": "signed"` and names the commit of this shipping checkout as `shippingCommit` (all
+   targets of one version share it). `coding-runtime-publish.yml` still runs on `dev` with its OIDC
+   authority, but checks out and builds that commit beside `dev` and runs its verifier, so the
+   package is judged under the contract it was qualified for even after `dev` moved its pin; the
+   commit must be an unmodified, reviewed ancestor of `dev`, and the signing key must still be
+   trusted by `dev` (a key `dev` dropped publishes nothing); the publisher refuses an entry whose provenance differs from what the
+   receipt proves (a `signedApproval` or none), and the
+   shipping checkout must be built (`npm run build:packages`) before packing, because the admission
+   runs from its build. Root `optionalDependencies` never pin a signed package: a release pins only
+   a package that carries the build's own compiled OpenCode, and the release gate
+   (`selectedCodingRuntimeFailures`) and the Windows step Node.js staging accept only entries
+   recorded as `"provenance": "compiled"`.
+5. On an installation, the operator installs the new runtime package version beside Keiko
+   (`npm install -g <package>@<new version>`, or into the same prefix Keiko was installed to). npm
+   may keep the release Keiko was built against under Keiko's own `node_modules`; Keiko judges
+   every installed copy of the package through the same admission and runs the newest one that
+   verifies completely. Copies are ranked first by the release their authenticated approval names
+   (the nearest copy on a tie) and fully verified only until one passes, so startup never hashes a
+   copy ranked below the one that runs. A copy that does not verify never displaces one that does,
+   and only the copy that runs makes its signed version approved; a signed copy ranked below it is
+   logged as `package-superseded`, one that was read and failed as `package-unverified`, each with
+   the signing key's id and the approval document's digest.
+
+Take the protocol surface digest from the upgrade report, never type it by hand. The script
+refuses a digest that differs from the pin's, and Keiko checks the live service against the pin's
+digest before every run anyway.
+
+An approval does not expire, and nothing orders signed approvals among themselves. An approval
+once signed stays valid for any package that carries exactly its bytes. To withdraw one, ship a
+Keiko release that trusts a new key. Sign only what you would let every installation run.
+
+The scratch branch is never merged. The next regular upgrade moves the pin as described in this
+page, and that Keiko release no longer needs the signed approval.
+
 ## 2. Commands, in order
 
 Run them in a clean checkout of the branch that carries the bump.
@@ -66,6 +194,8 @@ Run them in a clean checkout of the branch that carries the bump.
    to `<root>`); `opencodeRuntime.real.test.ts` then starts it under the current composed launch
    profile and checks info, the authentication refusal and a clean stdin-EOF exit. Keiko still
    refuses to admit the earlier package (`runtime-outdated`); the test covers the raw binary only.
+   Read the runtime's own start-up writes and binaries too: 2.5.1 added a sync epoch row that the
+   retention copy must drop and an embedded ripgrep fallback (`docs/runtime-toolchain.md`).
 5. Run `opencodeServiceInventory.test.ts`. It refuses an operation without a disposition, a stale
    disposition and an admitted set that differs from the pinned surface.
    `diffOpenCodeServiceOperations` lists the added, removed, moved and breaking operations between
@@ -75,7 +205,11 @@ Run them in a clean checkout of the branch that carries the bump.
    tables, then regenerate the documentation sections with
    `KEIKO_WRITE_OPENCODE_SERVICE_INVENTORY_DOC=1`.
 6. Classify every table of the new persistence schema in `opencodePersistenceContract.ts`, and add
-   a retention check when a new table can hold state a retained copy must not carry.
+   a retention check when a new table can hold state a retained copy must not carry. Declare the
+   `kv` and `space` rows the release keeps only for its process or re-derives at start in
+   `OPENCODE_PROCESS_LIFETIME_ROWS` (2.5.1 added the MCP tool cache `mcp/tools/<digest>`); any
+   other row of those tables refuses a retained copy as `kv-rows` or `space-rows`, so a run the
+   retention suites cannot retain names the key to classify.
 7. Run every `opencode*.real.test.ts` suite again without the write flags. They cover the native
    tools, boundaries, revert, prompt inputs, retention and offline search. The previous runtime is
    not started under the new profile: one OpenCode runs everywhere (#4359), so an installation that
@@ -146,6 +280,15 @@ the previous runtime packages republished), and nothing needs migrating:
 - A refused or missing entry is never an error for the task: the run starts a fresh native session
   with the task's Coding History as context, and `coding-runtime.session-continuity` records the
   closed reason.
+- Retention copies the runtime's database because OpenCode's public session export carries only a
+  session and its messages, while Keiko's scheduled wakes read and edit the runtime's `automation`
+  rows in the retained copy. Since 2.5.1 OpenCode also offers `GET
+/api/experimental/session/{id}/export` and `POST /api/experimental/session/import`, which accept
+  older releases' exports and would let a retained session survive an upgrade. Retention moves to
+  them, replacing the database copy rather than running beside it, once they leave `experimental`
+  and carry everything a retained task needs, its automations included. Until then a new table or a
+  new row class still fails the persistence contract (step 6) and the retention audit, so an
+  automated bump cannot pass with state nobody classified.
 - Tasks, Coding History, selected models, workspace bindings and credentials are Keiko's own,
   version-independent state. An upgrade or a rollback leaves them as they are.
 - A runtime that presents an unpinned version, or a digest that differs from its pin, is refused
@@ -173,5 +316,8 @@ The owner's release steps then follow: publishing the npm runtime packages, atte
 variants, and updating the npm-lane approvals. They happen only after the exact head passes its
 security, license, platform and package checks (#3898). Until the root package selects runtime
 packages built from the new pin, `release:publish` refuses a product release: each reviewed entry in
-`docs/release/coding-runtime-npm-packages.json` records the OpenCode it carries (`opencodeVersion`),
-and a selected package must carry the version `portable-runtime-approvals.json` approves (#4271).
+`docs/release/coding-runtime-npm-packages.json` records the OpenCode it carries (`opencodeVersion`)
+and how it is approved (`provenance`), and a selected package must be `compiled`, carry the
+version `portable-runtime-approvals.json` approves (#4271), and record in `compiledPinSha256` the
+same helper, supervisor, step Node.js, OpenCode payload and ripgrep pins this build compiles in
+(#4698 review).

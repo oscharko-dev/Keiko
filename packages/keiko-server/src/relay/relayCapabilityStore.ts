@@ -126,6 +126,10 @@ export class RelayCapabilityStore<Target extends RelayStoreTarget> {
   /** A capability for one run and one target; `undefined` when the store holds its maximum. */
   public bind(target: Target): RelayBinding | undefined {
     if (this.bindings.size >= this.maxBindings || target.signal?.aborted === true) return undefined;
+    return this.grant(target);
+  }
+
+  private grant(target: Target): RelayBinding {
     const relayId = randomBytes(16).toString("base64url");
     const capability = randomBytes(32).toString("base64url");
     const revoke = (): void => {
@@ -139,6 +143,16 @@ export class RelayCapabilityStore<Target extends RelayStoreTarget> {
       detach: () => target.signal?.removeEventListener("abort", revoke),
     });
     return { relayId, capability };
+  }
+
+  /**
+   * Binds every target together or none (#4698 review): a run's relays are reserved as one, so a
+   * relay that holds its maximum refuses the run instead of serving it a partial set.
+   */
+  public bindAll(targets: readonly Target[]): readonly RelayBinding[] | undefined {
+    if (this.bindings.size + targets.length > this.maxBindings) return undefined;
+    if (targets.some((target) => target.signal?.aborted === true)) return undefined;
+    return targets.map((target) => this.grant(target));
   }
 
   public authenticate(

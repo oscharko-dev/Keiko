@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent, SecurityLogSink } from "./log-port.js";
 import {
   boundedPowerShellProgram,
   boundedPowerShellTimeoutMs,
   runBoundedPowerShellProgram,
+  runWindowsProgramCommandAsync,
   WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS,
   WINDOWS_PROGRAM_SLOW_MS,
   WINDOWS_PROGRAM_STARTED_MARKER,
@@ -56,6 +61,57 @@ function lasting(elapsedMs: number): () => number {
     return reads === 1 ? 0 : elapsedMs;
   };
 }
+
+describe("runWindowsProgramCommandAsync", () => {
+  const options = {
+    encoding: "utf8",
+    env: { SystemRoot: process.env.SystemRoot },
+    input: "",
+    maxBuffer: 1024,
+    shell: false,
+    timeout: 10_000,
+    windowsHide: true,
+  } as const;
+
+  it("passes bounded stdin to the child and returns its nonzero exit status", async () => {
+    const result = await runWindowsProgramCommandAsync(
+      process.execPath,
+      ["-e", "process.stdout.write(require('node:fs').readFileSync(0)); process.exitCode = 4;"],
+      { ...options, input: "fixture" },
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({ status: 4, stdout: "fixture", stderr: "" });
+    expect(result.error).toBeUndefined();
+  });
+
+  it("kills a running command when the caller's budget is cancelled", async () => {
+    const root = await mkdtemp(join(tmpdir(), "keiko-custody-command-"));
+    const ready = join(root, "ready");
+    const controller = new AbortController();
+    const result = runWindowsProgramCommandAsync(
+      process.execPath,
+      [
+        "-e",
+        "require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1e5);",
+        "--",
+        ready,
+      ],
+      options,
+      controller.signal,
+    );
+    try {
+      await vi.waitFor(() => {
+        expect(existsSync(ready)).toBe(true);
+      });
+      controller.abort();
+      await expect(result).resolves.toMatchObject({ status: null, stdout: "", stderr: "" });
+    } finally {
+      controller.abort();
+      await result;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("boundedPowerShellProgram", () => {
   it("announces the first statement, then arms the watchdog, then runs the program", () => {

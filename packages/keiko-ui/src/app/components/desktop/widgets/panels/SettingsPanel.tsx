@@ -1,5 +1,6 @@
 "use client";
 
+import { formatClockTime } from "@/lib/format";
 import dynamic from "next/dynamic";
 const McpSettingsPanel = dynamic(() =>
   import("./McpSettingsPanel").then((module) => module.McpSettingsPanel),
@@ -895,7 +896,7 @@ function ReadinessSummary({
             >
               {workingToday ? t("settings.models.workingToday") : t("settings.models.notVerified")}
             </output>
-            <span className="ml-rtime mono">{new Date(report.checkedAt).toLocaleTimeString()}</span>
+            <span className="ml-rtime mono">{formatClockTime(report.checkedAt, locale, true)}</span>
           </div>
           <div className="ml-rbadges" aria-label={t("settings.models.verifiedCapabilities")}>
             {probePassed(report, "streaming") ? (

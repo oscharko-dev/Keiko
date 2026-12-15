@@ -21,6 +21,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { MAX_TIMER_DELAY_MS } from "./config.js";
 import { CallerAttemptAdmissionError } from "./gateway-attempt-admission.js";
+import { SendHeldError } from "./gateway-physical-send.js";
 import {
   activityLogErrorKind,
   GATEWAY_FAILURE_EVIDENCE_FIELDS,
@@ -531,6 +532,8 @@ const NON_PROVIDER_FAULTS = [
   MalformedToolCallError,
   ProviderOutputExhaustedError,
   ProviderEmptyAnswerError,
+  // A send its caller held after admission: nothing went out, the provider was never asked.
+  SendHeldError,
 ] as const;
 
 export function isNonProviderFault(error: unknown): boolean {

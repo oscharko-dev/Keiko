@@ -58,6 +58,7 @@ import {
   handleCodingRuntimeCommands,
   handleCodingRuntimeRevertState,
   handleCodingRuntimeSkills,
+  handleCodingRuntimeMemories,
   handleCodingRuntimeStatus,
   handleCodingRuntimeStop,
   handleCodingRuntimeTakeover,
@@ -295,6 +296,7 @@ function runtime(
         : undefined,
     researchGrant: (runId: string) => (runId === "run-1" ? researchGrant : undefined),
     approvedSkills: (runId: string) => (runId === "run-1" ? approvedSkills : undefined),
+    memoriesUsed: () => ({ memories: [], partial: false, unavailable: false }),
     pendingApprovalReview: (runId: string) =>
       runId === "run-1"
         ? {
@@ -375,6 +377,7 @@ describe("coding runtime routes", () => {
         "GET /api/coding-workbench/runtime/runs/:runId/events",
         "GET /api/coding-workbench/runtime/runs/:runId/research",
         "GET /api/coding-workbench/runtime/runs/:runId/skills",
+        "GET /api/coding-workbench/runtime/runs/:runId/memories",
         "GET /api/coding-workbench/runtime/runs/:runId/approval-review",
         "GET /api/coding-workbench/runtime/runs/:runId/description-draft",
         "POST /api/coding-workbench/runtime/runs/:runId/approvals",
@@ -923,6 +926,78 @@ describe("coding runtime routes", () => {
           runtime({}, snapshot, undefined, approvedSkillsFixture()),
         ),
       ).toEqual(unpairedProjection);
+    }
+  });
+
+  // ADR-0141 D2, #4698 review: the memory disclosure polls on its own, so its read never renews the
+  // browser session; a session nobody acts in still reaches its idle deadline.
+  it("reads a run's memories without renewing the browser session", async () => {
+    let now = 0;
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry({ now: () => now, idleTtlMs: 100 }),
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const paired = channel.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new Error("test pairing failed");
+    const cookie = `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`;
+    const deps = runtime({ codingAppSessionChannel: channel });
+    const read = (): Promise<RouteResult> =>
+      handleCodingRuntimeMemories(
+        context("", { runId: "run-1" }, "/api/coding-workbench/runtime/runs", cookie),
+        deps,
+      );
+    now = 60;
+    expect(await read()).toEqual({ status: 200, body: { session: "active", memories: [] } });
+    now = 120;
+    expect(await read()).toEqual({ status: 200, body: { session: "unpaired" } });
+  });
+
+  // MemoriaViva in the Workbench: memory text is the person's own content, so the list rides only
+  // the paired app-session channel and an unpaired caller gets the constant payload first.
+  it("lists a paired run's memories, refuses an unknown run and answers unpaired callers alike", async () => {
+    const session = pairedAppSession();
+    const deps = runtime({ codingAppSessionChannel: session.channel });
+    const route = "/api/coding-workbench/runtime/runs";
+
+    expect(
+      await handleCodingRuntimeMemories(
+        context("", { runId: "run-1" }, route, session.cookie),
+        deps,
+      ),
+    ).toEqual({ status: 200, body: { session: "active", memories: [] } });
+    const entry = { memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "recall" };
+    const cut = runtime({ codingAppSessionChannel: session.channel });
+    Object.assign(cut.codingRuntimeOrchestrator as object, {
+      memoriesUsed: () => ({ memories: [entry], partial: true, unavailable: false }),
+    });
+    expect(
+      await handleCodingRuntimeMemories(
+        context("", { runId: "run-1" }, route, session.cookie),
+        cut,
+      ),
+    ).toEqual({ status: 200, body: { session: "active", memories: [entry], partial: true } });
+    // A run whose memory use the server no longer knows says so beside its empty list.
+    const unknown = runtime({ codingAppSessionChannel: session.channel });
+    Object.assign(unknown.codingRuntimeOrchestrator as object, {
+      memoriesUsed: () => ({ memories: [], partial: false, unavailable: true }),
+    });
+    expect(
+      await handleCodingRuntimeMemories(
+        context("", { runId: "run-1" }, route, session.cookie),
+        unknown,
+      ),
+    ).toEqual({ status: 200, body: { session: "active", memories: [], unavailable: true } });
+    expect(
+      await handleCodingRuntimeMemories(
+        context("", { runId: "run-404" }, route, session.cookie),
+        deps,
+      ),
+    ).toMatchObject({ status: 404 });
+    for (const params of [{ runId: "run-1" }, { runId: "run-404" }, {}]) {
+      expect(await handleCodingRuntimeMemories(context("", params, route), deps)).toEqual({
+        status: 200,
+        body: { session: "unpaired" },
+      });
     }
   });
 
@@ -1650,6 +1725,8 @@ describe("coding runtime routes", () => {
         promptInputs: { delivery: false, references: false, commands: false, mentions: false },
         // ...and an unthreaded profile is never reported as native (#4068 W12).
         toolProfile: "mapped",
+        // ...and serves no Pods, so the Workbench offers none (#4698 review).
+        podTools: false,
       },
     });
     const serialized = JSON.stringify(result.body);
@@ -1687,6 +1764,45 @@ describe("coding runtime routes", () => {
     expect(
       await selectable({ codingRuntimeHostQualified: true, openCodeGatewayReadinessRegistry: {} }),
     ).toEqual(["build"]);
+  });
+
+  // #4698 review: the picker offers Pods only where the resolver would bind them.
+  it("reports Pod tools only for the native profile", async () => {
+    const podTools = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
+        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
+        runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+      );
+      return (result.body as { podTools?: unknown }).podTools;
+    };
+    const registry = (toolProfile: string): Record<string, unknown> => ({
+      codingRuntimeHostQualified: true,
+      openCodeGatewayReadinessRegistry: { toolProfile },
+    });
+    expect(await podTools(registry("native"))).toBe(true);
+    for (const profile of ["direct", "code-mode"])
+      expect(await podTools(registry(profile))).toBe(false);
+    expect(await podTools({ codingRuntimeHostQualified: true })).toBe(false);
+  });
+
+  it("offers explicit configured MCP selection only when the qualified backend supplies it", async () => {
+    const read = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
+        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
+        runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+      );
+      return result.body;
+    };
+    const mode = { codingRuntimeConfiguredMcpSelection: "explicit" };
+    expect(await read({ codingRuntimeHostQualified: true, ...mode })).toMatchObject({
+      configuredMcpSelection: "explicit",
+    });
+    expect(await read({ codingRuntimeHostQualified: false, ...mode })).not.toHaveProperty(
+      "configuredMcpSelection",
+    );
+    expect(await read({ codingRuntimeHostQualified: true })).not.toHaveProperty(
+      "configuredMcpSelection",
+    );
   });
 
   it("reports the composed tool profile and never labels a mapped one native (#4068 W12)", async () => {
@@ -1847,17 +1963,18 @@ describe("coding runtime routes", () => {
   // is anchored to the LIVE run. Requesting a wider mode while a supervised run is live must keep
   // confirming the run's own posture — the original invariant, unchanged.
   //
-  // The audit found the NARROWING direction lies in exactly the same way. The envelope's
-  // effectiveMode is fixed at mint (runtimeAuthorityService.mintConfirmedStartForRun) and nothing
-  // re-mints it — `resume` only clears the manager's paused flag — so confirming `governed-assist`
-  // for a paused run minted as `supervised-coding` told the operator the run holds LESS authority
-  // than the tool facade actually enforces. Both directions are now pinned for every state in
-  // which a run still holds a minted envelope.
+  // The audit found the NARROWING direction lies in exactly the same way: a narrowing selection
+  // that no Resume accepted does not change the envelope, so confirming `governed-assist` for a
+  // paused run minted as `supervised-coding` told the operator the run holds LESS authority than
+  // the tool facade actually enforces. Both directions are pinned for every state in which a run
+  // still holds a minted envelope. A Resume that the authority service accepts under a narrower
+  // mode does narrow the envelope; the next test pins that the answer follows it.
   it("anchors the confirmed effective mode to the live run's minted envelope", async () => {
     const liveStatus = (state: string): unknown => ({
       ...snapshot,
       state,
       requestedMode: "supervised-coding",
+      allowedMode: "supervised-coding",
     });
     const readiness = async (state: string, requestedMode: string): Promise<unknown> => {
       const result = await handleCodingRuntimeReadiness(
@@ -1891,6 +2008,31 @@ describe("coding runtime routes", () => {
     // A run holding no envelope confirms what the next mint will actually clamp the request to.
     expect(await readiness("recovery-required", "governed-assist")).toBe("governed-assist");
     expect(await readiness("recovery-required", "autonomous-delivery")).toBe("autonomous-delivery");
+  });
+
+  // #4698 lab audit: a run started broad and resumed under a narrower mode holds only that mode.
+  // The answer reads the run's last allowed mode, never the broader mode it was started with.
+  it("confirms the narrower mode a Resume left a live run with", async () => {
+    const resumedNarrower = {
+      ...snapshot,
+      state: "running",
+      requestedMode: "autonomous-delivery",
+      allowedMode: "governed-assist",
+    };
+    for (const requestedMode of ["autonomous-delivery", "supervised-coding", "governed-assist"]) {
+      const result = await handleCodingRuntimeReadiness(
+        context("", {}, `/api/coding-workbench/runtime/readiness?requestedMode=${requestedMode}`),
+        runtime({
+          codingRuntimeDeploymentCeiling: "autonomous-delivery",
+          codingRuntimeHostQualified: true,
+          codingRuntimeOrchestrator: { status: () => resumedNarrower },
+        }),
+      );
+      expect(result.body).toMatchObject({
+        effectiveMode: "governed-assist",
+        liveRunAnchored: true,
+      });
+    }
   });
 
   it("keeps readiness independently available when the runtime is absent and rejects malformed modes", async () => {

@@ -186,6 +186,8 @@ export interface RepositoryRelayUpstreamRequest {
   readonly allowPrivateNetwork: boolean;
   /** Whether this hop may reach a loopback address (on a port that is not denied). */
   readonly allowLoopback: boolean;
+  /** The run the exchange belongs to. */
+  readonly correlationId: string;
 }
 
 export type RepositoryRelayUpstream = (
@@ -202,6 +204,7 @@ export type RepositoryRelayUpstream = (
  */
 export function egressRepositoryRelayUpstream(
   egress: () => OutboundHttpEgressConfig | undefined,
+  log: ServerLogSink,
 ): RepositoryRelayUpstream {
   return (url, request) =>
     gatewayFetch(url, {
@@ -218,6 +221,8 @@ export function egressRepositoryRelayUpstream(
       // The ceiling; the relay's own watchdog ends an upstream that goes quiet long before it.
       timeoutMs: REPOSITORY_RELAY_UPSTREAM_TOTAL_MS,
       signal: request.signal,
+      log,
+      logContext: { correlationId: request.correlationId },
     });
 }
 
@@ -712,6 +717,7 @@ async function sendHop(
       headers,
       signal: context.signal,
       deniedLoopbackPorts: ownPorts(target.ownOrigin),
+      correlationId: target.runId,
       ...hop.network,
     });
   } catch (error) {

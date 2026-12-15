@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
+import {
+  CODING_RUN_PAUSE_GATE_MAX_CALLS,
+  CODING_RUN_PAUSE_HOLD_MAX_MS,
+  type CodingRunPauseOutcome,
+} from "./codingRunPauseHold.js";
 import type {
   CodingWorkbenchRuntimeAuthorityFacts,
   CodingWorkbenchRuntimeIntent,
@@ -379,6 +384,18 @@ function serviceInState(state: CodingWorkbenchRuntimeStateName): {
   return { authority, runId: minted.authorityRef.runId };
 }
 
+// Enters the run's pause gate and waits there, as the gateway, tool facade and relay do.
+function whilePaused(
+  authority: CodingRuntimeAuthorityService,
+  capability: string,
+  signal: AbortSignal,
+  now?: () => number,
+): Promise<CodingRunPauseOutcome> {
+  const pass = authority.enterPause(capability, { kind: "model", correlationId: "call-1" }, now);
+  if (pass === undefined) return Promise.resolve("not-held");
+  return pass.wait(signal);
+}
+
 describe("CodingRuntimeAuthorityService", () => {
   it.each([
     {
@@ -551,6 +568,368 @@ describe("CodingRuntimeAuthorityService", () => {
       ok: false,
       reason: "authority-resolution-failed",
     });
+  });
+
+  // #4698 R10: a call that reaches a paused run waits for the person's Resume or Stop instead of
+  // failing the turn; the hold books nothing, and the ordinary admission decides afterwards.
+  it("holds a paused run's call until Resume, Stop or the caller leaves, booking nothing", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    const capability = minted.modelGatewayCapability;
+    const AT = Date.parse(NOW);
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    // Running: nothing to hold.
+    await expect(
+      whilePaused(authority, capability, new AbortController().signal, () => AT),
+    ).resolves.toBe("not-held");
+    expect(authority.heldByPause()).toBe(0);
+
+    // Paused, then resumed: the held call is admitted by the ordinary admission.
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    let released = false;
+    const resumed = whilePaused(authority, capability, new AbortController().signal, () => AT).then(
+      (outcome) => {
+        released = true;
+        return outcome;
+      },
+    );
+    await Promise.resolve();
+    expect(released).toBe(false);
+    expect(authority.heldByPause()).toBe(1);
+    expect(authority.resume("run-1", "supervised-coding", NOW)).toMatchObject({ ok: true });
+    await expect(resumed).resolves.toBe("resumed");
+    expect(authority.heldByPause()).toBe(0);
+    expect(authority.admitModelCall(capability, Date.parse(NOW))).toEqual({
+      ok: true,
+      runId: "run-1",
+    });
+
+    // The caller leaves while held: released, nothing booked.
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const leaving = new AbortController();
+    const left = whilePaused(authority, capability, leaving.signal, () => AT);
+    leaving.abort();
+    await expect(left).resolves.toBe("ended");
+    expect(authority.heldByPause()).toBe(0);
+
+    // Stop while held: released, and the admission that follows refuses it.
+    const stopped = whilePaused(authority, capability, new AbortController().signal, () => AT);
+    expect(authority.heldByPause()).toBe(1);
+    expect(authority.transition("run-1", "stopping", NOW)).toBe(true);
+    await expect(stopped).resolves.toBe("ended");
+    expect(authority.heldByPause()).toBe(0);
+    expect(authority.admitModelCall(capability, Date.parse(NOW)).ok).toBe(false);
+  });
+
+  it("holds a paused run's call past the tool and header bounds until Resume, and ends it at the run's deadline", async () => {
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    try {
+      const capabilities = createInMemoryRuntimeCapabilityStore();
+      const authority = new CodingRuntimeAuthorityService(
+        new EditorAgentAuthorityRegistry(),
+        () => "run-1",
+        () => "nonce-1",
+        undefined,
+        capabilities,
+      );
+      const longRun = context();
+      const trusted = {
+        ...longRun,
+        budget: { ...longRun.budget, maxRuntimeMs: CODING_RUN_PAUSE_HOLD_MAX_MS },
+        expiresAt: new Date(Date.parse(NOW) + 2 * CODING_RUN_PAUSE_HOLD_MAX_MS).toISOString(),
+      };
+      const confirmation = authority.confirmStart(intent, trusted.taskId, trusted.operatorId, NOW);
+      const minted = authority.mintStart(intent, trusted, confirmation, NOW);
+      if (!minted.ok) throw new Error(`expected mint: ${minted.reason}`);
+      expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+      expect(authority.transition("run-1", "running", NOW)).toBe(true);
+      expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+
+      // A tool call held beyond its client's old 125 s and a model call beyond OpenCode's old
+      // 30-minute header bound: both still held, then admitted after Resume.
+      const tool = whilePaused(
+        authority,
+        minted.toolFacadeCapability,
+        new AbortController().signal,
+      );
+      const model = whilePaused(
+        authority,
+        minted.modelGatewayCapability,
+        new AbortController().signal,
+      );
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      expect(authority.heldByPause()).toBe(2);
+      expect(
+        authority.resume("run-1", "supervised-coding", new Date().toISOString()),
+      ).toMatchObject({
+        ok: true,
+      });
+      await expect(tool).resolves.toBe("resumed");
+      await expect(model).resolves.toBe("resumed");
+      expect(vi.getTimerCount()).toBe(0);
+
+      // A pause that outlasts the run's own time limit ends the hold: a pause never extends the
+      // authority the person accepted.
+      expect(authority.pause("run-1", new Date().toISOString())).toMatchObject({ ok: true });
+      const late = whilePaused(
+        authority,
+        minted.toolFacadeCapability,
+        new AbortController().signal,
+      );
+      const deadlineMs = authority.runtimeDeadline("run-1");
+      if (deadlineMs === undefined) throw new Error("expected a run deadline");
+      await vi.advanceTimersByTimeAsync(deadlineMs - Date.now() - 1);
+      expect(authority.heldByPause()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(late).resolves.toBe("ended");
+      expect(authority.heldByPause()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a held call when its paused run is released", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const held = whilePaused(
+      authority,
+      minted.modelGatewayCapability,
+      new AbortController().signal,
+      () => Date.parse(NOW),
+    );
+    expect(authority.heldByPause()).toBe(1);
+    capabilities.forgetRun("run-1");
+    authority.wakeHeldCalls();
+    await expect(held).resolves.toBe("ended");
+    expect(authority.heldByPause()).toBe(0);
+  });
+
+  // #4698 review: relayed work asks the run's authority affirmatively before it is dispatched and
+  // ends with it; a registered binding or a call that met no pause proves nothing.
+  it("watches a run's authority: admits only while it runs, ends its work once it no longer holds", () => {
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    const AT = (): number => Date.parse(NOW);
+    let live = true;
+    // A starting run holds its authority (its runtime may connect) but admits no work yet.
+    const watch = authority.watchRun("run-1", () => live, AT);
+    expect(watch.admits()).toBe(false);
+    expect(watch.signal.aborted).toBe(false);
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(watch.admits()).toBe(true);
+    expect(authority.watchRun("run-other", () => true, AT).admits()).toBe(false);
+    // A pause admits no new work, but its work in flight goes on.
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    expect(watch.admits()).toBe(false);
+    expect(watch.signal.aborted).toBe(false);
+    expect(authority.resume("run-1", "supervised-coding", NOW)).toMatchObject({ ok: true });
+    expect(watch.admits()).toBe(true);
+    // The run released: the next check ends the work.
+    live = false;
+    authority.wakeHeldCalls();
+    expect(watch.signal.aborted).toBe(true);
+    expect(watch.admits()).toBe(false);
+    // A run that leaves its live states ends its watches at that state change.
+    live = true;
+    const other = authority.watchRun("run-1", () => live, AT);
+    expect(other.admits()).toBe(true);
+    expect(authority.transition("run-1", "stopping", NOW)).toBe(true);
+    expect(other.signal.aborted).toBe(true);
+  });
+
+  it("ends a run's watched work at its own time limit", async () => {
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    try {
+      const authority = new CodingRuntimeAuthorityService(
+        new EditorAgentAuthorityRegistry(),
+        () => "run-1",
+        () => "nonce-1",
+      );
+      const minted = mint(authority, intent, false);
+      if (!minted.ok) throw new Error("expected mint");
+      expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+      expect(authority.transition("run-1", "running", NOW)).toBe(true);
+      const watch = authority.watchRun("run-1", () => true);
+      const deadlineMs = authority.runtimeDeadline("run-1");
+      if (deadlineMs === undefined) throw new Error("expected a run deadline");
+      await vi.advanceTimersByTimeAsync(deadlineMs - Date.now() - 1);
+      expect(watch.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(watch.signal.aborted).toBe(true);
+      expect(watch.admits()).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a paused run's calls held across a Resume until its replacement took over", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const AT = (): number => Date.parse(NOW);
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const predecessor = new AbortController();
+    const held = whilePaused(authority, minted.toolFacadeCapability, predecessor.signal, AT);
+    const keep = authority.keepPauseHold("run-1");
+    expect(authority.resume("run-1", "supervised-coding", NOW)).toMatchObject({ ok: true });
+    await Promise.resolve();
+    // Running again, yet the predecessor's call is still held while the replacement interrupts it.
+    expect(authority.heldByPause()).toBe(1);
+    predecessor.abort();
+    await expect(held).resolves.toBe("ended");
+    // A call that arrives while the hold is kept waits for the release, then goes on.
+    const late = whilePaused(
+      authority,
+      minted.toolFacadeCapability,
+      new AbortController().signal,
+      AT,
+    );
+    expect(authority.heldByPause()).toBe(1);
+    keep.release();
+    keep.release();
+    await expect(late).resolves.toBe("resumed");
+    expect(authority.heldByPause()).toBe(0);
+  });
+
+  // #4698 review: the replaced task's calls, also one that lands after the hold began but before
+  // the predecessor's turn was terminal, end once it is; the successor's calls go on after release.
+  it("ends the replaced task's calls at the predecessor's end and lets the successor's go on", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const AT = (): number => Date.parse(NOW);
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const open = (): Promise<string> =>
+      whilePaused(authority, minted.toolFacadeCapability, new AbortController().signal, AT);
+    const early = open();
+    const keep = authority.keepPauseHold("run-1");
+    expect(authority.resume("run-1", "supervised-coding", NOW)).toMatchObject({ ok: true });
+    // Between the hold and the predecessor's end, an old-task call still lands at the gate.
+    const late = open();
+    keep.endPredecessor();
+    await expect(early).resolves.toBe("ended");
+    await expect(late).resolves.toBe("ended");
+    const successor = open();
+    expect(authority.heldByPause()).toBe(1);
+    keep.release();
+    await expect(successor).resolves.toBe("resumed");
+    expect(authority.heldByPause()).toBe(0);
+  });
+
+  it("keeps a refused replacement's predecessor held when its turn never ended", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const AT = (): number => Date.parse(NOW);
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    void whilePaused(authority, minted.toolFacadeCapability, new AbortController().signal, AT);
+    const keep = authority.keepPauseHold("run-1");
+    keep.release();
+    await Promise.resolve();
+    expect(authority.heldByPause()).toBe(1);
+  });
+
+  // #4698 review: revoking a run's authority changes no state, yet a call the pause holds must end
+  // with it rather than keep its connection until the run's deadline.
+  it("ends a call the pause holds when the run's authority is revoked", async () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const held = whilePaused(
+      authority,
+      minted.modelGatewayCapability,
+      new AbortController().signal,
+      () => Date.parse(NOW),
+    );
+    expect(authority.revokeBeforeTerminate("run-1")).toBe(true);
+    await expect(held).resolves.toBe("ended");
+  });
+
+  it("queues a paused run's call beyond the gate's bound instead of refusing it", () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const AT = (): number => Date.parse(NOW);
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+    const call = { kind: "model", correlationId: "call-1" } as const;
+    for (let place = 0; place < CODING_RUN_PAUSE_GATE_MAX_CALLS; place += 1)
+      expect(authority.enterPause(minted.modelGatewayCapability, call, AT)?.queued()).toBe(false);
+    expect(authority.enterPause(minted.modelGatewayCapability, call, AT)?.queued()).toBe(true);
+    expect(authority.enterPause("unknown-capability", call)).toBeUndefined();
   });
 
   it('admits a model call issued from inside the managed runtime\'s own start() -- while runtimeState is still "starting", ahead of any "ready"/"running" transition (#3390 real window), while a paused run or a mismatched run id are still refused', () => {

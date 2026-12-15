@@ -7,6 +7,7 @@ import { ApprovedSkillsDisclosure } from "./CodingWorkbenchApprovedSkills";
 import { CodingWorkbenchIssueIntake } from "./CodingWorkbenchIssueIntake";
 import { McpServersView } from "./CodingWorkbenchMcpServers";
 import { ResearchGrantChip } from "./CodingWorkbenchResearchGrant";
+import { RunMemoriesView } from "./CodingWorkbenchRunMemories";
 
 // #4681: several Coding Workbenches share one document. A fixed DOM id would make one Workbench's
 // label or description name another Workbench's element, so every id is the Workbench's own.
@@ -125,5 +126,15 @@ describe("Coding Workbench DOM ids with several Workbenches open (#4681)", () =>
       />
     ));
     expectUniqueIds();
+  });
+
+  it("labels each Workbench's used memories by its own summary", () => {
+    const workbenches = twoWorkbenches(() => (
+      <RunMemoriesView
+        memories={[{ memoryId: "mem-1", bodyExcerpt: "Formats with Prettier.", via: "start" }]}
+      />
+    ));
+    expectUniqueIds();
+    for (const workbench of workbenches) expectReferencesStayInside(workbench);
   });
 });

@@ -35,12 +35,12 @@ import { createCodingToolNativeEffectFacet } from "./codingToolNativeEffect.js";
 import { parseOpenCodeNativePolicyRequest } from "./opencodeNativePolicy.js";
 import { awaitOpenCodeNativePlugins } from "./opencodeNativePluginReadiness.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime negative controls for the native profile (#3897 review): a repository must
@@ -918,7 +918,7 @@ async function withRun(
   );
   try {
     const service = serviceAt(await childEndpoint(launched.child), launched.password);
-    expect((await service.client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(service.client);
     const session = await service.client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     await body({ fixture, gateway, evil, facade, service, sessionId: session.id });
@@ -1477,14 +1477,17 @@ describe("pinned native OpenCode Code Mode semantics", () => {
           { throwOn: "opencode_worktree_create" },
         );
         // The nested call never ran: no worktree, no after event, and the thrown message reaches
-        // the model verbatim as the script's result.
+        // the model verbatim as the script's result; since 2.5.1 the producer names it an error and
+        // adds where in the program it was thrown.
         expect(worktreeCount(run.fixture)).toBe(2);
         expect(hookTrail(blocked.events)).toEqual([
           "tool.execute.before:execute",
           "tool.execute.before:opencode_worktree_create",
           "tool.execute.after:execute",
         ]);
-        expect(blocked.result).toBe("PROBE-THROW opencode_worktree_create");
+        expect(blocked.result).toMatch(
+          /^Error: PROBE-THROW opencode_worktree_create\n\s+at <program>:\d+:\d+$/u,
+        );
         const caught = await probedTurn(
           run,
           executeCall(

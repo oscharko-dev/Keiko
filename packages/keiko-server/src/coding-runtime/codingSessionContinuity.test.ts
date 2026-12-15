@@ -19,6 +19,7 @@ import {
 import {
   createCodingSessionContinuity,
   createStateCodingSessionContinuity,
+  freshSessionNotice,
   recordSessionContinuity,
   retainedSessionRoot,
   sessionRetentionEnabled,
@@ -90,6 +91,83 @@ describe("the continuity declaration between the orchestrator and the compositio
 
     expect(continuity.store).toBeUndefined();
     expect(continuity.taskOfRun("run-x")).toBe("task-of-run-x");
+  });
+});
+
+describe("the notice of a fresh session", () => {
+  it("names a class for a fresh fallback and nothing for a continued session or no report", () => {
+    expect(freshSessionNotice({ kind: "fresh", reason: "no-retained-state" })).toBe(
+      "previous-session-not-kept",
+    );
+    expect(freshSessionNotice({ kind: "fresh", reason: "model-route-changed" })).toBe(
+      "runtime-changed",
+    );
+    // #4698 review: a Forget, an edit or Memory off for this run wins over the earlier session.
+    expect(freshSessionNotice({ kind: "fresh", reason: "memory-withdrawn" })).toBe(
+      "memory-changed",
+    );
+    expect(freshSessionNotice({ kind: "fresh", reason: "memory-provenance-unknown" })).toBe(
+      "memory-changed",
+    );
+    // #4698 review: a model profile without replayable reasoning history is no runtime change.
+    expect(freshSessionNotice({ kind: "fresh", reason: "reasoning-history-unavailable" })).toBe(
+      "model-keeps-no-history",
+    );
+    expect(freshSessionNotice({ kind: "fresh", reason: "disabled" })).toBeUndefined();
+    expect(freshSessionNotice({ kind: "resumed" })).toBeUndefined();
+    expect(freshSessionNotice({ kind: "forked" })).toBeUndefined();
+    expect(freshSessionNotice(undefined)).toBeUndefined();
+  });
+
+  // #4698 review: only a fresh session that exists is recorded, and only with a notice to give.
+  it("records a fresh outcome's notice once the fresh session is bound, and nothing else", () => {
+    const recorded: [string, string][] = [];
+    const service = createCodingSessionContinuity({
+      taskOfRun: () => undefined,
+      recordFreshSession: (runId, reason) => recorded.push([runId, reason]),
+    });
+    service.settle("run-fresh", { kind: "fresh", reason: "version-changed" });
+    service.settle("run-off", { kind: "fresh", reason: "disabled" });
+    service.settle("run-resumed", { kind: "resumed" });
+    expect(recorded).toEqual([]);
+
+    for (const runId of ["run-fresh", "run-off", "run-resumed", "run-unknown"]) {
+      service.freshSessionBound(runId);
+    }
+
+    expect(recorded).toEqual([["run-fresh", "runtime-changed"]]);
+  });
+
+  // #4698 lab audit: the session exists, so a notice that cannot be written never fails the run.
+  it("reports a notice that cannot be recorded as one failed line and never throws", () => {
+    const activityLog = createBufferedServerLogSink();
+    const service = createCodingSessionContinuity({
+      taskOfRun: () => undefined,
+      recordFreshSession: () => {
+        throw new Error("SQLITE_BUSY: database is locked");
+      },
+      activityLog,
+    });
+    service.settle("run-fresh", { kind: "fresh", reason: "version-changed" });
+
+    expect(() => {
+      service.freshSessionBound("run-fresh");
+    }).not.toThrow();
+
+    expect(activityLog.events).toMatchObject([
+      {
+        op: "coding-runtime.session-continuity",
+        level: "warn",
+        errorKind: "internal",
+        extra: { runId: "run-fresh", action: "notice", outcome: "failed" },
+      },
+    ]);
+    expect(JSON.stringify(activityLog.events)).not.toContain("database is locked");
+  });
+
+  it("says nothing when the configuration chose the fresh session", () => {
+    expect(freshSessionNotice({ kind: "fresh", reason: "disabled" })).toBeUndefined();
+    expect(freshSessionNotice({ kind: "fresh", reason: "not-native-profile" })).toBeUndefined();
   });
 });
 

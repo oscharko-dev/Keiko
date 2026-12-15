@@ -2,11 +2,16 @@
 // checks confirm it, because a wrong replacement would quietly lose a true fact and nobody approves
 // learned facts. A check that cannot confirm a change leaves both facts standing.
 
-import { normalizeMemoryText, type MemoryScopeKind } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  normalizeMemoryText,
+  type MemoryScopeKind,
+  type MemoryType,
+} from "@oscharko-dev/keiko-contracts/memory";
 
 import {
   anyWordPattern,
   factWords,
+  factWordSequence,
   hasWord,
   isNegated,
   isNumberWord,
@@ -38,6 +43,8 @@ export const FACT_CHANGE_BASES = [
   "stated-change",
   // The person repeated the fact with a new end date (#4212).
   "validity-changed",
+  // The person gave a reason for a learned decision it did not have yet (#4697).
+  "details-added",
 ] as const;
 
 export type FactChangeBasis = (typeof FACT_CHANGE_BASES)[number];
@@ -53,15 +60,22 @@ export interface KnownFact {
   readonly scopeKind?: MemoryScopeKind;
   // When the fact stops holding. Absent means it holds without a stated end.
   readonly validUntil?: number;
+  // What kind of fact it is and, for a decision, its stored reason, so a reason the person gives
+  // later finds the decision it explains (#4697).
+  readonly type?: MemoryType;
+  readonly reason?: string;
+  // The decision Keiko learned last in this conversation, which a reason without the option's words
+  // may explain (#4697).
+  readonly latestInConversation?: boolean;
+  // Whether Keiko learned it from this conversation; only such a decision gains a later reason, so
+  // forgetting the conversation's messages always finds it (#4697).
+  readonly inConversation?: boolean;
 }
 
 export type FactRelationDecision =
   | { readonly kind: "new" }
   | { readonly kind: "confirm"; readonly factId: string }
-  | { readonly kind: "supersede"; readonly factId: string; readonly basis: FactChangeBasis }
-  // The model calls it the same fact and the lexical check cannot tell. Only a semantic duplicate
-  // can confirm it; otherwise nothing is stored.
-  | { readonly kind: "same-unconfirmed" };
+  | { readonly kind: "supersede"; readonly factId: string; readonly basis: FactChangeBasis };
 
 const MAX_SLOT_WORDS = 2;
 const COMPARATOR_RE = anyWordPattern([
@@ -383,17 +397,6 @@ function predicateOnlyComparison(
   return equalWordsComparison(a, b, wordsA, wordsB);
 }
 
-// Whether the two bodies differ only in predicates that name another kind of fact: using a tool is
-// not liking it, and living somewhere is not working there.
-function incompatiblePredicates(a: string, b: string): boolean {
-  const wordsA = factWords(a);
-  const wordsB = factWords(b);
-  const differing = [...unmatched(wordsA, wordsB), ...unmatched(wordsB, wordsA)];
-  if (wordsA.length === 0 || wordsB.length === 0 || differing.length === 0) return false;
-  if (!differing.every((word) => isPredicateWord(word))) return false;
-  return differing.some((word) => isSingleValuePredicate(word)) || spansPredicateClasses(differing);
-}
-
 export function compareFacts(a: string, b: string): FactComparison {
   const wordsA = factWords(a);
   const wordsB = factWords(b);
@@ -420,14 +423,18 @@ export function statesPreference(body: string): boolean {
 // Whether two bodies state one fact. A changed value or a reversed preference is never the same
 // fact, however alike the two read.
 export function statesSameFact(a: string, b: string): boolean {
-  return compareFacts(a, b) === "same";
+  return compareFacts(a, b) === "same" && sameWordSequence(a, b);
 }
 
-// Reads alike and states something else: a semantic duplicate must not swallow it.
-export function statesChangedFact(a: string, b: string): boolean {
-  const comparison = compareFacts(a, b);
-  if (comparison === "different") return incompatiblePredicates(a, b);
-  return comparison !== "same";
+// One fact needs the same words in the same order after normalization, repeats included (#4698): a
+// word set alone calls "Anna reports to Berta" and "Berta reports to Anna" the same.
+function sameWordSequence(a: string, b: string): boolean {
+  const wordsA = factWordSequence(a);
+  const wordsB = factWordSequence(b);
+  return (
+    wordsA.length === wordsB.length &&
+    wordsA.every((word, index) => sameFactWord(wordsB[index] ?? "", word))
+  );
 }
 
 function qualifierOf(body: string): readonly string[] | null {
@@ -450,11 +457,6 @@ function sharesWord(a: string, b: string): boolean {
   return factWords(a).some((word) => hasWord(wordsB, word));
 }
 
-function sharesContentWord(a: string, b: string): boolean {
-  const wordsB = factWords(b);
-  return factWords(a).some((word) => !isPredicateWord(word) && hasWord(wordsB, word));
-}
-
 function deterministicRelation(
   body: string,
   evidence: string,
@@ -463,7 +465,11 @@ function deterministicRelation(
   const adds = addsRatherThanReplaces(evidence) || addsRatherThanReplaces(body);
   for (const fact of known) {
     const comparison = compareFacts(body, fact.body);
-    if (comparison === "same") return { kind: "confirm", factId: fact.id };
+    if (comparison === "same") {
+      // Same words in another order ("Anna reports to Berta") are another fact, not a confirmation.
+      if (sameWordSequence(body, fact.body)) return { kind: "confirm", factId: fact.id };
+      continue;
+    }
     if (replacesByComparison(comparison, adds)) {
       return { kind: "supersede", factId: fact.id, basis: comparison };
     }
@@ -562,9 +568,8 @@ function relationOf(input: FactRelationInput): FactRelationDecision {
   if (label === "update" || label === "contradiction") {
     return labelledChange(body, changeEvidence(evidence, remark), related) ?? { kind: "new" };
   }
-  if (label === "same" && sharesContentWord(body, related.body)) {
-    return { kind: "same-unconfirmed" };
-  }
+  // A "same" label the words do not prove is a new fact (#4698): keeping a fact twice is visible and
+  // deletable, a dropped value is lost.
   return { kind: "new" };
 }
 

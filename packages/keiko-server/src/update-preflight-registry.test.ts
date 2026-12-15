@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { validateGitHubRelease } from "./update-preflight-registry.js";
+import { activityLogLossCounters } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import type { UiHandlerDeps } from "./deps.js";
+import {
+  fetchGitHubRelease,
+  fetchRegistryLatestVersion,
+  validateGitHubRelease,
+} from "./update-preflight-registry.js";
 
 const TARGET_VERSION = "1.2.3";
 
@@ -105,5 +112,28 @@ describe("validateGitHubRelease performance (SonarCloud S8786 regression)", () =
     expect(release?.noteSections).toEqual([
       { title: headingBody, bullets: ["bullet under adversarial heading"] },
     ]);
+  });
+});
+
+describe("what a failed update check leaves in the Activity Log", () => {
+  it.each([
+    ["the registry read", fetchRegistryLatestVersion],
+    ["the release read", fetchGitHubRelease],
+  ])("names the failure of %s under the request's correlation id", async (_name, read) => {
+    const activity = createBufferedServerLogSink();
+    const deps = {
+      env: {},
+      activityLog: activity,
+      gatewayReadinessFetch: () => Promise.reject(new TypeError("fetch failed")),
+    } as unknown as UiHandlerDeps;
+    const unwired = activityLogLossCounters()["port-unwired"];
+
+    const outcome = await read(deps, TARGET_VERSION, "check-0001");
+
+    expect(outcome.status).toBe("unavailable");
+    expect(activity.events).toContainEqual(
+      expect.objectContaining({ op: "http.gateway.fetch.failed", correlationId: "check-0001" }),
+    );
+    expect(activityLogLossCounters()["port-unwired"]).toBe(unwired);
   });
 });

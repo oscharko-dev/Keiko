@@ -33,7 +33,9 @@ npm package carries neither, so until 1.1.2 an npm installation could never star
    installation kind Keiko found (`reason: "npm-runtime-package-missing"`).
 3. `coding-runtime.dev-lane.refused` with `lane: "npm-runtime-package"` means a runtime package is
    installed and failed verification; `reason` names the first failed check
-   (`payload-tampered`, `secure-read-helper-stale`, `native-helper-directory-untrusted`, …).
+   (`payload-tampered`, `secure-read-helper-stale`, `native-helper-directory-untrusted`, …);
+   `payload-not-executable` means the OpenCode binary or the secure-read helper lost its execute
+   permission (for example after a copy that normalized file modes): reinstall the runtime package.
 4. A run starts but the agent's `glob` and `grep` fail: read `coding-runtime.ripgrep.resolved` for
    the run. `layout: "npm-package"` with `reason: "missing"` means the installed runtime package
    predates the bundled ripgrep; `digest-mismatch` or `not-regular-file` means its `rg` is not the

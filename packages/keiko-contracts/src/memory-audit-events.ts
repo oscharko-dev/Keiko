@@ -51,6 +51,7 @@ export type MemoryAuditEventKind =
   | "memory:retrieved"
   | "memory:workflow-used"
   | "memory:workflow-omitted"
+  | "memory:workflow-omitted-count"
   | "memory:workflow-write-candidate";
 
 export const MEMORY_AUDIT_EVENT_KINDS: readonly MemoryAuditEventKind[] = [
@@ -66,6 +67,7 @@ export const MEMORY_AUDIT_EVENT_KINDS: readonly MemoryAuditEventKind[] = [
   "memory:retrieved",
   "memory:workflow-used",
   "memory:workflow-omitted",
+  "memory:workflow-omitted-count",
   "memory:workflow-write-candidate",
 ] as const;
 
@@ -74,6 +76,11 @@ export const MEMORY_AUDIT_EVENT_KINDS: readonly MemoryAuditEventKind[] = [
 // `summary` is REDACTED before the event reaches this type at the audit boundary; the
 // type-level invariant is "non-secret short rationale". `memoryIds` is `readonly` and
 // non-empty for every kind that names individual memories.
+export interface MemoryOmittedCount {
+  readonly reason: string;
+  readonly count: number;
+}
+
 interface MemoryAuditEventEnvelope {
   readonly schemaVersion: typeof MEMORY_AUDIT_EVENT_SCHEMA_VERSION;
   readonly eventId: string;
@@ -156,6 +163,15 @@ export type MemoryAuditEvent =
       readonly scopes: readonly MemoryScope[];
       readonly omittedMemoryId: MemoryId;
       readonly reason: string;
+    })
+  // An on-demand question a model may repeat records how many memories it left out per reason,
+  // in one bounded event; the per-memory omission inventory belongs to the run's start context
+  // (#4698 review).
+  | (MemoryAuditEventEnvelope & {
+      readonly kind: "memory:workflow-omitted-count";
+      readonly workflowRunId: string;
+      readonly scopes: readonly MemoryScope[];
+      readonly omittedCounts: readonly MemoryOmittedCount[];
     })
   | (MemoryAuditEventEnvelope & {
       readonly kind: "memory:workflow-write-candidate";

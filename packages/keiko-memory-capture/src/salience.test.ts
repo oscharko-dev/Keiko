@@ -22,6 +22,7 @@ import type {
   SalienceInput,
   SalienceOutcome,
 } from "./types.js";
+import type { KnownFact } from "./fact-relation.js";
 
 const FIXED_NOW = Date.UTC(2026, 10, 5);
 
@@ -75,8 +76,19 @@ function fact(body: string, evidence: string, overrides: object = {}): object {
     type: "preference",
     relation: "new",
     related: null,
+    decision: null,
     ...overrides,
   };
+}
+
+// The model's verified classification of a decision (#4697). A reason is the person's own,
+// stated and affirmed unless the marks say otherwise.
+function chose(option: string, reason: string | null = null, marks: object = {}): object {
+  const given =
+    reason === null
+      ? null
+      : { text: reason, by: "self", mood: "stated", polarity: "affirmed", ...marks };
+  return { decision: { status: "chosen", option, reason: given } };
 }
 
 function input(userText: string, overrides: Partial<SalienceInput> = {}): SalienceInput {
@@ -108,7 +120,22 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     expect(SALIENCE_SYSTEM_PROMPT).toContain("character for character");
     expect(SALIENCE_SYSTEM_PROMPT).toContain("anything the assistant said");
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
-    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1000);
+    // A deliberate design change (#4697, ADR-0146): the decision classification, with the model's
+    // marks for whose reason it is and how it is said, grew the prompt from about 990 to 1735
+    // characters; the subject instruction (#4698 lab) grew it to 1931. The bound keeps a small
+    // margin above that.
+    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(2000);
+    expect(SALIENCE_SYSTEM_PROMPT).toContain('"by":"self"|"other"');
+    expect(SALIENCE_SYSTEM_PROMPT).toContain('"polarity":"affirmed"|"negated"');
+  });
+
+  // #4698 lab: Gemma labelled "I chose CockroachDB for the storage of project Atlas" by its topic,
+  // not as the person's own words, and the strict check dropped it. The subject instruction names
+  // whose words they are, with that shape as the example and perceived statements as "other".
+  it("defines the subject as whose words these are, with the person's own project choice", () => {
+    expect(SALIENCE_SYSTEM_PROMPT).toContain("whose words these are, not their topic");
+    expect(SALIENCE_SYSTEM_PROMPT).toContain('"I chose X for project Y"');
+    expect(SALIENCE_SYSTEM_PROMPT).toContain("heard, read or saw of others");
   });
 
   it("offers the labels that mark a fact standing, so the model can emit them (#4228)", () => {
@@ -244,7 +271,7 @@ describe("extractSalientMemories", () => {
           fact(
             "Entscheidung: lokale Warteschlange",
             "Ich habe mich für eine lokale Warteschlange entschieden",
-            { type: "decision" },
+            { type: "decision", ...chose("lokale Warteschlange", "sie offline läuft") },
           ),
         ],
       ),
@@ -265,7 +292,12 @@ describe("extractSalientMemories", () => {
   ])("keeps a reason that is someone else's wish out of the payload: %s", async (text) => {
     const evidence = text.slice(0, text.search(/,? (?:weil|because)/u));
     const [learned] = candidates(
-      await learn(text, [fact("Entscheidung: Jira", evidence, { type: "decision" })]),
+      await learn(text, [
+        fact("Entscheidung: Jira", evidence, {
+          type: "decision",
+          ...chose("Jira", /(?:weil|because) (.+)\.$/u.exec(text)?.[1] ?? "", { by: "other" }),
+        }),
+      ]),
     );
     expect(learned?.proposal.type).toBe("decision");
     expect(learned?.proposal.payload).toBeUndefined();
@@ -274,7 +306,10 @@ describe("extractSalientMemories", () => {
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [
-        fact("Decided on a local queue", "I decided on a local queue", { type: "decision" }),
+        fact("Decided on a local queue", "I decided on a local queue", {
+          type: "decision",
+          ...chose("a local queue", "it works offline"),
+        }),
       ]),
     );
     expect(decision?.proposal.payload).toEqual({
@@ -547,7 +582,29 @@ describe("extractSalientMemories", () => {
       rawItemCount: 1,
       acceptedCount: 1,
       knownFactCount: 1,
+      subjectLabels: { self: 1, team: 0, other: 0, unclear: 0 },
     });
+  });
+
+  it("counts the model's subject labels as closed values, an unknown label as unclear", async () => {
+    const { deps, diagnostics } = harness(
+      reply(
+        { ...fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen"), about: "other" },
+        { ...fact("Nutzt Vim", "Ich nutze Vim"), about: " Team " },
+        { ...fact("Wohnt in Bonn", "Ich wohne in Bonn"), about: "the user's wife" },
+      ),
+    );
+    await extractSalientMemories(
+      input("Ich bevorzuge Tabellen. Ich nutze Vim. Ich wohne in Bonn."),
+      deps,
+    );
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "extraction-summary",
+        rawItemCount: 3,
+        subjectLabels: { self: 0, team: 1, other: 1, unclear: 1 },
+      }),
+    );
   });
 
   describe("a preference the person states when the model returns none", () => {
@@ -564,6 +621,7 @@ describe("extractSalientMemories", () => {
         acceptedCount: 0,
         knownFactCount: 0,
         statedPreferenceCount: 1,
+        subjectLabels: { self: 0, team: 0, other: 0, unclear: 0 },
       });
     });
 
@@ -585,6 +643,7 @@ describe("extractSalientMemories", () => {
         rawItemCount: 1,
         acceptedCount: 1,
         knownFactCount: 0,
+        subjectLabels: { self: 1, team: 0, other: 0, unclear: 0 },
       });
     });
 
@@ -894,13 +953,13 @@ describe("extractSalientMemories", () => {
       expect(learned).toEqual({ kind: "confirmation", memoryId: "old", relationLabel: "new" });
     });
 
-    it("an unconfirmed claim of sameness waits for a semantic duplicate", async () => {
+    it("keeps a claim of sameness the words do not prove as a new fact (#4698)", async () => {
       const [learned] = await learn(
         "Ich mag Tabellen.",
         [fact("Mag Tabellen", "Ich mag Tabellen", { relation: "same", related: 1 })],
         { knownFacts: known("Bevorzugt Tabellen in jedem Bericht") },
       );
-      expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "same-unconfirmed" } });
+      expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
     });
 
     it("ignores a related number that names no shown fact", async () => {
@@ -919,7 +978,11 @@ describe("a team's fact and a pronoun from the previous message", () => {
 
   it("learns the team's decision into the project, never into the person's own scope", async () => {
     const outcomes = await learn(decision, [
-      fact(decision, decision, { about: "team", type: "decision" }),
+      fact(decision, decision, {
+        about: "team",
+        type: "decision",
+        ...chose("release only on Tuesdays"),
+      }),
     ]);
     const [learned] = candidates(outcomes);
     expect(learned?.proposal.scope).toEqual({ kind: "project", projectId: "p-1" });
@@ -931,7 +994,15 @@ describe("a team's fact and a pronoun from the previous message", () => {
   ])("does not %s the person's private fact with a team's", async (_, relation, privateBody) => {
     const [learned] = await learn(
       decision,
-      [fact(decision, decision, { about: "team", type: "decision", relation, related: 1 })],
+      [
+        fact(decision, decision, {
+          about: "team",
+          type: "decision",
+          relation,
+          related: 1,
+          ...chose("Tuesdays"),
+        }),
+      ],
       { knownFacts: [{ id: "private", body: privateBody, scopeKind: "user" }] },
     );
     expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
@@ -941,7 +1012,15 @@ describe("a team's fact and a pronoun from the previous message", () => {
   it("confirms the project's own fact with the team's repeat", async () => {
     const [learned] = await learn(
       decision,
-      [fact(decision, decision, { about: "team", type: "decision", relation: "same", related: 1 })],
+      [
+        fact(decision, decision, {
+          about: "team",
+          type: "decision",
+          relation: "same",
+          related: 1,
+          ...chose("Tuesdays"),
+        }),
+      ],
       { knownFacts: [{ id: "team-fact", body: decision, scopeKind: "project", fixed: true }] },
     );
     expect(learned).toMatchObject({ kind: "confirmation", memoryId: "team-fact" });
@@ -954,6 +1033,7 @@ describe("a team's fact and a pronoun from the previous message", () => {
       fact("The team releases only on Tuesdays", "release only on Tuesdays", {
         about: "team",
         type: "decision",
+        ...chose("Tuesdays"),
       }),
       fact(
         "The team decided to release only on Tuesdays",
@@ -961,6 +1041,7 @@ describe("a team's fact and a pronoun from the previous message", () => {
         {
           about: "team",
           type: "decision",
+          ...chose("Tuesdays"),
         },
       ),
     ]);
@@ -976,7 +1057,13 @@ describe("a team's fact and a pronoun from the previous message", () => {
     const { projectId: _projectId, ...withoutProject } = baseContext();
     const outcomes = await learn(
       decision,
-      [fact(decision, decision, { about: "team", type: "decision" })],
+      [
+        fact(decision, decision, {
+          about: "team",
+          type: "decision",
+          ...chose("release only on Tuesdays"),
+        }),
+      ],
       { context: withoutProject },
     );
     expect(candidates(outcomes)).toEqual([]);
@@ -1014,8 +1101,24 @@ describe("parseSalienceItems", () => {
 
   it("reads a missing evidence as empty, so admission can drop it with a reason", () => {
     expect(parseSalienceItems(JSON.stringify([{ body: "a", type: "fact" }]))).toEqual([
-      { body: "a", type: "fact", evidence: "", about: "", relation: "new", related: null },
+      {
+        body: "a",
+        type: "fact",
+        evidence: "",
+        about: "",
+        relation: "new",
+        related: null,
+        decision: null,
+      },
     ]);
+  });
+
+  it("reads no answer past the response bound, and at most sixteen items of a long list", () => {
+    const item = fact("a", "b");
+    expect(parseSalienceItems(JSON.stringify({ items: [item], pad: "x".repeat(64_000) }))).toEqual(
+      [],
+    );
+    expect(parseSalienceItems(JSON.stringify({ items: Array(20).fill(item) }))).toHaveLength(16);
   });
 
   it("reads an unknown relation as new", () => {
@@ -1036,5 +1139,273 @@ describe("parseSalienceItems", () => {
   it("handles escaped quotes and brackets inside strings", () => {
     const output = JSON.stringify([fact('a "quoted" ] one', "b")]);
     expect(parseSalienceItems(output)[0]?.body).toBe('a "quoted" ] one');
+  });
+});
+
+// The model classifies a decision, capture only verifies it (#4697): one strict check for an
+// answer the gateway held to the schema and for one the model wrote after reading it in the prompt.
+describe("a decision learned from the model's verified classification", () => {
+  const said = "Ich nehme Kork für den Boden.";
+  const evidence = "Ich nehme Kork für den Boden";
+
+  async function dropsOf(text: string, item: object): Promise<readonly SalienceDiagnostic[]> {
+    const run = harness(reply(item));
+    const outcomes = await extractSalientMemories(input(text), run.deps);
+    expect(candidates(outcomes).filter((learned) => learned.proposal.type === "decision")).toEqual(
+      [],
+    );
+    return run.diagnostics.filter((diagnostic) => diagnostic.kind === "dropped-model-items");
+  }
+
+  it("learns a decision the person chose, in their own words", async () => {
+    const [learned] = candidates(
+      await learn(said, [fact(evidence, evidence, { type: "decision", ...chose("Kork") })]),
+    );
+    expect(learned?.proposal.type).toBe("decision");
+    expect(learned?.proposal.body).toBe(evidence);
+  });
+
+  it("learns the same decision from the prompt-only path", async () => {
+    const run = harness(reply(fact(evidence, evidence, { type: "decision", ...chose("Kork") })));
+    const { callModelMessages: _, ...promptOnly } = run.deps;
+    const [learned] = candidates(await extractSalientMemories(input(said), promptOnly));
+    expect(learned?.proposal.type).toBe("decision");
+  });
+
+  it.each([
+    ["negated", "Ich nehme nicht Kork für den Boden.", "Ich nehme nicht Kork für den Boden"],
+    ["retracted", "Ich nehme Kork. Nein, doch Filz.", "Ich nehme Kork"],
+    ["hypothetical", "Ich nehme Kork für den Boden.", "Ich nehme Kork für den Boden"],
+    ["one-off", "I chose cork this time.", "I chose cork this time"],
+  ])("learns nothing the model classifies as %s", async (status, text, words) => {
+    const option = /Kork|cork/u.exec(words)?.[0] ?? "";
+    const drops = await dropsOf(
+      text,
+      fact(words, words, { type: "decision", decision: { status, option, reason: null } }),
+    );
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-not-chosen" }));
+  });
+
+  it.each([
+    ["no decision object", {}],
+    ["a malformed decision", { decision: { status: "chosen", option: "Kork" } }],
+    [
+      "an extra decision key",
+      { decision: { status: "chosen", option: "Kork", reason: null, x: 1 } },
+    ],
+    ["an extra item key", { ...chose("Kork"), confidence: 1 }],
+    ["a related number as text", { ...chose("Kork"), related: "1" }],
+    ["an unknown relation", { ...chose("Kork"), relation: "maybe" }],
+  ])("learns no decision from an answer with %s", async (_, overrides) => {
+    const drops = await dropsOf(said, fact(evidence, evidence, { type: "decision", ...overrides }));
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-unstructured" }));
+  });
+
+  it.each([
+    ["an invented option", chose("Filz")],
+    ["an invented reason", chose("Kork", "er warm ist")],
+  ])("learns no decision from %s", async (_, overrides) => {
+    const drops = await dropsOf(said, fact(evidence, evidence, { type: "decision", ...overrides }));
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-unanchored" }));
+  });
+
+  it("learns no decision from a model error", async () => {
+    const { deps } = harness("");
+    const failing = {
+      ...deps,
+      callModelMessages: (): Promise<string> => Promise.reject(new Error("gateway unavailable")),
+    };
+    await expect(extractSalientMemories(input(said), failing)).rejects.toThrow();
+  });
+
+  it("learns no decision from invalid JSON", async () => {
+    const outcomes = await extractSalientMemories(input(said), harness("{not json").deps);
+    expect(outcomes).toEqual([]);
+  });
+
+  it.each(["preference", "fact"])(
+    "learns no choice the model marks as negated under the type %s",
+    async (type) => {
+      const words = "Ich nehme nicht Kork für den Boden";
+      const drops = await dropsOf(
+        `${words}.`,
+        fact(words, words, { type, decision: { status: "negated", option: "Kork", reason: null } }),
+      );
+      expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-not-chosen" }));
+    },
+  );
+
+  it("learns nothing from another type with a malformed decision", async () => {
+    const drops = await dropsOf(
+      said,
+      fact(evidence, evidence, { type: "preference", decision: { status: "chosen" } }),
+    );
+    expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-unstructured" }));
+  });
+
+  it("still learns another type without a decision object", async () => {
+    const [learned] = candidates(
+      await learn("Ich mag Tabellen.", [fact("Mag Tabellen", "Ich mag Tabellen")]),
+    );
+    expect(learned?.proposal.type).toBe("preference");
+  });
+});
+
+// A reason given later for a decision Keiko learned before (#4697): the model names the decision by
+// number, quotes its option from it and the reason from this message; capture verifies both.
+// Every change to a known memory: a replacing candidate, or a reason added in place.
+function supersessions(outcomes: readonly SalienceOutcome[]): readonly SalienceOutcome[] {
+  return outcomes.filter(
+    (outcome) =>
+      outcome.kind === "details-added" ||
+      (outcome.kind === "candidate" && outcome.relation.kind === "supersede"),
+  );
+}
+
+describe("a reason for a decision Keiko learned before", () => {
+  const stored = "Ich nehme Kork für den Boden";
+  const later = "Weil Kork leiser ist.";
+  const knownDecision: readonly [KnownFact] = [
+    { id: "d-1", body: stored, type: "decision", inConversation: true },
+  ];
+
+  function reasonItem(overrides: object = {}): object {
+    return fact(stored, "Weil Kork leiser ist", {
+      type: "decision",
+      relation: "update",
+      related: 1,
+      ...chose("Kork", "Kork leiser ist"),
+      ...overrides,
+    });
+  }
+
+  it("adds the reason to the decision in place, in its stored words", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: knownDecision,
+      sourceMessageIds: ["m-2"],
+    });
+    expect(outcomes).toEqual([
+      {
+        kind: "details-added",
+        memoryId: "d-1",
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: stored },
+            { key: "reason", value: "Kork leiser ist" },
+          ],
+        },
+        evidenceSpan: "Weil Kork leiser ist",
+        sourceMessageIds: ["m-2"],
+        relationLabel: "update",
+      },
+    ]);
+  });
+
+  it("only confirms a decision that already holds that reason", async () => {
+    const [learned] = await learn(later, [reasonItem()], {
+      knownFacts: [{ ...knownDecision[0], id: "d-1", reason: "Kork leiser ist" }],
+    });
+    expect(learned).toMatchObject({ kind: "confirmation", memoryId: "d-1" });
+  });
+
+  it.each([
+    ["an invented reason", chose("Kork", "Kork billiger ist")],
+    ["a reason taken back", { decision: { status: "retracted", option: "Kork", reason: null } }],
+  ])("changes nothing for %s", async (_, overrides) => {
+    const outcomes = await learn(later, [reasonItem(overrides)], { knownFacts: knownDecision });
+    expect(candidates(outcomes)).toEqual([]);
+  });
+
+  it("changes nothing when the words giving the reason are not the person's", async () => {
+    const outcomes = await learn(later, [reasonItem({ evidence: "Weil Kork billiger ist" })], {
+      knownFacts: knownDecision,
+    });
+    expect(candidates(outcomes)).toEqual([]);
+  });
+
+  it("never replaces a decision Keiko may not change", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: [{ ...knownDecision[0], id: "d-1", fixed: true }],
+    });
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  // Whose reason it is and how it is said is the model's mark, never a word list: the same words
+  // attach as the person's own stated reason and attach nothing under any other mark.
+  it.each([
+    ["someone else's", { by: "other" }],
+    ["asked", { mood: "asked" }],
+    ["supposed", { mood: "supposed" }],
+    ["denied", { polarity: "negated" }],
+  ])("adds no reason the model marks as %s", async (_, marks) => {
+    const run = harness(reply(reasonItem(chose("Kork", "Kork leiser ist", marks))));
+    const outcomes = await extractSalientMemories(
+      input(later, { knownFacts: knownDecision }),
+      run.deps,
+    );
+    expect(supersessions(outcomes)).toEqual([]);
+    expect(run.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped-model-items", reason: "decision-reason-disowned" }),
+    );
+  });
+
+  it("adds no reason whose words span two sentences of the message", async () => {
+    const said = "Ich nehme Kork. Weil Kork leiser ist.";
+    const outcomes = await learn(said, [reasonItem({ evidence: "Kork. Weil Kork leiser ist" })], {
+      knownFacts: knownDecision,
+    });
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  it("keeps a new decision but not a reason the model marks as someone else's", async () => {
+    const said = "Ich nehme Kork für den Boden, weil Anna es so will.";
+    const [learned] = candidates(
+      await learn(said, [
+        fact(stored, stored, {
+          type: "decision",
+          ...chose("Kork", "Anna es so will", { by: "other" }),
+        }),
+      ]),
+    );
+    expect(learned?.proposal.type).toBe("decision");
+    expect(learned?.proposal.payload).toBeUndefined();
+  });
+
+  it("keeps the stored reason when the new one is someone else's wish", async () => {
+    const said = "Weil mein Kollege Hans Kork teurer findet.";
+    const outcomes = await learn(
+      said,
+      [
+        reasonItem({
+          evidence: said.slice(0, -1),
+          ...chose("Kork", "mein Kollege Hans Kork teurer findet", { by: "other" }),
+        }),
+      ],
+      { knownFacts: [{ ...knownDecision[0], id: "d-1", reason: "Kork leiser ist" }] },
+    );
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  it.each([
+    ["a letter of it as option", chose("e", "Kork leiser ist")],
+    ["an option it does not hold", chose("Filz", "Kork leiser ist")],
+  ])("adds no reason to a decision named with %s", async (_, overrides) => {
+    const outcomes = await learn(later, [reasonItem(overrides)], { knownFacts: knownDecision });
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  it("adds no reason to a team's decision", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: [{ ...knownDecision[0], id: "d-1", scopeKind: "project" }],
+    });
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  it("never adds a reason to a known fact that is no decision", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: [{ id: "d-1", body: stored, type: "preference" }],
+    });
+    expect(supersessions(outcomes)).toEqual([]);
   });
 });

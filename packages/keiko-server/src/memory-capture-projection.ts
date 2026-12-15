@@ -18,7 +18,7 @@ import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { isPersonForgetterSurface } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryJournalForgetterSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { RejectionReason, SalienceDropReason } from "@oscharko-dev/keiko-memory-capture";
-import { auditRunIdFor, RUNID_PREFIX, verifyMemoryAuditHashChain } from "./memory-audit-handler.js";
+import { listMemoryAuditDays, readVerifiedMemoryAuditDay } from "./memory-audit-ledger.js";
 import { memoryScopeKey, sanitizeMemoryScope } from "./memory-scope-sanitizer.js";
 
 const CAPTURE_DECISION_SUMMARY_PREFIX = "capture-decision:v1";
@@ -457,27 +457,11 @@ function parseRelevantAuditEvent(value: unknown): MemoryAuditEvent | null {
   return value as unknown as MemoryAuditEvent;
 }
 
-function parseAuditManifest(json: string): readonly MemoryAuditEvent[] {
-  if (!verifyMemoryAuditHashChain(json).ok) throw new MemoryCaptureProjectionReadError();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    throw new MemoryCaptureProjectionReadError();
-  }
-  if (!Array.isArray(parsed)) throw new MemoryCaptureProjectionReadError();
-  return parsed.flatMap((value): MemoryAuditEvent[] => {
+function relevantEvents(events: readonly unknown[]): readonly MemoryAuditEvent[] {
+  return events.flatMap((value): MemoryAuditEvent[] => {
     const event = parseRelevantAuditEvent(value);
     return event === null ? [] : [event];
   });
-}
-
-function relevantAuditRunIds(store: EvidenceStore, since: number): readonly string[] {
-  const firstRunId = auditRunIdFor(since);
-  return store
-    .list()
-    .filter((runId) => runId.startsWith(RUNID_PREFIX) && runId >= firstRunId)
-    .sort((left, right) => left.localeCompare(right));
 }
 
 export function replayMemoryCaptureAuditLedger(
@@ -485,10 +469,9 @@ export function replayMemoryCaptureAuditLedger(
   since: number,
 ): readonly MemoryAuditEvent[] {
   try {
-    return relevantAuditRunIds(store, since).flatMap((runId) => {
-      const json = store.get(runId);
-      return json === undefined ? [] : parseAuditManifest(json);
-    });
+    return listMemoryAuditDays(store, since).flatMap(([dayRunId, segments]) =>
+      relevantEvents(readVerifiedMemoryAuditDay(store, dayRunId, segments)),
+    );
   } catch (error) {
     if (error instanceof MemoryCaptureProjectionReadError) throw error;
     throw new MemoryCaptureProjectionReadError();

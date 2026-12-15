@@ -8,15 +8,23 @@
   min-width: 0;
   max-width: 220px;
   gap: 4px;
-  font-size: 12px;
+  font-size: 12.5px;
 }
-.cmpControls button {
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  padding: 5px 9px;
+/* The Skills button reads like the composer's other chips: height, radius and label size follow
+   globals.css `.cmp-model-select`; keep them in step. */
+.cmpControls > button {
+  min-height: 34px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 6px 12px;
   cursor: pointer;
+}
+.cmpControls > button:hover:not(:disabled) {
+  background: var(--button-secondary-surface-hover);
+  border-color: var(--button-secondary-border);
+  color: var(--button-secondary-text);
 }
 .cmpControls button:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -31,12 +39,16 @@
   align-items: center;
   min-width: 0;
   max-width: 160px;
-  border-radius: 7px;
+  min-height: 34px;
+  border-radius: 10px;
   border: 1px solid var(--accent);
 }
 .cmpChip button {
   border: 0;
   background: transparent;
+  color: var(--text-primary);
+  padding: 5px 9px;
+  cursor: pointer;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
