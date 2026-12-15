@@ -176,3 +176,64 @@ describe("refreshing the messages of each provider attempt", () => {
     expect(sent).toEqual([]);
   });
 });
+
+// #4698 review: LiteLLM's token counter receives the whole prompt in its own POST, which no gate or
+// refresh stands at. A call held to its caller's send policy counts locally instead.
+describe("counting the prompt of a call held to its caller's send policy", () => {
+  function countingGateway(): { readonly gateway: Gateway; readonly urls: string[] } {
+    const urls: string[] = [];
+    const fetchImpl = ((url: string | URL | Request): Promise<Response> => {
+      const target = url instanceof Request ? url.url : url.toString();
+      urls.push(new URL(target).pathname);
+      return Promise.resolve(
+        target.endsWith("/utils/token_counter")
+          ? Response.json({ total_tokens: 7 })
+          : bufferedAnswer(),
+      );
+    }) as typeof fetch;
+    const gateway = new Gateway(
+      parseGatewayConfig({
+        providers: [
+          {
+            modelId: MODEL,
+            baseUrl: "https://attempt-refresh.example.invalid/v1",
+            apiKey: "synthetic-test-token",
+            timeoutMs: 30_000,
+            maxRetries: 0,
+            retryBaseDelayMs: 1,
+            tokenCounter: "litellm",
+          },
+        ],
+        capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
+      }),
+      { fetchImpl },
+    );
+    return { gateway, urls };
+  }
+  const plain: GatewayCallRequest = {
+    modelId: MODEL,
+    maxOutputTokens: 256,
+    messages: [{ role: "user", content: "Question" }],
+  };
+
+  it("asks the provider counter for a call without a gate or refresh", async () => {
+    const { gateway, urls } = countingGateway();
+    await gateway.chat(plain);
+    expect(urls).toEqual(["/utils/token_counter", "/v1/chat/completions"]);
+  });
+
+  it("sends no counter request for a call whose messages are refreshed", async () => {
+    const { gateway, urls } = countingGateway();
+    await gateway.chat({ ...plain, refreshAttemptMessages: (messages) => messages });
+    expect(urls).toEqual(["/v1/chat/completions"]);
+  });
+
+  it("sends no counter request for a call held to its caller's gate", async () => {
+    const { gateway, urls } = countingGateway();
+    await gateway.chat({
+      ...plain,
+      sendGate: { held: (): boolean => false, released: (): Promise<void> => Promise.resolve() },
+    });
+    expect(urls).toEqual(["/v1/chat/completions"]);
+  });
+});

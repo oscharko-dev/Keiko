@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5249d7d9699727fa92d1cbda4e84af2ff5911feea819d87485e8632e63e88258",
+    "catalogDigest": "9e984f571071dbc9ac155105c6a903e6f84ea9b17a8225213394fe289671e261",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -29191,7 +29191,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["disabled", "available", "unavailable", "invalid"]
+            "values": ["disabled", "withheld", "available", "unavailable", "invalid"]
           },
           "tokenizer": {
             "type": "string",
@@ -29433,8 +29433,8 @@
         "failureClasses": ["gateway-context-admission"],
         "proofIds": ["gateway.prompt.counter-failed.fallback"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/provider-token-counter.ts:131",
-        "emitterSites": ["packages/keiko-model-gateway/src/provider-token-counter.ts:171"]
+        "registrationSite": "packages/keiko-model-gateway/src/provider-token-counter.ts:144",
+        "emitterSites": ["packages/keiko-model-gateway/src/provider-token-counter.ts:184"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142398,7 +142398,7 @@
     {
       "op": "gateway.prompt.counter-failed",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/provider-token-counter.ts:134",
+      "site": "packages/keiko-model-gateway/src/provider-token-counter.ts:147",
       "package": "keiko-model-gateway"
     },
     {
