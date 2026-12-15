@@ -1991,6 +1991,7 @@ describe("CodingWorkbenchWindow", () => {
     const delivered = draftDeliverySnapshot();
     const value = {
       ...delivered,
+      workspaceId: "workspace-1",
       descriptionStatus: descriptionStatusSnapshot({ proposalId: "pr-description-1" })
         .descriptionStatus,
     };
@@ -2013,6 +2014,25 @@ describe("CodingWorkbenchWindow", () => {
         snapshotDigest: "b".repeat(64),
       },
     });
+  });
+
+  // #4698 review: the review used to fall back to the live selection when the run's own workspace
+  // was not identified, so a recovered run's proposal opened on another workspace's root.
+  it("offers no description review while the run's own workspace is unresolved", (): void => {
+    const delivered = draftDeliverySnapshot();
+    const value = {
+      ...delivered,
+      workspaceId: "workspace-of-another-run",
+      descriptionStatus: descriptionStatusSnapshot({ proposalId: "pr-description-1" })
+        .descriptionStatus,
+    };
+    renderWorkbench(
+      liveState({ run: { status: "ready", value, error: null } }),
+      actions(),
+      vi.fn(),
+      activeWorkspaceWithBinding("/repos/keiko", "/worktrees/active-task"),
+    );
+    expect(screen.queryByRole("button", { name: "Review exact draft" })).toBeNull();
   });
 
   it("persists an explicitly selected run authority instead of reverting it", async () => {
@@ -5534,7 +5554,7 @@ describe("CodingWorkbenchWindow", () => {
   // SAME live workspace signal `CodingWorkbenchChanges` uses — the actual root-locking behavior is
   // pinned at the hook level (useCodingWorkbenchEditorBridge.test.ts); this proves the wiring at
   // the boundary this file owns, so the two consumers can never observe a different workspace.
-  it("wires the editor bridge to the same live workspace root and binding-pending signal as CodingWorkbenchChanges", (): void => {
+  it("wires the editor bridge to the same live root and run root as CodingWorkbenchChanges", (): void => {
     const binding = activeWorkspaceWithBinding("/repos/keiko", "/worktrees/active-task");
     renderWorkbench(
       liveState({
@@ -5552,9 +5572,9 @@ describe("CodingWorkbenchWindow", () => {
     expect(editorBridgeHookMock).toHaveBeenCalledWith(
       expect.objectContaining({
         root: "/worktrees/active-task",
+        runRoot: "/worktrees/active-task",
         runId: "run-1",
         active: true,
-        bindingPending: false,
       }),
     );
   });
@@ -6827,8 +6847,8 @@ describe("CodingWorkbenchWindow run workspace attribution", () => {
   it("binds the editor bridge to the root the run was submitted against", async () => {
     await startInAThenSwitchToB(actions(), vi.fn());
 
-    const lastCall = editorBridgeHookMock.mock.calls.at(-1) as [{ submittedRoot: string | null }];
-    expect(lastCall[0].submittedRoot).toBe(WORKSPACE_A.root);
+    const lastCall = editorBridgeHookMock.mock.calls.at(-1) as [{ runRoot: string | null }];
+    expect(lastCall[0].runRoot).toBe(WORKSPACE_A.root);
   });
 });
 

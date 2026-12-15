@@ -2254,6 +2254,23 @@ function canStartAtLocation(
   return state.canStart && locationState.ready && !locationState.unbound && taskBranchMove === null;
 }
 
+/**
+ * The server retains a run's reviewable proposal under the run's task workspace root
+ * (`descriptionApplicationTarget`: `workspace.binding.activeRoot`), never under the repository root
+ * this settled Workbench labels, so the governed pull request card opens on that exact root. That
+ * root is the run's own verified one, never the live selection: while it is unresolved the review
+ * is unavailable instead of opening on another workspace (#4698 review).
+ */
+function descriptionReviewOpener(
+  runRoot: string | null,
+  onOpenGit: (target: CodingWorkbenchGitTarget) => void,
+): ((descriptionReview: WorkbenchDescriptionReviewTarget) => void) | undefined {
+  if (runRoot === null) return undefined;
+  return (descriptionReview): void => {
+    onOpenGit({ root: runRoot, binding: "task-workspace", descriptionReview });
+  };
+}
+
 // The start's configuration (model, mode, connectors) holds still while a run is active, a send or
 // the authority change is pending, or the task's issue is read: a start already took what it shows.
 // Every path that changes the connectors, the menu and the Jira issue suggestion, passes this one
@@ -2410,8 +2427,7 @@ function WorkbenchColumns(
     root: liveWorkspaceRoot,
     runId: state.run.value?.runId,
     active: activeRunState(state.run.value?.state),
-    bindingPending: workspaceBindingPending,
-    submittedRoot: runBoundRoot,
+    runRoot: runBoundRoot,
   });
   // The session stream is a bounded scroll region below the header; a run's newest activity lands
   // at its end. Follow that growth while the operator is at the bottom, never yank a reader who
@@ -2460,7 +2476,7 @@ function WorkbenchColumns(
     runId: state.run.value?.runId,
     changeSignal: changesSignalWithUndo(changesSignal, revert.revert?.staged),
     bindingPending: workspaceBindingPending,
-    submittedRoot: runBoundRoot,
+    runRoot: runBoundRoot,
   });
   const pausedRun = state.run.value?.state === "paused" ? state.run.value : undefined;
   const resumeMode = selectedResumeMode(
@@ -2659,19 +2675,7 @@ function WorkbenchColumns(
               <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
               <CodingWorkbenchDraftDelivery
                 snapshot={state.run.value ?? undefined}
-                onReviewDescription={(descriptionReview): void => {
-                  // The server retains the reviewable proposal under the run's task workspace root
-                  // (`descriptionApplicationTarget`: `workspace.binding.activeRoot`), never under the
-                  // repository root this settled Workbench labels; the governed pull request card must
-                  // open on that exact root or its retained review resolves an empty proposal holder.
-                  const root = liveWorkspaceRootOf(activeWorkspace) ?? repositoryRoot;
-                  if (root === null) return;
-                  onOpenGit({
-                    root,
-                    binding: "task-workspace",
-                    descriptionReview,
-                  });
-                }}
+                onReviewDescription={descriptionReviewOpener(runBoundRoot, onOpenGit)}
               />
               <CodingWorkbenchJourneyOutcome
                 snapshot={state.run.value ?? undefined}
