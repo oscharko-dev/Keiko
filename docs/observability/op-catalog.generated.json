@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0ed0470c7cb04b68d9d1de2033f6842263341eccde5c41e5927ed72c84975dc6",
+    "catalogDigest": "caa8f2d32c782472060399e04c76aad30441b717c056c1602217e6e68a63725c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -24809,7 +24809,7 @@
         "proofIds": ["editor.verification.windows-step-refused.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:121",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:577"]
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:580"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -24898,7 +24898,7 @@
         "proofIds": ["editor.verification.windows-step-supervisor.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:60",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:623"]
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:626"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -145986,7 +145986,7 @@
     {
       "op": "editor.verification.windows-step-supervisor.copy-refused",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:528",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:531",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

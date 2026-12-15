@@ -520,7 +520,10 @@ function verifiedCopy(
   }
 }
 
-function verifiedCopyRefusal(error: unknown, correlationId: string | undefined): CommandDeniedError {
+function verifiedCopyRefusal(
+  error: unknown,
+  correlationId: string | undefined,
+): CommandDeniedError {
   emitServerDiagnostic(
     undefined,
     serverDiagnosticFromError({
