@@ -2226,16 +2226,7 @@ export function windowsFilesystemGrants(
     !pathIsContained(runtimeRoot, input.ripgrep.directory)
   )
     grants.push({ path: input.ripgrep.directory, access: "read", principal: "tree" });
-  // The relayed tree's root is the verified supervisor itself (ADR-0043 D21): the AppContainer
-  // must be able to run that image. Its directory holds only Keiko's own verified natives.
-  const supervisorDirectory =
-    portable.nativeHelperPath === undefined ? undefined : dirname(portable.nativeHelperPath);
-  if (
-    supervisorDirectory !== undefined &&
-    !pathIsContained(runtimeRoot, supervisorDirectory) &&
-    !grants.some((grant) => grant.path === supervisorDirectory)
-  )
-    grants.push({ path: supervisorDirectory, access: "read", principal: "tree" });
+  // The native launch adds a read grant once it owns the relayed tree's exact supervisor copy.
   if (grantableWindowsWorkspace(input, run)) {
     grants.push({
       path: run.context.workspaceRoot,

@@ -675,12 +675,6 @@ describe("production OpenCode backend composition", () => {
                 principal: "tree",
               },
               expect.objectContaining({ access: "modify", principal: "tree" }),
-              // ADR-0043 D21: the relayed tree's root is the verified supervisor itself.
-              {
-                path: dirname(portable.nativeHelperPath ?? ""),
-                access: "read",
-                principal: "tree",
-              },
             ],
           }),
         );
@@ -715,9 +709,8 @@ describe("production OpenCode backend composition", () => {
         capability,
       });
       expect(grants.filter((grant) => grant.access === "modify")).toHaveLength(1);
-      // The runtime, the private state and the supervisor's directory; no workspace when its
-      // access is unresolved.
-      expect(windowsFilesystemGrants(portable, input, run)).toHaveLength(3);
+      // The runtime and private state; no workspace when its access is unresolved.
+      expect(windowsFilesystemGrants(portable, input, run)).toHaveLength(2);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -878,7 +871,7 @@ describe("production OpenCode backend composition", () => {
           { ...backendInput(root, portable), ripgrep: verifiedRipgrep(join(runtimeRoot, "rg")) },
           run,
         ),
-      ).toHaveLength(3);
+      ).toHaveLength(2);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -900,16 +893,15 @@ describe("production OpenCode backend composition", () => {
         runInput(root),
       );
       expect(grants.map((grant) => grant.path)).not.toContain(join(root, "users-bin"));
-      expect(grants).toHaveLength(3);
+      expect(grants).toHaveLength(2);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
   });
 
-  // #4068 (ADR-0043 D21): a relayed tree starts the verified supervisor inside its AppContainer,
-  // so that image's directory is readable to the tree, once, and never beyond the runtime root
-  // when the supervisor already lies inside it.
-  it("grants the tree read access to the verified supervisor's directory exactly once", () => {
+  // The KGG1 frame grants the actual execution copy at launch. An installed directory is
+  // eligible independently when it holds verified ripgrep and is otherwise kept out.
+  it("does not grant the installed supervisor directory solely for the relay image", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-supervisor-grant-"));
     try {
       const portable = windowsDevLaneRuntime(root);
@@ -917,11 +909,7 @@ describe("production OpenCode backend composition", () => {
       const supervisorDirectory = dirname(portable.nativeHelperPath ?? "");
       const input = { ...backendInput(root, portable), ripgrep: UNVERIFIED_RIPGREP };
       const grants = windowsFilesystemGrants(portable, input, run);
-      expect(grants).toContainEqual({
-        path: supervisorDirectory,
-        access: "read",
-        principal: "tree",
-      });
+      expect(grants.map(({ path }) => path)).not.toContain(supervisorDirectory);
 
       // The same directory as the verified ripgrep is granted once.
       const shared = windowsFilesystemGrants(

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -150,7 +150,7 @@ function launch(runtime: string, workspace: string): RuntimeSupervisorLaunchRequ
 }
 
 describe("a confined Windows launch", () => {
-  it("sends the launch, then the tree's grants at their real paths, then the open frame", () => {
+  it("sends the launch, tree grants and exact verified copy read grant, then the open frame", () => {
     const paths = fixture();
     const helper = new FakeHelper();
     const packets: Buffer[] = [];
@@ -183,6 +183,7 @@ describe("a confined Windows launch", () => {
     };
     const request = launch(paths.runtime, paths.workspace);
     const activityLog = createBufferedServerLogSink();
+    let launchedHelperPath: string | undefined;
     const supervisor = createRuntimeProcessSupervisor({
       backend: createNativeRuntimeProcessBackend({
         helperPath: paths.helper,
@@ -193,13 +194,18 @@ describe("a confined Windows launch", () => {
         gatewayConfinement: policy,
         windowsFilesystemGrants: [runtimeGrant, stateGrant, worktreeGrant],
         activityLog,
-        spawnHelper: () => helper,
+        spawnHelper: (path): FakeHelper => {
+          launchedHelperPath = path;
+          return helper;
+        },
       }),
       qualifications: [request.qualification],
       planSandbox: planWindowsGatewayRuntimeSandbox,
     });
 
     expect(supervisor.spawnOwnedTree(request)).toMatchObject({ ok: true });
+    if (launchedHelperPath === undefined) throw new Error("expected to spawn the verified copy");
+    expect(launchedHelperPath).not.toBe(paths.helper);
     expect(Buffer.concat(packets)).toEqual(
       Buffer.concat([
         encodeLaunchPacket(request, { executable: paths.runtime, cwd: paths.workspace }),
@@ -207,6 +213,7 @@ describe("a confined Windows launch", () => {
           { ...runtimeGrant, path: realpathSync(join(paths.runtime, "..")) },
           stateGrant,
           worktreeGrant,
+          { path: realpathSync(dirname(launchedHelperPath)), access: "read", principal: "tree" },
         ]),
         encodeWindowsGatewayOpen(policy, request.recoveryHandle),
       ]),
@@ -223,7 +230,7 @@ describe("a confined Windows launch", () => {
       correlationId: "run-4068",
       backend: "windows-appcontainer",
       childExecutablePolicy: "appcontainer-inherited",
-      windowsTreeGrantCount: 2,
+      windowsTreeGrantCount: 3,
       windowsWorktreeAccess: "capability-read",
     });
     const serialized = JSON.stringify(activityLog.events);

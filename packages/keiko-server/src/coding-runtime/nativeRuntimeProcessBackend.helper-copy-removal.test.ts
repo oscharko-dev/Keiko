@@ -2,13 +2,32 @@
 // refused transiently (EPERM, EBUSY). The removal retries within a fixed bound; only a copy that
 // stays is a failure.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
   discardVerifiedHelperCopy,
   onFirstCall,
   removeHelperCopyDirectory,
+  verifiedHelperExecutionCopy,
 } from "./nativeRuntimeProcessBackend.js";
+import type { WindowsHelperCopyCustody } from "./windowsHelperCopyCustody.js";
+
+const windowsHelperCopyCustody = vi.hoisted(() => vi.fn<() => WindowsHelperCopyCustody>());
+vi.mock("./windowsHelperCopyCustody.js", () => ({ windowsHelperCopyCustody }));
 
 function refusal(code: string): Error {
   return Object.assign(new Error("refused"), { code });
@@ -128,5 +147,154 @@ describe("discardVerifiedHelperCopy", () => {
       discardVerifiedHelperCopy({ path: "copy", cleanup: () => Promise.resolve() }, FAILURE),
     ).resolves.toBeUndefined();
     expect(records).toEqual([]);
+  });
+});
+
+describe("the shared verified Windows execution copy", () => {
+  afterEach(() => {
+    vi.mocked(windowsHelperCopyCustody).mockReset();
+  });
+
+  function copyFixture(): {
+    directory: string;
+    parent: string;
+    source: string;
+    hash: string;
+  } {
+    const directory = mkdtempSync(join(tmpdir(), "keiko-copy-test-"));
+    const parent = join(directory, "approved-parent");
+    const source = join(directory, "supervisor.exe");
+    mkdirSync(parent);
+    writeFileSync(source, "verified fixture bytes");
+    const hash = createHash("sha256").update(readFileSync(source)).digest("hex");
+    return { directory, parent, source, hash };
+  }
+
+  function copyWindows(
+    fixture: Pick<ReturnType<typeof copyFixture>, "source" | "hash">,
+  ): ReturnType<typeof verifiedHelperExecutionCopy> {
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      return verifiedHelperExecutionCopy(fixture.source, fixture.hash, {
+        correlationId: "copy-fixture",
+      });
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+    }
+  }
+
+  function custodyFixture(
+    root: string,
+    refuse?: "protect" | "attest",
+  ): ReturnType<typeof windowsHelperCopyCustody> {
+    return {
+      root,
+      protect: vi.fn(({ path }: Parameters<WindowsHelperCopyCustody["protect"]>[0]): void => {
+        expect(dirname(path)).toBe(root);
+        expect(readdirSync(path)).toEqual([]);
+        if (refuse === "protect") throw new Error("fixture directory protection refused");
+      }),
+      attest: vi.fn((...args: Parameters<WindowsHelperCopyCustody["attest"]>): void => {
+        const [directory, path, opened] = args;
+        expect(dirname(path)).toBe(directory.path);
+        expect(readFileSync(path, "utf8")).toBe("verified fixture bytes");
+        expect(lstatSync(path, { bigint: true }).ino).toBe(opened.ino);
+        if (refuse === "attest") throw new Error("fixture executable attestation refused");
+      }),
+    };
+  }
+
+  it("uses the attested parent and never returns a Windows copy before protection and attestation", async () => {
+    const fixture = copyFixture();
+    const custody = custodyFixture(fixture.parent);
+    vi.mocked(windowsHelperCopyCustody).mockReturnValueOnce(custody);
+    try {
+      const copy = copyWindows(fixture);
+      try {
+        expect(dirname(dirname(copy.path))).toBe(fixture.parent);
+        expect(windowsHelperCopyCustody).toHaveBeenCalledExactlyOnceWith("copy-fixture");
+        expect(custody.protect).toHaveBeenCalledTimes(1);
+        expect(custody.attest).toHaveBeenCalledTimes(1);
+      } finally {
+        await copy.cleanup();
+      }
+      expect(existsSync(dirname(copy.path))).toBe(false);
+    } finally {
+      rmSync(fixture.directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["protect", "attest"] as const)(
+    "removes the staging directory after a %s refusal",
+    async (phase) => {
+      const fixture = copyFixture();
+      const custody = custodyFixture(fixture.parent, phase);
+      vi.mocked(windowsHelperCopyCustody).mockReturnValueOnce(custody);
+      let admitted: ReturnType<typeof copyWindows> | undefined;
+      try {
+        expect(() => {
+          admitted = copyWindows(fixture);
+        }).toThrow();
+        expect(readdirSync(fixture.parent)).toEqual([]);
+        expect(custody.attest).toHaveBeenCalledTimes(phase === "protect" ? 0 : 1);
+      } finally {
+        await admitted?.cleanup();
+        rmSync(fixture.directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("refuses to remove an unrelated directory substituted at the copy path", async () => {
+    const fixture = copyFixture();
+    vi.mocked(windowsHelperCopyCustody).mockReturnValueOnce(custodyFixture(fixture.parent));
+    try {
+      const copy = copyWindows(fixture);
+      const directory = dirname(copy.path);
+      renameSync(directory, join(fixture.parent, "original-directory"));
+      mkdirSync(directory);
+      const marker = join(directory, "unrelated-fixture");
+      writeFileSync(marker, "keep");
+      await expect(copy.cleanup()).rejects.toMatchObject({
+        code: "native-helper-copy-directory-replaced",
+      });
+      expect(readFileSync(marker, "utf8")).toBe("keep");
+    } finally {
+      rmSync(fixture.directory, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves a partial preparation failure and the substitute", async () => {
+    const fixture = copyFixture();
+    const custody = custodyFixture(fixture.parent);
+    const error = new Error("fixture preparation refused");
+    let marker: string | undefined;
+    vi.mocked(custody.protect).mockImplementationOnce(({ path }): never => {
+      renameSync(path, join(fixture.parent, "original-directory"));
+      mkdirSync(path);
+      marker = join(path, "unrelated-fixture");
+      writeFileSync(marker, "keep");
+      throw error;
+    });
+    const diagnostic = vi
+      .spyOn(defaultServerDiagnosticSink, "record")
+      .mockImplementation(() => undefined);
+    vi.mocked(windowsHelperCopyCustody).mockReturnValueOnce(custody);
+    try {
+      expect(() => copyWindows(fixture)).toThrow(error);
+      if (marker === undefined) throw new Error("expected the substitute fixture");
+      expect(readFileSync(marker, "utf8")).toBe("keep");
+      await vi.waitFor(() => {
+        expect(diagnostic).toHaveBeenCalledWith(
+          expect.objectContaining({
+            correlationId: "copy-fixture",
+            code: "native-helper-copy-directory-replaced",
+          }),
+        );
+      });
+    } finally {
+      diagnostic.mockRestore();
+      rmSync(fixture.directory, { recursive: true, force: true });
+    }
   });
 });

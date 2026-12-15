@@ -112,7 +112,9 @@ function verifiedStdioOwner(
   return {
     acquire(correlationId): ReturnType<McpNativeStdioOwner["acquire"]> {
       assertMcpNativeStdioOwner(artifact);
-      const copy = verifiedHelperExecutionCopy(artifact.executable, artifact.sha256);
+      const copy = verifiedHelperExecutionCopy(artifact.executable, artifact.sha256, {
+        correlationId,
+      });
       let removal: Promise<void> | undefined;
       return {
         path: copy.path,

@@ -125,13 +125,16 @@ it.each(["portable", "development", "npm"])(
       executable: binding.nativeHelperPath,
       sha256: binding.nativeHelperSha256,
     });
+    const correlationId = vi.mocked(verifiedHelperExecutionCopy).mock.calls[0]?.[2]?.correlationId;
+    expect(correlationId).toMatch(/^[a-f0-9-]+$/u);
     expect(verifiedHelperExecutionCopy).toHaveBeenCalledWith(
       binding.nativeHelperPath,
       binding.nativeHelperSha256,
+      { correlationId },
     );
     expect(discardVerifiedHelperCopy).toHaveBeenCalledExactlyOnceWith(
       probeCopy,
-      expect.objectContaining({ source: "mcp.native-owner" }),
+      expect.objectContaining({ source: "mcp.native-owner", correlationId }),
     );
     expect(spawnSync).toHaveBeenCalledWith(
       probeCopy.path,

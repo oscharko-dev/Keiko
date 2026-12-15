@@ -13,8 +13,10 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
 import {
+  evaluateWindowsDirectorySecurityDescriptor,
   evaluateWindowsSecurityDescriptor,
   type WindowsDescriptorPrincipal,
+  type WindowsDirectoryForeignAccess,
   type WindowsForeignAccess,
   type WindowsOwnerPrivateRefusal,
 } from "./windows-security-descriptor.js";
@@ -444,7 +446,7 @@ export function windowsOwnerPrivateDirectoryVerdict(
   facts: WindowsOwnerPrivateFacts,
   principal: WindowsDescriptorPrincipal,
   current: WindowsOpenedFileIdentity,
-  foreignAccess: WindowsForeignAccess = "read",
+  foreignAccess: WindowsDirectoryForeignAccess = "read",
 ): WindowsOwnerPrivateVerdict {
   if (facts.kind === "unavailable") return { kind: "refused", reason: "unavailable" };
   const directory = (facts.attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0;
@@ -454,5 +456,5 @@ export function windowsOwnerPrivateDirectoryVerdict(
   if (facts.volumeSerial !== current.dev || facts.fileIndex !== current.ino) {
     return { kind: "refused", reason: "replaced" };
   }
-  return evaluateWindowsSecurityDescriptor(facts.descriptor, principal, foreignAccess);
+  return evaluateWindowsDirectorySecurityDescriptor(facts.descriptor, principal, foreignAccess);
 }
