@@ -14083,7 +14083,33 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     });
   });
 
-  async function mixedSampleRecovery(exceedLimit: boolean): Promise<{
+  function mixedSampleCorrection(
+    attempt: NormalizedResponse,
+    fixture: "repeat" | "text-limit" | "provider-limit" | { readonly terminalToolBytes: number },
+    sample: string,
+    continuation: string,
+    maxBytes: number,
+  ): NormalizedResponse {
+    if (fixture === "text-limit") {
+      return textual(sample + "x".repeat(maxBytes - Buffer.byteLength(sample)));
+    }
+    if (fixture === "provider-limit") {
+      return {
+        ...attempt,
+        content: sample + continuation,
+        structuredOutput: { report: "x".repeat(maxBytes) },
+      };
+    }
+    const content =
+      fixture === "repeat"
+        ? sample + continuation
+        : "x".repeat(maxBytes - fixture.terminalToolBytes);
+    return { ...attempt, content };
+  }
+
+  async function mixedSampleRecovery(
+    fixture: "repeat" | "text-limit" | "provider-limit" | { readonly terminalToolBytes: number },
+  ): Promise<{
     readonly result: RouteResult | typeof STREAMING;
     readonly sink: BufferedServerLogSink;
     readonly seq: Sequence;
@@ -14094,7 +14120,7 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     readonly continuation: string;
   }> {
     const sink = captureServerLog("info");
-    const leading = exceedLimit ? "  " : "";
+    const leading = fixture === "text-limit" ? "  " : "";
     const opening = "```javascript\n";
     const body = "const count = 1;\n```\n";
     const sample = opening + body;
@@ -14108,10 +14134,10 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     async function* stream(request: GatewayRequest): AsyncGenerator<GatewayStreamChunk> {
       const attempt = await seq.chat(request);
       if (attempt !== first) {
-        const content = exceedLimit
-          ? sample + "x".repeat(outputByteBackstop(request.maxOutputTokens ?? 1) - sample.length)
-          : sample + continuation;
-        yield* streamedResponse({ ...attempt, content });
+        const maxBytes = outputByteBackstop(request.maxOutputTokens ?? 1);
+        yield* streamedResponse(
+          mixedSampleCorrection(attempt, fixture, sample, continuation, maxBytes),
+        );
         return;
       }
       if (leading !== "") yield { type: "delta", token: leading };
@@ -14140,7 +14166,7 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
 
   it("recovers a textual call after a streamed sample without repeating the sample", async () => {
     const { result, sink, seq, body, beforeRetry, sample, continuation } =
-      await mixedSampleRecovery(false);
+      await mixedSampleRecovery("repeat");
     expect(result).toBe(STREAMING);
     expect(beforeRetry).toBe(sample);
     expect(seq.requests).toHaveLength(2);
@@ -14155,13 +14181,50 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
 
   it("counts leading whitespace already sent against the recovered turn's byte bound", async () => {
     const { result, sink, seq, body, beforeRetry, sample, leading } =
-      await mixedSampleRecovery(true);
+      await mixedSampleRecovery("text-limit");
     expect(result).toBe(STREAMING);
     expect(seq.requests).toHaveLength(2);
     expect(beforeRetry).toBe(leading + sample);
     expect(Buffer.byteLength(liveText(body))).toBe(Buffer.byteLength(leading + sample));
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
       outcome: "output-limit",
+    });
+  });
+
+  it("counts the emitted native tool payload with the sample and held continuation", async () => {
+    const control = await live([nativeCall()]);
+    const toolPayload = frameDeltas(control.body).find(
+      (delta) => "tool_calls" in delta,
+    )?.tool_calls;
+    if (!Array.isArray(toolPayload)) throw new Error("Missing native tool frame in control");
+
+    const { result, sink, seq, body, beforeRetry, sample } = await mixedSampleRecovery({
+      terminalToolBytes: Buffer.byteLength(JSON.stringify(toolPayload)),
+    });
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(2);
+    expect(beforeRetry).toBe(sample);
+    expect(Buffer.byteLength(liveText(body))).toBe(Buffer.byteLength(sample));
+    expect(body).not.toContain('"tool_calls"');
+    expect(body).toContain('"finish_reason":"length"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
+      limit: "answer",
+    });
+  });
+
+  it("refuses a raw over-budget corrective response before releasing its projected continuation", async () => {
+    const { result, sink, seq, body, beforeRetry, sample } =
+      await mixedSampleRecovery("provider-limit");
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(2);
+    expect(beforeRetry).toBe(sample);
+    expect(liveText(body)).toBe(sample);
+    expect(body).not.toContain('"tool_calls"');
+    expect(body).toContain('"finish_reason":"length"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
+      limit: "answer",
     });
   });
 

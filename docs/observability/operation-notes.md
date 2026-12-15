@@ -2016,8 +2016,11 @@ roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-sett
 (finish `stop`, no native call, markup naming an advertised tool) is re-requested by the gateway at
 most twice with one fixed hint (ADR-0137, live defect M-1). A live correction can preserve an
 already-sent leading code sample when the textual call remains held after its closing line. The
-correction delivers only the continuation when it repeats the exact sample. Exhausted retries or
-other text already sent yield `invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome
+correction delivers only the continuation when it repeats the exact sample. A correction whose
+provider output or combined delivered answer would exceed its byte limit records
+`coding-sidecar.gateway.outcome` with `outcome=output-limit` and `limit=answer`. The admitted prefix
+stays visible, while the correction's continuation and native tool payload stay withheld.
+Exhausted retries or other text already sent yield `invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome
 `failed`) and discard the held markup. `coding-sidecar.gateway.outcome` then
 carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries`,
 never the markup. The correction the model receives is one fixed

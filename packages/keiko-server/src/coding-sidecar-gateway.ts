@@ -4771,8 +4771,7 @@ interface GatewayStreamSession {
     // O-11: set when the stream failed and the provider had reported its completion tokens.
     providerCompletionTokens?: number;
     previousDeltaEndedWithHighSurrogate: boolean;
-    forwardedAnswerBytes: number;
-    previousForwardedAnswerEndedWithHighSurrogate: boolean;
+    forwardedLeadingWhitespaceBytes: number;
     // #3878: the model reasoning forwarded so far, bounded apart from the answer's output budget.
     reasoningFrames: number;
     forwardedReasoningBytes: number;
@@ -4837,8 +4836,7 @@ function createGatewayStreamSession(
       promptTokens: 0,
       outputBytes: 0,
       previousDeltaEndedWithHighSurrogate: false,
-      forwardedAnswerBytes: 0,
-      previousForwardedAnswerEndedWithHighSurrogate: false,
+      forwardedLeadingWhitespaceBytes: 0,
       reasoningFrames: 0,
       forwardedReasoningBytes: 0,
       previousReasoningEndedWithHighSurrogate: false,
@@ -4986,13 +4984,18 @@ async function settleTextualRecovery(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<"retry" | "deliver" | "stop"> {
-  const { state } = session.recovery;
+  const { state, hold, visibleSamplePrefix } = session.recovery;
   if (textualToolCallForm(response, state.tools) !== undefined) {
     await settleTextualAnswer(session, response);
     return "retry";
   }
   if (state.retries > 0) state.outcome = "retried-native";
-  return (await flushHeldText(session)) ? "deliver" : "stop";
+  // A correction stays unseen until the terminal tool payload can share its delivery bound.
+  if (visibleSamplePrefix !== undefined) return "deliver";
+  const held = hold.release();
+  return held.length === 0 || (await forwardStreamText(session, { content: held }, undefined))
+    ? "deliver"
+    : "stop";
 }
 
 // An answer that wrote its tool call as text: it is asked for again, or fails. A call that cannot be
@@ -5022,27 +5025,6 @@ function continuationAfterSample(prefix: string, content: string): string {
   const sample = prefix.trimStart();
   if (afterWhitespace.startsWith(sample)) return afterWhitespace.slice(sample.length);
   return afterWhitespace.trimEnd() === sample.trimEnd() ? "" : content;
-}
-
-// Once a leading sample is visible, each correction stays unseen until it settles. A correction
-// can repeat the already-delivered sample; elide that exact prefix and deliver the remaining text.
-async function flushHeldText(session: GatewayStreamSession): Promise<boolean> {
-  const { visibleSamplePrefix: prefix, continuationText, hold } = session.recovery;
-  if (prefix !== undefined) {
-    const text = continuationAfterSample(prefix, continuationText);
-    const { metrics } = session;
-    const counted = incrementalUtf8ByteCount(
-      text,
-      metrics.previousForwardedAnswerEndedWithHighSurrogate,
-    );
-    const visibleBytes = metrics.forwardedAnswerBytes + counted.bytes;
-    if (visibleBytes > outputByteBackstop(session.request.maxOutputTokens ?? 1))
-      return forwardStreamText(session, {}, "answer");
-    session.metrics.outputBytes = Math.max(session.metrics.outputBytes, visibleBytes);
-    return text.length === 0 || (await forwardStreamText(session, { content: text }, undefined));
-  }
-  const held = hold.release();
-  return held.length === 0 || (await forwardStreamText(session, { content: held }, undefined));
 }
 
 // Discards the unseen call and asks again with the fixed hint. Discarded provider output counts
@@ -5097,7 +5079,11 @@ async function streamGatewayDelta(session: GatewayStreamSession, token: string):
   const forwarded = session.recovery.hold.push(token);
   if (forwarded.length === 0) return true;
   const sent = await forwardStreamText(session, { content: forwarded }, undefined);
-  if (sent && forwarded.trim().length > 0) session.recovery.proseForwarded = true;
+  if (sent && !session.recovery.proseForwarded) {
+    session.recovery.proseForwarded = forwarded.trim().length > 0;
+    if (!session.recovery.proseForwarded)
+      metrics.forwardedLeadingWhitespaceBytes += Buffer.byteLength(forwarded);
+  }
   return sent;
 }
 
@@ -5169,15 +5155,6 @@ async function forwardStreamText(
     recordSessionOutcome(session, "cancelled", REPAIR_NOT_SETTLED);
     return false;
   }
-  if (delta.content !== undefined) {
-    const { metrics } = session;
-    const counted = incrementalUtf8ByteCount(
-      delta.content,
-      metrics.previousForwardedAnswerEndedWithHighSurrogate,
-    );
-    metrics.forwardedAnswerBytes += counted.bytes;
-    metrics.previousForwardedAnswerEndedWithHighSurrogate = counted.endsWithHighSurrogate;
-  }
   return true;
 }
 
@@ -5194,14 +5171,59 @@ function assertCompleteStreamReasoning(
     throw new ResponseRedactionError("Required model continuation state is unavailable.");
 }
 
+type PreparedStreamOutput =
+  | { readonly allowed: false; readonly bytes: number }
+  | {
+      readonly allowed: true;
+      readonly bytes: number;
+      readonly toolCalls: ReturnType<typeof openAiToolCalls>;
+      readonly continuation: string | undefined;
+    };
+
+/** Check provider output first, then the combined payload the runtime can receive after recovery. */
+function prepareStreamOutput(
+  session: GatewayStreamSession,
+  response: NormalizedResponse,
+): PreparedStreamOutput {
+  const maxOutputTokens = session.request.maxOutputTokens ?? 1;
+  const providerBytes = Math.max(producedOutputBytes(response), session.metrics.outputBytes);
+  const completionTokens = response.usage.completionTokens;
+  if (
+    exceedsOutputBudget(
+      { completionTokens, outputBytes: providerBytes },
+      maxOutputTokens,
+      completionTokens > 0,
+    )
+  )
+    return { allowed: false, bytes: providerBytes };
+
+  const toolCalls = openAiToolCalls(response.toolCalls);
+  const { visibleSamplePrefix, continuationText } = session.recovery;
+  if (visibleSamplePrefix === undefined)
+    return { allowed: true, bytes: providerBytes, toolCalls, continuation: undefined };
+
+  const continuation = continuationAfterSample(visibleSamplePrefix, continuationText);
+  const toolBytes = toolCalls.length === 0 ? 0 : Buffer.byteLength(JSON.stringify(toolCalls));
+  // Leading whitespace was delivered outside the sample. The sample ends at its closing newline.
+  const deliveredBytes =
+    session.metrics.forwardedLeadingWhitespaceBytes +
+    Buffer.byteLength(visibleSamplePrefix) +
+    Buffer.byteLength(continuation) +
+    toolBytes;
+  const bytes = Math.max(providerBytes, deliveredBytes);
+  return deliveredBytes > outputByteBackstop(maxOutputTokens)
+    ? { allowed: false, bytes }
+    : { allowed: true, bytes, toolCalls, continuation };
+}
+
 async function streamGatewayResponse(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<void> {
-  const { ctx, request, iterator, metrics, promptTokenReservation } = session;
+  const { ctx, iterator, metrics, promptTokenReservation } = session;
   const outcome = outputMetrics(response);
-  const producedBytes = Math.max(producedOutputBytes(response), metrics.outputBytes);
-  metrics.outputBytes = Math.max(outcome.outputBytes, metrics.outputBytes);
+  const output = prepareStreamOutput(session, response);
+  metrics.outputBytes = Math.max(outcome.outputBytes, output.bytes);
   metrics.promptTokens = response.usage.promptTokens;
   const promptSettlement = settlePromptTokenReservation(
     session.deps,
@@ -5211,15 +5233,16 @@ async function streamGatewayResponse(
   );
   settleStreamCompletionUsage(session, response, outcome, promptSettlement);
   assertCompleteStreamReasoning(session, response);
-  const providerReported = response.usage.completionTokens > 0;
-  const guarded = { completionTokens: metrics.completionTokens, outputBytes: producedBytes };
-  if (exceedsOutputBudget(guarded, request.maxOutputTokens ?? 1, providerReported)) {
+  if (!output.allowed) {
     await iterator.return?.();
     recordSessionOutcome(session, "output-limit", settledRepair(response.outputRepair), "answer");
     writeSessionTerminal(session, "length");
     return;
   }
-  if (!(await writeStreamedToolCalls(session, response))) return;
+  const { continuation, toolCalls } = output;
+  if (continuation && !(await forwardStreamText(session, { content: continuation }, undefined)))
+    return;
+  if (!(await writeStreamedToolCalls(session, response, toolCalls))) return;
   writeSessionTerminal(session, response.finishReason);
   recordSessionOutcome(
     session,
@@ -5234,18 +5257,13 @@ async function streamGatewayResponse(
 async function writeStreamedToolCalls(
   session: GatewayStreamSession,
   response: NormalizedResponse,
+  toolCalls: ReturnType<typeof openAiToolCalls>,
 ): Promise<boolean> {
-  if (response.toolCalls.length === 0) return true;
+  if (toolCalls.length === 0) return true;
   const { ctx, id, created, modelId, iterator } = session;
   const wrote = writeOpenAiSse(
     ctx,
-    openAiStreamChunk(
-      id,
-      created,
-      modelId,
-      { tool_calls: openAiToolCalls(response.toolCalls) },
-      null,
-    ),
+    openAiStreamChunk(id, created, modelId, { tool_calls: toolCalls }, null),
     session.cancellation.transport,
   );
   if (wrote) return true;

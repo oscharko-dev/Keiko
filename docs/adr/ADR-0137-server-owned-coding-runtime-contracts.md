@@ -3087,7 +3087,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   (streamed) turn holds the part of its answer that might be a call until classification finishes.
   A leading ordinary code sample streams through its closing line. If the held text that follows
   is a textual call, a correction preserves the visible sample and delivers the corrected answer's
-  projected deltas after removing an exact repeated sample. Ordinary held text is released at
+  projected deltas after removing an exact repeated sample. Before releasing either correction
+  part, the gateway checks the provider output and the combined delivered bytes of the already-sent
+  text, the projected continuation and the native tool payload. Ordinary held text is released at
   completion. A hold past 32 KiB is released unexamined. Prose already sent outside the recoverable
   code prefix makes a correction unsafe to deliver. The gateway reports `retry-skipped` and
   `invalid-tool-call` and discards any remaining held markup. The reasoning of a retried live attempt is not
