@@ -2831,6 +2831,33 @@ describe("failed tool rows", () => {
     expect(toolOf(projection, "call_a").presentation).toEqual({ exitCode: 0 });
   });
 
+  // #4698 review: a program whose later update says Keiko withheld its texts (it called the
+  // managed memory recall) never keeps the source or output an earlier running update carried.
+  it("drops every earlier text once an update withholds the call's texts", () => {
+    const projection = assistantTurn();
+    projection.ingest(
+      RUN_ID,
+      shellCall("call_a", "running", {
+        input: { text: "recall the team convention", truncated: false },
+        output: {
+          head: "partial recalled text",
+          tail: "",
+          lineCount: 1,
+          hiddenLineCount: 0,
+          truncated: false,
+        },
+      }),
+    );
+    projection.ingest(
+      RUN_ID,
+      shellCall("call_a", "succeeded", { durationMs: 5, textsWithheld: true }),
+    );
+    expect(toolOf(projection, "call_a").presentation).toEqual({
+      durationMs: 5,
+      textsWithheld: true,
+    });
+  });
+
   it("names a stopped call's origin when Stop settles it, and counts no failure for it", () => {
     const log = createBufferedServerLogSink();
     const projection = assistantTurn({ activityLog: log });

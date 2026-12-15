@@ -3731,9 +3731,14 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 - The run-memory ledger settles at the orchestrator's terminal transition and forgets a run that
   leaves the run ledger. Memory text rides only the authenticated `GET /runs/:runId/memories`
   channel (ADR-0141), never the snapshot, the SSE projection or the Activity Log. A recall's tool
-  row is projected at its one owner (`openCodeToolDetail`) with its state, question and closed
-  `memoryRecallCount` only, so a Forget, an edit or Memory switched off takes the text off the screen
-  everywhere; a server the run configured under the recall name keeps ordinary rows.
+  row is projected at its one owner (`openCodeToolDetail`) with its state, timing and closed
+  `memoryRecallCount` only, never the model-written question, which can quote remembered text. A
+  Code Mode `execute` row whose runtime-reported nested calls (`metadata.toolCalls`) include a call
+  to the recall server, or a pending or running one whose source names that server, shows its kind,
+  state and timing only, never its source, result or error. Such rows carry `textsWithheld`, and the
+  projection then drops every text an earlier update of the call carried.
+  So a Forget, an edit or Memory switched off takes the text off the screen everywhere; a server the
+  run configured under the recall name keeps ordinary rows.
 - **A retained session continues only while its memory text still holds.** OpenCode replays a
   session's earlier tool results and context, and its history cannot be scrubbed through public
   surfaces. So the retained entry's manifest records the memory text the session holds, by memory
