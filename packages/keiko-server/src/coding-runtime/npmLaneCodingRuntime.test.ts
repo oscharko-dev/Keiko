@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   discoverNpmLaneOpenCode,
   discoverNpmLaneRuntimeSupervisor,
+  discoverNpmRuntimeWindowsGatewayHelper,
   npmLanePackageRoot,
   type DevLaneOpenCodeDiscovery,
 } from "./devLanePortableCodingRuntime.js";
@@ -690,6 +691,35 @@ describe("npm-lane OpenCode discovery on Windows", () => {
     });
   }
 
+  function locateGateway(
+    install: GlobalInstall,
+    approval: NpmLaneRuntimeApproval = install.approval,
+  ): ReturnType<typeof discoverNpmRuntimeWindowsGatewayHelper> {
+    const host = {
+      env: install.env,
+      platform: "win32" as const,
+      arch: "x64",
+      npmLaneApprovals: { "windows-x64": approval },
+    };
+    return discoverNpmRuntimeWindowsGatewayHelper(host);
+  }
+
+  it("finds the npm gateway helper when the OpenCode payload is missing", () => {
+    const install = windowsInstall();
+    rmSync(join(install.runtimeRoot, "opencode-compatible"), { recursive: true });
+    expect(locateGateway(install)).toEqual({
+      helperPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+      helperSha256: sha256(SUPERVISOR),
+    });
+  });
+
+  it("refuses the npm gateway helper when its own digest or native layout is untrusted", () => {
+    expect(locateGateway(windowsInstall("supervisor-bin4ry"))).toBeUndefined();
+    const install = windowsInstall();
+    write(join(install.runtimeRoot, "native", "unexpected.exe"), "unexpected", 0o755);
+    expect(locateGateway(install)).toBeUndefined();
+  });
+
   it("activates the package with its supervisor as the native helper", () => {
     const install = windowsInstall();
     const discovery = discoverWindows(install);
@@ -856,6 +886,16 @@ describe("npm-lane OpenCode discovery on Windows", () => {
         write(join(nested, "runtime", "native", "keiko-runtime-supervisor.exe"), SUPERVISOR, 0o755);
         return nested;
       }
+
+      it("keeps the nearest admitted gateway helper without selecting a step Node.js", () => {
+        const install = windowsInstall();
+        const nested = nestedCopy(install);
+        write(join(install.runtimeRoot, "step-node", "node.exe"), STEP_NODE, 0o755);
+        expect(locateGateway(install, withStepNode(install.approval))).toEqual({
+          helperPath: join(nested, "runtime", "native", "keiko-runtime-supervisor.exe"),
+          helperSha256: sha256(SUPERVISOR),
+        });
+      });
 
       it("prefers a later copy whose supervisor and step Node.js both verify", () => {
         const install = windowsInstall();

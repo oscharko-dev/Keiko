@@ -312,18 +312,17 @@ function admittedSupervisorPath(
  * permission error, a file removed while it was judged) is not a match: it is reported body-free
  * and the next copy is judged.
  */
-function matchingSupervisors(
+function* matchingSupervisors(
   input: DevLaneOpenCodeDiscoveryInput,
   packageRoots: readonly string[],
   target: DevLaneOpenCodeTarget,
   pin: NpmLaneRuntimeSupervisorApproval,
   deferAttestationForSingleCopy: boolean | undefined,
-): readonly string[] {
+): Generator<string, undefined> {
   // A damaged or unreadable nearest copy must not hide a later one that matches. With only one
   // copy, the verification caller can judge the bytes once and report a precise refusal.
   const rankingPin =
     deferAttestationForSingleCopy === true && packageRoots.length === 1 ? undefined : pin;
-  const admitted: string[] = [];
   for (const packageRoot of packageRoots) {
     try {
       const path = admittedSupervisorPath(
@@ -331,12 +330,12 @@ function matchingSupervisors(
         target,
         rankingPin,
       );
-      if (path !== undefined) admitted.push(path);
+      if (path !== undefined) yield path;
     } catch (error) {
       reportDiscoveryFailure(input, error);
     }
   }
-  return admitted;
+  return undefined;
 }
 
 /**
@@ -383,9 +382,13 @@ function reportDiscoveryFailure(
   );
 }
 
+type NpmLaneSupervisorOptions =
+  | { readonly purpose: "gateway-service"; readonly deferAttestationForSingleCopy?: never }
+  | { readonly purpose?: "editor-verification"; readonly deferAttestationForSingleCopy?: boolean };
+
 export function discoverNpmLaneRuntimeSupervisor(
   input: DevLaneOpenCodeDiscoveryInput,
-  options: { readonly deferAttestationForSingleCopy?: boolean } = {},
+  options: NpmLaneSupervisorOptions = {},
 ): NpmLaneSupervisorDiscovery {
   const target = targetFromDiscoveryInput(input);
   if (target !== "windows-x64") return { outcome: "inactive" };
@@ -403,7 +406,10 @@ export function discoverNpmLaneRuntimeSupervisor(
       pin,
       options.deferAttestationForSingleCopy,
     );
-    const path = preferredSupervisor(input, admitted, approval.stepNode);
+    const path =
+      options.purpose === "gateway-service"
+        ? admitted.next().value
+        : preferredSupervisor(input, [...admitted], approval.stepNode);
     return path === undefined
       ? { outcome: "refused" }
       : { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes };
@@ -907,14 +913,17 @@ export function discoverDevCheckoutWindowsGatewayHelper(
 }
 
 /**
- * The helper `keiko gateway-service` hands to Windows when no release helper exists (#4068): the supervisor of the
- * runtime package installed next to this Keiko, admitted only at its compiled digest. A package
- * that is absent or does not verify yields nothing.
+ * The helper `keiko gateway-service` hands to Windows when no release helper exists (#4068).
+ * The nearest npm supervisor with the approved layout and compiled digest serves. The operator's
+ * command attests its private copy again before running it.
  */
 export function discoverNpmRuntimeWindowsGatewayHelper(
   input: Pick<DevLaneOpenCodeDiscoveryInput, "env" | "platform" | "arch" | "diagnostics">,
 ): WindowsGatewayHelper | undefined {
-  return windowsGatewayHelperOf(discoverNpmLaneOpenCode(input));
+  const supervisor = discoverNpmLaneRuntimeSupervisor(input, { purpose: "gateway-service" });
+  return supervisor.outcome === "found"
+    ? { helperPath: supervisor.supervisorPath, helperSha256: supervisor.sha256 }
+    : undefined;
 }
 
 /**
