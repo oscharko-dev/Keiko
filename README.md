@@ -34,7 +34,7 @@
   ·
   <a href="#install-with-npm">npm</a>
   ·
-  <a href="#whats-new-in-140">What's new in 1.4</a>
+  <a href="#whats-new">What's new</a>
   ·
   <a href="https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md">Contributing</a>
   ·
@@ -131,33 +131,35 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
 - Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
 
-## What's new in 1.5.15
+## What's new
+
+### What's new in 1.5.15
 
 - **GitHub in Knowledge Pods.** Connect github.com, GitHub Enterprise Cloud or GitHub Enterprise Server with a token in the Knowledge Pods hub; Keiko checks the connection when you save it. A GitHub Pod names the repositories it may read. Bind it to a Chat or a Coding Workbench run and ask about pull requests: description, changed files, diffs, checks, reviews, comments and your review queue. Keiko only reads, stays inside the Pod's repositories, and says when GitHub trimmed or refused part of an answer.
 - **Windows: no console windows.** Server child processes start without opening a console window.
 - **Window layout kept.** Windows you placed keep their layout when the workspace is resized.
 - **Security update.** DOMPurify 3.5.1.
 
-## What's new in 1.5.14
+### What's new in 1.5.14
 
 - **Dialog headers are back in shape.** The New window and relationship dialogs show their icon, title, subtitle and close button in one row again, and the close button has its size, hover and focus ring. The rules were lost when the window launcher was removed in 1.5.13.
 - **The file and folder picker works again on macOS.** On current macOS the picker opened but could not be used: its "Choose" button stayed grey and clicks selected nothing. It now comes to the front ready to use, in Knowledge Pods, the Files and Editor windows and everywhere else you browse for a file or folder.
 - **Window titles stay readable.** In a narrow window the folder path gives way, not the title, so a new Files window no longer reads "F…". The zoom buttons in a window's header no longer cover the title or the window buttons when you point at them.
 
-## What's new in 1.5.13
+### What's new in 1.5.13
 
 - **A Coding Workbench for developers.** Every shell command stands verbatim with its exit code, duration and output in one console panel, for the whole run; a failing command opens by itself. Every other tool call opens to its arguments, its result (a file change's diff) and its error. Detail that the live feed had to shed under load is read back per call instead of being lost. Thinking is one quiet line, the run status and the only working indicator sit at the composer, the composer is the one Chat uses, and an approval or review card appears directly above it.
 - **A long run stays still.** A long timeline no longer twitches while you read it, and the stream keeps its end when the window shrinks.
 - **The workspace canvas fills its frame.** The workspace zoom sits in the header, Files opens from the left rail directly under New chat, and the "New window" button and the zoom strip under the canvas are gone.
 
-## What's new in 1.5.12
+### What's new in 1.5.12
 
 - **Every OpenCode 2.4.2 function in the Coding Workbench.** Images and PDFs from outside the workspace are attached by the button, by drag and drop or by paste, and the sent message names them. A subagent's launch row runs until its report arrives and shows that report. A scheduled continuation that a running task holds back waits for the run instead of failing, and a wake's run appears without a reload.
 - **Document formats in Chat and the Workbench.** A model that does not read a format itself gets the file's text from Keiko's attachment reader for PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), HTML, CSV and any UTF-8 text file. Other formats, such as OpenDocument (`.odt`) and the legacy binary `.doc`, `.xls` and `.ppt`, are refused as unsupported, and the composer names why. A PDF goes as a document only to a model that reads documents, images still need an image model, and an SVG is sent as its XML text, never drawn.
 - **Approvals wait as long as you do.** A tool approval left open no longer ends after five minutes; the 60-minute decision wait applies again. Reading one file outside the workspace asks once.
 - **Git delivery.** An agent's push sets upstream tracking, and a push to a plain Git remote no longer shows a stale pull request description card.
 
-## What's new in 1.5.11
+### What's new in 1.5.11
 
 - **Commit messages that describe the change.** The Git window drafts the commit message from the staged changes alone, read together from the index, and keeps the complete patch. A draft belongs to its repository and staged revision: changing the staging or switching repositories never fills in a stale message, and text you typed yourself is kept. When a protected file such as `.env` is staged, Keiko says so and sends nothing to a model.
 - **Guided MCP setup.** Settings offers guided forms for a local program and a remote server, and imports one or several servers from pasted JSON or JSONC or from a file. The whole batch is checked and shown before anything is saved, imported servers start disabled, credentials go to the encrypted vault, and an address that carries a credential in its query is refused.
@@ -165,7 +167,7 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - **Windows portable starts explain Smart App Control.** When a portable start fails, Keiko keeps the original reason and, where Smart App Control is on, adds that policy context and the guide link to the dialog, the console and both readmes. On Windows with Docker installed but stopped, a Coding run's automatic dependency installation runs under the Windows step backend instead of being refused.
 - **Coding Workbench and Git.** Run outcomes and row states are honest, a run that ran no check settles with its reported outcome, Undo is offered only where Keiko can take the change back, and Stop, reloads and restarts during a run settle cleanly. Staging and committing large change sets is about 3.4 times faster, and the Git window refreshes outside changes and names the cause of a refused stage.
 
-## What's new in 1.5.10
+### What's new in 1.5.10
 
 - **Windows Full access can commit.** Git for Windows converts line endings by default, and governed staging used to refuse every conversion, so each Full access run ended at the Git stage. Keiko now stages the same object Git's own `git add` stores when it can prove that it checks the verified bytes out unchanged, and still refuses mixed line breaks and every other conversion.
 - **Autonomy mode can be saved again.** After another window saved a mode, or after Keiko's state started over, saving failed with a conflict. The page now reads the server's current revision and saves once more.
@@ -175,7 +177,7 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - **`keiko start`** refuses a state directory inside the start folder and names the reason, instead of ending in "Keiko stopped while it was starting".
 - **Repairs.** Coding History rename keeps keyboard focus, editor language features no longer appear twice after a reload, a folder of your own named Recycled and files named like ntuser.notes.md stay searchable, and Windows example paths and a stranded Windows step drive letter are fixed.
 
-## What's new in 1.5.9
+### What's new in 1.5.9
 
 - **Windows without administrator rights or Docker.** As a standard user on Windows 11, a Coding run's verification steps run confined in an AppContainer: only the run's private copy of the workspace is writable, the toolchain folders are readable and the step has no network. Credential stores, the Maven settings and whole drives are never granted. Runs end succeeded in Ask for approval, Supervised workspace and Full access, from the npm and the Standalone form, on a Windows 11 guest; the qualification on real Windows hardware remains open ([#4068](https://github.com/oscharko-dev/Keiko/issues/4068)).
 - **OpenCode 2.4.2** is the one Coding runtime on macOS and Windows, with the coding runtime packages 1.1.9.
@@ -184,7 +186,7 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - **The Coding Workbench shows the model's work whole.** Answers and reasoning are shown in full, tool rows say what happened, and the timeline follows steadily.
 - **Repairs.** After an upgrade a stale tab offers Reload Keiko instead of failing. Files hand-offs reach Git, Git refreshes after agent edits, and a refused debug start explains itself. The startup update notice stays readable when the system forces colours. A repository search returns its correct hits where one changed file used to fail the whole search.
 
-## What's new in 1.5.8
+### What's new in 1.5.8
 
 - **Long work finishes.** A Coding run or a Chat turn may now work up to 480 minutes and make up to 10,000 tool calls, before 120 or 60 minutes and 256 or 250 calls. Keiko runs on your own models, so only a runaway loop should reach these bounds. A model's first answer may take 15 minutes. A whole answer may take 30 minutes. A model provider that is down no longer ends a run after about 20 minutes: the run waits as long as its own duration allows, and Stop ends it earlier. Verification steps, dependency installs, approvals, and Jira and MCP reads also wait long enough for slow self-hosted models. The ADRs and the owner decisions name each value.
 - **Commands run up to 30 minutes.** One command may now run 30 minutes, as long as one verification step, before 30 seconds. This covers a command in the terminal, a task run, a container run and a Coding run's governed command.
@@ -194,7 +196,7 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - **Coding Workbench tasks.** A completed or left task stays out of view after a reload. A rename or completion made in Coding History shows in the open task at once. A project that still holds Coding tasks cannot be removed. A cancelled Start keeps the composer draft, and a task opened from Coding History opens at its newest message.
 - **npm repositories behind a company login.** On macOS a run's lockfile now fetches its pinned packages through Keiko's repository relay too. npm's update check stays off. A project's own `.npmrc` keeps its precedence over an inherited registry name.
 
-## What's new in 1.5.7
+### What's new in 1.5.7
 
 - **Coding on a Mac without administrator rights or Docker.** On macOS a run changes files, runs the project's own checks in its confined shell and ends `succeeded` only when they ran and passed. It needs no administrator rights and no Docker or Podman. A standard account proves this in all three modes; in the npm package and the standalone folder package, a standard account installs, starts and stops Keiko and completes a short Workbench run. The npm folder package is qualified as a standard account in its publication run.
 - **Maven and npm projects behind a company login.** On macOS a run builds and tests a Maven or npm project whose dependencies come from the password-protected repositories in your own `~/.m2/settings.xml` and `~/.npmrc`, in every mode and without an approval for the read. Keiko adds the credential outside the run; the run holds only a read-only capability that ends with it. Only the user-level files and active Maven profiles are read, each Maven repository needs a unique `id`, Gradle is not covered, and a credential written as `${env.NAME}` or `${NAME}` is read from Keiko's environment, which the run's shell can read on macOS ([repository dependencies](https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/coding-workbench-repository-dependencies.md)).
@@ -205,14 +207,14 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - **Starts and Windows.** A second start after a crash or a restart no longer refuses when another program now holds the old process number. On Windows the Coding Workbench no longer flashes console windows while it prepares a local task workspace.
 - **Proof and limits.** The standard-account proofs run on GitHub's macOS 15 runner on Apple silicon, with a scripted model and the runtime this repository stages; the real-model runs used an administrator account. On Intel Macs installation, start and the coding-runtime package are checked, not a coding run. On Windows a run still verifies its change only with Docker or Podman, and the repository relay and the dependency installation do not apply there yet. Each statement and its limits: [The macOS coding boundary](https://github.com/oscharko-dev/Keiko/blob/dev/docs/coding-runtime/macos-native-boundary.md) and [macOS delivery forms without administrator rights](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/macos-delivery-forms-standard-account.md).
 
-## What's new in 1.5.1
+### What's new in 1.5.1
 
 - **Chat and browser connection.** Chat opens while saved gateway models settle. Late responses preserve the newest selection, and reconnecting keeps the draft.
 - **Windows Git and Editor.** Git discovery handles the Windows user environment. Fetch and Pull show the resulting branch counts. File-list refresh and Windows Editor history are more reliable.
 - **Jira Pods and Skills.** Jira displays the actual approval card and downloadable reports. Recent reports remain downloadable after restart. A verified Jira Pod enables editable Epic, Issue and Bug examples in Skills.
 - **Local state.** UI schema 79 adds bounded Jira report downloads and preserves existing Chats. Keep a matching pre-update backup if you may need to downgrade.
 
-## What's new in 1.5.0
+### What's new in 1.5.0
 
 - **More complete Jira workflows.** Jira Pods support project planning and collaboration, readable structure templates, governed batch drafts and reports. Sub-task checks resolve Jira's localized parent field, and delayed Chat responses preserve the access mode you selected.
 - **Memory follows your decisions.** Clear requests to remember or forget act immediately. Keiko learns routine private facts from new conversations, replaces corrected facts and maintains a standing profile; older messages are not automatically enrolled for retrospective learning.
@@ -222,7 +224,7 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 
 This runtime transition requires a manual update review. Upgrade a host Node installation before installing 1.5.0 through npm. Back up local state and retain its private keys before replacing the application. UI, Memory Vault and Knowledge databases migrate automatically; restoring an older application requires the corresponding pre-update state backup. The existing updater-bootstrap requirement for 1.2.6 and earlier still applies.
 
-## What's new in 1.4.0
+### What's new in 1.4.0
 
 - **Jira requirements work in Chat.** Chat reads and writes every field Jira offers for a project, including custom fields of installed apps. When Jira refuses a value, you see Jira's own message.
 - **Structure rules.** A project lead sets a template for Epics, Tasks and Bugs on the Jira Pod. Keiko checks it on create, edit and transition, and a write that breaks it never reaches Jira.
@@ -233,7 +235,7 @@ This runtime transition requires a manual update review. Upgrade a host Node ins
 
 Answers depend on the model you connect: a model may skip a tool or leave items out, so check long lists against the card or the source. Updating from 1.3.5 needs no action, and your Chats carry over unchanged.
 
-## What's new in 1.3.5
+### What's new in 1.3.5
 
 - **The Coding Workbench is ready when your model is.** The Workbench judges the model you picked, so a ready model no longer waits behind "Keiko is still checking the model source" because another model is busy or down.
 - **Coding runs use your installed Git.** On a managed Mac without administrator rights, runs use the Git your IT provides instead of failing with "Model source unavailable"; Keiko installs nothing.
@@ -243,7 +245,7 @@ Answers depend on the model you connect: a model may skip a tool or leave items 
 
 Updating from 1.3.4 needs no action, and your tasks and Coding History carry over unchanged.
 
-## What's new in 1.3.4
+### What's new in 1.3.4
 
 - **More resilient Chat continuity.** Private checkpoints survive restarts independently of audit logging, and indexed original messages help recover older identifiers and conversation details. Long-term quality across repeated compactions remains under qualification.
 - **Governed Coding delivery.** Create a task branch, open a draft PR without an issue and select a Jira Pod for a run. Native commits, readiness after runs and stopped-run tool history are more reliable; protected integration still requires its checks.
@@ -251,7 +253,7 @@ Updating from 1.3.4 needs no action, and your tasks and Coding History carry ove
 
 Chat's local database upgrades automatically and retains original messages. Back up state before downgrading; older versions may refuse the upgraded database. Existing updater-bootstrap requirements for 1.2.6 and earlier remain in effect.
 
-## What's new in 1.3.2
+### What's new in 1.3.2
 
 - **Live feeds no longer stop on a long message.** Chat answers, task timelines and the other live feeds used to close when a single update was large. They now wait for your browser to catch up, and only a browser that reads nothing for 30 seconds is disconnected.
 - **Bigger code changes fit in one task.** The Coding Workbench accepts changes of up to 8 MiB per changeset and 64 MiB per run, and the model is told the same limits.
@@ -264,7 +266,7 @@ Updating from 1.3.0 or 1.3.1 needs no action, and your tasks and Coding History 
 
 An installation on 1.2.6 or earlier must run the verified updater bootstrap once before automatic updates. Back up local state and preserve private keys during that step; the [repair evidence](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/portable-updater-repair-4055.md) describes it.
 
-## What's new in 1.3.1
+### What's new in 1.3.1
 
 - **Long coding runs stay connected.** The task timeline keeps updating during a long run, reconnects on its own after a brief drop, and a quiet stretch while the model thinks no longer signs your browser window out.
 - **Clear reasons instead of bare failures.** A failed step in the timeline says why, for example which exit code a command returned. In Full access on macOS, when Keiko cannot prepare a project's dependencies for its isolated check, the model is pointed to the project's own checks and the Activity Log names the reason.
@@ -276,7 +278,7 @@ Updating from 1.2.7 or 1.3.0 needs no action, and your tasks and Coding History 
 
 An installation on 1.2.6 or earlier must run the verified updater bootstrap once before automatic updates. Back up local state and preserve private keys during that step; the [repair evidence](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/portable-updater-repair-4055.md) describes it.
 
-## What's new in 1.3.0
+### What's new in 1.3.0
 
 - **A stronger coding engine, still under your control.** On macOS the Coding Workbench now runs the original OpenCode 2.1.4 engine with its own tools for searching, reading, editing and running checks. Keiko's three modes — Ask for approval, Supervised workspace and Full access — still decide what it may do, and models are reached only through your configured gateway.
 - **Work the way you think.** Plan first or build right away, undo the latest turn, queue follow-up messages, and read formulas and diagrams directly in the task timeline.
@@ -285,7 +287,7 @@ An installation on 1.2.6 or earlier must run the verified updater bootstrap once
 
 Your tasks and Coding History carry over unchanged; the first new run of an earlier task starts a fresh engine session with that task's history as context. The macOS desktop packages and npm installations include the new engine. On Linux the Workbench keeps Keiko's own coding tools, and Windows Coding remains unavailable (see Honest limits).
 
-## What's new in 1.2.6
+### What's new in 1.2.6
 
 - **Portable updates on macOS.** Application lifecycle and update restart no longer depend on Apple Developer membership or Endpoint Security activation. Keiko release signatures continue to authenticate update artifacts.
 - **Consecutive updates and workspace continuity.** Native cleanup finishes before startup reports ready, completed sessions release their ownership, and restart retains the selected workspace and existing state. This patch adds no database schema migration.
@@ -297,7 +299,7 @@ distinguishes local bootstrap and fixture qualification from the live public-rel
 which remains pending deployment. Installed Windows and Linux cross-version qualification is not
 claimed by the macOS repair.
 
-## What's new in 1.2.5
+### What's new in 1.2.5
 
 - **Chat and connected Files.** Source transitions hold or cancel generation until the selected scope is acknowledged. Reconnection and shared conversation creation preserve request ownership and avoid replaying accepted sends.
 - **Browser access and private drafts.** Approve another browser explicitly, optionally remember its access with expiration, and revoke it through the existing session controls. Draft acknowledgements remain bound to their originating conversation and revision.
@@ -313,7 +315,7 @@ The local UI store advances from V44 to V46 for browser approvals and shared Cha
 Back up local state before upgrading; older binaries cannot read the newer schema. Existing manual
 update eligibility remains unchanged.
 
-## What's new in 1.2.4
+### What's new in 1.2.4
 
 - **Slow-gateway resilience.** Chat waits through extended response-start silence within bounded gateway deadlines, preserves unchanged drafts after cancellation and avoids duplicate conversations during model-catalog refresh.
 - **Clearer connected sources.** The compact Sources header follows acknowledged Files navigation without OK or Keep folder confirmations. Completed conversation history remains intact. A source snapshot invalidated while a window loads is refreshed before that window becomes ready.
@@ -327,7 +329,7 @@ multi-source compaction qualification and repeated generated-test quality remain
 [follow-up #4040](https://github.com/oscharko-dev/Keiko/issues/4040). This release does not claim
 complete Gemma qualification.
 
-## What's new in 1.2.3
+### What's new in 1.2.3
 
 - **Reliable dictation through LiteLLM.** Browser recordings are normalized to mono PCM16 WAV for compatible Whisper deployments. Click the microphone to record, follow the subtle input waveform, and click the same control to stop. The transcript is inserted directly into your editable draft; it is never sent automatically.
 - **Skills and drafts that recover correctly.** The Skills dialog refreshes when the normal launcher session becomes available. Private Chat drafts survive reload and restart; simultaneous edits require an explicit choice. Deleted selected skills stop the turn rather than silently sending without the chosen instructions.
@@ -335,7 +337,7 @@ complete Gemma qualification.
 
 The local UI store advances to schema V44 for private drafts. Keep a backup before changing versions; older binaries cannot read the newer schema. Existing manual-update eligibility and platform qualification limits remain unchanged.
 
-## Previous additions in 1.2.2
+### Previous additions in 1.2.2
 
 - **Private skills in Chat.** Open **Skills** beside the Composer, upload a Markdown file and select it for that chat. The active skill is visible beside the context meter. Preview, replace, download or delete a skill in the same dialog; uploading alone does not activate it.
 - **Instructions that survive compaction.** The complete selected revision counts toward the context budget and remains intact when conversation history is summarized. If it cannot fit or its revision is unavailable, Chat explains the correction instead of silently dropping it.
@@ -343,7 +345,7 @@ The local UI store advances to schema V44 for private drafts. Keep a backup befo
 
 See the [private Chat skills guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/prompt-enhancer/user-guide.md#private-markdown-skills-in-chat) for import limits, selection, privacy and context handling. OpenCode/Coding Workbench skill integration is separate work; this release adds skills to Keiko Chat.
 
-## Previous improvements in 1.2.1
+### Previous improvements in 1.2.1
 
 - **More relevant source evidence.** Connected-folder questions retain named files and relevant implementation bodies more reliably within the existing read, token and time budgets. Physical source ranges and the evidence actually sent to the model stay aligned.
 - **Reliable startup and edits.** Configured gateways and selected models survive normal project startup, readiness refreshes automatically, and governed file edits preserve ordinary text exactly. Coding completion requires fresh verification after the final edit.
@@ -351,7 +353,7 @@ See the [private Chat skills guide](https://github.com/oscharko-dev/Keiko/blob/d
 
 The original long-context Gemma question still fails complete answer and validated-citation qualification even when the relevant implementation is present in the model's evidence. This release improves source selection and reliability; it does not establish complete Gemma qualification or standalone OpenCode parity. Existing Windows Coding and manual-update limitations above remain in force.
 
-## What's in 1.2
+### What's in 1.2
 
 1.2 brings the integrated changes since 1.1.13 to everyday chat, connected folders and support:
 
@@ -363,7 +365,7 @@ The original long-context Gemma question still fails complete answer and validat
 
 See the [release notes and changelog](https://github.com/oscharko-dev/Keiko/releases) for the full change list, compatibility guidance and release-specific qualification limits.
 
-## What's in 1.1
+### What's in 1.1
 
 1.1 folds every reviewed customer-facing change since 1.0.5 into one minor bump. The published surface is unchanged from 1.0 — nothing was added, removed or renamed — so `1.x` remains the supported line under the same promise.
 
@@ -373,7 +375,7 @@ See the [release notes and changelog](https://github.com/oscharko-dev/Keiko/rele
 - The stable-release workflow gained an owner-authorized button and automatic publication after its prerequisites pass. The current workflow requires the chosen version and reviewed release metadata to land through a protected pull request before that button is pressed; it does not prepare a version bump itself.
 - Chat and workbench polish: the Chat History **New** button no longer flashes enabled during load, and the workbench composer chip row is removed.
 
-## What's in 1.0
+### What's in 1.0
 
 1.0 is the first stable major. The published surface is unchanged from 0.3.17 — nothing was added, removed or renamed — so what changes is the promise around it: **`1.x` is the supported line, and a breaking change to it requires a new major release.**
 
