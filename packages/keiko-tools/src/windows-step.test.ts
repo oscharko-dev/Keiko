@@ -58,7 +58,7 @@ function refused(code: number): Buffer {
   return response(3, payload);
 }
 
-const LAUNCHED = response(1, Buffer.alloc(8));
+const LAUNCHED = response(1, Buffer.alloc(16));
 
 const TRUSTED_WINDOWS = {
   env: { SystemRoot: String.raw`C:\Windows` },
@@ -486,9 +486,9 @@ describe("WindowsStepResponses", () => {
     const bytes = Buffer.concat([LAUNCHED, reaped(3, 0)]);
     responses.feed(bytes.subarray(0, 5));
     expect(responses.answer()).toEqual({ kind: "pending" });
-    responses.feed(bytes.subarray(5, 21));
+    responses.feed(bytes.subarray(5, 29));
     expect(responses.answer()).toEqual({ kind: "launched" });
-    responses.feed(bytes.subarray(21));
+    responses.feed(bytes.subarray(29));
     expect(responses.answer()).toEqual({ kind: "reaped", exitCode: 3, activeProcesses: 0 });
   });
 
@@ -504,6 +504,23 @@ describe("WindowsStepResponses", () => {
     header.writeUInt32LE(65, 8);
     oversized.feed(header);
     expect(oversized.answer()).toEqual({ kind: "malformed" });
+  });
+
+  it("rejects an empty-job claim without a valid lifetime and terminal boundary", () => {
+    const wrongVersion = Buffer.from(LAUNCHED);
+    wrongVersion.writeUInt16LE(2, 4);
+    for (const frames of [
+      [reaped(0)],
+      [wrongVersion, reaped(0)],
+      [LAUNCHED, reaped(0, 1)],
+      [LAUNCHED, reaped(0), Buffer.alloc(1)],
+    ]) {
+      const responses = new WindowsStepResponses();
+      frames.forEach((frame) => {
+        responses.feed(frame);
+      });
+      expect(responses.answer()).toEqual({ kind: "malformed" });
+    }
   });
 });
 
@@ -638,6 +655,19 @@ function input(signal: AbortSignal): Parameters<typeof runCommand>[0] {
   return { command: "node", args: ["-e", "x"], cwd: undefined, timeoutMs: undefined, signal };
 }
 
+function preparedSupervisor(h: Harness): WindowsStepSupervisor {
+  const supervisor = h.deps.windowsStepSupervisor;
+  if (supervisor === undefined) throw new Error("missing supervisor fixture");
+  return {
+    ...supervisor,
+    prepare: () =>
+      Promise.resolve({
+        acquire: supervisor.acquire,
+        discard: (): Promise<void> => Promise.resolve(),
+      }),
+  };
+}
+
 async function settled(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
 }
@@ -761,54 +791,207 @@ describe("runCommand with the patched step Node.js (#4492)", () => {
 });
 
 describe("runCommand on the windows-appcontainer backend (#4496)", () => {
-  it("spends the Windows step wall-time while supervisor custody is pending", async () => {
+  it.each(["async", "sync"] as const)(
+    "keeps an in-budget %s step proof while the Windows supervisor still owns cleanup",
+    async (mode) => {
+      vi.useFakeTimers();
+      const h = harness();
+      const supervisor = h.deps.windowsStepSupervisor;
+      if (supervisor === undefined) throw new Error("missing supervisor fixture");
+      const abort = new AbortController();
+      const onTerminated = vi.fn();
+      const result = runCommand(
+        { ...input(abort.signal), timeoutMs: 40, onTerminated },
+        {
+          ...h.deps,
+          windowsStepSupervisor: mode === "async" ? preparedSupervisor(h) : supervisor,
+        },
+      ).catch((error: unknown) => error);
+      try {
+        await vi.advanceTimersByTimeAsync(30);
+        answers(h.child).write(Buffer.concat([LAUNCHED, reaped(3)]));
+        const written = h.written().length;
+        await vi.advanceTimersByTimeAsync(15);
+        expect(h.written()).toHaveLength(written);
+        expect(onTerminated).not.toHaveBeenCalled();
+        expect(h.released()).toBe(0);
+        abort.abort();
+        h.child.emit("close", 0, null);
+        expect(await result).toMatchObject({ exitCode: 3, timedOut: false });
+        expect(h.released()).toBe(1);
+      } finally {
+        abort.abort();
+        h.child.emit("close", 0, null);
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("bounds stalled supervisor cleanup separately and returns the proven step exit", async () => {
     vi.useFakeTimers();
     const h = harness();
-    const supervisor = h.deps.windowsStepSupervisor;
-    if (supervisor === undefined) throw new Error("missing supervisor fixture");
     const abort = new AbortController();
-    let armed: AbortSignal | undefined;
-    let discarded = 0;
-    const copy = {
-      acquire: supervisor.acquire,
-      discard: (): Promise<void> => {
-        discarded++;
-        return Promise.resolve();
+    const onTerminated = vi.fn();
+    const result = runCommand(
+      { ...input(abort.signal), timeoutMs: 40, onTerminated },
+      {
+        ...h.deps,
+        windowsStepSupervisor: preparedSupervisor(h),
       },
-    };
-    let finish!: (prepared: typeof copy) => void;
-    const pending = new Promise<typeof copy>((resolve) => {
-      finish = resolve;
-    });
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(30);
+      answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(onTerminated).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onTerminated).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          reason: "supervisor-cleanup",
+          windowsTreeKill: "succeeded",
+        }),
+      );
+      expect(h.released()).toBe(0);
+      h.child.emit("close", null, "SIGTERM");
+      await expect(result).resolves.toMatchObject({ exitCode: 0, signal: null, timedOut: false });
+      expect(h.treeKills()).toBe(1);
+      expect(h.released()).toBe(1);
+    } finally {
+      abort.abort();
+      h.child.emit("close", 0, null);
+      await result.catch(() => undefined);
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not promote a proof received after the Windows step's deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let now = 0;
+    const clock = vi.spyOn(globalThis.performance, "now").mockImplementation(() => now);
+    const h = harness();
+    const abort = new AbortController();
     const result = runCommand(
       { ...input(abort.signal), timeoutMs: 40 },
       {
         ...h.deps,
-        windowsStepSupervisor: {
-          ...supervisor,
-          prepare: (signal) => {
-            armed = signal;
-            return pending;
-          },
-        },
+        windowsStepSupervisor: preparedSupervisor(h),
       },
     ).catch((error: unknown) => error);
     try {
-      await vi.advanceTimersByTimeAsync(40);
-      expect(armed?.aborted).toBe(true);
-      expect(abort.signal.aborted).toBe(false);
-      finish(copy);
-      const error = await result;
-      expect(error).toBeInstanceOf(CommandTimeoutError);
-      expect(error).toMatchObject({ timeoutMs: 40 });
-      expect(h.spawned).toEqual([]);
-      expect(discarded).toBe(1);
+      await settled();
+      now = 41;
+      answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
+      h.child.emit("close", 0, null);
+      expect(await result).toBeInstanceOf(CommandTimeoutError);
+      expect(h.released()).toBe(1);
     } finally {
       abort.abort();
-      finish(copy);
+      h.child.emit("close", 0, null);
+      clock.mockRestore();
       vi.useRealTimers();
     }
   });
+
+  it("keeps the fixed metadata probe's work timer separate from its bounded Windows custody", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const supervisor = preparedSupervisor(h);
+    const prepare = supervisor.prepare;
+    if (prepare === undefined) throw new Error("missing preparation");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const abort = new AbortController();
+    const result = runCommand(
+      { ...input(abort.signal), timeoutMs: 15 },
+      {
+        ...h.deps,
+        windowsStepPreparationTimeoutMs: 100,
+        windowsStepSupervisor: {
+          ...supervisor,
+          prepare: async (signal) => {
+            await pending;
+            return prepare(signal);
+          },
+        },
+      },
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(74);
+      expect(h.spawned).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      finish();
+      await vi.advanceTimersByTimeAsync(14);
+      expect(h.spawned).toHaveLength(1);
+      answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
+      await vi.advanceTimersByTimeAsync(20);
+      h.child.emit("close", 0, null);
+      await expect(result).resolves.toMatchObject({ exitCode: 0, timedOut: false });
+    } finally {
+      abort.abort();
+      finish();
+      h.child.emit("close", 0, null);
+      await result.catch(() => undefined);
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([undefined, 80])(
+    "ends pending Windows supervisor custody within its active limit (%s)",
+    async (preparationLimit) => {
+      vi.useFakeTimers();
+      const h = harness();
+      const supervisor = h.deps.windowsStepSupervisor;
+      if (supervisor === undefined) throw new Error("missing supervisor fixture");
+      const abort = new AbortController();
+      let armed: AbortSignal | undefined;
+      let discarded = 0;
+      const copy = {
+        acquire: supervisor.acquire,
+        discard: (): Promise<void> => {
+          discarded++;
+          return Promise.resolve();
+        },
+      };
+      let finish!: (prepared: typeof copy) => void;
+      const pending = new Promise<typeof copy>((resolve) => {
+        finish = resolve;
+      });
+      const result = runCommand(
+        { ...input(abort.signal), timeoutMs: 40 },
+        {
+          ...h.deps,
+          windowsStepPreparationTimeoutMs: preparationLimit,
+          windowsStepSupervisor: {
+            ...supervisor,
+            prepare: (signal) => {
+              armed = signal;
+              return pending;
+            },
+          },
+        },
+      ).catch((error: unknown) => error);
+      try {
+        const activeLimit = preparationLimit ?? 40;
+        await vi.advanceTimersByTimeAsync(activeLimit - 1);
+        expect(armed?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(armed?.aborted).toBe(true);
+        expect(abort.signal.aborted).toBe(false);
+        finish(copy);
+        const error = await result;
+        expect(error).toBeInstanceOf(CommandTimeoutError);
+        expect(error).toMatchObject({ timeoutMs: activeLimit });
+        expect(h.spawned).toEqual([]);
+        expect(discarded).toBe(1);
+      } finally {
+        abort.abort();
+        finish(copy);
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("keeps a Windows step unspawned while custody waits and releases a late cancelled copy", async () => {
     const h = harness();

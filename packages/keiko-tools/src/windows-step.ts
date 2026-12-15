@@ -403,17 +403,18 @@ export type WindowsStepAnswer =
 
 const RESPONSE_HEADER = 12;
 
-/** Accumulates KRS1 frames; the last complete one decides. */
+/** Reads the confined step's KRS1 launch and terminal proof in order. */
 export class WindowsStepResponses {
   private pending: Buffer = Buffer.alloc(0);
   private current: WindowsStepAnswer = { kind: "pending" };
   private started = false;
 
   public feed(chunk: Buffer): void {
+    if (this.current.kind === "malformed") return;
     this.pending = Buffer.concat([this.pending, chunk]);
-    while (this.current.kind !== "malformed" && this.pending.length >= RESPONSE_HEADER) {
+    while (this.pending.length >= RESPONSE_HEADER && !this.terminal()) {
       const length = this.pending.readUInt32LE(8);
-      if (this.pending.subarray(0, 4).toString("ascii") !== "KRS1" || length > 64) {
+      if (!validResponseHeader(this.pending, length)) {
         this.current = { kind: "malformed" };
         return;
       }
@@ -421,10 +422,16 @@ export class WindowsStepResponses {
       this.current = decodeAnswer(
         this.pending.readUInt16LE(6),
         this.pending.subarray(RESPONSE_HEADER, RESPONSE_HEADER + length),
+        this.started,
       );
       if (this.current.kind === "launched") this.started = true;
       this.pending = this.pending.subarray(RESPONSE_HEADER + length);
     }
+    if (this.terminal() && this.pending.length > 0) this.current = { kind: "malformed" };
+  }
+
+  private terminal(): boolean {
+    return this.current.kind !== "pending" && this.current.kind !== "launched";
   }
 
   public answer(): WindowsStepAnswer {
@@ -437,9 +444,17 @@ export class WindowsStepResponses {
   }
 }
 
-function decodeAnswer(kind: number, payload: Buffer): WindowsStepAnswer {
-  if (kind === 1) return { kind: "launched" };
-  if (kind === 2 && payload.length === 8) {
+function validResponseHeader(header: Buffer, length: number): boolean {
+  return (
+    header.subarray(0, 4).toString("ascii") === "KRS1" &&
+    header.readUInt16LE(4) === 1 &&
+    length <= 16
+  );
+}
+
+function decodeAnswer(kind: number, payload: Buffer, launched: boolean): WindowsStepAnswer {
+  if (kind === 1 && payload.length === 16 && !launched) return { kind: "launched" };
+  if (kind === 2 && launched && payload.length === 8 && payload.readUInt32LE(4) === 0) {
     return {
       kind: "reaped",
       exitCode: payload.readUInt32LE(0),

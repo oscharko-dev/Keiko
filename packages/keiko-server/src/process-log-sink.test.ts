@@ -174,6 +174,18 @@ describe("logCommandTermination", () => {
     expect(Object.hasOwn(extra, "escalation")).toBe(false);
   });
 
+  it("reports post-reap supervisor cleanup without a command timeout reason", () => {
+    expect(
+      write({ reason: "supervisor-cleanup", childPid: 4242, windowsTreeKill: "not-attempted" }),
+    ).toEqual({
+      reason: "supervisor-cleanup",
+      childPid: 4242,
+      windowsTreeKill: "not-attempted",
+      completeness: "complete",
+      loss: "none",
+    });
+  });
+
   it("carries the escalation's own disposition on the escalation line", () => {
     const extra = write({
       reason: "timeout",
