@@ -35,7 +35,10 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
-import { realBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of a governed continuation into a new managed workspace (#3903 AC4, #3902
@@ -325,7 +328,9 @@ async function withRuntime(
   const launched = launch(world, workspace, stateRoot);
   try {
     const endpoint = await childEndpoint(launched.child);
-    await body(createOpenCodeV2HttpClient({ endpoint, password: launched.password }));
+    const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+    await assertRealBinaryOpenCodeIdentity(client);
+    await body(client);
   } finally {
     await stopChild(launched.child);
   }
