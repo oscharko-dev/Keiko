@@ -31,6 +31,7 @@ import {
   streamingResponseFromNode,
 } from "./http.js";
 import { unloggedGatewayFetch } from "./__fixtures__/unloggedGatewayFetch.js";
+import { SendHeldError } from "./gateway-physical-send.js";
 import { requestOpenAIEmbedding } from "./openai-embedding-adapter.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import {
@@ -998,6 +999,46 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
       },
     });
     expect(events).toEqual(["started", "body", "fetch"]);
+  });
+
+  it("preserves a connected send's refusal and closes the socket without dispatching", async () => {
+    const refusal = new SendHeldError();
+    const received = vi.fn();
+    const origin = createHttpServer(received);
+    const peerClosed = new Promise<void>((resolve) => {
+      origin.once("connection", (peer) => {
+        peer.once("close", () => {
+          resolve();
+        });
+      });
+    });
+    const log: ModelGatewayLogEvent[] = [];
+    try {
+      const port = await listen(origin);
+      await expect(
+        unloggedGatewayFetch(`http://127.0.0.1:${String(port)}/attempt-body`, {
+          method: "POST",
+          prepareHeaders: () => new Headers(),
+          prepareAttemptBody: () => {
+            throw refusal;
+          },
+          timeoutMs: 2_000,
+          logContext: { correlationId: "connected-send-held" },
+          log: {
+            write: (event): void => {
+              log.push(event);
+            },
+          },
+        }),
+      ).rejects.toBe(refusal);
+      await peerClosed;
+      expect(received).not.toHaveBeenCalled();
+      expect(log.filter((event) => event.op === "http.gateway.fetch.failed")).toMatchObject([
+        { correlationId: "connected-send-held", errorKind: "cancelled" },
+      ]);
+    } finally {
+      await close(origin);
+    }
   });
 
   it.each(["static-body", "one-use-body", "missing-headers"] as const)(

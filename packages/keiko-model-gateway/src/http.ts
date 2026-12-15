@@ -317,7 +317,7 @@ async function prepareNodeWire(
 function endConnectedRequest(
   req: ClientRequest,
   init: PreparedRequestInit,
-  reject: (error: unknown) => void,
+  reject: Parameters<ConstructorParameters<PromiseConstructor>[0]>[1],
   transformHeaders: TransformWireHeaders | undefined,
 ): void {
   try {
