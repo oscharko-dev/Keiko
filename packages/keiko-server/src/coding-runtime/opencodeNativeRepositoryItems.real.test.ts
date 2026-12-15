@@ -1,3 +1,4 @@
+import type { CodingRunLiveness } from "./codingRunLiveness.js";
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -83,6 +84,7 @@ const NEVER_PAUSED: McpRelayPauseEntry = () => ({
   waitSend: () => Promise.resolve("resumed"),
   heldMs: () => 0,
   holdsNow: () => false,
+  whileUnread: (_request, waits) => waits(),
   release: () => undefined,
 });
 
@@ -1934,10 +1936,10 @@ async function startRelayListener(
       {
         relay,
         enterPause: NEVER_PAUSED,
-        watchRun: () => ({
-          admits: () => true,
+        watchRun: (): CodingRunLiveness => ({
+          admits: (): boolean => true,
           signal: new AbortController().signal,
-          release: () => undefined,
+          release: (): void => undefined,
         }),
         upstream: (url, init) =>
           fetch(url, {

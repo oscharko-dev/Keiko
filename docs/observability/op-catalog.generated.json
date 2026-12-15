@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "11b33e8251d20aca70b7f765a12ee50882d74e23e13bcb0af555c3f84e09835c",
+    "catalogDigest": "657a52e143f0829e53202e10c3473055023c806393f95df883db005655d98329",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -15940,8 +15940,8 @@
         "failureClasses": ["coding-runtime-pause-hold"],
         "proofIds": ["coding-runtime.pause-hold.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:163",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:472"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:169",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:475"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22238,7 +22238,7 @@
         "proofIds": ["coding-sidecar.gateway.request-validated.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:427",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6828"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6847"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22379,7 +22379,7 @@
         "proofIds": ["coding-sidecar.gateway.skill-attached.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:477",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6761"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6780"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144936,7 +144936,7 @@
     {
       "op": "coding-runtime.pause-hold",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:166",
+      "site": "packages/keiko-server/src/coding-runtime/codingRunPauseHold.ts:172",
       "package": "keiko-server"
     },
     {

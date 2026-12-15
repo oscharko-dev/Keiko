@@ -1,3 +1,4 @@
+import type { CodingRunLiveness } from "./codingRunLiveness.js";
 import {
   CODING_KNOWLEDGE_SERVER_NAME,
   codingKnowledgeServerDefinition,
@@ -144,6 +145,7 @@ const NEVER_PAUSED: McpRelayPauseEntry = () => ({
   waitSend: () => Promise.resolve("resumed"),
   heldMs: () => 0,
   holdsNow: () => false,
+  whileUnread: (_request, waits) => waits(),
   release: () => undefined,
 });
 
@@ -4149,10 +4151,10 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
             relay,
             upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
             enterPause: NEVER_PAUSED,
-            watchRun: () => ({
-              admits: () => true,
+            watchRun: (): CodingRunLiveness => ({
+              admits: (): boolean => true,
               signal: new AbortController().signal,
-              release: () => undefined,
+              release: (): void => undefined,
             }),
             activityLog: undefined,
             correlationId: "relay-fixture",
@@ -4242,10 +4244,10 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
             relay,
             upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
             enterPause: NEVER_PAUSED,
-            watchRun: () => ({
-              admits: () => true,
+            watchRun: (): CodingRunLiveness => ({
+              admits: (): boolean => true,
               signal: new AbortController().signal,
-              release: () => undefined,
+              release: (): void => undefined,
             }),
             activityLog: undefined,
             correlationId: "relay-fixture",
