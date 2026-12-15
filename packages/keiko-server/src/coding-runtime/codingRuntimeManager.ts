@@ -139,6 +139,7 @@ export type CodingRuntimeFailureCode =
   // #3565: launch-resolution refusals that used to be bare Errors (see launchFailure.ts).
   | "host-unavailable"
   | "model-unavailable"
+  | "mcp-server-unavailable"
   | "repository-unavailable"
   | "workspace-unqualified"
   // #4068: a confined Windows run outside a Keiko-managed worktree, or one on another volume.
@@ -2582,10 +2583,7 @@ async function prepareOpenCodeLaunch(
       signal: request.signal,
       timeoutMs: request.startTimeoutMs,
     });
-    if (!result.ok)
-      return result.reason === OPENCODE_PREPARE_RELAY_CAPACITY
-        ? failure("host-unavailable", true)
-        : failure("protocol-schema-mismatch", false);
+    if (!result.ok) return openCodePrepareFailure(result.reason);
     return {
       ok: true,
       env: mergePreparedOpenCodeEnv(env, result.env),
@@ -2594,6 +2592,12 @@ async function prepareOpenCodeLaunch(
   } catch {
     return failure(request.signal?.aborted === true ? "start-aborted" : "start-timeout", true);
   }
+}
+
+function openCodePrepareFailure(reason: string): FailureResult {
+  if (reason === OPENCODE_PREPARE_RELAY_CAPACITY) return failure("host-unavailable", true);
+  if (reason === "mcp-server-unavailable") return failure(reason, false);
+  return failure("protocol-schema-mismatch", false);
 }
 
 function mergePreparedOpenCodeEnv(
@@ -2691,6 +2695,7 @@ const OPEN_CODE_HANDSHAKE_PHASES: ReadonlySet<string> = new Set([
   "unauthenticated-health",
   "openapi-digest",
   "policy-plugin",
+  "mcp-readiness",
   "gateway-challenge",
   "tool-facade-challenge",
   "sse-history-reconciliation",
@@ -2706,6 +2711,7 @@ function openCodeHandshakeFailureCode(reason: string): CodingRuntimeFailureCode 
   if (reason === "authenticated-health-version") return "runtime-version-mismatch";
   // The governing plugin is not active: the runtime would run ungoverned, so it never readies.
   if (reason === "policy-plugin") return "runtime-profile-open";
+  if (reason === "mcp-readiness") return "mcp-server-unavailable";
   return reason === "gateway-challenge" ? "gateway-challenge-failed" : "protocol-schema-mismatch";
 }
 

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
+import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
 import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -507,7 +508,10 @@ interface OpenCodeRuntimeCompositionModule {
     readonly onQuestionObserved?: (identity: string) => void;
     /** The run id under which each delivered tool result's model-facing rendering is recorded. */
     readonly toolResultCorrelationId?: string;
+    readonly mappedMcp?: boolean | undefined;
     readonly gatewayReadiness: {
+      readonly bindMappedMcpTools?:
+        ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
       readonly waitForObservedRequest: (runId: string, signal: AbortSignal) => Promise<boolean>;
       readonly verifyObserved: (runId: string) => void;
       readonly clear: (runId: string, preserveVerification?: boolean) => void;
@@ -842,6 +846,9 @@ interface StartBridgeControl {
   readonly remoteSkills?: RemoteSkillsPort;
   /** The operator's MCP registry and the issuer validation of its OAuth servers (#3903 AC3). */
   readonly mcpServers?: () => readonly McpServerDefinition[];
+  readonly mappedMcp?: boolean | undefined;
+  readonly bindMappedMcpTools?:
+    ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
   /** The managed MCP relay and the servers the human chose for the run (a Jira Pod). */
   readonly mcpRelay?: NonNullable<OpenCodeRuntimeCompositionInput["mcpRelay"]>;
@@ -881,6 +888,8 @@ interface StartBridgeControl {
   readonly mode?: "governed-assist" | "supervised-coding" | "autonomous-delivery";
   /** The gateway route refused the readiness challenge's model request (#3603). */
   readonly gatewayRefused?: boolean;
+  readonly challengeRegistry?: ReturnType<typeof createOpenCodeGatewayReadinessRegistry>;
+  readonly onGatewayChallenge?: () => void;
   /** The runtime answers the readiness challenge's prompt with this HTTP status (#4068). */
   readonly readinessPromptStatus?: number;
   /** Native session continuity (S02/S03, #3904): the shared service and what the runtime holds. */
@@ -1228,6 +1237,7 @@ function optionalJiraPreflight(control: StartBridgeControl | undefined): {
 }
 
 function optionalMcp(control: StartBridgeControl | undefined): {
+  readonly mappedMcp?: boolean | undefined;
   readonly mcpServers?: () => readonly McpServerDefinition[];
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
   readonly mcpRelay?: NonNullable<OpenCodeRuntimeCompositionInput["mcpRelay"]>;
@@ -1235,6 +1245,7 @@ function optionalMcp(control: StartBridgeControl | undefined): {
 } {
   return {
     ...(control?.mcpServers === undefined ? {} : { mcpServers: control.mcpServers }),
+    mappedMcp: control?.mappedMcp,
     ...(control?.mcpOAuthIssuer === undefined ? {} : { mcpOAuthIssuer: control.mcpOAuthIssuer }),
     ...(control?.mcpRelay === undefined ? {} : { mcpRelay: control.mcpRelay }),
     ...(control?.mcpGrantedServers === undefined
@@ -1486,6 +1497,22 @@ function fixtureInheritedEnvAllowlist(control: StartBridgeControl | undefined): 
   return Object.keys(control?.processEnv ?? {});
 }
 
+function fixtureGatewayReadiness(
+  control: StartBridgeControl | undefined,
+): Parameters<
+  OpenCodeRuntimeCompositionModule["createOpenCodeRuntimeComposition"]
+>[0]["gatewayReadiness"] {
+  return (
+    control?.challengeRegistry ?? {
+      bindMappedMcpTools: control?.bindMappedMcpTools,
+      waitForObservedRequest: (): Promise<boolean> =>
+        Promise.resolve(control?.gatewayRefused !== true),
+      verifyObserved: (): void => undefined,
+      clear: (): void => undefined,
+    }
+  );
+}
+
 async function startBridgeFixture(
   facade: CodingToolFacade,
   toolBridge: { readonly requestDeadlineMs: number; readonly maxInFlight: number } = {
@@ -1657,6 +1684,7 @@ async function startBridgeFixture(
         if (control?.readinessPromptStatus !== undefined)
           return Promise.resolve(new Response(null, { status: control.readinessPromptStatus }));
         readinessChallengePhase = "prompt-pending";
+        control?.onGatewayChallenge?.();
       } else if (typeof init?.body === "string" && control?.runControl !== undefined) {
         return storedTurnPrompt(control.runControl, path, init.body);
       }
@@ -1797,12 +1825,7 @@ async function startBridgeFixture(
     ...optionalRuntimeEvents(control),
     ...optionalSpawnGuard(control),
     ...optionalSessionContinuity(control),
-    gatewayReadiness: {
-      waitForObservedRequest: (): Promise<boolean> =>
-        Promise.resolve(control?.gatewayRefused !== true),
-      verifyObserved: (): void => undefined,
-      clear: (): void => undefined,
-    },
+    gatewayReadiness: fixtureGatewayReadiness(control),
     fetch,
     supervisor,
     authorityLifecycle: {
@@ -3587,6 +3610,121 @@ describe("private OpenCode run control", () => {
           ),
         );
     }
+
+    it("reaps a mapped Start before model readiness when its selected server cannot connect", async () => {
+      const relay = createMcpCredentialRelay();
+      const names = vi.fn<(runId: string, aliases: readonly (readonly string[])[]) => void>();
+      const onRelease = vi.fn<(runId: string) => void>();
+      const onTreeSignal = vi.fn<() => void>();
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facade, undefined, {
+        readToolProfile: () => "direct",
+        mappedMcp: true,
+        bindMappedMcpTools: names,
+        pluginEntries: (launch) => [
+          ...fixturePlugins(launch),
+          {
+            id: "keiko.governed-tools",
+            source: {
+              type: "local",
+              path: join(
+                launch?.env.OPENCODE_CONFIG_DIR ?? "",
+                "plugins",
+                "keiko_governed_tools.ts",
+              ),
+            },
+            features: { server: true },
+            state: { status: "active" },
+          },
+        ],
+        runControl: {
+          promptBodies: [],
+          abortSessions: [],
+          statusResponses: [{}, {}],
+          mcpStatus: () => [mcpEntry("docs", "failed")],
+        },
+        mcpServers: () => [DOCS_SERVER],
+        mcpRelay: {
+          relay,
+          origin: "http://127.0.0.1:1984",
+          secrets: {},
+          managed: {
+            generation: () => new AbortController().signal,
+            serve: () => Promise.reject(new Error("synthetic transport offline")),
+          },
+        },
+        activityLog,
+        onRelease,
+        onTreeSignal,
+        expectedStart: { ok: false, failureCode: "mcp-server-unavailable", retryable: false },
+      });
+      try {
+        expect(names).toHaveBeenCalledExactlyOnceWith(FIXTURE_RUN_ID, [["docs_search"]]);
+        expect(onTreeSignal).toHaveBeenCalledOnce();
+        expect(onRelease).toHaveBeenCalledExactlyOnceWith(FIXTURE_RUN_ID);
+        expect(readinessLines(activityLog)).toEqual([
+          expect.objectContaining({ outcome: "unavailable", serverCount: 1 }),
+        ]);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it("keeps the typed refusal when a connected mapped server omits its readiness alias", async () => {
+      const readiness = createOpenCodeGatewayReadinessRegistry("direct");
+      const modelOffer = [{ name: "docs_search", description: "", parameters: { type: "object" } }];
+      const onGatewayChallenge = vi.fn((): void => {
+        expect(readiness.mappedMcpReadiness?.(FIXTURE_RUN_ID, modelOffer)).toBe(false);
+        readiness.refuseChallenge(FIXTURE_RUN_ID);
+      });
+      const fixture = await startBridgeFixture(facade, undefined, {
+        readToolProfile: () => "direct",
+        mappedMcp: true,
+        challengeRegistry: readiness,
+        onGatewayChallenge,
+        pluginEntries: (launch) => [
+          ...fixturePlugins(launch),
+          {
+            id: "keiko.governed-tools",
+            source: {
+              type: "local",
+              path: join(
+                launch?.env.OPENCODE_CONFIG_DIR ?? "",
+                "plugins",
+                "keiko_governed_tools.ts",
+              ),
+            },
+            features: { server: true },
+            state: { status: "active" },
+          },
+        ],
+        runControl: {
+          promptBodies: [],
+          abortSessions: [],
+          statusResponses: [],
+          mcpStatus: () => [mcpEntry("docs", "connected"), mcpEntry("wiki", "connected")],
+        },
+        mcpServers: () => [DOCS_SERVER, { ...DOCS_SERVER, name: "wiki" }],
+        mcpRelay: {
+          relay: createMcpCredentialRelay(),
+          origin: "http://127.0.0.1:1984",
+          secrets: {},
+          managed: {
+            generation: () => new AbortController().signal,
+            serve: () => Promise.reject(new Error("synthetic transport stub")),
+          },
+        },
+        expectedStart: { ok: false, failureCode: "mcp-server-unavailable", retryable: false },
+      });
+      try {
+        expect(onGatewayChallenge).toHaveBeenCalledOnce();
+        expect(readiness.isVerified(FIXTURE_RUN_ID)).toBe(false);
+        expect(readiness.mappedMcpTools?.(FIXTURE_RUN_ID)).toBeUndefined();
+        expect(readiness.mappedMcpReadinessRejected?.(FIXTURE_RUN_ID)).toBe(false);
+      } finally {
+        await fixture.stop();
+      }
+    });
 
     it("accepts the first turn at once and posts its prompt once the server started", async () => {
       const status = { connected: false };

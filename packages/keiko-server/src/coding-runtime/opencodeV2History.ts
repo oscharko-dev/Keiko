@@ -63,12 +63,14 @@ const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_N
 /** The tool facts a history projection reads every tool row with. */
 interface HistoryTools {
   readonly profile: OpenCodeToolProfile;
+  readonly mappedMcpToolNames: ReadonlySet<string>;
   readonly memoryRecallRows: "managed" | "configured";
 }
 
-function historyToolAdmitted(name: string, profile: OpenCodeToolProfile): boolean {
-  if (profile === "native") return isAdmissibleOpenCodeToolName(name);
-  return HISTORY_TOOLS.has(name) || (profile === "code-mode" && name === "execute");
+function historyToolAdmitted(name: string, tools: HistoryTools): boolean {
+  if (tools.profile === "native") return isAdmissibleOpenCodeToolName(name);
+  if (HISTORY_TOOLS.has(name)) return true;
+  return tools.profile === "code-mode" ? name === "execute" : tools.mappedMcpToolNames.has(name);
 }
 const NATIVE_RETRY_FIELDS: ReadonlySet<string> = new Set(["attempt", "at", "error"]);
 
@@ -183,6 +185,7 @@ const NATIVE_QUESTION_OPERATION = defineActivityLogOperation({
 
 interface HistoryActivity {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  readonly mappedMcpToolNames?: Iterable<string> | undefined;
   /**
    * Whether a `keiko-memory_` tool row is Keiko's own recall (#4698 review): its row then shows the
    * closed status and the memory count only, never the recalled text, which the person reads through
@@ -702,7 +705,7 @@ function toolState(
   if (state === undefined) throw new Error("opencode-v2-tool-state-invalid");
   const { id, name } = toolIdentity(part);
   assertToolInput(part, state);
-  if (!historyToolAdmitted(name, tools.profile)) throw new Error("opencode-v2-tool-invalid");
+  if (!historyToolAdmitted(name, tools)) throw new Error("opencode-v2-tool-invalid");
   const exit = name === "shell" ? shellExitEvidence(state) : {};
   const displayState = displayToolState(name, state);
   // What the row shows beside its state: the command, the error, the output's ends and the origin
@@ -1965,6 +1968,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
   ) {
     this.tools = {
       profile: activity?.toolProfile ?? "direct",
+      mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
       memoryRecallRows: activity?.memoryRecallRows ?? "managed",
     };
     openCodeVisibleToolNames(this.tools.profile);

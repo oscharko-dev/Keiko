@@ -690,6 +690,14 @@ in the import enter the same encrypted custody. Import does not start a process,
 to the provider, connect a browser account or grant a tool permission. The registry size check uses
 the private writer's exact serialization and the registry reader's bound before staging secrets.
 
+The Windows mapped Coding profile admits configured MCP servers only when the person explicitly
+selects them for the run and the approved Windows gateway helper can serve their managed relay.
+A Settings connection must first save tool names and their risk classifications. The run freezes
+those definitions and starts only after every selected connection initialized and the authenticated
+readiness request offered a declared tool from every selected server. Unselected servers contribute
+no tools. A missing or failed selection refuses Start. Tools and writes use the existing managed
+relay, run-scoped permission policy and mutation journal.
+
 A native managed MCP write requires the owning run's recovery callback before dispatch. A lost,
 malformed or error result after invoking the write, including observed cancellation, synchronously
 revokes all MCP relay capabilities for that run and asks the existing authority lifecycle to revoke

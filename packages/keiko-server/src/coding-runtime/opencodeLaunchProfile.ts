@@ -156,6 +156,7 @@ export interface OpenCodeLaunchProfileInput {
    * configuration layer can add a server.
    */
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
+  readonly mappedMcpActions?: readonly string[] | undefined;
   /**
    * The native run's accepted external references (#3900 AC5, `opencodeNativeExternalRoots.ts`):
    * each gets an `external_directory` rule that hands the decision to the policy hook. Absent or
@@ -397,6 +398,7 @@ export function buildOpenCodeLaunchProfile(
       stateRoot: input.stateRoot,
       formatter,
       mcp: input.mcp,
+      mappedMcpActions: input.mappedMcpActions,
       externalReadRoots: input.externalReadRoots,
       formatterDocuments: input.formatterDocuments,
       agentModels: input.agentModels,
@@ -449,6 +451,7 @@ function launchEnvironment(
     // not touch.
     OPENCODE_DISABLE_PROJECT_CONFIG: "true",
     ...(input.toolProfile === "native" ||
+    input.mappedMcpActions !== undefined ||
     input.contextGeometry?.reasoningContinuation === "required-with-tools"
       ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(nativeServerOwnedBinding(configValue)) }
       : {}),
@@ -726,6 +729,7 @@ export interface OpenCodeNativeConfigOptions {
   readonly stateRoot?: string | undefined;
   readonly formatter?: OpenCodeNativeFormatterDisposition | undefined;
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
+  readonly mappedMcpActions?: readonly string[] | undefined;
   readonly externalReadRoots?: readonly string[] | undefined;
   readonly formatterDocuments?: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly agentModels?: OpenCodeAgentModelsInput | undefined;
@@ -756,7 +760,12 @@ export function createFixedOpenCodeV2Config(
       { disposition: formatter, documents: formatterDocuments },
       agentModels,
     );
-  return createGovernedOpenCodeV2Config(contextGeometry, unavailableOptionalTools, profile);
+  return createGovernedOpenCodeV2Config(
+    contextGeometry,
+    unavailableOptionalTools,
+    profile,
+    native.mappedMcpActions === undefined ? undefined : { mcp, actions: native.mappedMcpActions },
+  );
 }
 
 /**
@@ -786,6 +795,10 @@ function createGovernedOpenCodeV2Config(
   contextGeometry: OpenCodeContextGeometry,
   unavailableOptionalTools: ReadonlySet<OpenCodeOptionalToolName> | undefined,
   profile: Exclude<OpenCodeToolProfile, "native">,
+  mappedMcp?: {
+    readonly mcp: { readonly servers: Readonly<Record<string, unknown>> };
+    readonly actions: readonly string[];
+  },
 ): Readonly<Record<string, unknown>> {
   const unavailable = unavailableOptionalTools ?? new Set<OpenCodeOptionalToolName>();
   const permissions = [
@@ -795,11 +808,15 @@ function createGovernedOpenCodeV2Config(
     ...OPENCODE_TOOL_SOURCE_DEFINITIONS.filter(
       ({ name }) => !unavailable.has(name as OpenCodeOptionalToolName),
     ).map(({ name: action }) => ({ action, resource: "*", effect: "allow" })),
+    ...(mappedMcp?.actions ?? []).map((action) => ({ action, resource: "*", effect: "allow" })),
   ];
   return {
     update: "disable",
     share: "disabled",
     snapshots: false,
+    ...(mappedMcp === undefined
+      ? {}
+      : { mcp: { ...mappedMcp.mcp, timeout: OPENCODE_MCP_TIMEOUT } }),
     model: `${OPENCODE_RUNTIME_PROVIDER_ID}/${OPENCODE_RUNTIME_MODEL_ALIAS}`,
     default_agent: "build",
     providers: fixedOpenCodeV2Provider(contextGeometry, { image: false, pdf: false }),
@@ -956,7 +973,7 @@ function materializedConfiguration(
   input: OpenCodeLaunchProfileInput,
   config: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  if (input.toolProfile !== "native") return config;
+  if (input.toolProfile !== "native" && input.mappedMcpActions === undefined) return config;
   return Object.fromEntries(Object.entries(config).filter(([key]) => key !== "mcp"));
 }
 

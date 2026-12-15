@@ -150,7 +150,7 @@ const OVERSIZED_MESSAGE =
  * version needs this generator keyed by version first.
  */
 export function createGeneratedOpenCodeNativePolicyPlugin(
-  options: { readonly programReviewed?: boolean } = {},
+  options: { readonly programReviewed?: boolean; readonly mcpOnly?: boolean } = {},
 ): string {
   const programReviewed = options.programReviewed ?? true;
   return [
@@ -158,7 +158,7 @@ export function createGeneratedOpenCodeNativePolicyPlugin(
     ...mcpMutationSource(),
     ...facadeFetchSource(),
     ...policyEvaluationSource(),
-    ...pluginBodySource(),
+    ...pluginBodySource(options.mcpOnly === true),
   ].join("\n");
 }
 
@@ -370,19 +370,26 @@ function policyEvaluationSource(): readonly string[] {
   ];
 }
 
-function pluginBodySource(): readonly string[] {
-  return [
+function pluginBodySource(mcpOnly: boolean): readonly string[] {
+  const permissionHook = [
     "export default {",
     '  id: "keiko.native-policy",',
     "  async setup(ctx) {",
     '    await ctx.permission.hook("evaluate", async (event) => {',
     "      // An earlier hook's deny stands: this hook can only keep or narrow the configured effect.",
     '      if (event.effect === "deny") return;',
+    ...(mcpOnly ? ["      if (!isMcpTool(event.action)) return;"] : []),
     "      const decision = await evaluate(event);",
     "      event.effect = decision.effect;",
     "      if (decision.effect === 'allow') bindGitHubNativeCall(event);",
     "      if (decision.message !== undefined) event.message = decision.message;",
     "    });",
+  ];
+  return [...permissionHook, ...(mcpOnly ? [] : nativeEffectHooksSource()), "  },", "};"];
+}
+
+function nativeEffectHooksSource(): readonly string[] {
+  return [
     '    await ctx.shell.hook("create.before", (event) => {',
     "      for (const name of Object.keys(event.env ?? {})) {",
     '        if (ENV_DENYLIST.has(name) || name.startsWith("KEIKO_")) delete event.env[name];',
@@ -409,7 +416,5 @@ function pluginBodySource(): readonly string[] {
     '      const decision = await evaluate({ sessionID: event.sessionID, agent: event.agent, action: event.tool, resources, targetSessionID: managementTarget(event.tool, event.input), effect: "ask", source: { type: "tool", messageID: event.messageID, id: event.id } });',
     '      if (decision.effect !== "allow") throw new Error(decision.message ?? DENY_MESSAGE);',
     "    });",
-    "  },",
-    "};",
   ];
 }

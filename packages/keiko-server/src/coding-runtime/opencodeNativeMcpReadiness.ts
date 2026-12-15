@@ -13,8 +13,9 @@ import { OpenCodeV2HttpStatusError, type OpenCodeV2McpServer } from "./opencodeV
  * be missing from the first model call. Keiko reads the runtime's public MCP status
  * (`GET /api/mcp`) until no admitted server is pending. The runtime itself ends a server's start
  * at its own startup and listing bounds (`OPENCODE_MCP_TIMEOUT`), so the wait is bounded by those
- * alone: Keiko adds no shorter limit of its own, and Stop ends the wait at once. The wait never
- * fails the turn: a server the runtime gave up on is simply not offered. A status read that fails
+ * alone: Keiko adds no shorter limit of its own, and Stop ends the wait at once. With the native
+ * profile a failed server is not offered to the turn. Explicit mapped Windows selection instead
+ * requires every selected server to connect before Start succeeds. A status read that fails
  * for a moment (no connection, a 5xx, 408 or 429 answer) is read again within the same bound and
  * leaves the last known pending count standing (Codex review of #4681); only a runtime that answers
  * that it has no such status, or answers it malformed, ends the wait at once.
@@ -31,6 +32,8 @@ export interface OpenCodeMcpReadinessInput {
   /** The server names the run's binding admitted; the wait reads only these. */
   readonly servers: Iterable<string>;
   readonly listServers: (signal: AbortSignal) => Promise<readonly OpenCodeV2McpServer[]>;
+  /** A selected mapped server must connect before Start is acknowledged. */
+  readonly requireConnected?: boolean | undefined;
   readonly signal: AbortSignal;
   readonly activityLog: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
@@ -41,15 +44,25 @@ export interface OpenCodeMcpReadinessInput {
   readonly now?: (() => number) | undefined;
 }
 
-/** The admitted servers the runtime has not finished connecting (one not listed yet is pending). */
-function pendingServers(
+interface ServerReadiness {
+  readonly pending: number;
+  readonly unavailable: boolean;
+}
+
+function serverReadiness(
   admitted: readonly string[],
   listed: readonly OpenCodeV2McpServer[],
-): number {
-  return admitted.filter((name) => {
-    const entry = listed.find((server) => server.name === name);
-    return entry === undefined || entry.status === "pending";
-  }).length;
+  requireConnected: boolean,
+): ServerReadiness {
+  const statuses = new Map(listed.map((server) => [server.name, server.status]));
+  let pending = 0;
+  let unavailable = false;
+  for (const name of admitted) {
+    const status = statuses.get(name);
+    if (status === undefined || status === "pending") pending += 1;
+    else if (requireConnected && status !== "connected") unavailable = true;
+  }
+  return { pending, unavailable };
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -109,7 +122,7 @@ async function readPending(
   admitted: readonly string[],
   leftMs: number,
   progress: ReadinessProgress,
-): Promise<number> {
+): Promise<ServerReadiness> {
   const deadline = new AbortController();
   const timer = setTimeout(() => {
     deadline.abort();
@@ -118,7 +131,7 @@ async function readPending(
   try {
     // Raced against the signal too: a status reader that ignored it still ends at the bound.
     const listed = await untilAborted(input.listServers(signal), signal);
-    return pendingServers(admitted, listed);
+    return serverReadiness(admitted, listed, input.requireConnected === true);
   } finally {
     clearTimeout(timer);
     progress.readTimedOut = deadline.signal.aborted;
@@ -156,6 +169,17 @@ function notePending(
   progress.pendingCount = pending;
 }
 
+function settledServerReadiness(
+  input: OpenCodeMcpReadinessInput,
+  progress: ReadinessProgress,
+  status: ServerReadiness | undefined,
+): ReadinessState | undefined {
+  if (status === undefined) return undefined;
+  if (status.unavailable) return { outcome: "unavailable", pendingCount: status.pending };
+  notePending(input, progress, status.pending);
+  return status.pending === 0 ? { outcome: "ready", pendingCount: 0 } : undefined;
+}
+
 async function pollUntilSettled(
   input: OpenCodeMcpReadinessInput,
   admitted: readonly string[],
@@ -170,9 +194,9 @@ async function pollUntilSettled(
     if (input.signal.aborted) return { outcome: "cancelled", pendingCount };
     const leftMs = maxMs - elapsed();
     if (leftMs <= 0) return { outcome: "timed-out", pendingCount };
-    const pending = await readAgainIfTransient(input, admitted, leftMs, progress);
-    if (pending !== undefined) notePending(input, progress, pending);
-    if (progress.pendingCount === 0) return { outcome: "ready", pendingCount: 0 };
+    const status = await readAgainIfTransient(input, admitted, leftMs, progress);
+    const settled = settledServerReadiness(input, progress, status);
+    if (settled !== undefined) return settled;
     const pauseMs = Math.min(pollMs, maxMs - elapsed());
     if (pauseMs > 0 && !(await pause(pauseMs, input.signal)))
       return { outcome: "cancelled", pendingCount: progress.pendingCount };
@@ -188,7 +212,7 @@ async function readAgainIfTransient(
   admitted: readonly string[],
   leftMs: number,
   progress: ReadinessProgress,
-): Promise<number | undefined> {
+): Promise<ServerReadiness | undefined> {
   try {
     return await readPending(input, admitted, leftMs, progress);
   } catch (error) {
@@ -209,13 +233,12 @@ function failedRead(
   const { pendingCount } = progress;
   if (input.signal.aborted) return { outcome: "cancelled", pendingCount };
   if (progress.readTimedOut) return { outcome: "timed-out", pendingCount };
-  // The status is advisory: a runtime that cannot answer it still gets the prompt.
   return { outcome: "unavailable", pendingCount, error };
 }
 
 /**
- * Waits until the runtime lists no admitted server as pending, the bound passes, or the signal ends
- * the wait; one line records how it ended. Never throws.
+ * Waits until the runtime finishes the admitted connections, the bound passes, or Stop. Strict
+ * readiness refuses a failed connection. One body-free line records how the wait ended.
  */
 export async function awaitOpenCodeMcpReadiness(
   input: OpenCodeMcpReadinessInput,

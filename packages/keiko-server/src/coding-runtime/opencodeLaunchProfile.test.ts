@@ -196,6 +196,28 @@ describe("OpenCode launch profile", () => {
     });
   });
 
+  it("keeps the mapped profile and carries only exact MCP actions in the private launch binding", () => {
+    const relay = "http://127.0.0.1:1984/api/coding-sidecar/mcp/qualification";
+    const profile = buildOpenCodeLaunchProfile({
+      executable: "/managed/opencode",
+      stateRoot: "/private/run",
+      ...CONTEXT_INPUT,
+      toolProfile: "direct",
+      mcp: { servers: { docs: { type: "remote", url: relay } } },
+      mappedMcpActions: ["docs_probe"],
+    });
+    if (!profile.ok) throw new Error("expected mapped launch profile");
+    expect(JSON.parse(profile.config)).not.toHaveProperty("mcp");
+    expect(profile.config).not.toContain(relay);
+    const binding = record(JSON.parse(profile.env.OPENCODE_CONFIG_CONTENT ?? "{}"));
+    expect(binding.mcp).toMatchObject({ servers: { docs: { type: "remote", url: relay } } });
+    const rules = v2Rules(binding);
+    expect(finalPermissionAction(rules, "docs_probe")).toBe("allow");
+    expect(finalPermissionAction(rules, "docs_unselected")).toBe("deny");
+    expect(finalPermissionAction(rules, "bash")).toBe("deny");
+    expect(finalPermissionAction(rules, "keiko_workspace_read")).toBe("allow");
+  });
+
   it("emits the standalone-equivalent native configuration with the project layer off", () => {
     const profile = buildOpenCodeLaunchProfile({
       executable: "/managed/opencode",

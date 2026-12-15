@@ -269,6 +269,7 @@ import {
   type OpenCodeNativeAuthorityEvidence,
   type OpenCodeExternalTargetApproval,
   type OpenCodeNativePolicyDecision,
+  type OpenCodeNativePolicyInput,
   type OpenCodeNativePolicyOutcome,
   type OpenCodeNativeSessionRelation,
   type OpenCodeNativePolicyRequest,
@@ -304,7 +305,11 @@ import {
   type NativeWorktreeProvisionPort,
   type NativeWorktreeProvisionResult,
 } from "./opencodeNativeWorktree.js";
-import { awaitOpenCodeNativePlugins } from "./opencodeNativePluginReadiness.js";
+import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import {
+  awaitOpenCodeNativePlugins,
+  OPENCODE_MAPPED_MCP_REQUIRED_PLUGINS,
+} from "./opencodeNativePluginReadiness.js";
 import { createNativeQuestionPort, type NativeQuestionPort } from "./opencodeNativeQuestions.js";
 import {
   admitNativeSessionLocation,
@@ -346,6 +351,7 @@ import {
   createOpenCodeRuntimeAdapter,
   type OpenCodeGovernedSinkReceipt,
   type OpenCodeRuntimeAdapter,
+  type OpenCodeReadinessPhase,
   type OpenCodeSyncHint,
   type OpenCodeTurnOutcome,
 } from "./opencodeRuntimeAdapter.js";
@@ -720,6 +726,8 @@ export interface OpenCodeRuntimeCompositionInput {
    * `mcpServerRegistry.ts`); absent admits no MCP server.
    */
   readonly mcpServers?: ((correlationId: string) => readonly McpServerDefinition[]) | undefined;
+  /** Direct-profile support is limited to Windows and the run's managed relay bindings. */
+  readonly mappedMcp?: boolean | undefined;
   /**
    * Validates a remote MCP server's operator-named OAuth issuer before a native launch (#3903 AC3,
    * `mcpOAuthIssuer.ts`); absent, no server with OAuth is admitted.
@@ -838,6 +846,9 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly gatewayReadiness: {
     readonly waitForObservedRequest: (runId: string, signal: AbortSignal) => Promise<boolean>;
     readonly verifyObserved: (runId: string) => void;
+    readonly bindMappedMcpTools?:
+      ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
+    readonly mappedMcpReadinessRejected?: ((runId: string) => boolean) | undefined;
     readonly clear: (runId: string, preserveVerification?: boolean) => void;
   };
   readonly fetch: typeof globalThis.fetch;
@@ -1046,6 +1057,10 @@ interface PreparedRun {
   readonly launchMode: string | undefined;
   /** The MCP tools and servers this run's binding admitted (`opencodeNativeMcp.ts`). */
   mcp?: OpenCodeNativeMcpGrants | undefined;
+  /** On the mapped runtime only the bound MCP actions may enter the native policy. */
+  mappedMcp?: boolean | undefined;
+  /** The gateway's selected-MCP refusal for the in-flight readiness challenge. */
+  mappedMcpChallengeRefused?: boolean | undefined;
   /** The admitted servers that authorize through OAuth, with their validated issuer (#3903 AC3). */
   mcpOAuth?: ReadonlyMap<string, AdmittedMcpOAuthServer> | undefined;
   readonly password: string;
@@ -2603,15 +2618,14 @@ async function materializePrepare(
     documents,
     agentModels,
   });
-  const config = profile.config;
-  materialize(runRoot, config, createGeneratedOpenCodeV2Plugins(input.toolProfile));
+  materializeRunConfiguration(input, request.runId, runRoot, profile.config, mcp);
   await admitRepositoryItems(input, request, runRoot);
   await admitOperatorPlugins(input, request, runRoot);
   await admitRemoteSkills(input, request, runRoot);
   await refreshRepositoryInstructions(input, request.runId, runRoot, request.signal);
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("password-missing");
-  const configDigest = createHash("sha256").update(config, "utf8").digest("hex");
+  const configDigest = createHash("sha256").update(profile.config, "utf8").digest("hex");
   const result = preparedLaunch(
     input,
     bridge,
@@ -2620,6 +2634,7 @@ async function materializePrepare(
   persistPreparedRun(runs, request, runRoot, password, configDigest, {
     continuation,
     mcp,
+    mappedMcp: input.mappedMcp,
     ...preparedFacts(input, agentModels),
   });
   recordNativeFormatterBound(
@@ -2716,12 +2731,44 @@ function runLaunchProfile(
     ...(configured.documents === undefined ? {} : { formatterDocuments: configured.documents }),
     ...(configured.agentModels === undefined ? {} : { agentModels: configured.agentModels }),
     ...(mcp === undefined ? {} : { mcp: mcp.config }),
+    ...(input.mappedMcp === true && mcp !== undefined
+      ? { mappedMcpActions: [...mcp.grants.actions.keys()] }
+      : {}),
     ...(input.toolProfile === "native" && input.externalReadRoots !== undefined
       ? { externalReadRoots: input.externalReadRoots }
       : {}),
   });
   if (!profile.ok) throw new Error("profile-invalid");
   return { profile, mcp };
+}
+
+function materializeRunConfiguration(
+  input: OpenCodeRuntimeCompositionInput,
+  runId: string,
+  runRoot: string,
+  config: string,
+  mcp: OpenCodeNativeMcpAdmission | undefined,
+): void {
+  if (input.mappedMcp === true) bindMappedMcpToolOffer(input, runId, mcp);
+  materialize(
+    runRoot,
+    config,
+    createGeneratedOpenCodeV2Plugins(input.toolProfile, input.mappedMcp),
+  );
+}
+
+function bindMappedMcpToolOffer(
+  input: OpenCodeRuntimeCompositionInput,
+  runId: string,
+  mcp: OpenCodeNativeMcpAdmission | undefined,
+): void {
+  const bind = input.gatewayReadiness.bindMappedMcpTools;
+  if (mcp === undefined || bind === undefined) throw new Error("mapped-mcp-offer-unavailable");
+  const servers = input.mcpServers?.(runId) ?? [];
+  bind(
+    runId,
+    servers.map(({ name, tools }) => Object.keys(tools).map((tool) => mcpToolAction(name, tool))),
+  );
 }
 
 /** What a native run's MCP servers were checked against before the launch (#3903 AC3). */
@@ -2735,16 +2782,24 @@ function hostManagesMcp(input: Pick<OpenCodeRuntimeCompositionInput, "mcpRelay">
   return input.mcpRelay?.managed !== undefined;
 }
 
-/** A native run's MCP servers from the operator's registry; none for a mapped profile. */
+function hasRuntimeMcp(input: OpenCodeRuntimeCompositionInput): boolean {
+  return (
+    input.toolProfile === "native" ||
+    (input.toolProfile === "direct" && input.mappedMcp === true && hostManagesMcp(input))
+  );
+}
+
+/** The run's configured MCP servers, with the mapped profile restricted to managed relays. */
 function nativeMcpAdmission(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
   runRoot: string,
   checks: NativeMcpChecks,
 ): OpenCodeNativeMcpAdmission | undefined {
-  if (input.toolProfile !== "native" || input.mcpServers === undefined) return undefined;
-  return openCodeNativeMcpAdmission({
-    servers: input.mcpServers(request.runId),
+  if (!hasRuntimeMcp(input) || input.mcpServers === undefined) return undefined;
+  const servers = input.mcpServers(request.runId);
+  const admitted = openCodeNativeMcpAdmission({
+    servers,
     mode: request.env.KEIKO_CODING_MODE,
     home: join(runRoot, "home"),
     validations: checks.validations,
@@ -2753,6 +2808,10 @@ function nativeMcpAdmission(
     grantedServers: input.mcpGrantedServers,
     platform: input.mcpPlatform,
   });
+  if (input.mappedMcp === true && servers.some(({ name }) => !admitted.grants.servers.has(name))) {
+    throw new CodingRuntimeLaunchRejectedError("mcp-server-unavailable");
+  }
+  return admitted;
 }
 
 async function nativeMcpChecks(
@@ -2772,7 +2831,7 @@ function nativeMcpRelays(
   },
   request: OpenCodeLifecyclePrepareRequest,
 ): ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint> {
-  if (input.toolProfile !== "native" || input.mcpServers === undefined) return new Map();
+  if (!hasRuntimeMcp(input) || input.mcpServers === undefined) return new Map();
   const onRuntimeEvent = input.onRuntimeEvent;
   return bindNativeMcpRelays({
     servers: input.mcpServers(request.runId),
@@ -3129,11 +3188,12 @@ function persistPreparedRun(
   extras: {
     readonly continuation?: RunContinuation | undefined;
     readonly mcp?: OpenCodeNativeMcpAdmission | undefined;
+    readonly mappedMcp?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: number | undefined;
   } = {},
 ): void {
-  const { continuation, mcp, media, refusedAgentModels } = extras;
+  const { continuation, mcp, mappedMcp, media, refusedAgentModels } = extras;
   const run = preparedRun(
     request.runId,
     runRoot,
@@ -3147,6 +3207,7 @@ function persistPreparedRun(
   if (mcp !== undefined) {
     run.mcp = mcp.grants;
     run.mcpOAuth = mcp.oauth;
+    run.mappedMcp = mappedMcp;
   }
   if (media !== undefined) run.media = media;
   run.refusedAgentModels = refusedAgentModels;
@@ -3199,13 +3260,12 @@ async function prepare(
   }
 }
 
-// A full MCP relay is a capacity the next start may find free; every other throw is a failed
-// materialization.
 function prepareFailureReason(error: unknown): string {
-  return error instanceof CodingRuntimeLaunchRejectedError &&
-    error.reason === OPENCODE_PREPARE_RELAY_CAPACITY
-    ? OPENCODE_PREPARE_RELAY_CAPACITY
-    : "config-materialization-failed";
+  if (error instanceof CodingRuntimeLaunchRejectedError) {
+    if (error.reason === OPENCODE_PREPARE_RELAY_CAPACITY) return OPENCODE_PREPARE_RELAY_CAPACITY;
+    if (error.failureCode === "mcp-server-unavailable") return error.failureCode;
+  }
+  return "config-materialization-failed";
 }
 
 function preparedRun(
@@ -3317,7 +3377,7 @@ function observeNativeMcpCompletion(
   run: PreparedRun,
   signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
 ): void {
-  if (input.toolProfile !== "native" || signal.messageId === undefined) return;
+  if (!hasRuntimeMcp(input) || signal.messageId === undefined) return;
   const outcome = input.mcpMutations?.observeCompletion(
     { runId: run.runId, messageId: signal.messageId, callId: signal.callId },
     signal.state === "succeeded",
@@ -3348,7 +3408,64 @@ function nativeExitEvidence(
   };
 }
 
-// eslint-disable-next-line max-lines-per-function -- handshake keeps attested client/adapter binding atomic.
+function createHandshakeRuntimeAdapter(
+  input: OpenCodeRuntimeCompositionInput,
+  bridge: ToolBridgeController,
+  run: PreparedRun,
+  client: OpenCodeV2HttpClient,
+  endpoint: string,
+  request: OpenCodeLifecycleHandshakeRequest,
+): OpenCodeRuntimeAdapter {
+  return createOpenCodeRuntimeAdapter({
+    correlationId: request.runId,
+    maxTurnWaitMs: input.maxTurnWaitMs,
+    contextGeometry: input.contextGeometry,
+    ...(input.activityLog === undefined ? {} : { activityLog: input.activityLog }),
+    ...(input.diagnostics === undefined ? {} : { diagnostics: input.diagnostics }),
+    readiness: readinessV2Ports(input, bridge, run, client, endpoint, request),
+    governedSink: input.governedEventSink,
+    ...adapterSafeActivitySink(input, run),
+    control: {
+      status: createNativeTreeStatusPort({
+        runId: run.runId,
+        client,
+        tree: (sessionId) => nativeSessionTree(run, sessionId),
+        activityLog: input.activityLog,
+        onActiveSubagents: subagentCountSink(input),
+      }),
+    },
+    safety: {
+      revokeAudiences: (): void => undefined,
+      abortGovernedActions: (): void => undefined,
+      wipeEphemeralState: (): void => undefined,
+      requireManagerReap: (): void => undefined,
+    },
+  });
+}
+
+function handshakeFailurePhase(
+  run: PreparedRun,
+  phase: OpenCodeReadinessPhase,
+): OpenCodeReadinessPhase {
+  return phase === "gateway-challenge" && run.mappedMcpChallengeRefused === true
+    ? "mcp-readiness"
+    : phase;
+}
+
+function bindHandshakenRuntime(
+  run: PreparedRun,
+  client: OpenCodeV2HttpClient,
+  adapter: OpenCodeRuntimeAdapter,
+  sessionId: string,
+): void {
+  run.mcpReadinessSettled = run.mappedMcp;
+  run.runtimeAdapter = adapter;
+  run.client = client;
+  run.sessionId = sessionId;
+  run.ready = true;
+  run.revertReady = true;
+}
+
 async function handshake(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
@@ -3372,37 +3489,13 @@ async function handshake(
       fetch: input.fetch,
       timeoutMs: request.timeoutMs,
     });
-    adapter = createOpenCodeRuntimeAdapter({
-      correlationId: request.runId,
-      maxTurnWaitMs: input.maxTurnWaitMs,
-      contextGeometry: input.contextGeometry,
-      ...(input.activityLog === undefined ? {} : { activityLog: input.activityLog }),
-      ...(input.diagnostics === undefined ? {} : { diagnostics: input.diagnostics }),
-      readiness: readinessV2Ports(input, bridge, run, client, endpoint, request),
-      governedSink: input.governedEventSink,
-      ...adapterSafeActivitySink(input, run),
-      control: {
-        status: createNativeTreeStatusPort({
-          runId: run.runId,
-          client,
-          tree: (sessionId) => nativeSessionTree(run, sessionId),
-          activityLog: input.activityLog,
-          onActiveSubagents: subagentCountSink(input),
-        }),
-      },
-      safety: {
-        revokeAudiences: (): void => undefined,
-        abortGovernedActions: (): void => undefined,
-        wipeEphemeralState: (): void => undefined,
-        requireManagerReap: (): void => undefined,
-      },
-    });
+    adapter = createHandshakeRuntimeAdapter(input, bridge, run, client, endpoint, request);
     const result = await adapter.start();
     if (!result.ok) {
       await closeOnce(adapter, () => {
         adapter = undefined;
       });
-      return { ok: false, reason: result.phase };
+      return { ok: false, reason: handshakeFailurePhase(run, result.phase) };
     }
     input.safeActivity?.arm(result.sessionId, input.toolProfile);
     announceRefusedAgentModels(input, run);
@@ -3415,11 +3508,7 @@ async function handshake(
     // #3903 AC3: a kept MCP credential reaches the attested runtime before its first turn.
     if (input.mcpCredentials !== undefined)
       await seedMcpCredentials(run, client, input.mcpCredentials, input.activityLog);
-    run.runtimeAdapter = adapter;
-    run.client = client;
-    run.sessionId = result.sessionId;
-    run.ready = true;
-    run.revertReady = true;
+    bindHandshakenRuntime(run, client, adapter, result.sessionId);
     return { ok: true };
   } catch (error) {
     recordCompositionDisposalFailure(input.diagnostics, request.runId, "handshake", error);
@@ -3486,6 +3575,7 @@ function readinessV2Ports(
   let mergedEvents = 0;
   const history = createOpenCodeV2HistoryProjection({
     toolProfile: input.toolProfile,
+    mappedMcpToolNames: run.mappedMcp === true ? run.mcp?.actions.keys() : undefined,
     memoryRecallRows: input.memoryRecallRows,
     runId: run.runId,
     activityLog: input.activityLog,
@@ -3523,14 +3613,22 @@ function readinessV2Ports(
         : unauthenticatedV2Health(input.fetch, endpoint, request.signal),
     openApiDigest: async (): Promise<string> =>
       projectOpenCodeV2ProtocolSurface(await client.document()).digest,
-    ...(input.toolProfile === "native"
+    ...(input.toolProfile === "native" || run.mappedMcp === true
       ? {
           policyPluginActive: (): Promise<boolean> =>
             awaitOpenCodeNativePlugins(
               (signal) => client.plugins(signal),
               join(openCodeConfigDirectory(run.runRoot), "plugins"),
               request.signal,
+              undefined,
+              run.mappedMcp === true ? OPENCODE_MAPPED_MCP_REQUIRED_PLUGINS : undefined,
             ),
+        }
+      : {}),
+    ...(run.mappedMcp === true
+      ? {
+          mappedMcpReady: (): Promise<boolean> =>
+            selectedMappedMcpReady(input, run, client, request),
         }
       : {}),
     gatewayChallenge: () =>
@@ -4077,6 +4175,26 @@ async function fixedV2SessionIsTerminal(
   return false;
 }
 
+async function selectedMappedMcpReady(
+  input: OpenCodeRuntimeCompositionInput,
+  run: PreparedRun,
+  client: OpenCodeV2HttpClient,
+  request: OpenCodeLifecycleHandshakeRequest,
+): Promise<boolean> {
+  const selected = run.mcp?.servers;
+  if (selected === undefined || selected.size === 0) return false;
+  return (
+    (await awaitOpenCodeMcpReadiness({
+      runId: run.runId,
+      servers: selected.keys(),
+      listServers: (signal) => client.mcpServers(run.workspaceRoot, signal),
+      requireConnected: true,
+      signal: request.signal ?? AbortSignal.timeout(request.timeoutMs),
+      activityLog: input.activityLog,
+    })) === "ready"
+  );
+}
+
 async function challengeV2Gateway(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
@@ -4159,6 +4277,11 @@ async function runGatewayChallenge(
     recordGatewayChallengeFailure(input.diagnostics, run.runId, "live-verification-failed", error);
     return false;
   } finally {
+    run.mappedMcpChallengeRefused =
+      !verified &&
+      !signal.aborted &&
+      run.mappedMcp === true &&
+      input.gatewayReadiness.mappedMcpReadinessRejected?.(run.runId) === true;
     input.gatewayReadiness.clear(run.runId, verified);
   }
 }
@@ -4985,20 +5108,21 @@ async function handleNativePolicyRequest(
   if (run?.ready !== true || sessionRelation === undefined) {
     return { status: 403, body: "", rejection: "approval-unavailable" };
   }
-  const policyInput = {
-    mode: run.mode,
-    workspaceRoot: run.workspaceRoot,
-    planRoot: openCodePlanDirectory(run.runRoot),
-    toolOutputRoot: openCodeToolOutputDirectory(run.runRoot),
-    request,
-    ...(run.mcp === undefined ? {} : { mcp: run.mcp }),
-    ...(deps.externalReadRoots === undefined ? {} : { externalRoots: deps.externalReadRoots }),
-    webSearch: deps.nativeWebSearch?.admitted === true,
-    codeModeNestedEffectsDecided:
-      openCodeRuntimeVersionPin(run.verification.summary.upstreamVersion)?.decidesNestedEffects ===
-      true,
-  };
-  const decided = decideOpenCodeNativePolicy({ ...policyInput, nowMs: Date.now() });
+  if (run.mappedMcp === true && run.mcp?.actions.has(request.permission) !== true) {
+    return answerNativePolicy(
+      run,
+      request,
+      {
+        effect: "deny",
+        reason: "unsupported-action",
+        message: "This tool is unavailable in the mapped runtime.",
+      },
+      { outcome: "unsupported-action", sessionRelation },
+      deps,
+    );
+  }
+  const policyInput = nativePolicyInput(run, request, deps, Date.now());
+  const decided = decideOpenCodeNativePolicy(policyInput);
   const decision = admittedSessionMove(run, request, decided);
   const settled = await settleNativePolicyOutcome(run, decision, request, signal, deps, {
     approvals,
@@ -5007,6 +5131,28 @@ async function handleNativePolicyRequest(
     recheck: () => decideOpenCodeNativePolicy({ ...policyInput, nowMs: Date.now() }),
   });
   return answerNativePolicy(run, request, decision, { ...settled, sessionRelation }, deps);
+}
+
+function nativePolicyInput(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+  nowMs: number,
+): OpenCodeNativePolicyInput {
+  return {
+    mode: run.mode,
+    workspaceRoot: run.workspaceRoot,
+    planRoot: openCodePlanDirectory(run.runRoot),
+    toolOutputRoot: openCodeToolOutputDirectory(run.runRoot),
+    request,
+    nowMs,
+    ...(run.mcp === undefined ? {} : { mcp: run.mcp }),
+    ...(deps.externalReadRoots === undefined ? {} : { externalRoots: deps.externalReadRoots }),
+    webSearch: deps.nativeWebSearch?.admitted === true,
+    codeModeNestedEffectsDecided:
+      openCodeRuntimeVersionPin(run.verification.summary.upstreamVersion)?.decidesNestedEffects ===
+      true,
+  };
 }
 
 // #3903 AC3: the provider may search exactly the query the policy just allowed for this run.

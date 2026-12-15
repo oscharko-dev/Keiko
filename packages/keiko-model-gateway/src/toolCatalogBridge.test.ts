@@ -1623,6 +1623,71 @@ describe("native tool advertisement bridge: admission", () => {
   });
 });
 
+describe("mapped OpenCode with run-owned MCP tools", () => {
+  function offeredMcp(name = "docs_lookup"): GatewayNativeToolAdvertisement {
+    return {
+      ...nativeAdvertisement(),
+      tools: [{ name, description: "Fixture lookup", parameters: { type: "object" } }],
+    };
+  }
+
+  it("binds mapped tools exactly and forwards only the offered MCP aliases", () => {
+    const offer = { ...openCodeGatewayCatalogAdvertisement(NOW), runtimeMcpTools: offeredMcp() };
+    const bridge = createGatewayToolCatalogBridge({ ...request(), toolCatalog: offer }, () => NOW);
+    const governed = nativeCall("keiko_workspace_discover", "mapped", {
+      query: "*",
+      maxResults: 1,
+      directory: "",
+      mode: "glob",
+    });
+    const mcp = nativeCall("docs_lookup", "mcp", { query: "fixture" });
+    expect(bridge.tools.map(({ name }) => name)).toContain(mcp.name);
+    expect(bridge.bindCalls([governed, mcp])).toMatchObject([
+      { invocation: { kind: "bound" } },
+      mcp,
+    ]);
+    expect(bridge.bind(mcp)).not.toHaveProperty("invocation");
+    expect(() => bridge.bind(nativeCall("other_lookup", "unoffered", {}))).toThrow(
+      GatewayToolCatalogError,
+    );
+    expect(() => bridge.bind(nativeCall("keiko_workspace_discover", "malformed", {}))).toThrow(
+      GatewayToolCatalogError,
+    );
+    expect(() => bridge.bindCalls([governed, { ...mcp, id: governed.id }])).toThrow(
+      GatewayToolCatalogError,
+    );
+  });
+
+  it.each(["keiko_workspace_discover", "question", "bash"])(
+    "rejects a conflicting or built-in MCP alias: %s",
+    (alias) => {
+      const offer = {
+        ...openCodeGatewayCatalogAdvertisement(NOW),
+        runtimeMcpTools: offeredMcp(alias),
+      };
+      expect(() =>
+        createGatewayToolCatalogBridge({ ...request(), toolCatalog: offer }, () => NOW),
+      ).toThrow(GatewayToolCatalogError);
+    },
+  );
+
+  it("preserves the original expiration for an MCP alias", () => {
+    let now = NOW;
+    const runtimeMcpTools = offeredMcp();
+    const bridge = createGatewayToolCatalogBridge(
+      {
+        ...request(),
+        toolCatalog: { ...openCodeGatewayCatalogAdvertisement(NOW), runtimeMcpTools },
+      },
+      () => now,
+    );
+    now = Date.parse(runtimeMcpTools.offered.expiresAt);
+    expect(() => bridge.bind(nativeCall("docs_lookup", "expired", {}))).toThrow(
+      GatewayToolCatalogError,
+    );
+  });
+});
+
 describe("native tool advertisement bridge: call binding", () => {
   it("hands an offered call back by name, untouched and without a Keiko invocation", () => {
     const { bridge } = nativeBridge();

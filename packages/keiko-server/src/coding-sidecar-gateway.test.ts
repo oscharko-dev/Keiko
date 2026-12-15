@@ -11163,6 +11163,123 @@ function nativeCodeModeRequestTools(): ModelVisibleRequestTool[] {
   return modelVisibleTools(fixture.tools);
 }
 
+describe("mapped OpenCode MCP offers", () => {
+  const ALIAS = "selected_probe";
+  const RUN = "run-with-selected-mcp";
+  const DEFINITION = { name: ALIAS, parameters: { type: "object", properties: {} } };
+
+  it("adds the run's selected MCP tool without replacing the mapped catalog", async () => {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    readiness.bindMappedMcpTools?.(RUN, [[ALIAS]]);
+    const chat = vi.fn((_request: GatewayRequest) =>
+      Promise.resolve(assistantResponse("azure-coding-model")),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    const tools = [...modelVisibleTools(), ...modelVisibleTools([DEFINITION])];
+    const pending = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+    expect(
+      await handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [{ role: "user", content: OPENCODE_RUNTIME_READINESS_PROMPT }],
+          tools,
+        }),
+        deps,
+      ),
+    ).toMatchObject({ status: 200 });
+    expect(await pending).toBe(true);
+    const started = await handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "private task" }],
+        tools,
+      }),
+      deps,
+    );
+    expect(started).toMatchObject({ status: 200 });
+    const request = chat.mock.calls[0]?.[0];
+    const catalog = boundGatewayToolCatalog(request?.toolCatalog);
+    expect(request).not.toHaveProperty("tools");
+    expect(catalog?.projection.profile.id).toBe("opencode");
+    expect(catalog?.runtimeMcpTools?.tools.map(({ name }) => name)).toEqual([ALIAS]);
+  });
+
+  it("requires a real readiness offer from each selected server before admitting a normal turn", async () => {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    readiness.bindMappedMcpTools?.(RUN, [[ALIAS], ["other_probe"]]);
+    const chat = vi.fn((_request: GatewayRequest) =>
+      Promise.resolve(assistantResponse("azure-coding-model")),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    const tools = [...modelVisibleTools(), ...modelVisibleTools([DEFINITION])];
+    const send = (content: string, advertised = tools): Promise<RouteResult | typeof STREAMING> =>
+      handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [{ role: "user", content }],
+          tools: advertised,
+        }),
+        deps,
+      );
+
+    expect(await send("ignored until readiness")).toMatchObject({ status: 403 });
+    expect(chat).not.toHaveBeenCalled();
+    expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 403 });
+    expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+    const partial = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+    expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 403 });
+    expect(await partial).toBe(false);
+    expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(true);
+    const complete = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+    expect(
+      await send(OPENCODE_RUNTIME_READINESS_PROMPT, [
+        ...tools,
+        ...modelVisibleTools([{ ...DEFINITION, name: "other_probe" }]),
+      ]),
+    ).toMatchObject({ status: 200 });
+    expect(await complete).toBe(true);
+    expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+    expect(await send("A later turn may use a subset")).toMatchObject({ status: 200 });
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it.each(["wrong-run", "retired", "unselected", "replaces-mapped-tool"])(
+    "refuses %s advertisements before provider admission",
+    async (kind) => {
+      const readiness = createOpenCodeGatewayReadinessRegistry();
+      readiness.bindMappedMcpTools?.(RUN, [[ALIAS]]);
+      if (kind === "retired") readiness.clear(RUN);
+      const chat = vi.fn(() => Promise.resolve(assistantResponse("azure-coding-model")));
+      const mapped = modelVisibleTools();
+      if (kind === "replaces-mapped-tool") mapped.pop();
+      const offered =
+        kind === "unselected" ? { ...DEFINITION, name: "unselected_probe" } : DEFINITION;
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [{ role: "user", content: "private task" }],
+          tools: [...mapped, ...modelVisibleTools([offered])],
+        }),
+        runtimeGatewayDeps(
+          () => ({ ok: true, binding: { runId: kind === "wrong-run" ? "another-run" : RUN } }),
+          () => chat,
+          readiness,
+        ),
+      );
+      expect(result).toMatchObject({ status: 403 });
+      expect(chat).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("inactive Code Mode readiness selection", () => {
   afterEach(() => {
     resetServerLogger();

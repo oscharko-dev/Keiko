@@ -249,7 +249,10 @@ export interface ProductionOpenCodeActivationInput {
   readonly gatewayReadiness: Pick<
     OpenCodeGatewayReadinessRegistry,
     "waitForObservedRequest" | "verifyObserved" | "clear" | "toolProfile" | "bindContinuationRoute"
-  >;
+  > &
+    Partial<
+      Pick<OpenCodeGatewayReadinessRegistry, "bindMappedMcpTools" | "mappedMcpReadinessRejected">
+    >;
   readonly resolveGatewayRunMetadata?:
     ((modelId: string) => CodingWorkbenchSidecarGatewayRunMetadata | undefined) | undefined;
   readonly requiresCompleteReasoningHistory?: ProductionOpenCodeBackendInput["requiresCompleteReasoningHistory"];

@@ -1340,8 +1340,11 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   opens an instance to the runtime's port inside the container.
 - **Host admission.** A relayed request reaches the server with the container-side port in its
   `Host` header. The server's DNS-rebinding guard admits that only for the runtime routes (the
-  gateway completions, tool and MCP relay routes), with a loopback host name, no `Origin` and a
-  Bearer credential; every other route and every browser request keeps the exact-port rule.
+  gateway completions, tool, repository relay and MCP relay routes) with a loopback host name and
+  no `Origin`. The MCP relay accepts its dedicated capability header on the canonical relay path;
+  the model gateway and tool facade authenticate a bearer capability, and the repository relay
+  also accepts Basic credentials from Maven. Other routes and browser requests keep the
+  exact-port rule.
 - **Filesystem grants.** D18's KGG1 grants, sweep and per-user lock are unchanged. The worktree
   capability now also admits the operator's own checkout or folder on the system volume, except a
   drive root, the user profile itself, Keiko's state directory and any folder inside that state,

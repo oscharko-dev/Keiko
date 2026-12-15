@@ -122,6 +122,7 @@ const OPEN_CODE_READINESS_PHASES = [
   "unauthenticated-health",
   "openapi-digest",
   "policy-plugin",
+  "mcp-readiness",
   "gateway-challenge",
   "tool-facade-challenge",
   "sse-history-reconciliation",
@@ -422,6 +423,7 @@ export interface OpenCodeRuntimeAdapterPorts {
      * profile whose configured rules govern on their own; a native run without it never readies.
      */
     readonly policyPluginActive?: (() => Promise<boolean>) | undefined;
+    readonly mappedMcpReady?: (() => Promise<boolean>) | undefined;
     readonly gatewayChallenge: () => Promise<boolean>;
     readonly toolFacadeChallenge: () => Promise<boolean>;
     readonly subscribe: (signal: AbortSignal) => AsyncIterable<OpenCodeSyncHint>;
@@ -999,6 +1001,10 @@ async function startAdapter(
       return fail("sse-history-reconciliation");
     }
     if (!state.checkpoints.has(sessionId)) return fail("session-echo");
+    if (readiness.mappedMcpReady !== undefined) {
+      tracker.phase = recordReadinessPhase(ports, "mcp-readiness");
+      if (!(await readiness.mappedMcpReady())) return fail("mcp-readiness");
+    }
     tracker.phase = recordReadinessPhase(ports, "gateway-challenge");
     if (!(await readiness.gatewayChallenge())) return fail("gateway-challenge");
     tracker.phase = recordReadinessPhase(ports, "tool-facade-challenge");
@@ -1708,8 +1714,10 @@ const cachedV2PluginSources = new Map<OpenCodeToolProfile, Readonly<Record<strin
 /** Immutable source shared across runs; each supported setup creates fresh invocation state. */
 export function createGeneratedOpenCodeV2Plugins(
   profile: OpenCodeToolProfile = "direct",
+  mappedMcp = false,
 ): Readonly<Record<string, string>> {
   openCodeVisibleToolNames(profile);
+  if (mappedMcp && profile === "direct") return mappedMcpV2PluginSources();
   const cached = cachedV2PluginSources.get(profile);
   if (cached !== undefined) return cached;
   const plugins: Record<string, string> =
@@ -1732,6 +1740,17 @@ export function createGeneratedOpenCodeV2Plugins(
   const sources = Object.freeze(plugins);
   cachedV2PluginSources.set(profile, sources);
   return sources;
+}
+
+let mappedMcpV2Plugins: Readonly<Record<string, string>> | undefined;
+
+function mappedMcpV2PluginSources(): Readonly<Record<string, string>> {
+  mappedMcpV2Plugins ??= Object.freeze({
+    ...createGeneratedOpenCodeV2Plugins("direct"),
+    keiko_native_policy: createGeneratedOpenCodeNativePolicyPlugin({ mcpOnly: true }),
+    [OPENCODE_NATIVE_LAUNCH_SECRETS_PLUGIN_FILE]: createGeneratedOpenCodeLaunchSecretsPlugin(),
+  });
+  return mappedMcpV2Plugins;
 }
 
 type OpenCodeToolSourceDefinition = (typeof OPENCODE_TOOL_SOURCE_DEFINITIONS)[number];

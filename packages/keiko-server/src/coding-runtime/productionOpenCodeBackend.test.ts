@@ -1227,6 +1227,83 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  it("binds only the explicitly selected Windows MCP server to the managed mapped run", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-selected-")));
+    const input = runInput(root);
+    const registry = vi.fn(() =>
+      ["docs", "unselected", "automatic"].map((name): McpServerDefinition => ({
+        name,
+        description: undefined,
+        enabled: true,
+        discovery: "automatic",
+        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+        tools: name === "automatic" ? {} : { probe: "read" },
+      })),
+    );
+    const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+    const backend = createProductionOpenCodeBackend({
+      ...backendInput(root, brokerRuntime(root, "portable-evaluation")),
+      gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
+      mcpServers: registry,
+      mcpRelay: createMcpCredentialRelay(),
+      mcpConnections: {
+        generation: () => new AbortController().signal,
+        serve: () => Promise.reject(new Error("not called during composition")),
+      },
+    });
+    try {
+      expect(backend).toHaveProperty("configuredMcpSelection", "explicit");
+      expect(backend.admitMcpServers?.(input.request)).toBe(input.request);
+      expect(registry).not.toHaveBeenCalled();
+      const request = backend.admitMcpServers?.({ ...input.request, mcpServers: ["docs"] });
+      if (request === undefined) throw new Error("Missing admitted request");
+      const run = backend.createRun({ ...input, request });
+      try {
+        expect(registry).toHaveBeenCalledOnce();
+        const composed = compose.mock.calls.at(-1)?.[0];
+        expect(composed).toMatchObject({ toolProfile: "direct", mappedMcp: true });
+        expect(composed?.mcpServers?.(request.runId).map(({ name }) => name)).toEqual(["docs"]);
+        expect(composed?.mcpRelay?.managed).toBeDefined();
+      } finally {
+        await run.dispose?.();
+      }
+    } finally {
+      compose.mockRestore();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("refuses a Windows Settings automatic-only catalog at admission", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-automatic-")));
+    const input = runInput(root);
+    const backend = createProductionOpenCodeBackend({
+      ...backendInput(root, brokerRuntime(root, "portable-evaluation")),
+      gatewayReadiness: createOpenCodeGatewayReadinessRegistry(),
+      mcpServers: () => [
+        {
+          name: "docs",
+          description: undefined,
+          enabled: true,
+          discovery: "automatic",
+          transport: { kind: "remote", url: "https://docs.example.test/mcp" },
+          tools: {},
+        },
+      ],
+      mcpRelay: createMcpCredentialRelay(),
+      mcpConnections: {
+        generation: () => new AbortController().signal,
+        serve: () => Promise.reject(new Error("not called during admission")),
+      },
+    });
+    try {
+      expect(() => backend.admitMcpServers?.({ ...input.request, mcpServers: ["docs"] })).toThrow(
+        CodingRuntimeMcpServerUnavailableError,
+      );
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("composes Jira selection with this run's observed context and live prompt budget", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-jira-model-budget-")));
     try {

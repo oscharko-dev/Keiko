@@ -7,6 +7,7 @@ import {
 import {
   awaitOpenCodeMcpReadiness,
   OPENCODE_MCP_READINESS_MAX_MS,
+  OPENCODE_MCP_READINESS_POLL_MS,
   type OpenCodeMcpReadinessInput,
 } from "./opencodeNativeMcpReadiness.js";
 import { OPENCODE_MCP_TIMEOUT } from "./opencodeLaunchProfile.js";
@@ -161,6 +162,35 @@ describe("the first prompt's wait for the run's MCP servers (Codex review #6)", 
     await vi.advanceTimersByTimeAsync(0);
     stop.abort();
     await expect(cancelled).resolves.toBe("cancelled");
+  });
+
+  it.each(["failed", "needs-auth", "disabled"] as const)(
+    "refuses a strict mapped start when a selected server is %s",
+    async (status) => {
+      const fixture = harness([[entry("docs", "connected"), entry("wiki", status)]], {
+        requireConnected: true,
+      });
+      await expect(awaitOpenCodeMcpReadiness(fixture.input)).resolves.toBe("unavailable");
+      expect(fixture.lines()).toEqual([
+        expect.objectContaining({ outcome: "unavailable", serverCount: 2 }),
+      ]);
+    },
+  );
+
+  it("waits for all selected mapped servers to connect", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const connected = entry("docs", "connected");
+    const fixture = harness(
+      [
+        [connected, entry("wiki", "pending")],
+        [connected, entry("wiki", "connected")],
+      ],
+      { requireConnected: true },
+    );
+    const waiting = awaitOpenCodeMcpReadiness(fixture.input);
+    await vi.advanceTimersByTimeAsync(OPENCODE_MCP_READINESS_POLL_MS);
+    await expect(waiting).resolves.toBe("ready");
+    expect(fixture.reads()).toBe(2);
   });
 
   it("ends at once when Stop aborts the wait", async () => {

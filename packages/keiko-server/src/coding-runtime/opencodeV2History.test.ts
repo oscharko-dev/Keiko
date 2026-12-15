@@ -415,6 +415,37 @@ describe("OpenCode V2 native tool history", () => {
     expect(() => projection.project("ses_tools", toolHistory(name), undefined)).not.toThrow();
   });
 
+  it("reconciles the run's exact mapped MCP alias without admitting sibling or native tools", () => {
+    const aliases = new Set(["docs_lookup"]);
+    const options = {
+      toolProfile: "direct" as const,
+      mappedMcpToolNames: aliases,
+      runId: "mapped-mcp-history",
+      activityLog: undefined,
+    };
+    const history = createOpenCodeV2HistoryProjection(options);
+    const unowned = createOpenCodeV2HistoryProjection(options);
+    const builtin = createOpenCodeV2HistoryProjection(options);
+    aliases.add("docs_unowned");
+    const projected = history.project("ses_mcp", toolHistory("docs_lookup"), undefined);
+    expect(projected.map((event) => history.takeSignal(event))).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        tool: "docs_lookup",
+        state: "succeeded",
+        callId: "call_question",
+      }),
+    );
+    for (const [projection, name] of [
+      [unowned, "docs_unowned"],
+      [builtin, "bash"],
+    ] as const) {
+      expect(() => projection.project("ses_mcp", toolHistory(name), undefined)).toThrow(
+        "opencode-v2-tool-invalid",
+      );
+    }
+  });
+
   it.each(["keiko_undeclared", "bash", "todowrite"])(
     "rejects an undeclared or retired tool %s",
     (name) => {

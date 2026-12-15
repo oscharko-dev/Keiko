@@ -48,6 +48,10 @@ import type {
 export const MCP_RELAY_ROUTE = "/api/coding-sidecar/mcp/:relayId";
 export const MCP_RELAY_PATH_PREFIX = "/api/coding-sidecar/mcp/";
 export const MCP_RELAY_CAPABILITY_HEADER = "x-keiko-mcp-relay";
+
+export function isMcpRelayCapability(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/u.test(value);
+}
 export const MCP_RELAY_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
 export const MCP_RELAY_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
 const SECRET_VALUE = /^[\x20-\x7E]{1,8192}$/u;
@@ -631,15 +635,11 @@ function admittedExchange(
   options: McpRelayServeOptions,
 ): McpRelayAdmission {
   if (request.headers.origin !== undefined) throw new RelayRefusal(403, "origin-not-allowed");
-  const admission = options.relay?.authenticate(
-    relayId,
-    headerValue(request, MCP_RELAY_CAPABILITY_HEADER),
-  );
+  const capability = request.headers[MCP_RELAY_CAPABILITY_HEADER];
+  if (!isMcpRelayCapability(capability)) throw new RelayRefusal(401, "capability-invalid");
+  const admission = options.relay?.authenticate(relayId, capability);
   if (admission !== undefined) return admission;
-  const revoked = options.relay?.wasRevoked?.(
-    relayId,
-    headerValue(request, MCP_RELAY_CAPABILITY_HEADER),
-  );
+  const revoked = options.relay?.wasRevoked?.(relayId, capability);
   throw new RelayRefusal(401, revoked === true ? "binding-revoked" : "capability-invalid");
 }
 
