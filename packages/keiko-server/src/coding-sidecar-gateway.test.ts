@@ -13955,6 +13955,14 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
       "a json-labelled fence showing a call",
       '```json\n{"name":"shell","arguments":{"command":"npm test"}}\n```',
     ],
+    [
+      "an xml-demo fence showing a read call",
+      '```xml-demo\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+    ],
+    [
+      "a fenced example labelled {.xml}",
+      '```{.xml}\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+    ],
     ["a read element shown inside a fence", 'The model writes:\n```xml\n<read path="a.ts" />\n```'],
     [
       "an explanation of a tool call",

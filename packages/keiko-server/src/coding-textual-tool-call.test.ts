@@ -70,6 +70,11 @@ describe("detectTextualToolCall", () => {
       "json-call",
     ],
     [
+      "a tool label followed by fence metadata",
+      '```XML filename=example.xml\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+      "json-call",
+    ],
+    [
       "a bare OpenAI-shaped JSON call",
       `{"type":"function","function":{"name":"shell","arguments":{}}}`,
       "json-call",
@@ -98,6 +103,14 @@ describe("detectTextualToolCall", () => {
     [
       "a json-labelled fence showing a call, even as the whole answer",
       '```json\n{"name":"shell","arguments":{"command":"ls"}}\n```',
+    ],
+    [
+      "a hyphenated XML example label",
+      '```xml-demo\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+    ],
+    [
+      "a punctuated XML example label",
+      '```{.xml}\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
     ],
     [
       "a one-line json fence showing a call",

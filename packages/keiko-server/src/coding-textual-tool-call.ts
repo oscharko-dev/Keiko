@@ -391,7 +391,7 @@ function fenceOpener({ line, at }: Line): FenceOpener | undefined {
   const run = fenceRun(line);
   if (run === undefined) return undefined;
   if (run.marker === "`" && run.rest.includes("`")) return undefined;
-  const label = asciiLower(/^[A-Za-z_]*/u.exec(run.rest.trim())?.[0] ?? "");
+  const label = asciiLower(/^\S+/u.exec(run.rest.trimStart())?.[0] ?? "");
   const { marker, width } = run;
   return { start: at, bodyStart: at + line.length + 1, marker, width, label };
 }
