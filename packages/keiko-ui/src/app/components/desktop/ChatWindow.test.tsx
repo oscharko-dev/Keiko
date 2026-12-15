@@ -38,6 +38,7 @@ import {
   normalizeMemoryBudgetInput,
   rootDisplayName,
 } from "./ChatWindow";
+import { CodingTaskHandoffProvider } from "./codingTaskHandoff";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -7254,6 +7255,47 @@ describe("Keiko's note under an answer that claimed an effect its turn did not b
       if (clipboardDescriptor === undefined) Reflect.deleteProperty(navigator, "clipboard");
       else Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
     }
+  });
+});
+
+describe("Keiko's note travels with an answer handed to a coding task", () => {
+  // #4698 review: the handoff carries the same answer-plus-note text a Copy does.
+  it("hands the answer and Keiko's note to the coding task together", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const start = vi.fn();
+    const claim = "I created the Epic REQ-1 for you.";
+    render(
+      <I18nProvider>
+        <CodingTaskHandoffProvider value={start}>
+          <ChatSessionProvider
+            value={makeSession({
+              activeChat: makeChat(),
+              messages: [
+                makeMessage({
+                  id: "u-claim",
+                  content: "Create the epic",
+                  toolTranscript: {
+                    schemaVersion: 1,
+                    exchanges: [],
+                    claimNotice: "no-jira-create",
+                  },
+                }),
+                makeMessage({ id: "a-claim", role: "assistant", content: claim, timestamp: 2 }),
+              ],
+            })}
+          >
+            <ChatWindow />
+          </ChatSessionProvider>
+        </CodingTaskHandoffProvider>
+      </I18nProvider>,
+    );
+    const catalog = OPTIONAL_WIDGET_EN_MESSAGES as Readonly<Record<string, string>>;
+    const note = `${catalog["chat.claimNotice.label"] ?? ""}: ${catalog["chat.claimNotice.noJiraCreate"] ?? ""}`;
+    await screen.findByText(note);
+    const label = catalog["chat.answer.startCodingTask"] ?? "";
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(start.mock.calls).toEqual([[`${claim}\n\n${note}`]]);
   });
 });
 

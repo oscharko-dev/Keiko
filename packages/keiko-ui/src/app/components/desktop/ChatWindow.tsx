@@ -591,6 +591,19 @@ function carriesOwnAssessment(message: ChatMessage): boolean {
 }
 
 /** The answer as reading text for copying and speech: a grounded answer's assessment tags go. */
+/**
+ * The answer as it leaves the Chat, by Copy or into a coding task (#4698 review): Keiko's note
+ * about a claim the answer makes always travels with it, so the next reader and the next run see
+ * the same correction the person saw.
+ */
+export function answerWithClaimNotice(
+  message: ChatMessage,
+  claimNoticeText: string | undefined,
+): string {
+  const text = answerReadingText(message);
+  return claimNoticeText === undefined ? text : `${text}\n\n${claimNoticeText}`;
+}
+
 function answerReadingText(message: ChatMessage): string {
   return carriesOwnAssessment(message) ? ownAssessmentPlainText(message.content) : message.content;
 }
@@ -1094,16 +1107,12 @@ function ChatBubbleFooterActions({
         />
       ) : null}
       <MessageCopyButton
-        content={
-          claimNoticeText === undefined
-            ? answerReadingText(message)
-            : `${answerReadingText(message)}\n\n${claimNoticeText}`
-        }
+        content={answerWithClaimNotice(message, claimNoticeText)}
         citationCeiling={groundedCitationCeiling(message.groundedAnswer)}
         grounded={message.groundedAnswer !== undefined}
       />
       <StartCodingTaskButton
-        text={answerReadingText(message)}
+        text={answerWithClaimNotice(message, claimNoticeText)}
         label={t("chat.answer.startCodingTask")}
       />
       {canCollapse ? (
