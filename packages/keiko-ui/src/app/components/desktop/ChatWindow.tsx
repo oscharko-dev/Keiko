@@ -595,10 +595,7 @@ function carriesOwnAssessment(message: ChatMessage): boolean {
  * about a claim the answer makes always travels with it, so the next reader and the next run see
  * the same correction the person saw.
  */
-function answerWithClaimNotice(
-  message: ChatMessage,
-  claimNoticeText: string | undefined,
-): string {
+function answerWithClaimNotice(message: ChatMessage, claimNoticeText: string | undefined): string {
   const text = answerReadingText(message);
   return claimNoticeText === undefined ? text : `${text}\n\n${claimNoticeText}`;
 }
