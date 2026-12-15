@@ -3702,6 +3702,7 @@
     "keiko-ui/app/components/desktop/windows/types",
     "keiko-ui/app/components/desktop/windows/useHeaderFocusContinuity",
     "keiko-ui/app/components/desktop/windows/useRememberedGitRoot",
+    "keiko-ui/app/components/desktop/windows/windowContentZoom",
     "keiko-ui/app/components/desktop/workspace-appearance",
     "keiko-ui/app/components/desktop/workspace-trust/WorkspaceTrustPanel",
     "keiko-ui/app/components/desktop/workspace-trust/WorkspaceTrustSurfaces",

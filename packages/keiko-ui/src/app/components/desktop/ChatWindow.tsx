@@ -596,7 +596,7 @@ function carriesOwnAssessment(message: ChatMessage): boolean {
  * about a claim the answer makes always travels with it, so the next reader and the next run see
  * the same correction the person saw.
  */
-export function answerWithClaimNotice(
+function answerWithClaimNotice(
   message: ChatMessage,
   claimNoticeText: string | undefined,
 ): string {
