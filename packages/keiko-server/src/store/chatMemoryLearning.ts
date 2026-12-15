@@ -332,11 +332,13 @@ function readPreviousStatement(
   return newest?.content === currentContent ? rows[1] : newest;
 }
 
+const ORDINARY_MARK: MemoryLearningUse = { learning: true, erasure: false };
+
 function markLearningSource(
   db: DatabaseSync,
   messageId: string,
   mark: MemoryLearningMark,
-  use: MemoryLearningUse = { learning: true, erasure: false },
+  use: MemoryLearningUse = ORDINARY_MARK,
 ): boolean {
   const result = db
     .prepare(SQL_MARK)
