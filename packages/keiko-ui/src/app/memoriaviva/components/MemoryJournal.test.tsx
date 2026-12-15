@@ -114,6 +114,28 @@ describe("MemoryJournal loading and ordering", () => {
     expect(screen.getByText("Journal excerpt")).toBeInTheDocument();
   });
 
+  // #4698 review: a local id-less invalidation (the Memory switch, Delete all) leaves the new vault
+  // view unknown, so the Journal checks it without excerpts, as for another tab's change.
+  it("hides every excerpt on a local invalidation that names nothing until the reload", async () => {
+    const id = memoryId("invalidated");
+    const capture = makeCapture(id, 100, { bodyExcerpt: "Journal excerpt" });
+    const reload = deferred<MemoryRecentCapturesResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(response([capture]))
+      .mockReturnValueOnce(reload.promise);
+    renderJournal([], { fetchRecentCapturesImpl: load });
+    expect(await screen.findByText("Journal excerpt")).toBeInTheDocument();
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    expect(screen.getByText("Memory content is unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Journal excerpt")).not.toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => reload.resolve(response([capture])));
+    expect(screen.getByText("Journal excerpt")).toBeInTheDocument();
+  });
+
   it("removes a forgotten excerpt while loading the body-free decision from the vault", async () => {
     const user = userEvent.setup();
     const capture = makeCapture("removed-from-detail", 100);

@@ -84,6 +84,14 @@ export interface ManagedMcpInvocationContext {
    * where no transport stands between the result and its client: receipts settle at hand-back.
    */
   readonly onResponseSettled?: ((listener: (sent: boolean) => void) => void) | undefined;
+  /**
+   * Registers a check the transport runs right before the response that carries this call's result
+   * writes its headers and before each of its body chunks: the last moment the result can still be
+   * held back. A check that fails ends the response before more of it leaves, and the call's
+   * receipts never settle as a use. Absent where no transport stands between the result and its
+   * client: the result's own last check before hand-back is the final one.
+   */
+  readonly onBeforeSend?: ((check: () => boolean) => void) | undefined;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly signal: AbortSignal;

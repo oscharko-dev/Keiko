@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3241ec40e2d630ee5a9c498d6273b67d878e0cdc1b02b9b73b62fa1e0ab971ab",
+    "catalogDigest": "4339d368a364c3fff21885a4df560763eb03af7c70eeffc623decf740758db82",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -14472,7 +14472,8 @@
               "server-hung-recycled",
               "reconnect-backoff",
               "pause-ended",
-              "run-not-live"
+              "run-not-live",
+              "result-withdrawn"
             ]
           },
           "method": {
@@ -14553,8 +14554,8 @@
         "failureClasses": ["coding-runtime-mcp-relay"],
         "proofIds": ["coding-runtime.mcp-relay.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:207",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpCredentialRelay.ts:297"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:208",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpCredentialRelay.ts:298"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142891,7 +142892,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRunToolRelay.ts:345",
+      "site": "packages/keiko-server/src/coding-runtime/codingRunToolRelay.ts:358",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144731,7 +144732,7 @@
     {
       "op": "coding-runtime.mcp-relay",
       "category": "security",
-      "site": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:210",
+      "site": "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:211",
       "package": "keiko-server"
     },
     {
@@ -144743,14 +144744,14 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:357",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:368",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:486",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:502",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

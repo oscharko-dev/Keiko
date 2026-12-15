@@ -19,6 +19,7 @@ import {
   resolveMcpSecretHeaders,
   type McpCredentialRelay,
   type McpRelayTarget,
+  type McpUpstreamRequest,
 } from "../mcp/mcpCredentialRelay.js";
 import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 import { OPENCODE_PREPARE_RELAY_CAPACITY } from "./codingRuntimeManager.js";
@@ -100,6 +101,18 @@ function managedInvocationContext(
   };
 }
 
+/** The relay's send hooks the managed server's invocation carries on, when the exchange has them. */
+function sendHooks(
+  request: McpUpstreamRequest,
+): Pick<McpUpstreamRequest, "onResponseSettled" | "onBeforeSend"> {
+  return {
+    ...(request.onResponseSettled === undefined
+      ? {}
+      : { onResponseSettled: request.onResponseSettled }),
+    ...(request.onBeforeSend === undefined ? {} : { onBeforeSend: request.onBeforeSend }),
+  };
+}
+
 function managedTarget(
   input: OpenCodeMcpRelayInput,
   runId: string,
@@ -132,9 +145,7 @@ function managedTarget(
           }),
           {
             ...managedInvocationContext(runId, server, signal, onUncertainMutation, mutation),
-            ...(request.onResponseSettled === undefined
-              ? {}
-              : { onResponseSettled: request.onResponseSettled }),
+            ...sendHooks(request),
           },
         );
       },

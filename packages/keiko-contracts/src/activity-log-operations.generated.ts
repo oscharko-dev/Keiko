@@ -13908,6 +13908,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "reconnect-backoff",
           "pause-ended",
           "run-not-live",
+          "result-withdrawn",
         ],
       },
       method: {

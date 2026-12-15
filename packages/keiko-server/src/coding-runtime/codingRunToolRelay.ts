@@ -43,10 +43,19 @@ export interface CodingRunToolDelivery {
    * after the result may have left: delivery is then neither confirmed nor ruled out.
    */
   defer(commit: () => void, possible?: () => void): void;
+  /**
+   * Holds the result to `check` up to its final send: the transport asks it again right before the
+   * response carrying the result writes its headers and each chunk, and ends the response when it
+   * fails (a memory forgotten or switched off while the answer was on its way, for example).
+   */
+  holdUntilSend(check: () => boolean): void;
 }
 
 // Outside a relay call nothing is ever handed to a run, so nothing deferred is ever recorded.
-const UNDELIVERED: CodingRunToolDelivery = Object.freeze({ defer: (): void => undefined });
+const UNDELIVERED: CodingRunToolDelivery = Object.freeze({
+  defer: (): void => undefined,
+  holdUntilSend: (): void => undefined,
+});
 
 /** What every invocation of a run's tool carries beside the managed host's own context. */
 export interface CodingRunToolInvocationContext extends ManagedMcpInvocationContext {
@@ -151,12 +160,16 @@ function callDelivery(
 ): CodingRunToolDelivery {
   const onDelivered = context.onDelivered;
   if (onDelivered === undefined) return UNDELIVERED;
+  const onBeforeSend = context.onBeforeSend;
   return {
     defer: (receipt, possible): void => {
       onDelivered(
         guard(receipt, context.correlationId),
         possible === undefined ? undefined : guard(possible, context.correlationId),
       );
+    },
+    holdUntilSend: (check): void => {
+      onBeforeSend?.(check);
     },
   };
 }

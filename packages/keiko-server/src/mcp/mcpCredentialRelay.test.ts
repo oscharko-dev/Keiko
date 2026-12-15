@@ -872,6 +872,131 @@ describe("telling the upstream whether its response finished sending", () => {
   });
 });
 
+// #4698 review: a result held to a check (a recalled memory still holding, Memory still on) is
+// asked again right before the headers and before each chunk; a failed check ends the response
+// before more of the result leaves, and the result is told as unsent.
+describe("holding a relayed result to its check up to the final send", () => {
+  const FIRST = 'event: message\ndata: {"part":1}\n\n';
+  const SECOND = 'event: message\ndata: {"part":2}\n\n';
+
+  // Reads what still arrives; a response the relay cut ends the read with an error instead.
+  async function readUntilCut(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+  ): Promise<{ readonly text: string; readonly cut: boolean }> {
+    let text = "";
+    try {
+      for (let read = await reader.read(); !read.done; read = await reader.read())
+        text += new TextDecoder().decode(read.value);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      return { text, cut: true };
+    }
+    return { text, cut: false };
+  }
+
+  async function heldRelay(
+    holds: () => boolean,
+    body: () => ReadableStream<Uint8Array> | string,
+  ): Promise<{
+    readonly url: string;
+    readonly init: RequestInit;
+    readonly told: boolean[];
+    readonly records: ServerLogEvent[];
+  }> {
+    const told: boolean[] = [];
+    const log = sink();
+    const relay = createMcpCredentialRelay();
+    const binding = relay.bind({
+      runId: "held-run",
+      url: "https://managed.example.test/mcp",
+      headers: {},
+      secrets: [],
+      upstream: (_url, request) => {
+        request.onResponseSettled?.((sent) => told.push(sent));
+        request.onBeforeSend?.(holds);
+        return Promise.resolve(
+          new Response(body(), { headers: { "content-type": "text/event-stream" } }),
+        );
+      },
+    });
+    if (binding === undefined) throw new Error("Missing binding");
+    const origin = await startRelay(relay, log.sink, () =>
+      Promise.reject(new Error("Fallback transport must not be used")),
+    );
+    return {
+      url: `${origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`,
+      init: {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-keiko-csrf": "1",
+          [MCP_RELAY_CAPABILITY_HEADER]: binding.capability,
+        },
+        body: INITIALIZE,
+      },
+      told,
+      records: log.records,
+    };
+  }
+
+  it("relays a result whose check still holds and tells it as sent", async () => {
+    const { url, init, told } = await heldRelay(
+      () => true,
+      () => FIRST + SECOND,
+    );
+    const response = await fetch(url, init);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(FIRST + SECOND);
+    await expect.poll(() => told).toEqual([true]);
+  });
+
+  it("answers no byte of a result whose check failed before the headers", async () => {
+    const { url, init, told, records } = await heldRelay(
+      () => false,
+      () => FIRST,
+    );
+    const response = await fetch(url, init);
+    expect(response.status).toBe(409);
+    expect(await response.text()).not.toContain("part");
+    await expect.poll(() => told).toEqual([false]);
+    expect(lines(records)).toEqual([
+      expect.objectContaining({ outcome: "refused", reason: "result-withdrawn", status: 200 }),
+    ]);
+  });
+
+  it("ends a streamed result at the chunk after its check failed", async () => {
+    let holding = true;
+    let push: ((text: string) => void) | undefined;
+    const { url, init, told, records } = await heldRelay(
+      () => holding,
+      () =>
+        new ReadableStream<Uint8Array>({
+          start(controller): void {
+            controller.enqueue(new TextEncoder().encode(FIRST));
+            push = (text): void => {
+              controller.enqueue(new TextEncoder().encode(text));
+              controller.close();
+            };
+          },
+        }),
+    );
+    const response = await fetch(url, init);
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("Missing body");
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('"part":1');
+    holding = false;
+    push?.(SECOND);
+    const rest = await readUntilCut(reader);
+    expect(rest.text).not.toContain('"part":2');
+    expect(rest.cut).toBe(true);
+    await expect.poll(() => told).toEqual([false]);
+    expect(lines(records)).toEqual([
+      expect.objectContaining({ reason: "result-withdrawn", status: 200 }),
+    ]);
+  });
+});
+
 // #4698 review: every relayed server, managed or configured, passes the run's ONE pause gate at
 // the relay route, before its body is read.
 describe("the run's pause gate at the relay", () => {

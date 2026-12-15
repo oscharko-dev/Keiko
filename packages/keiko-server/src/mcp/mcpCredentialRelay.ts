@@ -198,6 +198,7 @@ const REASONS = [
   "reconnect-backoff",
   "pause-ended",
   "run-not-live",
+  "result-withdrawn",
 ] as const;
 type RelayReason = (typeof REASONS)[number];
 
@@ -317,6 +318,12 @@ export interface McpUpstreamRequest {
    * client: what the upstream returned was delivered only then.
    */
   readonly onResponseSettled?: ((listener: (sent: boolean) => void) => void) | undefined;
+  /**
+   * Registers a check run right before the response writes its headers and before each body chunk:
+   * a result that may no longer go out (its memory was forgotten while it was on its way) is held
+   * back there, and the response ends without it.
+   */
+  readonly onBeforeSend?: ((check: () => boolean) => void) | undefined;
 }
 
 export type McpRelayUpstream = (url: string, request: McpUpstreamRequest) => Promise<Response>;
@@ -578,6 +585,7 @@ async function pipeResponse(
   response: ServerResponse,
   target: McpRelayTarget,
   signal: () => AbortSignal,
+  state: Pick<ExchangeState, "sendChecks">,
 ): Promise<{ readonly bytes: number; readonly redacted: number }> {
   let bytes = 0;
   if (upstream.body === null) return { bytes, redacted: 0 };
@@ -586,9 +594,13 @@ async function pipeResponse(
   for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
     bytes += chunk.byteLength;
     if (bytes > MCP_RELAY_RESPONSE_MAX_BYTES) throw new RelayRefusal(502, "response-too-large");
-    await writeChunk(response, pushed(redactor, decoder.decode(chunk, { stream: true })), signal());
+    const text = pushed(redactor, decoder.decode(chunk, { stream: true }));
+    assertSendable(state);
+    await writeChunk(response, text, signal());
   }
-  await writeChunk(response, pushed(redactor, decoder.decode()) + redactor.finish(), signal());
+  const rest = pushed(redactor, decoder.decode()) + redactor.finish();
+  assertSendable(state);
+  await writeChunk(response, rest, signal());
   return { bytes, redacted: redactor.redactedCount() };
 }
 
@@ -693,6 +705,25 @@ interface ExchangeState {
   /** The watch of the run's authority; `undefined` when the run has none. */
   liveness?: CodingRunLiveness | undefined;
   readonly settlement: ResponseSettlement;
+  /** The checks the relayed results registered; every one must still hold before a byte leaves. */
+  readonly sendChecks: (() => boolean)[];
+}
+
+function freshExchangeState(correlationId: string): ExchangeState {
+  return {
+    correlationId,
+    requestBytes: 0,
+    responseBytes: 0,
+    redactedCount: 0,
+    settlement: responseSettlement(),
+    sendChecks: [],
+  };
+}
+
+// The final send boundary: a result whose check fails is never written, and the response ends.
+// The whole response ends, a sibling answer of the same batch with it: failing closed wins.
+function assertSendable(state: Pick<ExchangeState, "sendChecks">): void {
+  if (!state.sendChecks.every((check) => check())) throw new RelayRefusal(409, "result-withdrawn");
 }
 
 function admittedUpstream(
@@ -730,18 +761,24 @@ async function exchange(
     signal,
     correlationId: admission.target.runId,
     onResponseSettled: state.settlement.register,
+    onBeforeSend: (check): void => {
+      state.sendChecks.push(check);
+    },
   });
   if (upstream.status >= 300 && upstream.status < 400) {
     await upstream.body?.cancel();
     throw new RelayRefusal(502, "redirect-refused");
   }
   state.status = upstream.status;
-  response.writeHead(upstream.status, await admittedResponseHeaders(upstream, admission.target));
+  const headers = await admittedResponseHeaders(upstream, admission.target);
+  assertSendable(state);
+  response.writeHead(upstream.status, headers);
   const piped = await pipeResponse(
     upstream,
     response,
     admission.target,
     () => state.signal ?? admission.signal,
+    state,
   );
   state.responseBytes = piped.bytes;
   state.redactedCount = piped.redacted;
@@ -821,13 +858,7 @@ export async function serveMcpRelayRequest(
 ): Promise<void> {
   const now = options.nowMs ?? Date.now;
   const startedAt = now();
-  const state: ExchangeState = {
-    correlationId: options.correlationId,
-    requestBytes: 0,
-    responseBytes: 0,
-    redactedCount: 0,
-    settlement: responseSettlement(),
-  };
+  const state = freshExchangeState(options.correlationId);
   const recordSettled = (settled: Pick<McpRelayLine, "outcome" | "reason" | "error">): void => {
     recordMcpRelay(options.activityLog, state.correlationId, {
       action: "request",

@@ -299,6 +299,17 @@ function questionOf(args: CatalogJsonObject): string | undefined {
   return question.length === 0 || question.length > QUESTION_CHARS_MAX ? undefined : question;
 }
 
+/** Memory is still on and every memory the answer carries still holds as it was rendered. */
+function recallStillHolds(
+  port: CodingRuntimeProjectMemoryPort,
+  retrieved: CodingRuntimeProjectMemoryContext,
+  carried: readonly MemoryId[],
+): boolean {
+  if (port.isEnabled?.() === false) return false;
+  const holding = new Set(admittedProjectMemoryContext(retrieved).includedMemoryIds);
+  return carried.every((memoryId) => holding.has(memoryId));
+}
+
 // ─── Service ────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -476,6 +487,11 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
       // Its use is recorded only once the native response carrying it finished sending.
       const recalled = admittedProjectMemoryContext(retrieved);
       const fitted = fitRecall(recalled);
+      // The answer still crosses the managed connection and the relay's response: it is held to
+      // the same decision up to its last byte, so Memory switched off or a memory forgotten while
+      // it is on its way ends the response instead of publishing it (#4698 review).
+      if (fitted.memoryIds.length > 0)
+        context.delivery.holdUntilSend(() => recallStillHolds(port, retrieved, fitted.memoryIds));
       deferRecallReceipt(this.#log, deps.diagnostics, context, recalled, fitted.memoryIds);
       return fitted.result;
     } catch (error) {

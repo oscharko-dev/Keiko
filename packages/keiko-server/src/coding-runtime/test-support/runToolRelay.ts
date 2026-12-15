@@ -9,16 +9,14 @@ export interface RpcResult {
   readonly isError?: boolean;
 }
 
-export async function invokeRunTool(
-  native: CodingJiraConnections,
-  serverName: string,
-  method: string,
-  params: unknown,
+// `responseSent` stands for a transport that tells whether the response finished sending;
+// `sendChecks` collects what the transport would ask again right before each byte it sends.
+function invocationContext(
   correlationId: string,
-  responseSent?: boolean,
-): Promise<RpcResult> {
-  // `responseSent` stands for a transport that tells whether the response finished sending.
-  const context: ManagedMcpInvocationContext = {
+  responseSent: boolean | undefined,
+  sendChecks: (() => boolean)[] | undefined,
+): ManagedMcpInvocationContext {
+  return {
     correlationId,
     invocationId: "native-run-tool-call",
     signal: new AbortController().signal,
@@ -30,7 +28,26 @@ export async function invokeRunTool(
             listener(responseSent);
           },
         }),
+    ...(sendChecks === undefined
+      ? {}
+      : {
+          onBeforeSend: (check: () => boolean): void => {
+            sendChecks.push(check);
+          },
+        }),
   };
+}
+
+export async function invokeRunTool(
+  native: CodingJiraConnections,
+  serverName: string,
+  method: string,
+  params: unknown,
+  correlationId: string,
+  responseSent?: boolean,
+  sendChecks?: (() => boolean)[],
+): Promise<RpcResult> {
+  const context = invocationContext(correlationId, responseSent, sendChecks);
   const response = await native.serve(
     serverName,
     new Request("https://relay.example.test/mcp", {
