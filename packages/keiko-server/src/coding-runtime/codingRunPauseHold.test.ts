@@ -13,6 +13,7 @@ import {
   CODING_RUN_PAUSE_GATE_MAX_CALLS,
   CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES,
   CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS,
+  CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS,
   CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS,
   CodingRunPauseGate,
   declaredBodyBytes,
@@ -466,6 +467,43 @@ describe("CodingRunPauseGate", () => {
     reads[0]?.();
     await expect(ready.at(-1)).resolves.toBe(true);
     for (const pass of [...lane, ...full]) pass.release();
+    expect(gate.lifecyclePlaces).toBe(0);
+    expect(gate.places).toBe(0);
+  });
+
+  // #4698 review: a small message that starts work keeps its read body counted until a main place
+  // holds it, so a stream of such messages never buffers more than the lane and read-body bounds.
+  it("keeps every read body that waits for a main place within the lane and read-body bounds", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const full = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const bound = CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS + CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS;
+    const startsWork = vi.fn(() => Promise.resolve(false));
+    const work = Array.from({ length: bound + 1 }, () => gate.enter("run-00001", run.state, CALL));
+    const ready = work.map((pass) =>
+      pass.ready(new AbortController().signal, { declaredBytes: 120, settlesOnly: startsWork }),
+    );
+    await vi.waitFor(() => {
+      expect(startsWork).toHaveBeenCalledTimes(bound);
+    });
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+    // Every read body is counted: the read-body places first, then the lane; one more stays unread.
+    expect(startsWork).toHaveBeenCalledTimes(bound);
+    expect(gate.readWaitPlaces).toBe(CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS);
+    expect(gate.lifecyclePlaces).toBe(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+    // A main place that frees takes over the first read body and frees its read-body place.
+    full[0]?.release();
+    await expect(ready[0]).resolves.toBe(true);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    for (const pass of [...full, ...work]) pass.release();
+    await Promise.all(ready);
+    expect(gate.readWaitPlaces).toBe(0);
     expect(gate.lifecyclePlaces).toBe(0);
     expect(gate.places).toBe(0);
   });

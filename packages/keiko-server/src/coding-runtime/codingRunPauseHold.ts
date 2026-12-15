@@ -30,13 +30,17 @@ export const CODING_RUN_PAUSE_GATE_MAX_CALLS = 32;
  * cancel, a native read's later packets) (#4698 lab audit): such a message never waits for Resume.
  * While the main places are all taken, a call whose declared body is at most
  * `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in one of these places and classified; a settling
- * message goes on at once, and a message that starts work gives its lane place back and waits for a
- * main place with its small body read. A paused run therefore buffers at most
- * `CODING_RUN_PAUSE_GATE_MAX_CALLS` bodies in main places, `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS`
- * bodies being read in the lane, and at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` for each small
- * work message waiting for a main place.
+ * message goes on at once. A message that starts work keeps its read body counted while it waits
+ * for a main place: it moves to one of `CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS` read-body places, so
+ * the lane stays free for settling messages, or keeps its lane place while those are all taken. A
+ * paused run therefore buffers at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` bodies in main places and
+ * `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS` + `CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS` small bodies of at
+ * most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` each (#4698 review).
  */
 export const CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS = 8;
+
+/** How many small work messages, read in the lane, may wait for a main place outside the lane. */
+export const CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS = 8;
 
 /**
  * How many calls of one paused run may wait for a place with their request's receive deadline held
@@ -209,6 +213,7 @@ export class CodingRunPauseGate {
   readonly #waiters = new Set<() => void>();
   readonly #main = new PausePlacePool(CODING_RUN_PAUSE_GATE_MAX_CALLS);
   readonly #lifecycle = new PausePlacePool(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+  readonly #readWait = new PausePlacePool(CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS);
   #receiveHolds = 0;
   #entries = 0;
   #supersededBelow = 0;
@@ -273,10 +278,12 @@ export class CodingRunPauseGate {
     const enteredMs = state.now();
     const main: PlaceTicket = { held: false, released: false };
     const lane: PlaceTicket = { held: false, released: false };
+    const read: PlaceTicket = { held: false, released: false };
     this.#main.tryTake(main, !state.holds());
     const release = (): void => {
       this.#main.release(main);
       this.#lifecycle.release(lane);
+      this.#readWait.release(read);
     };
     return {
       generation,
@@ -287,7 +294,7 @@ export class CodingRunPauseGate {
         if (main.released) return false;
         if (main.held || lane.held) return true;
         held.observed = true;
-        const ticket = { main, lane, superseded, request };
+        const ticket = { main, lane, read, superseded, request };
         const placed = await this.placeFor(state, signal, ticket, probe);
         held.queuedMs = Math.max(0, state.now() - enteredMs);
         this.record(runId, call, "queued", held.queuedMs);
@@ -320,12 +327,13 @@ export class CodingRunPauseGate {
     tickets: {
       readonly main: PlaceTicket;
       readonly lane: PlaceTicket;
+      readonly read: PlaceTicket;
       readonly superseded: () => boolean;
       readonly request: IncomingMessage | undefined;
     },
     probe: CodingRunPauseLifecycleProbe | undefined,
   ): Promise<boolean> {
-    const { main, lane, superseded, request } = tickets;
+    const { main, lane, read, superseded, request } = tickets;
     const endsInMs = (): number =>
       (state.deadlineMs ?? state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS) - state.now();
     const unbounded = (): boolean => !state.holds();
@@ -336,9 +344,10 @@ export class CodingRunPauseGate {
         );
       if (!lane.held) return false;
       if (await probe.settlesOnly()) return lane.held;
-      // A read message that starts work gives its lane place back at once, so the lane stays free
-      // for settling messages; it waits for a main place with its small body read.
-      this.#lifecycle.giveBack(lane);
+      // A read message that starts work keeps its body counted until a main place holds it: it moves
+      // to a read-body place when one is free, so the lane stays free for settling messages, and
+      // keeps its lane place otherwise. Never both released before a main place is taken.
+      if (this.#readWait.tryTake(read, false)) this.#lifecycle.giveBack(lane);
     }
     // A replaced task's call takes no main place: it ends without reading its body.
     if (superseded()) return false;
@@ -346,7 +355,15 @@ export class CodingRunPauseGate {
       await this.whileReceiveHeld(request, () =>
         this.#main.wait(main, signal, endsInMs(), { unbounded, retired: superseded }),
       );
-    return main.held;
+    return this.mainTookOver(main, lane, read);
+  }
+
+  // A main place now counts the body; the lane or read-body place it kept frees for the next.
+  private mainTookOver(main: PlaceTicket, lane: PlaceTicket, read: PlaceTicket): boolean {
+    if (!main.held) return false;
+    this.#lifecycle.giveBack(lane);
+    this.#readWait.giveBack(read);
+    return true;
   }
 
   // Only a wait for a place holds the receive deadline; reading a lane message's small body never
@@ -395,6 +412,11 @@ export class CodingRunPauseGate {
   /** How many calls hold a place of the lifecycle lane now; for tests. */
   public get lifecyclePlaces(): number {
     return this.#lifecycle.places;
+  }
+
+  /** How many small work messages wait for a main place with their read body outside the lane; for tests. */
+  public get readWaitPlaces(): number {
+    return this.#readWait.places;
   }
 
   /** How many calls the pause holds now. */
