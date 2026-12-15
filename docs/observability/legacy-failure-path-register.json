@@ -4760,12 +4760,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/memory-audit-handler.ts",
-      "owner": "parseAuditEvents",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/memory-autonomy-policy-handlers.ts",
       "owner": "handlePutMemoryAutonomyPolicy",
       "kind": "unregistered-catch",

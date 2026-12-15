@@ -27,7 +27,7 @@ import { join } from "node:path";
 import type { MemoryAuditEvent, MemoryScope, MemoryStatus } from "@oscharko-dev/keiko-contracts";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { MEMORY_DB_FILENAME, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import { auditRunIdFor } from "./memory-audit-handler.js";
+import { auditRunIdFor, readMemoryAuditDayUnverified } from "./memory-audit-ledger.js";
 import {
   auditEventTouchesScope,
   memoryScopeKey,
@@ -146,17 +146,11 @@ function readRecentAuditEvents(
   return combined.slice(combined.length - limit);
 }
 
+// The day's events across its segments, in order. A day with a segment that cannot be read shows
+// nothing rather than failing the whole support snapshot.
 function readAuditManifest(store: EvidenceStore, runId: string): readonly MemoryAuditEvent[] {
-  const json = store.get(runId);
-  if (json === undefined) {
-    return [];
-  }
   try {
-    const parsed: unknown = JSON.parse(json);
-    if (Array.isArray(parsed)) {
-      return parsed as MemoryAuditEvent[];
-    }
-    return [];
+    return readMemoryAuditDayUnverified(store, runId);
   } catch {
     return [];
   }
