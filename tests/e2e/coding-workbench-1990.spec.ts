@@ -152,6 +152,8 @@ test("shows which memories a Coding run used @smoke", async ({ page }) => {
   await expect(fixture.workbench).toHaveAttribute("data-state", "awaiting-approval");
 
   const summary = fixture.workbench.getByText("Memories used (2)", { exact: true });
+  const bounds = await summary.boundingBox();
+  expect(bounds?.height).toBeGreaterThanOrEqual(24);
   await summary.click();
   const list = fixture.workbench.getByRole("list", { name: "Memories used (2)" });
   await expect(list.getByRole("listitem")).toHaveCount(2);

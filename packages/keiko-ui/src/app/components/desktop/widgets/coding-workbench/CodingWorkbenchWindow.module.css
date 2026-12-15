@@ -2531,6 +2531,10 @@ details[open] > .cmpCmdSummary {
   line-height: 1.5;
 }
 
+.cmp-memory-summary {
+  min-block-size: 24px;
+}
+
 .cmp-skill-category,
 .cmp-skill-readiness {
   color: var(--text-tertiary);
