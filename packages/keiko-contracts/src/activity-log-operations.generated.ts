@@ -22066,7 +22066,14 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["timeout", "abort", "output-cap", "spawn-callback-error", "child-process-error"],
+        values: [
+          "timeout",
+          "abort",
+          "output-cap",
+          "spawn-callback-error",
+          "child-process-error",
+          "supervisor-cleanup",
+        ],
       },
       childPid: {
         type: "integer",
