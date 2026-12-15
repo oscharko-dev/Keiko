@@ -91,13 +91,17 @@ state directory, inheritably, at launch, and a protected child does not inherit 
 run on Windows then ended before its first turn (`runtime-reap-unproven` after an unexpected
 exit). A hand-over that fails refuses the prepare.
 
-Verified Windows helper copies are staged under `AppData\Local` in the OS account's profile.
+Verified Windows helper copies are staged in a fresh namespaced directory directly under the OS
+account's profile, without relying on the ACLs of `AppData\Local` or ambient temporary storage.
 Keiko attests the local allocation root and its ancestors, gives a fresh empty directory a
 protected inheritable DACL, and attests the opened single-link executable before returning its
 path for launch. An existing ancestor may allow traversal and creation of a sibling directory.
 Foreign delete-child, delete, ownership, DACL, and other mutation rights refuse the copy. The
-Windows servicing SID is trusted only for those existing ancestors. The allocation root, staging
-directory and copy retain the strict owner-private policy. An ACL failure leaves no executable to
+Windows servicing SID is trusted only for those existing ancestors. The profile may allow foreign
+read and traversal, but its effective and inheritable ACLs must deny foreign mutation. An
+inherit-only `CREATOR OWNER` entry resolves to the account that creates the lease. Keiko never
+rewrites the profile ACL. The staging directory and copy retain the strict owner-private policy.
+An ACL failure leaves no executable to
 launch, and Windows does not fall back to the process's temporary directory. The managed Coding
 relay adds its existing per-tree read and execute grant only to the exact fresh directory holding
 its startup image. The installed supervisor directory does not receive a grant for this image.

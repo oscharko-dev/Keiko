@@ -11,6 +11,7 @@ import {
   type WindowsOwnerPrivateInspection,
 } from "@oscharko-dev/keiko-security/windows-owner-private";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { emitServerDiagnostic } from "../diagnostics-log.js";
 import { processServerLogSinkFor } from "../process-log-sink.js";
 import { isWindowsLocalDriveFilePath } from "../windowsHostPath.js";
 
@@ -25,17 +26,36 @@ export interface WindowsHelperCopyCustody {
   readonly attest: (directory: CheckedDirectory, path: string, opened: BigIntStats) => void;
 }
 
+type CopyCustodyStage = "profile" | "ancestor" | "parent" | "directory" | "file";
+
 function unsafeCopy(): never {
   throw new Error("native-runtime-helper-copy-not-owner-private");
+}
+
+function verifyCopyStage<T>(correlationId: string, stage: CopyCustodyStage, check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    emitServerDiagnostic(undefined, {
+      correlationId,
+      timestamp: new Date().toISOString(),
+      operation: "coding.runtime.native-helper",
+      source: "coding.runtime.native-helper",
+      errorClass: "WindowsHelperCopyCustodyFailure",
+      message: "runtime-turn-failed",
+      code: `stage=windows-helper-copy:reason=${stage}`,
+    });
+    throw error;
+  }
 }
 
 function copyParent(): string {
   // Unlike homedir() on Windows, userInfo obtains the profile from the OS account, independent
   // of USERPROFILE, LOCALAPPDATA, and the process's temporary-directory settings.
-  const profile = userInfo().homedir;
+  const profile = win32.normalize(userInfo().homedir);
   if (!isWindowsLocalDriveFilePath(profile) || win32.parse(profile).root === profile)
     return unsafeCopy();
-  return win32.join(profile, "AppData", "Local");
+  return profile;
 }
 
 function directoryChain(root: string): readonly string[] {
@@ -64,7 +84,7 @@ function attestDirectory(
   path: string,
   index: number,
   inspection: WindowsOwnerPrivateInspection,
-  policy: "none" | "directory-ancestor",
+  policy: "none" | "directory-ancestor" | "directory-parent",
 ): CheckedDirectory {
   const identity = lstatSync(path, { bigint: true });
   const verdict = windowsOwnerPrivateDirectoryVerdict(
@@ -98,43 +118,77 @@ function attestOpenedCopy(
     unsafeCopy();
 }
 
+function attestParent(
+  root: string,
+  path: string,
+  index: number,
+  inspection: WindowsOwnerPrivateInspection,
+  correlationId: string,
+): CheckedDirectory {
+  return path === root
+    ? verifyCopyStage(correlationId, "parent", () =>
+        attestDirectory(path, index, inspection, "directory-parent"),
+      )
+    : verifyCopyStage(correlationId, "ancestor", () =>
+        attestDirectory(path, index, inspection, "directory-ancestor"),
+      );
+}
+
+function protectCopyDirectory(
+  { path, identity }: CheckedDirectory,
+  securityLogSink: ReturnType<typeof processServerLogSinkFor>,
+): void {
+  const current = lstatSync(path, { bigint: true });
+  if (!current.isDirectory() || !sameIdentity(current, identity) || readdirSync(path).length !== 0)
+    unsafeCopy();
+  protectWindowsOwnerPrivateFile(path, { inheritToChildren: true, securityLogSink });
+}
+
 /** Proves the Windows allocation root before creation, then re-proves it with the opened copy. */
 export function windowsHelperCopyCustody(
   correlationId: string = UNKNOWN_CORRELATION_ID,
 ): WindowsHelperCopyCustody {
-  const root = copyParent();
   const securityLogSink = processServerLogSinkFor(correlationId);
-  assertWindowsLocalVolume(root, { securityLogSink });
+  const root = verifyCopyStage(correlationId, "profile", () => {
+    const profile = copyParent();
+    assertWindowsLocalVolume(profile, { securityLogSink });
+    return profile;
+  });
   const paths = directoryChain(root);
-  const inspection = inspectWindowsOwnerPrivateFiles(paths, { securityLogSink });
+  const inspection = verifyCopyStage(correlationId, "ancestor", () =>
+    inspectWindowsOwnerPrivateFiles(paths, { securityLogSink }),
+  );
   const parents = paths.map((path, index) =>
-    attestDirectory(path, index, inspection, path === root ? "none" : "directory-ancestor"),
+    attestParent(root, path, index, inspection, correlationId),
   );
   const account = inspection.principal.userSid;
   return {
     root,
-    protect({ path, identity }): void {
-      const current = lstatSync(path, { bigint: true });
-      if (
-        !current.isDirectory() ||
-        !sameIdentity(current, identity) ||
-        readdirSync(path).length !== 0
-      )
-        return unsafeCopy();
-      protectWindowsOwnerPrivateFile(path, { inheritToChildren: true, securityLogSink });
+    protect(directory): void {
+      verifyCopyStage(correlationId, "directory", () => {
+        protectCopyDirectory(directory, securityLogSink);
+      });
     },
     attest(directory, path, opened): void {
-      const current = inspectWindowsOwnerPrivateFiles([...paths, directory.path, path], {
-        securityLogSink,
+      const current = verifyCopyStage(correlationId, "directory", () => {
+        const facts = inspectWindowsOwnerPrivateFiles([...paths, directory.path, path], {
+          securityLogSink,
+        });
+        if (facts.principal.userSid !== account) return unsafeCopy();
+        const checked = attestDirectory(directory.path, parents.length, facts, "none");
+        if (!sameIdentity(checked.identity, directory.identity)) return unsafeCopy();
+        return facts;
       });
-      if (current.principal.userSid !== account) return unsafeCopy();
-      const ancestors = [...parents, directory];
-      ancestors.forEach(({ path: folder, identity }, index) => {
-        const policy = folder === root || folder === directory.path ? "none" : "directory-ancestor";
-        if (!sameIdentity(attestDirectory(folder, index, current, policy).identity, identity))
-          unsafeCopy();
+      parents.forEach(({ path: folder, identity }, index) => {
+        verifyCopyStage(correlationId, folder === root ? "parent" : "ancestor", () => {
+          const policy = folder === root ? "directory-parent" : "directory-ancestor";
+          if (!sameIdentity(attestDirectory(folder, index, current, policy).identity, identity))
+            unsafeCopy();
+        });
       });
-      attestOpenedCopy(path, opened, current, ancestors.length);
+      verifyCopyStage(correlationId, "file", () => {
+        attestOpenedCopy(path, opened, current, parents.length + 1);
+      });
     },
   };
 }

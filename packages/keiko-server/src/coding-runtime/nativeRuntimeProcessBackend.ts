@@ -748,9 +748,24 @@ function discardUnpublishedHelperCopy(
   try {
     if (ownedHelperCopyDirectoryExists(directory))
       rmSync(directory.path, { recursive: true, force: true });
-  } catch {
+  } catch (error) {
     // Keep the preparation refusal primary. The normal bounded cleanup also checks the identity.
-    void discardVerifiedHelperCopy(copy, { ...NATIVE_HELPER_COPY_CLEANUP_FAILURE, correlationId });
+    if (transientRemovalFailure(error)) {
+      void discardVerifiedHelperCopy(copy, {
+        ...NATIVE_HELPER_COPY_CLEANUP_FAILURE,
+        correlationId,
+      });
+      return;
+    }
+    emitServerDiagnostic(
+      undefined,
+      serverDiagnosticFromError({
+        ...NATIVE_HELPER_COPY_CLEANUP_FAILURE,
+        correlationId: correlationId ?? randomUUID(),
+        error,
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
   }
 }
 

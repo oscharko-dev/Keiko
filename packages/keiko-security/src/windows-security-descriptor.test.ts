@@ -572,3 +572,37 @@ describe("an existing Windows execution-copy ancestor", () => {
     ).toEqual(refusedWith("foreign-write"));
   });
 });
+
+describe("the Windows account profile used as an execution copy parent", () => {
+  it("allows foreign traversal and the inherit-only owner of new children", () => {
+    const profile = descriptor({
+      dacl: acl([
+        ...standardAces(),
+        allowAce(EVERYONE, READ_EXECUTE),
+        allowAce(CREATOR_OWNER, FULL_CONTROL, INHERIT_ONLY),
+      ]),
+    });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(profile, STANDARD_USER, "directory-parent"),
+    ).toEqual(OWNER_PRIVATE);
+    expect(evaluateWindowsSecurityDescriptor(profile, STANDARD_USER, "none")).toEqual(
+      refusedWith("foreign-access"),
+    );
+  });
+
+  it.each([0, INHERIT_ONLY])("refuses foreign delete-child access (%i)", (flags) => {
+    const profile = descriptor({ dacl: acl([...standardAces(), allowAce(EVERYONE, 0x40, flags)]) });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(profile, STANDARD_USER, "directory-parent"),
+    ).toEqual(refusedWith("foreign-write"));
+  });
+
+  it("does not accept a creator-owner ACE that applies directly to the directory", () => {
+    const profile = descriptor({
+      dacl: acl([...standardAces(), allowAce(CREATOR_OWNER, FULL_CONTROL)]),
+    });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(profile, STANDARD_USER, "directory-parent"),
+    ).toEqual(refusedWith("foreign-write"));
+  });
+});

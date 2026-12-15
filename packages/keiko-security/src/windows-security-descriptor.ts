@@ -39,7 +39,8 @@ export type WindowsOwnerPrivateRefusal =
  *   SYSTEM and Administrators are accepted as owner for any process, see isAcceptedOwner.
  */
 export type WindowsForeignAccess = "read" | "none";
-export type WindowsDirectoryForeignAccess = WindowsForeignAccess | "directory-ancestor";
+export type WindowsDirectoryForeignAccess =
+  WindowsForeignAccess | "directory-ancestor" | "directory-parent";
 
 export type WindowsDescriptorVerdict =
   | { readonly kind: "owner-private" }
@@ -88,6 +89,7 @@ const WINDOWS_ANCESTOR_MUTATION_MASK = WINDOWS_WRITE_ACCESS_MASK & ~FILE_APPEND_
 
 const LOCAL_SYSTEM_SID = "S-1-5-18";
 const BUILTIN_ADMINISTRATORS_SID = "S-1-5-32-544";
+const CREATOR_OWNER_SID = "S-1-3-0";
 // Windows Modules Installer may own system ancestors, never the private destination.
 const TRUSTED_INSTALLER_SID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 const ELEVATED_OWNER_SIDS: ReadonlySet<string> = new Set([
@@ -341,6 +343,18 @@ function foreignAllowRefusal(
   return foreignAccess === "none" && mask !== 0 ? "foreign-access" : undefined;
 }
 
+function inheritedAceIgnored(
+  ace: ParsedAce,
+  foreignAccess: WindowsDirectoryForeignAccess,
+): boolean {
+  if (!ace.inheritOnly) return false;
+  if (foreignAccess === "read" || foreignAccess === "directory-ancestor") return true;
+  // Windows substitutes the owner of the newly created child for this placeholder.
+  return (
+    foreignAccess === "directory-parent" && ace.kind === "allow" && ace.sid === CREATOR_OWNER_SID
+  );
+}
+
 function evaluateDacl(
   dacl: readonly ParsedAce[],
   principal: WindowsDescriptorPrincipal,
@@ -349,9 +363,9 @@ function evaluateDacl(
   const trusted = new Set([principal.userSid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID]);
   if (foreignAccess === "directory-ancestor") trusted.add(TRUSTED_INSTALLER_SID);
   for (const ace of dacl) {
-    // A deny ACE can only restrict access. An inherit-only ACE does not apply to this object, so
-    // path integrity checks skip it; the confidentiality policy reads it for new children.
-    if (ace.kind === "deny" || (ace.inheritOnly && foreignAccess !== "none")) continue;
+    // A deny ACE can only restrict access. The parent and confidentiality checks also judge
+    // inherited access for new children.
+    if (ace.kind === "deny" || inheritedAceIgnored(ace, foreignAccess)) continue;
     if (ace.kind === "unsupported") return "unsupported-ace";
     if (trusted.has(ace.sid)) continue;
     const refusal = foreignAllowRefusal(ace.mask, foreignAccess);
