@@ -1986,6 +1986,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diff.commentOnLine.removed": "Entfernte Zeile {line} in {path} kommentieren",
   "codingWorkbench.diff.lineReference.added": "{code}",
   "codingWorkbench.diff.lineReference.removed": "{code} (entfernte Zeile {line})",
+  "codingWorkbench.diff.lineReference.toolAdded": "{code} (aus der Änderung eines Tool-Aufrufs)",
+  "codingWorkbench.diff.lineReference.toolRemoved":
+    "{code} (entfernte Zeile {line}, aus der Änderung eines Tool-Aufrufs)",
   "codingWorkbench.jiraIssue.hint":
     "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira Pod „{pod}“ kann der Agent es lesen.",
   "codingWorkbench.jiraIssue.use": "Diesen Jira Pod verwenden",

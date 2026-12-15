@@ -39,12 +39,21 @@ export function useCodingWorkbenchLineComment(
   const t = useCodingWorkbenchTranslate();
   return useMemo(() => {
     if (add === null) return undefined;
-    const reference = (path: string, side: DiffLineSide, line: number): string =>
-      side === "new"
-        ? t("codingWorkbench.diff.lineReference.added", {
-            code: markdownCodeSpan(`${path}:${String(line)}`),
-          })
-        : t("codingWorkbench.diff.lineReference.removed", { code: markdownCodeSpan(path), line });
+    // A tool result's diff is one earlier call's change; its lines need not be where the file holds
+    // them now, so its reference says which change it means (#4698 review).
+    const historical = surface === "tool-diff";
+    const reference = (path: string, side: DiffLineSide, line: number): string => {
+      const code = markdownCodeSpan(`${path}:${String(line)}`);
+      if (side === "new") {
+        return historical
+          ? t("codingWorkbench.diff.lineReference.toolAdded", { code })
+          : t("codingWorkbench.diff.lineReference.added", { code });
+      }
+      const file = markdownCodeSpan(path);
+      return historical
+        ? t("codingWorkbench.diff.lineReference.toolRemoved", { code: file, line })
+        : t("codingWorkbench.diff.lineReference.removed", { code: file, line });
+    };
     return {
       label: (path, side, line): string =>
         side === "new"

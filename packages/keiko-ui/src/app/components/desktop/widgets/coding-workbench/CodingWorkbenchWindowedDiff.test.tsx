@@ -750,6 +750,53 @@ describe("a diff that names no file (#4698)", () => {
   });
 });
 
+// #4698 review: a tool result's diff is one earlier call's change, so its lines need not be where
+// the file holds them now. It opens its file without a line jump and names that change in a reference.
+describe("a tool call's diff", () => {
+  const PATCH = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -10,1 +10,1 @@",
+    "-const old = 2;",
+    "+const fresh = 2;",
+    "",
+  ].join("\n");
+
+  it("opens its file without a line jump", async () => {
+    const user = userEvent.setup();
+    const open = vi.fn((_request: OpenEditorFileRequest): OpenEditorFileResult => ({
+      ok: true,
+      windowId: "e-1",
+    }));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <DiffBlockView text={PATCH} standard={null} surface="tool-diff" />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open src/a.ts in the Editor" }));
+    expect(open).toHaveBeenCalledExactlyOnceWith({ root: "/work/task", path: "src/a.ts" });
+  });
+
+  it("names the tool call's change in a line reference", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <DiffBlockView text={PATCH} standard={null} surface="tool-diff" />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Comment on line 10 of src/a.ts" }));
+    await user.click(
+      screen.getByRole("button", { name: "Comment on removed line 10 of src/a.ts" }),
+    );
+    expect(add.mock.calls).toEqual([
+      ["`src/a.ts:10` (from a tool call's change)"],
+      ["`src/a.ts` (removed line 10, from a tool call's change)"],
+    ]);
+  });
+});
+
 describe("referring to a changed line in the next message", () => {
   const PATCH = [
     "diff --git a/src/a.ts b/src/a.ts",

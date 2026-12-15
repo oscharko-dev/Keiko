@@ -50,15 +50,17 @@ export function useCodingWorkbenchOpenFile(
   const t = useCodingWorkbenchTranslate();
   return useMemo(() => {
     // An answer's diff is model text: its paths need not name files of the run, so only the run's
-    // own changes and tool results open files.
+    // own changes and tool results open files. A tool result's diff is one earlier call's change:
+    // nothing proves the file still holds those lines, so it opens without a line jump (#4698).
     if (target === null || surface === "answer-diff") return undefined;
     return {
       label: (path: string): string => t("codingWorkbench.diff.openInEditor", { path }),
       open: (path: string, line: number | undefined): void => {
+        const jumpTo = surface === "tool-diff" ? undefined : line;
         const result = target.openEditorFile({
           root: target.root,
           path,
-          ...(line === undefined ? {} : { lineStart: line }),
+          ...(jumpTo === undefined ? {} : { lineStart: jumpTo }),
         });
         reportCodingWorkbenchInteraction({
           interaction: "file-opened-in-editor",
