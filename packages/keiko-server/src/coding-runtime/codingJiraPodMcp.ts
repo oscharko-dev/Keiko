@@ -123,7 +123,33 @@ export interface CodingJiraPodDeps extends JiraPodAccessDeps {
     | undefined;
 }
 
-export type CodingJiraConnections = Pick<ConfiguredMcpConnections, "generation" | "serve">;
+/**
+ * A run's MCP connections as each Keiko-owned layer composes them: one server is served by the
+ * layer, every other name by the layer below. `connect` starts a configured server's shared
+ * connection ahead of the run's first request (prewarming); it is optional and ignored by value.
+ */
+export type CodingJiraConnections = Pick<ConfiguredMcpConnections, "generation" | "serve"> & {
+  readonly connect?: ((name: string, correlationId: string) => Promise<unknown>) | undefined;
+};
+
+/**
+ * The ONE place a layer keeps the prewarming of the servers below it (#4698 review): a layer that
+ * serves `ownName` itself has nothing to warm for it, and passes every other name on, so wrapping a
+ * run's connections never silently drops a configured server's prewarm.
+ */
+export function keepBasePrewarm(
+  base: CodingJiraConnections | undefined,
+  ownName: string,
+  layer: Pick<CodingJiraConnections, "generation" | "serve">,
+): CodingJiraConnections {
+  const connect = base?.connect;
+  if (connect === undefined) return layer;
+  return {
+    ...layer,
+    connect: (name, correlationId): Promise<unknown> =>
+      name === ownName ? Promise.resolve(undefined) : connect(name, correlationId),
+  };
+}
 
 export interface CodingJiraRunAuthority {
   readonly runId: string;
@@ -405,7 +431,7 @@ class CodingJiraPodService implements CodingJiraPods {
     binding: CodingJiraPodBinding,
     authority?: CodingJiraRunAuthority,
   ): CodingJiraConnections {
-    return {
+    return keepBasePrewarm(base, CODING_JIRA_SERVER_NAME, {
       generation: (server, correlationId) =>
         this.isJira(server)
           ? this.jiraGeneration(binding, correlationId, authority)
@@ -414,7 +440,7 @@ class CodingJiraPodService implements CodingJiraPods {
         name === CODING_JIRA_SERVER_NAME
           ? this.serveJira(binding, request, context, authority)
           : this.requireBase(base).serve(name, request, context),
-    };
+    });
   }
 
   public async close(): Promise<void> {

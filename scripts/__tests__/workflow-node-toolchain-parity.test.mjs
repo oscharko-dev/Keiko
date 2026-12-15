@@ -223,8 +223,10 @@ describe("workflow Node toolchain parity", () => {
     // windows-step-node.yml) adds two: its build and its verify job. The whole-tree SonarJS check
     // after a rule engine change (#4667, sonar-rules-engine in ci.yml) adds one. The weekly OpenCode
     // release watch (#4679, opencode-release-watch.yml) adds two: its read-only report job and its
-    // default-branch publish job, the only one that holds issues: write.
-    expect(withSetupNode).toHaveLength(54);
+    // default-branch publish job, the only one that holds issues: write. The coding-runtime
+    // publisher's verify job (#4698 review), which runs a signed version's shipping build without
+    // the publish job's OIDC token, adds one.
+    expect(withSetupNode).toHaveLength(55);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {

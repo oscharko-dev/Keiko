@@ -17,8 +17,6 @@ import {
   type CodingWorkbenchMutationCommand,
 } from "./coding-workbench-runtime-mutations";
 
-const RETRY_CONTEXT = { projectMemoryEnabled: true } as const;
-
 const EXPECTED_ROOT = "/work/displayed-repository";
 
 const apiMocks = vi.hoisted(() => ({
@@ -60,6 +58,8 @@ function snapshot(
     revision: 4,
     updatedAt: UPDATED_AT,
     runId: "run-1",
+    // The server states every run's allowed mode (#4698); the broadest leaves the composer's own.
+    allowedMode: "autonomous-delivery",
     ...overrides,
   } as CodingWorkbenchRuntimeSnapshot;
 }
@@ -180,12 +180,10 @@ describe("createStartMutation", () => {
       expect.objectContaining({ expectedWorkspace: { root: "C:\\work\\repository-b" } }),
       SIGNAL,
     );
-    const retry = createRetryMutation(
-      "task",
-      stateWithRun(snapshot(), { canRetry: true }),
-      "C:\\work\\repository-b",
-      RETRY_CONTEXT,
-    );
+    const retry = createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true }), {
+      runId: "run-1",
+      expectedWorkspaceRoot: "C:\\work\\repository-b",
+    });
     await retry.run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
@@ -203,12 +201,11 @@ describe("createStartMutation", () => {
       apiMocks.retryCodingWorkbenchRuntime.mockClear();
       await createRetryMutation(
         "task",
-        stateWithRun(snapshot({ requestedMode: started }), {
+        stateWithRun(snapshot({ requestedMode: started, allowedMode: started }), {
           canRetry: true,
           requestedMode: shown,
         }),
-        "/repo",
-        RETRY_CONTEXT,
+        { runId: "run-1", expectedWorkspaceRoot: "/repo" },
       ).run(SIGNAL);
       return apiMocks.retryCodingWorkbenchRuntime.mock.calls[0]?.[1];
     };
@@ -229,8 +226,7 @@ describe("createStartMutation", () => {
           requestedMode: "autonomous-delivery",
         },
       ),
-      "/repo",
-      RETRY_CONTEXT,
+      { runId: "run-1", expectedWorkspaceRoot: "/repo" },
     ).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.calls[0]?.[1]).toMatchObject({
       requestedMode: "governed-assist",
@@ -251,14 +247,12 @@ describe("createStartMutation", () => {
       expect.objectContaining({ expectedWorkspace: { root: "/work/shared", branch: "main" } }),
       SIGNAL,
     );
-    const retry = createRetryMutation(
-      "task",
-      stateWithRun(snapshot(), { canRetry: true }),
-      "/work/shared",
-      RETRY_CONTEXT,
-      [],
-      "main",
-    );
+    const retry = createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true }), {
+      runId: "run-1",
+      expectedWorkspaceRoot: "/work/shared",
+      references: [],
+      expectedWorkspaceBranch: "main",
+    });
     await retry.run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
       "run-1",
@@ -284,25 +278,21 @@ describe("createStartMutation", () => {
   // keeps the historical body.
   it("sends a retry's references, and none when it carries no file", async () => {
     const attached = { attached: { name: "shot.png", data: "iVBORw0K" } };
-    await createRetryMutation(
-      "task",
-      stateWithRun(snapshot(), { canRetry: true }),
-      "/repo",
-      RETRY_CONTEXT,
-      [attached],
-    ).run(SIGNAL);
+    await createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true }), {
+      runId: "run-1",
+      expectedWorkspaceRoot: "/repo",
+      references: [attached],
+    }).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
       "run-1",
       expect.objectContaining({ references: [attached] }),
       SIGNAL,
     );
-    await createRetryMutation(
-      "task",
-      stateWithRun(snapshot(), { canRetry: true }),
-      "/repo",
-      RETRY_CONTEXT,
-      [],
-    ).run(SIGNAL);
+    await createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true }), {
+      runId: "run-1",
+      expectedWorkspaceRoot: "/repo",
+      references: [],
+    }).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).not.toHaveProperty(
       "references",
     );
@@ -620,104 +610,72 @@ describe("createRunBoundMutation", () => {
 });
 
 describe("createRetryMutation", () => {
-  // R6 (#4698): a Retry states every selection field; nothing means something by being absent.
-  it("states the composer's whole selection, every field explicit", async () => {
-    const knowledgeScopes = [{ kind: "capsule", capsuleId: "cap-1" }] as const;
+  // #4698 review: a Retry states no selection, so the server inherits the retried run's own frozen
+  // selection; the composer's connector menu belongs to an ordinary Start and never reaches it.
+  it("states no selection, whatever the run's start selection was", async () => {
     await createRetryMutation(
       "retry it",
-      stateWithRun(snapshot(), { canRetry: true }),
-      EXPECTED_ROOT,
-      { projectMemoryEnabled: false, jiraPodId: "jira-1", knowledgeScopes, mcpServers: ["docs"] },
+      stateWithRun(
+        snapshot({
+          startSelection: {
+            projectMemory: { enabled: false },
+            jiraPodId: "jira-1",
+            githubPodId: null,
+            knowledgeScopes: [],
+            connectorScopes: ["issue-tracker.admin"],
+            mcpServers: ["docs"],
+          },
+        }),
+        { canRetry: true },
+      ),
+      { runId: "run-1", expectedWorkspaceRoot: EXPECTED_ROOT },
     ).run(SIGNAL);
     const body = apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1];
-    expect(body).toMatchObject({
-      selection: {
-        projectMemory: { enabled: false },
-        jiraPodId: "jira-1",
-        githubPodId: null,
-        knowledgeScopes,
-        connectorScopes: [],
-        mcpServers: ["docs"],
-      },
-    });
-    for (const field of ["projectMemory", "jiraPodId", "knowledgeScopes", "mcpServers"]) {
+    for (const field of [
+      "selection",
+      "projectMemory",
+      "jiraPodId",
+      "githubPodId",
+      "knowledgeScopes",
+      "connectorScopes",
+      "mcpServers",
+    ]) {
       expect(body).not.toHaveProperty(field);
     }
   });
 
-  // #4698 audit: the composer has no Memory control, so a Retry takes Project Memory from the run it
-  // retries, never from the window: a memory-off run retries memory off, a memory-on run on.
-  it.each([false, true])(
-    "retries with the predecessor's own Project Memory choice (%s)",
-    async (enabled) => {
-      await createRetryMutation(
-        "retry it",
-        stateWithRun(
-          snapshot({
-            startSelection: {
-              projectMemory: { enabled },
-              jiraPodId: null,
-              githubPodId: null,
-              knowledgeScopes: [],
-              connectorScopes: [],
-              mcpServers: "all-enabled",
-            },
-          }),
-          { canRetry: true },
-        ),
-        EXPECTED_ROOT,
-        { projectMemoryEnabled: !enabled },
-      ).run(SIGNAL);
-      expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toMatchObject({
-        selection: { projectMemory: { enabled } },
-      });
-    },
-  );
-
-  it("states a removed Pod as none and every enabled MCP server as all-enabled", async () => {
-    await createRetryMutation(
-      "retry it",
-      stateWithRun(snapshot(), { canRetry: true }),
-      EXPECTED_ROOT,
-      RETRY_CONTEXT,
-    ).run(SIGNAL);
-    expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toMatchObject({
-      selection: { jiraPodId: null, githubPodId: null, mcpServers: "all-enabled" },
-    });
+  // #4698 review: the Retry is bound to the run shown at the click; a queued Retry that finds another
+  // run current is refused, never sent for that run.
+  it("refuses a Retry whose run is no longer the one shown", () => {
+    expect(() =>
+      createRetryMutation("retry it", stateWithRun(snapshot(), { canRetry: true }), {
+        runId: "run-0",
+        expectedWorkspaceRoot: EXPECTED_ROOT,
+      }),
+    ).toThrowError(expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }));
+    expect(apiMocks.retryCodingWorkbenchRuntime).not.toHaveBeenCalled();
   });
 
   it("requires acknowledged recovery before retrying", () => {
     expect(() =>
-      createRetryMutation(
-        "retry it",
-        stateWithRun(snapshot(), { canRetry: false }),
-        EXPECTED_ROOT,
-        RETRY_CONTEXT,
-      ),
+      createRetryMutation("retry it", stateWithRun(snapshot(), { canRetry: false }), {
+        runId: "run-1",
+        expectedWorkspaceRoot: EXPECTED_ROOT,
+      }),
     ).toThrowError(expect.objectContaining({ code: "CODING_RUNTIME_ACTION_UNAVAILABLE" }));
   });
 
   it("retries against the failed run with a fresh request id", async () => {
-    const mutation = createRetryMutation(
-      "retry it",
-      stateWithRun(snapshot(), { canRetry: true }),
-      EXPECTED_ROOT,
-      RETRY_CONTEXT,
-    );
+    const mutation = createRetryMutation("retry it", stateWithRun(snapshot(), { canRetry: true }), {
+      runId: "run-1",
+      expectedWorkspaceRoot: EXPECTED_ROOT,
+    });
     expect(mutation.mayInstallNewRun).toBe(true);
     expect(mutation.expected).toEqual({ runId: "run-1", revision: 4 });
     await mutation.run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
       {
-        selection: {
-          projectMemory: { enabled: true },
-          jiraPodId: null,
-          githubPodId: null,
-          knowledgeScopes: [],
-          connectorScopes: [],
-          mcpServers: "all-enabled",
-        },
         requestId: mutation.requestId,
         taskIntent: "retry it",
         requestedMode: "supervised-coding",
@@ -735,21 +693,16 @@ describe("createRetryMutation", () => {
       selectedModelId: "stale-model",
       reasoningEffort: "high",
     });
-    const mutation = createRetryMutation("retry it", state, EXPECTED_ROOT, RETRY_CONTEXT);
+    const mutation = createRetryMutation("retry it", state, {
+      runId: "run-1",
+      expectedWorkspaceRoot: EXPECTED_ROOT,
+    });
 
     await mutation.run(SIGNAL);
 
     expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenCalledWith(
       "run-1",
       {
-        selection: {
-          projectMemory: { enabled: true },
-          jiraPodId: null,
-          githubPodId: null,
-          knowledgeScopes: [],
-          connectorScopes: [],
-          mcpServers: "all-enabled",
-        },
         requestId: mutation.requestId,
         taskIntent: "retry it",
         requestedMode: "supervised-coding",
@@ -870,8 +823,7 @@ describe("primary agent on the mutations (#3897)", () => {
       const retried = createRetryMutation(
         "outline the change",
         stateWithRun(snapshot(), { canRetry: true, ...offered, agent }),
-        EXPECTED_ROOT,
-        RETRY_CONTEXT,
+        { runId: "run-1", expectedWorkspaceRoot: EXPECTED_ROOT },
       );
       await retried.run(SIGNAL);
       expect(apiMocks.retryCodingWorkbenchRuntime).toHaveBeenLastCalledWith(
@@ -889,12 +841,10 @@ describe("primary agent on the mutations (#3897)", () => {
       expectedWorkspaceRoot: EXPECTED_ROOT,
     }).run(SIGNAL);
     expect(apiMocks.startCodingWorkbenchRuntime.mock.lastCall?.[0]).not.toHaveProperty("agent");
-    await createRetryMutation(
-      "task",
-      stateWithRun(snapshot(), { canRetry: true, ...stale }),
-      EXPECTED_ROOT,
-      RETRY_CONTEXT,
-    ).run(SIGNAL);
+    await createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true, ...stale }), {
+      runId: "run-1",
+      expectedWorkspaceRoot: EXPECTED_ROOT,
+    }).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).not.toHaveProperty("agent");
     await createFollowUpMutation("task", stateWithRun(snapshot({ state: "paused" }), stale)).run(
       SIGNAL,
@@ -915,12 +865,10 @@ describe("primary agent on the mutations (#3897)", () => {
       "agent",
       "build",
     );
-    await createRetryMutation(
-      "task",
-      stateWithRun(snapshot(), { canRetry: true, ...custom }),
-      EXPECTED_ROOT,
-      RETRY_CONTEXT,
-    ).run(SIGNAL);
+    await createRetryMutation("task", stateWithRun(snapshot(), { canRetry: true, ...custom }), {
+      runId: "run-1",
+      expectedWorkspaceRoot: EXPECTED_ROOT,
+    }).run(SIGNAL);
     expect(apiMocks.retryCodingWorkbenchRuntime.mock.lastCall?.[1]).toHaveProperty(
       "agent",
       "build",

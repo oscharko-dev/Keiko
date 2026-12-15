@@ -16,6 +16,18 @@ const MEMORIES_LABEL_ID = "coding-workbench-memories-label";
 const RECALL_TOOL_PREFIX = `${CODING_MEMORY_RECALL_SERVER_NAME}_`;
 
 /**
+ * The run whose memories the disclosure lists (#4698 review): the live run while it belongs to the
+ * shown task, otherwise the shown task's own latest run, which the retained Memory read still
+ * serves. Read-only: run controls keep their own target.
+ */
+export function runMemoriesRunId(
+  shownRunId: string | undefined,
+  shownTask: { readonly latestRunId?: string | undefined } | undefined,
+): string | undefined {
+  return shownRunId ?? shownTask?.latestRunId;
+}
+
+/**
  * The run-scoped, body-free signal the memory list is read again on: the run's state joined with
  * the call ids of its succeeded memory recalls. A recall adds to the list without a run revision,
  * so its settled row is what tells the list to read again; call ids, not a count, because the

@@ -1,5 +1,6 @@
 import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
 import type { CodingRunPauseEnter } from "./codingRunPauseHold.js";
+import type { CodingRunLivenessWatch } from "./codingRunLiveness.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
@@ -135,6 +136,8 @@ export interface CodingRuntimeHost {
         readonly enterPause?: CodingRunPauseEnter | undefined;
         /** The same gate by run id, for the MCP relay's run-bound binding (#4698 review). */
         readonly enterRunPause?: McpRelayPauseEntry | undefined;
+        /** Whether a run's authority still stands behind its relayed work (#4698 review). */
+        readonly watchRun?: CodingRunLivenessWatch | undefined;
         readonly unavailableOptionalTools?:
           ((runId: string) => ReadonlySet<OpenCodeOptionalToolName> | undefined) | undefined;
       }

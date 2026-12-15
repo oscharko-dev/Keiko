@@ -81,6 +81,7 @@ import {
   type CodingRunPauseKeep,
   type CodingRunPausePass,
 } from "./codingRunPauseHold.js";
+import { CodingRunLivenessWatches, type CodingRunLiveness } from "./codingRunLiveness.js";
 import type { CiRepairBudgetBlockReason } from "./codingRuntimeCiRepairBudgetTypes.js";
 
 // Child tool mutations may only ever run against a RUNNING run; operator admissions (follow-up
@@ -771,14 +772,18 @@ export class CodingRuntimeAuthorityService {
     () => this.activityLog ?? processServerLogSink(),
   );
 
+  private readonly livenessWatches = new CodingRunLivenessWatches();
+
   private get runtimeState(): CodingWorkbenchRuntimeState {
     return this.heldRuntimeState;
   }
 
-  // Every state change passes here, so a call held in a pause wakes on Resume, Stop or any exit.
+  // Every state change passes here, so a call held in a pause wakes on Resume, Stop or any exit,
+  // and work in flight ends once its run no longer holds its authority.
   private set runtimeState(next: CodingWorkbenchRuntimeState) {
     this.heldRuntimeState = next;
     this.pauseGate.wake();
+    this.livenessWatches.check();
   }
 
   public constructor(
@@ -1277,6 +1282,28 @@ export class CodingRuntimeAuthorityService {
   /** Wakes every held call so each re-checks its run; the run was released (#4698 R10). */
   public wakeHeldCalls(): void {
     this.pauseGate.wake();
+    this.livenessWatches.check();
+  }
+
+  /**
+   * Watches whether a run's authority still stands behind work proved by a run-bound credential
+   * (the MCP relay's binding; #4698 review): `admits` is the affirmative check before productive
+   * work is dispatched, and the signal ends that work once the run no longer holds its authority.
+   * `live` says whether that run is still this authority's.
+   */
+  public watchRun(
+    runId: string,
+    live: () => boolean,
+    now: () => number = Date.now,
+  ): CodingRunLiveness {
+    const owns = (): boolean =>
+      this.runtimeState.runId === runId && !this.envelopeDurationExhausted(runId, now()) && live();
+    return this.livenessWatches.watch({
+      admits: () => owns() && WORK_ADMITTING_STATES.has(this.runtimeState.state),
+      holds: () => owns() && WORK_HOLDING_STATES.has(this.runtimeState.state),
+      deadlineMs: this.runtimeDeadline(runId),
+      now,
+    });
   }
 
   /** How many calls the pause holds now; for tests. */
@@ -1642,6 +1669,9 @@ export class CodingRuntimeAuthorityService {
     this.capabilities.revokeRun(runId);
     this.approvals.invalidateRun(runId);
     this.reapPending = { runId, treeBindingId: this.activeTreeBindingId };
+    // Revocation changes no state, so the calls the pause holds are woken here: each re-checks its
+    // run, finds the capability revoked and ends (#4698 review).
+    this.wakeHeldCalls();
     return true;
   }
 
@@ -1911,6 +1941,21 @@ function transitionAllowed(
   if (!isLegalCodingWorkbenchRuntimeTransition(current.state, target)) return false;
   return current.runId === undefined || current.runId === runId;
 }
+
+// A run takes new productive work while it runs or awaits a decision. A starting or paused run
+// still holds its authority: its runtime may connect (a session's event stream) and its work in
+// flight goes on, but its new work waits (at the pause gate, while paused). Stopping and every
+// terminal state hold none.
+const WORK_ADMITTING_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
+  "running",
+  "awaiting-approval",
+]);
+const WORK_HOLDING_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new Set([
+  ...WORK_ADMITTING_STATES,
+  "starting",
+  "ready",
+  "paused",
+]);
 
 function isTerminalRuntimeState(state: CodingWorkbenchRuntimeStateName): boolean {
   return ["succeeded", "failed", "cancelled", "taken-over", "recovery-required"].includes(state);

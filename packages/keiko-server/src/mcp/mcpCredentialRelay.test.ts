@@ -1,6 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { MCP_SERVER_MAX } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import {
+  CODING_MAX_LIVE_RUNS,
+  CODING_RUN_MCP_SERVER_MAX,
+} from "../coding-runtime/codingRunCeilings.js";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { decodeHtmlEntities } from "@oscharko-dev/keiko-workspace";
 import {
@@ -19,6 +25,7 @@ import {
   type McpCredentialRelay,
   type McpRelayMethod,
   type McpRelayPauseEntry,
+  type McpRelayTarget,
   type McpRelayUpstream,
 } from "./mcpCredentialRelay.js";
 import {
@@ -26,14 +33,28 @@ import {
   CodingRunPauseGate,
 } from "../coding-runtime/codingRunPauseHold.js";
 
+import {
+  CodingRunLivenessWatches,
+  type CodingRunLivenessWatch,
+} from "../coding-runtime/codingRunLiveness.js";
+
 // A run that is never paused: every exchange passes its gate at once.
 const RUNNING: McpRelayPauseEntry = () => ({
+  generation: 1,
   ready: () => Promise.resolve(true),
   queued: () => false,
   wait: () => Promise.resolve("not-held"),
   waitSend: () => Promise.resolve("resumed"),
   heldMs: () => 0,
   holdsNow: () => false,
+  whileUnread: (_request, waits) => waits(),
+  release: () => undefined,
+});
+
+// The relay fixtures' runs hold their authority throughout unless a test says otherwise.
+const ALWAYS_LIVE: CodingRunLivenessWatch = () => ({
+  admits: () => true,
+  signal: new AbortController().signal,
   release: () => undefined,
 });
 
@@ -174,6 +195,7 @@ async function startRelay(
       signal: request.signal,
     }),
   enterPause: McpRelayPauseEntry = RUNNING,
+  watchRun: CodingRunLivenessWatch = ALWAYS_LIVE,
 ): Promise<string> {
   const server = createServer((request, response) => {
     const relayId = (request.url ?? "").slice(MCP_RELAY_PATH_PREFIX.length);
@@ -181,7 +203,7 @@ async function startRelay(
       request,
       response,
       { relayId, method: request.method as McpRelayMethod },
-      { relay, upstream, enterPause, activityLog, correlationId: "request-correlation" },
+      { relay, upstream, enterPause, watchRun, activityLog, correlationId: "request-correlation" },
     );
   });
   return listen(server);
@@ -216,15 +238,27 @@ describe("the MCP credential relay's bindings (#3903 AC3)", () => {
     expect(relay.authenticate(other?.relayId ?? "", other?.capability)).toBeDefined();
   });
 
-  it("refuses a further binding once it holds its maximum", () => {
+  // #4698 lab audit: the relay reserves a run's servers all or nothing, so its bound is derived
+  // from the limits; the largest setup they allow binds every server, and only a further one fails.
+  it("binds the largest setup the limits allow and refuses only a further binding", () => {
     const relay = createMcpCredentialRelay();
-    for (let index = 0; index < 256; index += 1)
-      expect(
-        relay.bind({ runId: RUN_ID, url: "https://mcp.test/", headers: {}, secrets: [] }),
-      ).toBeDefined();
-    expect(
-      relay.bind({ runId: RUN_ID, url: "https://mcp.test/", headers: {}, secrets: [] }),
-    ).toBeUndefined();
+    const server = (runId: string): McpRelayTarget => ({
+      runId,
+      url: "https://mcp.test/",
+      headers: {},
+      secrets: [],
+    });
+    expect(CODING_MAX_LIVE_RUNS).toBe(MAX_PARALLEL_SESSION_LIMIT * 2);
+    expect(CODING_RUN_MCP_SERVER_MAX).toBe(MCP_SERVER_MAX + 4);
+    for (let run = 0; run < CODING_MAX_LIVE_RUNS; run += 1) {
+      const runId = `run-${String(run)}`;
+      const servers = Array.from({ length: CODING_RUN_MCP_SERVER_MAX }, () => server(runId));
+      expect(relay.bindAll(servers), runId).toHaveLength(CODING_RUN_MCP_SERVER_MAX);
+    }
+    expect(relay.bind(server("run-over"))).toBeUndefined();
+    expect(relay.bindAll([server("run-over")])).toBeUndefined();
+    relay.releaseRun("run-0");
+    expect(relay.bindAll([server("run-next")])).toHaveLength(1);
   });
 
   it("resolves a credential header from Keiko's environment and refuses an unset or unsafe one", () => {
@@ -810,6 +844,32 @@ describe("telling the upstream whether its response finished sending", () => {
     client.abort();
     await expect.poll(() => told).toEqual([false]);
   });
+
+  // #4698 review: a write the reader does not drain waits with the exchange, so a reader that
+  // leaves mid-backpressure still ends the exchange and releases the upstream body.
+  it("ends the exchange and the upstream body when the reader leaves during backpressure", async () => {
+    let cancelled = false;
+    const chunk = new TextEncoder().encode(`data: ${"x".repeat(1024 * 1024)}\n\n`);
+    const { url, init, told } = await managedRelay(
+      () =>
+        new ReadableStream<Uint8Array>({
+          pull(controller): void {
+            controller.enqueue(chunk);
+          },
+          cancel(): void {
+            cancelled = true;
+          },
+        }),
+    );
+    const client = new AbortController();
+    const response = await fetch(url, { ...init, signal: client.signal });
+    const reader = response.body?.getReader();
+    await reader?.read();
+    // The reader takes nothing more: the relay's writes now wait for a drain that never comes.
+    client.abort();
+    await expect.poll(() => told).toEqual([false]);
+    await expect.poll(() => cancelled).toBe(true);
+  });
 });
 
 // #4698 review: a result held to a check (a recalled memory still holding, Memory still on) is
@@ -970,12 +1030,17 @@ describe("the run's pause gate at the relay", () => {
     };
   }
 
-  async function relayedWith(enterPause: McpRelayPauseEntry): Promise<{
+  async function relayedWith(
+    enterPause: McpRelayPauseEntry,
+    watchRun: CodingRunLivenessWatch = ALWAYS_LIVE,
+    answer?: Parameters<typeof startUpstream>[0],
+  ): Promise<{
     readonly upstream: Upstream;
     readonly post: (body: string) => Promise<Response>;
+    readonly send: (method: "GET" | "DELETE") => Promise<Response>;
     readonly relay: McpCredentialRelay;
   }> {
-    const upstream = await startUpstream();
+    const upstream = await startUpstream(answer);
     const relay = createMcpCredentialRelay();
     const binding = relay.bind({
       runId: RUN_ID,
@@ -984,7 +1049,15 @@ describe("the run's pause gate at the relay", () => {
       secrets: [SECRET],
     });
     if (binding === undefined) throw new Error("fixture-bind-failed");
-    const origin = await startRelay(relay, sink().sink, undefined, enterPause);
+    const origin = await startRelay(relay, sink().sink, undefined, enterPause, watchRun);
+    const send = (method: "GET" | "DELETE"): Promise<Response> =>
+      fetch(`${origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`, {
+        method,
+        headers: {
+          accept: "text/event-stream",
+          [MCP_RELAY_CAPABILITY_HEADER]: binding.capability,
+        },
+      });
     const post = (body: string): Promise<Response> =>
       fetch(`${origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`, {
         method: "POST",
@@ -995,7 +1068,7 @@ describe("the run's pause gate at the relay", () => {
         },
         body,
       });
-    return { upstream, post, relay };
+    return { upstream, post, send, relay };
   }
 
   it("holds a tool invocation of a paused run until Resume and lets other messages pass", async () => {
@@ -1062,5 +1135,110 @@ describe("the run's pause gate at the relay", () => {
     expect((await post(INITIALIZE)).status).toBe(200);
     expect((await post(TOOL_CALL)).status).toBe(401);
     expect(upstream.seen.map(({ body }) => body)).toEqual([INITIALIZE]);
+  });
+
+  // #4698 review: a binding stays registered until the runtime is disposed, so the relay asks the
+  // run's authority affirmatively before productive work and ends that work with the authority; the
+  // run's registration alone, or a call that met no pause, proves nothing. Cleanup stays independent.
+  describe("the run's authority behind relayed work", () => {
+    const TOOL_CALL = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t"}}';
+    type RunState = "running" | "paused" | "stopping" | "expired";
+
+    function watchedRun(initial: RunState): {
+      readonly watchRun: CodingRunLivenessWatch;
+      readonly watches: CodingRunLivenessWatches;
+      readonly set: (state: RunState) => void;
+    } {
+      const watches = new CodingRunLivenessWatches();
+      let state = initial;
+      return {
+        watches,
+        set: (next): void => {
+          state = next;
+          watches.check();
+        },
+        watchRun: () =>
+          watches.watch({
+            admits: () => state === "running",
+            holds: () => state === "running" || state === "paused",
+            deadlineMs: undefined,
+            now: Date.now,
+          }),
+      };
+    }
+
+    it.each(["stopping", "expired", "paused"] as const)(
+      "refuses a tool invocation that met no pause while the run is %s, and relays cleanup",
+      async (state) => {
+        // A paused run's gate answers `not-held` here (the hold ended at once): the affirmative check
+        // still refuses, so a call that never observed the pause cannot slip through.
+        const run = watchedRun(state);
+        const { upstream, post, send } = await relayedWith(RUNNING, run.watchRun);
+        const cancel =
+          '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}';
+        expect((await post(TOOL_CALL)).status).toBe(409);
+        expect((await post(cancel)).status).toBe(200);
+        expect((await send("DELETE")).status).toBe(200);
+        expect(upstream.seen.map(({ method, body }) => [method, body])).toEqual([
+          ["POST", cancel],
+          ["DELETE", ""],
+        ]);
+        expect(run.watches.open).toBe(0);
+      },
+    );
+
+    it("relays a tool invocation of a running run", async () => {
+      const run = watchedRun("running");
+      const { upstream, post } = await relayedWith(RUNNING, run.watchRun);
+      expect((await post(TOOL_CALL)).status).toBe(200);
+      expect(upstream.seen.map(({ body }) => body)).toEqual([TOOL_CALL]);
+      expect(run.watches.open).toBe(0);
+    });
+
+    it("ends a tool invocation in flight once the run no longer holds its authority", async () => {
+      const run = watchedRun("running");
+      let aborted = false;
+      const { upstream, post } = await relayedWith(RUNNING, run.watchRun, (request, response) => {
+        // The server answers only after the run stopped; the relay must not wait for it.
+        request.socket.once("close", () => {
+          aborted = true;
+          response.destroy();
+        });
+      });
+      const call = post(TOOL_CALL);
+      await expect.poll(() => upstream.seen.length).toBe(1);
+      run.set("stopping");
+      expect((await call).status).not.toBe(200);
+      await expect.poll(() => aborted).toBe(true);
+      expect(run.watches.open).toBe(0);
+    });
+
+    it("keeps a tool invocation in flight while the run pauses", async () => {
+      const run = watchedRun("running");
+      let answer: (() => void) | undefined;
+      const { upstream, post } = await relayedWith(RUNNING, run.watchRun, (_request, response) => {
+        answer = (): void => {
+          response
+            .writeHead(200, { "content-type": "application/json" })
+            .end('{"jsonrpc":"2.0","id":2,"result":{}}');
+        };
+      });
+      const call = post(TOOL_CALL);
+      await expect.poll(() => upstream.seen.length).toBe(1);
+      run.set("paused");
+      answer?.();
+      expect((await call).status).toBe(200);
+    });
+
+    it("opens a run's stream only while it holds its authority, paused included", async () => {
+      const run = watchedRun("paused");
+      const { send } = await relayedWith(RUNNING, run.watchRun);
+      expect((await send("GET")).status).toBe(200);
+      run.set("stopping");
+      expect((await send("GET")).status).toBe(409);
+      const { send: without } = await relayedWith(RUNNING, () => undefined);
+      expect((await without("GET")).status).toBe(401);
+      expect((await without("DELETE")).status).toBe(200);
+    });
   });
 });

@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
+import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -11,12 +13,15 @@ import {
   CODING_RUN_PAUSE_GATE_MAX_CALLS,
   CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES,
   CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS,
+  CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS,
+  CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS,
   CodingRunPauseGate,
   declaredBodyBytes,
   pauseEndedSettled,
   requestDisconnect,
   type CodingRunPauseState,
 } from "./codingRunPauseHold.js";
+import { applyRequestReceiveDeadline } from "../runtime-loopback.js";
 
 const CALL = { kind: "tool", correlationId: "call-00001" } as const;
 
@@ -72,6 +77,37 @@ describe("CodingRunPauseGate", () => {
     await expect(heldAfter).resolves.toBe("resumed");
     expect(notYetWaiting.holdsNow()).toBe(true);
     await expect(notYetWaiting.wait(new AbortController().signal)).resolves.toBe("ended");
+    expect(gate.places).toBe(0);
+  });
+
+  // #4698 review: a busy retry carries its first attempt's generation, so a replaced task's retry
+  // that arrives after the replacement took over is ended like its first attempt, never admitted
+  // as the successor's work. A generation the gate never handed out is retired (fail closed).
+  it("ends a retry that carries a superseded generation, however late it arrives", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    run.set("running");
+    const first = gate.enter("run-00001", run.state, CALL);
+    await expect(first.wait(new AbortController().signal)).resolves.toBe("not-held");
+    gate.supersede(gate.mark());
+    const retry = gate.enter("run-00001", run.state, {
+      ...CALL,
+      carriedGeneration: first.generation,
+    });
+    expect(retry.generation).toBe(first.generation);
+    await expect(retry.wait(new AbortController().signal)).resolves.toBe("ended");
+    const successor = gate.enter("run-00001", run.state, CALL);
+    expect(successor.generation).toBeGreaterThan(first.generation);
+    await expect(successor.wait(new AbortController().signal)).resolves.toBe("not-held");
+    const live = gate.enter("run-00001", run.state, {
+      ...CALL,
+      carriedGeneration: successor.generation,
+    });
+    await expect(live.wait(new AbortController().signal)).resolves.toBe("not-held");
+    for (const forged of [0, -1, 1.5, successor.generation + 1, Number.MAX_SAFE_INTEGER + 1]) {
+      const pass = gate.enter("run-00001", run.state, { ...CALL, carriedGeneration: forged });
+      await expect(pass.wait(new AbortController().signal)).resolves.toBe("ended");
+    }
     expect(gate.places).toBe(0);
   });
 
@@ -178,6 +214,135 @@ describe("CodingRunPauseGate", () => {
     run.set("running");
     gate.wake();
     expect(gate.enter("run-00001", run.state, CALL).queued()).toBe(false);
+  });
+
+  // #4698 review: a call that waits for its place with its body unread holds its request's receive
+  // deadline, within a bound per run; the hold ends with the wait, also when the run stops.
+  it("holds the receive deadline of at most its bound of waiting calls, until the run stops", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const waiting = Array.from({ length: CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS + 2 }, () =>
+      gate
+        .enter("run-00001", run.state, CALL)
+        .ready(new AbortController().signal, undefined, new EventEmitter() as IncomingMessage),
+    );
+    await Promise.resolve();
+    expect(gate.receiveHolds).toBe(CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS);
+    run.set("stopping");
+    gate.wake();
+    await Promise.all(waiting);
+    expect(gate.receiveHolds).toBe(0);
+    for (const pass of passes) pass.release();
+  });
+
+  // #4698 review: reading a lane message's small body never holds the receive deadline, so a body
+  // that never arrives cannot keep its socket past the deadline or the run.
+  it("holds the receive deadline only while a call waits for a place, never while a lane body is read", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const holdsWhileRead: number[] = [];
+    const reading = gate.enter("run-00001", run.state, CALL).ready(
+      new AbortController().signal,
+      {
+        declaredBytes: 10,
+        settlesOnly: () => {
+          holdsWhileRead.push(gate.receiveHolds);
+          return Promise.resolve(true);
+        },
+      },
+      new EventEmitter() as IncomingMessage,
+    );
+    await expect(reading).resolves.toBe(true);
+    expect(holdsWhileRead).toEqual([0]);
+    for (const pass of passes) pass.release();
+  });
+
+  // #4698 review: end to end on a listener with the receive deadline, a held call's large body is
+  // not cut while the run's pause holds it, and is read whole after Resume.
+  it("keeps a held call's large unread body through a long pause and reads it after Resume", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const receiveMs = 200;
+    const server = applyRequestReceiveDeadline(
+      createHttpServer((req, res) => {
+        const pass = gate.enter("run-00001", run.state, CALL);
+        void pass.ready(new AbortController().signal, undefined, req).then((placed) => {
+          let received = 0;
+          req.on("data", (chunk: Buffer) => {
+            received += chunk.length;
+          });
+          req.on("end", () => {
+            pass.release();
+            res.end(`${String(placed)}:${String(received)}`);
+          });
+        });
+      }),
+      receiveMs,
+    );
+    await new Promise<void>((listening) => {
+      server.listen(0, "127.0.0.1", () => {
+        listening();
+      });
+    });
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const bytes = 8 * 1024 * 1024;
+      const answer = fetch(`http://127.0.0.1:${String(port)}/held`, {
+        method: "POST",
+        body: "x".repeat(bytes),
+      });
+      await vi.waitFor(() => {
+        expect(gate.receiveHolds).toBe(1);
+      });
+      await new Promise<void>((later) => setTimeout(later, receiveMs * 4));
+      run.set("running");
+      gate.wake();
+      const response = await answer;
+      await expect(response.text()).resolves.toBe(`true:${String(bytes)}`);
+      expect(gate.receiveHolds).toBe(0);
+    } finally {
+      for (const pass of passes) pass.release();
+      server.closeAllConnections();
+      await new Promise<void>((closed) => {
+        server.close(() => {
+          closed();
+        });
+      });
+    }
+  });
+
+  // #4698 review: a replacement retires the waiting calls of the task it replaced. They end without
+  // a place, so none buffers its body, whether the replacement keeps the run paused, a freed place
+  // reaches them, or they ask for a place only afterwards.
+  it("ends a replaced task's waiting calls without handing them a place", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const passes = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const waiting = gate.enter("run-00001", run.state, CALL);
+    const waitingReady = waiting.ready(new AbortController().signal);
+    const late = gate.enter("run-00001", run.state, CALL);
+    const mark = gate.mark();
+    const successor = gate.enter("run-00001", run.state, CALL);
+    const successorReady = successor.ready(new AbortController().signal);
+    gate.supersede(mark);
+    await expect(waitingReady).resolves.toBe(false);
+    await expect(late.ready(new AbortController().signal)).resolves.toBe(false);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    // The place a replaced call frees goes to the successor, never to a retired call.
+    passes[0]?.release();
+    await expect(successorReady).resolves.toBe(true);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
   });
 
   // #4698 lab audit: one freed place admits exactly one waiting call, the longest waiting first,
@@ -302,6 +467,43 @@ describe("CodingRunPauseGate", () => {
     reads[0]?.();
     await expect(ready.at(-1)).resolves.toBe(true);
     for (const pass of [...lane, ...full]) pass.release();
+    expect(gate.lifecyclePlaces).toBe(0);
+    expect(gate.places).toBe(0);
+  });
+
+  // #4698 review: a small message that starts work keeps its read body counted until a main place
+  // holds it, so a stream of such messages never buffers more than the lane and read-body bounds.
+  it("keeps every read body that waits for a main place within the lane and read-body bounds", async () => {
+    const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+    const run = pausedRun();
+    const full = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      gate.enter("run-00001", run.state, CALL),
+    );
+    const bound = CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS + CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS;
+    const startsWork = vi.fn(() => Promise.resolve(false));
+    const work = Array.from({ length: bound + 1 }, () => gate.enter("run-00001", run.state, CALL));
+    const ready = work.map((pass) =>
+      pass.ready(new AbortController().signal, { declaredBytes: 120, settlesOnly: startsWork }),
+    );
+    await vi.waitFor(() => {
+      expect(startsWork).toHaveBeenCalledTimes(bound);
+    });
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+    // Every read body is counted: the read-body places first, then the lane; one more stays unread.
+    expect(startsWork).toHaveBeenCalledTimes(bound);
+    expect(gate.readWaitPlaces).toBe(CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS);
+    expect(gate.lifecyclePlaces).toBe(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
+    // A main place that frees takes over the first read body and frees its read-body place.
+    full[0]?.release();
+    await expect(ready[0]).resolves.toBe(true);
+    expect(gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    for (const pass of [...full, ...work]) pass.release();
+    await Promise.all(ready);
+    expect(gate.readWaitPlaces).toBe(0);
     expect(gate.lifecyclePlaces).toBe(0);
     expect(gate.places).toBe(0);
   });

@@ -177,10 +177,17 @@ export type CodingWorkbenchRuntimeFailureCode =
  * cannot say otherwise, so the server's refusal is what names it (#4698).
  * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
  * Keiko's own managed servers: it is refused, never hidden behind the managed one.
- * `retry-selection-widened` refuses a recovery Retry whose stated selection reaches more than its
- * predecessor was admitted with; the refusal names the field (#4698).
- * `retry-predecessor-unreadable` refuses a Retry of a run whose stored start selection cannot be
- * read: it has nothing to inherit, so the person starts a new task (#4698 review).
+ * `mcp-server-unavailable` names a configured MCP server the start selected by name that the run
+ * cannot admit as chosen: it is missing or disabled now. The start is refused rather than run
+ * without it (#4698). A Retry whose server changed under the same name is `retry-binding-changed`.
+ * `retry-selection-widened` refuses a recovery Retry that asks for a broader access mode than its
+ * predecessor was last allowed; the refusal names `requestedMode` (#4698). A Retry states no
+ * selection, so no selection field can widen.
+ * `retry-predecessor-unreadable` refuses a Retry of a run whose start selection cannot be read or
+ * was never frozen: it has nothing to inherit, so the person starts a new task (#4698 review).
+ * `retry-binding-changed` refuses a Retry whose interrupted run's Jira Pod credential identity or
+ * configured MCP server definition changed since that run admitted it, or whose run recorded no
+ * identity to compare. No restore mends that, so the person starts a new task (#4698 review).
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
   | "workspace-location-unsupported"
@@ -192,8 +199,10 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "jira-pod-unavailable"
   | "github-pod-unavailable"
   | "mcp-server-name-reserved"
+  | "mcp-server-unavailable"
   | "retry-selection-widened"
-  | "retry-predecessor-unreadable";
+  | "retry-predecessor-unreadable"
+  | "retry-binding-changed";
 
 /** What a refused start answers with: a run failure code, or a start-only refusal (#4068). */
 export type CodingWorkbenchRuntimeStartFailureCode =

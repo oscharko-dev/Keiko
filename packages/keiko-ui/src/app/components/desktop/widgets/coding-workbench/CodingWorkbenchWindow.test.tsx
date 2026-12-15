@@ -245,6 +245,7 @@ function defaultTaskSession(): CodingTaskSession {
     visibleRun: true,
     pending: false,
     error: false,
+    handoff: "task",
     newTask: vi.fn(),
     finish: vi.fn(),
     retry: vi.fn(),
@@ -3094,7 +3095,11 @@ describe("CodingWorkbenchWindow", () => {
   });
 
   it("fills a fresh composer with a Chat handoff once the slot's run is read", () => {
-    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "fresh",
+    });
     runtimeHookMock.mockReturnValue({
       state: liveState({ run: { status: "loading", error: null, value: null } }),
       actions: actions(),
@@ -3121,6 +3126,46 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
+  });
+
+  // #4698 review: a reused slot's run names a task the history owner has not restored yet; the
+  // first render shows no task, and the handoff must wait instead of filling that task's composer.
+  it("keeps a Chat handoff queued until the reused slot's task is resolved", () => {
+    const named = liveState({
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({ state: "succeeded", runId: "run-1" }),
+      },
+    });
+    runtimeHookMock.mockReturnValue({ state: named, actions: actions() });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "pending",
+    });
+    const onTaskSeedHandled = vi.fn();
+    const seed = { id: "seed:3", text: "Rename the helper" };
+    const seeded = (): ReactElement => (
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={seed}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />
+    );
+    const view = render(seeded());
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    expect(screen.queryByDisplayValue("Rename the helper")).toBeNull();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), handoff: "task" });
+    view.rerender(seeded());
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "fresh",
+    });
+    view.rerender(seeded());
+    expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
   });
 
   it("brings a newly raised question into view even when the reader had scrolled up", () => {
@@ -4948,6 +4993,9 @@ describe("CodingWorkbenchWindow", () => {
       const liveActions = renderWorkbench(recoveryState(true));
       expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
       expect(screen.getByText(/describe it in the box below/)).toBeVisible();
+      expect(
+        screen.getByText(/uses the connectors and Memory choice this run started with/),
+      ).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Start a new task" }));
       expect(newTask).toHaveBeenCalledOnce();
       expect(liveActions.retry).not.toHaveBeenCalled();
@@ -5103,22 +5151,21 @@ describe("CodingWorkbenchWindow", () => {
       const liveActions = renderWorkbench(recoveryState(true));
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
-      expect(liveActions.retry).toHaveBeenCalledWith(
-        "Try again",
-        "/repo",
-        { projectMemoryEnabled: true },
-        [],
-      );
+      expect(liveActions.retry).toHaveBeenCalledWith("Try again", {
+        runId: "run-1",
+        expectedWorkspaceRoot: "/repo",
+        references: [],
+      });
     });
 
-    // R6 (#4698): after a reload the composer is filled from the run's frozen selection, so a
-    // narrowed MCP choice stays narrowed. Project Memory is no composer control: the Retry mutation
-    // takes it from the run itself (coding-workbench-runtime-mutations.test.ts).
-    it("fills the composer from the recovered run's selection before Retry", async () => {
-      const user = userEvent.setup();
+    // #4698 review: the connector menu belongs to an ordinary Start. A recovered run's frozen
+    // selection never fills it: the Retry, bound to the run shown at the click, states no
+    // selection and the server inherits the run's own, while the primary Start on the same window
+    // carries none of the recovered Pods, grants or MCP servers.
+    const recoveredWithSelection = (): ReturnType<typeof liveState> => {
       const state = recoveryState(true);
       if (state.run.value === null) throw new Error("expected recovery status");
-      const liveActions = renderWorkbench({
+      return {
         ...state,
         run: {
           ...state.run,
@@ -5126,31 +5173,42 @@ describe("CodingWorkbenchWindow", () => {
             ...state.run.value,
             startSelection: {
               projectMemory: { enabled: false },
-              jiraPodId: null,
+              jiraPodId: "jira-pod-1",
               githubPodId: null,
-              knowledgeScopes: [],
-              connectorScopes: [],
+              knowledgeScopes: [{ kind: "capsule", capsuleId: "specs" }],
+              connectorScopes: ["issue-tracker.admin"],
               mcpServers: ["docs"],
             },
           },
         },
-      });
+      };
+    };
+
+    it("retries the run shown on the first render without stating a selection", async () => {
+      const user = userEvent.setup();
+      const liveActions = renderWorkbench(recoveredWithSelection());
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
-      expect(liveActions.retry).toHaveBeenCalledWith(
-        "Try again",
-        "/repo",
-        { projectMemoryEnabled: true, mcpServers: ["docs"] },
-        [],
-      );
+      expect(liveActions.retry).toHaveBeenCalledWith("Try again", {
+        runId: "run-1",
+        expectedWorkspaceRoot: "/repo",
+        references: [],
+      });
     });
 
-    // #4698 audit: the fill belongs to the recovered run. Once New task leaves it, a new start states
-    // a fresh composer's selection (memory on, every MCP server), never the recovered run's.
+    it("keeps a recovered run's selection out of an ordinary Start", async () => {
+      const user = userEvent.setup();
+      const liveActions = renderWorkbench(recoveredWithSelection());
+      await user.type(screen.getByLabelText("Task instructions"), "Something new");
+      await user.click(screen.getByRole("button", { name: "Start coding run" }));
+      expect(liveActions.start).toHaveBeenCalledWith("Something new", {
+        projectMemoryEnabled: true,
+        expectedWorkspaceRoot: "/repo",
+      });
+    });
+
     it("leaves a recovered run's selection behind with New task", async () => {
       const user = userEvent.setup();
-      const state = recoveryState(true);
-      if (state.run.value === null) throw new Error("expected recovery status");
       const liveActions = actions();
       const newTask = vi.fn((): Promise<void> => {
         taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
@@ -5161,26 +5219,7 @@ describe("CodingWorkbenchWindow", () => {
         return Promise.resolve();
       });
       taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
-      renderWorkbench(
-        {
-          ...state,
-          run: {
-            ...state.run,
-            value: {
-              ...state.run.value,
-              startSelection: {
-                projectMemory: { enabled: false },
-                jiraPodId: null,
-                githubPodId: null,
-                knowledgeScopes: [],
-                connectorScopes: [],
-                mcpServers: ["docs"],
-              },
-            },
-          },
-        },
-        liveActions,
-      );
+      renderWorkbench(recoveredWithSelection(), liveActions);
       await user.click(screen.getByRole("button", { name: "Start a new task" }));
       await user.type(screen.getByLabelText("Task instructions"), "Something new");
       await user.click(screen.getByRole("button", { name: "Start coding run" }));
@@ -5201,13 +5240,12 @@ describe("CodingWorkbenchWindow", () => {
       );
       await user.type(screen.getByLabelText("Task instructions"), "Try again");
       await user.click(screen.getByRole("button", { name: "Retry as a fresh run" }));
-      expect(liveActions.retry).toHaveBeenCalledWith(
-        "Try again",
-        "/repo",
-        { projectMemoryEnabled: true },
-        [],
-        "main",
-      );
+      expect(liveActions.retry).toHaveBeenCalledWith("Try again", {
+        runId: "run-1",
+        expectedWorkspaceRoot: "/repo",
+        references: [],
+        expectedWorkspaceBranch: "main",
+      });
     });
   });
 

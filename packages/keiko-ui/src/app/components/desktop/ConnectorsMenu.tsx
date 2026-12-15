@@ -70,9 +70,17 @@ export interface ConnectorsMenuProps {
   /** Explicit selection for the currently bound Jira Pod; absent never grants administration. */
   readonly jiraAdministrationEnabled?: boolean | undefined;
   readonly onJiraAdministrationChange?: ((enabled: boolean) => void) | undefined;
+  /** The MCP server list is being read. */
   readonly loading: boolean;
   readonly busy: boolean;
+  /**
+   * A change the person made was not saved. Only a refused change raises the save alert; a list
+   * that could not be read says so in its own section (#4698 review).
+   */
   readonly failed: boolean;
+  /** The MCP server list could not be read: its section says so and offers the read again. */
+  readonly serversFailed?: boolean | undefined;
+  readonly onRetryServers?: (() => void) | undefined;
   /**
    * The Jira Pod list's own state, never combined with the MCP list or a refused change: the Jira
    * rows and the administration grant read only these (#4698 lab audit).
@@ -220,7 +228,14 @@ function SectionHeader({
 
 type ServerSectionProps = Pick<
   ConnectorsMenuProps,
-  "servers" | "selectedServers" | "loading" | "busy" | "onServersChange" | "onManageServers"
+  | "servers"
+  | "selectedServers"
+  | "loading"
+  | "busy"
+  | "serversFailed"
+  | "onRetryServers"
+  | "onServersChange"
+  | "onManageServers"
 >;
 
 type PodSectionProps = Pick<
@@ -249,7 +264,10 @@ function ServerSection(props: ServerSectionProps): ReactNode {
         manageLabel={t("chat.connectors.manage")}
         onManage={props.onManageServers}
       />
-      {props.servers.length === 0 && !props.loading ? (
+      {props.serversFailed === true ? (
+        <CatalogFailure text={t("chat.connectors.mcpLoadFailed")} onRetry={props.onRetryServers} />
+      ) : null}
+      {props.servers.length === 0 && !props.loading && props.serversFailed !== true ? (
         <p className={styles.cmpEmpty}>{t("chat.connectors.noServers")}</p>
       ) : null}
       {props.servers.map((server) => (
@@ -583,18 +601,26 @@ function KnowledgePodSection({
   );
 }
 
+/** A read Jira list shows the granted Pod not ready right now (a loading or failed list proves nothing). */
+function grantWaits(
+  ready: boolean,
+  list: Pick<PodSectionProps, "podsLoading" | "podsFailed">,
+): boolean {
+  return !ready && !list.podsLoading && !list.podsFailed;
+}
+
 function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   const t = useTranslate();
   const helpId = useId();
   if (props.boundPodId === undefined || props.onJiraAdministrationChange === undefined) return null;
   const boundPodId = props.boundPodId;
   const ready = props.pods.some((pod) => pod.id === boundPodId && pod.ready);
-  // A held grant is shown as it goes with the next start and can be switched off while the Jira
-  // list loads or after its failed read, which prove nothing about the Pod (#4698 review); only a
-  // Jira read list that shows the Pod not ready proves the grant unusable. Switching it on follows
-  // the one pick rule (`admitsNewPick`) on a list that is not loading.
-  const granted =
-    props.jiraAdministrationEnabled === true && (ready || props.podsLoading || props.podsFailed);
+  // A stored grant is always shown as stored and stays revocable, whatever the Jira list says about
+  // the Pod right now (#4698 review): a Pod its custody re-verifies is briefly not ready, and the
+  // grant applies again once it is. A read list that shows the Pod not ready adds that state as a
+  // hint. Switching it on follows the one pick rule (`admitsNewPick`) on a list that is not loading.
+  const granted = props.jiraAdministrationEnabled === true;
+  const waiting = granted && grantWaits(ready, props);
   const canSwitchOn =
     !props.podsLoading && admitsNewPick({ failed: props.podsFailed, pods: props.pods }, boundPodId);
   return (
@@ -603,6 +629,8 @@ function JiraAdministrationControl(props: PodSectionProps): ReactNode {
         label={t("chat.connectors.jiraAdministration")}
         checked={granted}
         disabled={props.busy || (!granted && !canSwitchOn)}
+        tone={waiting ? "attention" : undefined}
+        hint={waiting ? t("chat.connectors.jiraAdministrationWaiting") : undefined}
         describedBy={helpId}
         onToggle={(next) => {
           if (!next || canSwitchOn) props.onJiraAdministrationChange?.(next);

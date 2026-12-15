@@ -1,7 +1,11 @@
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
-import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
+import type {
+  CodingJiraPodBinding,
+  CodingRunAdmittedIdentities,
+  CodingRunRetryPredecessor,
+} from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type {
   CodingSessionContinuity,
@@ -116,6 +120,14 @@ export interface CodingRuntimeLaunchResolver {
      * read this one immutable snapshot. The backend sets it, the orchestrator never.
      */
     readonly mcpServerDefinitions?: readonly McpServerDefinition[] | undefined;
+    /**
+     * When this start retries a run: what that run was admitted with (#4698 review). A chosen MCP
+     * server whose definition differs now is refused (`mcp-server-unavailable`), and a Jira
+     * administration grant for another credential identity is refused (`pod-changed`).
+     * `"unrecorded"` when the predecessor recorded nothing: it inherits no grant and no server
+     * identity (`CodingRunRetryPredecessor`). Absent only for a new start.
+     */
+    readonly retryPredecessorIdentities?: CodingRunRetryPredecessor | undefined;
     readonly workspaceId: string;
     readonly workspaceRoot: string;
     readonly serverPrincipal: string;
@@ -129,6 +141,8 @@ export interface CodingRuntimeLaunchResolver {
      * states exactly these, so a Retry never widens to a server enabled later.
      */
     readonly admittedMcpServers?: readonly string[] | undefined;
+    /** What the launch admitted, content-free, recorded with the run for a Retry. */
+    readonly admittedIdentities?: CodingRunAdmittedIdentities | undefined;
   };
 }
 

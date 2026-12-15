@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import type {
   CodingWorkbenchConnectorScope,
   CodingWorkbenchKnowledgeScope,
-  CodingWorkbenchRunStartSelection,
 } from "@oscharko-dev/keiko-contracts";
 
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
@@ -52,9 +51,7 @@ function useHeldPick(
 function useGitHubRunSelection(): {
   readonly menu: NonNullable<ConnectorsMenuProps["github"]>;
   readonly reload: () => void;
-  readonly seed: (podId: string | null) => void;
 } {
-  // Read at once, like the Jira list: a pick filled from a recovered run is judged by a read list.
   const catalog = useGitHubPodsCatalog(true);
   const list: PodList = {
     loading: catalog.loading,
@@ -74,9 +71,6 @@ function useGitHubRunSelection(): {
       onRetry: catalog.reload,
     },
     reload: catalog.reload,
-    seed: (podId): void => {
-      setPicked(podId ?? undefined);
-    },
   };
 }
 
@@ -129,38 +123,6 @@ function administrationChange(
   };
 }
 
-/** The Pod a frozen selection granted Jira administration for, if it did. */
-function administrationPodOf(selection: CodingWorkbenchRunStartSelection): string | undefined {
-  return selection.connectorScopes.includes("issue-tracker.admin")
-    ? (selection.jiraPodId ?? undefined)
-    : undefined;
-}
-
-interface ConnectorSetters {
-  readonly setPicked: (podId: string | undefined) => void;
-  readonly setAdministrationPodId: (podId: string | undefined) => void;
-  readonly github: { readonly seed: (podId: string | null) => void };
-  readonly knowledge: {
-    readonly seed: (scopes: readonly CodingWorkbenchKnowledgeScope[]) => void;
-  };
-  readonly setMcpServers: (servers: readonly string[] | undefined) => void;
-}
-
-/** Fills every connector control from a recovered run's frozen selection (#4698). */
-function selectionSeeder(
-  setters: ConnectorSetters,
-): (selection: CodingWorkbenchRunStartSelection) => void {
-  return (selection) => {
-    setters.setPicked(selection.jiraPodId ?? undefined);
-    setters.setAdministrationPodId(administrationPodOf(selection));
-    setters.github.seed(selection.githubPodId);
-    setters.knowledge.seed(selection.knowledgeScopes);
-    setters.setMcpServers(
-      selection.mcpServers === "all-enabled" ? undefined : selection.mcpServers,
-    );
-  };
-}
-
 /** What the composer's connector menu shows and changes; the window owns the selection. */
 export type CodingWorkbenchConnectors = Pick<
   ConnectorsMenuProps,
@@ -174,6 +136,8 @@ export type CodingWorkbenchConnectors = Pick<
   | "onJiraAdministrationChange"
   | "loading"
   | "failed"
+  | "serversFailed"
+  | "onRetryServers"
   | "podsLoading"
   | "podsFailed"
   | "onRetryPods"
@@ -197,13 +161,6 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
   readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   readonly connectorScopes: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly mcpServers: readonly string[] | undefined;
-  /**
-   * Fills the menu with a recovered run's frozen selection (#4698), so the composer shows what its
-   * Retry uses; the person may then narrow it before retrying.
-   */
-  readonly seed: (selection: CodingWorkbenchRunStartSelection) => void;
-  /** Returns the menu to a fresh composer's selection, once the recovered run is left (#4698). */
-  readonly reset: () => void;
 } {
   const servers = useMcpServerChoices();
   const { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked } =
@@ -221,8 +178,12 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
       jiraAdministrationEnabled,
       onJiraAdministrationChange: administrationChange(catalog, jiraPodId, setAdministrationPodId),
-      loading: servers.loading || catalog.loading,
-      failed: servers.failed || catalog.failed,
+      loading: servers.loading,
+      // The selection is local to this window: nothing is saved, so no save alert; each list that
+      // did not load says so in its own section (#4698 review).
+      failed: false,
+      serversFailed: servers.failed,
+      onRetryServers: servers.reload,
       podsLoading: catalog.loading,
       podsFailed: catalog.failed,
       onRetryPods: catalog.reload,
@@ -241,25 +202,5 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
     knowledgeScopes: knowledge.knowledgeScopes,
     connectorScopes: jiraAdministrationEnabled ? ["issue-tracker.admin"] : undefined,
     mcpServers,
-    ...seeding({ setPicked, setAdministrationPodId, github, knowledge, setMcpServers }),
   };
-}
-
-// A fresh composer's selection: no Pod, no scope, every enabled MCP server (owner decision
-// 2026-11-02). Project Memory is not a menu control and is not set here.
-const FRESH_START_SELECTION: CodingWorkbenchRunStartSelection = {
-  projectMemory: { enabled: true },
-  jiraPodId: null,
-  githubPodId: null,
-  knowledgeScopes: [],
-  connectorScopes: [],
-  mcpServers: "all-enabled",
-};
-
-function seeding(setters: ConnectorSetters): {
-  readonly seed: (selection: CodingWorkbenchRunStartSelection) => void;
-  readonly reset: () => void;
-} {
-  const seed = selectionSeeder(setters);
-  return { seed, reset: (): void => seed(FRESH_START_SELECTION) };
 }

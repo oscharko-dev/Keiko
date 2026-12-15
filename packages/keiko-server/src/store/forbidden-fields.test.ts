@@ -122,6 +122,10 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "start_selection",
   // V99: the mode a run was last allowed (a closed mode name, #4698). No content.
   "allowed_mode",
+  // V100: the configured MCP servers a run admitted, as server name and a SHA-256 of the definition,
+  // and a SHA-256 of the bound Jira Pod's credential identity (#4698). Names and digests only, never
+  // an endpoint, header, account or credential.
+  "admitted_identities",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

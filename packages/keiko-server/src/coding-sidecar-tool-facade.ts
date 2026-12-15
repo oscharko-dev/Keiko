@@ -25,6 +25,7 @@ import {
 import { CODING_TOOL_MAX_REQUEST_BODY_BYTES } from "./coding-runtime/codingToolIpc.js";
 import type { CodingRuntimeToolFacadeBridge } from "./coding-runtime/codingRuntimeControlPlane.js";
 import {
+  CODING_CALL_GENERATION_HEADER,
   declaredBodyBytes,
   pauseEndedSettled,
   requestDisconnect,
@@ -343,14 +344,24 @@ function authenticatedToolRunId(ctx: RouteContext, deps: UiHandlerDeps): string 
 }
 
 // A tool call enters its run's pause gate before its body is read (#4698 review), so a paused run
-// parks a bounded number of calls.
+// parks a bounded number of calls. A retry after a busy answer carries the generation that answer
+// handed it, so a replaced task's retry is still its own call and is ended like it.
 function enterToolPause(ctx: RouteContext, deps: UiHandlerDeps): CodingRunPausePass | undefined {
   const header = ctx.req.headers.authorization;
   if (typeof header !== "string" || !header.startsWith("Bearer ")) return undefined;
+  const carried = carriedCallGeneration(ctx.req.headers[CODING_CALL_GENERATION_HEADER]);
   return deps.runtimeCapabilityAuthenticator?.enterPause?.(header.slice(7), {
     kind: "tool",
     correlationId: correlationIdOrUnknown(ctx.correlationId),
+    ...(carried === undefined ? {} : { carriedGeneration: carried }),
   });
+}
+
+// A header that is not one decimal generation is still a retry the gate cannot place: it carries
+// generation 0, which the gate retires (fail closed).
+function carriedCallGeneration(value: string | readonly string[] | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && /^[1-9]\d{0,15}$/u.test(value) ? Number(value) : 0;
 }
 
 // Only a call that starts new work waits in a pause. A native read's later packets (its byte, stat
@@ -448,7 +459,7 @@ export async function handleCodingSidecarToolFacade(
         return isRouteResult(parsed) || !startsNewWork(parsed);
       },
     };
-    if (entered !== undefined && !(await entered.ready(disconnect.signal, probe)))
+    if (entered !== undefined && !(await entered.ready(disconnect.signal, probe, ctx.req)))
       return pauseEndedAnswer(ctx, runId);
     return await readAndDispatchToolCall(ctx, read, entered, { bridge, runId }, disconnect.signal);
   } finally {
@@ -489,9 +500,21 @@ async function readAndDispatchToolCall(
   }
   const ended = await pauseAnswer(ctx, pass, parsed, signal, runId);
   pass?.release();
-  return (
-    ended ?? (await dispatchRunToolCall(ctx, bridge, parsed, runId, signal, pass?.heldMs() ?? 0))
-  );
+  if (ended !== undefined) return ended;
+  const answer = await dispatchRunToolCall(ctx, bridge, parsed, runId, signal, pass?.heldMs() ?? 0);
+  return withCallGeneration(answer, pass);
+}
+
+// A busy answer hands the call its generation, which its retry carries back (#4698 review).
+function withCallGeneration(
+  answer: HandlerOutcome,
+  pass: CodingRunPausePass | undefined,
+): HandlerOutcome {
+  if (answer === STREAMING || answer.status !== 429 || pass === undefined) return answer;
+  return {
+    ...answer,
+    headers: { ...answer.headers, [CODING_CALL_GENERATION_HEADER]: String(pass.generation) },
+  };
 }
 
 async function dispatchRunToolCall(

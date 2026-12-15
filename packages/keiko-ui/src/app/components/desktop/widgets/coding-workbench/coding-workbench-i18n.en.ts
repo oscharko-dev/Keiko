@@ -105,6 +105,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This run started a fresh session because the previous run's session could not be reopened. It continues from the task's history, and every change in the workspace stays.",
   "codingWorkbench.runContext.freshSession.memory-changed":
     "This run started a fresh session because a memory the previous session used was forgotten, changed or is not used in this run. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.model-keeps-no-history":
+    "This run started a fresh session because the selected model's reasoning cannot be carried into a continued session. It continues from the task's history, and every change in the workspace stays.",
   "codingWorkbench.history.importedNotice":
     "“{title}” was imported from a file. Your next message continues it as a new task that keeps this conversation and does not change “{title}”.",
   "codingWorkbench.history.finish": "Complete task",
@@ -1386,7 +1388,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.retryUnavailable":
     "This run cannot be retried: Keiko can no longer read what it was started with. Start a new task instead.",
   "codingWorkbench.recovery.retryHint":
-    "To try the task again as a fresh run, describe it in the box below. Or start a new task.",
+    "To try the task again as a fresh run, describe it in the box below. A retry uses the connectors and Memory choice this run started with; to choose others, start a new task.",
   "codingWorkbench.header.notReady": "Not ready to start",
   "codingWorkbench.header.readyEvaluation": "Start — unverified evaluation runtime",
   "codingWorkbench.runState.idle": "Ready to start",
@@ -1851,16 +1853,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
     "Nothing was started ({code}). This coding runtime cannot read Knowledge Pods. Remove the Pods from this task or choose a runtime that supports them, then start again.",
   "codingWorkbench.alert.startRefusedRetryWidened":
-    "Nothing was started ({code}). This Retry would use more than the interrupted run had: {field}. A Retry can only keep or remove what that run used, so remove it or start a new task.",
-  "codingWorkbench.runSelectionField.projectMemory": "Project Memory",
-  "codingWorkbench.runSelectionField.jiraPodId": "Jira Pod",
-  "codingWorkbench.runSelectionField.githubPodId": "GitHub Pod",
-  "codingWorkbench.runSelectionField.knowledgeScopes": "Knowledge Pods",
-  "codingWorkbench.runSelectionField.connectorScopes": "Jira administration",
-  "codingWorkbench.runSelectionField.mcpServers": "MCP servers",
-  "codingWorkbench.runSelectionField.requestedMode": "Access mode",
+    "Nothing was started ({code}). This Retry asks for a broader access mode than the interrupted run was last allowed. Retry in that mode or a narrower one, or start a new task.",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
     "Nothing was started ({code}). Keiko can no longer read what the interrupted run was started with, so it cannot be retried. Start a new task instead.",
+  "codingWorkbench.alert.startRefusedRetryBindingUnavailable":
+    "Nothing was started ({code}). A Pod or MCP server this run started with is not available as it was. Restore it (Pods in Knowledge Pods, MCP servers in Settings) and retry, or start a new task to choose others.",
+  "codingWorkbench.alert.startRefusedRetryBindingChanged":
+    "Nothing was started ({code}). A Pod or MCP server this run started with has changed or can no longer be used as it was, so this run cannot be retried. Start a new task to choose again.",
+  "codingWorkbench.alert.startRefusedMcpServerUnavailable":
+    "Nothing was started ({code}). An MCP server selected for this task is not available as it was chosen: it was turned off, removed or changed in Settings. Open Connectors, remove it or choose it again, then start again.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
     "Nothing was started ({code}). An MCP server selected for this task uses a name Keiko keeps for its own tools (keiko-memory, keiko-knowledge, keiko-github). Rename that server in Settings, then start again.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":

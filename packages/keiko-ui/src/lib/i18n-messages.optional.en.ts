@@ -3271,6 +3271,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Separately allow changes to shared Jira configuration, such as screens and monitoring, for this selected Pod. Ordinary Jira writes continue to follow the chosen mode. Full access does not enable instance administration; Jira's own permissions still apply.",
   "chat.connectors.manage": "Manage",
   "chat.connectors.noServers": "No MCP servers set up",
+  "chat.connectors.mcpLoadFailed": "MCP servers could not be loaded.",
+  "chat.connectors.jiraAdministrationWaiting":
+    "The Jira Pod is not ready right now. The grant stays stored and applies again once the Pod is ready; you can switch it off here.",
   "chat.connectors.noPods": "No Jira Pods yet",
   "chat.connectors.attention": "Check",
   "chat.connectors.access": "Access",

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
+import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -611,6 +612,26 @@ function turnPrompt(fields: Readonly<Record<string, unknown>>): Record<string, u
   return { ...fields, id: expect.stringMatching(NATIVE_MESSAGE_ID) as unknown };
 }
 
+/** A producer answer held until `answer()`, noting how many interrupts had gone out by then. */
+function heldAnswer(abortSessions: readonly string[]): {
+  readonly hold: () => Promise<void>;
+  readonly answer: () => void;
+  readonly abortsAtAnswer: number[];
+} {
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const abortsAtAnswer: number[] = [];
+  return {
+    hold: (): Promise<void> => answered.then(() => void abortsAtAnswer.push(abortSessions.length)),
+    answer: (): void => {
+      answer();
+    },
+    abortsAtAnswer,
+  };
+}
+
 function parsedBodies(bodies: readonly string[]): unknown[] {
   return bodies.map((body) => JSON.parse(body) as unknown);
 }
@@ -631,8 +652,10 @@ function storedTurnPrompt(
     (held) => receipt.id !== undefined && promptReceipt(path, held).id === receipt.id,
   );
   if (!stored) runControl.promptBodies.push(body);
-  if (acknowledgement === "lose") return Promise.reject(new TypeError("fetch failed"));
-  return Promise.resolve(v2Envelope(receipt));
+  const held = runControl.holdPromptAnswer?.() ?? Promise.resolve();
+  if (acknowledgement === "lose")
+    return held.then(() => Promise.reject(new TypeError("fetch failed")));
+  return held.then(() => v2Envelope(receipt));
 }
 
 /**
@@ -872,6 +895,10 @@ interface StartBridgeControl {
     readonly promptAcknowledgement?: (
       body: string,
     ) => "deliver" | "lose" | "refuse" | "unavailable";
+    /** For each interrupt the run sent, whether its request signal had already ended. */
+    readonly interruptsAborted?: boolean[];
+    /** Holds the producer's answer to a turn prompt until it resolves (after storing it). */
+    holdPromptAnswer?: (() => Promise<void>) | undefined;
     /** Each `POST /api/session/{id}/agent`, with how many prompts had been posted before it. */
     readonly agentRequests?: {
       readonly path: string;
@@ -900,6 +927,8 @@ interface StartBridgeControl {
       listingResponse?: (() => Response) | undefined;
       /** What `POST .../command` answers; the runtime's 204 by default. */
       commandResponse?: (() => Response) | undefined;
+      /** Holds the answer to `POST .../command` until it resolves. */
+      holdCommandAnswer?: (() => Promise<void>) | undefined;
     };
     /** The session inbox routes of a native run (S07): listing, withdrawal and delivery change. */
     readonly inbox?: {
@@ -1614,10 +1643,12 @@ async function startBridgeFixture(
         path,
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
       });
-      return Promise.resolve(
-        path === "/api/command"
-          ? (commands?.listingResponse?.() ?? v2Envelope(commands?.listing ?? []))
-          : (commands?.commandResponse?.() ?? new Response(null, { status: 204 })),
+      if (path === "/api/command")
+        return Promise.resolve(
+          commands?.listingResponse?.() ?? v2Envelope(commands?.listing ?? []),
+        );
+      return (commands?.holdCommandAnswer?.() ?? Promise.resolve()).then(
+        () => commands?.commandResponse?.() ?? new Response(null, { status: 204 }),
       );
     }
     if (path.endsWith("/prompt")) {
@@ -1652,7 +1683,10 @@ async function startBridgeFixture(
     if (path.endsWith("/interrupt")) {
       const readiness = readinessChallengePhase === "prompt-pending";
       if (readiness) readinessChallengePhase = "aborted";
-      else control?.runControl?.abortSessions.push(path.split("/")[3] ?? "");
+      else {
+        control?.runControl?.abortSessions.push(path.split("/")[3] ?? "");
+        control?.runControl?.interruptsAborted?.push(init?.signal?.aborted === true);
+      }
       if (!readiness && control?.runControl?.interruptFailureStatus !== undefined) {
         return Promise.resolve(
           new Response("SENTINEL_INTERRUPT_BODY", {
@@ -3844,6 +3878,35 @@ describe("private OpenCode run control", () => {
         ok: true,
       });
       expect(runControl.abortSessions).toContain("ses_tool");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("releases the run's relay bindings before Stop waits for the native turn", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      statusResponses: [{}, { ses_tool: { type: "busy" } }, {}, {}, {}, {}] as unknown[],
+    };
+    const relay = createMcpCredentialRelay();
+    const releasedBeforeInterrupt: boolean[] = [];
+    const releaseRun = relay.releaseRun.bind(relay);
+    relay.releaseRun = (runId: string): void => {
+      releasedBeforeInterrupt.push(runControl.abortSessions.length === 0);
+      releaseRun(runId);
+    };
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl,
+      mcpRelay: { relay, origin: "http://127.0.0.1:1983", secrets: {} },
+    });
+    try {
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(runControl.abortSessions).toContain("ses_tool");
+      // The first release precedes the quiescence interrupt; disposal releases again, idempotently.
+      expect(releasedBeforeInterrupt[0]).toBe(true);
     } finally {
       await fixture.stop();
     }
@@ -7074,6 +7137,32 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
+  // #4698 review: a relay without room for every server of the run ends the start as retryable and
+  // unavailable, never as a failed materialization, and names that cause on the log.
+  it("ends a start whose MCP relays found no room as retryable, with the cause on the log", async () => {
+    const diagnostics = persistedDiagnostics();
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        diagnostics: diagnostics.sink,
+        readToolProfile: () => "native",
+        configDocuments: () =>
+          Promise.reject(
+            new CodingRuntimeLaunchRejectedError("host-unavailable", true, "mcp-relay-capacity"),
+          ),
+        expectedStart: { ok: false, failureCode: "host-unavailable", retryable: true },
+      },
+    );
+    try {
+      expect(
+        expectPersistedDiagnostic(diagnostics.read(), "opencode-runtime-composition.prepare"),
+      ).toMatchObject({ code: "mcp-relay-capacity" });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // Audit 2026-11-06 (#4271): a failed preparation ended the start with no trace of its cause on
   // the Activity Log, so the defect behind it could not be located from the log.
   it("records why a native run's preparation failed, body-free", async () => {
@@ -7101,6 +7190,33 @@ describe("private OpenCode tool bridge", () => {
         causeChain: ["TypeError"],
       });
       expect(diagnostics.read()).not.toContain("PRIVATE_");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698: a preparation that failed after the relays were bound bypassed the run's disposal, so
+  // repeated failed starts kept their bindings until the shared binding store was full.
+  it("releases the run's relay bindings when its preparation fails", async () => {
+    const relay = createMcpCredentialRelay();
+    const released: string[] = [];
+    const releaseRun = relay.releaseRun.bind(relay);
+    relay.releaseRun = (runId: string): void => {
+      released.push(runId);
+      releaseRun(runId);
+    };
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        readToolProfile: () => "native",
+        configDocuments: () => Promise.reject(new Error("prepare-failed")),
+        mcpRelay: { relay, origin: "http://127.0.0.1:1983", secrets: {} },
+        expectedStart: expect.objectContaining({ ok: false }) as Readonly<Record<string, unknown>>,
+      },
+    );
+    try {
+      expect(released).toContain(FIXTURE_RUN_ID);
     } finally {
       await fixture.stop();
     }
@@ -7775,12 +7891,13 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
-  it("settles facade busy and rejected calls as failed", async () => {
+  it("leaves a busy call open for its retry and settles a rejected call as failed", async () => {
     const activity = activityRecorder();
     const facade: CodingToolFacade = {
       execute: vi
         .fn()
         .mockResolvedValueOnce({ status: "busy", evidence: [] })
+        .mockResolvedValueOnce({ status: "completed", evidence: [] })
         .mockRejectedValueOnce(new Error("facade-rejected")),
     };
     const fixture = await startBridgeFixture(facade, undefined, {
@@ -7794,6 +7911,14 @@ describe("private OpenCode tool bridge", () => {
           body: toolBody("call_busy"),
         }),
       ).resolves.toMatchObject({ status: 429 });
+      expect(activity.settlements).toEqual([]);
+      await expect(
+        fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: toolBody("call_busy"),
+        }),
+      ).resolves.toMatchObject({ status: 200 });
       await expect(
         fixture.runtime.toolBridge.handle({
           method: "POST",
@@ -7801,8 +7926,9 @@ describe("private OpenCode tool bridge", () => {
           body: toolBody("call_rejected"),
         }),
       ).resolves.toMatchObject({ status: 502 });
+      // Every call gets exactly one terminal outcome: the busy attempt adds none of its own.
       expect(activity.settlements).toEqual([
-        expect.objectContaining({ actionId: "tool:call_busy", state: "failed" }),
+        expect.objectContaining({ actionId: "tool:call_busy", state: "succeeded" }),
         expect.objectContaining({ actionId: "tool:call_rejected", state: "failed" }),
       ]);
     } finally {
@@ -10314,6 +10440,80 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
     }
   });
 
+  // #4698 review: a Stop that began while the first send was unanswered owns the run. The resend
+  // must not start a turn after Stop's interrupt, and Stop waits for the send before interrupting.
+  it("never resends a prompt once a Stop began, and Stop waits for the send first", async () => {
+    const { control, posts } = acknowledgementControl(["lose"]);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const runControl = control.runControl;
+    if (runControl === undefined) throw new Error("run control missing");
+    const abortSessions: string[] = [];
+    const abortsAtAnswer: number[] = [];
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      ...control,
+      runControl: {
+        ...runControl,
+        abortSessions,
+        statusResponses: [{}, {}, {}, {}],
+        holdPromptAnswer: () => answered.then(() => void abortsAtAnswer.push(abortSessions.length)),
+      },
+    });
+    try {
+      const submitted = fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task");
+      await vi.waitFor(() => {
+        expect(posts()).toBe(1);
+      });
+      const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      answer();
+      await expect(submitted).resolves.toBe(false);
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+      expect(posts()).toBe(1);
+      // The send was answered before Stop interrupted the session.
+      expect(abortsAtAnswer).toEqual([0]);
+      expect(abortSessions.length).toBeGreaterThan(0);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698 lab audit: a send that never answers must not take the interrupt's time: the wait for it
+  // has its own bound, and the interrupt still goes out.
+  it("still interrupts when a prompt's answer never comes", async () => {
+    const { control, posts } = acknowledgementControl(["deliver"]);
+    const runControl = control.runControl;
+    if (runControl === undefined) throw new Error("run control missing");
+    const abortSessions: string[] = [];
+    const interruptsAborted: boolean[] = [];
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      ...control,
+      runControl: {
+        ...runControl,
+        abortSessions,
+        interruptsAborted,
+        statusResponses: [{}, {}, {}, {}],
+        holdPromptAnswer: () => new Promise<void>(() => undefined),
+      },
+    });
+    try {
+      void fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "never answered");
+      await vi.waitFor(() => {
+        expect(posts()).toBe(1);
+      });
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(abortSessions).toContain("ses_tool");
+      // The interrupt kept its own time: it went out on a live request.
+      expect(interruptsAborted[0]).toBe(false);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("never resends a prompt the runtime refused", async () => {
     const { control, promptBodies, diagnostics, posts } = acknowledgementControl(["refuse"]);
     const fixture = await startBridgeFixture(promptFacade, undefined, control);
@@ -10942,6 +11142,35 @@ describe("pending messages on the run port (S07)", () => {
         return extra;
       });
 
+  // #4698 lab audit: a delivery can start a turn when the turn it joins just ended, so Stop waits
+  // for it like for a prompt.
+  it("lets Stop wait for a delivery still being sent before it interrupts", async () => {
+    const { fixture, port, runControl } = await inboxFixture();
+    const gate = heldAnswer(runControl.abortSessions);
+    try {
+      await expect(port.submitTask(FIXTURE_RUN_ID, "first task")).resolves.toBe(true);
+      runControl.holdPromptAnswer = gate.hold;
+      const admittedDelivery = port.admitPromptInputs?.(FIXTURE_RUN_ID, {
+        delivery: "queue",
+        requestId: "req-held",
+      });
+      if (admittedDelivery?.ok !== true) throw new Error("expected the delivery to be admitted");
+      const delivered = port.deliverPrompt?.(FIXTURE_RUN_ID, "later", admittedDelivery.inputs);
+      await vi.waitFor(() => {
+        expect(runControl.promptBodies).toHaveLength(2);
+      });
+      const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      gate.answer();
+      await delivered;
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+      expect(gate.abortsAtAnswer).toEqual([0]);
+      expect(runControl.abortSessions.length).toBeGreaterThan(0);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("lists the delivered messages with the operator's own preview, steered before queued", async () => {
     const { fixture, port, promptBodies, inbox, activityLog } = await inboxFixture();
     try {
@@ -11359,8 +11588,10 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
       readonly commands: NonNullable<NonNullable<StartBridgeControl["runControl"]>["commands"]>;
       readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
       readonly diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][];
+      readonly abortSessions: string[];
     }> {
       const workspace = realpathSync(tempDir("keiko-commands-workspace-"));
+      const abortSessions: string[] = [];
       writeFileSync(join(workspace, "notes.md"), "NOTES-CANARY\n");
       const promptBodies: string[] = [];
       const diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][] = [];
@@ -11371,7 +11602,7 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
         workspaceRoot: workspace,
         readToolProfile: () => profile,
         diagnostics: { record: (record): void => void diagnostics.push(record) },
-        runControl: { promptBodies, abortSessions: [], statusResponses: [{}], commands },
+        runControl: { promptBodies, abortSessions, statusResponses: [{}], commands },
       });
       return {
         fixture,
@@ -11381,6 +11612,7 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
         commands,
         activityLog,
         diagnostics,
+        abortSessions,
       };
     }
 
@@ -11468,6 +11700,34 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
           },
         ]);
         expect(JSON.stringify(activityLog.events)).not.toContain("main");
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    // #4698 lab audit: a slash command starts a turn like a prompt, so Stop waits for it too.
+    it("lets Stop wait for a command still being sent before it interrupts", async () => {
+      const { fixture, port, commands, abortSessions } = await commandsFixture();
+      const gate = heldAnswer(abortSessions);
+      commands.holdCommandAnswer = gate.hold;
+      try {
+        const submitted = port.submitTask(
+          FIXTURE_RUN_ID,
+          "main",
+          undefined,
+          undefined,
+          admitted(port),
+        );
+        await vi.waitFor(() => {
+          expect(commands.requests.some(({ method }) => method === "POST")).toBe(true);
+        });
+        const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        gate.answer();
+        await submitted;
+        await expect(stopping).resolves.toMatchObject({ ok: true });
+        expect(gate.abortsAtAnswer).toEqual([0]);
+        expect(abortSessions.length).toBeGreaterThan(0);
       } finally {
         await fixture.stop();
       }

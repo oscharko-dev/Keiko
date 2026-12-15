@@ -83,6 +83,7 @@ import {
   admitCodingRunModel,
   awaitCodingRunModelReadiness,
   codingSidecarGatewayRequestDeadlineMs,
+  codingSidecarGatewayTurnDeadlineMs,
   createOpenCodeGatewayReadinessRegistry,
   handleCodingSidecarGatewayChatCompletions,
   handleCodingSidecarGatewayProfile,
@@ -94,6 +95,7 @@ import {
   MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV,
 } from "./coding-sidecar-gateway.js";
 import {
+  CODING_RUN_PAUSE_GATE_MAX_CALLS,
   CodingRunPauseGate,
   type CodingRunPauseEnter,
 } from "./coding-runtime/codingRunPauseHold.js";
@@ -111,6 +113,7 @@ import {
   opencodeGatewayOfferLifetimeMs,
 } from "./coding-runtime/opencodeToolSchemas.js";
 import { proposalIdPattern } from "./gitDelivery/proposalId.js";
+import type { CodingRunLiveness } from "./coding-runtime/codingRunLiveness.js";
 import {
   createServerLogger,
   setServerLogger,
@@ -122,6 +125,7 @@ import { createInMemoryUiStore } from "./store/index.js";
 import { STREAMING, type RouteContext, type RouteResult } from "./routes.js";
 import { resetGatewayInstanceCacheForTests } from "./gateway-instance-cache.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
+import { TEXTUAL_TOOL_CALL_MAX_RETRIES } from "./coding-textual-tool-call.js";
 import {
   CODING_SIDECAR_IMAGE_REJECTION_MESSAGES,
   CODING_SIDECAR_MAX_IMAGE_PARTS,
@@ -848,9 +852,9 @@ describe("coding-sidecar gateway", () => {
       const projected = sink.events.find((event) => event.op === "gateway.tool-catalog.projected");
       expect(projected).toBeDefined();
       const remaining = projected?.extra?.offerRemainingMs;
-      // The offer must still be bindable past the route's own deadline for the model by the
+      // The offer must still be bindable past the route's own turn deadline for the model by the
       // settlement grace, minus the milliseconds between mint and projection.
-      const deadline = codingSidecarGatewayRequestDeadlineMs(
+      const deadline = codingSidecarGatewayTurnDeadlineMs(
         configValue(provider(), capability()),
         provider().modelId,
       );
@@ -1399,6 +1403,239 @@ describe("coding-sidecar gateway", () => {
     expect(admitModelCall).toHaveBeenCalledOnce();
     expect(chat).toHaveBeenCalledOnce();
     expect(run.gate.places).toBe(0);
+  });
+
+  // #4698 review: a call that waited for its gate place met the pause, so after Resume it is
+  // admitted afresh (its run, live profile and route), never on what it read before the pause.
+  it("admits afresh a call that waited for its place at a full paused gate", async () => {
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const run = controllablePauseGate();
+    const authenticate = vi.fn(() => ({
+      ok: true,
+      binding: { runId: "run-gated-0001", modelProfileId: "coding" },
+    }));
+    const base = runtimeGatewayDeps(authenticate, () => chat);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause: run.enterPause,
+      },
+    } as unknown as UiHandlerDeps;
+    const places = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      run.enterPause("capability", { kind: "model", correlationId: "corr-filler" }),
+    );
+    const pending = handleCodingSidecarGatewayChatCompletions(
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "queued" }],
+        tools: modelVisibleTools(),
+      }),
+      deps,
+    );
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(1);
+    });
+    const authenticatedWhileQueued = authenticate.mock.calls.length;
+    run.resume();
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+    expect(authenticate.mock.calls.length).toBeGreaterThan(authenticatedWhileQueued);
+    for (const place of places) place?.release();
+  });
+
+  // #4698 review: a run paused again while its resumed call waited for a gateway slot holds that
+  // call again once it has the slot; nothing is sent while the run is paused.
+  it("holds a resumed call again when its run is paused while it waits for a gateway slot", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const paused = controllablePauseGate();
+    const running = controllablePauseGate();
+    running.resume();
+    let freeSlot: () => void = () => undefined;
+    const slotHeld = new Promise<void>((resolve) => {
+      freeSlot = resolve;
+    });
+    const sent: string[] = [];
+    const chat = vi.fn(async (request: GatewayRequest) => {
+      const content = request.messages.at(-1)?.content;
+      if (content === "holds the slot") await slotHeld;
+      sent.push(String(content));
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    const held = handleCodingSidecarGatewayChatCompletions(ask("paused call"), deps);
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(1);
+    });
+    enterPause.mockImplementation(running.enterPause);
+    const occupying = handleCodingSidecarGatewayChatCompletions(ask("holds the slot"), deps);
+    await vi.waitFor(() => {
+      expect(chat).toHaveBeenCalledOnce();
+    });
+    paused.resume();
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(0);
+    });
+    paused.pause();
+    freeSlot();
+    await expect(occupying).resolves.toMatchObject({ status: 200 });
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(1);
+    });
+    expect(sent).toEqual(["holds the slot"]);
+    paused.resume();
+    await expect(held).resolves.toMatchObject({ status: 200 });
+    expect(sent).toEqual(["holds the slot", "paused call"]);
+  });
+
+  // #4698 lab audit: a queued call's receive deadline stays held from its wait for a gate place
+  // through its wait for a gateway slot, until its body is read.
+  it("holds a queued call's receive deadline through its wait for a gateway slot", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const paused = controllablePauseGate();
+    const running = controllablePauseGate();
+    running.resume();
+    let freeSlot: () => void = () => undefined;
+    const slotHeld = new Promise<void>((resolve) => {
+      freeSlot = resolve;
+    });
+    const chat = vi.fn(async (request: GatewayRequest) => {
+      if (request.messages.at(-1)?.content === "holds the slot") await slotHeld;
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    const places = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      paused.enterPause("capability", { kind: "model", correlationId: "corr-filler" }),
+    );
+    const queued = handleCodingSidecarGatewayChatCompletions(ask("queued call"), deps);
+    await vi.waitFor(() => {
+      expect(paused.gate.receiveHolds).toBe(1);
+    });
+    enterPause.mockImplementation(running.enterPause);
+    const occupying = handleCodingSidecarGatewayChatCompletions(ask("holds the slot"), deps);
+    await vi.waitFor(() => {
+      expect(chat).toHaveBeenCalledOnce();
+    });
+    paused.resume();
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(0);
+    });
+    // Let the resumed call reach its wait for the gateway slot before reading the hold.
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+    // Placed at the gate, now waiting for the gateway slot: the hold still stands.
+    expect(paused.gate.receiveHolds).toBe(1);
+    freeSlot();
+    await expect(occupying).resolves.toMatchObject({ status: 200 });
+    await expect(queued).resolves.toMatchObject({ status: 200 });
+    expect(paused.gate.receiveHolds).toBe(0);
+    for (const place of places) place?.release();
+  });
+
+  // #4698 review: the wait for a gateway slot is bound to the run, not only to the connection: a run
+  // that ends while its resumed call waits for a slot ends that call at once.
+  it("ends a call's wait for a gateway slot when its run ends", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const paused = controllablePauseGate();
+    const running = controllablePauseGate();
+    running.resume();
+    let freeSlot: () => void = () => undefined;
+    const slotHeld = new Promise<void>((resolve) => {
+      freeSlot = resolve;
+    });
+    const chat = vi.fn(async (request: GatewayRequest) => {
+      if (request.messages.at(-1)?.content === "holds the slot") await slotHeld;
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const runEnded = new AbortController();
+    const release = vi.fn();
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: {
+        ...base.runtimeCapabilityAuthenticator,
+        enterPause,
+        watchRun: (): CodingRunLiveness => ({
+          admits: () => true,
+          signal: runEnded.signal,
+          release,
+        }),
+      },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    const pausedCtx = ask("paused call");
+    const held = handleCodingSidecarGatewayChatCompletions(pausedCtx, deps);
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(1);
+    });
+    enterPause.mockImplementation(running.enterPause);
+    const occupying = handleCodingSidecarGatewayChatCompletions(ask("holds the slot"), deps);
+    await vi.waitFor(() => {
+      expect(chat).toHaveBeenCalledOnce();
+    });
+    paused.resume();
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(0);
+    });
+    let answered = false;
+    void held.then(() => {
+      answered = true;
+    });
+    runEnded.abort();
+    // The run ended (Stop): its call ends as an interruption, so it is answered only once its
+    // caller left, never before (#4698 lab audit).
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(answered).toBe(false);
+    pausedCtx.res.emit("close");
+    await expect(held).resolves.toMatchObject({
+      status: 403,
+      body: { error: { code: "CODING_RUN_PAUSE_ENDED" } },
+    });
+    expect(chat).toHaveBeenCalledOnce();
+    freeSlot();
+    await expect(occupying).resolves.toMatchObject({ status: 200 });
+    expect(release).toHaveBeenCalled();
   });
 
   it("serves another request while a paused run's call is held, even at one gateway slot", async () => {
@@ -3208,6 +3445,22 @@ describe("coding-sidecar gateway", () => {
     expect(providerRequestBudgetMs(vast)).toBe(MAX_TIMER_DELAY_MS);
   });
 
+  // #4698 review: textual recovery asks again under the same route, so the turn's backstop and its
+  // offer cover every allowed attempt at its own full budget, inside what a timer can hold.
+  it("gives a turn's backstop and offer a full budget for every allowed recovery attempt", () => {
+    for (const value of [provider(), provider({ timeoutMs: 30_000, maxRetries: 0 })]) {
+      const config = configValue(value, capability());
+      const attemptMs = codingSidecarGatewayRequestDeadlineMs(config, value.modelId, 32_768);
+      const turnMs = codingSidecarGatewayTurnDeadlineMs(config, value.modelId, 32_768);
+      expect(turnMs).toBe(attemptMs * (1 + TEXTUAL_TOOL_CALL_MAX_RETRIES));
+      expect(opencodeGatewayOfferLifetimeMs(turnMs)).toBeGreaterThan(turnMs);
+    }
+    const vast = provider({ maxRetries: 1_000_000 });
+    expect(codingSidecarGatewayTurnDeadlineMs(configValue(vast, capability()), vast.modelId)).toBe(
+      MAX_TIMER_DELAY_MS,
+    );
+  });
+
   it("bounds an unconfigured model before it can enter the Workbench provider path", () => {
     const unconfigured = configValue(provider(), capability());
     expect(codingSidecarGatewayRequestDeadlineMs(unconfigured, "unconfigured-model")).toBe(31_000);
@@ -3358,7 +3611,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineConfig = configValue(deadlineProvider, capability());
     // The route arms its deadline behind the streamed read's output allowance for the turn's
     // admitted output tokens (the capability's declared limit here), so the mock derives it alike.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,
@@ -3425,7 +3678,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineProvider = provider({ timeoutMs: 10, maxRetries: 0 });
     const deadlineConfig = configValue(deadlineProvider, capability());
     // Derived with the turn's admitted output tokens, exactly as the route arms its deadline.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,
@@ -4040,7 +4293,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineConfig = configValue(deadlineProvider, capability());
     // The route arms its deadline behind the streamed read's output allowance for the turn's
     // admitted output tokens (the capability's declared limit here), so the mock derives it alike.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,
@@ -4115,7 +4368,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineProvider = provider({ timeoutMs: 10, maxRetries: 0 });
     const deadlineConfig = configValue(deadlineProvider, capability());
     // Derived with the turn's admitted output tokens, exactly as the route arms its deadline.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,

@@ -9,6 +9,8 @@ import {
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
+  CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
@@ -175,7 +177,15 @@ import {
   type CodingRuntimeContextUsageRegistry,
   type CodingRuntimeConversation,
 } from "./codingRuntimeContextUsage.js";
-import { admittedRunMcpServers } from "./codingJiraPodBinding.js";
+import {
+  admittedRunMcpServerIdentities,
+  admittedRunMcpServers,
+  codingJiraPodBindingSha256,
+  retryKeepsJiraAdministration,
+  unavailableRunMcpServers,
+  type CodingJiraPodResolution,
+  type CodingRunRetryPredecessor,
+} from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
   createCodingRuntimeRunEffortRegistry,
@@ -712,6 +722,7 @@ function runtimeCapabilityAuthenticatorFor(
     authenticate: (capability, audience) => authorities.authenticate(capability, audience),
     enterPause: (capability, call) => authorities.enterPause(capability, call),
     enterRunPause: (runId, call) => authorities.enterRunPause(runId, call),
+    watchRun: (runId) => authorities.watchRun(runId),
     admitModelCall: (capability, estimatedPromptTokens): ModelCallAdmission => {
       const admitted = admitRunModelCall(authorities, runs, capability);
       if (!admitted.ok) return admitted;
@@ -853,7 +864,7 @@ function launchResolver(
     refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
     // The Pods the human chose are checked here too, and their identity joins the confirmation.
     const bound = withBoundPods(input, unadmitted(requested), context, shared.toolProfile);
-    const request = input.backend.admitMcpServers?.(bound) ?? bound;
+    const request = admittedMcpServerRequest(input.backend, bound);
     const nowIso = runtimeNow(input).toISOString();
     const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
     const authority = authorities.begin(request.runId);
@@ -940,18 +951,40 @@ function withBoundJiraPod(
   toolProfile: OpenCodeToolProfile,
 ): ProductionRuntimeBackendInput["request"] {
   if (request.jiraPodId === undefined) return request;
-  const resolution =
+  const live: CodingJiraPodResolution =
     context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native"
-      ? ({ ok: false, reason: "unsupported-runtime" } as const)
-      : (input.jiraPods?.resolve(request.jiraPodId) ??
-        ({ ok: false, reason: "unavailable" } as const));
+      ? { ok: false, reason: "unsupported-runtime" }
+      : (input.jiraPods?.resolve(request.jiraPodId) ?? { ok: false, reason: "unavailable" });
+  const resolution = retryHeldJiraResolution(request, live);
   input.jiraPods?.recordBind(
     request.runId,
     resolution.ok ? { outcome: "bound" } : { outcome: "refused", reason: resolution.reason },
     context.connectorScopes,
   );
-  if (!resolution.ok) throw new CodingRuntimeJiraPodRefusedError(resolution.reason);
-  return { ...request, jiraPod: resolution.binding };
+  if (resolution.ok) return { ...request, jiraPod: resolution.binding };
+  // A live Pod the Retry still refuses is another credential identity: no restore mends that.
+  throw live.ok
+    ? new CodingRuntimeRetryBindingChangedError()
+    : new CodingRuntimeJiraPodRefusedError(resolution.reason);
+}
+
+/**
+ * A Retry that keeps its predecessor's Jira administration grant binds only the credential identity
+ * that predecessor was admitted with (#4698 review); another account, a replaced token or a
+ * predecessor that recorded no identity refuses the start as `pod-changed`, answered on the wire as
+ * `retry-binding-changed`: only a new task, with fresh consent, helps. Reads keep their ordinary
+ * live identity check.
+ */
+function retryHeldJiraResolution(
+  request: ProductionRuntimeBackendInput["request"],
+  resolution: CodingJiraPodResolution,
+): CodingJiraPodResolution {
+  const predecessor = request.retryPredecessorIdentities;
+  if (!resolution.ok || predecessor === undefined) return resolution;
+  if (request.connectorScopes?.includes("issue-tracker.admin") !== true) return resolution;
+  return retryKeepsJiraAdministration(predecessor, resolution.binding)
+    ? resolution
+    : { ok: false, reason: "pod-changed" };
 }
 
 function withBoundGitHubPod(
@@ -2430,22 +2463,61 @@ function validateBackendLaunch(launch: LaunchMaterial, context: CodingRuntimeTru
   }
 }
 
+/**
+ * A configured server chosen by name that the run cannot admit as chosen refuses the start before
+ * the one-use confirmation is consumed (#4698 review): a run never starts silently without it, and
+ * a Retry never binds a server changed under the same name. A runtime with no MCP surface reads no
+ * registry, so it admits no configured server and has nothing to refuse.
+ */
+function admittedMcpServerRequest(
+  backend: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
+  bound: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  const request = backend.admitMcpServers?.(bound) ?? bound;
+  refuseUnavailableMcpServers(request);
+  return request;
+}
+
+function refuseUnavailableMcpServers(request: ProductionRuntimeBackendInput["request"]): void {
+  const definitions = request.mcpServerDefinitions;
+  if (definitions === undefined) return;
+  const { missing, changed } = unavailableRunMcpServers(
+    definitions,
+    request.mcpServers,
+    predecessorMcpServers(request.retryPredecessorIdentities),
+  );
+  // A changed server outranks a missing one: restoring the missing one would still not run.
+  if (changed.length > 0) throw new CodingRuntimeRetryBindingChangedError();
+  if (missing.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
+}
+
+/** The predecessor's admitted servers for the one MCP refusal rule; absent for a new start. */
+function predecessorMcpServers(
+  predecessor: CodingRunRetryPredecessor | undefined,
+): Readonly<Record<string, string>> | "unrecorded" | undefined {
+  return predecessor === undefined || predecessor === "unrecorded"
+    ? predecessor
+    : predecessor.mcpServers;
+}
+
 function launchRequest(
   record: ResolverRunRecord,
   context: CodingRuntimeTrustedContext,
   minted: MintedRuntime,
   request: ProductionRuntimeBackendInput["request"],
 ): ReturnType<QualifiedProductionCodingRuntime["mintLaunch"]["resolve"]> {
-  const definitions = request.mcpServerDefinitions;
+  // A runtime with no MCP surface admits no configured server: its record says so explicitly, so a
+  // Retry inherits none rather than the request's names (#4698 review).
+  const admitted = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
   return {
     ...record.launch,
-    ...(definitions === undefined
-      ? {}
-      : {
-          admittedMcpServers: admittedRunMcpServers(definitions, request.mcpServers).map(
-            ({ name }) => name,
-          ),
-        }),
+    admittedMcpServers: admitted.map(({ name }) => name),
+    admittedIdentities: {
+      mcpServers: admittedRunMcpServerIdentities(admitted),
+      ...(request.jiraPod === undefined
+        ? {}
+        : { jiraPod: codingJiraPodBindingSha256(request.jiraPod) }),
+    },
     effectiveMode: minted.effectiveMode,
     taskRef: context.taskId,
     treeBindingId: minted.treeBindingId,

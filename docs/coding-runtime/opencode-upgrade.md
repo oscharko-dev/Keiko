@@ -78,25 +78,32 @@ The owner's steps:
    Then build the runtime packages with `node scripts/build-coding-runtime-npm-package.mjs`. This
    checkout now carries the new pin, so it cannot sign: its build refuses the release it just staged.
 3. Qualify the release against the unchanged shipping build, never against the scratch build. In a
-   second, separate checkout of the Keiko version that installations run (its release tag), built
-   with `npm ci && npm run build:packages`, run the real-binary suites of section 2, step 4 with
-   `KEIKO_OPENCODE_REAL_BINARY` and `KEIKO_OPENCODE_REAL_RESOURCE_ROOT` pointing at the new
-   payload and **no** write flag, and supply the candidate's identity, the same values `sign` takes
-   below: `KEIKO_OPENCODE_REAL_CANDIDATE_VERSION`, `KEIKO_OPENCODE_REAL_CANDIDATE_COMMIT` and
-   `KEIKO_OPENCODE_REAL_CANDIDATE_RAW_SCHEMA_SHA256`. The suites refuse a partial identity or a
+   second, separate, unmodified checkout of the Keiko version that installations run (its release
+   tag), built with `npm ci && npm run build:packages`, qualify each runtime package the scratch
+   checkout built:
+   `node scripts/opencode-runtime-approval.mjs qualify /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --receipt <receipt-file>`.
+   It runs every `opencode*.real.test.ts` suite of this build on the OpenCode inside that package
+   (`KEIKO_OPENCODE_REAL_BINARY` and `KEIKO_OPENCODE_REAL_RESOURCE_ROOT` set to its payload), with
+   the candidate's identity (`KEIKO_OPENCODE_REAL_CANDIDATE_VERSION`, `_COMMIT`,
+   `_RAW_SCHEMA_SHA256`) and every write flag cleared. The suites refuse a partial identity or a
    version that is not newer than the pin, and before any check they prove that the binary
    reports exactly that version and serves the pin's protocol surface
    (`src/test-support/opencode-real-binary-identity.ts`). The candidate is then mapped onto the
    pin's contracts as a signed approval maps it, so the shipping build's own fixtures, launch
    profile, hooks, tool semantics, persistence guard and retention contract judge the new binary. An unchanged HTTP
    digest does not prove any of those; a new SQLite table, for example, keeps the digest and is
-   still refused by the shipping retention guard. Every suite must pass unchanged. A release that
+   still refused by the shipping retention guard. Every suite must pass unchanged. Only then does
+   `qualify` write the body-free receipt: the package and target, the candidate, the payload
+   digests the suites ran on (read again after they finished), the pin and protocol surface it was
+   qualified against, this checkout's commit and the test counts. A release that
    needs a Keiko adapter, fixture or persistence change is not a signed update: it takes the
    regular release path of section 2.
 4. Sign, verify and pack in that same shipping checkout, built as above. Its pin is the one the approval is
    qualified against. For each package, pass the absolute path of the package staged in the scratch
-   checkout:
-   `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex>`.
+   checkout and its qualification receipt; `sign` refuses a receipt that names another package,
+   candidate, pin or checkout commit, or payload digests the package no longer has, so bytes
+   rebuilt after qualification are never signed as the qualified ones:
+   `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --qualification <receipt-file>`.
    Then run the publication check `verify /absolute/path/to/scratch/<package-dir>`. `verify` runs
    the shipping build's own package admission (`judgeNpmLaneRuntimePackage`, the one discovery
    runs): the signature against the keys compiled into that build, then the OpenCode payload,

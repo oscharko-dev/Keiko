@@ -1,3 +1,4 @@
+import type { CodingRunLiveness } from "./codingRunLiveness.js";
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -76,12 +77,14 @@ import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-
 
 // The relay fixtures' runs are never paused: every exchange passes the run's gate at once.
 const NEVER_PAUSED: McpRelayPauseEntry = () => ({
+  generation: 1,
   ready: () => Promise.resolve(true),
   queued: () => false,
   wait: () => Promise.resolve("not-held"),
   waitSend: () => Promise.resolve("resumed"),
   heldMs: () => 0,
   holdsNow: () => false,
+  whileUnread: (_request, waits) => waits(),
   release: () => undefined,
 });
 
@@ -1933,6 +1936,11 @@ async function startRelayListener(
       {
         relay,
         enterPause: NEVER_PAUSED,
+        watchRun: (): CodingRunLiveness => ({
+          admits: (): boolean => true,
+          signal: new AbortController().signal,
+          release: (): void => undefined,
+        }),
         upstream: (url, init) =>
           fetch(url, {
             method: init.method,

@@ -20,13 +20,19 @@ import {
   type ActivityActionLine,
   type ActivityCountFields,
 } from "../activity-line-fields.js";
+import { CODING_MCP_RELAY_MAX_BINDINGS } from "../coding-runtime/codingRunCeilings.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
+import { awaitSseDrain, whenSseWritable } from "../sse-write.js";
 import {
   declaredBodyBytes,
   pauseEndedSettled,
   type CodingRunPauseCall,
   type CodingRunPausePass,
 } from "../coding-runtime/codingRunPauseHold.js";
+import type {
+  CodingRunLiveness,
+  CodingRunLivenessWatch,
+} from "../coding-runtime/codingRunLiveness.js";
 
 /**
  * Static credentials of a remote MCP server (#3903 AC3), kept out of the runtime. A registry entry
@@ -85,6 +91,8 @@ export interface McpRelayAdmission {
 export interface McpCredentialRelay {
   /** A capability for one run and one server; `undefined` when the relay holds its maximum. */
   bind(target: McpRelayTarget): McpRelayBinding | undefined;
+  /** Capabilities for all of one run's servers together, or none when the relay lacks the room. */
+  bindAll(targets: readonly McpRelayTarget[]): readonly McpRelayBinding[] | undefined;
   authenticate(relayId: string, capability: string | undefined): McpRelayAdmission | undefined;
   /**
    * Whether this exact capability once belonged to a binding that was revoked. The proof of the
@@ -96,6 +104,7 @@ export interface McpCredentialRelay {
 
 class InMemoryMcpCredentialRelay implements McpCredentialRelay {
   private readonly store = new RelayCapabilityStore<McpRelayTarget>({
+    maxBindings: CODING_MCP_RELAY_MAX_BINDINGS,
     freeze: (target): McpRelayTarget =>
       Object.freeze({
         ...target,
@@ -110,6 +119,10 @@ class InMemoryMcpCredentialRelay implements McpCredentialRelay {
 
   public bind(target: McpRelayTarget): McpRelayBinding | undefined {
     return this.store.bind(target);
+  }
+
+  public bindAll(targets: readonly McpRelayTarget[]): readonly McpRelayBinding[] | undefined {
+    return this.store.bindAll(targets);
   }
 
   public authenticate(
@@ -184,6 +197,7 @@ const REASONS = [
   "server-hung-recycled",
   "reconnect-backoff",
   "pause-ended",
+  "run-not-live",
   "result-withdrawn",
 ] as const;
 type RelayReason = (typeof REASONS)[number];
@@ -346,6 +360,12 @@ export interface McpRelayServeOptions {
   readonly relay: McpCredentialRelay | undefined;
   readonly upstream: McpRelayUpstream;
   readonly enterPause: McpRelayPauseEntry;
+  /**
+   * Whether the run a binding belongs to still holds its authority (#4698 review). A binding stays
+   * registered until the runtime is disposed, so productive work asks this affirmatively before it
+   * is dispatched and is bound to its signal; protocol cleanup is not.
+   */
+  readonly watchRun: CodingRunLivenessWatch;
   readonly activityLog: ServerLogSink | undefined;
   /** The request's own correlation, for a request no run's capability accounts for. */
   readonly correlationId: string;
@@ -392,14 +412,17 @@ function onceRequestBody(request: IncomingMessage): () => Promise<Uint8Array<Arr
  * read in the gate's bounded lifecycle lane, so a cancel never waits for Resume; any other message
  * waits, unread, for a place (bounded memory comes first). A tool invocation of a run without a live
  * authority is refused, and one whose pause ended any other way first lets the stopping runtime's
- * own abort end the exchange.
+ * own abort end the exchange. After any wait, a tool invocation goes on only while the run admits
+ * new work, and is bound to the run's authority from then on; any other message is cleanup or
+ * protocol and goes on as before.
  */
 async function pausedRequestBody(
   request: IncomingMessage,
   admission: McpRelayAdmission,
   options: McpRelayServeOptions,
-  signal: AbortSignal,
+  state: ExchangeState,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  const signal = state.signal ?? admission.signal;
   const runId = admission.target.runId;
   const pass = options.enterPause(runId, { kind: "relay", correlationId: runId });
   const read = onceRequestBody(request);
@@ -410,12 +433,15 @@ async function pausedRequestBody(
       declaredBytes: declaredBodyBytes(request),
       settlesOnly: async (): Promise<boolean> => !startsToolCall(await read()),
     };
-    if (pass !== undefined && !(await pass.ready(signal, probe)))
+    if (pass !== undefined && !(await pass.ready(signal, probe, request)))
       throw new RelayRefusal(409, "cancelled");
     const body = await read();
     if (!startsToolCall(body)) return body;
     if (pass === undefined) throw new RelayRefusal(401, "binding-revoked");
-    if ((await pass.wait(signal)) !== "ended") return body;
+    if ((await pass.wait(signal)) !== "ended") {
+      bindToLiveRun(state, admits(state));
+      return body;
+    }
     await pauseEndedSettled(signal);
     throw new RelayRefusal(409, "pause-ended");
   } finally {
@@ -423,13 +449,27 @@ async function pausedRequestBody(
   }
 }
 
-// A body that is not JSON starts no tool call here; the server refuses it on its own.
+// The affirmative check before productive work is dispatched: the run still admits new work.
+function admits(state: ExchangeState): CodingRunLiveness {
+  const liveness = state.liveness;
+  if (liveness === undefined) throw new RelayRefusal(401, "binding-revoked");
+  if (!liveness.admits()) throw new RelayRefusal(409, "run-not-live");
+  return liveness;
+}
+
+// Productive work ends with the run's authority, not only when the run is released.
+function bindToLiveRun(state: ExchangeState, liveness: CodingRunLiveness): void {
+  state.signal = AbortSignal.any([state.signal ?? liveness.signal, liveness.signal]);
+}
+
+// A body that is not JSON is read as one that may start a tool call (fail closed): it passes the
+// run's pause and authority like one, and the server still refuses it on its own.
 function startsToolCall(body: Uint8Array<ArrayBuffer>): boolean {
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(body));
   } catch {
-    return false;
+    return true;
   }
   const messages: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
   return messages.some(
@@ -494,9 +534,32 @@ function credentialForms(target: McpRelayTarget): readonly string[] {
   return relayCredentialSpellings([...Object.values(target.headers), ...target.secrets]);
 }
 
-async function writeChunk(response: ServerResponse, text: string): Promise<void> {
+// Writes with the server's one response backpressure rule (`sse-write.ts`): a write Node buffers
+// waits for the reader to drain, a reader that drains nothing for `SSE_STALLED_READER_TIMEOUT_MS`
+// is torn down, and the wait ends with the exchange (the run released, or the reader gone), so the
+// exchange always reaches its terminal path (#4698 review).
+async function writeChunk(
+  response: ServerResponse,
+  text: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const ended = (): boolean => signal.aborted || response.destroyed;
+  if (ended()) throw new RelayRefusal(409, "cancelled");
   if (text === "" || response.write(text)) return;
-  await new Promise<void>((resolve) => response.once("drain", resolve));
+  awaitSseDrain(response, Buffer.byteLength(text), null);
+  await untilAborted(whenSseWritable(response), signal);
+  if (ended()) throw new RelayRefusal(409, "cancelled");
+}
+
+function untilAborted(wait: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void wait.then(done);
+  });
 }
 
 // A response that keeps holding back a possible spelling ends where it is; nothing held is published.
@@ -521,6 +584,7 @@ async function pipeResponse(
   upstream: Response,
   response: ServerResponse,
   target: McpRelayTarget,
+  signal: () => AbortSignal,
   state: Pick<ExchangeState, "sendChecks">,
 ): Promise<{ readonly bytes: number; readonly redacted: number }> {
   let bytes = 0;
@@ -532,11 +596,11 @@ async function pipeResponse(
     if (bytes > MCP_RELAY_RESPONSE_MAX_BYTES) throw new RelayRefusal(502, "response-too-large");
     const text = pushed(redactor, decoder.decode(chunk, { stream: true }));
     assertSendable(state);
-    await writeChunk(response, text);
+    await writeChunk(response, text, signal());
   }
   const rest = pushed(redactor, decoder.decode()) + redactor.finish();
   assertSendable(state);
-  await writeChunk(response, rest);
+  await writeChunk(response, rest, signal());
   return { bytes, redacted: redactor.redactedCount() };
 }
 
@@ -638,6 +702,8 @@ interface ExchangeState {
   redactedCount: number;
   status?: number;
   signal?: AbortSignal;
+  /** The watch of the run's authority; `undefined` when the run has none. */
+  liveness?: CodingRunLiveness | undefined;
   readonly settlement: ResponseSettlement;
   /** The checks the relayed results registered; every one must still hold before a byte leaves. */
   readonly sendChecks: (() => boolean)[];
@@ -677,9 +743,12 @@ async function exchange(
   options: McpRelayServeOptions,
   state: ExchangeState,
 ): Promise<void> {
-  const signal = state.signal ?? admission.signal;
   const body =
-    method === "POST" ? await pausedRequestBody(request, admission, options, signal) : undefined;
+    method === "POST" ? await pausedRequestBody(request, admission, options, state) : undefined;
+  // A GET is the stream that carries the server's work to the run: it lives with the run's
+  // authority, paused included. A DELETE ends the session: cleanup, never bound to the run.
+  if (method === "GET") bindToLiveRun(state, heldBy(state));
+  const signal = state.signal ?? admission.signal;
   state.requestBytes = body?.byteLength ?? 0;
   const upstream = await admittedUpstream(
     admission,
@@ -704,10 +773,24 @@ async function exchange(
   const headers = await admittedResponseHeaders(upstream, admission.target);
   assertSendable(state);
   response.writeHead(upstream.status, headers);
-  const piped = await pipeResponse(upstream, response, admission.target, state);
+  const piped = await pipeResponse(
+    upstream,
+    response,
+    admission.target,
+    () => state.signal ?? admission.signal,
+    state,
+  );
   state.responseBytes = piped.bytes;
   state.redactedCount = piped.redacted;
   response.end();
+}
+
+// A stream of a run that no longer holds its authority is not opened.
+function heldBy(state: ExchangeState): CodingRunLiveness {
+  const liveness = state.liveness;
+  if (liveness === undefined) throw new RelayRefusal(401, "binding-revoked");
+  if (liveness.signal.aborted) throw new RelayRefusal(409, "run-not-live");
+  return liveness;
 }
 
 // The exchange ends when the run is released or the runtime closes the request (an MCP client
@@ -730,6 +813,21 @@ function exchangeSignal(
       response.removeListener("close", onClose);
     },
   };
+}
+
+// Binds the exchange to its run: the run's correlation, the watch of its authority, and the signal
+// that ends the exchange when the run is released or the runtime closes the request.
+function boundExchange(
+  response: ServerResponse,
+  admission: McpRelayAdmission,
+  options: McpRelayServeOptions,
+  state: ExchangeState,
+): () => void {
+  state.correlationId = admission.target.runId;
+  state.liveness = options.watchRun(admission.target.runId);
+  const bound = exchangeSignal(response, admission);
+  state.signal = bound.signal;
+  return bound.detach;
 }
 
 function settledLine(
@@ -776,10 +874,7 @@ export async function serveMcpRelayRequest(
   let detach = (): void => undefined;
   try {
     const admission = admittedExchange(request, input.relayId, options);
-    state.correlationId = admission.target.runId;
-    const bound = exchangeSignal(response, admission);
-    state.signal = bound.signal;
-    detach = bound.detach;
+    detach = boundExchange(response, admission, options, state);
     await exchange(request, response, admission, input.method, options, state);
     recordSettled({ outcome: "relayed" });
   } catch (error) {
@@ -794,6 +889,7 @@ export async function serveMcpRelayRequest(
     recordSettled(settled);
   } finally {
     detach();
+    state.liveness?.release();
   }
   // Outside the exchange: a relayed response's delivery is settled after its line, so a listener
   // can never turn a relayed exchange into a failed one. A failed exchange settled unsent above.

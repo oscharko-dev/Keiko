@@ -66,15 +66,11 @@ describe("runtime snapshot allowed mode", () => {
     );
   });
 
-  it("reads the recorded mode, else the requested mode of an older row", () => {
-    expect(
-      lastAllowedCodingRunMode({
-        requestedMode: "autonomous-delivery",
-        allowedMode: "governed-assist",
-      }),
-    ).toBe("governed-assist");
-    expect(lastAllowedCodingRunMode({ requestedMode: "supervised-coding" })).toBe(
+  // #4698 review: a run recorded before its granted mode was proves none, so it gets the narrowest.
+  it("reads the recorded mode, else the narrowest mode for a run recorded before it", () => {
+    expect(lastAllowedCodingRunMode({ allowedMode: "supervised-coding" })).toBe(
       "supervised-coding",
     );
+    expect(lastAllowedCodingRunMode({})).toBe("governed-assist");
   });
 });

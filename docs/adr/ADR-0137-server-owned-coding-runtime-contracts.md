@@ -511,7 +511,27 @@ call at the gateway, a governed tool call at the tool facade, and every relayed 
 while the run is paused at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls hold a place there, and one
 more waits for a place with its body unread. The gate never answers busy, so no model or policy
 reads its bound as a denial; the generated plugin clients read any other busy answer (429) through
-one shared reader that waits its `Retry-After` and asks again.
+one shared reader that waits its `Retry-After` and asks again. A retry is the same call: the busy
+answer hands the call its gate generation (`x-keiko-call-generation`), the reader carries it into
+every retry, and the gate places the retry under that generation, so a replaced task's retry that
+arrives after the replacement took over is ended like its first attempt; a generation the gate
+never handed out is retired. The reader sends a retry only while the caller's signal is open and,
+for a V2 governed tool and its ask, while the invocation is still open. Keiko's loopback listeners
+(the runtime loopback and the UI listener) receive under one rule, `applyRequestReceiveDeadline` in
+`runtime-loopback.ts`, in place of Node's `requestTimeout`: a request is received whole within 30 s
+of its arrival or answered 408 and closed, and headers keep Node's 10 s. While a call waits for its
+gate place with its body unread, the gate holds that deadline (`holdRequestReceiveDeadline`) for at
+most `CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS` (32) calls per run; a call beyond that waits under the
+ordinary deadline, never refused. For a gateway call one hold spans every wait before its body
+is read, its gate place and its gateway slot alike. The hold ends with those waits (Resume, Stop,
+the run gone, its deadline or the caller leaving), and the request then gets a fresh 30 s to be
+received. A call whose run ends while it waits is answered only once its caller leaves, so a Stop
+interrupts it rather than failing it. A call a
+replacement retired ends without a place and reads no body. A gateway call that waited for its place
+met the pause and passes the whole admission again; a pause that begins again while it retakes its
+gateway slot holds it again; and its waits end when its run ends. Because a retry is the same
+call, a busy answer is not a tool outcome: the tool facade settles no Workbench row for it, and the
+call's one terminal outcome comes from the attempt that is answered (or from the run's end).
 A held model call gives its gateway slot back while it waits, takes one again when it may go on
 (in arrival order as slots free, never answered busy), and passes the whole admission again (run,
 live gateway profile, continuation route). A pause that begins while a model call is already in
@@ -523,10 +543,11 @@ once, so settlement and cancellation keep flowing. While the paused run's main p
 taken, a request that declares a body of at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in
 a separate lane of `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS` places and classified there: one that only
 settles earlier work (an MCP cancel, a native read packet) goes on at once and never waits for
-Resume; one that starts work gives its lane place back and waits for a main place with its small
-body read. Any other request waits, unread, for a main place. A paused run therefore buffers at
-most the main bound of bodies, the lane's bodies being read, and at most
-`CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` for each small work message waiting for a main place. A freed
+Resume; one that starts work keeps its read body counted until a main place takes it over, in one
+of `CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS` read-body places when one is free (so the lane stays free
+for settling messages) and in its lane place otherwise. Any other request waits, unread, for a main
+place. A paused run therefore buffers at most the main bound of bodies and the lane and read-body
+bounds of small bodies of at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` each. A freed
 place goes to exactly one waiting call, the longest waiting first, in the same step that records it
 on that call, so a release racing the hand-over gives the place back; the time a call waited for its
 place counts as held time. A pause that ends without Resume first lets the
@@ -538,6 +559,18 @@ paused task keeps the predecessor's calls held until the predecessor's turn is t
 every call that entered until that moment, before the replacement is submitted; a refused
 replacement returns the run to its pause. Each hold leaves one body-free
 `coding-runtime.pause-hold` line (call kind, outcome, held time).
+
+**Relayed work asks the run's authority, and ends with it** (#4698 review). An MCP relay binding
+stays registered until the runtime is disposed, so neither the binding nor a call that met no
+pause proves the run still stands behind the work. The run authority answers ONE liveness rule
+(`watchRun`, `CodingRunLivenessWatches`): a relayed `tools/call` is dispatched only while its run
+admits new work (running or awaiting a decision, within its time limit, still this authority's
+run), checked after any wait at the gate, and is bound from then on to a signal that ends it once
+the run no longer holds its authority (Stop, a terminal state, the run released, its time limit;
+a pause holds it). A session's event stream (GET) opens only while the run holds its authority and
+ends with it. Protocol cleanup (a cancel, any message other than `tools/call`, a session DELETE)
+stays independent of that rule. A refused invocation records `run-not-live` on
+`coding-runtime.mcp-relay`; a relay without run authorities refuses it as `binding-revoked`.
 
 **A paused run says what it is waiting for.** `paused` covers two different situations and the
 operator has to be able to tell them apart, so the snapshot carries an optional `pauseReason` from a
@@ -1853,7 +1886,12 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Model Gateway, with `oauth: false` and two headers the runtime sends on every request,
   `X-Keiko-CSRF` (so the route keeps the ordinary CSRF guard, no exemption) and
   `X-Keiko-Mcp-Relay`, a capability minted for that run and that server (`mcpCredentialRelay.ts`,
-  stored as a hash, compared in constant time, at most 256 bindings). The relay refuses a browser
+  stored as a hash, compared in constant time). Its binding bound is derived in one place
+  (`codingRunCeilings.ts`): twice the parallel-session ceiling of live runs, each with the person's
+  `MCP_SERVER_MAX` servers plus Keiko's four Pod servers, so every setup the limits allow fits. A
+  run's bindings are reserved together (`bindAll`): a relay without room for every server the run
+  is bound to refuses the launch as retryable (`host-unavailable`, reason `mcp-relay-capacity`) before any tool
+  configuration is published, never a run with part of its tools. The relay refuses a browser
   origin or a wrong capability before any request leaves, adds the credential headers and forwards
   the MCP Streamable HTTP request (GET, POST, DELETE; only `accept`, `content-type`,
   `mcp-session-id`, `mcp-protocol-version` and `last-event-id` pass, 4 MiB request, 32 MiB
@@ -3062,7 +3100,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   reasoning continuation keeps the pass-through (its discarded attempt would leave continuation state
   behind). `coding-sidecar.gateway.outcome` records `textualToolCallRecovery` (`retried-native`,
   `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries` (counts and
-  closed words only, never the markup) on a turn that needed it.
+  closed words only, never the markup) on a turn that needed it. Every allowed attempt runs under
+  the same route, so the turn's route backstop and its tool catalog offer are sized once, by
+  `codingSidecarGatewayTurnDeadlineMs`, to a full per-attempt budget for each allowed attempt; a
+  first attempt that finishes near its own budget never leaves a correction without time.
 - **Native child sessions inherit the parent run.** A subagent's session is admitted only when its
   `parentID` chain, read from the runtime's own session list, reaches the run's session within
   eight steps inside the run's workspace (at most 64 cached children). Its asks take the parent's
@@ -3372,7 +3413,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     session tree and waits at most 3 s for it to settle. Killed mid-turn, the runtime leaves the turn
     suspended and the audit refuses it as `pending-input`, which is what happened to all 22
     stopped runs in the Activity Log of 2026-12-12. An incomplete revocation, a timeout or an error never delays the reap
-    further. A message still queued in the inbox keeps refusing retention.
+    further. A message still queued in the inbox keeps refusing retention. Stop first ends the run's
+    relay bindings (MCP and repository), so no relayed exchange goes on or begins during that wait,
+    and a failed preparation ends them too. Every send that can start a turn (a prompt, a slash
+    command, an in-turn delivery) is recorded in one place (`opencodeTurnSends.ts`); Stop waits for
+    those still in flight for at most 1 s before the interrupt, which then keeps its own 3 s, and a
+    prompt whose answer was lost is never resent once Stop began. The tree's background jobs belong to the run when their session descends from its
+    primary, proven by ancestry; the child cache only spares that read.
   - **Not done.** The mapped (non-native) profile retains nothing; `session.update` (rename) stays
     refused; a fork inside the run the timeline shows is offered only as a whole-task fork.
 

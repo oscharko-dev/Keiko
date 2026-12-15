@@ -7,6 +7,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
+import { CODING_MCP_RELAY_MAX_BINDINGS } from "./codingRunCeilings.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
 import { bindNativeMcpRelays, recoverNativeMcpRun } from "./opencodeNativeMcpRelay.js";
 
@@ -79,6 +80,46 @@ describe("a native run's MCP relay bindings (#3903 AC3)", () => {
       }),
     ]);
     expect(JSON.stringify(records)).not.toContain(SECRET);
+  });
+
+  // #4698 review: a run's relays are reserved as one; a relay without room for all of them refuses
+  // the launch as retryable instead of starting the run with part of its tools.
+  it("refuses the launch, retryable and binding nothing, when the relay lacks room for every server", () => {
+    const relay = createMcpCredentialRelay();
+    for (let index = 0; index < CODING_MCP_RELAY_MAX_BINDINGS - 1; index += 1)
+      expect(
+        relay.bind({ runId: "run-other", url: "https://mcp.test/", headers: {}, secrets: [] }),
+      ).toBeDefined();
+    const { sink: activityLog, records } = sink();
+    const bind = (): unknown =>
+      bindNativeMcpRelays({
+        servers: [
+          credentialed("wiki", "KEIKO_MCP_SECRET_WIKI"),
+          credentialed("crm", "KEIKO_MCP_SECRET_CRM"),
+        ],
+        mode: "autonomous-delivery",
+        runId: "run-relay",
+        relay: {
+          relay,
+          origin: ORIGIN,
+          secrets: { KEIKO_MCP_SECRET_WIKI: SECRET, KEIKO_MCP_SECRET_CRM: SECRET },
+        },
+        activityLog,
+      });
+    expect(bind).toThrow(
+      expect.objectContaining({
+        failureCode: "host-unavailable",
+        retryable: true,
+        reason: "mcp-relay-capacity",
+      }),
+    );
+    // Nothing of the run was bound: the one free place is still free.
+    expect(
+      relay.bind({ runId: "run-other", url: "https://mcp.test/", headers: {}, secrets: [] }),
+    ).toBeDefined();
+    expect(lines(records)).toEqual([
+      expect.objectContaining({ outcome: "refused", refusedServerCount: 2, relayedServerCount: 0 }),
+    ]);
   });
 
   it("binds nothing below Full access, and refuses every server without a relay", () => {

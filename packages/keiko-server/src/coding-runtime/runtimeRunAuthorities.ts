@@ -1,3 +1,4 @@
+import type { CodingRunLiveness } from "./codingRunLiveness.js";
 import type { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import type { CodingRunPauseCall, CodingRunPausePass } from "./codingRunPauseHold.js";
 import { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
@@ -61,6 +62,12 @@ export class RuntimeRunAuthorities {
   public enterRunPause(runId: string, call: CodingRunPauseCall): CodingRunPausePass | undefined {
     const authority = this.active.get(runId);
     return authority?.enterRunPause(runId, call, () => this.active.get(runId) === authority);
+  }
+
+  /** Watches a live run's authority by its id, for the MCP relay's run-bound binding. */
+  public watchRun(runId: string): CodingRunLiveness | undefined {
+    const authority = this.active.get(runId);
+    return authority?.watchRun(runId, () => this.active.get(runId) === authority);
   }
 
   public soleRun(): string | undefined {

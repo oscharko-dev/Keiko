@@ -166,7 +166,7 @@ function useCanonicalChatRefresh(publication: ChatPublication): void {
 }
 
 function connectorFeedback(
-  servers: Pick<ReturnType<typeof useMcpServerChoices>, "loading" | "failed">,
+  servers: Pick<ReturnType<typeof useMcpServerChoices>, "loading" | "failed" | "reload">,
   pods: Pick<ReturnType<typeof usePodChoices>, "loading" | "failed" | "reload">,
   patch: {
     readonly busy: boolean;
@@ -178,19 +178,23 @@ function connectorFeedback(
   readonly busy: boolean;
   readonly failed: boolean;
   readonly failureCode: string | undefined;
+  readonly serversFailed: boolean;
+  readonly onRetryServers: () => void;
   readonly podsLoading: boolean;
   readonly podsFailed: boolean;
   readonly onRetryPods: () => void;
 } {
   return {
-    loading: servers.loading || pods.loading,
+    loading: servers.loading,
+    serversFailed: servers.failed,
+    onRetryServers: servers.reload,
     // The Jira rows and grant read the Jira list's own state (#4698 lab audit).
     podsLoading: pods.loading,
     podsFailed: pods.failed,
     onRetryPods: pods.reload,
     busy: patch.busy,
-    failed: patch.failed || servers.failed || pods.failed,
-    // Only the change's own refusal names a code; a list that did not load keeps the general text.
+    // The save alert is the change's own: a list that did not load says so in its section.
+    failed: patch.failed,
     failureCode: patch.failed ? jiraConnectorFailureCode(patch.failureCode) : undefined,
   };
 }

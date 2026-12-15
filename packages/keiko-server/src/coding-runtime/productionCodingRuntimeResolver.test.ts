@@ -37,6 +37,8 @@ import {
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import { createCodingKnowledgePods } from "./codingKnowledgePodMcp.js";
@@ -49,7 +51,12 @@ import { closeMemoryFixtures, vaultWithProjectFact } from "./test-support/projec
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { podFixture, specification } from "../_requirementSupport.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
-import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJiraPodBinding.js";
+import {
+  codingJiraPodBindingSha256,
+  mcpServerDefinitionSha256,
+  type CodingJiraPodBinding,
+  type CodingJiraPodResolution,
+} from "./codingJiraPodBinding.js";
 import { createExplicitSkillInvocationTracker } from "./explicitSkillInvocation.js";
 import { createServerApprovedSkillCatalog } from "./skillCatalog.js";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -1025,47 +1032,85 @@ describe("production coding runtime resolver", () => {
       expect(createRun.mock.calls[0]?.[0].request.mcpServerDefinitions).toEqual([]);
     });
 
+    const SEARCH_IDENTITY = mcpServerDefinitionSha256({
+      name: "search",
+      description: undefined,
+      enabled: true,
+      transport: { kind: "remote", url: "https://search.example.test/mcp" },
+      tools: {},
+    });
+
     // #4698 review: the launch names the configured servers it admitted, so the run's frozen start
     // selection states them and a Retry can never widen to a server enabled later.
+    // A server chosen by name that is disabled or gone refuses the start instead of running without
+    // it (restoring it mends that), and a Retry refuses a server whose definition changed since its
+    // predecessor admitted it as changed (only a new task mends that), even beside a missing one.
     it.each([
-      [undefined, ["docs", "search"]],
-      [["search", "off"], ["search"]],
-    ] as const)("names the admitted MCP servers for the selection %j", (selection, admitted) => {
-      const fixture = workspaceFixture();
-      const confirmations = confirmationFixture();
-      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
-        backendRun(input.request.runId),
-      );
-      const server = (name: string, enabled = true): McpServerDefinition => ({
-        name,
-        description: undefined,
-        enabled,
-        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
-        tools: {},
-      });
-      const admitMcpServers = (
-        request: ProductionRuntimeBackendInput["request"],
-      ): ProductionRuntimeBackendInput["request"] => ({
-        ...request,
-        mcpServerDefinitions: [server("docs"), server("off", false), server("search")],
-      });
-      const host = createProductionCodingRuntimeHost(
-        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
-          backend: { createRun, toolProfile: "native", admitMcpServers },
-        }),
-      );
-      if (host === undefined) throw new Error("expected qualified host");
-      const request = {
-        ...launchRequest(fixture.workspace),
-        ...(selection === undefined ? {} : { mcpServers: [...selection] }),
-      };
-      confirmations.issue(
-        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
-          admitMcpServers,
-        }),
-      );
-      expect(host.launchResolver.resolve(request).admittedMcpServers).toEqual(admitted);
-    });
+      [undefined, undefined, ["docs", "search"]],
+      [["search"], undefined, ["search"]],
+      [[], undefined, []],
+      [["search", "off"], undefined, "missing"],
+      [["search", "gone"], undefined, "missing"],
+      [["search"], { mcpServers: { search: SEARCH_IDENTITY } }, ["search"]],
+      [["search", "gone"], { mcpServers: { search: SEARCH_IDENTITY } }, "missing"],
+      [["search"], { mcpServers: { search: "0".repeat(64) } }, "changed"],
+      [["search", "gone"], { mcpServers: { search: "0".repeat(64) } }, "changed"],
+      // A predecessor that recorded nothing proves no server: any server, chosen by name or as
+      // every enabled one, needs a new task with fresh consent; none still starts.
+      [["search"], "unrecorded", "changed"],
+      [undefined, "unrecorded", "changed"],
+      [[], "unrecorded", []],
+    ] as const)(
+      "admits the MCP servers %j (predecessor %j) as %j",
+      (selection, predecessor, admitted) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+          backendRun(input.request.runId),
+        );
+        const server = (name: string, enabled = true): McpServerDefinition => ({
+          name,
+          description: undefined,
+          enabled,
+          transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+          tools: {},
+        });
+        const admitMcpServers = (
+          request: ProductionRuntimeBackendInput["request"],
+        ): ProductionRuntimeBackendInput["request"] => ({
+          ...request,
+          mcpServerDefinitions: [server("docs"), server("off", false), server("search")],
+        });
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile: "native", admitMcpServers },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = {
+          ...launchRequest(fixture.workspace),
+          ...(selection === undefined ? {} : { mcpServers: [...selection] }),
+          ...(predecessor === undefined ? {} : { retryPredecessorIdentities: predecessor }),
+        };
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+            admitMcpServers,
+          }),
+        );
+        if (admitted === "missing" || admitted === "changed") {
+          expect(() => host.launchResolver.resolve(request)).toThrow(
+            admitted === "missing"
+              ? CodingRuntimeMcpServerUnavailableError
+              : CodingRuntimeRetryBindingChangedError,
+          );
+          expect(createRun).not.toHaveBeenCalled();
+          return;
+        }
+        const launch = host.launchResolver.resolve(request);
+        expect(launch.admittedMcpServers).toEqual(admitted);
+        expect(Object.keys(launch.admittedIdentities?.mcpServers ?? {})).toEqual(admitted);
+      },
+    );
 
     // #4698 review: the start confirmation binds the configured servers the run admits, so a
     // registry change between confirmation and launch is another claim, and the start is refused.
@@ -1432,6 +1477,73 @@ describe("production coding runtime resolver", () => {
       expect(launched?.jiraAuthority?.currentScopes("discovery")).toContain("issue-tracker.admin");
       expect(launched?.jiraAuthority?.currentScopes("effect")).toBeUndefined();
     });
+    // #4698 review: a Retry that keeps the Jira administration grant binds only the credential
+    // identity its predecessor was admitted with; another token, another account or a predecessor
+    // that recorded none refuses the start before the confirmation is consumed or a run exists.
+    it.each([
+      ["the same identity", { mcpServers: {}, jiraPod: codingJiraPodBindingSha256(BOUND) }, true],
+      [
+        "a replaced token",
+        {
+          mcpServers: {},
+          jiraPod: codingJiraPodBindingSha256({ ...BOUND, authenticationGeneration: 2 }),
+        },
+        false,
+      ],
+      ["no recorded identity", { mcpServers: {} }, false],
+      ["a predecessor that recorded nothing", "unrecorded", false],
+    ] as const)(
+      "lets an administrative Retry keep its grant only for %s",
+      (_label, predecessor, admitted) => {
+        const { host, createRun, pods, confirmations, fixture, request } = jiraHost();
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, {
+            ...request,
+            jiraPod: BOUND,
+            connectorScopes: ["issue-tracker.admin"],
+          }),
+        );
+        const retry = {
+          ...request,
+          jiraPodId: POD,
+          connectorScopes: ["issue-tracker.admin"],
+          retryPredecessorIdentities: predecessor,
+        } as const;
+        if (admitted) {
+          const launch = host.launchResolver.resolve(retry);
+          expect(launch.admittedIdentities?.jiraPod).toBe(codingJiraPodBindingSha256(BOUND));
+          expect(createRun).toHaveBeenCalledOnce();
+          return;
+        }
+        // The Pod is live, so no restore mends this: the wire says only a new task helps.
+        expect(() => host.launchResolver.resolve(retry)).toThrow(
+          CodingRuntimeRetryBindingChangedError,
+        );
+        expect(pods.recordBind).toHaveBeenCalledWith(
+          "run-1",
+          { outcome: "refused", reason: "pod-changed" },
+          expect.arrayContaining(["issue-tracker.admin"]),
+        );
+        expect(createRun).not.toHaveBeenCalled();
+      },
+    );
+
+    it("keeps a reading Retry on the live Pod identity", () => {
+      const { host, createRun, confirmations, fixture, request } = jiraHost();
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, {
+          ...request,
+          jiraPod: BOUND,
+        }),
+      );
+      host.launchResolver.resolve({
+        ...request,
+        jiraPodId: POD,
+        retryPredecessorIdentities: "unrecorded",
+      });
+      expect(createRun.mock.calls[0]?.[0].request.jiraPod).toEqual(BOUND);
+    });
+
     it("binds Jira private cleanup to the existing run controller through normal manager stop", async () => {
       const { host, createRun, confirmations, fixture, request, pods } = jiraHost();
       vi.useFakeTimers({ toFake: ["Date"] });

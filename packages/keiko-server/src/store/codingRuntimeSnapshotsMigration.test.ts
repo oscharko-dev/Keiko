@@ -94,6 +94,7 @@ describe("V81 supervisor-refusal causes", () => {
         workspace_id: null,
         start_selection: null,
         allowed_mode: null,
+        admitted_identities: null,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -200,6 +201,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         workspace_id: null,
         start_selection: null,
         allowed_mode: null,
+        admitted_identities: null,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -242,6 +244,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "workspace_id",
         "start_selection",
         "allowed_mode",
+        "admitted_identities",
       ].sort(),
       indexes: before.indexes,
     });
@@ -309,8 +312,20 @@ describe("V96 run workspace binding (#4682)", () => {
 
     expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(snapshots()).toEqual([
-      { ...before[0], workspace_id: "workspace-bound", start_selection: null, allowed_mode: null },
-      { ...before[1], workspace_id: null, start_selection: null, allowed_mode: null },
+      {
+        ...before[0],
+        workspace_id: "workspace-bound",
+        start_selection: null,
+        allowed_mode: null,
+        admitted_identities: null,
+      },
+      {
+        ...before[1],
+        workspace_id: null,
+        start_selection: null,
+        allowed_mode: null,
+        admitted_identities: null,
+      },
     ]);
     expect(selections()).toEqual(beforeSelections);
     expect(receipts()).toEqual(beforeReceipts);
@@ -374,11 +389,16 @@ describe("V97 native resource run causes (#4682)", () => {
 
     runMigrations(db);
 
-    // V98 appended `start_selection` and V99 `allowed_mode`: NULL on rows that predate them,
+    // V98 appended `start_selection`, V99 `allowed_mode` and V100 `admitted_identities`: NULL on rows that predate them,
     // everything else unchanged.
     expect({ runs: runs(), indexes: indexes(), journal: journal() }).toEqual({
       ...before,
-      runs: before.runs.map((row) => ({ ...row, start_selection: null, allowed_mode: null })),
+      runs: before.runs.map((row) => ({
+        ...row,
+        start_selection: null,
+        allowed_mode: null,
+        admitted_identities: null,
+      })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -395,6 +415,7 @@ const LATER_COLUMNS = [
   "workspace_id",
   "start_selection",
   "allowed_mode",
+  "admitted_identities",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -428,8 +449,9 @@ function tableDefinition(db: DatabaseSync): string {
       /, start_selection TEXT CHECK \(start_selection IS NULL OR \(json_valid\(start_selection\) AND length\(start_selection\) <= 65536\)\)/u,
       "",
     )
+    .replace(/, allowed_mode TEXT CHECK \(allowed_mode IS NULL OR allowed_mode IN \([^)]*\)\)/u, "")
     .replace(
-      /, allowed_mode TEXT CHECK \(allowed_mode IS NULL OR allowed_mode IN \([^)]*\)\)/u,
+      /, admitted_identities TEXT CHECK \(admitted_identities IS NULL OR \(json_valid\(admitted_identities\) AND length\(admitted_identities\) <= 65536\)\)/u,
       "",
     );
 }

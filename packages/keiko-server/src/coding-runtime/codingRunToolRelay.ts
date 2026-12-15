@@ -15,16 +15,16 @@ import {
   ManagedMcpError,
   noEffectError,
 } from "@oscharko-dev/keiko-mcp";
-import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { CODING_MAX_LIVE_RUNS } from "./codingRunCeilings.js";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
-import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
-
-// Twice the most runs the parallel-session ceiling can hold at once, so a raised ceiling never
-// denies a live run its server; the bound still stops a leak of unclosed hosts.
-const MAX_LIVE_RUNS = MAX_PARALLEL_SESSION_LIMIT * 2;
+import {
+  keepBasePrewarm,
+  type CodingJiraConnections,
+  type CodingJiraRunAuthority,
+} from "./codingJiraPodMcp.js";
 
 export type CodingRunToolAuthority = Pick<
   CodingJiraRunAuthority,
@@ -264,7 +264,7 @@ export class CodingRunToolRelay<
     const name = this.#options.serverName;
     let entry: Entry<Binding, Context> | undefined;
     const runEntry = (): Entry<Binding, Context> => (entry ??= this.#entry(binding, authority));
-    return {
+    return keepBasePrewarm(base, name, {
       generation: (server, correlationId): AbortSignal => {
         if (server.name !== name)
           return base?.generation(server, correlationId) ?? AbortSignal.abort();
@@ -277,7 +277,7 @@ export class CodingRunToolRelay<
         if (base === undefined) return Promise.reject(denied());
         return base.serve(server, request, context);
       },
-    };
+    });
   }
 
   async #serve(
@@ -318,7 +318,9 @@ export class CodingRunToolRelay<
   }
 
   #admitsNewRun(authority: CodingRunToolAuthority): boolean {
-    return !this.#closed && authority.signal?.aborted !== true && this.#runs.size < MAX_LIVE_RUNS;
+    return (
+      !this.#closed && authority.signal?.aborted !== true && this.#runs.size < CODING_MAX_LIVE_RUNS
+    );
   }
 
   #open(deps: Deps, binding: Binding, authority: CodingRunToolAuthority): Entry<Binding, Context> {

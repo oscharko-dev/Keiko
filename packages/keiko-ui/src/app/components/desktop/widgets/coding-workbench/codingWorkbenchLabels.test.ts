@@ -947,9 +947,9 @@ describe("readiness attention facts", () => {
   });
 });
 
-// R6 (#4698): a Retry refused for reaching more than its run had names the field to remove.
-describe("visibleAlert for a widened Retry selection", () => {
-  it("names the field in the person's language", () => {
+// #4698 review: a Retry states no selection, so a widening refusal is about its access mode.
+describe("visibleAlert for a Retry that widens its access mode", () => {
+  it("says so in the person's language", () => {
     const state: CodingWorkbenchRuntimeState = {
       ...createInitialCodingWorkbenchRuntimeState(),
       mutation: {
@@ -960,7 +960,7 @@ describe("visibleAlert for a widened Retry selection", () => {
           code: "CODING_RUNTIME_RETRY_SELECTION_WIDENED",
           message: "Runtime request was rejected.",
           retryable: false,
-          widenedSelectionField: "jiraPodId",
+          widenedSelectionField: "requestedMode",
         },
       },
     };
@@ -969,9 +969,69 @@ describe("visibleAlert for a widened Retry selection", () => {
     const de: CodingWorkbenchTranslate = (key, values) =>
       translateCodingWorkbench("de", key, values);
     expect(visibleAlert(state, en, false)).toContain(
-      "This Retry would use more than the interrupted run had: Jira Pod.",
+      "This Retry asks for a broader access mode than the interrupted run was last allowed.",
     );
-    expect(visibleAlert(state, de, false)).toContain("als der unterbrochene Lauf hatte: Jira Pod.");
+    expect(visibleAlert(state, de, false)).toContain(
+      "einen weiteren Zugriffsmodus, als dem unterbrochenen Lauf zuletzt erlaubt war.",
+    );
+  });
+});
+
+// #4698 review: a Retry states no selection, so a refusal about the Pods or servers its run started
+// with is chosen by (operation, code): never the Pods menu, which no longer affects a Retry.
+describe("visibleAlert for a Retry refused for its run's Pods or servers", () => {
+  const en: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("en", key, values);
+  const de: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("de", key, values);
+  function refused(kind: "start" | "retry", code: string): CodingWorkbenchRuntimeState {
+    return {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      mutation: {
+        status: "error",
+        kind,
+        requestId: "request-1",
+        error: {
+          code: `CODING_RUNTIME_${code}`,
+          message: "Runtime request was rejected.",
+          retryable: false,
+        },
+      },
+    };
+  }
+  const RESTORABLE = [
+    "KNOWLEDGE_POD_UNAVAILABLE",
+    "JIRA_POD_UNAVAILABLE",
+    "GITHUB_POD_UNAVAILABLE",
+    "MCP_SERVER_UNAVAILABLE",
+  ];
+  const NEW_TASK_ONLY = [
+    "RETRY_BINDING_CHANGED",
+    "KNOWLEDGE_POD_RUNTIME_UNSUPPORTED",
+    "MCP_SERVER_NAME_RESERVED",
+  ];
+
+  it.each(RESTORABLE)("asks to restore or start a new task for a Retry refused as %s", (code) => {
+    const english = visibleAlert(refused("retry", code), en, false) ?? "";
+    expect(english).toContain("Restore it (Pods in Knowledge Pods, MCP servers in Settings)");
+    expect(english).toContain("start a new task to choose others.");
+    expect(english).not.toMatch(/Pods menu|Connectors/u);
+    const german = visibleAlert(refused("retry", code), de, false) ?? "";
+    expect(german).toContain("Stelle ihn wieder her");
+    expect(german).not.toMatch(/Pods-Menü|Connectors/u);
+  });
+
+  it.each(NEW_TASK_ONLY)("asks only for a new task for a Retry refused as %s", (code) => {
+    const english = visibleAlert(refused("retry", code), en, false) ?? "";
+    expect(english).toContain("so this run cannot be retried. Start a new task to choose again.");
+    expect(english).not.toMatch(/Restore|Pods menu|Rename/u);
+    const german = visibleAlert(refused("retry", code), de, false) ?? "";
+    expect(german).toContain("Starte eine neue Aufgabe, um neu zu wählen.");
+    expect(german).not.toMatch(/Stelle ihn wieder her|Pods-Menü/u);
+  });
+
+  it.each(RESTORABLE)("keeps the Pods menu sentence for a Start refused as %s", (code) => {
+    const english = visibleAlert(refused("start", code), en, false) ?? "";
+    expect(english).not.toContain("this run started with");
+    expect(english).toMatch(/Pods menu|Connectors/u);
   });
 });
 

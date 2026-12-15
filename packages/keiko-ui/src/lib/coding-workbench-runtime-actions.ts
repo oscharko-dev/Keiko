@@ -68,7 +68,7 @@ export interface CodingWorkbenchStartOptions {
 
 /**
  * The context the person selected in the composer for the next run: Project Memory and the Pods and
- * MCP servers it may read. A start and a recovery retry both carry exactly this selection.
+ * MCP servers it may read. A start carries exactly this selection; a recovery Retry inherits its run's.
  */
 export type CodingWorkbenchRunContextSelection = Pick<
   CodingWorkbenchStartOptions,

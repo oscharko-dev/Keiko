@@ -71,7 +71,6 @@ import type {
   CodingWorkbenchRuntimePendingPermission,
   CodingWorkbenchAgent,
   CodingWorkbenchRuntimeStateName,
-  CodingWorkbenchRunStartSelection,
   CodingWorkbenchRuntimeSnapshot,
   ModelCapability,
 } from "@oscharko-dev/keiko-contracts";
@@ -228,7 +227,11 @@ import {
 import { ApprovedSkillsDisclosure } from "./CodingWorkbenchApprovedSkills";
 import { CodingWorkbenchPairingHold, useHeldNotice } from "./codingWorkbenchPairingHold";
 import { CodingWorkbenchMcpServers } from "./CodingWorkbenchMcpServers";
-import { CodingWorkbenchRunMemories, runMemoriesRefreshSignal } from "./CodingWorkbenchRunMemories";
+import {
+  CodingWorkbenchRunMemories,
+  runMemoriesRefreshSignal,
+  runMemoriesRunId,
+} from "./CodingWorkbenchRunMemories";
 import { ResearchGrantChip } from "./CodingWorkbenchResearchGrant";
 import { CodingWorkbenchTrustAffordance } from "./CodingWorkbenchTrustAffordance";
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
@@ -265,7 +268,6 @@ import {
   type WorkbenchModelReadiness,
 } from "./codingWorkbenchModelReadiness";
 import { useWorkbenchModelNotice } from "./useWorkbenchModelNotice";
-import type { CodingWorkbenchRunContextSelection } from "@/lib/coding-workbench-runtime-actions";
 import type { ModelActivation } from "@/lib/useModelActivation";
 import { agentSelectionLocked, reportAgentSelection } from "./codingWorkbenchAgent";
 import { useCodingWorkbenchIdentityEvidence } from "./useCodingWorkbenchIdentityEvidence";
@@ -542,37 +544,6 @@ function useClearTaskIntentOnMutationSuccess(
 }
 
 /**
- * Fills the connector menu once from a recovered run's frozen selection while the window shows that
- * run, so the composer shows what its Retry uses and the person may narrow it (#4698 R6). The fill
- * belongs to that run: once the window leaves it (New task, a Retry's successor, another run), the
- * menu returns to a fresh composer's selection, so a later new task never inherits it unseen.
- */
-function useComposerFilledFromRecovery(
-  snapshot: CodingWorkbenchRuntimeSnapshot | null,
-  visible: boolean,
-  connectors: {
-    readonly seed: (selection: CodingWorkbenchRunStartSelection) => void;
-    readonly reset: () => void;
-  },
-): void {
-  const filledFor = useRef<string | null>(null);
-  const latest = useRef(connectors);
-  latest.current = connectors;
-  const recovered =
-    visible && snapshot?.state === "recovery-required" && snapshot.startSelection !== undefined
-      ? snapshot
-      : null;
-  const runId = recovered?.runId ?? null;
-  const selection = recovered?.startSelection;
-  useEffect(() => {
-    if (filledFor.current === runId) return;
-    if (filledFor.current !== null) latest.current.reset();
-    filledFor.current = runId;
-    if (selection !== undefined) latest.current.seed(selection);
-  }, [runId, selection]);
-}
-
-/**
  * The answer to each draft-consuming request (start, follow-up, retry) once it settles: accepted when
  * it completed, refused when it failed or was cancelled. The composer's added files follow it, so a
  * file leaves with the request that carried it, whatever happens to the draft's text meanwhile.
@@ -720,11 +691,6 @@ function runPendingPermission(
 
 /** True when the run's own state (never the live workspace pointer) is active. See `activeRunState`
  * — this wraps the optional-chain form so callers do not spend a branching point on it. */
-/** The window shows a run or a task its composer would continue: a handoff must wait. */
-function sessionShowsTask(session: Pick<CodingTaskSession, "visibleRun" | "detail">): boolean {
-  return session.visibleRun || session.detail !== null;
-}
-
 function runIsActiveFrom(state: CodingWorkbenchRuntimeState): boolean {
   return activeRunState(state.run.value?.state);
 }
@@ -1489,7 +1455,7 @@ export function CodingWorkbenchWindow({
     draftIntent,
     setDraftIntent,
     onTaskSeedHandled,
-    taskSeedGate(runtimeState.run.status, sessionShowsTask(history)),
+    taskSeedGate(runtimeState.run.status, history.handoff),
   );
   const state = selectedConversationReadiness(
     historyRuntimeState(runtimeState, history),
@@ -2458,7 +2424,6 @@ function WorkbenchColumns(
     pausedRun?.effectiveMode,
   );
   const resumeModes = pausedRun?.effectiveMode ? resumableModes(pausedRun.effectiveMode) : [];
-  useComposerFilledFromRecovery(state.run.value, history.visibleRun, connectors);
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
   // The branch the window shows the root on: a start or retry states it (#4681).
@@ -2685,7 +2650,6 @@ function WorkbenchColumns(
                 taskIntent={taskIntent}
                 composerHandle={composerHandle}
                 actions={actions}
-                runContext={taskActions.runContext}
                 expectedRoot={repositoryRoot}
                 expectedBranch={expectedBranch}
                 onNewTask={() => void history.newTask()}
@@ -2713,7 +2677,7 @@ function WorkbenchColumns(
                 revision={state.run.value?.revision}
               />
               <CodingWorkbenchRunMemories
-                runId={state.run.value?.runId}
+                runId={runMemoriesRunId(state.run.value?.runId, history.detail?.task)}
                 refresh={runMemoriesRefreshSignal(state.run.value?.state, activity.feed)}
               />
               <Timeline
@@ -4009,8 +3973,6 @@ type RecoveryPanelProps = LiveSectionProps & {
   readonly taskIntent: string;
   /** The repository the Workbench shows; a retry states it like a start. */
   readonly expectedRoot: string | null;
-  /** The composer's Project Memory and Pod selection, which the retry carries like a start. */
-  readonly runContext: CodingWorkbenchRunContextSelection;
   /** The branch the Workbench shows that repository on, when its binding names one (#4681). */
   readonly expectedBranch: string | null;
   readonly onNewTask: () => void;
@@ -4047,7 +4009,7 @@ function RecoveryPanel({
         expectedRoot={presentation.expectedRoot}
         expectedBranch={presentation.expectedBranch}
         composerHandle={presentation.composerHandle}
-        runContext={presentation.runContext}
+        runId={snapshot.runId}
       />
       <RecoveryTaskActions
         cancelRetry={cancelRetry}
@@ -4181,32 +4143,38 @@ function RecoverySupportReport({ runId }: { readonly runId: string | undefined }
 
 // The ways forward from Recovery required: acknowledge, then retry as a fresh run with the
 // person's own description, or leave with a new task. Nothing here sends the unknown write again.
-// A retry sends the draft the composer shows, with its `@` files and added files, the composer's
-// run context like a start, and the branch the window shows (#4681) only when its binding names one.
+// A retry sends the draft the composer shows, with its `@` files and added files, and the branch the
+// window shows (#4681) only when its binding names one. It is bound to the run shown at the click and
+// states no selection: the server inherits that run's own frozen selection, so the composer's
+// connector menu, which belongs to an ordinary Start, never reaches a Retry (#4698 review).
 function retryWithComposer({
   actions,
   retryIntent,
   expectedRoot,
   expectedBranch,
-  runContext,
+  runId,
   composerHandle,
 }: Pick<
   RecoveryButtonsProps,
-  "actions" | "retryIntent" | "expectedRoot" | "expectedBranch" | "runContext" | "composerHandle"
+  "actions" | "retryIntent" | "expectedRoot" | "expectedBranch" | "runId" | "composerHandle"
 >): void {
-  if (expectedRoot === null) return;
+  if (expectedRoot === null || runId === undefined) return;
   const composer = composerHandle?.current;
   const references = composer ? composer.retryReferences() : [];
   if (references === undefined) return;
-  void (expectedBranch === null
-    ? actions.retry(retryIntent, expectedRoot, runContext, references)
-    : actions.retry(retryIntent, expectedRoot, runContext, references, expectedBranch));
+  void actions.retry(retryIntent, {
+    runId,
+    expectedWorkspaceRoot: expectedRoot,
+    references,
+    ...(expectedBranch === null ? {} : { expectedWorkspaceBranch: expectedBranch }),
+  });
 }
 
 type RecoveryButtonsProps = Pick<LiveSectionProps, "actions"> & {
   readonly expectedRoot: string | null;
   readonly expectedBranch: string | null;
-  readonly runContext: CodingWorkbenchRunContextSelection;
+  /** The run the window shows; the Retry is bound to it at the click. */
+  readonly runId: string | undefined;
   readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
   readonly acknowledged: boolean;
   readonly busy: boolean;
@@ -4225,7 +4193,7 @@ function RecoveryButtons({
   expectedRoot,
   expectedBranch,
   composerHandle,
-  runContext,
+  runId,
 }: RecoveryButtonsProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
@@ -4243,7 +4211,7 @@ function RecoveryButtons({
               retryIntent,
               expectedRoot,
               expectedBranch,
-              runContext,
+              runId,
               composerHandle,
             });
           }}

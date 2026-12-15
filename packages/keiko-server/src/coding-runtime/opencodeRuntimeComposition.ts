@@ -99,7 +99,9 @@ import {
   type OpenCodeLifecycleHandshakeRequest,
   type OpenCodeLifecyclePrepareRequest,
   type OpenCodeLifecyclePrepareResult,
+  OPENCODE_PREPARE_RELAY_CAPACITY,
 } from "./codingRuntimeManager.js";
+import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 import {
   releaseNativeToolWrites,
   reserveNativeToolWrite,
@@ -314,6 +316,7 @@ import {
   type NativeSessionTreeRun,
   type NativeTreeStatusDeps,
 } from "./opencodeNativeSessionTree.js";
+import { turnSendsSettled, turnStartingSend } from "./opencodeTurnSends.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
 import {
   OPENCODE_NATIVE_FORMATTER_DISPOSITIONS,
@@ -1109,6 +1112,8 @@ interface PreparedRun {
   revertReady: boolean;
   /** Advances when an interrupt of the run's session begins and ends (`OpenCodeRevertRun`). */
   interruptSeq: number;
+  /** The turn-starting sends in flight (`opencodeTurnSends.ts`); a Stop waits for them first. */
+  turnSendsInFlight?: Set<Promise<void>> | undefined;
 }
 
 interface ReadyRun extends PreparedRun {
@@ -1795,7 +1800,10 @@ async function postTurnCommand(
   if (!reserveTurnInputs(run, inputs, activityLog)) return false;
   run.commandPresentation.arm(commandDisplayText(name, text));
   try {
-    await run.client.command(run.sessionId, name, text, undefined, runtimePromptInputs(inputs));
+    await turnStartingSend(
+      run,
+      run.client.command(run.sessionId, name, text, undefined, runtimePromptInputs(inputs)),
+    );
     acceptPromptInputs(activityLog, run, inputs);
     return run.ready;
   } catch (error) {
@@ -1922,7 +1930,7 @@ async function postTurnPrompt(
     );
   };
   try {
-    await postOnceMore(post, diagnostics, run);
+    await turnStartingSend(run, postOnceMore(post, diagnostics, run, run.interruptSeq));
     // Either send could own the receipt after a retry. Record presentation when both carried it.
     if (attempts.contextInEveryAttempt) recordContextPresentation(activityLog, run.runId);
     presentCodingRuntimeInitialContext(preparedContext);
@@ -1946,12 +1954,15 @@ const mintTurnMessageId = createOpenCodeNativeMessageIdMinter();
 /**
  * Posts a turn's prompt; a failure after which the runtime may hold the input is resent once with
  * the same id, which the runtime answers with the receipt it holds. A receipt under another id
- * means the input is held under that one: the turn runs. A definite refusal fails the turn.
+ * means the input is held under that one: the turn runs. A definite refusal fails the turn. A Stop
+ * that began since `stopEpoch` owns the run: nothing is resent then, and the first send's uncertain
+ * failure stands (#4698).
  */
 async function postOnceMore(
   post: () => Promise<void>,
   diagnostics: ServerDiagnosticSink | undefined,
   run: ReadyRun,
+  stopEpoch: number,
 ): Promise<void> {
   try {
     await post();
@@ -1960,6 +1971,7 @@ async function postOnceMore(
     const failure = classifyOpenCodeV2PromptFailure(error);
     if (failure === "not-submitted") throw error;
     if (failure === "receipt-mismatch") return;
+    if (stopSince(run, stopEpoch)) throw error;
     recordOpenCodeTurnFailure(diagnostics, run, "submit-resent", error);
   }
   try {
@@ -2350,6 +2362,9 @@ function lifecycleAdapter(
     // first, so a revert-state read in between is unavailable instead of failing on the dying
     // runtime (#3907). Disposal closes it again.
     beginStop: (runId): void => {
+      // The quiescence wait below keeps the runtime alive, so no relayed MCP exchange or repository
+      // read may go on or begin while it runs: the run's relay bindings end before it (#4698).
+      releaseRunRelays(input, runId);
       const run = runs.get(runId);
       if (run === undefined) return;
       run.revertReady = false;
@@ -2377,6 +2392,9 @@ async function quiesceStoppingRun(
   if (run === undefined || !hasRunClient(run)) return;
   run.interruptSeq += 1;
   try {
+    // A send still in flight may start a turn when it lands: it settles first, within its own
+    // bound, and the interrupt then keeps its whole time (#4698 lab audit).
+    await turnSendsSettled(run);
     await interruptNativeTree(run.client, nativeSessionTree(run, run.sessionId), {
       signal: AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS),
       pause: readinessPollDelay,
@@ -2528,19 +2546,24 @@ function recordPrepareFailure(
     source: "opencode-runtime-composition.prepare",
     errorClass: contentFreeErrorClass(error),
     message: "runtime-start-failed",
-    code: "config-materialization-failed",
+    code: prepareFailureReason(error),
     ...(detail.frames === undefined ? {} : { frames: detail.frames }),
     ...(detail.causeChain === undefined ? {} : { causeChain: detail.causeChain }),
   });
 }
 
 async function disposeFailedPrepare(
+  input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
   runRoot: string,
   runId: string,
   diagnostics: ServerDiagnosticSink | undefined,
   signal: AbortSignal,
 ): Promise<void> {
+  // The relays and the gateway readiness were registered before the step that failed; they end
+  // with the failed start whatever the bridge close below does, like a disposed run's (#4698).
+  input.gatewayReadiness.clear(runId);
+  releaseRunRelays(input, runId);
   try {
     if (!(await bridge.close(signal))) {
       recordCompositionDisposalFailure(diagnostics, runId, "prepare-bridge-close", signal.reason);
@@ -3162,6 +3185,7 @@ async function prepare(
     if (request.signal?.aborted !== true)
       recordPrepareFailure(input.diagnostics, request.runId, error);
     await disposeFailedPrepare(
+      input,
       bridge,
       runRoot,
       request.runId,
@@ -3170,8 +3194,17 @@ async function prepare(
         ? AbortSignal.timeout(request.timeoutMs)
         : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
     );
-    return { ok: false, reason: "config-materialization-failed" };
+    return { ok: false, reason: prepareFailureReason(error) };
   }
+}
+
+// A full MCP relay is a capacity the next start may find free; every other throw is a failed
+// materialization.
+function prepareFailureReason(error: unknown): string {
+  return error instanceof CodingRuntimeLaunchRejectedError &&
+    error.reason === OPENCODE_PREPARE_RELAY_CAPACITY
+    ? OPENCODE_PREPARE_RELAY_CAPACITY
+    : "config-materialization-failed";
 }
 
 function preparedRun(
@@ -6421,10 +6454,9 @@ function responseForToolResult(
 ): { readonly status: number; readonly body: string } {
   const actionId = service.request?.actionId;
   const presentation = bridgeServicePresentation(service, result);
-  if (result.status === "busy") {
-    settleSafeTool(deps.settleTool, actionId, "failed", presentation, service.delegateStarted);
-    return { status: 429, body: "" };
-  }
+  // A busy answer is an admission refusal the plugin retries with the same action id, not a tool
+  // outcome: settling the row here would close it before the retry settles it again (#4698).
+  if (result.status === "busy") return { status: 429, body: "" };
   settleSafeTool(
     deps.settleTool,
     actionId,

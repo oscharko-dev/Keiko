@@ -154,16 +154,18 @@ export function seedContinuation(
 ): RunContinuation | undefined {
   const intent = context.service.take(location.runId);
   if (intent === undefined) return undefined;
-  if (context.freshReasoningHistory === true) {
-    recordFallBack(context, location, intent, "reasoning-history-unavailable");
-    return undefined;
-  }
-  const taskId = intent.kind === "resume" ? intent.taskId : intent.sourceTaskId;
+  // Retention switched off is the configuration's own choice and is named first; a model profile
+  // whose reasoning history cannot be replayed comes next, with its own truthful notice (#4698).
   const store = context.service.store;
   if (store === undefined) {
     recordFallBack(context, location, intent, "disabled");
     return undefined;
   }
+  if (context.freshReasoningHistory === true) {
+    recordFallBack(context, location, intent, "reasoning-history-unavailable");
+    return undefined;
+  }
+  const taskId = intent.kind === "resume" ? intent.taskId : intent.sourceTaskId;
   let checkout: CheckoutResult;
   try {
     checkout = store.checkout(checkoutInput(context, location, intent, taskId));

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodingRuntimeMcpServerNameReservedError } from "./launchFailure.js";
 import { deleteCapsule } from "@oscharko-dev/keiko-local-knowledge";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -85,6 +85,27 @@ describe("Knowledge Pods in a native Coding run", () => {
     expect(
       pods.resolve(RUN, [{ kind: "capsule-set", capsuleSetId: "set-missing" }]),
     ).toBeUndefined();
+  });
+
+  // #4698 review: the common run relay keeps every configured server's prewarm (Knowledge and
+  // Memory both wrap the run's connections through it).
+  it("keeps the prewarming of every other configured server and warms nothing for its own", async () => {
+    const f = await unboundPods();
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const [specs] = f.capsuleIds;
+    if (specs === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId: specs }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const base = {
+      generation: vi.fn(() => new AbortController().signal),
+      serve: vi.fn(() => Promise.resolve(new Response("ok"))),
+      connect: vi.fn(() => Promise.resolve({})),
+    };
+    const relay = pods.connections(base, binding, authority());
+    await relay.connect?.("wiki", RUN);
+    await relay.connect?.(CODING_KNOWLEDGE_SERVER_NAME, RUN);
+    expect(base.connect).toHaveBeenCalledExactlyOnceWith("wiki", RUN);
   });
 
   it("offers the read-only documents tool and reads exactly the selected Pod", async () => {

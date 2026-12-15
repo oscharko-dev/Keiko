@@ -1933,6 +1933,7 @@ describe("coding runtime routes", () => {
       ...snapshot,
       state,
       requestedMode: "supervised-coding",
+      allowedMode: "supervised-coding",
     });
     const readiness = async (state: string, requestedMode: string): Promise<unknown> => {
       const result = await handleCodingRuntimeReadiness(

@@ -52,7 +52,7 @@ type RuntimeOptions = Required<
 > &
   Pick<
     LiveRuntimeFixtureOptions,
-    "executionLocations" | "startRefusalCode" | "startingMcpServerCount"
+    "executionLocations" | "startRefusalCode" | "retryRefusalCode" | "startingMcpServerCount"
   >;
 
 const FIXTURE_BRIDGE_DECISION_CAPABILITY = "A".repeat(
@@ -434,14 +434,14 @@ async function handleApprovalCommand(route: Route, fixture: RuntimeFixtureState)
 }
 
 function retryIntentOf(value: unknown): ReturnType<typeof parseCodingWorkbenchRuntimeStartRequest> {
-  const parsed = parseCodingWorkbenchRuntimeRetryRequest(value);
-  return parsed.ok ? { ok: true, value: parsed.value.request } : parsed;
+  return parseCodingWorkbenchRuntimeRetryRequest(value);
 }
 
 async function handleRecoveryCommand(
   route: Route,
   pathname: string,
   fixture: RuntimeFixtureState,
+  options: RuntimeOptions,
 ): Promise<boolean> {
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/recovery-ack`)) {
     const request = await parsedRequest(
@@ -459,6 +459,10 @@ async function handleRecoveryCommand(
   if (!pathname.endsWith(`/${FIXTURE_RUN_ID}/retry`)) return false;
   // A Retry body is the start's intent plus its stated selection; the fixture reads the intent.
   const retry = await parsedRequest(route, retryIntentOf, fixture);
+  if (retry !== null && options.retryRefusalCode !== undefined) {
+    await refuseStart(route, options.retryRefusalCode);
+    return true;
+  }
   if (retry !== null && fixture.recoveryAcknowledged) {
     fixture.recoveryAcknowledged = false;
     await transition(route, fixture, "running");
@@ -495,7 +499,7 @@ async function handleRuntimePost(
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/approvals`))
     return handleApprovalCommand(route, fixture);
   if (await handleRunCommand(route, pathname, fixture)) return true;
-  return handleRecoveryCommand(route, pathname, fixture);
+  return handleRecoveryCommand(route, pathname, fixture, options);
 }
 
 export async function installRuntimeRoutes(
@@ -510,6 +514,7 @@ export async function installRuntimeRoutes(
     runtimeAvailable: options.runtimeAvailable ?? true,
     executionLocations: options.executionLocations,
     startRefusalCode: options.startRefusalCode,
+    retryRefusalCode: options.retryRefusalCode,
     startingMcpServerCount: options.startingMcpServerCount,
   };
   const authStatus = options.authStatus ?? "connected";

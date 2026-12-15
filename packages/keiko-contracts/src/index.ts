@@ -1534,7 +1534,6 @@ export type {
   parseCodingWorkbenchRunStartSelection,
   codingWorkbenchRunStartSelection,
   codingWorkbenchRunSelectionFields,
-  widenedCodingWorkbenchRunSelectionField,
   CODING_WORKBENCH_RUN_SELECTION_FIELDS,
   CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
   resolveCodingWorkbenchRuntimeRetryRequest,

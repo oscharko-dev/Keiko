@@ -93,6 +93,27 @@ it("extracts private call identity only from a GitHub write in the matching nati
 });
 
 describe("bound GitHub Pod in the native Coding MCP relay", () => {
+  // #4698 review: wrapping the run's connections keeps every configured server's prewarm.
+  it("keeps the prewarming of every other configured server and warms nothing for its own", async ({
+    onTestFinished,
+  }) => {
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Missing GitHub Pod binding");
+    const base = {
+      generation: vi.fn(() => new AbortController().signal),
+      serve: vi.fn(() => Promise.resolve(new Response("ok"))),
+      connect: vi.fn(() => Promise.resolve({})),
+    };
+    const relay = f.native.connections(base, binding, {
+      runId: RUN,
+      currentScopes: () => ["source-control.read"],
+    });
+    await relay.connect?.("wiki", RUN);
+    await relay.connect?.(CODING_GITHUB_SERVER_NAME, RUN);
+    expect(base.connect).toHaveBeenCalledExactlyOnceWith("wiki", RUN);
+  });
+
   it("keeps malformed JSON with the SDK and records the relay refusal without its body", async ({
     onTestFinished,
   }) => {

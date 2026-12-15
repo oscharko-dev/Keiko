@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 
+import type { CodingTaskHandoff } from "./useCodingTaskSession";
+
 /** A draft another window handed to the Workbench (a Chat answer), with the id of that handoff. */
 export interface CodingWorkbenchTaskSeed {
   readonly id: string;
@@ -58,12 +60,18 @@ export function useCodingWorkbenchTaskSeed(
 }
 
 /**
- * The gate for a handed-over text: wait while the window's read of its slot's run is pending,
- * hold while the window shows a run or task (its composer would continue that one), apply only
- * after a successful read (`ready` or `empty`); a failed read leaves the slot unknown.
+ * The gate for a handed-over text: wait while the window's read of its slot's run is pending or the
+ * history owner has not resolved the task that run names (a reused slot's first render shows
+ * nothing yet, #4698 review); hold while the window shows a run or task (its composer would continue
+ * that one); apply only after a successful read with nothing to continue; a failed read leaves the
+ * slot unknown.
  */
-export function taskSeedGate(runStatus: string, showsTask: boolean): CodingWorkbenchTaskSeedGate {
-  if (runStatus === "idle" || runStatus === "loading") return "wait";
-  if (showsTask) return "held";
+export function taskSeedGate(
+  runStatus: string,
+  handoff: CodingTaskHandoff,
+): CodingWorkbenchTaskSeedGate {
+  if (runStatus === "idle" || runStatus === "loading" || handoff === "pending") return "wait";
+  if (handoff === "task") return "held";
+  if (handoff === "unread") return "unread";
   return runStatus === "ready" || runStatus === "empty" ? "apply" : "unread";
 }
