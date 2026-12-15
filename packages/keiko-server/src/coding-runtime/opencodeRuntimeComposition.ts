@@ -3527,19 +3527,27 @@ async function seedHandshakenMcpCredentials(
 }
 
 /**
- * Keeps Windows mapped readiness off idle private HTTP connections. Session creation stays
- * single-shot.
+ * Uses the launch signal for every bootstrap request until the client binds. Windows mapped
+ * readiness also avoids idle private HTTP connections, and session creation stays single-shot.
  */
-function mappedStartupFetch(
+function startupHttpFetch(
   fetch: typeof globalThis.fetch,
   run: PreparedRun,
+  startupSignal: AbortSignal | undefined,
 ): typeof globalThis.fetch {
-  if (run.mappedMcp !== true) return fetch;
   return (url, init): Promise<Response> => {
     if (run.client !== undefined) return fetch(url, init);
+    let request = init;
+    if (startupSignal !== undefined) {
+      const requestSignal = init?.signal;
+      const signal =
+        requestSignal == null ? startupSignal : AbortSignal.any([startupSignal, requestSignal]);
+      request = { ...init, signal };
+    }
+    if (run.mappedMcp !== true) return fetch(url, request);
     const headers = new Headers(init?.headers);
     headers.set("connection", "close");
-    return fetch(url, { ...init, headers });
+    return fetch(url, { ...request, headers });
   };
 }
 
@@ -3560,7 +3568,7 @@ async function handshake(
       await request.startupOutput.nextLine(request.signal),
     );
     if (endpoint === undefined) return { ok: false, reason: "endpoint-invalid" };
-    const startupFetch = mappedStartupFetch(input.fetch, run);
+    const startupFetch = startupHttpFetch(input.fetch, run, request.signal);
     const client = createOpenCodeV2HttpClient({
       endpoint,
       password: run.password,
@@ -3689,7 +3697,7 @@ function readinessV2Ports(
     ): Promise<{ readonly status: number; readonly version?: string }> =>
       authorization === "basic"
         ? authenticatedV2Health(client)
-        : unauthenticatedV2Health(startupFetch, endpoint, request.signal),
+        : unauthenticatedV2Health(startupFetch, endpoint),
     openApiDigest: async (): Promise<string> =>
       projectOpenCodeV2ProtocolSurface(await client.document()).digest,
     ...(input.toolProfile === "native" || run.mappedMcp === true
@@ -3742,17 +3750,15 @@ function readinessV2Ports(
         input.onQuestionObserved?.(
           `${OPENCODE_STREAM_REOPENED_IDENTITY_PREFIX}${String(streamCount)}`,
         );
-      const combined =
-        request.signal === undefined ? signal : AbortSignal.any([signal, request.signal]);
       const sessionId = fixedSessionId;
       yield* coalescedSyncHints(
-        client.events(combined),
+        client.events(signal),
         (event) => {
           // Every event reaches the live text overlay as it arrives, before coalescing can fold it
           // into a hint: the deltas are the content, and only the reads are coalesced.
           history.observeLiveEvent(sessionId, event);
           return v2SyncHint(event, sessionId, input.onQuestionObserved, (identity, other) => {
-            observeChildQuestion(input, run, identity, other, combined);
+            observeChildQuestion(input, run, identity, other, signal);
           });
         },
         (merged) => {
@@ -4223,12 +4229,10 @@ async function authenticatedV2Health(
 async function unauthenticatedV2Health(
   fetchFn: typeof globalThis.fetch,
   endpoint: string,
-  signal: AbortSignal | undefined,
 ): Promise<{ readonly status: number }> {
   const response = await fetchFn(new URL("/api/info", endpoint), {
     method: "GET",
     redirect: "manual",
-    ...(signal === undefined ? {} : { signal }),
   });
   return { status: response.status };
 }

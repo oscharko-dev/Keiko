@@ -2649,6 +2649,91 @@ describe("private OpenCode run control", () => {
     ) as CodingToolFacade["execute"],
   };
 
+  it("keeps the configured request timeout after a slow OpenCode startup", async () => {
+    const startupSignal = new AbortController();
+    let steady = false;
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      if (!steady) return realTimeout(ms);
+      // Deterministically model a 3 s response: a request allowed less time is already expired.
+      return ms < 3_000 ? AbortSignal.abort() : new AbortController().signal;
+    });
+    try {
+      const fixture = await startBridgeFixture(facade, undefined, {
+        startTimeoutMs: 10_000,
+        signal: startupSignal.signal,
+        onSpawn: () => {
+          now += 8_000;
+        },
+        observeRuntimeRequest: (_url, init): Promise<void> => {
+          if (steady) init?.signal?.throwIfAborted();
+          return Promise.resolve();
+        },
+      });
+      try {
+        now += 3_000;
+        startupSignal.abort();
+        steady = true;
+        await expect(
+          fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "check workspace"),
+        ).resolves.toBe(true);
+      } finally {
+        timeout.mockRestore();
+        await fixture.stop();
+      }
+    } finally {
+      timeout.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("cancels the in-flight authenticated readiness request at the original startup cutoff", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation(() => new AbortController().signal);
+    const observed = deferred<AbortSignal | null | undefined>();
+    const response = deferred<undefined>();
+    const starting = startBridgeFixture(facade, undefined, {
+      startTimeoutMs: 100,
+      onSpawn: () => {
+        now += 90;
+      },
+      observeRuntimeRequest: async (url, init): Promise<void> => {
+        if (requestPath(url) !== "/api/info" || !new Headers(init?.headers).has("authorization"))
+          return;
+        observed.resolve(init?.signal);
+        await response.promise;
+        init?.signal?.throwIfAborted();
+      },
+      expectedStart: { ok: false, failureCode: "start-timeout", retryable: true },
+    });
+    try {
+      const signal = await Promise.race([observed.promise, starting.then(() => undefined)]);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      now += 9;
+      await vi.advanceTimersByTimeAsync(9);
+      expect(signal?.aborted).toBe(false);
+      now += 1;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      response.resolve(undefined);
+      try {
+        const fixture = await starting;
+        await fixture.stop();
+      } finally {
+        timeout.mockRestore();
+        clock.mockRestore();
+        vi.useRealTimers();
+      }
+    }
+  });
+
   it("accepts an empty V2 active-session map after readiness interruption", async () => {
     const fixture = await startBridgeFixture(facade, undefined, {
       runControl: {

@@ -13,12 +13,13 @@ import { RETAINED_SESSION_LIMITS } from "./opencodeSessionRetention.js";
 
 /**
  * The revision of how Keiko drives an OpenCode runtime beyond what the inventories below declare:
- * how it launches the runtime (arguments, environment, generated configuration), the hooks and
- * plugins it installs, and how it copies, scrubs and restores a retained session. Raise it in the
- * same change that alters any of these: every owner-signed runtime approval qualified under the
- * earlier contract then stops admitting, and the newer release is qualified again (#4698 review).
+ * how it launches the runtime (arguments, environment, generated configuration), the readiness
+ * and private HTTP request lifecycle, the hooks and plugins it installs, and how it copies, scrubs
+ * and restores a retained session. Raise it in the same change that alters any of these: every
+ * owner-signed runtime approval qualified under the earlier contract then stops admitting, and
+ * the newer release is qualified again (#4698 review).
  */
-const KEIKO_RUNTIME_CONTRACT_REVISION = 7;
+const KEIKO_RUNTIME_CONTRACT_REVISION = 8;
 
 /**
  * The stable digest of the Keiko contract a signed OpenCode update is qualified under: the revision

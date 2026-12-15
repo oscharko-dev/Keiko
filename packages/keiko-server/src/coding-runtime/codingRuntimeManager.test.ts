@@ -53,6 +53,7 @@ import {
   type CodingRuntimeManagerDeps,
   type CodingRuntimeLaunchRequest,
   type OpenCodeLifecycleAdapter,
+  type OpenCodeLifecycleHandshakeRequest,
   type ReviewedCodexEgressPolicy,
 } from "./codingRuntimeManager.js";
 import { NativeRuntimeTree } from "./nativeRuntimeProcessTree.js";
@@ -6843,12 +6844,12 @@ describe("asynchronous native custody startup", () => {
     expect(manager.health()).toEqual({ status: "stopped" });
   });
 
-  it("gives the handshake only the time left in the original startup deadline", async () => {
+  it("cuts off the handshake at the remaining budget without shrinking its request timeout", async () => {
     vi.useFakeTimers();
     const fixture = createManagedFixture();
     const child = fakeChild();
     const handshake = deferred<{ readonly ok: true }>();
-    const entered = deferred<AbortSignal | undefined>();
+    const entered = deferred<OpenCodeLifecycleHandshakeRequest>();
     let clock = 1_000;
     const manager = createTestCodingRuntimeManager({
       processEnv: {},
@@ -6863,8 +6864,8 @@ describe("asynchronous native custody startup", () => {
         };
       }),
       openCodeLifecycleAdapter: {
-        handshake({ signal }) {
-          entered.resolve(signal);
+        handshake(request) {
+          entered.resolve(request);
           return handshake.promise;
         },
       },
@@ -6876,9 +6877,13 @@ describe("asynchronous native custody startup", () => {
     );
     const starting = Promise.resolve(manager.start({ ...request, startTimeoutMs: 100 }));
     try {
-      const signal = await entered.promise;
-      clock += 10;
-      await vi.advanceTimersByTimeAsync(10);
+      const { signal, timeoutMs } = await entered.promise;
+      expect(timeoutMs).toBe(100);
+      clock += 9;
+      await vi.advanceTimersByTimeAsync(9);
+      expect(signal?.aborted).toBe(false);
+      clock += 1;
+      await vi.advanceTimersByTimeAsync(1);
       expect(signal?.aborted).toBe(true);
       await expect(starting).resolves.toMatchObject({ ok: false, failureCode: "start-timeout" });
     } finally {

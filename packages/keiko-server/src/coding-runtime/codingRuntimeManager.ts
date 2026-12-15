@@ -410,7 +410,9 @@ export interface OpenCodeLifecycleHandshakeRequest {
   readonly runId: string;
   readonly startupOutput: OpenCodeStartupOutput;
   readonly onPermission: (event: SidecarPermissionEvent) => void;
+  /** Cancellation at the launch's original startup deadline, or earlier on Stop. */
   readonly signal?: AbortSignal | undefined;
+  /** Configured per-request limit for the retained OpenCode HTTP client. */
   readonly timeoutMs: number;
 }
 
@@ -2826,14 +2828,7 @@ async function openCodeHandshakeFailure(
     resolveCancellation?.({ kind: "timeout" });
   }, remaining);
   timer.unref();
-  const handshake = settleOpenCodeHandshake(
-    adapter,
-    request,
-    active,
-    onPermission,
-    controller,
-    remaining,
-  );
+  const handshake = settleOpenCodeHandshake(adapter, request, active, onPermission, controller);
   try {
     const outcome = await Promise.race([handshake, cancellation]);
     return openCodeHandshakeOutcome(outcome, request, diagnostics, now, deadline);
@@ -2868,7 +2863,6 @@ function settleOpenCodeHandshake(
   active: ActiveRuntime,
   onPermission: (event: SidecarPermissionEvent) => void,
   controller: AbortController,
-  remaining: number,
 ): Promise<OpenCodeHandshakeSettlement> {
   return Promise.resolve()
     .then(async () => {
@@ -2878,7 +2872,7 @@ function settleOpenCodeHandshake(
         startupOutput: active.startupOutput ?? closedStartupOutput,
         onPermission,
         signal: controller.signal,
-        timeoutMs: remaining,
+        timeoutMs: request.startTimeoutMs,
       });
       return result.ok
         ? { kind: "ok" as const }
