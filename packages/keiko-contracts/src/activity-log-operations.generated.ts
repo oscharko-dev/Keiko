@@ -15883,6 +15883,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unauthenticated-health",
           "openapi-digest",
           "policy-plugin",
+          "mcp-readiness",
           "gateway-challenge",
           "tool-facade-challenge",
           "sse-history-reconciliation",
@@ -15975,6 +15976,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unauthenticated-health",
           "openapi-digest",
           "policy-plugin",
+          "mcp-readiness",
           "gateway-challenge",
           "tool-facade-challenge",
           "sse-history-reconciliation",
@@ -19220,6 +19222,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "memory-withdrawn",
           "memory-provenance-unknown",
           "wake-blocked",
+          "wake-handoff-uncertain",
         ],
       },
       relocated: {
