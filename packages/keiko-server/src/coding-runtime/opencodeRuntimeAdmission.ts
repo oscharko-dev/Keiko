@@ -31,6 +31,7 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 import type { NpmLaneOpenCodeTarget, NpmLaneRuntimeApproval } from "./npmLaneRuntimeApprovals.js";
+import { OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256 } from "./opencodeKeikoRuntimeContract.js";
 import {
   openCodeRuntimeVersionPin,
   rememberSignedOpenCodeRuntime,
@@ -145,10 +146,14 @@ export interface OpenCodeRuntimeApprovalBody {
     readonly licenseSha256: string;
     readonly sbomSha256: string;
   };
-  /** The compiled pin the release was measured against; its surface must be this build's. */
+  /**
+   * The compiled pin the release was measured against; its surface must be this build's, and so
+   * must the Keiko runtime contract it was qualified under (`OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256`).
+   */
   readonly qualifiedAgainst: {
     readonly version: string;
     readonly protocolSurfaceSha256: string;
+    readonly keikoContractSha256: string;
   };
 }
 
@@ -163,7 +168,7 @@ const BODY_KEYS = [
 ];
 const UPSTREAM_KEYS = ["commit", "rawSchemaSha256", "tag", "version"];
 const PAYLOAD_KEYS = ["executableTreeSha256", "licenseSha256", "sbomSha256"];
-const QUALIFIED_KEYS = ["protocolSurfaceSha256", "version"];
+const QUALIFIED_KEYS = ["keikoContractSha256", "protocolSurfaceSha256", "version"];
 const TARGETS: ReadonlySet<unknown> = new Set(["macos-arm64", "macos-x64", "windows-x64"]);
 
 function recordOf(value: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
@@ -198,7 +203,7 @@ function validQualification(value: unknown): boolean {
     qualified !== undefined &&
     typeof qualified.version === "string" &&
     PLAIN_VERSION.test(qualified.version) &&
-    digests(qualified, ["protocolSurfaceSha256"])
+    digests(qualified, ["keikoContractSha256", "protocolSurfaceSha256"])
   );
 }
 
@@ -245,9 +250,12 @@ export function isNewerOpenCodeVersion(left: string, right: string): boolean {
   return false;
 }
 
+/** The Keiko runtime contract this build qualifies signed updates under (the signing script's). */
+export { OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256 };
+
 /**
  * Whether a signed approval may run under this build: it must be qualified against exactly this
- * build's pin and protocol surface and name a strictly newer release. The owner's `verify` command
+ * build's pin, protocol surface and Keiko runtime contract, and name a strictly newer release. The owner's `verify` command
  * (scripts/opencode-runtime-approval.mjs) applies this same check, so an approval it accepts is one
  * an installed build of this version accepts too.
  */
@@ -256,7 +264,8 @@ export function signedApprovalEligibility(
 ): Extract<OpenCodeRuntimeAdmissionRefusal, "qualification-mismatch" | "not-newer"> | undefined {
   if (
     body.qualifiedAgainst.version !== OPENCODE_PINNED_VERSION ||
-    body.qualifiedAgainst.protocolSurfaceSha256 !== OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256
+    body.qualifiedAgainst.protocolSurfaceSha256 !== OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256 ||
+    body.qualifiedAgainst.keikoContractSha256 !== OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256
   ) {
     return "qualification-mismatch";
   }

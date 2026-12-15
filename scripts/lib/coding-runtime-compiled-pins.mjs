@@ -63,10 +63,9 @@ export function approvalCompiledPinIdentity(approval) {
 
 /** Package name to `compiledPinIdentity` of the pins this checkout compiles in, for every target. */
 export async function currentCompiledPinIdentities() {
-  const identities = new Map();
-  for (const target of Object.keys(await npmLaneApprovals())) {
-    const approval = await loadRuntimeApproval(target);
-    identities.set(approval.packageName, approvalCompiledPinIdentity(approval));
-  }
-  return identities;
+  const targets = Object.keys(await npmLaneApprovals());
+  const approvals = await Promise.all(targets.map((target) => loadRuntimeApproval(target)));
+  return new Map(
+    approvals.map((approval) => [approval.packageName, approvalCompiledPinIdentity(approval)]),
+  );
 }

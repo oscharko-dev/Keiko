@@ -41,6 +41,7 @@ import {
   type OpenCodeRuntimeApprovalBody,
 } from "./opencodeRuntimeAdmission.js";
 import { OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256 } from "./opencodeProtocolSurface.js";
+import { OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256 } from "./opencodeKeikoRuntimeContract.js";
 import {
   OPENCODE_PINNED_VERSION,
   OPENCODE_RUNTIME_VERSION_PINS,
@@ -180,6 +181,7 @@ function approvalBody(
     qualifiedAgainst: {
       version: OPENCODE_PINNED_VERSION,
       protocolSurfaceSha256: OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
+      keikoContractSha256: OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256,
     },
     ...overrides,
   };
@@ -471,6 +473,24 @@ describe("owner-signed OpenCode runtime admission", () => {
             qualifiedAgainst: {
               version: OPENCODE_PINNED_VERSION,
               protocolSurfaceSha256: "0".repeat(64),
+              keikoContractSha256: OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256,
+            },
+          }),
+        ),
+      "qualification-mismatch",
+    ],
+    [
+      // #4698 review: a release qualified under an earlier Keiko runtime contract (another launch,
+      // hook or retention behaviour) is not admitted by a build whose contract changed.
+      "a release qualified under another Keiko runtime contract",
+      (key): unknown =>
+        signed(
+          key,
+          approvalBody({
+            qualifiedAgainst: {
+              version: OPENCODE_PINNED_VERSION,
+              protocolSurfaceSha256: OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
+              keikoContractSha256: "0".repeat(64),
             },
           }),
         ),
@@ -485,6 +505,7 @@ describe("owner-signed OpenCode runtime admission", () => {
             qualifiedAgainst: {
               version: "0.0.1",
               protocolSurfaceSha256: OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
+              keikoContractSha256: OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256,
             },
           }),
         ),
@@ -620,8 +641,20 @@ describe("approval body and version order", () => {
       approvalBody({ upstream: { ...upstream, rawSchemaSha256: "E".repeat(64) } }),
       approvalBody({ payload: { ...approvalBody().payload, sbomSha256: "x" } }),
       approvalBody({
-        qualifiedAgainst: { version: "v2", protocolSurfaceSha256: "0".repeat(64) },
+        qualifiedAgainst: {
+          version: "v2",
+          protocolSurfaceSha256: "0".repeat(64),
+          keikoContractSha256: "0".repeat(64),
+        },
       }),
+      // An approval signed before the Keiko runtime contract was bound names none.
+      {
+        ...approvalBody(),
+        qualifiedAgainst: {
+          version: OPENCODE_PINNED_VERSION,
+          protocolSurfaceSha256: OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
+        },
+      },
     ]) {
       expect(parseOpenCodeRuntimeApprovalBody(value)).toBeUndefined();
     }

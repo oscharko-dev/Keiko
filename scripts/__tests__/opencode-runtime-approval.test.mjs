@@ -430,6 +430,7 @@ describe("opencode-runtime-approval", () => {
       qualifiedAgainst: {
         version: OPENCODE_PINNED_VERSION,
         protocolSurfaceSha256: OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
+        keikoContractSha256: admission.OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256,
       },
     });
     // Body-free: no path of the operator's machine.

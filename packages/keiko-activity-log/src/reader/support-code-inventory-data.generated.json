@@ -1936,6 +1936,7 @@
     "keiko-server/coding-runtime/opencodeFunctionalHarness/_support",
     "keiko-server/coding-runtime/opencodeHttpClient",
     "keiko-server/coding-runtime/opencodeInbox",
+    "keiko-server/coding-runtime/opencodeKeikoRuntimeContract",
     "keiko-server/coding-runtime/opencodeLaunchProfile",
     "keiko-server/coding-runtime/opencodeNativeAgentModels",
     "keiko-server/coding-runtime/opencodeNativeCertificates",

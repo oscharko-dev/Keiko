@@ -54,12 +54,19 @@ release (#4679). The npm runtime package then carries `runtime/opencode-runtime-
 approval signed with the owner's Ed25519 key. Keiko trusts only the public keys compiled into
 `packages/keiko-security/src/opencode-runtime-approval-trust.ts`. The approval names the release
 (version, tag, commit, raw schema digest), the package's payload digests (executable tree, license,
-SBOM) and the pin it was qualified against. Discovery
+SBOM) and what it was qualified against: the pin, its protocol surface, and the Keiko runtime
+contract (`keikoContractSha256`). Discovery
 (`packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts`) admits it only when:
 
 - the signature holds under a compiled key;
 - target and package name are this package's;
 - the qualified pin and its protocol surface digest are this build's;
+- the Keiko runtime contract digest is this build's
+  (`OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256` in `opencodeKeikoRuntimeContract.ts`: the declared
+  endpoints, the CLI, configuration and plugin dispositions, the retained-session bounds and a
+  revision that a change to launch, hooks or retention raises). An unrelated Keiko release keeps
+  the digest, so the approval keeps admitting; a contract change refuses it until the release is
+  qualified again (#4698 review);
 - the release is newer than the pin.
 
 The helper, supervisor and step Node.js pins stay the compiled ones. The service is still checked
@@ -310,5 +317,7 @@ variants, and updating the npm-lane approvals. They happen only after the exact 
 security, license, platform and package checks (#3898). Until the root package selects runtime
 packages built from the new pin, `release:publish` refuses a product release: each reviewed entry in
 `docs/release/coding-runtime-npm-packages.json` records the OpenCode it carries (`opencodeVersion`)
-and how it is approved (`provenance`), and a selected package must be `compiled` and carry the
-version `portable-runtime-approvals.json` approves (#4271).
+and how it is approved (`provenance`), and a selected package must be `compiled`, carry the
+version `portable-runtime-approvals.json` approves (#4271), and record in `compiledPinSha256` the
+same helper, supervisor, step Node.js, OpenCode payload and ripgrep pins this build compiles in
+(#4698 review).

@@ -256,6 +256,19 @@ function payloadDigests(facts, deps) {
   };
 }
 
+/**
+ * What the release is qualified against: this build's pin, the protocol surface the owner measured,
+ * and this build's Keiko runtime contract, so a later Keiko that changes how it launches, hooks or
+ * retains a runtime refuses the approval instead of running it untested (#4698 review).
+ */
+function qualification(deps, protocolSurfaceSha256) {
+  return {
+    version: deps.pinnedVersion,
+    protocolSurfaceSha256,
+    keikoContractSha256: deps.admission.OPENCODE_KEIKO_RUNTIME_CONTRACT_SHA256,
+  };
+}
+
 /** The approval body for a package; refuses what Keiko would refuse before anything is signed. */
 export function approvalBody(packageDir, options, deps) {
   const { upstreamVersion: version, commit, rawSchemaSha256, protocolSurfaceSha256 } = options;
@@ -264,11 +277,11 @@ export function approvalBody(packageDir, options, deps) {
   }
   const eligibility = deps.admission.signedApprovalEligibility({
     upstream: { version: version ?? "" },
-    qualifiedAgainst: { version: deps.pinnedVersion, protocolSurfaceSha256 },
+    qualifiedAgainst: qualification(deps, protocolSurfaceSha256),
   });
   if (eligibility === "qualification-mismatch") {
     throw new Error(
-      "this release changes the admitted protocol surface; it needs a Keiko release, not a signature",
+      "this release changes the admitted protocol surface or was qualified under another Keiko runtime contract; it needs a Keiko release, not a signature",
     );
   }
   if (eligibility === "not-newer") {
@@ -284,7 +297,7 @@ export function approvalBody(packageDir, options, deps) {
     packageName: facts.packageName,
     upstream: { version, tag: `v${version}`, commit, rawSchemaSha256 },
     payload: payloadDigests(facts, deps),
-    qualifiedAgainst: { version: deps.pinnedVersion, protocolSurfaceSha256 },
+    qualifiedAgainst: qualification(deps, protocolSurfaceSha256),
   };
   if (deps.admission.parseOpenCodeRuntimeApprovalBody(body) === undefined) {
     throw new Error("the approval does not have Keiko's shape");
