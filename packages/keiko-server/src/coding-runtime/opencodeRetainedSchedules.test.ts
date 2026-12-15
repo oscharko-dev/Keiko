@@ -39,7 +39,7 @@ import {
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  return { ...actual, fsyncSync: vi.fn(actual.fsyncSync) };
+  return { ...actual, fsyncSync: vi.fn(actual.fsyncSync), renameSync: vi.fn(actual.renameSync) };
 });
 
 /**
@@ -255,7 +255,9 @@ function retainedRows(f: Fixture, sql: string): readonly Record<string, unknown>
 
 describe("fencing a scheduled wake's exact predecessor", () => {
   function hiddenPredecessor(root: string): string {
-    const name = readdirSync(root).find((dir) => dir.startsWith(".replaced-"));
+    const name = readdirSync(root).find(
+      (dir) => dir.startsWith(".wake-fenced-") || dir.startsWith(".replaced-"),
+    );
     if (name === undefined) throw new Error("a wake did not move its predecessor aside");
     return join(root, name);
   }
@@ -281,6 +283,12 @@ describe("fencing a scheduled wake's exact predecessor", () => {
       ok: false,
       reason: "integrity-failed",
     });
+    expect(() => wakeCopy({ ...f, store: reopened }, "after-rollback.db")).toThrow(
+      "scheduled checkout did not supply the predecessor guard",
+    );
+    reopened.remove(TASK, { preserveFencedWake: true });
+    expect(reopened.prune().entryCount).toBe(1);
+    expect(existsSync(join(root, retainedSessionKey(TASK), "opencode.db"))).toBe(true);
   });
 
   it("restores the original when the marker cannot be synced before moving the directory", () => {
@@ -345,8 +353,67 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     expect(() => wakeCopy({ ...f, store: reopened }, "after-interruption.db")).toThrow(
       "scheduled checkout did not supply the predecessor guard",
     );
-    expect(reopened.prune().entryCount).toBe(0);
+    expect(reopened.prune().entryCount).toBe(1);
+    const hidden = hiddenPredecessor(join(f.root, "retained"));
+    expect(existsSync(join(hidden, "opencode.db"))).toBe(true);
     expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
+
+    const next = f.source([schedule("aut_next")]);
+    expect(retain({ ...f, store: reopened }, next, "governed-assist")).toMatchObject({ ok: true });
+    expect(existsSync(hidden)).toBe(false);
+    expect(listRetainedSchedules(reopened, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_next", consentMode: "governed-assist" },
+    ]);
+  });
+
+  it.each(["explicitly", "during orphan pruning"] as const)(
+    "removes a fenced predecessor when its task is removed %s",
+    (method) => {
+      const f = fixture();
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+        ok: true,
+      });
+      wakeCopy(f).fence();
+
+      if (method === "explicitly") {
+        f.store.remove(TASK);
+      } else {
+        expect(f.store.prune((taskId) => taskId !== TASK)).toMatchObject({
+          entryCount: 0,
+          orphaned: 1,
+        });
+      }
+      expect(readdirSync(join(f.root, "retained"))).toEqual([]);
+    },
+  );
+
+  it("keeps a canonical fence attributable if publishing a successor fails", async () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    wakeCopy(f).fence();
+    const key = retainedSessionKey(TASK);
+    const canonical = join(root, key);
+    renameSync(hiddenPredecessor(root), canonical);
+    const source = f.source([schedule("aut_next")]);
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const swap = vi.spyOn(fs, "renameSync").mockImplementation((from, to): void => {
+      if (String(from).startsWith(join(root, ".staging-")) && to === canonical) {
+        throw new Error("test successor publish failure");
+      }
+      actual.renameSync(from, to);
+    });
+    try {
+      expect(() => retain(f, source, "governed-assist")).toThrow("test successor publish failure");
+    } finally {
+      swap.mockRestore();
+    }
+
+    expect(f.store.prune().entryCount).toBe(1);
+    expect(existsSync(join(hiddenPredecessor(root), "opencode.db"))).toBe(true);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
   });
 
   it("restores the original manifest and its schedule after a definitive refusal", () => {

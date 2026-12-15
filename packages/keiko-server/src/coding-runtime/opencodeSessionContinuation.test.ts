@@ -1298,7 +1298,7 @@ describe("retaining a settled run", () => {
   };
 
   it.each(["released", "uncertain"] as const)(
-    "discards the exact predecessor after a %s handoff with no audited successor",
+    "keeps the predecessor fenced only after an uncertain handoff (%s)",
     (disposition) => {
       const h = harness({ results: { retain: { ok: false, reason: "schema-unknown" } } });
       const discard = vi.fn();
@@ -1314,7 +1314,7 @@ describe("retaining a settled run", () => {
         "failed",
       );
 
-      expect(discard).toHaveBeenCalledOnce();
+      expect(discard).toHaveBeenCalledTimes(disposition === "released" ? 1 : 0);
       expect(h.calls.removed).toEqual([]);
       expect(lines(h)).toMatchObject([
         {

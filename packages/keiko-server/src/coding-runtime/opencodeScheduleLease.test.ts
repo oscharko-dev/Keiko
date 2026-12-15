@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   holdSchedulerLease,
@@ -162,6 +162,20 @@ describe("Keiko's scheduler hold", () => {
     }
 
     expect(releaseSchedulerLease(path)).toBe("still-held");
+    expect(lease(path)).toEqual(previous);
+  });
+
+  it("keeps the original hold when the prepared release cannot fence its predecessor", () => {
+    const path = database();
+    expect(holdSchedulerLease(path)).toBe(true);
+    const previous = lease(path);
+    const fence = vi.fn((): never => {
+      expect(lease(path)).toEqual(previous);
+      throw new Error("test predecessor fence");
+    });
+
+    expect(() => releaseSchedulerLease(path, fence)).toThrow("test predecessor fence");
+    expect(fence).toHaveBeenCalledOnce();
     expect(lease(path)).toEqual(previous);
   });
 

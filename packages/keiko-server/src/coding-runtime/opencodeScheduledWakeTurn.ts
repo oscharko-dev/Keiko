@@ -263,17 +263,27 @@ function releaseWakeHold(
   fence: ScheduledWakeTurnOptions["fencePredecessor"],
 ): void {
   if (run.scheduledWakeHandoff !== undefined) throw new Error("scheduled-wake-already-handed-off");
-  const predecessor = fence();
-  // A write can throw after committing. The predecessor is already ineligible by the time the
-  // scheduler can fire, even if the process or later retention fails.
-  run.scheduledWakeHandoff = { disposition: "uncertain", predecessor };
-  const release = releaseSchedulerLease(database);
+  const attempt: { predecessor?: RetainedWakePredecessor } = {};
+  const retire = (): RetainedWakePredecessor => {
+    const predecessor = fence();
+    attempt.predecessor = predecessor;
+    // The fence must survive an attempted write whose outcome cannot be proved.
+    run.scheduledWakeHandoff = { disposition: "uncertain", predecessor };
+    return predecessor;
+  };
+  const release = releaseSchedulerLease(database, retire);
+  if (release === "unheld") {
+    // A missing database or scheduler cannot prove that the private copy was still held.
+    if (attempt.predecessor === undefined) retire();
+    throw new Error("scheduled-wake-hold-unconfirmed");
+  }
+  const predecessor = attempt.predecessor;
+  if (predecessor === undefined) throw new Error("scheduled-wake-release-without-fence");
   if (release === "still-held") {
     predecessor.restore();
     run.scheduledWakeHandoff = undefined;
     throw new Error("scheduled-wake-hold-not-released");
   }
-  if (release === "unheld") throw new Error("scheduled-wake-hold-unconfirmed");
   run.scheduledWakeHandoff = { disposition: "released", predecessor };
 }
 

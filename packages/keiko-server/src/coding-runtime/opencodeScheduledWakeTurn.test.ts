@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -253,6 +253,48 @@ describe("holding a run's scheduler", () => {
 });
 
 describe("the wake run's turn", () => {
+  it.each(["begin", "prepare"] as const)(
+    "leaves the predecessor untouched if SQLite cannot %s the release",
+    (stage) => {
+      const h = harness();
+      exec(h.database, automation("aut_a", SESSION, "active", 0));
+      expect(holdSchedulerLease(h.database)).toBe(true);
+      const previous = leaseOwner(h.database);
+      const options = wakeOptions(h);
+      const fencePredecessor = vi.fn(options.fencePredecessor);
+      const restore = refuseReleaseBeforeUpdate(h.database, stage);
+      try {
+        expect(startScheduledWakeTurn(h.run, { ...options, fencePredecessor })).toBe(false);
+      } finally {
+        restore();
+      }
+
+      expect(fencePredecessor).not.toHaveBeenCalled();
+      expect(h.run.scheduledWakeHandoff).toBeUndefined();
+      expect(leaseOwner(h.database)).toEqual(previous);
+      expect(h.cancelled.count).toBe(1);
+      expect(lines(h)).toMatchObject([{ action: "release", outcome: "failed" }]);
+    },
+  );
+
+  function refuseReleaseBeforeUpdate(database: string, stage: "begin" | "prepare"): () => void {
+    if (stage === "prepare") {
+      exec(database, "ALTER TABLE kv DROP COLUMN time_updated");
+      return (): void => undefined;
+    }
+    const original = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "exec")
+      ?.value as DatabaseSync["exec"];
+    const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      sql,
+    ): void {
+      if (sql === "BEGIN IMMEDIATE") throw new Error("test release transaction unavailable");
+      original.call(this, sql);
+    });
+    return (): void => {
+      spy.mockRestore();
+    };
+  }
   it("cancels the turn when no own hold was available for handoff", () => {
     const h = harness();
     exec(h.database, automation("aut_a", SESSION, "active", 0));

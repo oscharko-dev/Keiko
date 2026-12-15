@@ -104,14 +104,23 @@ const OWN_HOLD =
   "key = ? AND json_extract(value, '$.owner') = ? AND json_extract(value, '$.until') = ?";
 const OWN_HOLD_VALUES = [SCHEDULER_LEASE_KEY, SCHEDULER_HOLD_OWNER, HOLD_UNTIL_MS] as const;
 
-/** A zero-row write only proves an unstarted handoff when Keiko still holds the lease. */
-export function releaseSchedulerLease(path: string): SchedulerLeaseRelease {
+/**
+ * Invokes the wake's fence only once SQLite has opened, locked and prepared the release.
+ * A zero-row write only proves an unstarted handoff when Keiko still holds the lease.
+ */
+export function releaseSchedulerLease(
+  path: string,
+  beforeWrite?: () => void,
+): SchedulerLeaseRelease {
   return (
     withSchedulerDatabase(path, (database) => {
       const value = JSON.stringify({ owner: SCHEDULER_HOLD_OWNER, until: 0 });
-      const { changes } = database
-        .prepare(`UPDATE kv SET value = ?, time_updated = ? WHERE ${OWN_HOLD}`)
-        .run(value, Date.now(), ...OWN_HOLD_VALUES);
+      const now = Date.now();
+      const update = database.prepare(
+        `UPDATE kv SET value = ?, time_updated = ? WHERE ${OWN_HOLD}`,
+      );
+      beforeWrite?.();
+      const { changes } = update.run(value, now, ...OWN_HOLD_VALUES);
       if (Number(changes) === 1) return "released";
       const held = database.prepare(`SELECT 1 FROM kv WHERE ${OWN_HOLD}`).get(...OWN_HOLD_VALUES);
       return held === undefined ? "unheld" : "still-held";

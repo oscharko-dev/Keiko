@@ -3488,14 +3488,15 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       exception (`blockedWakeMayRetry`): the wake still starts nothing and keeps the entry, but it
       counts as a missed start (`start-failed`), so the backoff and the three-miss pause apply.
       A wake that stops before attempting the lease handoff leaves the retained predecessor intact
-      even when its private copy reached readiness. Before releasing the lease the wake syncs an
-      ineligible marker into the exact predecessor's existing manifest, then moves that entry
-      aside. The marker keeps the entry ineligible if the directory move is rolled back after an
-      interruption. The wake restores the predecessor only if the lease write changed nothing and
-      confirmed that Keiko still held the lease; disposal removes only the retired entry.
-      After a confirmed release, only the audited successor can publish with the prior schedule
-      consent. An interrupted or unconfirmed handoff leaves the retired copy ineligible for another
-      wake because the scheduler may have started work.
+      even when its private copy reached readiness. Once SQLite has prepared the release, the wake
+      syncs an ineligible marker into the exact predecessor's existing manifest and moves that entry
+      aside before writing the lease. The marker keeps the entry ineligible if the directory move
+      is rolled back after an interruption. A zero-row write restores the predecessor only after
+      verifying that Keiko still held the lease. After a confirmed release, disposal discards the
+      retired copy and only the audited successor can publish with the prior schedule consent.
+      An interrupted or unconfirmed handoff keeps the predecessor fenced against resumption and
+      automatic wakes. A valid successor replaces it, and the store's existing age, quota and
+      orphan pruning still applies.
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or

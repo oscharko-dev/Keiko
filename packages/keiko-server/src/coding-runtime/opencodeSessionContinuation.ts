@@ -702,14 +702,14 @@ function retainedMemoryProvenance(
   return context.service.memory()?.provenanceOf(run.runId) ?? NO_MEMORY_PROVENANCE;
 }
 
-/** A reaped wake releases its exact retired predecessor even when it cannot retain a successor. */
+/** A released wake can discard the old copy; an uncertain wake keeps it fenced. */
 function discardWakePredecessor(
   context: SessionContinuationContext,
   handoff: ScheduledWakeHandoff | undefined,
   line: SessionRetentionLogContext,
 ): void {
   try {
-    handoff?.predecessor.discard();
+    if (handoff?.disposition === "released") handoff.predecessor.discard();
   } catch (error) {
     recordSessionContinuity(context.activityLog, {
       ...line,
@@ -728,7 +728,7 @@ function removeEntry(
   line: SessionRetentionLogContext,
 ): void {
   try {
-    store.remove(taskId);
+    store.remove(taskId, { preserveFencedWake: true });
   } catch (error) {
     recordSessionContinuity(context.activityLog, {
       ...line,

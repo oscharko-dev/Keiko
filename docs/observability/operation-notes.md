@@ -1327,8 +1327,10 @@ When a wake stops before handoff or a zero-row write confirms Keiko still holds 
 retention line records `skipped` with `wake-blocked` and keeps the original entry. If the lease
 write cannot confirm Keiko's hold or a release, it records `refused` with
 `wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
-keeps it ineligible after an interruption. Disposal discards the retired copy even if it cannot
-retain the successor. A failed discard is recorded with `copy-failed`; store pruning retries it.
+keeps it ineligible after an interruption. An unconfirmed handoff leaves the fenced copy until
+a valid successor replaces it or the usual store retention rules remove it. After a confirmed
+release, disposal discards the retired copy even if it cannot retain the successor. A failed
+discard is recorded with `copy-failed`; store pruning retries it.
 Lines of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
 

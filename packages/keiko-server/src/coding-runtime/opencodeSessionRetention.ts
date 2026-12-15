@@ -104,6 +104,8 @@ const MANIFEST_SCHEMA_VERSION = 1;
 const MANIFEST_FILE = "manifest.json";
 const DATABASE_FILE = "opencode.db";
 const ENTRY_NAME = /^[a-f0-9]{64}$/u;
+const WAKE_FENCE_PREFIX = ".wake-fenced-";
+const WAKE_FENCE_MARKER_BYTE = 0x21; // "!"
 /** What an interrupted retain leaves behind: a staging directory or an entry moved aside. */
 const INTERRUPTED_ENTRY = /^\.(?:staging|replaced)-[a-f0-9]{16}$/u;
 const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,251}$/u;
@@ -285,6 +287,16 @@ export interface PruneResult {
   readonly entryCount: number;
 }
 
+interface RetainedSessionRemovalOptions {
+  /** Used by ordinary run disposal. An uncertain wake remains fenced until recovery or replacement. */
+  readonly preserveFencedWake?: true;
+}
+
+type RetainedSessionPruningFacts = Pick<
+  RetainedSessionManifest,
+  "taskId" | "databaseBytes" | "retainedAtMs"
+>;
+
 export interface RetainedSessionStore {
   /**
    * Copies the run's settled database into the task's entry after auditing the copy. The source is
@@ -323,7 +335,7 @@ export interface RetainedSessionStore {
      */
     readonly source?: RetainedSessionSource | undefined;
   }): CheckoutResult;
-  remove(taskId: string): void;
+  remove(taskId: string, options?: RetainedSessionRemovalOptions): void;
   /**
    * Reads the task's retained database read-only, when its entry is whole and its digest matches;
    * `undefined` when the task has no entry or its entry is not one Keiko wrote.
@@ -368,8 +380,8 @@ export function createRetainedSessionStore(
   return {
     retain: (input) => store.retain(input),
     checkout: (input) => store.checkout(input),
-    remove: (taskId): void => {
-      store.remove(taskId);
+    remove: (taskId, options): void => {
+      store.remove(taskId, options);
     },
     readEntry: (taskId, read) => store.readEntry(taskId, read),
     editEntry: (taskId, edit) => store.editEntry(taskId, edit),
@@ -448,25 +460,39 @@ class Store {
     const entry = join(this.root, retainedSessionKey(input.binding.taskId));
     if (!existsSync(entry)) return { ok: false, reason: "no-retained-state", removed: false };
     const manifest = this.readManifest(entry);
-    const refusal =
-      manifest === undefined
-        ? ("integrity-failed" as const)
-        : this.bindingRefusal(manifest, input.binding, forkSource(input));
+    if (manifest === undefined) {
+      return this.hasWakeFence(entry)
+        ? { ok: false, reason: "no-retained-state", removed: false }
+        : this.refuse(input.binding.taskId, "integrity-failed");
+    }
+    const refusal = this.bindingRefusal(manifest, input.binding, forkSource(input));
     if (
       input.purpose === "fork" &&
       (refusal === "workspace-changed" || refusal === "version-changed")
     ) {
       return { ok: false, reason: refusal, removed: false };
     }
-    if (manifest === undefined || refusal !== undefined) {
-      return this.refuse(input.binding.taskId, refusal ?? "integrity-failed");
-    }
+    if (refusal !== undefined) return this.refuse(input.binding.taskId, refusal);
     return this.copyOut(entry, manifest, input);
   }
 
-  public remove(taskId: string): void {
+  public remove(taskId: string, options?: RetainedSessionRemovalOptions): void {
     if (this.existingRoot() === undefined) return;
-    rmSync(join(this.root, retainedSessionKey(taskId)), { recursive: true, force: true });
+    const entry = join(this.root, retainedSessionKey(taskId));
+    if (options?.preserveFencedWake !== true) {
+      rmSync(entry, { recursive: true, force: true });
+      rmSync(this.wakeFencePath(taskId), { recursive: true, force: true });
+    } else if (!this.hasWakeFence(entry)) {
+      rmSync(entry, { recursive: true, force: true });
+    }
+  }
+
+  private wakeFencePath(taskId: string): string {
+    return join(this.root, WAKE_FENCE_PREFIX + retainedSessionKey(taskId));
+  }
+
+  private hasWakeFence(entry: string): boolean {
+    return readWakeFence(entry, this.limits.maxManifestBytes, true) !== undefined;
   }
 
   public readEntry<Value>(
@@ -576,8 +602,11 @@ class Store {
         continue;
       }
       // A name Keiko did not write is not Keiko's to delete.
-      if (!ENTRY_NAME.test(name)) continue;
-      const kept = this.pruneEntry(name, isLiveTask, counts);
+      const taskKey = name.startsWith(WAKE_FENCE_PREFIX)
+        ? name.slice(WAKE_FENCE_PREFIX.length)
+        : name;
+      if (!ENTRY_NAME.test(taskKey)) continue;
+      const kept = this.pruneEntry(name, taskKey, isLiveTask, counts);
       if (kept !== undefined) entries.push(kept);
     }
     const remaining = this.evictOverQuota(entries, counts);
@@ -635,15 +664,20 @@ class Store {
     let aside: string | undefined;
     if (existsSync(entry)) {
       if (!replace) throw new Error("retained-wake-entry-occupied");
-      aside = this.moveAside(entry);
+      aside = this.hasWakeFence(entry)
+        ? this.moveAside(entry, this.wakeFencePath(taskId))
+        : this.moveAside(entry);
     }
     renameSync(staging, entry);
     // The new entry is published; a replaced one a process still holds is an interrupted leftover.
     if (aside !== undefined) removeUnlessHeld(aside);
   }
 
-  private moveAside(entry: string): string {
-    const aside = join(this.root, `.replaced-${randomBytes(8).toString("hex")}`);
+  private moveAside(
+    entry: string,
+    aside = join(this.root, `.replaced-${randomBytes(8).toString("hex")}`),
+  ): string {
+    if (existsSync(aside)) throw new Error("retained-wake-entry-occupied");
     renameSync(entry, aside);
     return aside;
   }
@@ -665,7 +699,8 @@ class Store {
     return () => {
       if (this.existingRoot() === undefined) throw new Error("retained-wake-predecessor-missing");
       assertWakeDirectory(entry, expected.directory);
-      const aside = this.retireWakePredecessor(entry, expected);
+      const aside = this.wakeFencePath(manifest.taskId);
+      this.retireWakePredecessor(entry, aside, expected);
       return {
         scheduleModes,
         restore: (): void => {
@@ -681,11 +716,16 @@ class Store {
     };
   }
 
-  private retireWakePredecessor(entry: string, expected: WakePredecessorEvidence): string {
+  private retireWakePredecessor(
+    entry: string,
+    aside: string,
+    expected: WakePredecessorEvidence,
+  ): void {
+    if (existsSync(aside)) throw new Error("retained-wake-entry-occupied");
     const retirement = { writeStarted: false };
     try {
       rewriteWakeManifest(entry, expected, "retire", retirement);
-      return this.moveAside(entry);
+      this.moveAside(entry, aside);
     } catch (error) {
       if (!retirement.writeStarted) throw error;
       // The scheduler has not been released. Recover only the same directory and manifest;
@@ -823,23 +863,41 @@ class Store {
 
   private pruneEntry(
     name: string,
+    taskKey: string,
     isLiveTask: ((taskId: string) => boolean) | undefined,
     counts: { expired: number; orphaned: number; invalid: number; blocked: number },
   ): PrunableEntry | undefined {
     const path = join(this.root, name);
-    const manifest = this.readManifest(path);
-    const verdict = this.pruneVerdict(name, manifest, isLiveTask);
+    const canonical = name === taskKey;
+    // A restart may recover the fence under the canonical name if it lost the directory move.
+    const manifest =
+      (canonical ? this.readManifest(path) : undefined) ??
+      fencedWakePruningFacts(path, this.limits.maxManifestBytes);
+    const verdict = this.pruneVerdict(taskKey, manifest, isLiveTask);
     if (verdict === "kept" && manifest !== undefined) {
-      return { path, bytes: manifest.databaseBytes, retainedAtMs: manifest.retainedAtMs };
+      if (canonical || !this.hasFencedSuccessor(taskKey, manifest.taskId)) {
+        return { path, bytes: manifest.databaseBytes, retainedAtMs: manifest.retainedAtMs };
+      }
     }
     if (!removeUnlessHeld(path)) counts.blocked += 1;
     else if (verdict !== "kept") counts[verdict] += 1;
     return undefined;
   }
 
+  private hasFencedSuccessor(taskKey: string, taskId: string): boolean {
+    const entry = join(this.root, taskKey);
+    const manifest = this.readManifest(entry);
+    const database = join(entry, DATABASE_FILE);
+    return (
+      manifest?.taskId === taskId &&
+      fileSize(database, "retained") === manifest.databaseBytes &&
+      this.verifiedDatabase(database, manifest)
+    );
+  }
+
   private pruneVerdict(
     name: string,
-    manifest: RetainedSessionManifest | undefined,
+    manifest: RetainedSessionPruningFacts | undefined,
     isLiveTask: ((taskId: string) => boolean) | undefined,
   ): "kept" | "expired" | "orphaned" | "invalid" {
     if (manifest === undefined || retainedSessionKey(manifest.taskId) !== name) return "invalid";
@@ -1071,7 +1129,7 @@ function wakePredecessorEvidence(
   const retired = Buffer.from(live);
   // Keiko writes manifest objects without leading whitespace. An invalid first byte is enough
   // for every retained-entry reader, including earlier builds, to refuse it.
-  retired[0] = 0x21; // "!"
+  retired[0] = WAKE_FENCE_MARKER_BYTE;
   return {
     directory: lstatSync(entry, { bigint: true }),
     manifest: lstatSync(join(entry, MANIFEST_FILE), { bigint: true }),
@@ -1090,14 +1148,77 @@ function assertWakeDirectory(entry: string, expected: BigIntStats): void {
     throw new Error("retained-wake-predecessor-changed");
 }
 
+function samePrivateWakeManifest(actual: BigIntStats, expected: BigIntStats): boolean {
+  return (
+    actual.isFile() &&
+    sameRetainedInode(actual, expected) &&
+    actual.nlink === 1n &&
+    actual.size === expected.size
+  );
+}
+
 function assertWakeManifestFile(actual: BigIntStats, expected: WakePredecessorEvidence): void {
   if (
-    !actual.isFile() ||
-    !sameRetainedInode(actual, expected.manifest) ||
-    actual.nlink !== 1n ||
+    !samePrivateWakeManifest(actual, expected.manifest) ||
     actual.size !== BigInt(expected.live.length)
   ) {
     throw new Error("retained-wake-manifest-changed");
+  }
+}
+
+function readWakeFence(entry: string, maxBytes: number, markerOnly: boolean): Buffer | undefined {
+  try {
+    const directory = lstatSync(entry, { bigint: true });
+    if (!directory.isDirectory()) return undefined;
+    const path = join(entry, MANIFEST_FILE);
+    const named = lstatSync(path, { bigint: true });
+    if (!named.isFile() || named.nlink !== 1n || Number(named.size) > maxBytes) return undefined;
+    return readWakeFenceFile(entry, directory, path, named, markerOnly);
+  } catch (error) {
+    if (isAbsentPath(error)) return undefined;
+    throw error;
+  }
+}
+
+function readWakeFenceFile(
+  entry: string,
+  directory: BigIntStats,
+  path: string,
+  named: BigIntStats,
+  markerOnly: boolean,
+): Buffer | undefined {
+  const fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    if (!samePrivateWakeManifest(fstatSync(fd, { bigint: true }), named)) return undefined;
+    const bytes = Buffer.alloc(markerOnly ? 1 : Number(named.size));
+    const size = readSync(fd, bytes, 0, bytes.length, 0);
+    if (!sameRetainedInode(lstatSync(entry, { bigint: true }), directory)) return undefined;
+    if (!samePrivateWakeManifest(lstatSync(path, { bigint: true }), named)) return undefined;
+    return size === bytes.length && bytes[0] === WAKE_FENCE_MARKER_BYTE ? bytes : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Only pruning reads a fenced manifest's metadata. Eligibility checks read just its marker byte. */
+function fencedWakePruningFacts(
+  entry: string,
+  maxBytes: number,
+): RetainedSessionPruningFacts | undefined {
+  const bytes = readWakeFence(entry, maxBytes, false);
+  if (bytes === undefined) return undefined;
+  try {
+    const manifest = parseManifest(JSON.parse(`{${bytes.subarray(1).toString("utf8")}`) as unknown);
+    if (
+      manifest === undefined ||
+      fileSize(join(entry, DATABASE_FILE), "retained") !== manifest.databaseBytes
+    )
+      return undefined;
+    const { taskId, databaseBytes, retainedAtMs } = manifest;
+    return { taskId, databaseBytes, retainedAtMs };
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
   }
 }
 
