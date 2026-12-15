@@ -192,10 +192,10 @@ export function DeleteAllMemories(): ReactNode {
       </div>
       {/* Mounted before any deletion, below the action strip, so the outcome is announced and
         enlarged text wraps without moving the controls (#4698 review). */}
-      <div role="status" aria-live="polite" className={statusStyles.region}>
+      <div role="status" aria-live="polite" className={statusStyles.cmpRegion}>
         {deleted ? <DeletedAllOutput hold={liveSessionHoldOf(state)} t={t} /> : null}
         {state === "empty" ? (
-          <p className={statusStyles.text}>{t("memoria.nothingToDelete")}</p>
+          <p className={statusStyles.cmpText}>{t("memoria.nothingToDelete")}</p>
         ) : null}
       </div>
     </>
@@ -211,7 +211,7 @@ function DeletedAllOutput({
 }): ReactNode {
   return (
     <>
-      <p className={statusStyles.text}>{t("memoria.deletedAll")}</p>
+      <p className={statusStyles.cmpText}>{t("memoria.deletedAll")}</p>
       <LiveCodingSessionWarning hold={hold} many translate={t} />
     </>
   );

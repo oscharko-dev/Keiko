@@ -1,5 +1,7 @@
 "use client";
 
+import { formatMediumDateTime } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
 import { SupportReportButton } from "../../SupportReportButton";
@@ -158,13 +160,6 @@ function classifyError(error: unknown, requestCorrelationId: string): PreviewErr
     errorEvidence: clientErrorEvidence(error),
   });
   return { denied: false, correlationId };
-}
-
-function formatDate(timestamp: number): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(timestamp));
 }
 
 // Strips trailing "/" and "\" characters from a root path. Plain string scan from the end
@@ -575,6 +570,7 @@ function ImageFilePreview({
   readonly preview: Extract<FilesPreviewResponse, { readonly kind: "image" }>;
   readonly t: I18nTranslate;
 }): ReactNode {
+  const locale = useLocale();
   return (
     <div className="fpv-image-pane">
       <div className="fpv-image-card">
@@ -589,7 +585,7 @@ function ImageFilePreview({
         />
         <MetadataRow
           label={t("filePreview.metadata.modified")}
-          value={formatDate(preview.modifiedAt)}
+          value={formatMediumDateTime(preview.modifiedAt, locale)}
         />
       </div>
     </div>
@@ -603,6 +599,7 @@ function BinaryFilePreview({
   readonly preview: Extract<FilesPreviewResponse, { readonly kind: "binary" }>;
   readonly t: I18nTranslate;
 }): ReactNode {
+  const locale = useLocale();
   return (
     <div className="fpv-meta-pane">
       <div className="fpv-meta-card">
@@ -621,7 +618,7 @@ function BinaryFilePreview({
           />
           <MetadataRow
             label={t("filePreview.metadata.modified")}
-            value={formatDate(preview.modifiedAt)}
+            value={formatMediumDateTime(preview.modifiedAt, locale)}
           />
         </div>
       </div>

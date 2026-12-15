@@ -9,7 +9,7 @@ import {
 import styles from "./MemoryDeletionStatus.module.css";
 
 /** The class of the warning paragraph, for a surface that renders the sentence itself. */
-export const LIVE_CODING_SESSION_WARNING_CLASS = styles.warning ?? "";
+export const LIVE_CODING_SESSION_WARNING_CLASS = styles.cmpWarning ?? "";
 
 /**
  * The conditional warning after a confirmed deletion, shared by Chat and the Memory window
@@ -27,5 +27,5 @@ export function LiveCodingSessionWarning({
   readonly translate: (key: LiveCodingSessionSentenceKey) => string;
 }): ReactNode {
   const key = liveCodingSessionSentenceKey(hold, many);
-  return key === undefined ? null : <p className={styles.warning}>{translate(key)}</p>;
+  return key === undefined ? null : <p className={styles.cmpWarning}>{translate(key)}</p>;
 }

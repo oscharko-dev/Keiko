@@ -177,7 +177,7 @@ function RemovedRecordStatus({
 }): ReactNode {
   return (
     <>
-      <p className={statusStyles.text}>{t("memoria.removedBody")}</p>
+      <p className={statusStyles.cmpText}>{t("memoria.removedBody")}</p>
       <LiveCodingSessionWarning hold={hold} translate={t} />
     </>
   );

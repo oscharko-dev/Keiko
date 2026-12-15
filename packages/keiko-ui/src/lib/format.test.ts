@@ -3,7 +3,11 @@ import {
   costClassLabel,
   formatBytes,
   formatBytesPrecise,
+  formatClockTime,
+  formatCount,
   formatDate,
+  formatMediumDateTime,
+  formatShortDateTime,
   formatDurationCompact,
   formatMs,
   formatTokens,
@@ -124,9 +128,21 @@ describe("format presenters", () => {
   it("derives local display dates and stable UTC date keys", () => {
     const value = Date.parse("2026-06-15T23:30:00Z");
 
-    expect(formatDate(value)).toContain("2026");
+    expect(formatDate(value, "en")).toContain("2026");
     expect(toDateString(value)).toBe("2026-06-15");
     expect(toDateString("2026-06-16T01:00:00+02:00")).toBe("2026-06-15");
+  });
+
+  it("writes the same moment in the UI language and keeps a value that is no date harmless", () => {
+    const value = Date.parse("2026-03-03T09:41:00Z");
+    expect(formatDate(value, "de")).not.toBe(formatDate(value, "en"));
+    expect(formatMediumDateTime(value, "de")).toMatch(/2026/u);
+    expect(formatCount(1234, "de")).toBe("1.234");
+    expect(formatCount(1234, "en")).toBe("1,234");
+    expect(formatDate("not a date", "en")).toBe("not a date");
+    expect(formatClockTime(Number.NaN, "en")).toBe("");
+    // An older record without a timestamp reaches the formatter as undefined at run time.
+    expect(formatShortDateTime(undefined as unknown as number, "de")).toBe("");
   });
 
   it("converts valid epoch-ms/ISO values to an ISO string and fails closed on invalid ones", () => {

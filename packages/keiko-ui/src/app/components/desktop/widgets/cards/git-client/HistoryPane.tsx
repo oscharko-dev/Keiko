@@ -1,5 +1,7 @@
 "use client";
 
+import { formatMediumDateTime } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { useRef } from "react";
 import {
   useOptionalWidgetTranslate,
@@ -38,15 +40,6 @@ interface HistoryPaneProps {
   readonly onSelect: (entry: GitHistoryEntry) => void;
 }
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
 function authorInitials(author: string): string {
   return author.slice(0, 2).toUpperCase();
 }
@@ -77,6 +70,7 @@ export function HistoryPane({
   selectedSha,
   onSelect,
 }: HistoryPaneProps): ReactNode {
+  const locale = useLocale();
   const t = useOptionalWidgetTranslate();
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const entries = history?.entries ?? [];
@@ -206,7 +200,7 @@ export function HistoryPane({
                     <span aria-hidden="true">·</span>
                     <span>{entry.author}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{formatDate(entry.date)}</span>
+                    <span>{formatMediumDateTime(entry.date, locale)}</span>
                     {head ? <span style={HEAD_PILL_STYLE}>HEAD</span> : null}
                   </span>
                 </span>

@@ -1,6 +1,6 @@
 /* #4698 review: a confirmed deletion and the conditional warning after it follow the reader's text
    size (0.8125rem is --text-body-sm, 13px, relative to the root font) and read as body text. */
-.warning {
+.cmpWarning {
   max-width: 62ch;
   margin: 8px 0 0;
   color: var(--text-primary);
@@ -8,11 +8,11 @@
   line-height: 1.5;
 }
 
-.region {
+.cmpRegion {
   max-width: 62ch;
 }
 
-.text {
+.cmpText {
   margin: 6px 0 0;
   color: var(--text-secondary);
   font-size: 0.8125rem;

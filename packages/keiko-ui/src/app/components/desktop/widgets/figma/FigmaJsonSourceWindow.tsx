@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -42,6 +43,7 @@ export function FigmaJsonSourceWindow({
   screenName,
   loadScreenJsonImpl = loadFigmaSnapshotScreenJson,
 }: FigmaJsonSourceWindowProps): ReactNode {
+  const locale = useLocale();
   const tUi = useOptionalWidgetTranslate();
   const abortRef = useRef<AbortController | null>(null);
   const [state, setState] = useState<JsonLoadState>("idle");
@@ -131,6 +133,7 @@ export function FigmaJsonSourceWindow({
             {screenJson !== null
               ? `${screenJson.screen.kind} · ${formatBytes(jsonBytes)} · captured ${formatDate(
                   screenJson.fetchedAt,
+                  locale,
                 )}`
               : screenId}
           </p>

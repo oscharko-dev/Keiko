@@ -3,6 +3,13 @@ import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchSchedule } from "@oscharko-dev/keiko-contracts";
 import { ApiError } from "@/lib/api";
+import { formatDate } from "@/lib/format";
+import {
+  I18nProvider,
+  I18N_STORAGE_KEY,
+  loadLocaleMessages,
+  resetLoadedMessageCatalogs,
+} from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { controlCodingSchedule, fetchCodingSchedules } from "@/lib/coding-schedules-api";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
@@ -30,6 +37,29 @@ beforeEach(() => {
 });
 
 describe("CodingWorkbenchSchedules", () => {
+  // #4698: the time follows the language chosen in Keiko, never the browser's (here en-US).
+  it("writes the next time in German when Keiko speaks German under an English browser", async () => {
+    expect(navigator.language).toBe("en-US");
+    await loadLocaleMessages("de");
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      listed([schedule({ id: "aut_a", name: "Nachtlauf", dueAt: DUE })]);
+      render(
+        <I18nProvider>
+          <CodingWorkbenchSchedules taskId="task-7" runActive={false} />
+        </I18nProvider>,
+      );
+      const [item] = await screen.findAllByRole("listitem");
+      const german = formatDate(DUE, "de");
+      expect(german).toMatch(/Nov\. 2099/u);
+      expect(item).toHaveTextContent(`Nachtlauf · nächste ${german}`);
+      expect(item).not.toHaveTextContent(new Date(DUE).toLocaleString("en-US"));
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+      resetLoadedMessageCatalogs();
+    }
+  });
+
   it("renders nothing for an empty list", async () => {
     listed([]);
     const { container } = render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
@@ -61,7 +91,7 @@ describe("CodingWorkbenchSchedules", () => {
     ]);
     render(<CodingWorkbenchSchedules taskId="task-7" runActive={false} />);
     const items = await screen.findAllByRole("listitem");
-    const time = new Date(DUE).toLocaleString();
+    const time = formatDate(DUE, "en");
     expect(items).toHaveLength(4);
     expect(items[0]).toHaveTextContent(`Nightly check · next ${time}`);
     expect(items[1]).toHaveTextContent(`Scheduled continuation · next ${time}`);

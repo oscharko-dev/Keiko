@@ -1,5 +1,7 @@
 "use client";
 
+import { formatClockTime, formatDate } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { isToolCallingVerificationFresh } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import {
   LIVE_CODING_SESSION_WARNING_CLASS,
@@ -419,13 +421,13 @@ const CHAT_TURN_CONTENT_VISIBILITY_STYLE: CSSProperties = {
   containIntrinsicSize: `auto ${String(CHAT_TURN_ESTIMATED_BLOCK_SIZE_PX)}px`,
 };
 
-function timeLabel(timestamp: number): string {
+function timeLabel(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = formatClockTime(timestamp, locale);
   // uiux-fix F041 (C176) — chats persist across days/weeks: a bare "14:32" from
   // last week is indistinguishable from today's, so older messages carry a date.
   if (date.toDateString() === new Date().toDateString()) return time;
-  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  return `${date.toLocaleDateString(locale, { month: "short", day: "numeric" })}, ${time}`;
 }
 
 // Issue #153 — system messages that carry a workflow runId are rendered inline as
@@ -1221,6 +1223,7 @@ function ChatBubbleImpl({
   readonly layout?: "stack" | "turn";
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   // GEN-PERF-CHAT-002 — settled bubbles only need activeChat (a low-frequency field). Reading it
   // from the catalog context (whose useMemo excludes draft/streamingAssistantMessage/sendStatus)
   // instead of the full-state context stops every settled bubble from re-rendering on each
@@ -1327,11 +1330,8 @@ function ChatBubbleImpl({
         {/* uiux-fix F041 (C176) — full date+time stays reachable via title.
             uiux-fix F042 (C208) — footer row: timestamp left, assistant-only actions right. */}
         <div className="chat-msg-foot">
-          <div
-            className="chat-msg-time"
-            title={new Date(displayedMessage.timestamp).toLocaleString()}
-          >
-            {timeLabel(displayedMessage.timestamp)}
+          <div className="chat-msg-time" title={formatDate(displayedMessage.timestamp, locale)}>
+            {timeLabel(displayedMessage.timestamp, locale)}
           </div>
           <ChatBubbleFooterActions
             isUser={isUser}
@@ -6414,6 +6414,7 @@ export function ChatWindow({
   previewWindows,
   onOpenRunResult,
 }: ChatWindowProps): ReactNode {
+  const locale = useLocale();
   const session = useChatSessionContext();
   const composerInputRef = useRef<ComposerInputHandle>(null);
   const optionalT = useOptionalWidgetTranslate();
@@ -6536,9 +6537,9 @@ export function ChatWindow({
         id: message.id,
         index: index + 1,
         preview: questionMapPreview(message.content),
-        time: timeLabel(message.timestamp),
+        time: timeLabel(message.timestamp, locale),
       }));
-  }, [visible]);
+  }, [visible, locale]);
   const showQuestionMap = questionMapItems.length >= 2;
   const registerQuestionAnchor = useCallback(
     (messageId: string, node: HTMLDivElement | null): void => {

@@ -1,5 +1,7 @@
 "use client";
 
+import { formatMediumDateTime } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 
 import { useEffect, useRef, useState } from "react";
@@ -66,12 +68,6 @@ function splitPath(path: string): { readonly dir: string; readonly name: string 
 
 function authorInitials(author: string): string {
   return author.slice(0, 2).toUpperCase();
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 interface DiffPaneProps {
@@ -212,6 +208,7 @@ function DiffPathLabel({ path }: { readonly path: string }): ReactNode {
 
 // Commit-detail header (History view): subject as the pane heading + an author/hash/stats meta row.
 function CommitDetailHeader({ entry }: { readonly entry: GitHistoryEntry }): ReactNode {
+  const locale = useLocale();
   return (
     <div style={COMMIT_DETAIL_HEADER_STYLE}>
       <h2 tabIndex={-1} style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "var(--fg)" }}>
@@ -234,7 +231,7 @@ function CommitDetailHeader({ entry }: { readonly entry: GitHistoryEntry }): Rea
         <span>committed</span>
         <span style={HASH_CHIP_STYLE}>{entry.shortSha}</span>
         <span>·</span>
-        <span>{formatDate(entry.date)}</span>
+        <span>{formatMediumDateTime(entry.date, locale)}</span>
         <span style={{ flex: 1 }} />
         <span style={{ color: "var(--fg-faint)" }}>
           {entry.changedFileCount} {entry.changedFileCount === 1 ? "file changed" : "files changed"}

@@ -5,6 +5,7 @@
 // Parser diagnostics NEVER render raw extracted text — only severity/code/message/page_number.
 // State is split into capsule-detail-state.ts to keep each file under 400 LOC.
 
+import { useLocale } from "@/lib/i18n";
 import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type {
@@ -35,6 +36,7 @@ import {
   formatBytes,
   formatDurationCompact as formatDuration,
   toSafeIsoString,
+  formatMediumDateTime,
 } from "@/lib/format";
 import {
   unsupportedGuidanceText,
@@ -75,16 +77,6 @@ function renderHtmlManualRefresh(
   return sourceId === undefined ? null : (
     <HtmlManualPodRefresh capsuleId={capsuleId} sourceId={sourceId} onRefreshComplete={reload} />
   );
-}
-
-function formatTs(epochMs: number): string {
-  // Explicit en-US: the surrounding UI copy is English; an OS-locale date
-  // ("10. Juni 2026") next to "Last indexed" mixed languages per machine
-  // (uiux-fix F033, C367).
-  return new Date(epochMs).toLocaleString("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
 }
 
 function formatPercent(value: number): string {
@@ -625,6 +617,7 @@ function OverviewRow({
 }
 
 function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactNode {
+  const locale = useLocale();
   const t = useTranslate();
   const { capsule, health } = data;
   const embId = capsule.embeddingModelIdentity;
@@ -691,7 +684,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
           <OverviewRow
             label={t("localKnowledge.detail.overview.lastIndexed")}
             help={t("localKnowledge.detail.help.overviewLastIndexed")}
-            value={formatTs(health.lastIndexedAt)}
+            value={formatMediumDateTime(health.lastIndexedAt, locale)}
           />
         ) : null}
         <OverviewRow
@@ -1288,13 +1281,14 @@ function jobStatusLabel(job: IndexingJobRecord, t: I18nTranslate): string {
 // F4 — job.startedAt/finishedAt are unvalidated persisted timestamps; `.toISOString()` throws
 // RangeError on an Invalid Date and this route has no boundary above it that catches a thrown
 // error (`<Suspense>` only covers the loading state). toSafeIsoString fails closed by omitting
-// the `dateTime` attribute instead of crashing the whole page; formatTs (toLocaleString-based)
-// already renders "Invalid Date" safely for the visible label. Both job timestamps render through
+// the `dateTime` attribute instead of crashing the whole page; formatMediumDateTime
+// returns the raw value for the visible label of a value that is no date. Both job timestamps render through
 // this one component so neither can regress to a raw `.toISOString()` on its own.
 function JobTimestamp({ epochMs }: { readonly epochMs: number }): ReactNode {
+  const locale = useLocale();
   const iso = toSafeIsoString(epochMs);
   const isoAttribute = iso === undefined ? {} : { dateTime: iso };
-  return <time {...isoAttribute}>{formatTs(epochMs)}</time>;
+  return <time {...isoAttribute}>{formatMediumDateTime(epochMs, locale)}</time>;
 }
 
 function JobRow({

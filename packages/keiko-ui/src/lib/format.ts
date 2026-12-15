@@ -164,22 +164,86 @@ export function formatTokens(n: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Date → local readable
+// Dates, times and counts, always in the language the person chose in Keiko
+// (`useLocale()`), never the browser's own: a German Keiko under an English browser writes
+// German dates. Every display formatter takes that locale; there is no fallback.
 // Accepts epoch-ms numbers (from the audit layer) or ISO strings.
 // ---------------------------------------------------------------------------
 
-export function formatDate(value: number | string): string {
-  try {
-    return new Date(value).toLocaleString(undefined, {
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+// One formatter per locale and shape: building an Intl formatter is costly and some lists format
+// once per row per render (GEN-PERF-PANEL-001).
+function dateTimeFormatter(
+  locale: string,
+  shape: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const key = `${locale}:${shape}`;
+  let formatter = dateTimeFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    dateTimeFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+// A value that is no date shows as it came when it is text, and as nothing otherwise: a missing
+// timestamp from an older record must never break the whole list it sits in.
+function formattedOr(value: number | string, format: (date: Date) => string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";
+  return format(date);
+}
+
+/** "Mar 3, 2026, 09:41" / "3. März 2026, 09:41"; a value that is no date is returned as it is. */
+export function formatDate(value: number | string, locale: string): string {
+  return formattedOr(value, (date) =>
+    dateTimeFormatter(locale, "date-time", {
       year: "numeric",
       month: "short",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
-    });
-  } catch {
-    return typeof value === "string" ? value : value.toString();
-  }
+    }).format(date),
+  );
+}
+
+/** The medium date and short time style: "Mar 3, 2026, 9:41 AM" / "03.03.2026, 09:41". */
+export function formatMediumDateTime(value: number | string, locale: string): string {
+  return formattedOr(value, (date) =>
+    dateTimeFormatter(locale, "medium-short", { dateStyle: "medium", timeStyle: "short" }).format(
+      date,
+    ),
+  );
+}
+
+/** A day and time without the year, for lists: "Mar 03, 09:41 AM" / "03. März, 09:41". */
+export function formatShortDateTime(value: number | string, locale: string): string {
+  return formattedOr(value, (date) =>
+    dateTimeFormatter(locale, "day-time", {
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date),
+  );
+}
+
+/** Hours and minutes: "9:41 AM" / "09:41"; `seconds` adds the seconds. */
+export function formatClockTime(value: number | string, locale: string, seconds = false): string {
+  return formattedOr(value, (date) =>
+    dateTimeFormatter(locale, seconds ? "time-seconds" : "time", {
+      hour: "2-digit",
+      minute: "2-digit",
+      ...(seconds ? { second: "2-digit" as const } : {}),
+    }).format(date),
+  );
+}
+
+/** A count with the grouping of the person's language: "1,234" / "1.234". */
+export function formatCount(value: number, locale: string): string {
+  return value.toLocaleString(locale);
 }
 
 /**

@@ -29,7 +29,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatCount } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
@@ -170,10 +170,11 @@ function ActionDetails({
 const LONG_SERVER_QUESTION = 1_000;
 function ServerQuestion({ message }: { readonly message: string }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const label = t("chat.mcp.serverQuestion.label");
   const length =
     message.length > LONG_SERVER_QUESTION
-      ? ` · ${t("markdownEditor.characters", { count: message.length.toLocaleString() })}`
+      ? ` · ${t("markdownEditor.characters", { count: formatCount(message.length, locale) })}`
       : "";
   return (
     <div className={styles.cmpServerQuestion}>

@@ -1,5 +1,7 @@
 "use client";
 
+import { formatShortDateTime } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import {
   useEffect,
   useCallback,
@@ -37,21 +39,6 @@ interface ChatHistoryPanelProps {
 }
 
 type HistoryView = "active" | "deleted";
-
-// GEN-PERF-PANEL-001 — one shared formatter: constructing an Intl.DateTimeFormat builds
-// a locale collator each time, and this ran once PER ROW PER RENDER (every search
-// keystroke re-renders every visible row). Module-scope reuse is the documented Intl
-// pattern; the locale/options never change at runtime.
-const CHAT_HISTORY_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-function formatDate(ms: number): string {
-  return CHAT_HISTORY_DATE_FORMAT.format(new Date(ms));
-}
 
 function sourceCount(chat: Chat): number {
   return effectiveScopes(chat).length + effectiveLocalKnowledgeScopes(chat).length;
@@ -94,6 +81,7 @@ function createdChatMatchesCurrentProject(
 }
 
 export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): ReactNode {
+  const locale = useLocale();
   const tUi = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const t = useTranslate();
@@ -573,7 +561,7 @@ export function ChatHistoryPanel({ openChatWindow }: ChatHistoryPanelProps): Rea
                     >
                       <span className="chat-history-title">{chat.title}</span>
                       <span className="chat-history-meta">
-                        {formatDate(chat.updatedAt)} / {chat.selectedModel}
+                        {formatShortDateTime(chat.updatedAt, locale)} / {chat.selectedModel}
                         {sources > 0 ? ` / ${String(sources)} sources` : ""}
                       </span>
                     </button>
