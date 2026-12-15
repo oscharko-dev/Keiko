@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { validatePublishManifests } from "../check-publish-manifests.mjs";
 import {
+  missingPlatformRuntimePackageNames,
   pendingPlatformRuntimePackageNames,
   platformRuntimePackageNamesByPublication,
   requiredPlatformRuntimePackageNames,
@@ -224,6 +225,13 @@ describe("platform coding-runtime packages", () => {
 
     expect(names.required).toStrictEqual(["@oscharko-dev/keiko-coding-runtime-darwin-arm64"]);
     expect(names.pending).toStrictEqual(["@oscharko-dev/keiko-coding-runtime-linux-x64"]);
+    const compiled = [...names.required, ...names.pending];
+    expect(missingPlatformRuntimePackageNames(new Set(), compiled, names.pending)).toStrictEqual(
+      names.required,
+    );
+    expect(
+      missingPlatformRuntimePackageNames(new Set(names.required), compiled, names.pending),
+    ).toStrictEqual([]);
   });
 
   it("refuses a manifest that declares none of them", () => {
