@@ -271,6 +271,8 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     copy.fence();
     // Model a crash that leaves the synced manifest and loses the directory rename.
     renameSync(hiddenPredecessor(root), join(root, retainedSessionKey(TASK)));
+    // A prior checkout's stale guard must not compensate a marker written by another handoff.
+    expect(copy.fence).toThrow("retained-wake-manifest-changed");
 
     const reopened = createRetainedSessionStore({ root, now: () => NOW });
     expect(reopened.listTaskIds()).toEqual([]);
@@ -289,10 +291,13 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     });
     const original = manifest(f);
     const copy = wakeCopy(f);
-    const sync = vi.spyOn(fs, "fsyncSync").mockClear().mockImplementationOnce(() => {
-      expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
-      throw new Error("test manifest sync failure");
-    });
+    const sync = vi
+      .spyOn(fs, "fsyncSync")
+      .mockClear()
+      .mockImplementationOnce(() => {
+        expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
+        throw new Error("test manifest sync failure");
+      });
     try {
       expect(copy.fence).toThrow("test manifest sync failure");
       expect(sync).toHaveBeenCalledTimes(2);
