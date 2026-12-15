@@ -95,9 +95,9 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  inline-size: calc(100% / var(--viewer-reading-zoom));
-  block-size: calc(100% / var(--viewer-reading-zoom));
-  transform: scale(var(--viewer-reading-zoom));
+  inline-size: calc(100% / var(--viewer-reading-zoom, 1));
+  block-size: calc(100% / var(--viewer-reading-zoom, 1));
+  transform: scale(var(--viewer-reading-zoom, 1));
   transform-origin: 0 0;
 }
 
