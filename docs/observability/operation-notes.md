@@ -1305,8 +1305,10 @@ user-level files are read.
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
 record scheduled continuations (#4271, ADR-0137). The scheduler inspects retained tasks across all
 Workbenches and re-proves the task's workspace from its prior run. Controls resolve the task's
-owning run, and pending wake observations use the exact run that started the wake. The wake line
-records `started`, `waiting` (closed `wait`:
+owning run, and pending wake observations use the exact run whose first dispatch was accepted.
+A refused dispatch records `refused` with `start-failed`, counts as a missed start and leaves no
+pending retention wait.
+The wake line records `started`, `waiting` (closed `wait`:
 `run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
 slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
@@ -1327,10 +1329,10 @@ When a wake stops before handoff or a zero-row write confirms Keiko still holds 
 retention line records `skipped` with `wake-blocked` and keeps the original entry. If the lease
 write cannot confirm Keiko's hold or a release, it records `refused` with
 `wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
-keeps it ineligible after an interruption. An unconfirmed handoff leaves the fenced copy until
-a valid successor replaces it or the usual store retention rules remove it. After a confirmed
-release, disposal discards the retired copy even if it cannot retain the successor. A failed
-discard is recorded with `copy-failed`; store pruning retries it.
+keeps it ineligible after an interruption. After a confirmed release or an unconfirmed handoff,
+the fenced copy stays through settlement and successor publication. The store removes it once a
+published successor verifies or the usual retention rules remove it. If successor retention
+fails, its existing closed refusal or failure outcome describes that attempt.
 Lines of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
 

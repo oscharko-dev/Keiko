@@ -131,7 +131,6 @@ import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
 import type {
   CodingRuntimeRevertState,
   CodingRuntimeStagedRevertOutcome,
-  CodingRuntimeTurnOrigin,
 } from "./codingRuntimeRevert.js";
 import {
   narrowerMode,
@@ -5352,8 +5351,8 @@ export class CodingRuntimeOrchestrator {
   private startAbandoned: AbortSignal | undefined;
   private startAuthority: CodingRuntimeAdmissionAuthority | undefined;
   private pendingStartAdmission: PendingStartAdmission | undefined;
-  // Set only while a scheduled wake starts in the serial lane (`startScheduledWake`).
-  private startOrigin: CodingRuntimeTurnOrigin | undefined;
+  // The attempt holds its dispatch receipt only while the scheduled wake starts in the serial lane.
+  private scheduledWake: { admitted?: Extract<ScheduledWakeStart, { ok: true }> } | undefined;
   private pendingStartCleanup: { readonly runId: string; readonly release: () => void } | undefined;
   private shuttingDown = false;
   // The cause Keiko's own shutdown gives the cancellation of the live run it ends (U-31). A person's
@@ -5469,7 +5468,8 @@ export class CodingRuntimeOrchestrator {
       const start = this.scheduledWakeRequest(plan);
       if (start === undefined) return { ok: false, refusal: "invalid-intent" };
       const { request, workspace } = start;
-      this.startOrigin = "schedule-wake";
+      const attempt: NonNullable<typeof this.scheduledWake> = {};
+      this.scheduledWake = attempt;
       try {
         const result = await this.startFreshAgainstPredecessor(
           request,
@@ -5477,20 +5477,19 @@ export class CodingRuntimeOrchestrator {
           request.requestId,
           workspace,
         );
-        return this.scheduledWakeStarted(result);
+        return attempt.admitted ?? this.refusedScheduledWake(result);
       } finally {
-        this.startOrigin = undefined;
+        this.scheduledWake = undefined;
       }
     });
   }
 
   /**
-   * A wake whose retained session could not be continued never launched its runtime: its run failed
-   * before that. A session that cannot be continued reports the closed refusal so the schedule waits
-   * for the person; a copy that failed on a passing fault reports a missed start, so the schedule's
-   * backoff decides (`blockedWakeMayRetry`, #4698 review).
+   * Without an accepted dispatch the scheduler has no wake to track. An unrecoverable retained
+   * session refusal waits for the person; a transient copy fault or refused handoff counts as a
+   * missed start and lets the scheduler apply its backoff.
    */
-  private scheduledWakeStarted(result: CodingRuntimeStartResult): ScheduledWakeStart {
+  private refusedScheduledWake(result: CodingRuntimeStartResult): ScheduledWakeStart {
     const runId = result.ok ? result.snapshot.runId : result.runId;
     const runIdField = runId === undefined ? {} : { runId };
     const continuity =
@@ -5499,9 +5498,8 @@ export class CodingRuntimeOrchestrator {
       const refusal = blockedWakeMayRetry(continuity.reason) ? "start-failed" : "session-blocked";
       return { ok: false, refusal, ...runIdField };
     }
-    if (result.ok)
-      return { ok: true, runId: runId ?? "", mode: lastAllowedCodingRunMode(result.snapshot) };
-    return { ok: false, refusal: scheduledWakeRefusal(result.failureCode), ...runIdField };
+    const refusal = result.ok ? "start-failed" : scheduledWakeRefusal(result.failureCode);
+    return { ok: false, refusal, ...runIdField };
   }
 
   /**
@@ -6005,7 +6003,7 @@ export class CodingRuntimeOrchestrator {
     try {
       if (request.fork === undefined)
         this.deps.history?.begin(request, active, runId, {
-          scheduled: this.startOrigin === "schedule-wake",
+          scheduled: this.scheduledWake !== undefined,
         });
       const fork =
         request.fork === undefined
@@ -6041,7 +6039,7 @@ export class CodingRuntimeOrchestrator {
       continuity.declare(runId, {
         kind: "resume",
         taskId: request.conversationId,
-        ...(this.startOrigin === "schedule-wake" ? { scheduled: true as const } : {}),
+        ...(this.scheduledWake === undefined ? {} : { scheduled: true as const }),
       });
     }
   }
@@ -6387,7 +6385,6 @@ export class CodingRuntimeOrchestrator {
     if (!isExactRunRevision(runningInternal, runId, running.snapshot.revision)) {
       return this.transitionActive("recovery-required", "recovery-required");
     }
-    const origin = this.startOrigin;
     const initialContext = await this.initialTurnContext(request, active, runId, attachment);
     if (this.startupInterrupted(signal)) return this.interruptedStartResult(runId);
     const initialTurn = await this.operations.startInitialTurn({
@@ -6398,8 +6395,23 @@ export class CodingRuntimeOrchestrator {
       ...(initialContext === undefined ? {} : { initialContext }),
       ...agentField(request.agent),
       ...promptInputFields(request),
-      ...(origin === undefined ? {} : { origin }),
+      ...(this.scheduledWake === undefined ? {} : { origin: "schedule-wake" }),
     });
+    if (initialTurn === "accepted") return this.finishAcceptedInitialTurn(runningInternal, signal);
+    return this.startupInterrupted(signal)
+      ? this.interruptedStartResult(runId)
+      : this.settleRefusedInitialTurn(initialTurn, runId);
+  }
+
+  private async finishAcceptedInitialTurn(
+    running: CodingRuntimeSnapshot,
+    signal: AbortSignal,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const { runId } = running;
+    const wake = this.scheduledWake;
+    if (wake !== undefined) {
+      wake.admitted = { ok: true, runId, mode: lastAllowedCodingRunMode(running) };
+    }
     if (this.startupInterrupted(signal)) return this.interruptedStartResult(runId);
     // Every OTHER guarded mutation (follow-up dispatch, question answer/reject) advances the live
     // revision in the SAME call that commits its production-guard reservation
@@ -6415,8 +6427,7 @@ export class CodingRuntimeOrchestrator {
     // authority-resolution-failed, from the moment the initial turn was accepted onward (epic
     // #3384). Advancing here restores the same one-bump-per-accepted-dispatch invariant every
     // other guarded mutation already provides.
-    if (initialTurn === "accepted") return this.advanceRevision(runningInternal, "task-submitted");
-    return this.settleRefusedInitialTurn(initialTurn, runId);
+    return this.advanceRevision(running, "task-submitted");
   }
 
   // The first dispatch was not accepted and its run was stopped (or could not be): a runtime
@@ -6446,9 +6457,9 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     attachment: CodingRuntimeIssueAttachment | undefined,
   ): Promise<CodingRuntimeInitialContext | undefined> {
-    return this.startOrigin === "schedule-wake"
-      ? Promise.resolve(undefined)
-      : this.initialContextFor(request, active, runId, attachment);
+    return this.scheduledWake === undefined
+      ? this.initialContextFor(request, active, runId, attachment)
+      : Promise.resolve(undefined);
   }
 
   private async initialContextFor(

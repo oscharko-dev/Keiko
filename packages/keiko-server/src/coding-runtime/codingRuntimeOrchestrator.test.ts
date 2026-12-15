@@ -13810,6 +13810,47 @@ describe("native session continuity requested by a start", () => {
       expect(w.spies.initialContext).not.toHaveBeenCalled();
     });
 
+    it("reports a missed start when the resumed runtime refuses the wake handoff", async () => {
+      const w = world();
+      const host = w.f.orchestrator.scheduledWakeHost();
+      runtimeSettles(w, { kind: "resumed" });
+      w.f.taskDispatcher.dispatch.mockResolvedValueOnce({ ok: false });
+
+      const started = await host.start(plan("supervised-coding"));
+
+      expect(w.continuity.outcome("run-2")).toEqual({ kind: "resumed" });
+      expect(firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls)).toMatchObject({
+        runId: "run-2",
+        origin: "schedule-wake",
+      });
+      expect(w.f.orchestrator.getSnapshot("run-2")).toMatchObject({ state: "failed" });
+      expect(started).toEqual({ ok: false, refusal: "start-failed", runId: "run-2" });
+      expect(host.blocked()).toBeUndefined();
+    });
+
+    it("tracks an accepted wake handoff when Stop settles its snapshot during dispatch", async () => {
+      const w = world();
+      const entered = deferred<undefined>();
+      const admitted = deferred<Awaited<ReturnType<typeof w.f.taskDispatcher.dispatch>>>();
+      runtimeSettles(w, { kind: "resumed" });
+      w.f.taskDispatcher.dispatch.mockImplementationOnce(() => {
+        entered.resolve(undefined);
+        return admitted.promise;
+      });
+
+      const started = w.f.orchestrator.scheduledWakeHost().start(plan("supervised-coding"));
+      await entered.promise;
+      const stopped = await w.f.orchestrator.stop("run-2", { requestId: "run-2" });
+      admitted.resolve({ ok: true, completion: Promise.resolve("cancelled") });
+
+      expect(stopped).toMatchObject({ ok: true, snapshot: { state: "cancelled" } });
+      await expect(started).resolves.toEqual({
+        ok: true,
+        runId: "run-2",
+        mode: "supervised-coding",
+      });
+    });
+
     // #4698 lab audit: a Resume that narrowed the latest run bounds its wake after a restart.
     it("never wakes broader than the mode the latest run was last allowed", async () => {
       const w = world();
