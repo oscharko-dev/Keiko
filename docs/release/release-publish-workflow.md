@@ -586,12 +586,17 @@ publishes only reviewed bytes.
    checkout qualified, signed and packed it; every target of one version shares one provenance and
    one shipping commit. Only a change merged to `dev` extends this file. The publisher refuses a
    tarball whose verified receipt names another OpenCode than its pin or another provenance than
-   its entry. A signed version is verified by its shipping build: the workflow checks
-   `shippingCommit` out beside `dev` (`git worktree`, `npm ci --ignore-scripts`,
-   `npm run build:packages`) and passes `--shipping-root`; the publisher requires that checkout to
-   be exactly that commit, unmodified and an ancestor of `dev`, runs that build's verifier, and
-   still refuses a signing key that `dev` no longer trusts. Locally, `--verify-only <version>
-<asset-dir> --shipping-root <dir>` runs the same checks.
+   its entry. A signed version is verified by its shipping build, and only in the workflow's
+   `verify` job, which holds no OIDC token: it checks `shippingCommit` out beside `dev`
+   (`git worktree`, `npm ci --ignore-scripts`, `npm run build:packages`) and runs
+   `--verify-only … --shipping-root <dir> --evidence-out <file>`; the publisher requires that
+   checkout to be exactly that commit, unmodified and an ancestor of `dev`, runs that build's
+   verifier, and writes body-free evidence (per target the pinned tarball SHA-256 and the judged
+   receipt's SHA-256). The `publish` job, the only one with OIDC, imports no shipping code: it
+   downloads the tarballs again and publishes with `--evidence <file>` only when each tarball is
+   the pinned one, each receipt is the one the verify job judged, and the receipt's signing key is
+   one `dev` still trusts. Locally, `--verify-only <version> <asset-dir> --shipping-root <dir>`
+   runs the same checks.
 2. Attach the bytes. Create the GitHub prerelease `coding-runtime-<version>` (never marked latest)
    and upload the tarball of every target of the version and its receipt, each receipt renamed to
    `<tarball without .tgz>.receipt.json` (the name the publisher's `receiptAssetName` resolves).

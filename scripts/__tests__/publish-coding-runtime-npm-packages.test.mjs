@@ -336,6 +336,113 @@ describe("coding-runtime package publisher", () => {
     expect(printed).toEqual([SHIPPING]);
   });
 
+  // #4698 review: the shipping build never runs where the publish privilege is. The unprivileged
+  // verify run writes body-free evidence; the OIDC publish admits a signed version on that evidence,
+  // the pinned bytes and this checkout's key policy, and imports no shipping code.
+  it("publishes a signed version on the verify run's evidence without running its shipping build", async () => {
+    const assetDir = scratch();
+    const signed = { provenance: "signed", shippingCommit: SHIPPING };
+    const arm64 = { ...pinned(assetDir, "macos-arm64", Buffer.from("arm64")), ...signed };
+    const receiptPath = join(assetDir, receiptAssetName(arm64.tarball));
+    writeFileSync(
+      receiptPath,
+      `${JSON.stringify({ opencode: { version: OPENCODE }, signedApproval: { keyId: "k" } })}\n`,
+    );
+    const root = reviewedRoot({ "macos-arm64": arm64 });
+    const build = {
+      verifyCodingRuntimeNpmCandidate: vi.fn(() => Promise.resolve()),
+      loadRuntimeApproval: vi.fn(() => Promise.resolve({ helperSourceCommit: HELPER_COMMIT })),
+    };
+    const gitAnswer = (_cwd, args) =>
+      args[0] === "rev-parse" ? { status: 0, stdout: SHIPPING } : { status: 0, stdout: "" };
+    const evidencePath = join(scratch(), "evidence.json");
+    const write = { log: vi.fn(), error: vi.fn() };
+    await expect(
+      main(
+        [
+          "--verify-only",
+          VERSION,
+          assetDir,
+          "--shipping-root",
+          "/ship",
+          "--evidence-out",
+          evidencePath,
+        ],
+        {
+          root,
+          env: {},
+          write,
+          deps: {
+            git: () => 0,
+            run: vi.fn(),
+            gitAnswer,
+            importBuild: () => Promise.resolve(build),
+            trustedKeyIds: ["k"],
+          },
+        },
+      ),
+    ).resolves.toBe(0);
+    const evidence = JSON.parse(readFileSync(evidencePath, "utf8"));
+    expect(evidence).toEqual({
+      version: VERSION,
+      shippingCommit: SHIPPING,
+      targets: [
+        {
+          target: "macos-arm64",
+          sha256: arm64.sha256,
+          receiptSha256: createHash("sha256").update(readFileSync(receiptPath)).digest("hex"),
+        },
+      ],
+    });
+
+    const importBuild = vi.fn();
+    const npm = vi.fn((args) => {
+      if (args[0] === "publish") return "";
+      if (npm.mock.calls.some(([call]) => call[0] === "publish")) {
+        return JSON.stringify(arm64.integrity);
+      }
+      throw notFound();
+    });
+    const publishDeps = { npm, log: vi.fn(), importBuild, trustedKeyIds: ["k"] };
+    await expect(
+      main([VERSION, assetDir, "--evidence", evidencePath], {
+        root,
+        env: OIDC,
+        write,
+        deps: publishDeps,
+      }),
+    ).resolves.toBe(0);
+    expect(importBuild).not.toHaveBeenCalled();
+    expect(npm).toHaveBeenCalledWith(expect.arrayContaining(["publish"]));
+
+    // Each binding refuses before npm is asked anything.
+    const refused = vi.fn();
+    const attempt = (override, deps = {}) =>
+      publishCodingRuntimePackages({
+        root,
+        version: VERSION,
+        assetDir,
+        evidence: override,
+        env: OIDC,
+        deps: { npm: refused, log: vi.fn(), importBuild, trustedKeyIds: ["k"], ...deps },
+      });
+    await expect(attempt(undefined)).rejects.toThrow("does not describe this version");
+    await expect(attempt({ ...evidence, version: "9.9.9" })).rejects.toThrow(
+      "does not describe this version",
+    );
+    await expect(attempt({ ...evidence, shippingCommit: "c".repeat(40) })).rejects.toThrow(
+      "does not describe this version",
+    );
+    await expect(
+      attempt({ ...evidence, targets: [{ ...evidence.targets[0], receiptSha256: "0" }] }),
+    ).rejects.toThrow("the verify run judged");
+    await expect(attempt(evidence, { trustedKeyIds: [] })).rejects.toThrow("does not trust");
+    writeFileSync(join(assetDir, arm64.tarball), "swapped");
+    await expect(attempt(evidence)).rejects.toThrow("is not pinned");
+    expect(refused).not.toHaveBeenCalled();
+    expect(importBuild).not.toHaveBeenCalled();
+  });
+
   it("answers what npm holds, nothing for an unpublished version, and fails on anything else", () => {
     expect(registryIntegrity("pkg", VERSION, () => '"sha512-held"')).toBe("sha512-held");
     expect(
@@ -561,6 +668,10 @@ describe("coding-runtime publisher command line", () => {
       ["1.1.4", "dir", "--shipping-root"],
       ["1.1.4", "dir", "--other", "x"],
       ["1.1.4", "dir", "--shipping-root", "x", "y"],
+      // The publish run takes no shipping build; the verify run takes no evidence to publish on.
+      ["1.1.4", "dir", "--shipping-root", "x"],
+      ["--verify-only", "1.1.4", "dir", "--evidence", "x"],
+      ["1.1.4", "dir", "--evidence", "x", "--evidence", "y"],
       ["--shipping-commit"],
       ["--shipping-commit", "1.1.4", "x"],
     ];

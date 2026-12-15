@@ -20,9 +20,22 @@
 // later pin by then; its admission would refuse a package qualified for the release installations
 // run. The authority stays here: the register, the OIDC publish and the key withdrawal policy, so a
 // key this checkout no longer trusts refuses the publication even where the shipping build trusts it.
+//
+// The shipping build never runs where the publish privilege is (#4698 review): `--verify-only`
+// verifies a signed version under it in a job without OIDC and writes body-free evidence
+// (`--evidence-out`): per target the pinned tarball digest and the digest of the receipt its
+// verifier judged. The publish run takes that evidence (`--evidence`), imports no shipping code, and
+// binds it to the exact pinned bytes it uploads and to this checkout's key withdrawal policy.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -187,6 +200,69 @@ export async function packingBuild({ root, entries, shippingRoot, deps = {} }) {
   return (deps.importBuild ?? ((url) => import(url.href)))(builder);
 }
 
+function sha256File(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/**
+ * The body-free evidence of a verify run: per target the pinned tarball digest and the digest of
+ * the receipt the packing build's verifier judged beside it.
+ */
+export function verificationEvidence(version, entries, assetDir) {
+  return {
+    version,
+    shippingCommit: shippingCommitOf(entries) ?? null,
+    targets: entries.map((entry) => ({
+      target: entry.target,
+      sha256: entry.sha256,
+      receiptSha256: sha256File(join(assetDir, receiptAssetName(entry.tarball))),
+    })),
+  };
+}
+
+/**
+ * Admits a signed version for publication without running its shipping build: the evidence of the
+ * unprivileged verify run must name this version, its shipping commit and every target in order;
+ * each downloaded tarball must be the pinned one and its receipt the one that run judged, and the
+ * receipt must say what the reviewed entry says, under this checkout's trusted keys.
+ */
+export function admitVerifiedSignedRuntime({
+  version,
+  entries,
+  assetDir,
+  evidence,
+  trustedKeyIds,
+}) {
+  const targets = evidence?.targets;
+  if (
+    evidence?.version !== version ||
+    evidence.shippingCommit !== shippingCommitOf(entries) ||
+    !Array.isArray(targets) ||
+    targets.length !== entries.length
+  ) {
+    throw new Error("the verification evidence does not describe this version");
+  }
+  return entries.map((entry, index) => {
+    const proof = targets[index];
+    const tarballPath = join(assetDir, entry.tarball);
+    const facts = fileFacts(tarballPath);
+    for (const key of ["sizeBytes", "sha256", "integrity"]) {
+      if (facts[key] !== entry[key])
+        throw new Error(`${entry.target} tarball ${key} is not pinned`);
+    }
+    const receiptPath = join(assetDir, receiptAssetName(entry.tarball));
+    if (
+      proof?.target !== entry.target ||
+      proof.sha256 !== entry.sha256 ||
+      proof.receiptSha256 !== sha256File(receiptPath)
+    ) {
+      throw new Error(`${entry.target} is not the tarball and receipt the verify run judged`);
+    }
+    assertReceiptMatchesEntry(entry, readFileSync(receiptPath, "utf8"), { trustedKeyIds });
+    return tarballPath;
+  });
+}
+
 /** The ids of the runtime approval keys this checkout trusts (its key withdrawal policy). */
 async function trustedRuntimeKeyIds(root) {
   const trust = await import(
@@ -274,23 +350,44 @@ export async function verifyCodingRuntimePackages({
   return { entries, tarballs };
 }
 
+/**
+ * The targets a publish run may upload: a compiled version verified here with this checkout's own
+ * verifier, a signed version admitted on the verify run's evidence, never by its shipping build.
+ */
+async function admittedForPublication({ root, version, assetDir, evidence, deps }) {
+  const document = JSON.parse(readFileSync(join(root, CODING_RUNTIME_RELEASES_FILE), "utf8"));
+  const entries = reviewedRelease(document, version);
+  if (shippingCommitOf(entries) === undefined) {
+    return verifyCodingRuntimePackages({ root, version, assetDir, deps });
+  }
+  const trustedKeyIds = deps.trustedKeyIds ?? (await trustedRuntimeKeyIds(root));
+  const tarballs = admitVerifiedSignedRuntime({
+    version,
+    entries,
+    assetDir,
+    evidence,
+    trustedKeyIds,
+  });
+  return { entries, tarballs };
+}
+
 /** Verifies every target first; publishes nothing unless all of them pass. */
 export async function publishCodingRuntimePackages({
   root,
   version,
   assetDir,
-  shippingRoot,
+  evidence,
   env,
   deps = {},
 }) {
   if (!oidcTrustedPublishingAvailable(env)) {
     throw new Error("coding runtime packages publish only through GitHub Actions OIDC");
   }
-  const { entries, tarballs } = await verifyCodingRuntimePackages({
+  const { entries, tarballs } = await admittedForPublication({
     root,
     version,
     assetDir,
-    shippingRoot,
+    evidence,
     deps,
   });
   const publishDeps = { npm: npmRunner(env), log: console.log, ...deps };
@@ -302,8 +399,8 @@ export async function publishCodingRuntimePackages({
 }
 
 const USAGE =
-  "usage: publish-coding-runtime-npm-packages.mjs <version> <asset-dir> [--shipping-root <dir>]\n" +
-  "       publish-coding-runtime-npm-packages.mjs --verify-only <version> <asset-dir> [--shipping-root <dir>]\n" +
+  "usage: publish-coding-runtime-npm-packages.mjs <version> <asset-dir> [--evidence <file>]\n" +
+  "       publish-coding-runtime-npm-packages.mjs --verify-only <version> <asset-dir> [--shipping-root <dir>] [--evidence-out <file>]\n" +
   "       publish-coding-runtime-npm-packages.mjs --shipping-commit <version>";
 
 /**
@@ -321,21 +418,34 @@ export async function main(
     return 2;
   }
   if (parsed.mode === "shipping-commit") return printShippingCommit(root, parsed.version, write);
-  const { version, assetDir, shippingRoot } = parsed;
-  if (parsed.mode === "publish") {
-    await publishCodingRuntimePackages({ root, version, assetDir, shippingRoot, env, deps });
-    return 0;
-  }
+  if (parsed.mode === "publish") return publishFromCommandLine(parsed, { root, env, deps });
+  return verifyFromCommandLine(parsed, { root, deps, write });
+}
+
+async function publishFromCommandLine({ version, assetDir, flags }, { root, env, deps }) {
+  const evidence =
+    flags.evidence === undefined ? undefined : JSON.parse(readFileSync(flags.evidence, "utf8"));
+  await publishCodingRuntimePackages({ root, version, assetDir, evidence, env, deps });
+  return 0;
+}
+
+async function verifyFromCommandLine({ version, assetDir, flags }, { root, deps, write }) {
   const { entries, tarballs } = await verifyCodingRuntimePackages({
     root,
     version,
     assetDir,
-    shippingRoot,
+    shippingRoot: flags.shippingRoot,
     deps,
   });
   for (const [index, entry] of entries.entries()) {
     write.log(
       `coding-runtime-verify-only: OK ${entry.name}@${version} ${entry.sha256} ${tarballs[index]}`,
+    );
+  }
+  if (flags.evidenceOut !== undefined) {
+    writeFileSync(
+      flags.evidenceOut,
+      `${JSON.stringify(verificationEvidence(version, entries, assetDir))}\n`,
     );
   }
   return 0;
@@ -348,11 +458,21 @@ function printShippingCommit(root, version, write) {
   return 0;
 }
 
-/** `[--shipping-root <dir>]` after the positional arguments: its value, or false when malformed. */
-function shippingRootFlag(flag, value, extra) {
-  if (extra.length > 0) return false;
-  if (flag === undefined) return undefined;
-  return flag === "--shipping-root" && value !== undefined ? value : false;
+const MODE_FLAGS = {
+  publish: { "--evidence": "evidence" },
+  "verify-only": { "--shipping-root": "shippingRoot", "--evidence-out": "evidenceOut" },
+};
+
+/** The `--flag <value>` pairs a mode admits, each at most once, or undefined when malformed. */
+function modeFlags(mode, rest) {
+  const flags = {};
+  if (rest.length % 2 !== 0) return undefined;
+  for (let index = 0; index < rest.length; index += 2) {
+    const key = MODE_FLAGS[mode][rest[index]];
+    if (key === undefined || key in flags) return undefined;
+    flags[key] = rest[index + 1];
+  }
+  return flags;
 }
 
 /** The parsed arguments of one of the three forms in USAGE, or undefined. */
@@ -360,12 +480,11 @@ function parsePublisherArguments(argv) {
   if (argv[0] === "--shipping-commit") {
     return argv.length === 2 ? { mode: "shipping-commit", version: argv[1] } : undefined;
   }
-  const verifyOnly = argv[0] === "--verify-only";
-  const rest = verifyOnly ? argv.slice(1) : argv;
-  const [version, assetDir, flag, value, ...extra] = rest;
-  const shippingRoot = shippingRootFlag(flag, value, extra);
-  if (version === undefined || assetDir === undefined || shippingRoot === false) return undefined;
-  return { mode: verifyOnly ? "verify-only" : "publish", version, assetDir, shippingRoot };
+  const mode = argv[0] === "--verify-only" ? "verify-only" : "publish";
+  const [version, assetDir, ...rest] = mode === "verify-only" ? argv.slice(1) : argv;
+  const flags = modeFlags(mode, rest);
+  if (version === undefined || assetDir === undefined || flags === undefined) return undefined;
+  return { mode, version, assetDir, flags };
 }
 
 if (isMainModule(import.meta.url)) {
