@@ -591,16 +591,44 @@ interface RuntimeMutation {
   readonly abandoned: AbortSignal | undefined;
 }
 
-function refuseLostAdmission(
-  { ctx, deps, runId, operationName }: RuntimeMutation,
-  abandoned: boolean,
-): RouteResult {
-  const reason = abandoned ? "start-abandoned" : "authority-resolution-failed";
+function refuseLostAdmission({
+  ctx,
+  deps,
+  runId,
+  operationName,
+  abandoned,
+}: RuntimeMutation): RouteResult {
+  const startAbandoned =
+    abandoned?.aborted === true && (operationName === "start" || operationName === "retry");
+  const reason = startAbandoned ? "start-abandoned" : "authority-resolution-failed";
   logMutationRefusal(deps, ctx, operationName, undefined, reason);
   if (runId !== undefined) return notFound(ctx.correlationId);
   return failureResult(
-    abandoned ? "runtime-unavailable" : "authority-resolution-failed",
+    startAbandoned ? "runtime-unavailable" : "authority-resolution-failed",
     ctx.correlationId,
+  );
+}
+
+function isPauseControl(operation: RuntimeMutationOperationName): boolean {
+  return operation === "pause" || operation === "resume";
+}
+
+function runtimeMutationResult(
+  input: RuntimeMutation,
+  operations: CodingRunOperations,
+  result: CodingRuntimeStartResult,
+): RouteResult {
+  const { ctx, deps, runId, operationName } = input;
+  if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
+  if (result.controlAdmissionLost === true) return refuseLostAdmission(input);
+  // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
+  logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
+  return failureResult(
+    result.failureCode,
+    ctx.correlationId,
+    result.issueBindingFailure,
+    result.modelRefusalReason,
+    result.widenedSelectionField,
   );
 }
 
@@ -611,29 +639,21 @@ async function mutateReadBody(
 ): Promise<RouteResult> {
   const { ctx, deps, runId, operationName, invoke, abandoned } = input;
   const { correlationId } = ctx;
-  if (body === undefined) {
-    logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
-    return failureResult("invalid-intent", correlationId);
-  }
+  // A control's malformed body must not reveal that the run was found for a now-unpaired caller.
+  const admissionSignal =
+    body === undefined && !isPauseControl(operationName) ? undefined : abandoned;
   const admission =
-    abandoned === undefined
+    admissionSignal === undefined
       ? undefined
-      : beginAppSessionAdmission(deps, ctx.req, abandoned, correlationId);
-  if (abandoned !== undefined && admission === undefined)
-    return refuseLostAdmission(input, abandoned.aborted);
+      : beginAppSessionAdmission(deps, ctx.req, admissionSignal, correlationId);
+  if (admissionSignal !== undefined && admission === undefined) return refuseLostAdmission(input);
   try {
+    if (body === undefined) {
+      logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
+      return failureResult("invalid-intent", correlationId);
+    }
     const result = await invoke(operations, body, correlationId, admission?.authority);
-    if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
-    if (result.sessionAdmissionLost === true) return refuseLostAdmission(input, false);
-    // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
-    logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
-    return failureResult(
-      result.failureCode,
-      correlationId,
-      result.issueBindingFailure,
-      result.modelRefusalReason,
-      result.widenedSelectionField,
-    );
+    return runtimeMutationResult(input, operations, result);
   } finally {
     // Transfer inactivity protection to a successful run before dropping the request's lease.
     admission?.release();
@@ -896,23 +916,21 @@ function runMutationRoute(
     body: unknown,
     correlationId?: string,
     authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
   ) => ReturnType<CodingRunOperations["start"]>,
   concealment?: MutationConcealment,
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return (ctx, deps): Promise<RouteResult> => {
     const runId = ctx.params.runId;
     if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
-    const abandoned =
-      operationName === "pause" || operationName === "resume"
-        ? clientAbandonSignal(ctx)
-        : undefined;
+    const abandoned = isPauseControl(operationName) ? clientAbandonSignal(ctx) : undefined;
     return mutation(
       ctx,
       deps,
       runId,
       operationName,
       (runtime, body, correlationId, authority) =>
-        invoke(runtime, runId, body, correlationId, authority),
+        invoke(runtime, runId, body, correlationId, authority, abandoned),
       concealment,
       abandoned,
     );
@@ -956,12 +974,14 @@ export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
 
 export const handleCodingRuntimePause = runMutationRoute(
   "pause",
-  (runtime, runId, body, _correlationId, authority) => runtime.pause(runId, body, authority),
+  (runtime, runId, body, _correlationId, authority, abandoned) =>
+    runtime.pause(runId, body, authority, abandoned),
 );
 
 export const handleCodingRuntimeResume = runMutationRoute(
   "resume",
-  (runtime, runId, body, _correlationId, authority) => runtime.resume(runId, body, authority),
+  (runtime, runId, body, _correlationId, authority, abandoned) =>
+    runtime.resume(runId, body, authority, abandoned),
 );
 
 // Revoking the #2387 internet research grant drops it for the parent run and every child in one

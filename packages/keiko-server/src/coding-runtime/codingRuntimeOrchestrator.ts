@@ -3384,8 +3384,9 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     input: unknown,
     authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    return this.admitPauseControl(authority, () => {
+    return this.admitPauseControl(authority, abandoned, () => {
       const current = this.current();
       const parsed = parseCodingWorkbenchRuntimeStopRequest(input);
       if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "running")) {
@@ -3410,20 +3411,22 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     input: unknown,
     authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    return this.admitPauseControl(authority, () => this.resumeCurrent(runId, input));
+    return this.admitPauseControl(authority, abandoned, () => this.resumeCurrent(runId, input));
   }
 
   private admitPauseControl(
     authority: CodingRuntimeAdmissionAuthority | undefined,
+    abandoned: AbortSignal | undefined,
     apply: () => CodingRuntimeOrchestratorResult | Promise<CodingRuntimeOrchestratorResult>,
   ): Promise<CodingRuntimeOrchestratorResult> {
     return this.serial(async () => {
-      if (authority?.isCurrent() === false) {
+      if (abandoned?.aborted === true || authority?.isCurrent() === false) {
         return {
           ok: false,
           failureCode: "authority-resolution-failed",
-          sessionAdmissionLost: true,
+          controlAdmissionLost: true,
         };
       }
       return apply();

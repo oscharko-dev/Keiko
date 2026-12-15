@@ -43,6 +43,7 @@ type PauseControlMutation = (
   runId: string,
   input: unknown,
   authority?: CodingRuntimeAdmissionAuthority,
+  abandoned?: AbortSignal,
 ) => Promise<CodingRuntimeOrchestratorResult>;
 
 /** Workbench operations shared by a local runtime and a host reached over a transport. */

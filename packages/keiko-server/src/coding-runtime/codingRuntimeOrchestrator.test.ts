@@ -7888,7 +7888,7 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
       expect(await pending).toEqual({
         ok: false,
         failureCode: "authority-resolution-failed",
-        sessionAdmissionLost: true,
+        controlAdmissionLost: true,
       });
       expect(f.orchestrator.status()).toEqual(before);
       expect(f.manager[operation]).not.toHaveBeenCalled();
@@ -7901,6 +7901,29 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
       });
       expect(successfulSnapshot(admitted).state).toBe(operation === "pause" ? "paused" : "running");
       expect(f.manager[operation]).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["pause", "resume"] as const)(
+    "drops a queued %s after its client disconnects with the paired proof still current",
+    async (operation) => {
+      const f = await runningFixture();
+      const body = { requestId: "run-1" };
+      if (operation === "resume") await f.orchestrator.pause("run-1", body);
+      f.manager[operation].mockClear();
+      const before = f.orchestrator.status();
+      const request = new AbortController();
+      const session = new AbortController();
+      const proof = { signal: session.signal, isCurrent: () => true };
+
+      const pending = f.orchestrator[operation]("run-1", body, proof, request.signal);
+      request.abort();
+      expect(await pending).toMatchObject({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+      });
+      expect(f.orchestrator.status()).toEqual(before);
+      expect(f.manager[operation]).not.toHaveBeenCalled();
     },
   );
 

@@ -2605,7 +2605,7 @@ describe("coding runtime routes", () => {
         const refusal = {
           ok: false,
           failureCode: "authority-resolution-failed",
-          sessionAdmissionLost: true,
+          controlAdmissionLost: true,
         } as const;
         return Promise.resolve(refusal);
       });
@@ -2615,7 +2615,7 @@ describe("coding runtime routes", () => {
         context("{}", { runId: "run-1" }, route, session.cookie, correlationId),
         deps,
       );
-      expect(control).toHaveBeenCalledExactlyOnceWith("run-1", {}, proof);
+      expect(control).toHaveBeenCalledExactlyOnceWith("run-1", {}, proof, expect.any(AbortSignal));
       expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
         expect.objectContaining({
           correlationId,
@@ -2633,6 +2633,89 @@ describe("coding runtime routes", () => {
       );
     },
   );
+
+  describe.each([
+    ["pause", handleCodingRuntimePause],
+    ["resume", handleCodingRuntimeResume],
+  ] as const)("%s paired admission", (operation, handler) => {
+    it("conceals the run when the proof is unavailable after reading a malformed body", async () => {
+      const session = pairedAppSession();
+      const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
+      const deps = runtime({ codingAppSessionChannel: channel });
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const result = await handler(
+        context("malformed", { runId: "run-1" }, route, session.cookie),
+        deps,
+      );
+      expect(channel.observeAdmissionAuthority).toHaveBeenCalledOnce();
+      expect(result).toEqual(await handler(context("malformed", { runId: "run-1" }, route), deps));
+      expect(
+        await handler(
+          context("malformed", { runId: "run-1" }, route, session.cookie),
+          runtime({ codingAppSessionChannel: session.channel }),
+        ),
+      ).toMatchObject({ status: 400 });
+    });
+
+    it("records the control refusal when the client disconnects before admission", async () => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      const pending = handler(ctx, deps);
+      ctx.res.destroy();
+      expect(await pending).toMatchObject({ status: 404 });
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          errorKind: "authority-denied",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            reason: "authority-resolution-failed",
+          },
+        }),
+      ]);
+    });
+
+    it("forwards the client disconnect signal to the queued control", async () => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (actor === undefined) throw new Error("Missing test actor");
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      vi.spyOn(actor, operation).mockImplementation(
+        (_runId, _body, _proof, abandoned?: AbortSignal) => {
+          ctx.res.destroy();
+          const result =
+            abandoned?.aborted === true
+              ? ({
+                  ok: false,
+                  failureCode: "authority-resolution-failed",
+                  controlAdmissionLost: true,
+                } as const)
+              : ({ ok: true, snapshot } as const);
+          return Promise.resolve(result);
+        },
+      );
+      expect(await handler(ctx, deps)).toMatchObject({ status: 404 });
+      expect(
+        records.filter((event) => event.op === "coding-app-session.operation.state"),
+      ).toMatchObject([
+        { extra: { surface: "coding-run-admission", phase: "acquired" } },
+        { extra: { surface: "coding-run-admission", phase: "released", releaseReason: "aborted" } },
+      ]);
+    });
+  });
 
   it("detaches the SSE subscriber exactly once when the response closes", () => {
     const ctx = context("", { runId: "run-1" });
