@@ -52,6 +52,7 @@ import {
   ownedStdioLaunch,
   isNativeMcpLocalAbsolutePath,
   type McpNativeStdioOwner,
+  type OwnedStdioLaunch,
 } from "./owned-stdio.js";
 
 export type ExternalMcpTransportOptions =
@@ -146,6 +147,7 @@ function transportFor(
   options: ExternalMcpTransportOptions,
   contexts: AsyncLocalStorage<ManagedMcpInvocationContext>,
   callSignals: AsyncLocalStorage<AbortSignal>,
+  stdio: OwnedStdioLaunch | undefined,
 ): Transport {
   if (options.kind === "remote") {
     if (!URL.canParse(options.url)) throw new ManagedMcpError("not-admitted");
@@ -173,18 +175,27 @@ function transportFor(
       },
     });
   }
-  if (!admittedLocalPath(options.command[0]) || !admittedLocalPath(options.cwd))
-    throw new ManagedMcpError("not-admitted");
+  if (stdio === undefined) throw new ManagedMcpError("not-admitted");
   return new StdioClientTransport({
-    ...ownedStdioLaunch(
-      options.command,
-      mcpStdioEnvironment(options),
-      options.cwd,
-      options.nativeOwner,
-    ),
+    command: stdio.command,
+    args: stdio.args,
+    env: stdio.env,
     cwd: options.cwd,
     stderr: "ignore",
     maxBufferSize: STDIO_FRAME_MAX_BYTES,
+  });
+}
+
+function stdioLaunchFor({
+  transport,
+  correlationId,
+}: ExternalMcpClientOptions): OwnedStdioLaunch | undefined {
+  if (transport.kind !== "local") return undefined;
+  if (!admittedLocalPath(transport.command[0]) || !admittedLocalPath(transport.cwd))
+    throw new ManagedMcpError("not-admitted");
+  return ownedStdioLaunch(transport.command, mcpStdioEnvironment(transport), transport.cwd, {
+    nativeOwner: transport.nativeOwner,
+    correlationId,
   });
 }
 
@@ -428,12 +439,19 @@ class ExternalClient implements ExternalMcpConnection {
   #inflight = 0;
   readonly #drainWaiters: (() => void)[] = [];
   #closing: Promise<void> | undefined;
+  #sdkConnect: Promise<void> | undefined;
+  #ownerRelease: Promise<void> | undefined;
+  readonly #releaseOwner: OwnedStdioLaunch["releaseOwner"];
   #metadataTail: Promise<void> = Promise.resolve();
   readonly #abort = (): void => {
     void this.close().catch(() => undefined);
   };
-  constructor(private readonly options: ExternalMcpClientOptions) {
-    this.#transport = transportFor(options.transport, this.#contexts, this.#callSignals);
+  constructor(
+    private readonly options: ExternalMcpClientOptions,
+    stdio: OwnedStdioLaunch | undefined,
+  ) {
+    this.#releaseOwner = stdio?.releaseOwner;
+    this.#transport = transportFor(options.transport, this.#contexts, this.#callSignals, stdio);
     this.#allowed = options.allowedTools === undefined ? undefined : new Set(options.allowedTools);
     installExternalMetadataAdmission(
       this.#transport,
@@ -456,6 +474,7 @@ class ExternalClient implements ExternalMcpConnection {
     this.#client.onclose = (): void => {
       this.#closed = true;
       this.#abortAll(new ManagedMcpError("closed"));
+      void this.#discardStdioOwner().catch(() => undefined);
     };
     this.#client.setNotificationHandler("notifications/tools/list_changed", () => {
       this.#retire();
@@ -587,10 +606,11 @@ class ExternalClient implements ExternalMcpConnection {
     const signal = this.attemptSignal;
     // The SDK can miss an abort that lands before its first request is dispatched (it then sends
     // into a transport that is already closing); the wait itself must still end with the abort.
-    await abortable(
-      this.#client.connect(this.#transport, { signal, timeout: CONNECT_TIMEOUT_MS }),
+    this.#sdkConnect = this.#client.connect(this.#transport, {
       signal,
-    );
+      timeout: CONNECT_TIMEOUT_MS,
+    });
+    await abortable(this.#sdkConnect, signal);
     const remainingMs = Math.max(1, CONNECT_TIMEOUT_MS - (Date.now() - startedAt));
     this.#connected = true;
     const listed = await abortable(this.#listWithin(signal, remainingMs), signal);
@@ -822,19 +842,32 @@ class ExternalClient implements ExternalMcpConnection {
     this.options.signal.removeEventListener("abort", this.#abort);
     await this.disconnect();
   }
+  #discardStdioOwner(): Promise<void> {
+    const release = this.#releaseOwner;
+    if (release === undefined) return Promise.resolve();
+    // Cancellation can settle our wait before the SDK has reaped its stdio version-probe sibling.
+    // Keep the private executable until the real SDK connection attempt has finished.
+    this.#ownerRelease ??=
+      this.#sdkConnect === undefined ? release() : this.#sdkConnect.then(release, release);
+    return this.#ownerRelease;
+  }
+
   private async disconnect(): Promise<void> {
-    // An attempt that ended inside the SDK's version probe never handed its transport to the
-    // client, so closing the client alone would leave that stream or process open. Both closes run
-    // even when the first fails, so a failed transport close never leaves the client open.
-    const closes = await Promise.allSettled([
-      this.#connected ? Promise.resolve() : this.#transport.close(),
-      this.#client.close(),
-    ]);
-    if (closes.some((close) => close.status === "rejected")) {
-      this.line("failed", "closed");
-      throw new ManagedMcpError("closed");
+    try {
+      // The version probe may not have attached the transport to the client. Both closes run
+      // even when the first fails, so a failed transport close never leaves the client open.
+      const closes = await Promise.allSettled([
+        this.#connected ? Promise.resolve() : this.#transport.close(),
+        this.#client.close(),
+      ]);
+      if (closes.some((close) => close.status === "rejected")) {
+        this.line("failed", "closed");
+        throw new ManagedMcpError("closed");
+      }
+      this.line("completed", "closed");
+    } finally {
+      await this.#discardStdioOwner();
     }
-    this.line("completed", "closed");
   }
 }
 
@@ -897,28 +930,26 @@ export async function connectExternalMcp(
   options: ExternalMcpClientOptions,
 ): Promise<ExternalMcpConnection> {
   if (options.signal.aborted) throw new ManagedMcpError("aborted");
-  const client = new ExternalClient(options);
+  const stdio = stdioLaunchFor(options);
+  let client: ExternalClient | undefined;
   try {
+    client = new ExternalClient(options, stdio);
     await client.connect();
     return client;
   } catch (error) {
+    if (client === undefined) {
+      await stdio?.releaseOwner?.();
+      throw error;
+    }
     const cause = connectCause(error, client.attemptSignal);
-    const reason = failureReason(error, client.attemptSignal);
-    recordManagedMcp(
-      options.log,
-      options.correlationId,
-      "failed",
-      0,
-      sha256Hex("[]"),
-      reason === "deadline-exceeded" || reason === "aborted" ? reason : "protocol-error",
-      {
-        connectCause: cause,
-        ...(options.serverDigest === undefined ? {} : { serverDigest: options.serverDigest }),
-      },
-    );
+    const failure = failureReason(error, client.attemptSignal);
+    const reason =
+      failure === "deadline-exceeded" || failure === "aborted" ? failure : "protocol-error";
+    recordManagedMcp(options.log, options.correlationId, "failed", 0, sha256Hex("[]"), reason, {
+      connectCause: cause,
+      ...(options.serverDigest === undefined ? {} : { serverDigest: options.serverDigest }),
+    });
     await boundedCleanup(client);
-    throw new ManagedMcpError(
-      reason === "deadline-exceeded" || reason === "aborted" ? reason : "protocol-error",
-    );
+    throw new ManagedMcpError(reason);
   }
 }

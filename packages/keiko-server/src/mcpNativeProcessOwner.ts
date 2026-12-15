@@ -7,6 +7,10 @@ import {
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
 import { assertMcpNativeStdioOwner, type McpNativeStdioOwner } from "@oscharko-dev/keiko-mcp";
+import {
+  discardVerifiedHelperCopy,
+  verifiedHelperExecutionCopy,
+} from "./coding-runtime/nativeRuntimeProcessBackend.js";
 import { discoverActivatedRuntime } from "./coding-runtime/runtimeLaneDiscovery.js";
 
 /** Uses admitted first-party assets without requesting a model or Coding task authority. */
@@ -38,23 +42,29 @@ function probeOwner(
   env: NodeJS.ProcessEnv,
   diagnostics: ServerDiagnosticSink | undefined,
 ): McpNativeStdioOwner | undefined {
-  assertMcpNativeStdioOwner(owner);
-  const probe = spawnSync(owner.executable, ["--probe-stdio-owner"], {
-    windowsHide: true,
-    timeout: 2000,
-    maxBuffer: 1024,
-    encoding: "utf8",
-    env: { SYSTEMROOT: environmentVariableValue(env, "SYSTEMROOT", "win32") ?? "" },
-  });
-  if (probe.status !== 0) {
-    recordProbeRefusal(diagnostics, "probe-failed");
-    return undefined;
+  const copy = owner.acquire(randomUUID());
+  try {
+    const probe = spawnSync(copy.path, ["--probe-stdio-owner"], {
+      windowsHide: true,
+      timeout: 2000,
+      maxBuffer: 1024,
+      encoding: "utf8",
+      env: {
+        SYSTEMROOT: environmentVariableValue(env, "SYSTEMROOT", "win32") ?? "",
+      },
+    });
+    if (probe.status !== 0) {
+      recordProbeRefusal(diagnostics, "probe-failed");
+      return undefined;
+    }
+    if (probe.stdout.trim() !== '{"schemaVersion":1,"ownedStdio":"windows-job"}') {
+      recordProbeRefusal(diagnostics, "probe-mismatch");
+      return undefined;
+    }
+    return owner;
+  } finally {
+    void copy.release();
   }
-  if (probe.stdout.trim() !== '{"schemaVersion":1,"ownedStdio":"windows-job"}') {
-    recordProbeRefusal(diagnostics, "probe-mismatch");
-    return undefined;
-  }
-  return owner;
 }
 
 function recordProbeRefusal(
@@ -84,5 +94,29 @@ function selectedOwner(
     runtime.nativeHelperSha256 === undefined
   )
     return undefined;
-  return { executable: runtime.nativeHelperPath, sha256: runtime.nativeHelperSha256 };
+  return verifiedStdioOwner({
+    executable: runtime.nativeHelperPath,
+    sha256: runtime.nativeHelperSha256,
+  });
+}
+
+function verifiedStdioOwner(
+  artifact: Parameters<typeof assertMcpNativeStdioOwner>[0],
+): McpNativeStdioOwner {
+  return {
+    acquire(correlationId): ReturnType<McpNativeStdioOwner["acquire"]> {
+      assertMcpNativeStdioOwner(artifact);
+      const copy = verifiedHelperExecutionCopy(artifact.executable, artifact.sha256);
+      let removal: Promise<void> | undefined;
+      return {
+        path: copy.path,
+        release: (): Promise<void> =>
+          (removal ??= discardVerifiedHelperCopy(copy, {
+            operation: "mcp.connection",
+            source: "mcp.native-owner",
+            correlationId,
+          })),
+      };
+    },
+  };
 }

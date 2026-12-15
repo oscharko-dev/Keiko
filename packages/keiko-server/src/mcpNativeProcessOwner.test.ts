@@ -11,6 +11,10 @@ import {
   discoverNpmLaneOpenCode,
 } from "./coding-runtime/devLanePortableCodingRuntime.js";
 import { emitServerDiagnostic } from "./diagnostics-log.js";
+import {
+  discardVerifiedHelperCopy,
+  verifiedHelperExecutionCopy,
+} from "./coding-runtime/nativeRuntimeProcessBackend.js";
 import { discoverMcpNativeProcessOwner } from "./mcpNativeProcessOwner.js";
 
 vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
@@ -23,6 +27,10 @@ vi.mock("./coding-runtime/devLanePortableCodingRuntime.js", () => ({
   discoverDevLaneOpenCode: vi.fn(),
   discoverNpmLaneOpenCode: vi.fn(),
 }));
+vi.mock("./coding-runtime/nativeRuntimeProcessBackend.js", () => ({
+  discardVerifiedHelperCopy: vi.fn(),
+  verifiedHelperExecutionCopy: vi.fn(),
+}));
 vi.mock("./diagnostics-log.js", () => ({
   emitServerDiagnostic: vi.fn(),
   contentFreeErrorClass: (): string => "Error",
@@ -31,6 +39,10 @@ const binding = {
   target: "windows-x64" as const,
   nativeHelperPath: "C:\\Keiko\\owner.exe",
   nativeHelperSha256: "a".repeat(64),
+};
+const probeCopy = {
+  path: "C:\\WindowsTemp\\probe\\owner.exe",
+  cleanup: (): Promise<void> => Promise.resolve(),
 };
 const npmRuntime = {
   outcome: "activated",
@@ -51,6 +63,8 @@ function portableRuntime(
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(assertMcpNativeStdioOwner).mockReset();
+  vi.mocked(verifiedHelperExecutionCopy).mockReturnValue(probeCopy);
+  vi.mocked(discardVerifiedHelperCopy).mockResolvedValue(undefined);
   vi.mocked(discoverPortableOpenCode).mockReturnValue(undefined);
   vi.mocked(portableInstallLayoutPresent).mockReturnValue(false);
   vi.mocked(discoverDevLaneOpenCode).mockReturnValue({ outcome: "inactive" });
@@ -75,7 +89,7 @@ it.each([
   portableRuntime();
   expect(discoverMcpNativeProcessOwner(env, "win32")).toBeDefined();
   expect(spawnSync).toHaveBeenCalledWith(
-    binding.nativeHelperPath,
+    probeCopy.path,
     ["--probe-stdio-owner"],
     expect.objectContaining({ env: { SYSTEMROOT: expected } }),
   );
@@ -94,18 +108,50 @@ it.each(["portable", "development", "npm"])(
       { SYSTEMROOT: "C:\\Windows", SYNTHETIC_SECRET: "not-for-probe" },
       "win32",
     );
-    expect(result).toEqual({
+    expect(result).toHaveProperty("acquire", expect.any(Function));
+    expect(assertMcpNativeStdioOwner).toHaveBeenCalledWith({
       executable: binding.nativeHelperPath,
       sha256: binding.nativeHelperSha256,
     });
-    expect(assertMcpNativeStdioOwner).toHaveBeenCalledWith(result);
-    expect(spawnSync).toHaveBeenCalledWith(
+    expect(verifiedHelperExecutionCopy).toHaveBeenCalledWith(
       binding.nativeHelperPath,
+      binding.nativeHelperSha256,
+    );
+    expect(discardVerifiedHelperCopy).toHaveBeenCalledExactlyOnceWith(
+      probeCopy,
+      expect.objectContaining({ source: "mcp.native-owner" }),
+    );
+    expect(spawnSync).toHaveBeenCalledWith(
+      probeCopy.path,
       ["--probe-stdio-owner"],
       expect.objectContaining({ env: { SYSTEMROOT: "C:\\Windows" } }),
     );
   },
 );
+
+it("acquires a fresh private copy for each connection and releases it only once", async () => {
+  vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
+  const owner = discoverMcpNativeProcessOwner({}, "win32");
+  if (owner === undefined) throw new Error("expected a verified MCP owner");
+  const connectionCopy = {
+    ...probeCopy,
+    path: "C:\\WindowsTemp\\connection\\owner.exe",
+  };
+  vi.mocked(verifiedHelperExecutionCopy).mockReturnValueOnce(connectionCopy);
+  const execution = owner.acquire("fixture-connection");
+  expect(execution.path).toBe(connectionCopy.path);
+  expect(verifiedHelperExecutionCopy).toHaveBeenCalledTimes(2);
+  expect(discardVerifiedHelperCopy).toHaveBeenCalledTimes(1);
+  await Promise.all([execution.release(), execution.release()]);
+  expect(discardVerifiedHelperCopy).toHaveBeenCalledTimes(2);
+  expect(discardVerifiedHelperCopy).toHaveBeenLastCalledWith(
+    connectionCopy,
+    expect.objectContaining({
+      source: "mcp.native-owner",
+      correlationId: "fixture-connection",
+    }),
+  );
+});
 
 it.each(["portable", "development"])(
   "keeps a refused %s runtime closed even with a valid npm candidate",
@@ -218,6 +264,10 @@ it.each(["failed", "mismatched", "throwing"])(
     );
     expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(
       "synthetic private probe data",
+    );
+    expect(discardVerifiedHelperCopy).toHaveBeenCalledExactlyOnceWith(
+      probeCopy,
+      expect.objectContaining({ source: "mcp.native-owner" }),
     );
   },
 );

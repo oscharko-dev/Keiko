@@ -8,8 +8,30 @@ import { ManagedMcpError } from "./definitions.js";
 export const MCP_STDIO_ENV_PREFIX = "KEIKO_MCP_STDIO_ENV_";
 
 export interface McpNativeStdioOwner {
+  acquire(correlationId: string): {
+    readonly path: string;
+    /** Removes the verified copy; reports any persistent cleanup failure through safe diagnostics. */
+    release(): Promise<void>;
+  };
+}
+
+interface McpNativeStdioArtifact {
   readonly executable: string;
   readonly sha256: string;
+}
+
+interface OwnedStdioLaunchOptions {
+  readonly nativeOwner?: McpNativeStdioOwner | undefined;
+  readonly correlationId?: string;
+  readonly platform?: NodeJS.Platform;
+  readonly systemRoot?: string;
+}
+
+export interface OwnedStdioLaunch {
+  readonly command: string;
+  readonly args: string[];
+  readonly env: Record<string, string>;
+  readonly releaseOwner?: () => Promise<void>;
 }
 
 export function isNativeMcpLocalAbsolutePath(
@@ -29,11 +51,11 @@ export function supportsOwnedMcpStdio(
   return (
     platform === "darwin" ||
     platform === "linux" ||
-    (platform === "win32" && nativeOwner !== undefined)
+    (platform === "win32" && typeof nativeOwner?.acquire === "function")
   );
 }
 
-export function assertMcpNativeStdioOwner(owner: McpNativeStdioOwner): void {
+export function assertMcpNativeStdioOwner(owner: McpNativeStdioArtifact): void {
   if (!isNativeMcpLocalAbsolutePath(owner.executable) || !/^[a-f0-9]{64}$/u.test(owner.sha256))
     throw new ManagedMcpError("not-admitted");
   const metadata = lstatSync(owner.executable);
@@ -71,10 +93,10 @@ export function ownedStdioLaunch(
   command: readonly [string, ...string[]],
   environment: Readonly<Record<string, string>>,
   cwd: string,
-  nativeOwner?: McpNativeStdioOwner,
-): { command: string; args: string[]; env: Record<string, string> } {
-  if (!supportsOwnedMcpStdio(process.platform, nativeOwner))
-    throw new ManagedMcpError("not-admitted");
+  options: OwnedStdioLaunchOptions = {},
+): OwnedStdioLaunch {
+  const { platform = process.platform, nativeOwner } = options;
+  if (!supportsOwnedMcpStdio(platform, nativeOwner)) throw new ManagedMcpError("not-admitted");
   const worker = fileURLToPath(
     new URL(
       import.meta.url.endsWith(".ts") ? "../dist/owned-stdio-worker.js" : "./owned-stdio-worker.js",
@@ -92,13 +114,22 @@ export function ownedStdioLaunch(
       JSON.stringify(entry),
     ]),
   );
-  const env = { ...cleared, ...guardianEnvironment(cwd), ...encoded };
-  if (process.platform === "win32" && nativeOwner !== undefined) {
-    assertMcpNativeStdioOwner(nativeOwner);
+  const env = {
+    ...cleared,
+    ...guardianEnvironment(cwd, platform, options.systemRoot),
+    ...encoded,
+  };
+  if (platform === "win32" && nativeOwner !== undefined) {
+    const copy = nativeOwner.acquire(options.correlationId ?? "unknown");
+    if (!isNativeMcpLocalAbsolutePath(copy.path, platform)) {
+      void copy.release();
+      throw new ManagedMcpError("not-admitted");
+    }
     return {
-      command: nativeOwner.executable,
+      command: copy.path,
       args: ["--stdio-owner", process.execPath, worker, "--native-job", ...command],
       env,
+      releaseOwner: (): Promise<void> => copy.release(),
     };
   }
   return { command: process.execPath, args: [worker, ...command], env };
