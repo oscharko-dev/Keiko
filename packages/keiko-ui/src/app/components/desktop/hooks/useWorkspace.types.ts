@@ -25,6 +25,8 @@ export interface FilesWindowContext {
 export interface OpenEditorFileRequest {
   readonly root: string;
   readonly path: string;
+  /** An explicit source binding for a new Editor. Null follows the active task. */
+  readonly rootBinding?: "coding-repository" | null;
   readonly lineStart?: number | undefined;
   readonly lineEnd?: number | undefined;
 }

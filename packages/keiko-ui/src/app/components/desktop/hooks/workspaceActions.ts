@@ -682,7 +682,7 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
 
 function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
   const { setWins, zc, worldVP, winsRef } = args;
-  return ({ root, path, lineStart, lineEnd }) => {
+  return ({ root, path, lineStart, lineEnd, rootBinding }) => {
     // Root-relative file-identifier contract (Issue #1374): a chat repository reference is opened
     // UNDER the selected root (it is root-relative by construction), so the root is kept and the
     // path is coerced to a contained root-relative identifier rather than deriving a new root.
@@ -703,10 +703,16 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
     }
     const reveal = revealCfg(lineStart, lineEnd);
     const currentWins = winsRef?.current ?? [];
+    const pinsRepository = rootBinding !== null && !isManagedTaskWorktreePath(normalizedRoot);
+    const explicitBinding = rootBinding !== undefined;
     const existing = currentWins.find((w) => {
       if (w.type !== "editor") return false;
       const existingRoot = typeof w.cfg["root"] === "string" ? w.cfg["root"] : "";
-      return normalizeEditorOpenRoot(existingRoot) === normalizedRoot;
+      const existingPinsRepository = w.cfg["rootBinding"] === "coding-repository";
+      return (
+        normalizeEditorOpenRoot(existingRoot) === normalizedRoot &&
+        (!explicitBinding || existingPinsRepository === pinsRepository)
+      );
     });
     if (existing !== undefined) {
       const targetId = existing.id;
@@ -723,9 +729,7 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
             cfg: {
               ...w.cfg,
               root: normalizedRoot,
-              ...(isManagedTaskWorktreePath(normalizedRoot)
-                ? {}
-                : { rootBinding: "coding-repository" }),
+              ...(!explicitBinding && pinsRepository ? { rootBinding: "coding-repository" } : {}),
               ...layoutPatch,
               ...reveal,
             },
@@ -758,9 +762,7 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
         z: ++zc.current,
         cfg: {
           root: normalizedRoot,
-          ...(isManagedTaskWorktreePath(normalizedRoot)
-            ? {}
-            : { rootBinding: "coding-repository" }),
+          ...(pinsRepository ? { rootBinding: "coding-repository" } : {}),
           file: normalizedPath,
           openFiles: [normalizedPath],
           layoutJson: serializeEditorLayoutStateV2(

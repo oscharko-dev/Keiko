@@ -9,6 +9,7 @@ import type { ClientBindingReferenceShape } from "@oscharko-dev/keiko-contracts/
 import { updateChat } from "@/lib/api";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/http";
+import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
 import { CodingTaskHandoffProvider, type StartCodingTask } from "../codingTaskHandoff";
@@ -2126,19 +2127,30 @@ export function FilesWindowSessionHost({
         : { activeDirectoryPath: activeDirectoryPath ?? undefined }),
     });
   };
+  const manifest = workspace.manifest;
+  const hasMultipleRoots = manifest !== null && manifest.roots.length > 1;
+  const pinsRepository = hasMultipleRoots || str(cfg, "rootBinding") === "coding-repository";
   const onOpenFile = (
     fileRoot: string,
     path: string,
-  ): ReturnType<WindowRenderContext["openEditorFile"]> =>
-    ctx.openEditorFile({ root: fileRoot, path });
+  ): ReturnType<WindowRenderContext["openEditorFile"]> => {
+    const settle = startFilesNavigationEvidence("editor project selection");
+    const result = ctx.openEditorFile({
+      root: fileRoot,
+      path,
+      rootBinding: pinsRepository ? "coding-repository" : null,
+    });
+    settle(undefined, result.ok ? "applied" : "unavailable");
+    return result;
+  };
   const onOpenGitDelivery = (projectRoot: string): void => {
     // An explicit hand-off: the Git window connects this folder if it was never connected (#4103).
     ctx.openWindow("governedGit", { projectPath: projectRoot, connectRepository: true });
   };
-  if (workspace.manifest !== null && workspace.manifest.roots.length > 1) {
+  if (hasMultipleRoots) {
     return (
       <MultiRootFilesWidget
-        manifest={workspace.manifest}
+        manifest={manifest}
         workspace={workspace}
         onActiveFileChange={onActiveFileChange}
         onOpenFile={onOpenFile}
