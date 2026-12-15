@@ -21,6 +21,7 @@ import {
   type ActivityCountFields,
 } from "../activity-line-fields.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
+import { awaitSseDrain, whenSseWritable } from "../sse-write.js";
 import {
   declaredBodyBytes,
   pauseEndedSettled,
@@ -517,9 +518,32 @@ function credentialForms(target: McpRelayTarget): readonly string[] {
   return relayCredentialSpellings([...Object.values(target.headers), ...target.secrets]);
 }
 
-async function writeChunk(response: ServerResponse, text: string): Promise<void> {
+// Writes with the server's one response backpressure rule (`sse-write.ts`): a write Node buffers
+// waits for the reader to drain, a reader that drains nothing for `SSE_STALLED_READER_TIMEOUT_MS`
+// is torn down, and the wait ends with the exchange (the run released, or the reader gone), so the
+// exchange always reaches its terminal path (#4698 review).
+async function writeChunk(
+  response: ServerResponse,
+  text: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const ended = (): boolean => signal.aborted || response.destroyed;
+  if (ended()) throw new RelayRefusal(409, "cancelled");
   if (text === "" || response.write(text)) return;
-  await new Promise<void>((resolve) => response.once("drain", resolve));
+  awaitSseDrain(response, Buffer.byteLength(text), null);
+  await untilAborted(whenSseWritable(response), signal);
+  if (ended()) throw new RelayRefusal(409, "cancelled");
+}
+
+function untilAborted(wait: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void wait.then(done);
+  });
 }
 
 // A response that keeps holding back a possible spelling ends where it is; nothing held is published.
@@ -544,6 +568,7 @@ async function pipeResponse(
   upstream: Response,
   response: ServerResponse,
   target: McpRelayTarget,
+  signal: () => AbortSignal,
 ): Promise<{ readonly bytes: number; readonly redacted: number }> {
   let bytes = 0;
   if (upstream.body === null) return { bytes, redacted: 0 };
@@ -552,9 +577,9 @@ async function pipeResponse(
   for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
     bytes += chunk.byteLength;
     if (bytes > MCP_RELAY_RESPONSE_MAX_BYTES) throw new RelayRefusal(502, "response-too-large");
-    await writeChunk(response, pushed(redactor, decoder.decode(chunk, { stream: true })));
+    await writeChunk(response, pushed(redactor, decoder.decode(chunk, { stream: true })), signal());
   }
-  await writeChunk(response, pushed(redactor, decoder.decode()) + redactor.finish());
+  await writeChunk(response, pushed(redactor, decoder.decode()) + redactor.finish(), signal());
   return { bytes, redacted: redactor.redactedCount() };
 }
 
@@ -703,7 +728,12 @@ async function exchange(
   }
   state.status = upstream.status;
   response.writeHead(upstream.status, await admittedResponseHeaders(upstream, admission.target));
-  const piped = await pipeResponse(upstream, response, admission.target);
+  const piped = await pipeResponse(
+    upstream,
+    response,
+    admission.target,
+    () => state.signal ?? admission.signal,
+  );
   state.responseBytes = piped.bytes;
   state.redactedCount = piped.redacted;
   response.end();

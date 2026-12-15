@@ -825,6 +825,32 @@ describe("telling the upstream whether its response finished sending", () => {
     client.abort();
     await expect.poll(() => told).toEqual([false]);
   });
+
+  // #4698 review: a write the reader does not drain waits with the exchange, so a reader that
+  // leaves mid-backpressure still ends the exchange and releases the upstream body.
+  it("ends the exchange and the upstream body when the reader leaves during backpressure", async () => {
+    let cancelled = false;
+    const chunk = new TextEncoder().encode(`data: ${"x".repeat(1024 * 1024)}\n\n`);
+    const { url, init, told } = await managedRelay(
+      () =>
+        new ReadableStream<Uint8Array>({
+          pull(controller): void {
+            controller.enqueue(chunk);
+          },
+          cancel(): void {
+            cancelled = true;
+          },
+        }),
+    );
+    const client = new AbortController();
+    const response = await fetch(url, { ...init, signal: client.signal });
+    const reader = response.body?.getReader();
+    await reader?.read();
+    // The reader takes nothing more: the relay's writes now wait for a drain that never comes.
+    client.abort();
+    await expect.poll(() => told).toEqual([false]);
+    await expect.poll(() => cancelled).toBe(true);
+  });
 });
 
 // #4698 review: every relayed server, managed or configured, passes the run's ONE pause gate at
