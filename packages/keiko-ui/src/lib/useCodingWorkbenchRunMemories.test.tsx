@@ -405,6 +405,106 @@ describe("useCodingWorkbenchRunMemories", () => {
     }
   });
 
+  it("counts a list's display window from the start of the read that confirmed it (#4698)", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (value: unknown) => void = () => undefined;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      fetchMock.mockReturnValue(new Promise(() => undefined));
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "r0" }),
+      );
+      const answeredAfter = RUN_MEMORIES_READ_DEADLINE_MS - 2_000;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(answeredAfter);
+      });
+      await act(async () => {
+        answer({ session: "active", memories: [PRETTIER] });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.memories).toEqual([PRETTIER]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_FRESH_MS - answeredAfter);
+      });
+      expect(result.current.memories).toEqual([]);
+    } finally {
+      fetchMock.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a healthy list shown between two slow confirmations (#4698)", async () => {
+    vi.useFakeTimers();
+    try {
+      const slow = RUN_MEMORIES_READ_DEADLINE_MS - 1_000;
+      fetchMock.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              resolve({ session: "active", memories: [PRETTIER] });
+            }, slow);
+          }),
+      );
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "r0" }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(slow);
+      });
+      expect(result.current.memories).toEqual([PRETTIER]);
+      // Three revalidations, each answering just inside its deadline: the list never blinks out.
+      const step = 1_000;
+      for (let elapsed = 0; elapsed < 3 * (RUN_MEMORIES_REVALIDATE_MS + slow); elapsed += step) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(step);
+        });
+        expect(result.current.memories).toEqual([PRETTIER]);
+      }
+    } finally {
+      fetchMock.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses an answer that arrives after the read's deadline before its timer ran (#4698)", async () => {
+    vi.useFakeTimers();
+    const recorder = vi.fn();
+    setClientDiagnosticWriter(recorder);
+    try {
+      let answer: (value: unknown) => void = () => undefined;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      fetchMock.mockReturnValue(new Promise(() => undefined));
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "r0" }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // The page was suspended: the clock moved past the deadline, but no timer has run yet.
+      vi.setSystemTime(Date.now() + RUN_MEMORIES_READ_DEADLINE_MS + 1_000);
+      await act(async () => {
+        answer({ session: "active", memories: [PRETTIER] });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(result.current.memories).toEqual([]);
+      await vi.waitFor(() => expect(recorder).toHaveBeenCalled());
+    } finally {
+      fetchMock.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not retry a confirmed empty list", async () => {
     vi.useFakeTimers();
     try {
