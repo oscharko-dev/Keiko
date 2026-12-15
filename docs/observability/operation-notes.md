@@ -641,6 +641,11 @@ Every directory response retains its canonical identity and latest per-path read
 child-discovered replacements and unmounted windows cannot publish older roots or listings.
 Root normalization/replacement and superseded child reads use the existing Files scope-decision
 Activity Log under their directory-read correlation, without paths or contents.
+The BFF ties the Git diff reader to HTTP request cancellation. Disconnecting ends the repository
+probe or any running staged and worktree readers. Their existing `git.process.failed` events
+record `failureKind: git-cancelled` at info level with the request correlation. The route settles
+as a 499 cancellation.
+
 A Files Git diff read uses the same correlation for its BFF request and any
 `request-superseded` scope decision. Closing the viewer, changing its folder, opening another
 file or diff, or unmounting revokes the read's ownership and aborts its request. Its settlement
