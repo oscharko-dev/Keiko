@@ -26,7 +26,7 @@ import type { GatewayCallRequest } from "./gateway.js";
 import type { ModelProviderConfig } from "./types.js";
 
 export interface ProviderTokenCount {
-  readonly status: "disabled" | "available" | "unavailable" | "invalid";
+  readonly status: "disabled" | "withheld" | "available" | "unavailable" | "invalid";
   readonly tokens?: number | undefined;
   readonly tokenizer?: "openai" | "huggingface" | "other" | "unknown" | undefined;
 }
@@ -60,8 +60,8 @@ export async function countProviderPromptTokens(
   log: ModelGatewayLogSink,
   fetchImpl?: typeof fetch,
 ): Promise<ProviderTokenCount> {
-  if (provider.tokenCounter !== "litellm") return { status: "disabled" };
-  if (request.cancellationSignal?.aborted === true) return { status: "unavailable" };
+  const skipped = uncountedStatus(request, provider);
+  if (skipped !== undefined) return skipped;
   try {
     const response = await fetchTokenCount(request, provider, log, fetchImpl);
     if (!response.ok) {
@@ -85,6 +85,19 @@ export async function countProviderPromptTokens(
     logCounterFailure(log, request.logContext, error);
     return { status: "unavailable" };
   }
+}
+
+export function uncountedStatus(
+  request: GatewayCallRequest,
+  provider: ModelProviderConfig,
+): ProviderTokenCount | undefined {
+  if (provider.tokenCounter !== "litellm") return { status: "disabled" };
+  // The counter's POST carries the whole prompt, as a generation request does, but it is not a
+  // physical send the caller's gate and message refresh can stand at. A call with either counts
+  // locally, so a held call or context withdrawn while it waited never leaves through counting.
+  if (request.sendGate !== undefined || request.refreshAttemptMessages !== undefined)
+    return { status: "withheld" };
+  return request.cancellationSignal?.aborted === true ? { status: "unavailable" } : undefined;
 }
 
 async function fetchTokenCount(

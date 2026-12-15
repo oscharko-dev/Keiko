@@ -110,7 +110,9 @@ image reserve. Neither retained value is presented as a new provider observation
 
 Inspect `gateway.prompt.admission` in the activity log for `counterStatus`, `counterSource`,
 `tokenizer`, `promptTokens`, `inputBudget`, and `outputBudget`. No prompt or counter response body is
-logged. For a counter that stays unavailable, inspect `gateway.prompt.counter-cooldown`: its
+logged. `counterStatus=withheld` is expected for a call that a paused Coding run can hold or whose
+memory context is refreshed before each send: its prompt is counted locally, so the counter never
+receives context that the call may still withdraw. For a counter that stays unavailable, inspect `gateway.prompt.counter-cooldown`: its
 `state` distinguishes a new 60-second cooldown, suppression on the current call, and expiry;
 `modelIdDigest` joins the affected model and `remainingMs` states when the next probe is allowed.
 For a pre-generation timeout or cancellation, `gateway.prompt.admission-failed` records `phase`

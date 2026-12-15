@@ -28000,7 +28000,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["disabled", "available", "unavailable", "invalid"],
+        values: ["disabled", "withheld", "available", "unavailable", "invalid"],
       },
       tokenizer: {
         type: "string",

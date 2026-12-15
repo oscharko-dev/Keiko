@@ -740,6 +740,91 @@ describe("gatewayFetch", () => {
   });
 });
 
+// #4698 review: a caller-held send policy decides each physical request's body at the transport's
+// last preparation, so the CA-bundle fallback, a second physical request, reads it again.
+describe("gatewayFetch reads a per-request body for every physical request", () => {
+  it("prepares the body again for the CA-bundle fallback", async () => {
+    const originSockets = new Set<Socket>();
+    const origin = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (_req, res) => {
+      res.writeHead(204, { connection: "close" });
+      res.end();
+    });
+    origin.on("connection", (socket) => {
+      originSockets.add(socket);
+      socket.once("close", () => originSockets.delete(socket));
+    });
+    const originPort = await listen(origin);
+    const prepared: string[] = [];
+    try {
+      await expect(
+        unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/attempt-body`, {
+          method: "POST",
+          useCaFallback: true,
+          timeoutMs: 1_000,
+          prepareHeaders: () => new Headers({ "content-type": "application/json" }),
+          prepareAttemptBody: () => {
+            prepared.push("body");
+            return "{}";
+          },
+        }),
+      ).rejects.toMatchObject({ code: "TLS_CA_FAILURE" });
+      expect(prepared).toEqual(["body", "body"]);
+    } finally {
+      for (const socket of originSockets) socket.destroy();
+      await close(origin);
+    }
+  });
+
+  it("prepares the body after the transport was entered and keeps the factory off fetch", async () => {
+    const events: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
+      events.push("fetch");
+      expect(init).not.toHaveProperty("prepareAttemptBody");
+      expect(init?.body).toBe('{"value":1}');
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    await unloggedGatewayFetch("https://example.test/attempt", {
+      method: "POST",
+      fetchImpl,
+      prepareHeaders: () => new Headers({ "content-type": "application/json" }),
+      prepareAttemptBody: () => {
+        events.push("body");
+        return '{"value":1}';
+      },
+      log: {
+        write: (event): void => {
+          if (event.op === "http.gateway.fetch.started") events.push("started");
+        },
+      },
+    });
+    expect(events).toEqual(["started", "body", "fetch"]);
+  });
+
+  it.each(["static-body", "one-use-body", "missing-headers"] as const)(
+    "refuses a per-request body beside %s",
+    async (mode) => {
+      const fetchImpl = vi.fn<typeof fetch>();
+      await expect(
+        unloggedGatewayFetch("https://example.test/attempt", {
+          method: "POST",
+          fetchImpl,
+          prepareAttemptBody: () => "{}",
+          ...(mode === "missing-headers"
+            ? {}
+            : {
+                prepareHeaders: (): Headers => new Headers({ "content-type": "application/json" }),
+              }),
+          ...(mode === "static-body" ? { body: "{}" } : {}),
+          ...(mode === "one-use-body"
+            ? { prepareBody: (): string => "{}", singleAttempt: true }
+            : {}),
+        }),
+      ).rejects.toThrow("A per-request body needs request headers and no other body.");
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+});
+
 // The default trust store rejects the origin, Keiko's CA set accepts it: the outcome is stable per
 // origin, so the first call pays the failed handshake and the fallback warning and later calls
 // go straight to the CA-bundle transport.

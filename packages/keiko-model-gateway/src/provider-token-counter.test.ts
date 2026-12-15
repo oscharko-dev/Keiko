@@ -248,3 +248,20 @@ it.each(["reasoning_content", "reasoning"] as const)(
     expect(fetchImpl).toHaveBeenCalledOnce();
   },
 );
+
+it("withholds the counter request of a call held to its caller's send policy", async () => {
+  const fetchImpl = vi.fn<typeof fetch>();
+  const gate = { held: (): boolean => false, released: (): Promise<void> => Promise.resolve() };
+  expect(
+    await countProviderPromptTokens({ ...request, sendGate: gate }, provider, log, fetchImpl),
+  ).toEqual({ status: "withheld" });
+  expect(
+    await countProviderPromptTokens(
+      { ...request, refreshAttemptMessages: (messages) => messages },
+      provider,
+      log,
+      fetchImpl,
+    ),
+  ).toEqual({ status: "withheld" });
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
