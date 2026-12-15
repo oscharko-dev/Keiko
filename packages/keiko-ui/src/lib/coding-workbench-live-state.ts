@@ -173,7 +173,8 @@ export function pendingCodingWorkbenchAdmission(
     : undefined;
 }
 
-export type CodingWorkbenchMcpSelectionPolicy = "pending" | "implicit" | "explicit";
+export type CodingWorkbenchMcpSelectionPolicy =
+  "pending" | NonNullable<CodingWorkbenchRuntimeReadiness["configuredMcpSelection"]>;
 
 export interface CodingWorkbenchRuntimeState {
   readonly requestedMode: CodingWorkbenchMode;

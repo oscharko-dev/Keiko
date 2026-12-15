@@ -1,7 +1,10 @@
 "use client";
 import { useId, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingWorkbenchMode,
+  CodingWorkbenchRuntimeReadiness,
+} from "@oscharko-dev/keiko-contracts";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { autonomyOptions } from "./autonomyOptions";
 import { useContextDisclosure } from "./useContextDisclosure";
@@ -62,7 +65,7 @@ export interface ConnectorsMenuProps {
   readonly servers: readonly McpServerChoice[];
   /** Absent defaults to every enabled server unless this runtime requires explicit picks. */
   readonly selectedServers: readonly string[] | undefined;
-  readonly configuredMcpSelection?: "explicit" | undefined;
+  readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly serverSelectionPending?: boolean | undefined;
   readonly pods: readonly PodChoice[];
   readonly boundPodId: string | undefined;
@@ -116,8 +119,9 @@ export function nextServerSelection(
   selected: readonly string[] | undefined,
   name: string,
   on: boolean,
-  configuredMcpSelection?: "explicit",
+  configuredMcpSelection?: ConnectorsMenuProps["configuredMcpSelection"],
 ): readonly string[] | null {
+  if (configuredMcpSelection === "unavailable") return [];
   const known = servers.map((server) => server.name);
   const implicit = configuredMcpSelection !== "explicit";
   const current = new Set(
@@ -151,7 +155,7 @@ export function selectedConnectorCount(
 function menuConnectorCount(body: ConnectorsPanelBodyProps): number {
   const knowledge = new Set([...(body.knowledge?.selected ?? []), ...(body.knowledge?.held ?? [])]);
   return selectedConnectorCount(
-    body.servers,
+    body.configuredMcpSelection === "unavailable" ? [] : body.servers,
     body.selectedServers,
     body.boundPodId,
     body.github?.boundPodId,
@@ -269,7 +273,6 @@ type ConnectorsPanelBodyProps = Omit<ConnectorsMenuProps, "onOpen">;
 
 function ServerSection(props: ServerSectionProps): ReactNode {
   const t = useTranslate();
-  const chosen = props.selectedServers === undefined ? undefined : new Set(props.selectedServers);
   return (
     <section className={styles.cmpSection} aria-label={t("chat.connectors.mcp")}>
       <SectionHeader
@@ -277,6 +280,20 @@ function ServerSection(props: ServerSectionProps): ReactNode {
         manageLabel={t("chat.connectors.manage")}
         onManage={props.onManageServers}
       />
+      {props.configuredMcpSelection === "unavailable" ? (
+        <output className={styles.cmpEmpty}>{t("chat.connectors.mcpUnavailable")}</output>
+      ) : (
+        <ServerChoices {...props} />
+      )}
+    </section>
+  );
+}
+
+function ServerChoices(props: ServerSectionProps): ReactNode {
+  const t = useTranslate();
+  const chosen = props.selectedServers === undefined ? undefined : new Set(props.selectedServers);
+  return (
+    <>
       {props.serversFailed === true ? (
         <CatalogFailure text={t("chat.connectors.mcpLoadFailed")} onRetry={props.onRetryServers} />
       ) : null}
@@ -304,7 +321,7 @@ function ServerSection(props: ServerSectionProps): ReactNode {
           }
         />
       ))}
-    </section>
+    </>
   );
 }
 
@@ -786,7 +803,9 @@ export function ConnectorsMenu({ onOpen, ...input }: ConnectorsMenuProps): React
               className={styles.cmpPanel}
               style={disclosure.position}
               aria-label={label}
-              aria-busy={body.loading || body.busy}
+              aria-busy={
+                (body.configuredMcpSelection !== "unavailable" && body.loading) || body.busy
+              }
             >
               <ConnectorsPanelBody {...body} />
             </section>,

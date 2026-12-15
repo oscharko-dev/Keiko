@@ -256,6 +256,23 @@ describe("ConnectorsMenu", () => {
     expect(onServersChange).toHaveBeenCalledExactlyOnceWith(["wiki"]);
   });
 
+  it("shows why configured MCP is unavailable and omits the switches and count", async () => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({ servers: [{ name: "wiki", state: "connected" }], pods: [] })}
+        configuredMcpSelection="unavailable"
+      />,
+    );
+    const section = within(await openMenu(user, "Connectors")).getByRole("region", {
+      name: "MCP servers",
+    });
+    expect(within(section).queryByRole("switch", { name: "wiki" })).not.toBeInTheDocument();
+    expect(within(section).getByRole("status")).toHaveTextContent(
+      "This runtime cannot use configured MCP servers.",
+    );
+  });
+
   it("reflects an explicit server selection", async () => {
     const user = userEvent.setup();
     render(<ConnectorsMenu {...props({ selectedServers: ["wiki"] })} />);

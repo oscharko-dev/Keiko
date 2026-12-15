@@ -204,7 +204,8 @@ function useConfiguredMcpPicks(policy: CodingWorkbenchMcpSelectionPolicy): {
   return {
     servers: current ?? (policy === "implicit" ? undefined : []),
     update: (servers): void => {
-      if (policy !== "pending") setPicked({ policy, servers: servers ?? undefined });
+      if (policy === "implicit" || policy === "explicit")
+        setPicked({ policy, servers: servers ?? undefined });
     },
   };
 }
@@ -231,7 +232,7 @@ export function useCodingWorkbenchConnectors(
     menu: {
       servers: servers.servers,
       selectedServers: mcp.servers,
-      configuredMcpSelection: mcpSelectionPolicy === "explicit" ? "explicit" : undefined,
+      configuredMcpSelection: mcpSelectionPolicy === "pending" ? undefined : mcpSelectionPolicy,
       serverSelectionPending: mcpSelectionPolicy === "pending",
       pods: catalog.pods,
       boundPodId: jiraPodId,
@@ -251,7 +252,8 @@ export function useCodingWorkbenchConnectors(
       onServersChange: mcp.update,
       onPodChange,
       onOpen: (): void => {
-        for (const source of [servers, catalog, github, knowledge]) source.reload();
+        if (mcpSelectionPolicy !== "unavailable") servers.reload();
+        for (const source of [catalog, github, knowledge]) source.reload();
       },
     },
     jiraPodId,

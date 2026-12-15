@@ -3453,6 +3453,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.jiraAdministrationHelp":
     "Änderungen an gemeinsamer Jira-Konfiguration, etwa Masken und Monitoring, für diesen ausgewählten Pod gesondert erlauben. Gewöhnliche Jira-Schreibaktionen folgen weiterhin dem gewählten Modus. Vollzugriff aktiviert die Instanzverwaltung nicht; Jiras eigene Berechtigungen gelten weiterhin.",
   "chat.connectors.manage": "Verwalten",
+  "chat.connectors.mcpUnavailable":
+    "Diese Laufzeit kann keine eingerichteten MCP-Server verwenden.",
   "chat.connectors.noServers": "Keine MCP-Server eingerichtet",
   "chat.connectors.mcpLoadFailed": "MCP-Server konnten nicht geladen werden.",
   "chat.connectors.jiraAdministrationWaiting":

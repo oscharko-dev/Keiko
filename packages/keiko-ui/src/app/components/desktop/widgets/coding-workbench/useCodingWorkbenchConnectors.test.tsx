@@ -351,6 +351,32 @@ describe("the MCP servers the person picks for the next run", () => {
     expect(result.current.mcpServers).toEqual([]);
   });
 
+  it("clears configured picks on an unavailable runtime while keeping the other connector rows", async () => {
+    type Policy = NonNullable<Parameters<typeof useCodingWorkbenchConnectors>[1]>;
+    const pods = (): Promise<AtlassianConnectorMetadata[]> =>
+      Promise.resolve([pod(READY_POD, "Acme Jira")]);
+    const { result, rerender } = renderHook(
+      (policy: Policy) => useCodingWorkbenchConnectors(pods, policy),
+      { initialProps: "explicit" as Policy },
+    );
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onServersChange(["wiki"]));
+    expect(result.current.mcpServers).toEqual(["wiki"]);
+
+    rerender("unavailable");
+    expect(result.current.menu.configuredMcpSelection).toBe("unavailable");
+    expect(result.current.mcpServers).toEqual([]);
+    expect(result.current.menu.pods[0]?.id).toBe(READY_POD);
+    act(() => result.current.menu.onServersChange(["build"]));
+    expect(result.current.mcpServers).toEqual([]);
+    act(() => result.current.menu.onOpen?.());
+    expect(mocks.servers.reload).not.toHaveBeenCalled();
+
+    rerender("explicit");
+    expect(result.current.mcpServers).toEqual([]);
+    expect(result.current.menu.configuredMcpSelection).toBe("explicit");
+  });
+
   it("keeps the server selection independent of the Pod pick", async () => {
     const pods = (): Promise<AtlassianConnectorMetadata[]> =>
       Promise.resolve([pod(READY_POD, "Acme Jira")]);

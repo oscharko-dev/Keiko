@@ -1725,8 +1725,9 @@ describe("coding runtime routes", () => {
         promptInputs: { delivery: false, references: false, commands: false, mentions: false },
         // ...and an unthreaded profile is never reported as native (#4068 W12).
         toolProfile: "mapped",
-        // ...and serves no Pods, so the Workbench offers none (#4698 review).
+        // ...and serves no Pods or configured MCP servers, so the Workbench offers none.
         podTools: false,
+        configuredMcpSelection: "unavailable",
       },
     });
     const serialized = JSON.stringify(result.body);
@@ -1785,25 +1786,32 @@ describe("coding runtime routes", () => {
     expect(await podTools({ codingRuntimeHostQualified: true })).toBe(false);
   });
 
-  it("offers explicit configured MCP selection only when the qualified backend supplies it", async () => {
-    const read = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
-      const result = await handleCodingRuntimeReadiness(
-        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
-        runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+  it.each(["implicit", "explicit", "unavailable"] as const)(
+    "reports %s configured MCP selection from the qualified backend",
+    async (configuredMcpSelection) => {
+      const read = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+        const result = await handleCodingRuntimeReadiness(
+          context(
+            "",
+            {},
+            "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding",
+          ),
+          runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+        );
+        return result.body;
+      };
+      const mode = { codingRuntimeConfiguredMcpSelection: configuredMcpSelection };
+      expect(await read({ codingRuntimeHostQualified: true, ...mode })).toMatchObject({
+        configuredMcpSelection,
+      });
+      expect(await read({ codingRuntimeHostQualified: false, ...mode })).not.toHaveProperty(
+        "configuredMcpSelection",
       );
-      return result.body;
-    };
-    const mode = { codingRuntimeConfiguredMcpSelection: "explicit" };
-    expect(await read({ codingRuntimeHostQualified: true, ...mode })).toMatchObject({
-      configuredMcpSelection: "explicit",
-    });
-    expect(await read({ codingRuntimeHostQualified: false, ...mode })).not.toHaveProperty(
-      "configuredMcpSelection",
-    );
-    expect(await read({ codingRuntimeHostQualified: true })).not.toHaveProperty(
-      "configuredMcpSelection",
-    );
-  });
+      expect(await read({ codingRuntimeHostQualified: true })).toMatchObject({
+        configuredMcpSelection: "unavailable",
+      });
+    },
+  );
 
   it("reports the composed tool profile and never labels a mapped one native (#4068 W12)", async () => {
     const toolProfile = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {

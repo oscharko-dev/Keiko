@@ -1162,6 +1162,7 @@ describe("production OpenCode backend composition", () => {
         gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
         mcpServers: registry,
       });
+      expect(backend.configuredMcpSelection).toBe("implicit");
       const admitted = backend.admitMcpServers?.(input.request);
       if (admitted === undefined) throw new Error("expected an admitting backend");
       expect(admitted.mcpServerDefinitions?.map(({ name }) => name)).toEqual(["wiki"]);
@@ -1173,6 +1174,25 @@ describe("production OpenCode backend composition", () => {
       expect(composed?.mcpServers?.(input.request.runId).map(({ name }) => name)).toEqual(["wiki"]);
       expect(registry).toHaveBeenCalledOnce();
       await run.dispose?.();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("offers no configured MCP on a native backend with no registry", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-no-native-registry-")));
+    try {
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+        mcpServers: undefined,
+      });
+      const { request } = runInput(root);
+      expect(backend.configuredMcpSelection).toBe("unavailable");
+      expect(backend.admitMcpServers?.(request)).toBe(request);
+      expect(() => backend.admitMcpServers?.({ ...request, mcpServers: ["docs"] })).toThrow(
+        CodingRuntimeMcpServerUnavailableError,
+      );
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -1190,7 +1210,13 @@ describe("production OpenCode backend composition", () => {
         gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
         mcpServers: registry,
       });
+      expect(backend.configuredMcpSelection).toBe("unavailable");
       expect(backend.admitMcpServers?.(input.request)).toBe(input.request);
+      const empty = { ...input.request, mcpServers: [] };
+      expect(backend.admitMcpServers?.(empty)).toBe(empty);
+      expect(() => backend.admitMcpServers?.({ ...input.request, mcpServers: ["docs"] })).toThrow(
+        CodingRuntimeMcpServerUnavailableError,
+      );
       const run = backend.createRun(input);
       expect(registry).not.toHaveBeenCalled();
       await run.dispose?.();
@@ -1215,6 +1241,7 @@ describe("production OpenCode backend composition", () => {
           gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
           mcpServers: registry,
         });
+        expect(backend.configuredMcpSelection).toBe("unavailable");
         const request = {
           ...input.request,
           mcpServers: ["docs"],

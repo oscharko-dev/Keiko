@@ -706,6 +706,12 @@ readiness request offered a declared tool from every selected server. Unselected
 no tools. A missing or failed selection refuses Start. Tools and writes use the existing managed
 relay, run-scoped permission policy and mutation journal.
 
+The qualified backend reports its configured MCP selection policy in Workbench readiness. A native
+runtime with a configured registry starts with its enabled servers. A qualified Windows mapped
+runtime starts with no picks and admits only the named selections. The Workbench shows no
+configured MCP switches for a runtime that cannot serve them. A named selection on that runtime
+is refused before consuming the start confirmation.
+
 A native managed MCP write requires the owning run's recovery callback before dispatch. A lost,
 malformed or error result after invoking the write, including observed cancellation, synchronously
 revokes all MCP relay capabilities for that run and asks the existing authority lifecycle to revoke

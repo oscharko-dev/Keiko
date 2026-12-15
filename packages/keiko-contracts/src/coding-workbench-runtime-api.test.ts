@@ -815,7 +815,7 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("accepts only the explicit configured MCP selection override", () => {
+  it("accepts only the configured MCP selection policies", () => {
     const readiness = {
       schemaVersion: "1",
       requestedMode: "governed-assist",
@@ -827,11 +827,13 @@ describe("Coding Workbench runtime API contracts", () => {
       toolProfile: "mapped",
     };
     expect(validateCodingWorkbenchRuntimeReadiness(readiness)).toMatchObject({ ok: true });
-    const explicit = { ...readiness, configuredMcpSelection: "explicit" };
-    expect(validateCodingWorkbenchRuntimeReadiness(explicit)).toEqual({
-      ok: true,
-      value: explicit,
-    });
+    for (const configuredMcpSelection of ["implicit", "explicit", "unavailable"]) {
+      const qualified = { ...readiness, configuredMcpSelection };
+      expect(validateCodingWorkbenchRuntimeReadiness(qualified)).toEqual({
+        ok: true,
+        value: qualified,
+      });
+    }
     for (const invalid of ["all", true, null]) {
       expect(
         validateCodingWorkbenchRuntimeReadiness({ ...readiness, configuredMcpSelection: invalid }),

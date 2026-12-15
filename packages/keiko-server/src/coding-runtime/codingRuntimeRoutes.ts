@@ -794,9 +794,8 @@ function composedProfileReadiness(
     // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
     // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", profile),
-    ...(deps.codingRuntimeHostQualified === true &&
-    deps.codingRuntimeConfiguredMcpSelection !== undefined
-      ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection }
+    ...(deps.codingRuntimeHostQualified === true
+      ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection ?? "unavailable" }
       : {}),
   };
 }
