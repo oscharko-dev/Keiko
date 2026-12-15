@@ -16,6 +16,8 @@ import type {
   WorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts";
 
+import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
+
 export interface ActiveWorkspaceApi {
   // Every persisted task workspace across repositories (the switcher's inventory — the active
   // pointer is global, so a switch may target any repository). Empty until refreshed.
@@ -26,6 +28,8 @@ export interface ActiveWorkspaceApi {
   readonly activeInstance: WorkspaceInstance | null;
   // Convenience: activeBinding?.activeRoot ?? null. The single value D4 feeds into WindowRenderContext.
   readonly activeRoot: string | null;
+  // An otherwise usable managed binding whose write authority is held by Coding.
+  readonly runHold?: RestoredWorkspaceRunHold | undefined;
   // True while the initial inventory/active fetch is in flight.
   readonly loading: boolean;
   // True when the LAST settled read could not list the inventory (the listing degrades to an empty

@@ -210,7 +210,12 @@ import { useCodingWorkbenchChanges } from "@/lib/useCodingWorkbenchChanges";
 import { revertAdmitsRunState } from "@/lib/coding-workbench-runtime-mutations";
 import { useCodingWorkbenchRevert } from "@/lib/useCodingWorkbenchRevert";
 import { CodingWorkbenchInboxPanel } from "./CodingWorkbenchInboxPanel";
-import { LocationBindingNotices, locationBlockerKey } from "./CodingWorkbenchLocationNotices";
+import {
+  LocationBindingNotices,
+  WorkspaceHoldNotice,
+  locationBlockerKey,
+  workspaceHoldNoticeKey,
+} from "./CodingWorkbenchLocationNotices";
 import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
 import {
@@ -290,6 +295,7 @@ import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./Coding
 const EMPTY_WORKSPACE = {
   activeBinding: null,
   activeInstance: null,
+  runHold: undefined,
   loading: false,
   switching: false,
   error: null,
@@ -1150,7 +1156,12 @@ function locationSelectionPending(
   history: CodingTaskSession,
   selection: string | undefined,
 ): boolean {
-  return workspaceBindingPendingOf(workspace) || history.pending || selection !== undefined;
+  return (
+    workspaceBindingPendingOf(workspace) ||
+    workspace.runHold !== undefined ||
+    history.pending ||
+    selection !== undefined
+  );
 }
 
 function useCheckoutRefresh(
@@ -1163,20 +1174,47 @@ function useCheckoutRefresh(
   }, [refreshBranches, refreshWorkspace]);
 }
 
+function recoveryForActiveWorkspace(
+  run: WorkbenchRunValue,
+  workspace: WorkbenchWorkspaceApi,
+): WorkbenchRunValue {
+  return run?.state === "recovery-required" &&
+    run.runId !== undefined &&
+    run.workspaceId !== undefined &&
+    run.workspaceId === workspace.activeBinding?.workspaceId
+    ? run
+    : null;
+}
+
+function acknowledgedWorkspaceRecovery(
+  run: WorkbenchRunValue,
+  workspace: WorkbenchWorkspaceApi,
+): string | undefined {
+  if (workspace.runHold !== "recovery-unacknowledged") return undefined;
+  const recovery = recoveryForActiveWorkspace(run, workspace);
+  return recovery?.recoveryAcknowledged === true ? recovery.runId : undefined;
+}
+
 /**
  * A run can move its Local checkout onto a task branch of its own (`keiko_git_branch`); the server's
  * workspace then names the new branch. Read it again once the run settles, so the branch control
- * and the next start show the branch the checkout stands on, not the one the run began on (#4491).
+ * and the next start show the branch the checkout stands on (#4491). A matching recovery
+ * acknowledgment also releases a hold and needs a new binding read.
  */
 function useWorkspaceReadAfterRun(
   runIsActive: boolean,
+  recoveredRunId: string | undefined,
   refreshWorkspace: () => Promise<boolean>,
 ): void {
   const wasActive = useRef(runIsActive);
+  const lastRecoveredRun = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (wasActive.current && !runIsActive) void refreshWorkspace();
+    const recoveryChanged =
+      recoveredRunId !== undefined && lastRecoveredRun.current !== recoveredRunId;
+    if ((wasActive.current && !runIsActive) || recoveryChanged) void refreshWorkspace();
     wasActive.current = runIsActive;
-  }, [runIsActive, refreshWorkspace]);
+    lastRecoveredRun.current = recoveredRunId;
+  }, [runIsActive, recoveredRunId, refreshWorkspace]);
 }
 
 /**
@@ -1515,7 +1553,11 @@ export function CodingWorkbenchWindow({
     offeredExecutionLocations(state),
   );
   const refreshCheckout = useCheckoutRefresh(branchInventory.refresh, activeWorkspace.refresh);
-  useWorkspaceReadAfterRun(runIsActive, activeWorkspace.refresh);
+  useWorkspaceReadAfterRun(
+    runIsActive,
+    acknowledgedWorkspaceRecovery(state.run.value, activeWorkspace),
+    activeWorkspace.refresh,
+  );
   useRunRepositoryPin(
     runIsActive,
     state.run,
@@ -2120,6 +2162,7 @@ function EditorBridgeUnavailableNotice({ visible }: { readonly visible: boolean 
 // through as one rest object, so a new column prop is not restated on this hop at all.
 function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchContentProps): ReactNode {
   const { state } = columns;
+  const recovery = recoveryForActiveWorkspace(state.run.value, columns.activeWorkspace);
   return (
     <section
       className={styles.shell}
@@ -2138,6 +2181,13 @@ function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchConten
           />
           <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
           <WorkbenchStatusNotice state={state} />
+          <WorkspaceHoldNotice
+            hold={columns.activeWorkspace.runHold}
+            refreshing={columns.activeWorkspace.loading}
+            refresh={columns.activeWorkspace.refresh}
+            recoveryVisible={recovery !== null && recovery.recoveryAcknowledged !== true}
+            openHistory={columns.onOpenHistory}
+          />
           <WorkbenchColumns {...columns} />
         </div>
       </CodingWorkbenchPairingHold>
@@ -2207,18 +2257,31 @@ function transcriptGrowthKey(detail: CodingTaskSession["detail"]): string {
 }
 
 function workbenchStartBlocker(
-  state: CodingWorkbenchRuntimeState,
+  {
+    state,
+    authority,
+    activeWorkspace,
+    locationState,
+    taskBranchMove,
+    modelReadiness,
+  }: Pick<
+    WorkbenchContentProps,
+    | "state"
+    | "authority"
+    | "activeWorkspace"
+    | "locationState"
+    | "taskBranchMove"
+    | "modelReadiness"
+  >,
   t: CodingWorkbenchTranslate,
   showSetup: boolean,
-  authorityError: string | null,
-  locationState: WorkbenchExecutionLocationState,
-  taskBranchMove: TaskBranchMove | null,
-  modelReadiness: WorkbenchModelReadiness | null,
 ): string | null {
+  const { runHold } = activeWorkspace;
+  if (runHold !== undefined) return t(workspaceHoldNoticeKey(runHold));
   if (!locationState.ready) return t(locationBlockerKey(locationState));
   if (taskBranchMove !== null)
     return t("codingWorkbench.composer.taskBranchMoved", { ...taskBranchMove });
-  return startBlockedReason(state, t, showSetup, authorityError, modelReadiness);
+  return startBlockedReason(state, t, showSetup, authority.errorMessage, modelReadiness);
 }
 
 // The repository catalog reloads when the selected folder's workspace is found lost or back (#4491).
@@ -2352,7 +2415,6 @@ function WorkbenchColumns(
     runWorkspace,
     repositoryRoot,
     taskBranchMove,
-    modelReadiness,
   } = props;
   const runIsActive = runIsActiveFrom(state);
   const t = useCodingWorkbenchTranslate();
@@ -2377,15 +2439,7 @@ function WorkbenchColumns(
   );
   const [resumeSelection, setResumeSelection] = useState<ResumeModeSelection | null>(null);
   const showSetup = repositoryRoot === null && !runIsActive;
-  const startBlocker = workbenchStartBlocker(
-    state,
-    t,
-    showSetup,
-    authority.errorMessage,
-    locationState,
-    taskBranchMove,
-    modelReadiness,
-  );
+  const startBlocker = workbenchStartBlocker(props, t, showSetup);
   const runtimePosture = useRuntimeAssurancePosture(state);
   // Monotonic, not a count: the event buffer is capped (CODING_WORKBENCH_EVENT_RETENTION_LIMIT), so
   // its length plateaus on a long run and every change-driven resync — questions and the activity
@@ -2784,7 +2838,7 @@ function WorkbenchColumns(
           {/* Readiness can surface a checkout notice after the person already pressed the
             repository control; above it, that notice grows the bottom-anchored dock upward
             and leaves the control where the gesture started. */}
-          <LocationBindingNotices locationState={locationState} />
+          <LocationBindingNotices locationState={locationState} runHold={activeWorkspace.runHold} />
           <CodingTaskForkNotice
             fork={history.fork}
             completed={completedTaskTitle(history, runIsActive)}

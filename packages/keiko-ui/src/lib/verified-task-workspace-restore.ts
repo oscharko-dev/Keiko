@@ -4,6 +4,10 @@
 // bundle; the bind and repair sequence the Coding Workbench runs lives in
 // `verified-task-workspace-binding.ts` and loads on demand (#4667).
 
+import type {
+  WorkspaceReconciliationEntry,
+  WorkspaceRunHoldReason,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import {
   getActiveTaskWorkspace,
   reconcileTaskWorkspaces,
@@ -21,25 +25,41 @@ export interface RestoreVerifiedActiveTaskWorkspaceOptions extends WorkbenchSlot
   readonly verifiedWorkspaceId?: string | null;
 }
 
-/**
- * The restored view, and whether the caller may hold its verification. A workspace a live Coding run
- * holds (`run-owned`) is shown as the run's binding, but its verification is not held: once the run
- * ends, the next load verifies it again.
- */
-export interface RestoredActiveTaskWorkspace {
-  readonly view: ActiveWorkspaceView | null;
-  readonly verified: boolean;
-}
+/** Holds that make an otherwise usable binding read-only while Coding owns its write authority. */
+export type RestoredWorkspaceRunHold = Exclude<WorkspaceRunHoldReason, "run-executing">;
+
+/** A held view remains bound but cannot grant a reusable verification. */
+export type RestoredActiveTaskWorkspace =
+  | {
+      readonly view: ActiveWorkspaceView | null;
+      readonly verified: boolean;
+      readonly runHold?: never;
+    }
+  | {
+      readonly view: ActiveWorkspaceView;
+      readonly verified: false;
+      readonly runHold: RestoredWorkspaceRunHold;
+    };
 
 function restored(view: ActiveWorkspaceView | null, verified = true): RestoredActiveTaskWorkspace {
   return { view, verified: verified && view !== null };
 }
 
-function restoredWorkspaceStatus(
-  entries: Awaited<ReturnType<typeof reconcileTaskWorkspaces>>["entries"],
-  workspaceId: string,
-): string {
-  return entries.find((item) => item.workspaceId === workspaceId)?.status ?? "missing-report-entry";
+function readOnlyRunHold(
+  entry: WorkspaceReconciliationEntry | undefined,
+): RestoredWorkspaceRunHold | undefined {
+  if (entry === undefined) return undefined;
+  const reason = entry.runHold;
+  if (
+    reason === undefined ||
+    reason === "run-executing" ||
+    entry.lifecycleState === "recovery-required"
+  )
+    return undefined;
+  // The report preserves structural faults even when Coding holds the write boundary. Its
+  // hold-specific status identifies a usable binding that still needs verification.
+  const heldStatus = reason === "recovery-unacknowledged" ? "recovery-required" : "locked";
+  return entry.status === heldStatus ? reason : undefined;
 }
 
 /**
@@ -52,10 +72,9 @@ function restoredWorkspaceStatus(
  * re-verified through the SAME #447 reconciliation pass the bind sequence gates on (which also
  * re-stamps the verified head, so a merely-stale binding is repaired rather than just reported).
  *
- * Fail-closed contract: when the verification verdict is non-healthy but the re-read view still
- * claims healthy, this throws instead of returning — a restored binding must never claim more
- * readiness than the verification pass granted. A view whose own persisted health already shows
- * the problem is returned so drifted worktrees stay visible in the session context (#1990).
+ * A usable binding held by Coding is visible for reading without a reusable verification. A
+ * structural fault takes precedence and an unconfirmed healthy view fails closed. A view whose
+ * own persisted health shows a problem remains visible in the session context (#1990).
  *
  * The pass may be skipped for ONE workspace identity only: the caller passes the id whose
  * verification it already holds, and a re-read that still resolves to that same identity is
@@ -83,13 +102,26 @@ export async function restoreVerifiedActiveTaskWorkspace(
   // the post-verification truth (fresh health, verified-head stamp, or a self-healed pointer).
   const reverified = await getActiveTaskWorkspace(slot);
   if (reverified === null) return restored(null);
-  const status = restoredWorkspaceStatus(report.entries, reverified.instance.workspaceId);
-  if (status === "healthy") return restored(reverified);
+  const entry = report.entries.find((item) => item.workspaceId === reverified.instance.workspaceId);
+  return settleRestoredWorkspace(reverified, entry);
+}
+
+function settleRestoredWorkspace(
+  view: ActiveWorkspaceView,
+  entry: WorkspaceReconciliationEntry | undefined,
+): RestoredActiveTaskWorkspace {
+  const status = entry?.status ?? "missing-report-entry";
+  if (status === "healthy" && entry?.runHold === undefined) return restored(view);
   // A view whose own health shows the problem stays visible, and a workspace a live run holds is
   // the run's binding (busy is its state, not a failed verification). Neither verification is held
   // past this load: the next load verifies again.
-  if (reverified.instance.health !== "healthy" || status === "run-owned") {
-    return restored(reverified, false);
+  if (view.instance.health !== "healthy" || status === "run-owned") {
+    return restored(view, false);
+  }
+  const runHold = readOnlyRunHold(entry);
+  if (runHold !== undefined) {
+    reportClientDiagnostic(`[keiko] task workspace restore read-only: ${runHold}`);
+    return { view, verified: false, runHold };
   }
   // The verdict is a closed, content-free status (never an Error), so it is logged as itself: the
   // one fact an operator needs from this line is WHICH status refused the restored binding.

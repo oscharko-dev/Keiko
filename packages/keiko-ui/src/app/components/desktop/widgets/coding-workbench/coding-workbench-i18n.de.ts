@@ -589,6 +589,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationLocal": "Lokal",
   "codingWorkbench.repository.locationWorktree": "Neuer lokaler Worktree",
   "codingWorkbench.repository.locationBinding": "Gewählten Checkout vorbereiten…",
+  "codingWorkbench.repository.holdStarting":
+    "Der Arbeitsbereich ist schreibgeschützt, solange ein Coding-Lauf startet.",
+  "codingWorkbench.repository.holdUndo":
+    "Der Arbeitsbereich ist schreibgeschützt, solange du Änderungen eines Coding-Laufs rückgängig machen kannst.",
+  "codingWorkbench.repository.holdOther":
+    "Der Arbeitsbereich ist schreibgeschützt, solange ein anderer Coding-Vorgang ihn nutzt.",
+  "codingWorkbench.repository.holdRecovery":
+    "Der Arbeitsbereich ist schreibgeschützt, bis du die Wiederherstellung des Coding-Laufs bestätigst.",
+  "codingWorkbench.repository.holdRecheck": "Erneut prüfen",
   "codingWorkbench.repository.locationError":
     "Der gewählte Checkout konnte nicht geöffnet werden. Wähle den Branch in Git und versuche es erneut.",
   "codingWorkbench.repository.locationUnregistered":

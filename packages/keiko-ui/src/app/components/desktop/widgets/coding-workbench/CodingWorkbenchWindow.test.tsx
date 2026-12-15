@@ -5428,6 +5428,102 @@ describe("CodingWorkbenchWindow", () => {
     });
   });
 
+  it.each([
+    ["run-starting", "The workspace is read-only while a Coding run starts."],
+    ["retained-undo", "The workspace is read-only while Undo is available for a Coding run."],
+    ["runtime-slot-held", "The workspace is read-only while another Coding operation uses it."],
+  ] as const)("shows %s as a read-only workspace with a check action", async (runHold, text) => {
+    const user = userEvent.setup();
+    const refresh = vi.fn(() => Promise.resolve(true));
+    renderWorkbench(liveState(), actions(), undefined, {
+      ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+      runHold,
+      refresh,
+    });
+
+    const notice = screen.getByText(text, { selector: "output" });
+    expect(notice).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("uses the matching run's existing acknowledgement and refreshes the held workspace", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn(() => Promise.resolve(true));
+    const workspace = {
+      ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+      runHold: "recovery-unacknowledged" as const,
+      refresh,
+    };
+    const recovery = (acknowledged: boolean): CodingWorkbenchRuntimeState =>
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({
+            state: "recovery-required",
+            runId: "run-1",
+            workspaceId: "workspace-1",
+            ...(acknowledged ? { recoveryAcknowledged: true } : {}),
+          }),
+        },
+      });
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: recovery(false), actions: liveActions });
+    const workbench = (
+      <ActiveWorkspaceProvider value={workspace}>
+        <CodingWorkbenchWindow />
+      </ActiveWorkspaceProvider>
+    );
+    const view = render(workbench);
+    expect(
+      screen.getByText(
+        "The workspace is read-only until you acknowledge the Coding run’s recovery.",
+        {
+          selector: "output",
+        },
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Acknowledge recovery" }));
+    expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
+
+    runtimeHookMock.mockReturnValue({ state: recovery(true), actions: liveActions });
+    view.rerender(
+      <ActiveWorkspaceProvider value={workspace}>
+        <CodingWorkbenchWindow />
+      </ActiveWorkspaceProvider>,
+    );
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  });
+
+  it("opens Coding History when the held workspace's recovery is elsewhere", async () => {
+    const user = userEvent.setup();
+    const openHistory = vi.fn();
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    render(
+      <ActiveWorkspaceProvider
+        value={{
+          ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+          runHold: "recovery-unacknowledged",
+        }}
+      >
+        <CodingWorkbenchWindow onOpenHistory={openHistory} />
+      </ActiveWorkspaceProvider>,
+    );
+
+    const notice = screen.getByText(
+      "The workspace is read-only until you acknowledge the Coding run’s recovery.",
+      {
+        selector: "output",
+      },
+    );
+    if (notice.parentElement === null) throw new Error("Missing workspace hold notice");
+    await user.click(within(notice.parentElement).getByRole("button", { name: "Coding History" }));
+    expect(openHistory).toHaveBeenCalledOnce();
+    expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
+  });
+
   // #3390: after a server restart the operator's actual control was the composer's single "Start
   // coding run" action, not the recovery panel's separate Retry button. Once the live-state guard
   // reports the acknowledged predecessor as startable (`canStart: true`), that primary action must

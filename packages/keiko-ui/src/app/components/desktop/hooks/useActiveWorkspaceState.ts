@@ -33,6 +33,7 @@ import {
 import {
   restoreVerifiedActiveTaskWorkspace,
   TaskWorkspaceRestoreVerificationError,
+  type RestoredWorkspaceRunHold,
 } from "@/lib/verified-task-workspace-restore";
 import { ApiError } from "@/lib/api-shared-primitives";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
@@ -52,6 +53,7 @@ const STUDIO_OPERATOR = "studio-operator";
 interface State {
   readonly instances: readonly WorkspaceInstance[];
   readonly active: ActiveWorkspaceView | null;
+  readonly runHold: RestoredWorkspaceRunHold | undefined;
   readonly loading: boolean;
   readonly switching: boolean;
   readonly error: string | null;
@@ -64,6 +66,7 @@ interface ReadCommit {
   readonly instances: readonly WorkspaceInstance[];
   readonly inventoryUnavailable: boolean;
   readonly active: ActiveWorkspaceView | null;
+  readonly runHold: RestoredWorkspaceRunHold | undefined;
 }
 
 // `settle` commits the read of the operation the surface is waiting for and clears the error with
@@ -87,6 +90,7 @@ type Action =
 const INITIAL: State = {
   instances: [],
   active: null,
+  runHold: undefined,
   loading: true,
   switching: false,
   error: null,
@@ -101,6 +105,7 @@ function committed(read: ReadCommit, kept: Pick<State, "error" | "errorCode">): 
   return {
     instances: read.instances,
     active: read.active,
+    runHold: read.runHold,
     loading: false,
     switching: false,
     ...kept,
@@ -366,6 +371,7 @@ export function useActiveWorkspaceState(
         instances: inventory.instances,
         inventoryUnavailable: inventory.unavailable,
         active: restored.view,
+        runHold: restored.runHold,
       });
     },
     [ownsOperation, scope],
@@ -583,6 +589,7 @@ export function useActiveWorkspaceState(
       activeBinding,
       activeInstance,
       activeRoot: activeBinding?.activeRoot ?? null,
+      runHold: state.readFailed ? undefined : state.runHold,
       loading: state.loading,
       switching: state.switching,
       error: state.error,
@@ -605,6 +612,7 @@ export function useActiveWorkspaceState(
       state.error,
       state.errorCode,
       state.readFailed,
+      state.runHold,
       state.inventoryUnavailable,
       activeBinding,
       activeInstance,

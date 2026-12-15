@@ -559,6 +559,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationLocal": "Local",
   "codingWorkbench.repository.locationWorktree": "New local worktree",
   "codingWorkbench.repository.locationBinding": "Preparing the selected checkout…",
+  "codingWorkbench.repository.holdStarting":
+    "The workspace is read-only while a Coding run starts.",
+  "codingWorkbench.repository.holdUndo":
+    "The workspace is read-only while Undo is available for a Coding run.",
+  "codingWorkbench.repository.holdOther":
+    "The workspace is read-only while another Coding operation uses it.",
+  "codingWorkbench.repository.holdRecovery":
+    "The workspace is read-only until you acknowledge the Coding run’s recovery.",
+  "codingWorkbench.repository.holdRecheck": "Check again",
   "codingWorkbench.repository.locationError":
     "The selected checkout could not be opened. Choose a branch in Git, then try again.",
   "codingWorkbench.repository.locationUnregistered":

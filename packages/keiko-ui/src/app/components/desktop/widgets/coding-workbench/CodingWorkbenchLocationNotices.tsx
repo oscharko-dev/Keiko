@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
 
 import { RetryMessage } from "./CodingWorkbenchChanges";
 import styles from "./CodingWorkbenchWindow.module.css";
@@ -40,12 +41,14 @@ export function locationBlockerKey(
 
 export function LocationBindingNotices({
   locationState,
+  runHold,
 }: {
   readonly locationState: WorkbenchExecutionLocationState;
+  readonly runHold?: RestoredWorkspaceRunHold | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // A refused folder is explained once, with its way out, by the repository selector's own help.
-  if (locationState.denied) return null;
+  if (runHold !== undefined || locationState.denied) return null;
   if (locationState.error) {
     return (
       <RetryMessage
@@ -64,5 +67,53 @@ export function LocationBindingNotices({
     <output className={styles.cmpRepositorySelectorNotice}>
       {t("codingWorkbench.repository.locationBinding")}
     </output>
+  );
+}
+
+const WORKSPACE_HOLD_KEYS = {
+  "run-starting": "codingWorkbench.repository.holdStarting",
+  "retained-undo": "codingWorkbench.repository.holdUndo",
+  "runtime-slot-held": "codingWorkbench.repository.holdOther",
+  "recovery-unacknowledged": "codingWorkbench.repository.holdRecovery",
+} as const satisfies Record<RestoredWorkspaceRunHold, Parameters<CodingWorkbenchTranslate>[0]>;
+
+export function workspaceHoldNoticeKey(
+  hold: RestoredWorkspaceRunHold,
+): (typeof WORKSPACE_HOLD_KEYS)[RestoredWorkspaceRunHold] {
+  return WORKSPACE_HOLD_KEYS[hold];
+}
+
+interface WorkspaceHoldNoticeProps {
+  readonly hold: RestoredWorkspaceRunHold | undefined;
+  readonly refresh: () => Promise<boolean>;
+  readonly refreshing: boolean;
+  readonly recoveryVisible: boolean;
+  readonly openHistory: () => void;
+}
+
+export function WorkspaceHoldNotice({
+  hold,
+  refresh,
+  refreshing,
+  recoveryVisible,
+  openHistory,
+}: WorkspaceHoldNoticeProps): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (hold === undefined) return null;
+  const recovery = hold === "recovery-unacknowledged";
+  return (
+    <div className={styles.cmpStreamNotice}>
+      <output>{t(workspaceHoldNoticeKey(hold))}</output>
+      {recovery && recoveryVisible ? null : (
+        <button
+          type="button"
+          className={styles.button}
+          disabled={!recovery && refreshing}
+          onClick={recovery ? openHistory : (): void => void refresh()}
+        >
+          {t(recovery ? "codingWorkbench.history.title" : "codingWorkbench.repository.holdRecheck")}
+        </button>
+      )}
+    </div>
   );
 }

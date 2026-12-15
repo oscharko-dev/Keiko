@@ -29,6 +29,7 @@ import type {
   ModelReasoningEffort,
   TaskWorkspaceHealth,
 } from "@oscharko-dev/keiko-contracts";
+import type { RestoredWorkspaceRunHold } from "./verified-task-workspace-restore";
 import { retainCodingWorkbenchRuntimeEvents } from "./coding-workbench-event-retention";
 
 export type CodingWorkbenchResourceStatus =
@@ -66,6 +67,7 @@ export interface CodingWorkbenchWorkspaceProjection {
   readonly taskBranch: string;
   readonly health: TaskWorkspaceHealth;
   readonly switching: boolean;
+  readonly runHold?: RestoredWorkspaceRunHold;
 }
 
 export interface CodingWorkbenchSourceProjection {
@@ -577,7 +579,8 @@ function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRu
   const workspaceReady =
     state.workspace.status === "ready" &&
     state.workspace.value?.health === "healthy" &&
-    state.workspace.value.switching !== true;
+    state.workspace.value.switching !== true &&
+    state.workspace.value.runHold === undefined;
   const authorityReady =
     state.runtime.status === "ready" &&
     runtime?.runtimeAvailable === true &&

@@ -1115,6 +1115,45 @@ describe("useActiveWorkspaceState", () => {
       expect(result.current.activeRoot).toBe("/wt/1");
     });
 
+    it("shows a read-only binding and verifies it again when the hold is released", async () => {
+      const state = boundState();
+      let held = true;
+      const fetchMock = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+        if (held && url === "/api/task-workspaces/reconciliation") {
+          return Promise.resolve(
+            json({
+              report: {
+                entries: [{ workspaceId: "ws-1", status: "locked", runHold: "retained-undo" }],
+              },
+            }),
+          );
+        }
+        return (
+          workspaceReadResponse(state, url, requestMethod(init)) ?? Promise.resolve(json({}, 404))
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const { result } = renderHook(() => useActiveWorkspaceState());
+
+      await act(async () => {
+        expect(await result.current.refresh()).toBe(true);
+      });
+      expect(result.current).toMatchObject({
+        activeRoot: "/wt/1",
+        runHold: "retained-undo",
+        error: null,
+        readFailed: false,
+      });
+
+      held = false;
+      await act(async () => {
+        expect(await result.current.refresh()).toBe(true);
+      });
+      expect(reconciliationCount(fetchMock)).toBe(2);
+      expect(result.current.activeRoot).toBe("/wt/1");
+      expect(result.current.runHold).toBeUndefined();
+    });
+
     it("re-verifies an unchanged workspace identity when the app session changes", async (): Promise<void> => {
       const fetchMock = installRouter(boundState());
       const { result } = renderHook(() => useActiveWorkspaceState());

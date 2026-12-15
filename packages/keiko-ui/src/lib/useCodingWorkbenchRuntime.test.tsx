@@ -885,6 +885,37 @@ describe("useCodingWorkbenchRuntime", () => {
     view.unmount();
   });
 
+  it("projects a held binding as healthy and blocks Start and Retry until the hold clears", async () => {
+    installBootstrap(
+      snapshot({
+        state: "recovery-required",
+        pendingPermission: undefined,
+        recoveryAcknowledged: true,
+      }),
+    );
+    const activeWorkspace = workspace();
+    const view = renderHook(
+      (input: UseCodingWorkbenchRuntimeInput["workspace"]) =>
+        useCodingWorkbenchRuntime({ workspace: input, initialRequestedMode: "governed-assist" }),
+      { initialProps: { ...activeWorkspace, runHold: "retained-undo" } },
+    );
+
+    act(() => view.result.current.actions.setSelectedModel("model-redacted"));
+    await waitFor(() => expect(view.result.current.state.run.status).toBe("ready"));
+    expect(view.result.current.state.workspace).toMatchObject({
+      status: "ready",
+      value: { health: "healthy", runHold: "retained-undo" },
+    });
+    expect(view.result.current.state.canStart).toBe(false);
+    expect(view.result.current.state.canRetry).toBe(false);
+
+    view.rerender(activeWorkspace);
+    await waitFor(() => {
+      expect(view.result.current.state.canStart).toBe(true);
+      expect(view.result.current.state.canRetry).toBe(true);
+    });
+  });
+
   // ADR-0137 D10: a message sent while a turn runs reaches the server as a delivery bound to the
   // running run's revision, and the answer installs the revision-bumped snapshot.
   describe("prompt inputs (ADR-0137 D10)", () => {
