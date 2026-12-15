@@ -8,8 +8,8 @@ describe("CodingRunLivenessWatches", () => {
     vi.useRealTimers();
   });
 
-  function stateAt(clock: { ms: number }, deadlineMs: number | undefined): CodingRunLivenessState {
-    const holds = (): boolean => deadlineMs === undefined || clock.ms < deadlineMs;
+  function stateAt(clock: { ms: number }, deadlineMs: number): CodingRunLivenessState {
+    const holds = (): boolean => clock.ms < deadlineMs;
     return { admits: holds, holds, deadlineMs, now: () => clock.ms };
   }
 
