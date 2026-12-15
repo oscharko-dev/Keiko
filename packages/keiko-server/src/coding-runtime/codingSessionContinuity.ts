@@ -161,7 +161,7 @@ const FRESH_SESSION_NOTICES: Readonly<
   "pending-input": "previous-session-not-kept",
   "revert-staged": "previous-session-not-kept",
   "history-oversized": "previous-session-not-kept",
-  "reasoning-history-unavailable": "runtime-changed",
+  "reasoning-history-unavailable": "model-keeps-no-history",
   "version-changed": "runtime-changed",
   "schema-unknown": "runtime-changed",
   "model-route-changed": "runtime-changed",

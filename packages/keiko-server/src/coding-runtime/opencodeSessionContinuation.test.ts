@@ -10,6 +10,7 @@ import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
 
 import {
   createCodingSessionContinuity,
+  freshSessionNotice,
   type CodingSessionContinuity,
   type ContinuityIntent,
   type ContinuityOutcome,
@@ -1398,4 +1399,16 @@ describe("provider continuation and native history", () => {
       });
     },
   );
+
+  // #4698 review: retention switched off is the configuration's choice and stays quiet, even for a
+  // model profile whose reasoning history cannot be replayed.
+  it("names retention switched off before the model profile's limitation", () => {
+    const h = harness({ store: null });
+    h.service.declare(RUN, RESUME);
+    expect(
+      seedContinuation({ ...h.context, freshReasoningHistory: true }, location()),
+    ).toBeUndefined();
+    expect(h.service.outcome(RUN)).toEqual({ kind: "fresh", reason: "disabled" });
+    expect(freshSessionNotice(h.service.outcome(RUN))).toBeUndefined();
+  });
 });

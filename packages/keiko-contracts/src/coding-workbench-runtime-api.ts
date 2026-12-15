@@ -1594,6 +1594,7 @@ export const CODING_WORKBENCH_FRESH_SESSION_REASONS = [
   "workspace-changed",
   "previous-session-unusable",
   "memory-changed",
+  "model-keeps-no-history",
 ] as const;
 export type CodingWorkbenchFreshSessionReason =
   (typeof CODING_WORKBENCH_FRESH_SESSION_REASONS)[number];

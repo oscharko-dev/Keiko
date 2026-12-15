@@ -109,6 +109,11 @@ describe("the notice of a fresh session", () => {
     expect(freshSessionNotice({ kind: "fresh", reason: "memory-provenance-unknown" })).toBe(
       "memory-changed",
     );
+    // #4698 review: a model profile without replayable reasoning history is no runtime change.
+    expect(freshSessionNotice({ kind: "fresh", reason: "reasoning-history-unavailable" })).toBe(
+      "model-keeps-no-history",
+    );
+    expect(freshSessionNotice({ kind: "fresh", reason: "disabled" })).toBeUndefined();
     expect(freshSessionNotice({ kind: "resumed" })).toBeUndefined();
     expect(freshSessionNotice({ kind: "forked" })).toBeUndefined();
     expect(freshSessionNotice(undefined)).toBeUndefined();
