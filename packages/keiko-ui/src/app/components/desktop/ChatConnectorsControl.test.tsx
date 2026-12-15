@@ -303,7 +303,7 @@ describe("ChatConnectorsControl", () => {
     );
   });
 
-  it("does not present a saved administration selection as available for an unready Pod", async () => {
+  it("keeps a saved administration grant shown and revocable for an unready Pod", async () => {
     const user = userEvent.setup();
     const livePod = POD.livePod;
     if (livePod === undefined) throw new TypeError("Missing synthetic Jira Pod");
@@ -316,7 +316,7 @@ describe("ChatConnectorsControl", () => {
         },
       },
     ];
-    const persist = vi.fn<typeof updateGroundingScopes>();
+    const persist = vi.fn<typeof updateGroundingScopes>().mockResolvedValue(CHAT);
     render(
       <ChatConnectorsControl
         chat={{ ...CHAT, jiraPodBinding: binding("pod-one"), jiraAdministrationEnabled: true }}
@@ -326,11 +326,17 @@ describe("ChatConnectorsControl", () => {
       />,
     );
     const panel = await open(user);
-    const toggle = within(panel).getByRole("switch", { name: "Administer the Jira instance" });
-    expect(toggle).not.toBeChecked();
-    expect(toggle).toBeDisabled();
+    // #4698 review: the stored grant stays shown and revocable while the Pod is not ready.
+    const toggle = within(panel).getByRole("switch", { name: /^Administer the Jira instance/ });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeEnabled();
+    expect(toggle).toHaveTextContent("The Jira Pod is not ready right now.");
     await user.click(toggle);
-    expect(persist).not.toHaveBeenCalled();
+    expect(persist).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ jiraAdministrationEnabled: false }),
+      expect.anything(),
+    );
   });
 
   it("shows a saved administration grant after a failed read and lets it be switched off", async () => {
@@ -610,17 +616,20 @@ describe("ChatConnectorsControl", () => {
     expect(changed).toHaveBeenNthCalledWith(1, interim);
   });
 
-  it("surfaces a failed server or pod read as the failure alert", async () => {
+  // #4698 review: a list that could not be read says so in its own section; the save alert is
+  // reserved for a change the person made that was not saved.
+  it("says a failed server read in the MCP section, not as a save failure", async () => {
     const user = userEvent.setup();
     mocks.servers = { ...mocks.servers, failed: true };
     render(
       <ChatConnectorsControl chat={CHAT} onChatChanged={vi.fn()} list={list} persist={vi.fn()} />,
     );
-    await open(user);
-    expect(screen.getByRole("alert")).toHaveTextContent("Not saved. Try again.");
+    const panel = await open(user);
+    expect(within(panel).getByText("MCP servers could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("surfaces a failed pod listing", async () => {
+  it("says a failed pod listing in the Jira section, not as a save failure", async () => {
     const user = userEvent.setup();
     render(
       <ChatConnectorsControl
@@ -631,7 +640,8 @@ describe("ChatConnectorsControl", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: /Connectors/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved. Try again.");
+    expect(await screen.findByText("Jira Pods could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("passes the Manage handlers through", async () => {

@@ -169,10 +169,30 @@ describe("ConnectorsMenu", () => {
         })}
       />,
     );
-    const toggle = screen.getByRole("switch", { name: "Administer the Jira instance" });
-    expect(toggle).not.toBeChecked();
-    expect(toggle).toBeDisabled();
+    // #4698 review: a stored grant for a Pod that is not ready right now stays shown as stored and
+    // revocable, with the Pod's state as its hint; it is never presented as usable.
+    const toggle = screen.getByRole("switch", { name: /^Administer the Jira instance/ });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeEnabled();
+    expect(toggle).toHaveTextContent("The Jira Pod is not ready right now.");
     await user.click(toggle);
+    expect(onJiraAdministrationChange).toHaveBeenLastCalledWith(false);
+    // A grant that is not stored cannot be switched on for that Pod.
+    onJiraAdministrationChange.mockClear();
+    rerender(
+      <ConnectorsMenu
+        {...props({
+          boundPodId: "pod-two",
+          jiraAdministrationEnabled: false,
+          onJiraAdministrationChange,
+        })}
+      />,
+    );
+    const off = screen.getByRole("switch", { name: /^Administer the Jira instance/ });
+    expect(off).not.toBeChecked();
+    expect(off).toBeDisabled();
+    expect(off).not.toHaveTextContent("The Jira Pod is not ready right now.");
+    await user.click(off);
     expect(onJiraAdministrationChange).not.toHaveBeenCalled();
   });
 
@@ -879,16 +899,21 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(grant()).toBeEnabled();
     await user.click(grant());
     expect(onJiraAdministrationChange).toHaveBeenLastCalledWith(true);
-    // The MCP list failed, the Jira list shows the Pod not ready: a saved grant shows off.
+    // The MCP list failed, the Jira list shows the Pod not ready: a saved grant stays stored,
+    // revocable and says the Pod is not ready (#4698 review).
     rerender(
       menu({
-        failed: true,
+        serversFailed: true,
         pods: [{ id: "pod-one", name: "Lab Jira", ready: false }],
         jiraAdministrationEnabled: true,
       }),
     );
-    expect(grant()).not.toBeChecked();
-    expect(grant()).toBeDisabled();
+    expect(grant()).toBeChecked();
+    expect(grant()).toBeEnabled();
+    expect(grant()).toHaveTextContent("The Jira Pod is not ready right now.");
+    expect(within(panel).getByText("MCP servers could not be loaded.")).toBeInTheDocument();
+    // A list that could not be read is no refused change: no save alert.
+    expect(within(panel).queryByRole("alert")).toBeNull();
   });
 
   it("shows Checking… on a held Jira row only while the Jira list loads", async () => {

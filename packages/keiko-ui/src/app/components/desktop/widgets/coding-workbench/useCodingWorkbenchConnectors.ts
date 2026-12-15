@@ -136,6 +136,8 @@ export type CodingWorkbenchConnectors = Pick<
   | "onJiraAdministrationChange"
   | "loading"
   | "failed"
+  | "serversFailed"
+  | "onRetryServers"
   | "podsLoading"
   | "podsFailed"
   | "onRetryPods"
@@ -176,8 +178,12 @@ export function useCodingWorkbenchConnectors(list = listAtlassianConnectors): {
       knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
       jiraAdministrationEnabled,
       onJiraAdministrationChange: administrationChange(catalog, jiraPodId, setAdministrationPodId),
-      loading: servers.loading || catalog.loading,
-      failed: servers.failed || catalog.failed,
+      loading: servers.loading,
+      // The selection is local to this window: nothing is saved, so no save alert; each list that
+      // did not load says so in its own section (#4698 review).
+      failed: false,
+      serversFailed: servers.failed,
+      onRetryServers: servers.reload,
       podsLoading: catalog.loading,
       podsFailed: catalog.failed,
       onRetryPods: catalog.reload,

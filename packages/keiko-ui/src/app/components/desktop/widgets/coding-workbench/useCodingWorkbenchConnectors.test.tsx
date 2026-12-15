@@ -128,12 +128,12 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     list.mockRejectedValueOnce(new Error("Synthetic listing unavailable"));
     act(() => first.result.current.menu.onOpen?.());
-    await waitFor(() => expect(first.result.current.menu.failed).toBe(true));
+    await waitFor(() => expect(first.result.current.menu.podsFailed).toBe(true));
     expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     expect(first.result.current.menu.jiraAdministrationEnabled).toBe(true);
     expect(first.result.current.jiraPodId).toBe(READY_POD);
     act(() => first.result.current.menu.onOpen?.());
-    await waitFor(() => expect(first.result.current.menu.loading).toBe(false));
+    await waitFor(() => expect(first.result.current.menu.podsLoading).toBe(false));
     expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     first.unmount();
     const next = renderHook(() => useCodingWorkbenchConnectors(list));
@@ -151,7 +151,7 @@ describe("the Jira Pod the person picks for the next run", () => {
     );
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
 
-    await waitFor(() => expect(result.current.menu.loading).toBe(false));
+    await waitFor(() => expect(result.current.menu.podsLoading).toBe(false));
     expect(result.current.menu.pods).toEqual([
       { id: READY_POD, name: "Unverified", ready: false, baseUrl: "https://jira.example.invalid" },
     ]);
@@ -236,7 +236,7 @@ describe("the Jira Pod the person picks for the next run", () => {
     act(() => result.current.menu.onJiraAdministrationChange?.(true));
     list.mockRejectedValueOnce(new Error("Synthetic listing unavailable"));
     act(() => result.current.menu.onOpen?.());
-    await waitFor(() => expect(result.current.menu.failed).toBe(true));
+    await waitFor(() => expect(result.current.menu.podsFailed).toBe(true));
     expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     act(() => result.current.menu.onJiraAdministrationChange?.(false));
     expect(result.current.connectorScopes).toBeUndefined();
@@ -335,25 +335,30 @@ describe("the MCP servers the person picks for the next run", () => {
 });
 
 describe("the connector menu state", () => {
-  it("reports loading while either list loads and failure when either fails", async () => {
+  // #4698 review: each list keeps its own state; nothing is saved here, so no save alert.
+  it("reports the MCP list's loading and failure as its own", async () => {
     const list = vi.fn(() => Promise.resolve([] as AtlassianConnectorMetadata[]));
     mocks.servers = { ...mocks.servers, loading: true };
     const { result, rerender } = renderHook(() => useCodingWorkbenchConnectors(list));
     await waitFor(() => expect(list).toHaveBeenCalled());
     expect(result.current.menu.loading).toBe(true);
-    expect(result.current.menu.failed).toBe(false);
+    expect(result.current.menu.serversFailed).toBe(false);
 
     mocks.servers = { ...mocks.servers, loading: false, failed: true };
     rerender();
     await waitFor(() => expect(result.current.menu.loading).toBe(false));
-    expect(result.current.menu.failed).toBe(true);
+    expect(result.current.menu.serversFailed).toBe(true);
+    expect(result.current.menu.podsFailed).toBe(false);
+    expect(result.current.menu.failed).toBe(false);
   });
 
-  it("reports a failed Pod listing", async () => {
+  it("reports a failed Pod listing as the Jira list's own", async () => {
     const list = vi.fn(() => Promise.reject(new Error("offline")));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
-    await waitFor(() => expect(result.current.menu.failed).toBe(true));
-    expect(result.current.menu.loading).toBe(false);
+    await waitFor(() => expect(result.current.menu.podsFailed).toBe(true));
+    expect(result.current.menu.podsLoading).toBe(false);
+    expect(result.current.menu.serversFailed).toBe(false);
+    expect(result.current.menu.failed).toBe(false);
   });
 
   it("reads both lists again when the menu opens", async () => {
@@ -382,7 +387,7 @@ describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
         Promise.reject(new Error("Synthetic listing unavailable")),
       ),
     );
-    await waitFor(() => expect(result.current.menu.failed).toBe(true));
+    await waitFor(() => expect(result.current.menu.podsFailed).toBe(true));
     await waitFor(() => expect(result.current.menu.github?.pods).toHaveLength(1));
     act(() => result.current.menu.onPodChange(READY_POD));
     act(() => result.current.menu.github?.onChange(GITHUB_POD));
