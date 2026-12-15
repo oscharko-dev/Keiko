@@ -44,7 +44,12 @@ import {
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { RequestBodyTooLargeError, readBoundedRequestBody } from "../bounded-request-body.js";
+import {
+  RequestBodyTooLargeError,
+  readBoundedRequestBody,
+  readJsonRequestBodyOutcome,
+  type JsonRequestBodyOutcome,
+} from "../bounded-request-body.js";
 import {
   beginAppSessionAdmission,
   resolveAppSessionReadAuthority,
@@ -484,20 +489,20 @@ async function readBody(req: IncomingMessage, limit: number = MAX_BODY_BYTES): P
 async function withBody(
   work: () => Promise<RouteResult>,
   correlationId?: string,
-  onTooLarge?: () => void,
 ): Promise<RouteResult> {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof RequestBodyTooLargeError) {
-      onTooLarge?.();
-      return {
-        status: 413,
-        body: errorBody("PAYLOAD_TOO_LARGE", "Request body exceeds the size limit.", correlationId),
-      };
-    }
+    if (error instanceof RequestBodyTooLargeError) return payloadTooLarge(correlationId);
     throw error;
   }
+}
+
+function payloadTooLarge(correlationId?: string): RouteResult {
+  return {
+    status: 413,
+    body: errorBody("PAYLOAD_TOO_LARGE", "Request body exceeds the size limit.", correlationId),
+  };
 }
 
 // PR #3394 review: the two denial shapes below used to be selected purely by whether `runId` was
@@ -632,27 +637,35 @@ function runtimeMutationResult(
   );
 }
 
+function refuseMutationBody(
+  { ctx, deps, runId, operationName }: RuntimeMutation,
+  rejection: 400 | 413,
+): RouteResult {
+  const reason = rejection === 413 ? "payload-too-large" : "invalid-intent";
+  logMutationRefusal(deps, ctx, operationName, runId, reason);
+  return rejection === 413
+    ? payloadTooLarge(ctx.correlationId)
+    : failureResult("invalid-intent", ctx.correlationId);
+}
+
 async function mutateReadBody(
   input: RuntimeMutation,
   operations: CodingRunOperations,
-  body: unknown,
+  body: JsonRequestBodyOutcome,
 ): Promise<RouteResult> {
-  const { ctx, deps, runId, operationName, invoke, abandoned } = input;
+  const { ctx, deps, operationName, invoke, abandoned } = input;
   const { correlationId } = ctx;
-  // A control's malformed body must not reveal that the run was found for a now-unpaired caller.
+  // A control checks paired admission before projecting any bounded-body outcome.
   const admissionSignal =
-    body === undefined && !isPauseControl(operationName) ? undefined : abandoned;
+    body.kind === "rejected" && !isPauseControl(operationName) ? undefined : abandoned;
   const admission =
     admissionSignal === undefined
       ? undefined
       : beginAppSessionAdmission(deps, ctx.req, admissionSignal, correlationId);
   if (admissionSignal !== undefined && admission === undefined) return refuseLostAdmission(input);
   try {
-    if (body === undefined) {
-      logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
-      return failureResult("invalid-intent", correlationId);
-    }
-    const result = await invoke(operations, body, correlationId, admission?.authority);
+    if (body.kind === "rejected") return refuseMutationBody(input, body.response.status);
+    const result = await invoke(operations, body.value, correlationId, admission?.authority);
     return runtimeMutationResult(input, operations, result);
   } finally {
     // Transfer inactivity protection to a successful run before dropping the request's lease.
@@ -687,17 +700,10 @@ async function mutation(
   }
   if (runId !== undefined && (await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
-  return withBody(
-    async () =>
-      mutateReadBody(
-        { ctx, deps, runId, operationName, invoke, abandoned },
-        required.operations,
-        await readBody(ctx.req, bodyLimitOf(operationName)),
-      ),
-    ctx.correlationId,
-    () => {
-      logMutationRefusal(deps, ctx, operationName, runId, "payload-too-large");
-    },
+  return mutateReadBody(
+    { ctx, deps, runId, operationName, invoke, abandoned },
+    required.operations,
+    await readJsonRequestBodyOutcome(ctx.req, bodyLimitOf(operationName), ctx.correlationId),
   );
 }
 

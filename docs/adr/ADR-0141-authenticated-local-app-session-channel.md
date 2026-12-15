@@ -510,8 +510,9 @@ and admission request match the queue entry. The read does not renew the session
 An authenticated Pause or Resume carries the same paired proof from the bounded body read into
 the owning run's serial admission. The run requires the proof and client connection to remain active
 before applying the control and still checks the run's Authority Envelope. If admission is lost,
-the request gets the same not-found response as an unknown run, even if its body is malformed, and
-records the existing body-free operation refusal without a run id.
+the request gets the same not-found response as an unknown run, including when its body is malformed
+or exceeds the control's size limit, and records the existing body-free operation refusal without a
+run id. A caller whose session is still current receives the existing body rejection.
 
 When an admitted run mutation of the existing `mutation()` funnel answers with the run in `starting`,
 `ready`, `running`, `awaiting-approval` or `stopping`, the requesting session holds the existing

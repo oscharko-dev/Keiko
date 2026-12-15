@@ -2638,6 +2638,60 @@ describe("coding runtime routes", () => {
     ["pause", handleCodingRuntimePause],
     ["resume", handleCodingRuntimeResume],
   ] as const)("%s paired admission", (operation, handler) => {
+    it("conceals the run when the proof is unavailable after a bounded body rejection", async () => {
+      const session = pairedAppSession();
+      const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const correlationId = "control-body-refusal";
+      const result = await handler(
+        context(
+          " ".repeat(64 * 1024) + "{}",
+          { runId: "run-1" },
+          path,
+          session.cookie,
+          correlationId,
+        ),
+        deps,
+      );
+      expect(channel.observeAdmissionAuthority).toHaveBeenCalledOnce();
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          correlationId,
+          errorKind: "authority-denied",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            reason: "authority-resolution-failed",
+          },
+        }),
+      ]);
+      expect(result).toEqual(
+        await handler(
+          context("{}", { runId: "missing" }, path, session.cookie, correlationId),
+          deps,
+        ),
+      );
+    });
+
+    it("keeps the existing bounded response for a current paired session", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const atLimit = " ".repeat(64 * 1024 - 2) + "{}";
+      expect(
+        await handler(context(atLimit, { runId: "run-1" }, path, session.cookie), deps),
+      ).toMatchObject({ status: 200 });
+      expect(
+        await handler(context(atLimit + " ", { runId: "run-1" }, path, session.cookie), deps),
+      ).toMatchObject({ status: 413, body: { error: { code: "PAYLOAD_TOO_LARGE" } } });
+    });
+
     it("conceals the run when the proof is unavailable after reading a malformed body", async () => {
       const session = pairedAppSession();
       const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
