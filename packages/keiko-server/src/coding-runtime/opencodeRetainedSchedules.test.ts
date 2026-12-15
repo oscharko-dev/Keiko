@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -26,6 +36,11 @@ import {
   type RetainedSessionStore,
   type RetainedWakePredecessor,
 } from "./opencodeSessionRetention.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, fsyncSync: vi.fn(actual.fsyncSync) };
+});
 
 /**
  * #4271, #4546 (ADR-0137 D10): the scheduled wakes a retained session carries, as rows of the
@@ -239,6 +254,73 @@ function retainedRows(f: Fixture, sql: string): readonly Record<string, unknown>
 }
 
 describe("fencing a scheduled wake's exact predecessor", () => {
+  function hiddenPredecessor(root: string): string {
+    const name = readdirSync(root).find((dir) => dir.startsWith(".replaced-"));
+    if (name === undefined) throw new Error("a wake did not move its predecessor aside");
+    return join(root, name);
+  }
+
+  it("keeps a predecessor ineligible after the directory move is rolled back", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const copy = wakeCopy(f);
+
+    copy.fence();
+    // Model a crash that leaves the synced manifest and loses the directory rename.
+    renameSync(hiddenPredecessor(root), join(root, retainedSessionKey(TASK)));
+
+    const reopened = createRetainedSessionStore({ root, now: () => NOW });
+    expect(reopened.listTaskIds()).toEqual([]);
+    expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
+    expect(reopened.editEntry(TASK, () => undefined)).toEqual({
+      ok: false,
+      reason: "integrity-failed",
+    });
+  });
+
+  it("restores the original when the marker cannot be synced before moving the directory", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const original = manifest(f);
+    const copy = wakeCopy(f);
+    const sync = vi.spyOn(fs, "fsyncSync").mockClear().mockImplementationOnce(() => {
+      expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
+      throw new Error("test manifest sync failure");
+    });
+    try {
+      expect(copy.fence).toThrow("test manifest sync failure");
+      expect(sync).toHaveBeenCalledTimes(2);
+    } finally {
+      sync.mockRestore();
+    }
+    expect(readdirSync(root)).toEqual([retainedSessionKey(TASK)]);
+    expect(manifest(f)).toEqual(original);
+  });
+
+  it("can discard the exact retired copy twice without pruning other directories", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const predecessor = wakeCopy(f).fence();
+    const hidden = hiddenPredecessor(root);
+    const unrelated = join(root, ".replaced-1234567890abcdef");
+    mkdirSync(unrelated);
+
+    predecessor.discard();
+    predecessor.discard();
+
+    expect(existsSync(hidden)).toBe(false);
+    expect(existsSync(unrelated)).toBe(true);
+  });
+
   it("makes an interrupted handoff ineligible after reopening and pruning", () => {
     const f = fixture();
     expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({

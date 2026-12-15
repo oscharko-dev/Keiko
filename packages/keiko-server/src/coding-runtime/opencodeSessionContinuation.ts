@@ -657,6 +657,7 @@ export function retainSettledRun(
     action: "retain" as const,
     ...(taskId === undefined ? {} : { taskId }),
   };
+  discardWakePredecessor(context, run.scheduledWakeHandoff, line);
   const outcome = context.service.outcome(run.runId);
   const reason = retainSkipReason(store, run, taskId, terminalStatus, outcome);
   if (reason === undefined && store !== undefined && taskId !== undefined) {
@@ -697,6 +698,24 @@ function retainedMemoryProvenance(
   run: SettledContinuedRun,
 ): RetainedMemoryProvenance {
   return context.service.memory()?.provenanceOf(run.runId) ?? NO_MEMORY_PROVENANCE;
+}
+
+/** A reaped wake releases its exact retired predecessor even when it cannot retain a successor. */
+function discardWakePredecessor(
+  context: SessionContinuationContext,
+  handoff: ScheduledWakeHandoff | undefined,
+  line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
+): void {
+  try {
+    handoff?.predecessor.discard();
+  } catch (error) {
+    recordSessionContinuity(context.activityLog, {
+      ...line,
+      outcome: "failed",
+      reason: "copy-failed",
+      error,
+    });
+  }
 }
 
 /** Removes a task's entry; a removal that fails is one `failed` line, never a failed disposal. */

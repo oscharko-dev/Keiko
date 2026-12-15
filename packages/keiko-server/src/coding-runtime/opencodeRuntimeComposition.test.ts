@@ -13730,6 +13730,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
                       restore: (): void => {
                         calls.wakePredecessor.push("restored");
                       },
+                      discard: (): void => undefined,
                     };
                   },
                 }

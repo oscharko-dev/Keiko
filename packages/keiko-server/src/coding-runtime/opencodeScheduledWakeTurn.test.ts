@@ -108,7 +108,11 @@ function harness(options: { readonly scheduler?: boolean } = {}): Harness {
 function wakeOptions(h: Harness): ScheduledWakeTurnOptions {
   return {
     activityLog: h.sink,
-    fencePredecessor: () => ({ scheduleModes: undefined, restore: (): void => undefined }),
+    fencePredecessor: () => ({
+      scheduleModes: undefined,
+      restore: (): void => undefined,
+      discard: (): void => undefined,
+    }),
   };
 }
 

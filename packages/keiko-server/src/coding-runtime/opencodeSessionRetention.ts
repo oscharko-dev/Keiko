@@ -8,6 +8,7 @@ import {
   copyFileSync,
   existsSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -18,6 +19,8 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
+  type BigIntStats,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
@@ -240,6 +243,8 @@ export interface RetainedWakePredecessor {
   readonly scheduleModes: RetainedScheduleModes | undefined;
   /** Only a definitive refusal to release the lease can make the original eligible again. */
   readonly restore: () => void;
+  /** Discards only the retired directory. Already-removed directories need no further work. */
+  readonly discard: () => void;
 }
 
 export type CheckoutResult =
@@ -648,8 +653,7 @@ class Store {
     manifest: RetainedSessionManifest,
     path: string,
   ): () => RetainedWakePredecessor {
-    const { dev, ino } = lstatSync(entry);
-    const expected = JSON.stringify(manifest);
+    const expected = wakePredecessorEvidence(entry, manifest);
     // An inherited schedule with no consent can only retain the narrowest mode. A schedule
     // created in the successor instead gets the settled run's mode.
     const scheduleModes = consentLedger(
@@ -659,26 +663,36 @@ class Store {
       "autonomous-delivery",
     );
     return () => {
-      // Only a task's claimed wake can reach this synchronous move. No eligible directory is
-      // left if the process exits between moving it, releasing the lease and publishing a copy.
       if (this.existingRoot() === undefined) throw new Error("retained-wake-predecessor-missing");
-      const current = lstatSync(entry);
-      if (
-        current.dev !== dev ||
-        current.ino !== ino ||
-        JSON.stringify(this.readManifest(entry)) !== expected
-      ) {
-        throw new Error("retained-wake-predecessor-changed");
-      }
-      const aside = this.moveAside(entry);
+      assertWakeDirectory(entry, expected.directory);
+      const aside = this.retireWakePredecessor(entry, expected);
       return {
         scheduleModes,
-        restore: () => {
+        restore: (): void => {
           if (existsSync(entry)) throw new Error("retained-wake-entry-occupied");
+          assertWakeDirectory(aside, expected.directory);
           renameSync(aside, entry);
+          rewriteWakeManifest(entry, expected, "restore");
         },
+        discard: (): void => discardWakePredecessor(aside, expected.directory),
       };
     };
+  }
+
+  private retireWakePredecessor(entry: string, expected: WakePredecessorEvidence): string {
+    try {
+      rewriteWakeManifest(entry, expected, "retire");
+      return this.moveAside(entry);
+    } catch (error) {
+      // The scheduler has not been released. Recover only the same directory and manifest;
+      // an unreadable or displaced predecessor stays retired.
+      try {
+        rewriteWakeManifest(entry, expected, "rollback");
+      } catch (restoreError) {
+        throw new AggregateError([error, restoreError], "retained-wake-predecessor-changed");
+      }
+      throw error;
+    }
   }
 
   private copyOut(
@@ -1034,6 +1048,87 @@ function validManifestEvidence(manifest: RetainedSessionManifest): boolean {
     Number.isSafeInteger(manifest.retainedAtMs) &&
     manifest.retainedAtMs > 0
   );
+}
+
+interface WakePredecessorEvidence {
+  readonly directory: BigIntStats;
+  readonly manifest: BigIntStats;
+  readonly live: Buffer;
+  readonly retired: Buffer;
+}
+
+function wakePredecessorEvidence(
+  entry: string,
+  manifest: RetainedSessionManifest,
+): WakePredecessorEvidence {
+  const live = Buffer.from(JSON.stringify(manifest));
+  const retired = Buffer.from(live);
+  // Keiko writes manifest objects without leading whitespace. An invalid first byte is enough
+  // for every retained-entry reader, including earlier builds, to refuse it.
+  retired[0] = 0x21; // "!"
+  return {
+    directory: lstatSync(entry, { bigint: true }),
+    manifest: lstatSync(join(entry, MANIFEST_FILE), { bigint: true }),
+    live,
+    retired,
+  };
+}
+
+function sameRetainedInode(actual: BigIntStats, expected: BigIntStats): boolean {
+  return actual.dev === expected.dev && actual.ino === expected.ino;
+}
+
+function assertWakeDirectory(entry: string, expected: BigIntStats): void {
+  const actual = lstatSync(entry, { bigint: true });
+  if (!actual.isDirectory() || !sameRetainedInode(actual, expected))
+    throw new Error("retained-wake-predecessor-changed");
+}
+
+function assertWakeManifestFile(actual: BigIntStats, expected: WakePredecessorEvidence): void {
+  if (
+    !actual.isFile() ||
+    !sameRetainedInode(actual, expected.manifest) ||
+    actual.nlink !== 1n ||
+    actual.size !== BigInt(expected.live.length)
+  ) {
+    throw new Error("retained-wake-manifest-changed");
+  }
+}
+
+function rewriteWakeManifest(
+  entry: string,
+  expected: WakePredecessorEvidence,
+  action: "retire" | "restore" | "rollback",
+): void {
+  assertWakeDirectory(entry, expected.directory);
+  const path = join(entry, MANIFEST_FILE);
+  assertWakeManifestFile(lstatSync(path, { bigint: true }), expected);
+  const fd = openSync(path, fsConstants.O_RDWR | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    assertWakeManifestFile(fstatSync(fd, { bigint: true }), expected);
+    const buffer = Buffer.alloc(expected.live.length + 1);
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    const actual = buffer.subarray(0, read);
+    if (action === "rollback" && actual.equals(expected.live)) return;
+    const [before, after] =
+      action === "retire" ? [expected.live, expected.retired] : [expected.retired, expected.live];
+    if (!actual.equals(before)) throw new Error("retained-wake-manifest-changed");
+    assertWakeDirectory(entry, expected.directory);
+    assertWakeManifestFile(lstatSync(path, { bigint: true }), expected);
+    if (writeSync(fd, after, 0, 1, 0) !== 1) throw new Error("retained-wake-manifest-short-write");
+    // Make retirement durable on the existing inode before relying on a directory rename.
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function discardWakePredecessor(aside: string, expected: BigIntStats): void {
+  const actual = lstatSync(aside, { bigint: true, throwIfNoEntry: false });
+  if (actual === undefined) return;
+  if (!actual.isDirectory() || !sameRetainedInode(actual, expected))
+    throw new Error("retained-wake-predecessor-changed");
+  if (!removeUnlessHeld(aside)) throw new Error("retained-wake-predecessor-held");
 }
 
 function fileSize(path: string, kind: "source" | "retained" = "source"): number | undefined {

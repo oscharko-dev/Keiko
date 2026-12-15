@@ -1297,6 +1297,35 @@ describe("retaining a settled run", () => {
     sessionId: SESSION as string | undefined,
   };
 
+  it.each(["released", "uncertain"] as const)(
+    "discards the exact predecessor after a %s handoff with no audited successor",
+    (disposition) => {
+      const h = harness({ results: { retain: { ok: false, reason: "schema-unknown" } } });
+      const discard = vi.fn();
+      retainSettledRun(
+        h.context,
+        {
+          ...run,
+          scheduledWakeHandoff: {
+            disposition,
+            predecessor: { discard, scheduleModes: undefined, restore: (): void => undefined },
+          },
+        },
+        "failed",
+      );
+
+      expect(discard).toHaveBeenCalledOnce();
+      expect(h.calls.removed).toEqual([]);
+      expect(lines(h)).toMatchObject([
+        {
+          action: "retain",
+          outcome: "refused",
+          reason: disposition === "released" ? "schema-unknown" : "wake-handoff-uncertain",
+        },
+      ]);
+    },
+  );
+
   it.each(["succeeded", "failed", "cancelled"] as const)(
     "audits and retains a reaped run that ended %s, recording counts only",
     (status) => {
