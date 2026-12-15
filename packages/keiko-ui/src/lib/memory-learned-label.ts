@@ -1,4 +1,6 @@
 import type { MemoryProvenance } from "@oscharko-dev/keiko-contracts";
+import { formatCalendarDate } from "./format";
+import type { Locale } from "./i18n";
 import type { OptionalWidgetTranslate } from "./optional-widget-i18n";
 
 // A legacy record can name its chat without saying whether the turn was typed, spoken or grounded.
@@ -17,16 +19,14 @@ function historicalLabel(provenance: Source, date: string, t: OptionalWidgetTran
   return `${t(when, { date })} · ${t("memoria.surface.unrecorded")}`;
 }
 
+/** The date is written in the UI language (`locale`), never in the browser's own. */
 export function learnedLabel(
   provenance: Source,
   t: OptionalWidgetTranslate,
+  locale: Locale,
   chatTitle?: string,
 ): string {
-  const date = new Date(provenance.capturedAt);
-  const knownDate = !Number.isNaN(date.getTime());
-  const formatted = knownDate
-    ? date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
-    : "";
+  const formatted = formatCalendarDate(provenance.capturedAt, locale) ?? "";
   const origin = provenance.sourceSurface;
   if (origin === undefined && chatTitle === undefined) {
     return historicalLabel(provenance, formatted, t);

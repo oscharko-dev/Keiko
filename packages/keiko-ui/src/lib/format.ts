@@ -183,6 +183,29 @@ export function formatDate(value: number | string): string {
 }
 
 /**
+ * A date in the language the person chose in Keiko, never the browser's own: "Mar 3, 2026" or
+ * "3. März 2026". Returns undefined for a value that is no date.
+ */
+export function formatCalendarDate(value: number, locale: string): string | undefined {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+}
+
+/** Date and time in the language the person chose in Keiko. Undefined for a value that is no date. */
+export function formatCalendarDateTime(value: number, locale: string): string | undefined {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toLocaleString(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/**
  * Convert an epoch-ms/ISO value to an ISO-8601 string, or `undefined` when it does not resolve to
  * a valid date. Unlike `toLocaleString` (formatDate) and manual UTC getters (toDateString) above —
  * neither of which throws on an Invalid Date — `Date#toISOString` throws `RangeError: Invalid time

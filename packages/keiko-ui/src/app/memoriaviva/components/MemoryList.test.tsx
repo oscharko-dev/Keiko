@@ -766,6 +766,36 @@ describe("MemoryListContent — direct delete", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  // #4698: the test browser speaks English; the date follows the language chosen in Keiko.
+  it("writes when an entry was learned in German, not in the browser's language", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const record = makeRecord({
+      body: "Datiert",
+      provenance: {
+        sourceKind: "explicit-user-instruction",
+        // Local noon is 3 March in every time zone.
+        capturedAt: new Date(2026, 2, 3, 12).getTime(),
+        confidence: 0.9,
+        sensitivity: "public",
+      },
+    });
+    try {
+      render(
+        <I18nProvider>
+          <MemoryListContent
+            query=""
+            onQueryChange={vi.fn()}
+            fetchMemoriesImpl={fetchWith([record])}
+          />
+        </I18nProvider>,
+      );
+      expect(await screen.findByText(/^Gelernt am 3\. März 2026/u)).toBeInTheDocument();
+      expect(screen.queryByText(/\bMar\b/u)).toBeNull();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("explains a failed delete in German without a code", async () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     const user = userEvent.setup();
