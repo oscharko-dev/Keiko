@@ -521,6 +521,7 @@ interface OpenCodeRuntimeCompositionModule {
       readonly clear: (runId: string, preserveVerification?: boolean) => void;
     };
     readonly fetch: typeof globalThis.fetch;
+    readonly mcpCredentials?: OpenCodeRuntimeCompositionInput["mcpCredentials"];
     readonly supervisor: ReturnType<typeof createRuntimeProcessSupervisor>;
     readonly authorityLifecycle: {
       readonly revokeRuntime: (runId: string) => boolean | Promise<boolean>;
@@ -834,6 +835,7 @@ interface StartBridgeControl {
   readonly pluginEntries?: (launch: RuntimeSupervisorLaunchRequest | undefined) => unknown[];
   readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
   readonly onSpawn?: (() => void) | undefined;
+  readonly onRuntime?: (runtime: OpenCodeRuntimeComposition) => void;
   /** Called when the runtime's process tree is first told to end. */
   readonly onTreeSignal?: (() => void) | undefined;
   readonly stdinLifetime?: {
@@ -854,6 +856,8 @@ interface StartBridgeControl {
   readonly bindMappedMcpTools?:
     ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
+  readonly mcpCredentials?: OpenCodeRuntimeCompositionInput["mcpCredentials"];
+  readonly mcpCredentialResponse?: (signal: AbortSignal | null | undefined) => Promise<Response>;
   /** The managed MCP relay and the servers the human chose for the run (a Jira Pod). */
   readonly mcpRelay?: NonNullable<OpenCodeRuntimeCompositionInput["mcpRelay"]>;
   readonly mcpGrantedServers?: ReadonlySet<string>;
@@ -872,6 +876,7 @@ interface StartBridgeControl {
   readonly startTimeoutMs?: number;
   readonly shutdownTimeoutMs?: number;
   readonly onRelease?: (runId: string) => void;
+  readonly revokeRuntime?: OpenCodeRuntimeCompositionInput["authorityLifecycle"]["revokeRuntime"];
   readonly historyResponse?: Promise<Response>;
   readonly historyResponseFactory?: (signal?: AbortSignal) => Promise<Response>;
   readonly expectedStart?: Readonly<Record<string, unknown>>;
@@ -1517,6 +1522,35 @@ function fixtureGatewayReadiness(
   );
 }
 
+function fixtureRuntimeControls(
+  control: StartBridgeControl | undefined,
+): Pick<
+  Parameters<OpenCodeRuntimeCompositionModule["createOpenCodeRuntimeComposition"]>[0],
+  "authorityLifecycle" | "mcpCredentials"
+> {
+  return {
+    mcpCredentials: control?.mcpCredentials,
+    authorityLifecycle: {
+      revokeRuntime: control?.revokeRuntime ?? ((): true => true),
+      abortInFlightActions: (): true => true,
+      markRuntimeRecoveryRequired: (): true => true,
+      releaseRuntimeAfterReap: (runId): true => fixtureRelease(control, runId),
+    },
+  };
+}
+
+function fixtureStartTimeout(control: StartBridgeControl | undefined): number {
+  // Ordinary tests use the filesystem. Only the deadline fixtures set a short startup bound.
+  return control?.startTimeoutMs ?? 5_000;
+}
+
+function expectedFixtureStart(
+  control: StartBridgeControl | undefined,
+  runId: string,
+): Readonly<Record<string, unknown>> {
+  return control?.expectedStart ?? { ok: true, runId, status: "ready" };
+}
+
 async function startBridgeFixture(
   facade: CodingToolFacade,
   toolBridge: { readonly requestDeadlineMs: number; readonly maxInFlight: number } = {
@@ -1699,6 +1733,12 @@ async function startBridgeFixture(
       const listing = control.runControl.mcpStatus();
       return Promise.resolve(listing instanceof Response ? listing : v2Envelope(listing));
     }
+    if (
+      path === "/api/credential" &&
+      init?.method === "POST" &&
+      control?.mcpCredentialResponse !== undefined
+    )
+      return control.mcpCredentialResponse(init.signal);
     if (path === "/api/agent" && control?.runControl?.agentListing !== undefined) {
       return Promise.resolve(v2Envelope(control.runControl.agentListing));
     }
@@ -1832,13 +1872,9 @@ async function startBridgeFixture(
     gatewayReadiness: fixtureGatewayReadiness(control),
     fetch,
     supervisor,
-    authorityLifecycle: {
-      revokeRuntime: (): true => true,
-      abortInFlightActions: (): true => true,
-      markRuntimeRecoveryRequired: (): true => true,
-      releaseRuntimeAfterReap: (runId): true => fixtureRelease(control, runId),
-    },
+    ...fixtureRuntimeControls(control),
   });
+  control?.onRuntime?.(runtime);
   const mode = runtimeMode(control);
   const started = await Promise.resolve(
     runtime.manager.start({
@@ -1859,8 +1895,7 @@ async function startBridgeFixture(
       args: [],
       inheritedEnvAllowlist: fixtureInheritedEnvAllowlist(control),
       shutdownTimeoutMs: fixtureShutdownTimeout(control),
-      // Ordinary tests exercise live filesystem setup; deadline tests pass their own short bound.
-      startTimeoutMs: control?.startTimeoutMs ?? 5_000,
+      startTimeoutMs: fixtureStartTimeout(control),
       signal: fixtureSignal(control),
       confinement: {
         platform: "darwin",
@@ -1870,7 +1905,7 @@ async function startBridgeFixture(
       },
     }),
   );
-  expect(started).toEqual(control?.expectedStart ?? { ok: true, runId, status: "ready" });
+  expect(started).toEqual(expectedFixtureStart(control, runId));
   await control?.afterStart?.(runtime, join(root, "state", runId));
   const preparation = fixturePreparation(
     capturedLaunch,
@@ -5603,6 +5638,75 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       }
     },
   );
+
+  it("keeps Stop closed when the startup MCP credential write settles late", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const readyRuntime = deferred<OpenCodeRuntimeComposition>();
+    const credentialEntered = deferred<AbortSignal | null | undefined>();
+    const credential = deferred<Response>();
+    const barrierEntered = deferred<undefined>();
+    const barrier = deferred<boolean>();
+    const mcpCredentialResponse = vi.fn(
+      (signal: AbortSignal | null | undefined): Promise<Response> => {
+        credentialEntered.resolve(signal);
+        return credential.promise;
+      },
+    );
+    const starting = startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      readToolProfile: () => "native",
+      mcpServers: () => [OAUTH_SERVER, { ...OAUTH_SERVER, name: "docs" }],
+      mcpOAuthIssuer: () =>
+        Promise.resolve({
+          ok: true,
+          metadataUrl: METADATA_URL,
+          authorizationEndpoint: `${ISSUER}/authorize`,
+        }),
+      mcpCredentials: {
+        load: () => ({ integrationId: `mcp_${"e".repeat(16)}`, value: { type: "oauth" } }),
+        save: () => undefined,
+      },
+      mcpCredentialResponse,
+      onRuntime: readyRuntime.resolve,
+      revokeRuntime: () => {
+        barrierEntered.resolve(undefined);
+        return barrier.promise;
+      },
+      activityLog,
+      expectedStart: expect.objectContaining({ ok: false }) as Readonly<Record<string, unknown>>,
+    });
+    try {
+      const runtime = await readyRuntime.promise;
+      const signal = await Promise.race([
+        credentialEntered.promise,
+        starting.then(() => undefined),
+      ]);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      const stopping = runtime.manager.stop(FIXTURE_RUN_ID);
+      await barrierEntered.promise;
+      expect(signal?.aborted).toBe(true);
+      credential.resolve(v2Envelope({}));
+      await vi.waitFor(() => {
+        expect(
+          activityLog.events.some(
+            (event) =>
+              event.op === "coding-runtime.mcp-credentials" && event.extra?.action === "seeded",
+          ),
+        ).toBe(true);
+      });
+      await expect(runtime.runPort.submitTask(FIXTURE_RUN_ID, "refused after Stop")).resolves.toBe(
+        false,
+      );
+      expect(mcpCredentialResponse).toHaveBeenCalledOnce();
+      barrier.resolve(true);
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+    } finally {
+      credential.resolve(v2Envelope({}));
+      barrier.resolve(true);
+      const fixture = await starting;
+      await fixture.stop();
+    }
+  });
 
   // #4698 review: when the host runs the MCP servers behind its relay, it owns their OAuth and
   // checks each connection live there; the sidecar's issuer checks never delay the launch.
@@ -14097,6 +14201,65 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       database.close();
     }
   }
+
+  it.runIf(profile === "native")(
+    "does not release the Wake lease while Stop waits for its revocation barrier",
+    async () => {
+      const world = continuedWorld();
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+      const instructionsBlocked = deferred<undefined>();
+      const instructions = deferred<boolean>();
+      const barrierEntered = deferred<undefined>();
+      const barrier = deferred<boolean>();
+      let holdInstructions = false;
+      const { runtime, stop } = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        repositoryInstructions: {
+          materializeForRun: () => {
+            if (!holdInstructions) return Promise.resolve(false);
+            instructionsBlocked.resolve(undefined);
+            return instructions.promise;
+          },
+        },
+        revokeRuntime: () => {
+          barrierEntered.resolve(undefined);
+          return barrier.promise;
+        },
+      });
+      try {
+        const path = world.calls.checkouts[0]?.destinationDatabase;
+        if (path === undefined) throw new Error("scheduled test run did not check out its session");
+        giveWakeSomethingToFire(path, "confirmed");
+        holdInstructions = true;
+        const submitted = runtime.runPort.submitTask(
+          FIXTURE_RUN_ID,
+          "wake",
+          undefined,
+          undefined,
+          undefined,
+          "schedule-wake",
+        );
+        await instructionsBlocked.promise;
+        const stopping = runtime.manager.stop(FIXTURE_RUN_ID);
+        await barrierEntered.promise;
+        instructions.resolve(false);
+        await expect(submitted).resolves.toBe(false);
+        expect(world.calls.wakePredecessor).toEqual([]);
+        barrier.resolve(true);
+        await expect(stopping).resolves.toMatchObject({ ok: true });
+        expect(world.calls.retains).toEqual([]);
+      } finally {
+        instructions.resolve(false);
+        barrier.resolve(true);
+        await stop();
+      }
+    },
+  );
 
   it.each([
     {

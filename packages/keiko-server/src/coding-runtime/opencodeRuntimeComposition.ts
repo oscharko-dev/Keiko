@@ -2393,15 +2393,18 @@ function lifecycleAdapter(
     // first, so a revert-state read in between is unavailable instead of failing on the dying
     // runtime (#3907). Disposal closes it again.
     beginStop: (runId): void => {
+      const run = runs.get(runId);
+      if (run !== undefined) {
+        // Close dispatch before the revocation barrier. A Wake suspended in preparation must never
+        // release the scheduler lease, even though Stop still needs the client to quiesce the tree.
+        run.ready = false;
+        run.revertReady = false;
+        run.turnStartStop?.abort();
+        run.mcpAuthorizationLifetime.abort();
+      }
       // The quiescence wait below keeps the runtime alive, so no relayed MCP exchange or repository
       // read may go on or begin while it runs: the run's relay bindings end before it (#4698).
       releaseRunRelays(input, runId);
-      const run = runs.get(runId);
-      if (run === undefined) return;
-      run.revertReady = false;
-      // A turn still waiting for its index start must not post its prompt into a stopping run.
-      run.turnStartStop?.abort();
-      run.mcpAuthorizationLifetime.abort();
     },
     quiesce: (runId): Promise<void> => quiesceStoppingRun(runs.get(runId), input.activityLog),
     dispose: (runId, signal, settlement): Promise<boolean> =>
@@ -3483,6 +3486,41 @@ function bindHandshakenRuntime(
   run.revertReady = true;
 }
 
+function handshakeMayBind(
+  runs: ReadonlyMap<string, PreparedRun>,
+  run: PreparedRun,
+  signal: AbortSignal | undefined,
+): boolean {
+  return (
+    runs.get(run.runId) === run &&
+    signal?.aborted !== true &&
+    !run.mcpAuthorizationLifetime.signal.aborted
+  );
+}
+
+async function seedHandshakenMcpCredentials(
+  run: PreparedRun,
+  client: OpenCodeV2HttpClient,
+  input: Pick<OpenCodeRuntimeCompositionInput, "mcpCredentials" | "activityLog">,
+  startupSignal: AbortSignal | undefined,
+): Promise<void> {
+  if (input.mcpCredentials === undefined) return;
+  const lifetime = run.mcpAuthorizationLifetime.signal;
+  const signal =
+    startupSignal === undefined ? lifetime : AbortSignal.any([startupSignal, lifetime]);
+  await seedMcpCredentials(
+    run,
+    {
+      createMcpCredential(credential): Promise<void> {
+        signal.throwIfAborted();
+        return client.createMcpCredential(credential, signal);
+      },
+    },
+    input.mcpCredentials,
+    input.activityLog,
+  );
+}
+
 async function handshake(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
@@ -3516,15 +3554,15 @@ async function handshake(
     }
     input.safeActivity?.arm(result.sessionId, input.toolProfile);
     announceRefusedAgentModels(input, run);
-    if (runs.get(request.runId) !== run) {
+    // #3903 AC3: a kept MCP credential reaches the attested runtime before its first turn.
+    if (handshakeMayBind(runs, run, request.signal))
+      await seedHandshakenMcpCredentials(run, client, input, request.signal);
+    if (!handshakeMayBind(runs, run, request.signal)) {
       await closeOnce(adapter, () => {
         adapter = undefined;
       });
       return { ok: false, reason: "preparation-missing" };
     }
-    // #3903 AC3: a kept MCP credential reaches the attested runtime before its first turn.
-    if (input.mcpCredentials !== undefined)
-      await seedMcpCredentials(run, client, input.mcpCredentials, input.activityLog);
     bindHandshakenRuntime(run, client, adapter, result.sessionId);
     return { ok: true };
   } catch (error) {
