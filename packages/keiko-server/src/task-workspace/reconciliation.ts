@@ -840,19 +840,17 @@ async function reconcileOneOrCarryForward(
           if (gathered === undefined) return carriedForward(fresh);
           // A row a Workbench's run uses is not rewritten under it: it stays as the run admitted it
           // and the report says the run holds it. Busy is a state, not an unverifiable row.
-          if (!writeAdmitted(ctx, fresh, nowMs)) return runHeldRow(ctx, fresh, gathered);
+          if (!writeAdmitted(ctx, fresh)) return runHeldRow(ctx, fresh, gathered, nowMs);
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
       ),
   );
 }
 
-// What a live run's own work can do to its worktree: move HEAD, leave uncommitted changes, hold a
-// lock. A row a live run holds that the live facts classify only this way is `run-owned`.
+// HEAD changes and uncommitted work can belong to the run that holds a healthy binding.
 const RUN_OWNED_LIVE_STATUSES: ReadonlySet<WorkspaceReconciliationStatus> = new Set([
   "healthy",
   "drifted",
-  "locked",
 ]);
 
 /**
@@ -865,9 +863,25 @@ function runHeldRow(
   ctx: ReconcileCtx,
   fresh: WorkspaceInstance,
   gathered: FactsAndHead,
+  startedAtMs: number,
 ): WorkspaceInstance {
-  const live = classifyWorkspaceReconciliation(gathered.facts);
-  if (RUN_OWNED_LIVE_STATUSES.has(live.status)) {
+  // The write is already blocked. An advisory lock must not hide a broken binding in the report.
+  const live = classifyWorkspaceReconciliation({ ...gathered.facts, lockedByOtherActor: false });
+  const owned = RUN_OWNED_LIVE_STATUSES.has(live.status);
+  logWorkspaceLifecycle(ctx.deps, {
+    operation: "reconcile",
+    outcome: "blocked",
+    workspaceId: fresh.workspaceId,
+    taskId: fresh.taskId,
+    correlationId: ctx.correlationId,
+    parentCorrelationId: ctx.parentCorrelationId,
+    attempt: 1,
+    durationMs: Math.max(0, ctx.deps.now() - startedAtMs),
+    worktreeCount: gathered.worktreeCount,
+    errorCode: "RUN_ACTIVE",
+    driftMarker: owned ? undefined : live.driftMarkers[0],
+  });
+  if (owned) {
     ctx.runOwned?.add(fresh.workspaceId);
     return fresh;
   }
@@ -885,25 +899,13 @@ function runHeldRow(
  * Workbench's run uses the workspace) is a fact about this row, logged once, never a failed pass;
  * any other error still fails the row.
  */
-function writeAdmitted(ctx: ReconcileCtx, instance: WorkspaceInstance, nowMs: number): boolean {
+function writeAdmitted(ctx: ReconcileCtx, instance: WorkspaceInstance): boolean {
   if (ctx.admit === undefined) return true;
   try {
     ctx.admit({ kind: "workspace-transition", workspaceId: instance.workspaceId });
     return true;
   } catch (error) {
     if (!(error instanceof TaskWorkspaceError) || error.code !== "RUN_ACTIVE") throw error;
-    logWorkspaceLifecycle(ctx.deps, {
-      operation: "reconcile",
-      outcome: "blocked",
-      workspaceId: instance.workspaceId,
-      taskId: instance.taskId,
-      correlationId: ctx.correlationId,
-      parentCorrelationId: ctx.parentCorrelationId,
-      attempt: 1,
-      durationMs: Math.max(0, ctx.deps.now() - nowMs),
-      worktreeCount: 1,
-      errorCode: error.code,
-    });
     return false;
   }
 }

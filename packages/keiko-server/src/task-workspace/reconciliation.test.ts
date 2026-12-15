@@ -540,6 +540,75 @@ describe("restart restoration (AC1)", () => {
       );
     });
 
+    function holdAdvisoryLock(instance: WorkspaceInstance): WorkspaceInstance {
+      return store.upsert({
+        ...instance,
+        lock: {
+          lockId: "live-operator-lock",
+          owner: "other-actor",
+          reason: "mutation",
+          acquiredAt: new Date(nowMs).toISOString(),
+          expiresAt: new Date(nowMs + 600_000).toISOString(),
+        },
+      });
+    }
+
+    it("keeps a healthy live run's workspace run-owned with an advisory lock", async () => {
+      const instance = holdAdvisoryLock(await boundTask("t-locked-run"));
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "live-lock-positive",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      expect(entryFor(report, instance.workspaceId).status).toBe("run-owned");
+      expect(store.getById(instance.workspaceId)).toEqual(instance);
+    });
+
+    it.each([
+      {
+        status: "missing",
+        marker: "worktree-missing",
+        damage: (path: string): void => {
+          rmSync(path, { recursive: true, force: true });
+        },
+      },
+      {
+        status: "stale-pointer",
+        marker: "pointer-stale",
+        damage: (path: string): void => {
+          writeFileSync(join(path, ".git"), "not a Git pointer\n");
+        },
+      },
+    ])("reports a $status binding under a live run with an advisory lock", async (fault) => {
+      const instance = holdAdvisoryLock(await boundTask("t-broken-locked-run"));
+      fault.damage(instance.managedWorktreePath);
+      const activityLog = createBufferedServerLogSink();
+      const report = await reconciliation(activityLog).reconcile(
+        repoRoot,
+        "live-lock-broken-binding",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+
+      expect(entryFor(report, instance.workspaceId).status).toBe(fault.status);
+      expect(report.activeRestoration).toEqual({
+        kind: "recovery-required",
+        workspaceId: instance.workspaceId,
+      });
+      expect(store.getById(instance.workspaceId)).toEqual(instance);
+      expect(activityLogEventWithFailureKind(activityLog, "RUN_ACTIVE")).toMatchObject({
+        op: "task-workspace.lifecycle",
+        correlationId: "live-lock-broken-binding",
+        errorKind: "conflict",
+        extra: {
+          operation: "reconcile",
+          outcome: "blocked",
+          driftMarker: fault.marker,
+        },
+      });
+    });
+
     it("never reports run-owned from the read-only report, which runs no guard", async () => {
       const instance = await boundTask("t-read");
       await reconciliation().reconcile(
