@@ -566,13 +566,17 @@ const TOOL_FENCE_LABELS: ReadonlySet<string> = new Set([
   "xml",
 ]);
 
+function isToolFence(fence: Pick<FenceOpener, "marker" | "label">): boolean {
+  return fence.marker === "`" && TOOL_FENCE_LABELS.has(fence.label);
+}
+
 // The fence that is the whole answer, blank lines around it aside.
 function soleToolFence(text: string, blocks: readonly FencedBlock[]): FencedBlock | undefined {
   const [only] = blocks;
-  if (blocks.length !== 1 || only?.marker !== "`") return undefined;
+  if (blocks.length !== 1 || only === undefined || !isToolFence(only)) return undefined;
   const whole =
     text.slice(0, only.start).trim().length === 0 && text.slice(only.end).trim().length === 0;
-  return whole && TOOL_FENCE_LABELS.has(only.label) ? only : undefined;
+  return whole ? only : undefined;
 }
 
 function jsonCallSpans(text: string, names: ReadonlySet<string>, layout: CodeLayout): Span[] {
@@ -825,8 +829,9 @@ const TOOL_CALL_KEY = /"(?:name|tool|tool_name|function|function_name|arguments|
  * Holds back a live answer that may turn out to be a tool call written as text. A detected call must
  * be essentially the whole answer (`MIN_MARKUP_SHARE`), and a turn whose prose already reached the
  * runtime is never retried (`retry-skipped`, it fails instead), so an answer is held while nothing but whitespace has
- * been forwarded. It is held from its first non-whitespace text when that is a code fence, a `{` or
- * `[`, or a `<` naming an advertised tool, a wrapper tag or `function=`. Local models also write a
+ * been forwarded. It is held from its first non-whitespace text when that is a tool fence, a `{`
+ * or `[`, or a `<` naming an advertised tool, a wrapper tag or `function=`. A sample's complete
+ * opening fence is enough to release it immediately. Local models also write a
  * short preface first ("Ok." and then the call), so any other first line of at most
  * `PREFACE_LINE_MAX_CHARS` characters is held unforwarded too: when markup begins at the next line
  * start the whole attempt is held and a retry can discard it; otherwise the window is released at
@@ -837,7 +842,7 @@ const TOOL_CALL_KEY = /"(?:name|tool|tool_name|function|function_name|arguments|
 export class LiveTextHold {
   private held = "";
   // The start of an answer whose first characters do not yet decide: a `<` whose tag name is still
-  // arriving, or one or two backticks of a possible code fence.
+  // arriving, or the opening line of a possible code fence.
   private carry = "";
   // The first line of an answer and what follows it, unforwarded, while the window decides.
   private preface = "";
@@ -872,6 +877,7 @@ export class LiveTextHold {
       this.carry = text.slice(start);
       return text.slice(0, start);
     }
+    if (verdict === "sample") return this.settleAsProse(text);
     return this.decidePreface(text);
   }
 
@@ -945,7 +951,7 @@ export class LiveTextHold {
   }
 }
 
-type AnswerStart = "markup" | "text" | "pending";
+type AnswerStart = "markup" | "sample" | "text" | "pending";
 
 // What follows a code fence's opening line, or undefined while that line is not finished.
 function afterFenceLine(text: string): string | undefined {
@@ -1005,13 +1011,22 @@ function endsTagName(candidate: string, next: string, plausible: boolean): boole
   return plausible && candidate !== "" && /[\s>/]/u.test(next);
 }
 
-// What the first non-whitespace text of an answer says: a code fence, `{` or `[` or a tool-named
-// tag begins markup; a possible fence or tag that is not complete yet is undecided.
+function classifyFenceStart(text: string): AnswerStart {
+  const end = text.indexOf("\n");
+  // An incomplete opening line past the lookahead uses the existing bounded markup hold.
+  if (end === -1) return text.length > PREFACE_WINDOW_MAX_CHARS ? "markup" : "pending";
+  const opener = fenceOpener({ line: text.slice(0, end), at: 0 });
+  if (opener === undefined) return "text";
+  return isToolFence(opener) ? "markup" : "sample";
+}
+
+// What the first non-whitespace text of an answer says: a tool fence, `{`, `[` or a tool-named
+// tag begins markup; a sample fence streams when its opening line is complete.
 function classifyAnswerStart(text: string, names: readonly string[]): AnswerStart {
   const first = text.charAt(0);
   if (first === "<") return classifyTagStart(text.slice(1), names);
   if (first === "{" || first === "[") return "markup";
-  if (first !== "`") return "text";
-  if (text.startsWith("```")) return "markup";
-  return /^`{1,2}$/u.test(text) ? "pending" : "text";
+  if (first !== "`" && first !== "~") return "text";
+  if (text.startsWith(first.repeat(3))) return classifyFenceStart(text);
+  return text === first || text === first.repeat(2) ? "pending" : "text";
 }

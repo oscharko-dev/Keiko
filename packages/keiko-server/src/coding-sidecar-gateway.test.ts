@@ -14038,6 +14038,50 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     expect(liveText(body)).toBe(markup);
   });
 
+  it("streams the final corrective attempt's code sample before it finishes", async () => {
+    const sink = captureServerLog("info");
+    const opening = "```typescript\n";
+    const rest = "const count = 1;\n```";
+    const answer = textual(opening + rest);
+    const seq = sequence([textual(GEMMA_MARKUP), textual(GEMMA_MARKUP), answer]);
+    const response = mockResponse({ captureBody: true });
+    let visibleBeforeCompletion = "";
+
+    async function* stream(request: GatewayRequest): AsyncGenerator<GatewayStreamChunk> {
+      const attempt = await seq.chat(request);
+      if (seq.requests.length <= TEXTUAL_TOOL_CALL_MAX_RETRIES) {
+        yield* streamedResponse(attempt);
+        return;
+      }
+      yield { type: "delta", token: opening };
+      visibleBeforeCompletion = liveText(response.body());
+      yield { type: "delta", token: rest };
+      yield { type: "done", response: attempt };
+    }
+
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      {
+        ...authenticatedContext({
+          model: "coding",
+          stream: true,
+          messages: TASK_MESSAGES,
+          tools: NATIVE_RECOVERY_TOOLS,
+        }),
+        res: response.res,
+      },
+      recoveryDeps(seq.chat, stream),
+    );
+
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(3);
+    expect(visibleBeforeCompletion).toBe(opening);
+    expect(liveText(response.body())).toBe(answer.content);
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "accepted",
+      textualToolCallRetries: 2,
+    });
+  });
+
   it.each(["Done.", "Done.\n", "Ok.\n   \n"])(
     "forwards a short single-line live answer %j once when the attempt ends, without a retry",
     async (content) => {
