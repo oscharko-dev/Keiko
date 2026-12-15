@@ -10,6 +10,7 @@ import { CodingRunAdmissionWindow } from "./coding-runtime/codingRunAdmissionWin
 import { CodingRuntimeOrchestrator } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import type { CodingRuntimeManager } from "./coding-runtime/codingRuntimeManager.js";
 import type { CodingRuntimeTaskOutcome } from "./coding-runtime/productionCodingRuntimeHost.js";
+import { codingWorkbenchRunStartSelection } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   PARALLEL_SESSION_LIMIT_ENV,
   WORKBENCH_SLOT_HEADER,
@@ -217,11 +218,37 @@ async function seedManagedRemovalSelection(deps: UiHandlerDeps, root: string): P
 const RETIRED_LOCAL_RUN = "run-retired-local-checkout";
 const TEST_OPERATOR = "test-operator";
 
+interface RetiredLocalRunOptions {
+  readonly retainHistory?: boolean;
+  readonly retryAdmission?: boolean;
+}
+
+function retainedRetryAdmission(
+  root: string,
+): Pick<
+  CodingRuntimeSnapshot,
+  "requestedMode" | "allowedMode" | "startSelection" | "admittedIdentities"
+> {
+  const request = {
+    requestId: RETIRED_LOCAL_RUN,
+    taskIntent: "Continue the interrupted Local task",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root },
+    mcpServers: [],
+  } as const;
+  return {
+    requestedMode: request.requestedMode,
+    allowedMode: request.requestedMode,
+    startSelection: codingWorkbenchRunStartSelection(request),
+    admittedIdentities: { mcpServers: {} },
+  };
+}
+
 async function seedRetiredLocalRun(
   uiDbPath: string,
   roots: readonly [protectedCheckout: string, unrelatedCheckout: string],
   retainWorkspaceId: boolean,
-  retainHistory = false,
+  options: RetiredLocalRunOptions = {},
 ): Promise<string | undefined> {
   const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" };
   const initial = compose(env, false, uiDbPath);
@@ -230,8 +257,8 @@ async function seedRetiredLocalRun(
     execFileSync("git", ["branch", "topic"], { cwd: root });
     initial.store.createProject(root);
   }
-  const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId);
-  if (retainHistory) seedLegacyRemovalHistory(initial, roots[0]);
+  const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId, options);
+  if (options.retainHistory === true) seedLegacyRemovalHistory(initial, roots[0]);
   await initial.dispose?.();
   return workspaceId;
 }
@@ -258,6 +285,7 @@ function seedRetiredLocalSnapshot(
   initial: UiHandlerDeps,
   root: string,
   retainWorkspaceId: boolean,
+  options: RetiredLocalRunOptions,
 ): string | undefined {
   const view = initial.workbenchSelection?.(4);
   const bound = view?.workspaceLifecycle?.selectLocal?.({
@@ -273,6 +301,7 @@ function seedRetiredLocalSnapshot(
     ...binding,
     taskDigest: createHash("sha256").update(bound.instance.taskId).digest("hex"),
     ...(retainWorkspaceId ? { workspaceId } : {}),
+    ...(options.retryAdmission === true ? retainedRetryAdmission(root) : {}),
   });
   return retainWorkspaceId ? workspaceId : undefined;
 }
@@ -293,7 +322,7 @@ interface RetiredLocalProbe {
 async function restartRetiredLocalRun(
   state: string,
   retainWorkspaceId: boolean,
-  retainHistory: boolean,
+  options: RetiredLocalRunOptions,
   activityLog: UiHandlerDeps["activityLog"],
 ): Promise<{ root: string; unrelated: string; restarted: UiHandlerDeps }> {
   const uiDbPath = join(state, "keiko-ui.db");
@@ -303,7 +332,7 @@ async function restartRetiredLocalRun(
     uiDbPath,
     [root, unrelated],
     retainWorkspaceId,
-    retainHistory,
+    options,
   );
   const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "1" };
   const restarted = compose(env, false, uiDbPath, activityLog);
@@ -355,7 +384,7 @@ async function withRetiredLocalRun(
   const fixture = await restartRetiredLocalRun(
     state,
     retainWorkspaceId,
-    retainHistory,
+    { retainHistory },
     activityLog,
   );
   const browser = createPairedBrowserFixture();
@@ -690,7 +719,7 @@ async function prepareRetainedRetryUndoState(
   const { root, unrelated, restarted } = await restartRetiredLocalRun(
     state,
     true,
-    false,
+    { retryAdmission: true },
     undefined,
   );
   const control = restarted.codingRuntimeOrchestrator;
@@ -732,20 +761,13 @@ async function assertRetainedRetrySuccessor(
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
-    selection: {
-      projectMemory: { enabled: true },
-      jiraPodId: null,
-      githubPodId: null,
-      knowledgeScopes: [],
-      connectorScopes: [],
-      mcpServers: "all-enabled",
-    },
     expectedWorkspace: { root: state.root },
   });
   if (!result.ok || result.snapshot.runId === undefined) throw new Error(JSON.stringify(result));
   expect(requireResolvedRun(state.restarted, result.snapshot.runId).record?.predecessorRunId).toBe(
     RETIRED_LOCAL_RUN,
   );
+  expect(result.snapshot.startSelection).toEqual(retainedRetryAdmission(state.root).startSelection);
   expect(stop).toHaveBeenCalledWith(state.unrelatedRunId, "succeeded");
 }
 
@@ -783,7 +805,9 @@ interface ExclusiveRetryFixture {
 async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<ExclusiveRetryFixture> {
   const root = join(uiDbPath, "protected");
   const unrelated = join(uiDbPath, "unrelated");
-  await seedRetiredLocalRun(join(uiDbPath, "keiko-ui.db"), [root, unrelated], true);
+  await seedRetiredLocalRun(join(uiDbPath, "keiko-ui.db"), [root, unrelated], true, {
+    retryAdmission: true,
+  });
   const entered = deferred<undefined>();
   const release = deferred<undefined>();
   const restore = pauseFirstRetainedRetry(
@@ -808,14 +832,6 @@ async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<Exclusive
   const first = prior.retry(RETIRED_LOCAL_RUN, {
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
-    selection: {
-      projectMemory: { enabled: true },
-      jiraPodId: null,
-      githubPodId: null,
-      knowledgeScopes: [],
-      connectorScopes: [],
-      mcpServers: "all-enabled",
-    },
     expectedWorkspace: { root },
     requestId: "retry-first",
   });
@@ -832,14 +848,6 @@ async function assertRetryAdmissionIsExclusive(fixture: ExclusiveRetryFixture): 
   const duplicate = await fixture.prior.retry(RETIRED_LOCAL_RUN, {
     taskIntent: "Continue interrupted task",
     requestedMode: "supervised-coding",
-    selection: {
-      projectMemory: { enabled: true },
-      jiraPodId: null,
-      githubPodId: null,
-      knowledgeScopes: [],
-      connectorScopes: [],
-      mcpServers: "all-enabled",
-    },
     expectedWorkspace: { root: fixture.root },
     requestId: "retry-duplicate",
   });
