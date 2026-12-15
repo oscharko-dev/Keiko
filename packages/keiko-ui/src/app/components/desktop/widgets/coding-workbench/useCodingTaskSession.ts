@@ -55,6 +55,8 @@ export interface CodingTaskSession {
   readonly visibleRun: boolean;
   readonly pending: boolean;
   readonly error: boolean;
+  /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
+  readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
   readonly finish: () => Promise<void>;
   /** Repeats the read or update that failed and raised `error`; absent when nothing can be repeated. */
@@ -72,6 +74,15 @@ export interface CodingTaskSession {
   /** Switches to one of them and forks the loaded task there; nothing starts until the next message. */
   readonly continueIn: (target: CodingTaskForkTarget) => Promise<void>;
 }
+
+/**
+ * Where a handed-over draft (a Chat answer) may go, as the history owner knows it (#4698 review).
+ * `pending`: the slot's run names a task this window has not resolved yet (a reused slot's first
+ * render, or its read is in flight), so the window may still restore that task. `unread`: that read
+ * failed, so whether the window continues a task is unknown. `task`: the window shows a run or a
+ * task its composer would continue. `fresh`: nothing to continue, the composer starts a new task.
+ */
+export type CodingTaskHandoff = "pending" | "unread" | "task" | "fresh";
 
 interface SessionInput {
   readonly snapshot: CodingWorkbenchRuntimeSnapshot | null;
@@ -152,13 +163,14 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const latest = useRef(input);
   latest.current = input;
   const controller = useTaskLoader(latest);
-  const { detail, pending, error, load } = controller;
+  const { detail, load } = controller;
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
   useRemovedRepository(latest, controller, ignoredRun, scopeTasks);
   const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
   const { switchTo, syncScope } = useTaskSwitch(latest, controller);
-  useSessionSelection(input, { load, switchTo, newTask }, ignoredRun, awaitingRun, scopeTasks);
+  const steps = { load, switchTo, newTask };
+  const resolvedRun = useSessionSelection(input, steps, ignoredRun, awaitingRun, scopeTasks);
   useScopeRestore(latest, scopeTasks, switchTo, syncScope);
   const { finish, retry } = useFinishAndRetry(
     input.active,
@@ -169,17 +181,61 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const scoped = detail !== null && taskScopeMatches(detail, input, false) ? detail : null;
   const fork = useTaskFork(input, scoped, setForkTarget);
   return {
-    detail: scoped,
-    pending,
-    error,
+    ...sessionView(input, scoped, controller, ignoredRun.current, resolvedRun),
     newTask,
     finish,
     retry,
-    visibleRun: sessionRunVisible(input, scoped, ignoredRun.current),
     forkTargets: forkTargetsOf(input, scoped),
     ...fork,
     ...startPoint(scoped, input.active, fork.fork),
   };
+}
+
+/** What the window shows of its session: the scoped task, its read, its run and its handoff. */
+function sessionView(
+  input: SessionInput,
+  scoped: CodingHistoryDetail | null,
+  { pending, error }: Pick<TaskLoader, "pending" | "error">,
+  ignoredRun: string | undefined,
+  resolvedRun: string | undefined,
+): Pick<CodingTaskSession, "detail" | "pending" | "error" | "visibleRun" | "handoff"> {
+  const visibleRun = sessionRunVisible(input, scoped, ignoredRun);
+  const shows = visibleRun || scoped !== null;
+  return {
+    detail: scoped,
+    pending,
+    error,
+    visibleRun,
+    handoff: taskHandoff(input.snapshot, { shows, pending, error, ignoredRun, resolvedRun }),
+  };
+}
+
+/** The key of the run a window resolves: the task and run the slot's status names. */
+function resolvedRunKey(conversationId: string, runId: string | undefined): string {
+  return `${conversationId}|${runId ?? ""}`;
+}
+
+/**
+ * The handoff readiness: a shown run or task holds the draft; a slot whose run names a task the
+ * window has not resolved yet keeps it pending (the first render of a reused slot shows nothing yet,
+ * and its read may still restore that task); only a resolved slot with nothing to continue is fresh.
+ */
+function taskHandoff(
+  snapshot: CodingWorkbenchRuntimeSnapshot | null,
+  state: {
+    readonly shows: boolean;
+    readonly pending: boolean;
+    readonly error: boolean;
+    readonly ignoredRun: string | undefined;
+    readonly resolvedRun: string | undefined;
+  },
+): CodingTaskHandoff {
+  if (state.shows) return "task";
+  if (state.pending) return "pending";
+  const run = slotRunKey(snapshot?.conversationId, snapshot?.runId);
+  if (run === undefined || snapshot?.runId === state.ignoredRun) return "fresh";
+  if (state.resolvedRun !== run) return "pending";
+  return state.error ? "unread" : "fresh";
 }
 
 /** What a failed completion's Retry is bound to: the task and history scope it was offered for. */
@@ -1045,7 +1101,8 @@ function useSessionSelection(
   ignoredRun: { current: string | undefined },
   awaitingRun: { current: AwaitedRun },
   scopeTasks: ScopeTasks,
-): void {
+): string | undefined {
+  const [resolvedRun, setResolvedRun] = useState<string | undefined>(undefined);
   const { selection, snapshot, active } = input;
   const statusRead = snapshot !== null;
   const selectionHandled = useRef(input.onSelectionHandled);
@@ -1078,7 +1135,8 @@ function useSessionSelection(
     awaitingRun,
     lastSelection,
   ]);
-  useFollowedRun(input, load, ignoredRun, awaitingRun, scopeTasks);
+  useFollowedRun(input, load, ignoredRun, awaitingRun, scopeTasks, setResolvedRun);
+  return resolvedRun;
 }
 
 /** The task of the run the window follows right now, or undefined when it follows none. */
@@ -1096,6 +1154,27 @@ function followedTaskId(
   return followsRun(awaitingRun, ignoredRun, run, active) ? id : undefined;
 }
 
+/** The slot's status as `followedTaskId` reads it. */
+function slotStatus(
+  read: boolean,
+  conversationId: string | undefined,
+  runId: string | undefined,
+): { readonly read: boolean; readonly conversationId?: string; readonly runId?: string } {
+  return {
+    read,
+    ...(conversationId === undefined ? {} : { conversationId }),
+    ...(runId === undefined ? {} : { runId }),
+  };
+}
+
+/** The key of the run the slot's status names, when it names a task. */
+function slotRunKey(
+  conversationId: string | undefined,
+  runId: string | undefined,
+): string | undefined {
+  return conversationId === undefined ? undefined : resolvedRunKey(conversationId, runId);
+}
+
 /** Loads the task of the runtime's run when the window follows it (see `followsRun`). */
 function useFollowedRun(
   input: SessionInput,
@@ -1103,6 +1182,7 @@ function useFollowedRun(
   ignoredRun: { current: string | undefined },
   awaitingRun: { current: AwaitedRun },
   scopeTasks: ScopeTasks,
+  onResolved: (run: string | undefined) => void,
 ): void {
   const { snapshot, active } = input;
   const refresh = useCoalescedRefresh(load, ignoredRun);
@@ -1118,24 +1198,23 @@ function useFollowedRun(
   // re-runs on each later pairing, like every other session-bound read (F65).
   const redemptions = useCodingAppSessionRedemptions();
   useEffect(() => {
-    const status = {
-      read: statusRead,
-      ...(snapshot?.conversationId === undefined
-        ? {}
-        : { conversationId: snapshot.conversationId }),
-      ...(snapshot?.runId === undefined ? {} : { runId: snapshot.runId }),
-    };
+    const status = slotStatus(statusRead, snapshot?.conversationId, snapshot?.runId);
     const id = inRepository(
       followedTaskId(status, ignoredRun, awaitingRun, active),
       scopeTasks,
       root.current,
     );
-    if (id === undefined) return;
+    // The run the slot names is resolved once the window knows whether it shows its task: at once
+    // when it does not follow it, after the first read when it does (a handoff waits until then).
+    const resolved = (): void => {
+      onResolved(slotRunKey(snapshot?.conversationId, snapshot?.runId));
+    };
+    if (id === undefined) return resolved();
     const key = [id, snapshot?.runId, snapshot?.state, activeWorkspaceId, active, redemptions];
     const same = followed.current === key.join("|");
     followed.current = key.join("|");
     if (same) refresh({ taskId: id, runId: snapshot?.runId });
-    else void load(id, false, "initial");
+    else void load(id, false, "initial").finally(resolved);
   }, [
     statusRead,
     snapshot?.conversationId,
@@ -1152,6 +1231,7 @@ function useFollowedRun(
     ignoredRun,
     awaitingRun,
     scopeTasks,
+    onResolved,
   ]);
 }
 

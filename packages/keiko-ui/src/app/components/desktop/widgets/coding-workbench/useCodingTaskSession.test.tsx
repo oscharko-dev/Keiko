@@ -3,7 +3,7 @@ import { act, renderHook, waitFor, type RenderHookResult } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingHistoryDetail } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
-import { useCodingTaskSession } from "./useCodingTaskSession";
+import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
@@ -118,6 +118,62 @@ function activeWorkspace(): ActiveWorkspaceApi {
 beforeEach(() => {
   vi.clearAllMocks();
   read.mockResolvedValue(detail);
+});
+
+// #4698 review: a Chat handoff into a reused slot must not fill the composer before the history
+// owner knows whether the slot's run restores a task; its first render shows nothing yet.
+describe("handoff readiness of a reused slot", () => {
+  function renderSlot(conversationId?: string): {
+    readonly first: CodingTaskSession["handoff"] | undefined;
+    readonly result: RenderHookResult<CodingTaskSession, unknown>["result"];
+  } {
+    let first: CodingTaskSession["handoff"] | undefined;
+    const { result } = renderHook(() => {
+      const session = useCodingTaskSession({
+        snapshot: snapshot(conversationId),
+        active: false,
+        root: "/repo",
+        workspace: activeWorkspace(),
+        selection: undefined,
+      });
+      first ??= session.handoff;
+      return session;
+    });
+    return { first, result };
+  }
+
+  it("keeps the handoff pending from the first render until the slot's task is restored", async () => {
+    const read$ = deferred<CodingHistoryDetail>();
+    read.mockReturnValueOnce(read$.promise);
+    const { first, result } = renderSlot("chat-one");
+    expect(first).toBe("pending");
+    expect(result.current.handoff).toBe("pending");
+    await act(async () => {
+      read$.resolve(detail);
+      await read$.promise;
+    });
+    await waitFor(() => expect(result.current.handoff).toBe("task"));
+  });
+
+  it("frees the handoff once the slot's run restores no task", async () => {
+    read.mockResolvedValueOnce({ ...detail, task: { ...detail.task, status: "completed" } });
+    const { first, result } = renderSlot("chat-one");
+    expect(first).toBe("pending");
+    await waitFor(() => expect(result.current.handoff).toBe("fresh"));
+    expect(result.current.detail).toBeNull();
+  });
+
+  it("reports an unread slot when the read of its task fails", async () => {
+    read.mockRejectedValueOnce(new Error("Coding task not found."));
+    const { result } = renderSlot("chat-one");
+    await waitFor(() => expect(result.current.handoff).toBe("unread"));
+  });
+
+  it("is fresh at once when the slot's run names no task", () => {
+    const { first, result } = renderSlot(undefined);
+    expect(first).toBe("fresh");
+    expect(result.current.handoff).toBe("fresh");
+  });
 });
 
 describe("restoring the run's task after a server restart (#4068 W9)", () => {

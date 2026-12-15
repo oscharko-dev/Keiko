@@ -245,6 +245,7 @@ function defaultTaskSession(): CodingTaskSession {
     visibleRun: true,
     pending: false,
     error: false,
+    handoff: "task",
     newTask: vi.fn(),
     finish: vi.fn(),
     retry: vi.fn(),
@@ -3094,7 +3095,11 @@ describe("CodingWorkbenchWindow", () => {
   });
 
   it("fills a fresh composer with a Chat handoff once the slot's run is read", () => {
-    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "fresh",
+    });
     runtimeHookMock.mockReturnValue({
       state: liveState({ run: { status: "loading", error: null, value: null } }),
       actions: actions(),
@@ -3121,6 +3126,46 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
+  });
+
+  // #4698 review: a reused slot's run names a task the history owner has not restored yet; the
+  // first render shows no task, and the handoff must wait instead of filling that task's composer.
+  it("keeps a Chat handoff queued until the reused slot's task is resolved", () => {
+    const named = liveState({
+      run: {
+        status: "ready",
+        error: null,
+        value: snapshot({ state: "succeeded", runId: "run-1" }),
+      },
+    });
+    runtimeHookMock.mockReturnValue({ state: named, actions: actions() });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "pending",
+    });
+    const onTaskSeedHandled = vi.fn();
+    const seed = { id: "seed:3", text: "Rename the helper" };
+    const seeded = (): ReactElement => (
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={seed}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />
+    );
+    const view = render(seeded());
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    expect(screen.queryByDisplayValue("Rename the helper")).toBeNull();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), handoff: "task" });
+    view.rerender(seeded());
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "fresh",
+    });
+    view.rerender(seeded());
+    expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
   });
 
   it("brings a newly raised question into view even when the reader had scrolled up", () => {

@@ -691,11 +691,6 @@ function runPendingPermission(
 
 /** True when the run's own state (never the live workspace pointer) is active. See `activeRunState`
  * — this wraps the optional-chain form so callers do not spend a branching point on it. */
-/** The window shows a run or a task its composer would continue: a handoff must wait. */
-function sessionShowsTask(session: Pick<CodingTaskSession, "visibleRun" | "detail">): boolean {
-  return session.visibleRun || session.detail !== null;
-}
-
 function runIsActiveFrom(state: CodingWorkbenchRuntimeState): boolean {
   return activeRunState(state.run.value?.state);
 }
@@ -1460,7 +1455,7 @@ export function CodingWorkbenchWindow({
     draftIntent,
     setDraftIntent,
     onTaskSeedHandled,
-    taskSeedGate(runtimeState.run.status, sessionShowsTask(history)),
+    taskSeedGate(runtimeState.run.status, history.handoff),
   );
   const state = selectedConversationReadiness(
     historyRuntimeState(runtimeState, history),
