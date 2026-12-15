@@ -215,11 +215,14 @@ async function runMutation(action: () => Promise<unknown>): Promise<MutationOutc
   }
 }
 
-// Only the server's own answer that it refused a request proves the mutation changed nothing. A
-// request that failed in transport, a response that could not be read, a server failure or a step
-// after the request may have applied it, so the binding shown is no longer confirmed (#4667).
+// A setup failure before dispatch or an explicit refusal proves that the write changed nothing.
+// An uncertain transport failure or failure after dispatch can still have moved the pointer.
 function provenRefusal(error: unknown): boolean {
-  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+  return (
+    error instanceof TaskWorkspaceModuleLoadError ||
+    error instanceof TaskWorkspaceRepairOperatorRequiredError ||
+    (error instanceof ApiError && error.status >= 400 && error.status < 500)
+  );
 }
 
 function errorCodeOf(error: unknown): string | undefined {
@@ -265,8 +268,18 @@ interface WorkspaceOperationScope {
   operationSeq: number;
   mutationSeq: number;
   inFlightMutations: number;
+  pendingReconciliation: symbol | null;
   switchTail: Promise<boolean> | null;
   verifiedWorkspaceId: string | null;
+}
+
+// Slot pointers survive both browser re-pairing and Workbench close/reopen. The mounted owner
+// registers the only callback that can reconcile its slot; the retired caller passes no data.
+const slotReconciliations = new Map<number, () => void>();
+
+function notifyRetiredMutation(slot: number, outcome: MutationOutcome): void {
+  if (!outcome.ok && provenRefusal(outcome.error)) return;
+  slotReconciliations.get(slot)?.();
 }
 
 /**
@@ -288,6 +301,7 @@ export function useActiveWorkspaceState(
       operationSeq: 0,
       mutationSeq: 0,
       inFlightMutations: 0,
+      pendingReconciliation: null,
       switchTail: null,
       verifiedWorkspaceId: null,
     }),
@@ -357,37 +371,53 @@ export function useActiveWorkspaceState(
     [ownsOperation, scope],
   );
 
-  const refresh = useCallback(async (): Promise<boolean> => {
-    if (!ownsScope()) return false;
-    const operationSeq = (scope.operationSeq += 1);
-    dispatch({ kind: "load-start" });
-    try {
-      await reload(operationSeq, "settle");
-      return ownsOperation(operationSeq);
-    } catch (error) {
-      if (!ownsOperation(operationSeq)) return false;
-      dispatch(failure("read-failed", error, t));
-      return false;
-    }
-  }, [ownsOperation, ownsScope, reload, scope, t]);
-
-  // The post-mutation read, committed under its own operation sequence so a newer operation still
-  // wins the state. A read that fails after an APPLIED mutation surfaces as the error without
-  // denying that the mutation happened.
+  // Reads settle under their own sequence, so a newer operation always owns the commit. A
+  // superseded read leaves the same-slot reconciliation pending for its owner's next read.
   const commitServerTruth = useCallback(
-    async (mode: ReloadMode): Promise<void> => {
-      if (!ownsScope()) return;
+    async (mode: ReloadMode): Promise<boolean> => {
+      if (!ownsScope()) return false;
       const operationSeq = (scope.operationSeq += 1);
+      const pending = scope.pendingReconciliation;
       try {
-        await reload(operationSeq, mode);
-      } catch (error) {
-        if (ownsOperation(operationSeq)) {
-          dispatch(failure("read-failed", error, t));
+        if (pending !== null) {
+          scope.verifiedWorkspaceId = null;
+          reportClientDiagnostic("Active workspace refresh follows a retired scope's mutation.");
         }
+        await reload(operationSeq, mode);
+        return ownsOperation(operationSeq);
+      } catch (error) {
+        if (ownsOperation(operationSeq)) dispatch(failure("read-failed", error, t));
+        return false;
+      } finally {
+        if (scope.pendingReconciliation === pending && ownsOperation(operationSeq))
+          scope.pendingReconciliation = null;
       }
     },
     [ownsOperation, ownsScope, reload, scope, t],
   );
+
+  const refresh = useCallback((): Promise<boolean> => {
+    if (!ownsScope()) return Promise.resolve(false);
+    dispatch({ kind: "load-start" });
+    return commitServerTruth("settle");
+  }, [commitServerTruth, ownsScope]);
+
+  const reconcileWhenIdle = useCallback(async (): Promise<void> => {
+    if (scope.inFlightMutations === 0 && scope.pendingReconciliation !== null)
+      await commitServerTruth("reconcile");
+  }, [commitServerTruth, scope]);
+
+  useLayoutEffect(() => {
+    const reconcile = (): void => {
+      scope.pendingReconciliation = Symbol();
+      void reconcileWhenIdle();
+    };
+    slotReconciliations.set(scope.workbenchSlot, reconcile);
+    return (): void => {
+      if (slotReconciliations.get(scope.workbenchSlot) === reconcile)
+        slotReconciliations.delete(scope.workbenchSlot);
+    };
+  }, [reconcileWhenIdle, scope]);
 
   // Shared mutation envelope: guard with `switching`, run the wire call, then reload + commit
   // atomically. Surfaces keep the previous active root until reload lands (no mixed transient state).
@@ -410,13 +440,15 @@ export function useActiveWorkspaceState(
     async (error: unknown, latest: boolean): Promise<false> => {
       if (provenRefusal(error)) {
         if (latest) dispatch(failure("refused", error, t));
+        // A retired scope's write can still have moved this slot while our own call was pending.
+        await reconcileWhenIdle();
         return false;
       }
       if (latest) dispatch(failure("read-failed", error, t));
       if (latest || scope.inFlightMutations === 0) await commitServerTruth("reconcile");
       return false;
     },
-    [commitServerTruth, scope, t],
+    [commitServerTruth, reconcileWhenIdle, scope, t],
   );
 
   const mutate = useCallback(
@@ -428,7 +460,10 @@ export function useActiveWorkspaceState(
       dispatch({ kind: "mutate-start" });
       const outcome = await runMutation(action);
       scope.inFlightMutations -= 1;
-      if (!ownsScope()) return outcome.ok;
+      if (!ownsScope()) {
+        notifyRetiredMutation(scope.workbenchSlot, outcome);
+        return outcome.ok;
+      }
       if (!outcome.ok) {
         const latest = scope.mutationSeq === mutationSeq && ownsOperation(operationSeq);
         return settleFailedMutation(outcome.error, latest);

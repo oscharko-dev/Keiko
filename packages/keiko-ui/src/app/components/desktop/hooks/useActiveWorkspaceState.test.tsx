@@ -3,9 +3,10 @@
 // the bound active root only changes once the post-mutation reload lands, and errors are surfaced
 // without dropping the previous binding.
 
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor, type RenderHookResult } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceBinding, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { useActiveWorkspaceState } from "./useActiveWorkspaceState";
 import { useCodingTaskSession } from "../widgets/coding-workbench/useCodingTaskSession";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
@@ -1195,21 +1196,111 @@ describe("useActiveWorkspaceState", () => {
       },
     );
 
-    it("does not re-read the binding from a mutation that settles after app re-pairing", async (): Promise<void> => {
+    function parkedWorkspaceClear(): {
+      state: RouterState;
+      entered: Promise<undefined>;
+      release: (response: Response) => void;
+      selectionEntered: Promise<undefined>;
+      releaseSelection: (response: Response) => void;
+      fetchMock: ReturnType<typeof vi.fn>;
+    } {
       const state = boundState();
+      const sibling = boundState();
+      sibling.instances = [instance("ws-2", "/wt/2")];
+      activateWorkspace(sibling, "ws-2");
       const entered = deferred<undefined>();
       const released = deferred<Response>();
+      const selectionEntered = deferred<undefined>();
+      const releasedSelection = deferred<Response>();
       const fetchMock = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
         const method = requestMethod(init);
+        const slot = new Headers(init?.headers).get(WORKBENCH_SLOT_HEADER);
         if (url === "/api/task-workspaces/active" && method === "DELETE") {
           entered.resolve(undefined);
           return released.promise;
         }
-        return workspaceReadResponse(state, url, method) ?? Promise.resolve(json({}, 404));
+        if (url === "/api/task-workspaces/active" && method === "POST") {
+          selectionEntered.resolve(undefined);
+          return releasedSelection.promise;
+        }
+        return (
+          workspaceReadResponse(slot === "1" ? sibling : state, url, method) ??
+          Promise.resolve(json({}, 404))
+        );
       });
       vi.stubGlobal("fetch", fetchMock);
-      const { result } = renderHook(() => useActiveWorkspaceState());
+      return {
+        state,
+        entered: entered.promise,
+        release: released.resolve,
+        selectionEntered: selectionEntered.promise,
+        releaseSelection: releasedSelection.resolve,
+        fetchMock,
+      };
+    }
 
+    it.each(["re-pairing", "returning to the slot", "reopening the slot"] as const)(
+      "reconciles a late applied write through the current scope after %s",
+      async (transition): Promise<void> => {
+        const { state, entered, release, fetchMock } = parkedWorkspaceClear();
+        const renderScope = (): RenderHookResult<
+          ReturnType<typeof useActiveWorkspaceState>,
+          { slot: number }
+        > => renderHook(({ slot }) => useActiveWorkspaceState(slot), { initialProps: { slot: 0 } });
+        const prior = renderScope();
+        await act(async () => {
+          expect(await prior.result.current.refresh()).toBe(true);
+        });
+        let oldMutation!: Promise<boolean>;
+        act(() => {
+          oldMutation = prior.result.current.clearActive();
+        });
+        await entered;
+
+        let current = prior;
+        if (transition === "re-pairing") {
+          await act(async () => {
+            notifyCodingAppSessionEstablished();
+          });
+        } else {
+          if (transition === "reopening the slot") {
+            prior.unmount();
+            current = renderScope();
+          } else {
+            prior.rerender({ slot: 1 });
+            await act(async () => {
+              expect(await prior.result.current.refresh()).toBe(true);
+            });
+            expect(prior.result.current.activeRoot).toBe("/wt/2");
+            prior.rerender({ slot: 0 });
+          }
+          await act(async () => {
+            expect(await current.result.current.refresh()).toBe(true);
+          });
+        }
+        expect(current.result.current.activeRoot).toBe("/wt/1");
+
+        const requestCount = fetchMock.mock.calls.length;
+        state.active = null;
+        await act(async () => {
+          release(json({ active: null }));
+          expect(await oldMutation).toBe(true);
+        });
+        await waitFor(() => {
+          expect(current.result.current.activeRoot).toBeNull();
+        });
+        expect(fetchMock.mock.calls.slice(requestCount).map(([url]) => url)).toEqual([
+          "/api/task-workspaces/active",
+          "/api/task-workspaces",
+        ]);
+      },
+    );
+
+    it("keeps another slot isolated when an old clear settles", async (): Promise<void> => {
+      const { state, entered, release, fetchMock } = parkedWorkspaceClear();
+      const { rerender, result } = renderHook(({ slot }) => useActiveWorkspaceState(slot), {
+        initialProps: { slot: 0 },
+      });
       await act(async () => {
         expect(await result.current.refresh()).toBe(true);
       });
@@ -1217,29 +1308,111 @@ describe("useActiveWorkspaceState", () => {
       act(() => {
         oldMutation = result.current.clearActive();
       });
-      await entered.promise;
-
-      act(() => {
-        notifyCodingAppSessionEstablished();
-      });
-      await waitFor(() => {
-        expect(reconciliationCount(fetchMock)).toBe(2);
-        expect(result.current.loading).toBe(false);
-      });
-      const requestCount = fetchMock.mock.calls.length;
-      state.active = null;
-      await act(async () => {
-        released.resolve(json({ active: null }));
-        expect(await oldMutation).toBe(true);
-      });
-      expect(fetchMock.mock.calls).toHaveLength(requestCount);
-      expect(result.current.activeRoot).toBe("/wt/1");
-
+      await entered;
+      rerender({ slot: 1 });
       await act(async () => {
         expect(await result.current.refresh()).toBe(true);
       });
-      expect(result.current.activeRoot).toBeNull();
+      expect(result.current.activeRoot).toBe("/wt/2");
+
+      const requestCount = fetchMock.mock.calls.length;
+      state.active = null;
+      await act(async () => {
+        release(json({ active: null }));
+        expect(await oldMutation).toBe(true);
+      });
+      expect(fetchMock.mock.calls).toHaveLength(requestCount);
+      expect(result.current.activeRoot).toBe("/wt/2");
     });
+
+    it.each(["current mutation pending", "read already started"] as const)(
+      "keeps late-write reconciliation pending through a newer refusal with %s",
+      async (order): Promise<void> => {
+        const { state, entered, release, selectionEntered, releaseSelection, fetchMock } =
+          parkedWorkspaceClear();
+        const { result } = renderHook(() => useActiveWorkspaceState());
+        await act(async () => {
+          expect(await result.current.refresh()).toBe(true);
+        });
+        let oldMutation!: Promise<boolean>;
+        act(() => {
+          oldMutation = result.current.clearActive();
+        });
+        await entered;
+        await act(async () => {
+          notifyCodingAppSessionEstablished();
+        });
+
+        const read = deferred<Response>();
+        const readEntered = deferred<undefined>();
+        state.active = null;
+        if (order === "read already started") {
+          fetchMock.mockImplementationOnce(() => {
+            readEntered.resolve(undefined);
+            return read.promise;
+          });
+          act(() => {
+            release(json({ active: null }));
+          });
+          await readEntered.promise;
+          expect(fetchMock.mock.lastCall?.[0]).toBe("/api/task-workspaces/active");
+          await expect(oldMutation).resolves.toBe(true);
+        }
+
+        let currentMutation!: Promise<boolean>;
+        act(() => {
+          currentMutation = result.current.switchTo("ws-1");
+        });
+        await selectionEntered;
+        const requestCount = fetchMock.mock.calls.length;
+        await act(async () => {
+          if (order === "current mutation pending") release(json({ active: null }));
+          else read.resolve(json({ active: null }));
+          expect(await oldMutation).toBe(true);
+        });
+        expect(fetchMock.mock.calls).toHaveLength(requestCount);
+        expect(result.current.switching).toBe(true);
+        await act(async () => {
+          releaseSelection(json({ error: { code: "BUSY", message: "Workspace is busy." } }, 409));
+          expect(await currentMutation).toBe(false);
+        });
+        expect(result.current.activeRoot).toBeNull();
+        expect(result.current.errorCode).toBe("BUSY");
+        expect(result.current.switching).toBe(false);
+      },
+    );
+
+    it.each([409, 503])(
+      "uses the current scope to settle an old clear with HTTP %i according to write certainty",
+      async (status): Promise<void> => {
+        const { state, entered, release, fetchMock } = parkedWorkspaceClear();
+        const { result } = renderHook(() => useActiveWorkspaceState());
+        await act(async () => {
+          expect(await result.current.refresh()).toBe(true);
+        });
+        let oldMutation!: Promise<boolean>;
+        act(() => {
+          oldMutation = result.current.clearActive();
+        });
+        await entered;
+        await act(async () => {
+          notifyCodingAppSessionEstablished();
+        });
+        const requestCount = fetchMock.mock.calls.length;
+        if (status === 503) state.active = null;
+        await act(async () => {
+          release(
+            json({ error: { code: "UNAVAILABLE", message: "Workspace clear failed." } }, status),
+          );
+          expect(await oldMutation).toBe(false);
+        });
+        await waitFor(() => {
+          expect(result.current.error).toBeNull();
+          expect(result.current.activeRoot).toBe(status === 409 ? "/wt/1" : null);
+        });
+        expect(fetchMock.mock.calls).toHaveLength(requestCount + (status === 409 ? 0 : 2));
+      },
+    );
 
     it("keeps a new pairing's workspace switches independent of a retired switch queue", async (): Promise<void> => {
       const state = boundState();
