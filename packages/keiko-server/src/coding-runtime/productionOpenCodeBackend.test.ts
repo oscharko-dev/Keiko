@@ -125,6 +125,20 @@ function verifiedRipgrep(directory: string): OpenCodeRipgrepResolution {
     directory,
   };
 }
+function unconnectedMcpFixture(): NonNullable<ProductionOpenCodeBackendInput["mcpConnections"]> {
+  const generation = new AbortController();
+  return {
+    inspect: () => [],
+    connect: () => Promise.reject(new Error("Unexpected MCP connection in backend fixture")),
+    generation: () => generation.signal,
+    serve: () => Promise.reject(new Error("Unexpected MCP request in backend fixture")),
+    close: () => {
+      generation.abort();
+      return Promise.resolve();
+    },
+  };
+}
+
 describe("production OpenCode backend composition", () => {
   it("captures the trusted registry profile once without changing the default runtime", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-profile-capture-"));
@@ -1246,10 +1260,7 @@ describe("production OpenCode backend composition", () => {
       gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
       mcpServers: registry,
       mcpRelay: createMcpCredentialRelay(),
-      mcpConnections: {
-        generation: () => new AbortController().signal,
-        serve: () => Promise.reject(new Error("not called during composition")),
-      },
+      mcpConnections: unconnectedMcpFixture(),
     });
     try {
       expect(backend).toHaveProperty("configuredMcpSelection", "explicit");
@@ -1290,10 +1301,7 @@ describe("production OpenCode backend composition", () => {
         },
       ],
       mcpRelay: createMcpCredentialRelay(),
-      mcpConnections: {
-        generation: () => new AbortController().signal,
-        serve: () => Promise.reject(new Error("not called during admission")),
-      },
+      mcpConnections: unconnectedMcpFixture(),
     });
     try {
       expect(() => backend.admitMcpServers?.({ ...input.request, mcpServers: ["docs"] })).toThrow(

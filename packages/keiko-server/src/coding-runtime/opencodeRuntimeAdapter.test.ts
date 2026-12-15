@@ -75,6 +75,7 @@ type ReadinessPhase =
   | "unauthenticated-health"
   | "openapi-digest"
   | "policy-plugin"
+  | "mcp-readiness"
   | "gateway-challenge"
   | "tool-facade-challenge"
   | "sse-history-reconciliation"
