@@ -1340,6 +1340,11 @@ const RUN_STARTING_MUTATIONS: ReadonlySet<CodingWorkbenchMutationKind | null> = 
  * a window identity the server keeps drafts for (an embedded or test render, or a window restored
  * under another id) it stays local to the component instead of asking for a draft it cannot have.
  */
+// The saved draft is still being read: a window with no server draft has no base to wait for.
+function draftBaseLoading(persistence: ChatDraftPersistence | undefined): boolean {
+  return persistence?.phase === "loading";
+}
+
 function useWorkbenchComposerDraft(
   draftKey: string | undefined,
 ): readonly [string, (value: string) => void, ChatDraftPersistence | undefined] {
@@ -1456,7 +1461,7 @@ export function CodingWorkbenchWindow({
     draftIntent,
     setDraftIntent,
     onTaskSeedHandled,
-    taskSeedGate(runtimeState.run.status, history.handoff),
+    taskSeedGate(runtimeState.run.status, history.handoff, draftBaseLoading(draftPersistence)),
   );
   const state = selectedConversationReadiness(
     historyRuntimeState(runtimeState, history),

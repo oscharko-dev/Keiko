@@ -120,21 +120,29 @@ describe("useCodingWorkbenchTaskSeed", () => {
 
 describe("taskSeedGate", () => {
   it("waits for the slot's read, holds while a run or task is shown, else applies", () => {
-    expect(taskSeedGate("idle", "fresh")).toBe("wait");
-    expect(taskSeedGate("loading", "task")).toBe("wait");
-    expect(taskSeedGate("ready", "task")).toBe("held");
-    expect(taskSeedGate("ready", "fresh")).toBe("apply");
-    expect(taskSeedGate("empty", "fresh")).toBe("apply");
-    expect(taskSeedGate("error", "fresh")).toBe("unread");
-    expect(taskSeedGate("unavailable", "fresh")).toBe("unread");
-    expect(taskSeedGate("error", "task")).toBe("held");
+    expect(taskSeedGate("idle", "fresh", false)).toBe("wait");
+    expect(taskSeedGate("loading", "task", false)).toBe("wait");
+    expect(taskSeedGate("ready", "task", false)).toBe("held");
+    expect(taskSeedGate("ready", "fresh", false)).toBe("apply");
+    expect(taskSeedGate("empty", "fresh", false)).toBe("apply");
+    expect(taskSeedGate("error", "fresh", false)).toBe("unread");
+    expect(taskSeedGate("unavailable", "fresh", false)).toBe("unread");
+    expect(taskSeedGate("error", "task", false)).toBe("held");
   });
 
   // #4698 review: a reused slot's first render shows no task yet while its run names one the
   // history owner has not resolved; the draft waits instead of filling that task's composer.
   it("waits while the history owner has not resolved the slot's task, and says so when it fails", () => {
-    expect(taskSeedGate("ready", "pending")).toBe("wait");
-    expect(taskSeedGate("empty", "pending")).toBe("wait");
-    expect(taskSeedGate("ready", "unread")).toBe("unread");
+    expect(taskSeedGate("ready", "pending", false)).toBe("wait");
+    expect(taskSeedGate("empty", "pending", false)).toBe("wait");
+    expect(taskSeedGate("ready", "unread", false)).toBe("unread");
+  });
+
+  // #4698 review: applied before the saved draft is read, the handoff would race that draft into a
+  // conflict; it waits for the base whatever the slot shows.
+  it("waits while the window's saved draft is still being read", () => {
+    expect(taskSeedGate("empty", "fresh", true)).toBe("wait");
+    expect(taskSeedGate("ready", "fresh", true)).toBe("wait");
+    expect(taskSeedGate("ready", "task", true)).toBe("wait");
   });
 });

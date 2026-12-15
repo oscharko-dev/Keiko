@@ -3128,6 +3128,60 @@ describe("CodingWorkbenchWindow", () => {
     expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
   });
 
+  // #4698 review: the slot's run read can settle before the window's saved draft. The handoff waits
+  // for that draft, then appends to it, so the draft keeps saving instead of ending in a conflict.
+  it("appends a Chat handoff to the saved draft that is read after the slot's run", async () => {
+    let answerRead: (draft: { text: string; revision: number }) => void = () => undefined;
+    vi.mocked(readCodingWorkbenchDraft)
+      .mockReset()
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answerRead = resolve;
+          }),
+      );
+    vi.mocked(writeCodingWorkbenchDraft)
+      .mockReset()
+      .mockImplementation(async (_id, update) => ({
+        text: update.text,
+        revision: update.expectedRevision + 1,
+      }));
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), handoff: "fresh" });
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ run: { status: "empty", error: null, value: null } }),
+      actions: actions(),
+    });
+    const onTaskSeedHandled = vi.fn();
+    render(
+      <CodingWorkbenchWindow
+        draftKey="coding"
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:draft", text: "Rename the helper" }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+    await waitFor(() => expect(readCodingWorkbenchDraft).toHaveBeenCalled());
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Task instructions")).toHaveValue("");
+
+    await act(async () => {
+      answerRead({ text: "My notes", revision: 3 });
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("Task instructions")).toHaveValue(
+        "My notes\n\nRename the helper",
+      ),
+    );
+    expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(writeCodingWorkbenchDraft).toHaveBeenLastCalledWith("coding", {
+        text: "My notes\n\nRename the helper",
+        expectedRevision: 3,
+      }),
+    );
+  });
+
   // #4698 review: a reused slot's run names a task the history owner has not restored yet; the
   // first render shows no task, and the handoff must wait instead of filling that task's composer.
   it("keeps a Chat handoff queued until the reused slot's task is resolved", () => {

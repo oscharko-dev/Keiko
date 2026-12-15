@@ -64,12 +64,16 @@ export function useCodingWorkbenchTaskSeed(
  * history owner has not resolved the task that run names (a reused slot's first render shows
  * nothing yet, #4698 review); hold while the window shows a run or task (its composer would continue
  * that one); apply only after a successful read with nothing to continue; a failed read leaves the
- * slot unknown.
+ * slot unknown. It also waits until the window's saved draft is read (#4698 review).
  */
 export function taskSeedGate(
   runStatus: string,
   handoff: CodingTaskHandoff,
+  draftLoading: boolean,
 ): CodingWorkbenchTaskSeedGate {
+  // The window's saved draft is the base the text is appended to: applied before that base is read,
+  // the saved draft would arrive as a second version and the draft would stop saving in a conflict.
+  if (draftLoading) return "wait";
   if (runStatus === "idle" || runStatus === "loading" || handoff === "pending") return "wait";
   if (handoff === "task") return "held";
   if (handoff === "unread") return "unread";
