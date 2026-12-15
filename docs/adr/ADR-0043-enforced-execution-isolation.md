@@ -754,6 +754,10 @@ backend and, for a container, the existing default image identifier. That identi
 immutable OCI content digest. Invalid or unavailable target metadata fails closed through the
 existing bootstrap failure/refusal path and prevents script execution.
 
+The fixed Windows AppContainer metadata probe gives asynchronous supervisor preparation its own
+320-second ceiling. Queue wait and any renewed custody share that ceiling. The 15-second execution
+limit starts when the supervisor launches, and cancellation is available during both phases.
+
 npm still runs on the host through the existing registry proxy, with lifecycle scripts disabled.
 The fixed invocation adds only server-produced `--os`, `--cpu` and, where applicable, `--libc`
 values for the measured execution target. This selects optional prebuilt native dependencies for
@@ -1449,6 +1453,11 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     Windows Coding run and hands each step a private copy written from those bytes;
     `editor.verification.windows-step-supervisor` records whether it is available and whether a
     Maven step may read the person's repository (never its path).
+    A verification step's wall-time limit covers asynchronous custody, any wait for a slot, and
+    execution. The supervisor's valid in-budget proof of an empty job settles the step's exit code.
+    The host retains its reservation and copy until the supervisor closes. After the proof the
+    supervisor has 30 seconds for cleanup before termination and its existing grace period.
+    `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs
     as soon as it spawns a child with piped stdio, forks or runs `node --test`: libuv 1.52.1 names
     its child pipes uniquely in the global pipe namespace, `CreateNamedPipeW` answers access denied
