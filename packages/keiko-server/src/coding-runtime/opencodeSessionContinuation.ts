@@ -11,6 +11,7 @@ import {
   recordSessionContinuity,
   type CodingSessionContinuity,
   type ContinuityIntent,
+  type ContinuityOutcome,
   type ContinuityReason,
   blockedWakeMayRetry,
   type ForkBoundary,
@@ -171,6 +172,10 @@ export class ScheduledWakeBlockedError extends Error {
   }
 }
 
+function isScheduledWake(intent: ContinuityIntent | undefined): boolean {
+  return intent?.kind === "resume" && intent.scheduled === true;
+}
+
 function seedOrFallBack(
   context: SessionContinuationContext,
   location: ContinuedRunLocation,
@@ -302,7 +307,7 @@ function recordFallBack(
   reason: ContinuityReason,
   error?: unknown,
 ): void {
-  const blocked = intent.kind === "resume" && intent.scheduled === true;
+  const blocked = isScheduledWake(intent);
   context.service.settle(location.runId, { kind: blocked ? "blocked" : "fresh", reason });
   const outcome = blocked && !blockedWakeMayRetry(reason) ? "blocked" : freshOutcome(reason);
   recordSessionContinuity(context.activityLog, {
@@ -614,6 +619,7 @@ export interface SettledContinuedRun {
   readonly runRoot: string;
   readonly workspaceRoot: string;
   readonly sessionId: string | undefined;
+  readonly continuationIntent?: ContinuityIntent | undefined;
   /** The run's effective mode when it settled: the consent its new schedules are recorded with. */
   readonly mode?: string | undefined;
 }
@@ -621,7 +627,7 @@ export interface SettledContinuedRun {
 /**
  * After the runtime is reaped, submits a terminal run's database to the existing strict audit.
  * Failed and cancelled turns may retain safe native history, without retaining authority or
- * pending effects. Every refusal removes the stale entry and falls back to Coding History.
+ * pending effects. The previous entry stays until a continuation has successfully started.
  * Unsettled runs never retain. Never throws: a failure is one `failed` line with its cause.
  */
 export function retainSettledRun(
@@ -636,20 +642,33 @@ export function retainSettledRun(
     action: "retain" as const,
     ...(taskId === undefined ? {} : { taskId }),
   };
-  const reason = retainSkipReason(context, run, taskId, terminalStatus);
+  const outcome = context.service.outcome(run.runId);
+  const reason = retainSkipReason(store, run, taskId, terminalStatus, outcome);
   if (reason === undefined && store !== undefined && taskId !== undefined) {
     attemptRetain(context, store, run, taskId, line);
     return;
   }
-  // An entry always describes the latest settled state of its task: a run that leaves none removes
-  // the previous one, unless retention is off and there is none to remove.
-  if (store !== undefined && taskId !== undefined && reason !== "wake-blocked")
+  // A continuation that never became ready only touched a private copy. The retained store
+  // decides whether the original is corrupt when it checks it out.
+  if (store !== undefined && taskId !== undefined && !preservePriorEntry(run, reason, outcome))
     removeEntry(context, store, taskId, line);
   recordSessionContinuity(context.activityLog, {
     ...line,
     outcome: "skipped",
     reason: reason ?? "no-task",
   });
+}
+
+function preservePriorEntry(
+  run: SettledContinuedRun,
+  reason: ContinuityReason | undefined,
+  outcome: ContinuityOutcome | undefined,
+): boolean {
+  return (
+    reason === "wake-blocked" ||
+    (run.sessionId === undefined &&
+      (run.continuationIntent !== undefined || outcome?.kind === "fresh"))
+  );
 }
 
 /**
@@ -683,15 +702,21 @@ function removeEntry(
   }
 }
 
-/** A blocked scheduled wake never touched the task's session: its entry and schedules stay. */
+/** A wake that failed before readiness only touched a private copy of the task's session. */
 function retainSkipReason(
-  context: SessionContinuationContext,
+  store: CodingSessionContinuity["store"],
   run: SettledContinuedRun,
   taskId: string | undefined,
   terminalStatus: string | undefined,
+  outcome: ContinuityOutcome | undefined,
 ): ContinuityReason | undefined {
-  if (context.service.outcome(run.runId)?.kind === "blocked") return "wake-blocked";
-  return skipReason(context.service.store, run, taskId, terminalStatus);
+  if (
+    outcome?.kind === "blocked" ||
+    (run.sessionId === undefined && isScheduledWake(run.continuationIntent))
+  ) {
+    return "wake-blocked";
+  }
+  return skipReason(store, run, taskId, terminalStatus);
 }
 
 function skipReason(

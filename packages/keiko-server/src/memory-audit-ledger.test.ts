@@ -93,6 +93,18 @@ function recordingWrites(store: EvidenceStore, writes: WriteLog[]): EvidenceStor
 }
 
 describe("memory audit ledger segments", () => {
+  it("replays a legacy day larger than the engine's function argument limit", () => {
+    const store = createInMemoryEvidenceStore();
+    const count = 150_000;
+    const events = Array.from({ length: count }, (_, index) => recall(index));
+    store.put(DAY, JSON.stringify(events));
+
+    const replay = readVerifiedMemoryAuditDay(store, DAY);
+    expect(replay).toHaveLength(count);
+    expect(replay[0]).toEqual(events[0]);
+    expect(replay.at(-1)).toEqual(events.at(-1));
+  });
+
   it("rotates at the bound, so every append rewrites one bounded segment", () => {
     const writes: WriteLog[] = [];
     const store = recordingWrites(createInMemoryEvidenceStore(), writes);

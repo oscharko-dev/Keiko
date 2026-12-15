@@ -18,12 +18,7 @@ import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { isPersonForgetterSurface } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryJournalForgetterSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { RejectionReason, SalienceDropReason } from "@oscharko-dev/keiko-memory-capture";
-import {
-  auditRunIdFor,
-  auditDayOfSegment,
-  readVerifiedMemoryAuditDay,
-} from "./memory-audit-ledger.js";
-import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
+import { listMemoryAuditDays, readVerifiedMemoryAuditDay } from "./memory-audit-ledger.js";
 import { memoryScopeKey, sanitizeMemoryScope } from "./memory-scope-sanitizer.js";
 
 const CAPTURE_DECISION_SUMMARY_PREFIX = "capture-decision:v1";
@@ -469,25 +464,13 @@ function relevantEvents(events: readonly unknown[]): readonly MemoryAuditEvent[]
   });
 }
 
-// Each day is read whole, across its segments, so its hash chain is verified end to end. A day is
-// found from any of its segments, so one whose segment 0 is gone is refused rather than skipped.
-function relevantAuditDays(store: EvidenceStore, since: number): readonly string[] {
-  const firstRunId = auditRunIdFor(since);
-  const days = new Set<string>();
-  for (const runId of store.list()) {
-    const day = auditDayOfSegment(runId);
-    if (day !== undefined && day >= firstRunId) days.add(day);
-  }
-  return sortedStrings([...days]);
-}
-
 export function replayMemoryCaptureAuditLedger(
   store: EvidenceStore,
   since: number,
 ): readonly MemoryAuditEvent[] {
   try {
-    return relevantAuditDays(store, since).flatMap((dayRunId) =>
-      relevantEvents(readVerifiedMemoryAuditDay(store, dayRunId)),
+    return listMemoryAuditDays(store, since).flatMap(([dayRunId, segments]) =>
+      relevantEvents(readVerifiedMemoryAuditDay(store, dayRunId, segments)),
     );
   } catch (error) {
     if (error instanceof MemoryCaptureProjectionReadError) throw error;

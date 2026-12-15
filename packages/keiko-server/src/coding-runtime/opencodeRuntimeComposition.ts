@@ -2478,6 +2478,7 @@ function retainOnDispose(
       runRoot: run.runRoot,
       workspaceRoot: run.workspaceRoot,
       sessionId: run.sessionId,
+      continuationIntent: run.continuation?.intent,
       mode: run.mode,
     },
     settlement?.terminalStatus,
@@ -3966,8 +3967,6 @@ async function bindRunSessionOnce(
   }
   const forked = continuation.intent.kind === "fork";
   if (!bound.ok) {
-    // An entry the runtime does not see the way its manifest says can never be used again.
-    if (bound.reason === "session-mismatch") context.service.store?.remove(continuation.taskId);
     recordSessionContinuity(input.activityLog, {
       ...line,
       outcome: "failed",

@@ -78,19 +78,43 @@ export function auditSegmentRunId(dayRunId: string, index: number): string {
 
 const SEGMENT_RUN_ID = /^(memory-audit-\d{4}-\d{2}-\d{2})(?:\.s(\d{6}))?$/u;
 
-/** The day a segment run id belongs to, or undefined for any other run id. */
-export function auditDayOfSegment(runId: string): string | undefined {
-  return SEGMENT_RUN_ID.exec(runId)?.[1];
+function listAuditManifests(store: EvidenceStore, prefix: string): readonly string[] {
+  const listing = (store as Partial<{ listByPrefix: (value: string) => readonly string[] }>)
+    .listByPrefix;
+  return listing?.call(store, prefix) ?? store.list().filter((id) => id.startsWith(prefix));
 }
 
-// The indices of a day's segments that exist, ascending, from one listing of the store.
-function listedSegmentIndices(runIds: readonly string[], dayRunId: string): readonly number[] {
-  const indices: number[] = [];
-  for (const runId of runIds) {
-    const match = SEGMENT_RUN_ID.exec(runId);
-    if (match?.[1] === dayRunId) indices.push(match[2] === undefined ? 0 : Number(match[2]));
+function listedDaySegments(
+  store: EvidenceStore,
+  prefix: string,
+  firstDay: string,
+): Map<string, number[]> {
+  const days = new Map<string, number[]>();
+  for (const runId of listAuditManifests(store, prefix)) {
+    const [, day, segment] = SEGMENT_RUN_ID.exec(runId) ?? [];
+    if (day === undefined || day < firstDay) continue;
+    const index = segment === undefined ? 0 : Number(segment);
+    if (runId !== auditSegmentRunId(day, index)) {
+      throw new Error("memory audit segment has a noncanonical manifest ID");
+    }
+    const indices = days.get(day);
+    if (indices === undefined) days.set(day, [index]);
+    else indices.push(index);
   }
-  return indices.sort((left, right) => left - right);
+  return days;
+}
+
+/** Snapshot all candidate days in one listing, including days whose segment zero is missing. */
+export function listMemoryAuditDays(
+  store: EvidenceStore,
+  since: number,
+): readonly (readonly [string, readonly number[]])[] {
+  const days = listedDaySegments(store, RUNID_PREFIX, auditRunIdFor(since));
+  return [...days].sort(([left], [right]) => compareCodeUnits(left, right));
+}
+
+function listedSegmentIndices(store: EvidenceStore, dayRunId: string): readonly number[] {
+  return listedDaySegments(store, dayRunId, dayRunId).get(dayRunId) ?? [];
 }
 
 // ─── Hash chain ───────────────────────────────────────────────────────────────
@@ -329,8 +353,7 @@ function segmentOrPredecessorExists(
 // that exists means one in between is gone, and writing into that gap would fork the chain. Checked
 // with one listing, which happens only when a segment is created, not on every append.
 function assertSegmentEndsDay(store: EvidenceStore, dayRunId: string, index: number): void {
-  const last = listedSegmentIndices(store.list(), dayRunId).at(-1);
-  if (last !== undefined && last > index) {
+  if (listedSegmentIndices(store, dayRunId).some((listed) => listed > index)) {
     throw new Error("memory audit day is missing a segment; refusing to fork the chain");
   }
 }
@@ -400,11 +423,15 @@ export function assertMemoryAuditDayWritable(store: EvidenceStore, dayRunId: str
  * (segment 0 included): a reader never presents part of a day as the whole day.
  */
 export function memoryAuditDaySegments(store: EvidenceStore, dayRunId: string): readonly string[] {
-  const indices = listedSegmentIndices(store.list(), dayRunId);
-  if (indices.some((index, position) => index !== position)) {
+  return orderedSegmentIds(dayRunId, listedSegmentIndices(store, dayRunId));
+}
+
+function orderedSegmentIds(dayRunId: string, indices: readonly number[]): readonly string[] {
+  const ordered = [...indices].sort((left, right) => left - right);
+  if (ordered.some((index, position) => index !== position)) {
     throw new Error("memory audit day is missing a segment");
   }
-  return indices.map((index) => auditSegmentRunId(dayRunId, index));
+  return ordered.map((index) => auditSegmentRunId(dayRunId, index));
 }
 
 /**
@@ -414,15 +441,18 @@ export function memoryAuditDaySegments(store: EvidenceStore, dayRunId: string): 
 export function readVerifiedMemoryAuditDay(
   store: EvidenceStore,
   dayRunId: string,
+  indices = listedSegmentIndices(store, dayRunId),
 ): readonly MemoryAuditEvent[] {
   const out: MemoryAuditEvent[] = [];
   let anchor = GENESIS_ANCHOR;
-  for (const runId of memoryAuditDaySegments(store, dayRunId)) {
-    const events = parseAuditEvents(store.get(runId) ?? "[]");
+  for (const runId of orderedSegmentIds(dayRunId, indices)) {
+    const json = store.get(runId);
+    if (json === undefined) throw new Error("listed memory audit segment could not be read");
+    const events = parseAuditEvents(json);
     const check = verifyEvents(events, anchor);
     if (!check.ok) throw new Error(check.error);
     anchor = check.anchor;
-    out.push(...(events as readonly MemoryAuditEvent[]));
+    for (const event of events as readonly MemoryAuditEvent[]) out.push(event);
   }
   return out;
 }

@@ -13834,6 +13834,65 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     expect(fixture.runtime.manager.health().status).toBe("stopped");
   });
 
+  it.each([
+    ["transport failure", { listFails: true }],
+    ["private session mismatch", { sessions: ["ses_tool", "ses_unexpected"] }],
+  ] as const)(
+    "preserves the retained entry when a scheduled wake fails to bind (%s)",
+    async (_case, fault) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld("sessions" in fault ? { sessions: [...fault.sessions] } : fault);
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      });
+
+      expect(world.calls.checkouts).toHaveLength(1);
+      expect(world.calls.removed).toEqual([]);
+      expect(world.calls.retains).toEqual([]);
+      expect(continuityLines(activityLog)).toMatchObject([
+        { action: "resume", outcome: "failed", reason: "session-mismatch" },
+        { action: "retain", outcome: "skipped", reason: "wake-blocked" },
+      ]);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+    },
+  );
+
+  it("preserves the retained entry when a fallback session also fails readiness", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const world = continuedWorld({
+      checkout: { ok: false, reason: "copy-failed", removed: false },
+      serveSessions: false,
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    const sessionCreateCalls: string[] = [];
+
+    await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      sessionLocation: { created: "wrong" },
+      activityLog,
+      sessionCreateCalls,
+      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+    });
+
+    expect(sessionCreateCalls).toEqual(["ses_tool"]);
+    expect(world.calls.removed).toEqual([]);
+    expect(world.calls.retains).toEqual([]);
+    expect(continuityLines(activityLog)).toMatchObject([
+      { action: "resume", outcome: "failed", reason: "copy-failed" },
+      { action: "retain", outcome: "skipped", reason: "no-session" },
+    ]);
+  });
+
   // #4698 lab audit: the notice is bookkeeping about a session that exists; it never fails the run.
   it("starts the fresh session even when its notice cannot be recorded, and records that once", async () => {
     const activityLog = createBufferedServerLogSink();
@@ -13897,29 +13956,37 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     }
   });
 
-  it("fails the run's readiness when the runtime does not hold exactly the retained session", async () => {
-    const activityLog = createBufferedServerLogSink();
-    const world = continuedWorld({ sessions: ["ses_tool", "ses_unexpected"] });
-    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
-    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+  it.each(["resume", "fork"] as const)(
+    "fails %s readiness when the private copy holds an unexpected session",
+    async (kind) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld({ sessions: ["ses_tool", "ses_unexpected"] });
+      world.continuity.service.declare(
+        FIXTURE_RUN_ID,
+        kind === "resume"
+          ? { kind, taskId: TASK }
+          : { kind, sourceTaskId: "task-source", boundary: { kind: "end" } },
+      );
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
 
-    const fixture = await startBridgeFixture(facade(), undefined, {
-      ...tools,
-      continuity: world.continuity,
-      activityLog,
-      diagnostics,
-      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
-    });
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+        diagnostics,
+        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      });
 
-    // The failed binding, then the disposal of the run that never started: it retains nothing.
-    expect(continuityLines(activityLog)).toMatchObject([
-      { action: "resume", outcome: "failed", reason: "session-mismatch" },
-      { action: "retain", outcome: "skipped", reason: "no-session" },
-    ]);
-    // An entry the runtime does not see the way its manifest says is never used again.
-    expect(world.calls.removed).toContain(TASK);
-    expect(fixture.runtime.manager.health().status).toBe("stopped");
-  });
+      // The failed binding, then the disposal of the run that never started: it retains nothing.
+      expect(continuityLines(activityLog)).toMatchObject([
+        { action: kind, outcome: "failed", reason: "session-mismatch" },
+        { action: "retain", outcome: "skipped", reason: "no-session" },
+      ]);
+      // The failed run never bound the copy. Corruption of the original is checked by checkout.
+      expect(world.calls.removed).toEqual([]);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+    },
+  );
 
   it("records a runtime that cannot be asked for its sessions with its error and fails the readiness", async () => {
     const activityLog = createBufferedServerLogSink();
@@ -13941,6 +14008,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       reason: "session-mismatch",
     });
     expect(Array.isArray(failed?.frames)).toBe(true);
+    expect(world.calls.removed).toEqual([]);
     expect(fixture.runtime.manager.health().status).toBe("stopped");
   });
 
