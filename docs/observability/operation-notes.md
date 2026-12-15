@@ -641,6 +641,10 @@ Every directory response retains its canonical identity and latest per-path read
 child-discovered replacements and unmounted windows cannot publish older roots or listings.
 Root normalization/replacement and superseded child reads use the existing Files scope-decision
 Activity Log under their directory-read correlation, without paths or contents.
+A Files Git diff read uses the same correlation for its BFF request and any
+`request-superseded` scope decision. Closing the viewer, changing its folder, opening another
+file or diff, or unmounting revokes the read's ownership and aborts its request. Its settlement
+then records the supersession without paths, diff contents, or error text.
 Explicitly forgetting a failed Files edge releases only its own failed admission hold;
 pending work and independent source holds remain protected.
 An unchanged privacy-elided Files edge may restore its local representation from the same

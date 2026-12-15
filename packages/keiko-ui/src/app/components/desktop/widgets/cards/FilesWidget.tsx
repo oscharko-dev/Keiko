@@ -216,6 +216,58 @@ interface GitDiffState {
   readonly error: string | null;
 }
 
+interface GitDiffViewerState {
+  readonly diff: GitDiffState | null;
+  readonly open: (path: string, gitPath: string) => boolean;
+  readonly close: () => void;
+}
+
+/** Only the pending read that still owns the viewer may publish its result. */
+function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerState {
+  const [diff, setDiff] = useState<GitDiffState | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const release = useCallback((): void => {
+    const previous = pending.current;
+    pending.current = null;
+    previous?.abort();
+  }, []);
+  const close = useCallback((): void => {
+    release();
+    setDiff(null);
+  }, [release]);
+
+  useLayoutEffect(() => {
+    close();
+    return release;
+  }, [root, close, release]);
+
+  const open = (path: string, gitPath: string): boolean => {
+    if (root === null) return false;
+    release();
+    const controller = new AbortController();
+    const correlationId = newClientCorrelationId();
+    pending.current = controller;
+    setDiff({ path, loading: true, response: null, error: null });
+
+    const settle = (response: GitRepositoryDiffResponse | null, error: string | null): void => {
+      if (pending.current !== controller) {
+        reportFilesScopeDecision(correlationId, { decision: "request-superseded" });
+        return;
+      }
+      pending.current = null;
+      setDiff({ path, loading: false, response, error });
+    };
+
+    void fetchGitDiff({ root, path: gitPath }, { correlationId, signal: controller.signal }).then(
+      (response) => settle(response, null),
+      (error: unknown) => settle(null, errorMessage(error, t)),
+    );
+    return true;
+  };
+
+  return { diff, open, close };
+}
+
 interface GitDirectoryAggregate {
   readonly count: number;
   readonly conflicted: boolean;
@@ -879,6 +931,13 @@ export function FilesWidget({
     hostResolvedRoot === apiRoot ? hostResolvedRoot : resolvedRootValue,
   );
   const currentDirectoryPath = navigation.path;
+  const visibleRootPath = displayPath(effectiveRoot, currentDirectoryPath);
+  const gitStatusTargetRoot = nonemptyRoot(visibleRootPath);
+  const {
+    diff: gitDiffState,
+    open: openGitDiff,
+    close: closeGitDiff,
+  } = useGitDiffViewer(gitStatusTargetRoot, t);
   const takeNavigationRead = navigation.takeRead;
   const selectNavigationRoot = navigation.selectRoot;
   const visitDirectory = navigation.visit;
@@ -927,7 +986,6 @@ export function FilesWidget({
   });
   const gitStatusRootRef = useRef<string | null>(null);
   const [gitStatusRevision, setGitStatusRevision] = useState(0);
-  const [gitDiffState, setGitDiffState] = useState<GitDiffState | null>(null);
   // File-operation state (new file/folder, rename, delete). `pendingEntry` drives the single inline
   // input reused for all three create/rename flows; `menu` is the right-click context menu; `confirm`
   // gates a destructive delete. All three are mutually exclusive in practice.
@@ -1042,13 +1100,13 @@ export function FilesWidget({
 
   const resetVisibleFiles = useCallback((): void => {
     setSelectedPath(null);
-    setGitDiffState(null);
+    closeGitDiff();
     previousDirectoryRef.current = null;
     setExpanded(new Set([""]));
     setDirectories({});
     setDirectoryRenderLimits({});
     directoryAccessOrderRef.current = [];
-  }, []);
+  }, [closeGitDiff]);
 
   const observeRoot = useCallback(
     (requestRoot: string, resolved: string, correlationId: string): boolean => {
@@ -1217,10 +1275,6 @@ export function FilesWidget({
     setResolvedRootValue(null);
     void loadDirectory("");
   }, [apiRoot, hostResolvedRoot, loadDirectory, resetVisibleFiles]);
-
-  const visibleBaseRoot = effectiveRoot;
-  const visibleRootPath = displayPath(visibleBaseRoot, currentDirectoryPath);
-  const gitStatusTargetRoot = nonemptyRoot(visibleRootPath);
 
   useEffect(() => {
     if (gitStatusTargetRoot === null) {
@@ -1707,22 +1761,9 @@ export function FilesWidget({
     });
   };
 
-  const openDiff = useCallback(
-    (path: string): void => {
-      if (gitStatusTargetRoot === null) return;
-      const gitPath = gitPathFromTreePath(currentDirectoryPath, path);
-      setSelectedPath(null);
-      setGitDiffState({ path, loading: true, response: null, error: null });
-      void fetchGitDiff({ root: gitStatusTargetRoot, path: gitPath })
-        .then((response) => {
-          setGitDiffState({ path, loading: false, response, error: null });
-        })
-        .catch((error: unknown) => {
-          setGitDiffState({ path, loading: false, response: null, error: errorMessage(error, t) });
-        });
-    },
-    [currentDirectoryPath, gitStatusTargetRoot, t],
-  );
+  const openDiff = (path: string): void => {
+    if (openGitDiff(path, gitPathFromTreePath(currentDirectoryPath, path))) setSelectedPath(null);
+  };
 
   // Locate a loaded tree entry by its root-relative path, across every fetched directory level.
   const findEntry = useCallback(
@@ -1912,6 +1953,7 @@ export function FilesWidget({
 
   const openFileEntry = (entry: FilesTreeEntry): void => {
     if (!entry.readable) return;
+    closeGitDiff();
     const fileRoot = effectiveRoot;
     if (openFilesDirectly && onOpenFile !== undefined) {
       activeFileChangeRef.current?.(entry.path, fileRoot);
@@ -2375,9 +2417,7 @@ export function FilesWidget({
         meta={<span>{diffViewerMeta(state.path, t("filesWidget.diff.langLabel"))}</span>}
         closeLabel={t("filesWidget.diff.close")}
         // The viewer hands the focus back to the button that opened it.
-        onClose={(): void => {
-          setGitDiffState(null);
-        }}
+        onClose={closeGitDiff}
         testId="files-diff-viewer"
       >
         {state.loading ? (

@@ -2097,13 +2097,16 @@ export async function fetchGitRemotes(root: string): Promise<GitRemotesResponse>
   return api.fetchGitRemotes(fetchJson, root);
 }
 
-export async function fetchGitDiff(input: {
-  readonly root: string;
-  readonly path?: string;
-  readonly scope?: GitDiffScope;
-}): Promise<GitRepositoryDiffResponse> {
-  const api = await loadGitWorkbenchApi("git-read");
-  return api.fetchGitDiff(fetchJson, input);
+export async function fetchGitDiff(
+  input: {
+    readonly root: string;
+    readonly path?: string;
+    readonly scope?: GitDiffScope;
+  },
+  options?: GitReadRequestOptions,
+): Promise<GitRepositoryDiffResponse> {
+  const api = await loadGitWorkbenchApi("git-read", options?.correlationId);
+  return api.fetchGitDiff(fetchJson, input, options);
 }
 
 // Issue #1199 — governed editor completion gateway. Posts the overlay buffer + cursor to the BFF,

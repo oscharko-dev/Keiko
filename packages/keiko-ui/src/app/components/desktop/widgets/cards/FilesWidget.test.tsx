@@ -116,6 +116,47 @@ function gitChange(
   };
 }
 
+function mockDiffFiles(): void {
+  vi.mocked(fetchGitStatus).mockImplementation(async (root) =>
+    availableGitStatus([gitChange("first.ts", "M"), gitChange("second.ts", "M")], {
+      root,
+      repositoryRoot: root,
+    }),
+  );
+  vi.mocked(fetchFilesTree).mockImplementation(async (root, path = "") => ({
+    root,
+    path,
+    truncated: false,
+    entries: ["first.ts", "second.ts"].map((name) => ({
+      ...treeEntryBase,
+      name,
+      path: name,
+      kind: "file",
+    })),
+  }));
+}
+
+type DiffResponse = Awaited<ReturnType<typeof fetchGitDiff>>;
+
+function diffResponse(path: string, diff: string): DiffResponse {
+  return {
+    schemaVersion: "1",
+    root: "/diff-repo",
+    repositoryRoot: "/diff-repo",
+    state: "available",
+    available: true,
+    path,
+    scope: "all",
+    diff,
+    truncated: false,
+    maxBytes: 131072,
+  };
+}
+
+function findDiffButton(path: string): Promise<HTMLElement> {
+  return screen.findByRole("button", { name: `View Git diff for ${path}` });
+}
+
 function mockProjectVersioningTree(): void {
   vi.mocked(fetchGitStatus).mockResolvedValue(
     availableGitStatus(
@@ -720,10 +761,10 @@ describe("FilesWidget", () => {
       screen.getByRole("button", { name: "View Git diff for SpringAI Showcase/pom.xml" }),
     );
 
-    expect(fetchGitDiff).toHaveBeenCalledWith({
-      root: nestedRoot,
-      path: "pom.xml",
-    });
+    expect(fetchGitDiff).toHaveBeenCalledWith(
+      { root: nestedRoot, path: "pom.xml" },
+      { correlationId: expect.any(String), signal: expect.any(AbortSignal) },
+    );
   });
 
   it("progressively reveals large folders instead of rendering every row at once", async () => {
@@ -857,7 +898,10 @@ describe("FilesWidget", () => {
     expect(screen.queryByRole("dialog", { name: "Delete file?" })).not.toBeInTheDocument();
     await userEvent.keyboard("{Enter}");
 
-    expect(fetchGitDiff).toHaveBeenCalledWith({ root: "/repo space", path: "package.json" });
+    expect(fetchGitDiff).toHaveBeenCalledWith(
+      { root: "/repo space", path: "package.json" },
+      { correlationId: expect.any(String), signal: expect.any(AbortSignal) },
+    );
     expect(onOpenFile).toHaveBeenCalledTimes(2);
     const diffRegion = await screen.findByRole("region", { name: "Git diff: package.json" });
     expect(diffRegion).toHaveTextContent("+new");
@@ -865,6 +909,166 @@ describe("FilesWidget", () => {
     // the interaction guards must see this as an embedded text surface.
     expect(diffRegion).toHaveAttribute("data-text-selectable", "true");
     expect(diffRegion).toHaveClass(selectableTextClass("cmp-selectable-text"));
+  });
+
+  it("keeps a dismissed Files diff closed after a successful response", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff).mockReturnValueOnce(pending.promise);
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    try {
+      render(<FilesWidget root="/diff-repo" />);
+      await userEvent.click(await findDiffButton("first.ts"));
+      expect(screen.getByTestId("files-diff-viewer")).toBeInTheDocument();
+
+      const request = vi.mocked(fetchGitDiff).mock.calls.at(-1)?.[1];
+      expect(request?.correlationId).toEqual(expect.any(String));
+
+      await userEvent.keyboard("{Escape}");
+      expect(request?.signal?.aborted).toBe(true);
+      expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+      await act(async () => pending.resolve(diffResponse("first.ts", "+late body")));
+
+      expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+      expect(writer).toHaveBeenCalledWith(
+        "Keiko Files scope ownership decision.",
+        expect.objectContaining({
+          correlationId: request?.correlationId,
+          filesScopeDecision: { decision: "request-superseded" },
+        }),
+      );
+      expect(JSON.stringify(writer.mock.calls)).not.toContain("late body");
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  it("keeps a dismissed Files diff closed after a failed response", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff).mockReturnValueOnce(pending.promise);
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+
+    const viewer = screen.getByTestId("files-diff-viewer");
+    await userEvent.click(within(viewer).getByRole("button", { name: "Close diff" }));
+    await act(async () => pending.reject(new Error("late failure")));
+
+    expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+    expect(screen.queryByText("late failure")).not.toBeInTheDocument();
+  });
+
+  it("keeps a Files diff closed after backdrop dismissal", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff).mockReturnValueOnce(pending.promise);
+    render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+
+    const backdrop = screen.getByTestId("files-diff-viewer").parentElement;
+    if (backdrop === null) throw new TypeError("The Files diff viewer has no backdrop");
+    fireEvent.click(backdrop);
+    await act(async () => pending.resolve(diffResponse("first.ts", "+late body")));
+
+    expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+  });
+
+  it("keeps a diff from the previous Files root out of the new root", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff).mockReturnValueOnce(pending.promise);
+    const { rerender } = render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+
+    rerender(<FilesWidget root="/next-diff-repo" />);
+    await waitFor(() =>
+      expect(fetchFilesTree).toHaveBeenCalledWith("/next-diff-repo", "", expect.any(String)),
+    );
+    await act(async () => pending.resolve(diffResponse("first.ts", "+previous root")));
+
+    expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+  });
+
+  it("releases a pending Files diff when its widget unmounts", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff).mockReturnValueOnce(pending.promise);
+    const { unmount } = render(<FilesWidget root="/diff-repo" />);
+    await userEvent.click(await findDiffButton("first.ts"));
+
+    const signal = vi.mocked(fetchGitDiff).mock.calls.at(-1)?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => pending.resolve(diffResponse("first.ts", "+late body")));
+
+    expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+  });
+
+  it("keeps a late Files diff response from replacing the newer diff", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(diffResponse("second.ts", "+newest diff"));
+    render(<FilesWidget root="/diff-repo" />);
+    const first = await findDiffButton("first.ts");
+    const second = await findDiffButton("second.ts");
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(await screen.findByText("+newest diff")).toBeInTheDocument();
+
+    await act(async () => pending.resolve(diffResponse("first.ts", "+previous diff")));
+
+    expect(screen.getByText("+newest diff")).toBeInTheDocument();
+    expect(screen.queryByText("+previous diff")).not.toBeInTheDocument();
+  });
+
+  it("lets a selected preview replace an in-flight Files diff", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff).mockReturnValueOnce(pending.promise);
+    vi.mocked(fetchFilesPreview).mockResolvedValueOnce({
+      root: "/diff-repo",
+      path: "second.ts",
+      name: "second.ts",
+      sizeBytes: 12,
+      modifiedAt: 1,
+      extension: "ts",
+      mime: "text/plain",
+      symlink: false,
+      kind: "text",
+      content: "preview body",
+      truncated: false,
+      maxBytes: 1000,
+    });
+    render(<FilesWidget root="/diff-repo" />);
+    const first = await findDiffButton("first.ts");
+    const next = screen.getByRole("treeitem", { name: /^second[.]ts /u });
+    fireEvent.click(first);
+    fireEvent.click(next);
+    await act(async () => pending.resolve(diffResponse("first.ts", "+obsolete diff")));
+
+    const preview = await screen.findByRole("dialog", { name: "second.ts" });
+    expect(preview).toHaveTextContent("preview body");
+    expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
+  });
+
+  it("lets a direct Editor file open replace an in-flight Files diff", async () => {
+    mockDiffFiles();
+    const pending = deferred<DiffResponse>();
+    vi.mocked(fetchGitDiff).mockReturnValueOnce(pending.promise);
+    const onOpenFile = vi.fn();
+    render(<FilesWidget root="/diff-repo" openFilesDirectly onOpenFile={onOpenFile} />);
+    const first = await findDiffButton("first.ts");
+    const next = screen.getByRole("treeitem", { name: /^second[.]ts /u });
+    fireEvent.click(first);
+    fireEvent.click(next);
+    await act(async () => pending.resolve(diffResponse("first.ts", "+obsolete diff")));
+
+    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("/diff-repo", "second.ts");
+    expect(screen.queryByTestId("files-diff-viewer")).not.toBeInTheDocument();
   });
 
   it("renders complete file badges and collapsed descendant folder aggregates", async () => {
