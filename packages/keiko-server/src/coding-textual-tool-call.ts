@@ -119,20 +119,46 @@ function openingTagIndexes(lower: string, tag: string): readonly number[] {
   return found;
 }
 
-// A tag's span: a self-closing or unclosed opening tag, or everything up to the last closing tag.
+/**
+ * The end of the stretch of the answer a tag opened at an index may close in: the code range that
+ * holds it, or, outside code, the start of the next code range. A closing tag in another code block
+ * or inline span belongs to that example, never to this element (#4698 review).
+ */
+type CloseBound = (at: number) => number;
+
+function closeBoundOf(ranges: readonly TextRange[], length: number): CloseBound {
+  const sorted = [...ranges].sort((left, right) => left.start - right.start);
+  return (at) => {
+    for (const range of sorted) {
+      if (at >= range.start && at < range.end) return range.end;
+      if (range.start > at) return range.start;
+    }
+    return length;
+  };
+}
+
+// The last closing tag that starts at or after `from` and ends by `limit`, or -1.
+function lastCloseWithin(lower: string, closing: string, from: number, limit: number): number {
+  const at = lower.lastIndexOf(closing, limit - closing.length);
+  return at >= from ? at : -1;
+}
+
+// A tag's span: a self-closing or unclosed opening tag, or everything up to the last closing tag in
+// the same stretch of the answer (`CloseBound`).
 function elementSpan(
   text: string,
   lower: string,
   start: number,
   tag: string,
   form: TextualToolCallForm,
+  bound: CloseBound,
 ): Span | undefined {
   const opened = tagEnd(text, start);
   if (opened === -1) return undefined;
   if (lower.slice(start, opened).endsWith("/>")) return { start, end: opened, form };
   const closing = `</${tag}>`;
-  const closeAt = lower.lastIndexOf(closing);
-  return { start, end: closeAt >= opened ? closeAt + closing.length : opened, form };
+  const closeAt = lastCloseWithin(lower, closing, opened, bound(start));
+  return { start, end: closeAt === -1 ? opened : closeAt + closing.length, form };
 }
 
 // The attribute names of an opening tag, read outside the quoted values.
@@ -147,15 +173,15 @@ function attributeNames(opening: string): string[] {
 // `<task>text</task>` is a word in a sentence or a prompt template, not a call.
 function hasToolCallShape(
   lower: string,
-  start: number,
-  opened: number,
+  element: { readonly start: number; readonly opened: number; readonly limit: number },
   tag: string,
   params: ReadonlySet<string>,
 ): boolean {
+  const { start, opened, limit } = element;
   const opening = lower.slice(start + tag.length + 1, opened);
   if (attributeNames(opening).some((name) => params.has(name))) return true;
-  const closeAt = lower.lastIndexOf(`</${tag}>`);
-  if (closeAt < opened) return false;
+  const closeAt = lastCloseWithin(lower, `</${tag}>`, opened, limit);
+  if (closeAt === -1) return false;
   const body = lower.slice(opened, closeAt);
   // A tool with one parameter takes its argument as the element's body: `<execute>code</execute>`
   // (lab run 2026-12-12, Gemma writing a Code Mode call as text).
@@ -183,26 +209,38 @@ function callShaped(body: string): boolean {
 
 const CALLEE_END = new Set("abcdefghijklmnopqrstuvwxyz0123456789_$])");
 
-function namedElementSpans(text: string, lower: string, tools: ToolIndex): Span[] {
+function namedElementSpans(
+  text: string,
+  lower: string,
+  tools: ToolIndex,
+  bound: CloseBound,
+): Span[] {
   const spans: Span[] = [];
   for (const [name, params] of tools) {
     for (const start of openingTagIndexes(lower, name)) {
       const opened = tagEnd(text, start);
-      if (opened === -1 || !hasToolCallShape(lower, start, opened, name, params)) continue;
-      const span = elementSpan(text, lower, start, name, "named-element");
+      if (opened === -1) continue;
+      const element = { start, opened, limit: bound(start) };
+      if (!hasToolCallShape(lower, element, name, params)) continue;
+      const span = elementSpan(text, lower, start, name, "named-element", bound);
       if (span !== undefined) spans.push(span);
     }
   }
   return spans;
 }
 
-function functionTagSpans(text: string, lower: string, names: ReadonlySet<string>): Span[] {
+function functionTagSpans(
+  text: string,
+  lower: string,
+  names: ReadonlySet<string>,
+  bound: CloseBound,
+): Span[] {
   const spans: Span[] = [];
   for (const name of names) {
     const needle = `<function=${name}`;
     for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + 1)) {
       if (!isTagBoundary(lower.charAt(at + needle.length))) continue;
-      const span = elementSpan(text, lower, at, "function", "function-tag");
+      const span = elementSpan(text, lower, at, "function", "function-tag", bound);
       if (span !== undefined) spans.push(span);
     }
   }
@@ -222,12 +260,17 @@ function wrapsKnownCall(innerLower: string, names: ReadonlySet<string>): boolean
   return false;
 }
 
-function wrapperSpans(text: string, lower: string, names: ReadonlySet<string>): Span[] {
+function wrapperSpans(
+  text: string,
+  lower: string,
+  names: ReadonlySet<string>,
+  bound: CloseBound,
+): Span[] {
   const spans: Span[] = [];
   for (const tag of WRAPPER_TAGS) {
     const [first] = openingTagIndexes(lower, tag);
     if (first === undefined) continue;
-    const span = elementSpan(text, lower, first, tag, "wrapper-element");
+    const span = elementSpan(text, lower, first, tag, "wrapper-element", bound);
     if (span !== undefined && wrapsKnownCall(lower.slice(span.start, span.end), names)) {
       spans.push(span);
     }
@@ -353,41 +396,111 @@ function fenceBlock(text: string, open: FenceOpener, end: number, bodyEnd: numbe
 interface CodeLayout {
   /** Backtick and tilde fences; an unclosed fence runs to the end of the answer. */
   readonly fences: readonly FencedBlock[];
+  /** Indented code blocks: lines indented four columns or more that no paragraph continues. */
+  readonly indented: readonly TextRange[];
   /** Inline code spans, which may cross line breaks but never a block boundary. */
   readonly spans: readonly TextRange[];
 }
 
+const INDENTED_CODE_COLUMNS = 4;
+
+// The columns of a line's leading indentation, a tab reaching the next multiple of four.
+function indentColumns(line: string): number {
+  let columns = 0;
+  for (const char of line) {
+    if (char === " ") columns += 1;
+    else if (char === "\t") columns += 4 - (columns % 4);
+    else return columns;
+  }
+  return columns;
+}
+
+function lineEnd({ line, at }: Line): number {
+  return at + line.length;
+}
+
+/** One pass over the answer's lines by CommonMark's block rules (see `codeLayout`). */
+class CodeLayoutScan {
+  private readonly fences: FencedBlock[] = [];
+  private readonly indented: TextRange[] = [];
+  private readonly spans: TextRange[] = [];
+  private open: FenceOpener | undefined;
+  private block: TextRange | undefined;
+  private paragraph: Line[] = [];
+
+  public constructor(private readonly text: string) {}
+
+  public layout(): CodeLayout {
+    for (const entry of linesWithOffsets(this.text)) this.take(entry);
+    this.endIndented();
+    this.endParagraph();
+    const { open, text } = this;
+    if (open !== undefined) this.fences.push(fenceBlock(text, open, text.length, text.length));
+    return { fences: this.fences, indented: this.indented, spans: this.spans };
+  }
+
+  private take(entry: Line): void {
+    if (this.open !== undefined) {
+      this.continueFence(entry, this.open);
+      return;
+    }
+    const blank = entry.line.trim() === "";
+    if (this.continuesIndented(entry, blank)) return;
+    // An indented line opens code only where no paragraph continues: it cannot interrupt one.
+    if (
+      !blank &&
+      this.paragraph.length === 0 &&
+      indentColumns(entry.line) >= INDENTED_CODE_COLUMNS
+    ) {
+      this.block = { start: entry.at, end: lineEnd(entry) };
+      return;
+    }
+    this.open = fenceOpener(entry);
+    if (this.open !== undefined || blank) this.endParagraph();
+    else this.paragraph.push(entry);
+  }
+
+  private continueFence(entry: Line, open: FenceOpener): void {
+    if (!closesFence(entry.line, open)) return;
+    this.fences.push(fenceBlock(this.text, open, lineEnd(entry), entry.at - 1));
+    this.open = undefined;
+  }
+
+  // Blank lines and lines indented four columns or more continue an indented block; any other line
+  // ends it at its last non-blank line.
+  private continuesIndented(entry: Line, blank: boolean): boolean {
+    const { block } = this;
+    if (block === undefined) return false;
+    if (blank) return true;
+    if (indentColumns(entry.line) >= INDENTED_CODE_COLUMNS) {
+      this.block = { start: block.start, end: lineEnd(entry) };
+      return true;
+    }
+    this.endIndented();
+    return false;
+  }
+
+  private endIndented(): void {
+    if (this.block !== undefined) this.indented.push(this.block);
+    this.block = undefined;
+  }
+
+  private endParagraph(): void {
+    this.spans.push(...inlineCodeSpans(this.paragraph));
+    this.paragraph = [];
+  }
+}
+
 /**
  * The answer's code by CommonMark's block rules, from one scan (#4698 review): fences of either
- * marker, inside which nothing opens, and inline code spans inside each paragraph, so a line in a
- * backtick fence never opens a tilde fence and an inline span may continue on the next line of its
- * paragraph. Markup inside them is a literal example, never a call, except a tool fence that is the
- * entire answer (`soleToolFence`).
+ * marker, inside which nothing opens, indented code blocks, and inline code spans inside each
+ * paragraph, so a line in a backtick fence never opens a tilde fence and an inline span may continue
+ * on the next line of its paragraph. Markup inside them is a literal example, never a call, except a
+ * tool fence that is the entire answer (`soleToolFence`). The scan reads the answer as written:
+ * trimming it first would take an indented block's indentation away.
  */
 function codeLayout(text: string): CodeLayout {
-  const fences: FencedBlock[] = [];
-  const spans: TextRange[] = [];
-  let open: FenceOpener | undefined;
-  let paragraph: Line[] = [];
-  const endParagraph = (): void => {
-    spans.push(...inlineCodeSpans(paragraph));
-    paragraph = [];
-  };
-  for (const entry of linesWithOffsets(text)) {
-    if (open !== undefined) {
-      if (closesFence(entry.line, open)) {
-        fences.push(fenceBlock(text, open, entry.at + entry.line.length, entry.at - 1));
-        open = undefined;
-      }
-      continue;
-    }
-    open = fenceOpener(entry);
-    if (open !== undefined || entry.line.trim() === "") endParagraph();
-    else paragraph.push(entry);
-  }
-  endParagraph();
-  if (open !== undefined) fences.push(fenceBlock(text, open, text.length, text.length));
-  return { fences, spans };
+  return new CodeLayoutScan(text).layout();
 }
 
 // CommonMark code spans in one paragraph: a backtick run closed by the next run of exactly its
@@ -429,22 +542,21 @@ const TOOL_FENCE_LABELS: ReadonlySet<string> = new Set([
   "xml",
 ]);
 
+// The fence that is the whole answer, blank lines around it aside.
 function soleToolFence(text: string, blocks: readonly FencedBlock[]): FencedBlock | undefined {
   const [only] = blocks;
-  if (blocks.length !== 1 || only === undefined) return undefined;
-  if (only.marker !== "`" || only.start !== 0 || only.end !== text.length) return undefined;
-  return TOOL_FENCE_LABELS.has(only.label) ? only : undefined;
+  if (blocks.length !== 1 || only?.marker !== "`") return undefined;
+  const whole =
+    text.slice(0, only.start).trim().length === 0 && text.slice(only.end).trim().length === 0;
+  return whole && TOOL_FENCE_LABELS.has(only.label) ? only : undefined;
 }
 
-function jsonCallSpans(
-  text: string,
-  names: ReadonlySet<string>,
-  blocks: readonly FencedBlock[],
-): Span[] {
-  const fence = soleToolFence(text, blocks);
+function jsonCallSpans(text: string, names: ReadonlySet<string>, layout: CodeLayout): Span[] {
+  const fence = soleToolFence(text, layout.fences);
   const whole = { start: 0, end: text.length, form: "json-call" } as const;
   if (fence !== undefined) return looksLikeJsonCall(fence.body, names) ? [whole] : [];
-  return blocks.length === 0 && looksLikeJsonCall(text, names) ? [whole] : [];
+  const code = layout.fences.length + layout.indented.length;
+  return code === 0 && looksLikeJsonCall(text, names) ? [whole] : [];
 }
 
 function insideFence(span: Span, blocks: readonly TextRange[]): boolean {
@@ -478,28 +590,35 @@ export function detectTextualToolCall(
   content: string,
   tools: ToolIndex,
 ): TextualToolCallForm | undefined {
-  const text = content.trim();
-  if (tools.size === 0 || text.length === 0 || text.length > MAX_ANALYZED_CHARS) return undefined;
+  // Only the end is trimmed: the layout reads indentation, and the share ignores whitespace.
+  const text = content.trimEnd();
+  if (tools.size === 0 || text.trim().length === 0 || text.length > MAX_ANALYZED_CHARS) {
+    return undefined;
+  }
   const lower = asciiLower(text);
   const names: ReadonlySet<string> = new Set(tools.keys());
-  const { fences: blocks, spans: quoted } = codeLayout(text);
+  const layout = codeLayout(text);
+  const { fences: blocks, spans: quoted, indented } = layout;
+  const bound = closeBoundOf([...blocks, ...indented, ...quoted], text.length);
   const sole = soleToolFence(text, blocks);
   const inScope = (span: Span): boolean =>
     (sole === undefined ? !insideFence(span, blocks) : insideFence(span, [sole])) &&
-    !insideFence(span, quoted);
+    !insideFence(span, quoted) &&
+    !insideFence(span, indented);
   const spans = [
-    ...namedElementSpans(text, lower, tools),
-    ...functionTagSpans(text, lower, names),
-    ...wrapperSpans(text, lower, names),
+    ...namedElementSpans(text, lower, tools, bound),
+    ...functionTagSpans(text, lower, names, bound),
+    ...wrapperSpans(text, lower, names, bound),
   ].filter(inScope);
-  spans.push(...jsonCallSpans(text, names, blocks));
+  spans.push(...jsonCallSpans(text, names, layout));
   const [first] = spans;
   if (first === undefined) return undefined;
   // Once a call to an advertised tool is there, the well-formed attribute elements around it (a
   // model's plan or todo list written beside the call) belong to the same markup.
-  const companions = [...attributeElementSpans(text, lower), ...turnTokenSpans(lower)].filter(
-    inScope,
-  );
+  const companions = [
+    ...attributeElementSpans(text, lower, bound),
+    ...turnTokenSpans(lower),
+  ].filter(inScope);
   return markupShare(text, [...spans, ...companions]) >= MIN_MARKUP_SHARE ? first.form : undefined;
 }
 
@@ -530,7 +649,7 @@ function turnTokenSpans(lower: string): Span[] {
 
 // Every well-formed attribute-bearing element (`<name attr="…"/>`), with the wrapper that holds
 // elements of the same name (`<name> <name a="x"/> </name>`), whatever its name is.
-function attributeElementSpans(text: string, lower: string): Span[] {
+function attributeElementSpans(text: string, lower: string, bound: CloseBound): Span[] {
   const spans: Span[] = [];
   const names = new Set<string>();
   const tag = /<([a-z][a-z0-9_-]{0,63})(?=[\s/>])/gu;
@@ -543,14 +662,21 @@ function attributeElementSpans(text: string, lower: string): Span[] {
     spans.push({ start: found.index, end, form: "named-element" });
   }
   for (const name of names) {
-    const [first] = openingTagIndexes(lower, name);
-    const closing = `</${name}>`;
-    const closeAt = lower.lastIndexOf(closing);
-    if (first !== undefined && closeAt > first) {
-      spans.push({ start: first, end: closeAt + closing.length, form: "named-element" });
-    }
+    const wrapper = sameNameWrapper(lower, name, bound);
+    if (wrapper !== undefined) spans.push(wrapper);
   }
   return spans;
+}
+
+// The element of this name that wraps the others, closed in the same stretch of the answer.
+function sameNameWrapper(lower: string, name: string, bound: CloseBound): Span | undefined {
+  const [first] = openingTagIndexes(lower, name);
+  if (first === undefined) return undefined;
+  const closing = `</${name}>`;
+  const closeAt = lastCloseWithin(lower, closing, first, bound(first));
+  return closeAt > first
+    ? { start: first, end: closeAt + closing.length, form: "named-element" }
+    : undefined;
 }
 
 /**

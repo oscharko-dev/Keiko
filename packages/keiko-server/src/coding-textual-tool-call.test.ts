@@ -345,6 +345,40 @@ describe("tool-shaped markup the answer quotes as code", () => {
     }
   });
 
+  // #4698 review (4909550843): an element's closing tag was paired with the last one of its name
+  // anywhere, so two separate examples made one match that no code range held, and the answer was
+  // read as a call.
+  it("keeps repeated examples in separate code ranges literal", () => {
+    for (const answer of [
+      "```xml\n<edit><path>a.ts</path></edit>\n```\n```xml\n<edit><path>b.ts</path></edit>\n```",
+      "`<edit><path>a.ts</path></edit>`\n`<edit><path>b.ts</path></edit>`",
+      "~~~\n<shell><command>ls</command></shell>\n~~~\n~~~\n<shell><command>pwd</command></shell>\n~~~",
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+  });
+
+  // #4698 review (4909550855): the answer was trimmed before its layout was read, so an indented
+  // CommonMark code block lost its indentation and its example was read as a call.
+  it("keeps an indented code block literal", () => {
+    for (const answer of [
+      '    <shell command="npm test --workspace keiko-server" />',
+      "\t<edit><path>a.ts</path></edit>",
+      'Example:\n\n    <shell command="npm test --workspace keiko-server" />\n',
+      '    {"name":"shell","arguments":{"command":"ls"}}',
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+    // A paragraph's indented continuation line is no code block, and a call indented up to three
+    // spaces is still a call.
+    expect(detectTextualToolCall('   <shell command="npm test --workspace keiko" />', TOOLS)).toBe(
+      "named-element",
+    );
+    expect(
+      detectTextualToolCall('\n\n```\n{"name":"edit","arguments":{"path":"a.ts"}}\n```\n', TOOLS),
+    ).toBe("json-call");
+  });
+
   it("still detects a bare call and a triple-backtick tool fence beside quoted code", () => {
     expect(detectTextualToolCall('<shell command="ls" />', TOOLS)).toBe("named-element");
     expect(
