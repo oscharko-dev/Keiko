@@ -60,6 +60,18 @@ function portableRuntime(
   });
 }
 
+function timedOutProbe(): ReturnType<typeof spawnSync> {
+  return {
+    pid: 123,
+    status: null,
+    signal: "SIGTERM",
+    output: [null, "", ""],
+    stdout: "",
+    stderr: "",
+    error: Object.assign(new Error("synthetic private supervisor path"), { code: "ETIMEDOUT" }),
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(assertMcpNativeStdioOwner).mockReset();
@@ -128,6 +140,52 @@ it.each(["portable", "development", "npm"])(
     );
   },
 );
+
+it("admits the verified private owner within the observed cold Windows probe window", () => {
+  vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
+  // The timed-out private executable probe held the Windows ARM64 guest for 8,905 ms.
+  const observedColdWindowMs = 8_905;
+  vi.mocked(spawnSync).mockImplementationOnce((_, _args, options): ReturnType<typeof spawnSync> => {
+    if ((options?.timeout ?? 0) < observedColdWindowMs) return timedOutProbe();
+    return {
+      pid: 123,
+      status: 0,
+      signal: null,
+      output: [null, '{"schemaVersion":1,"ownedStdio":"windows-job"}', ""],
+      stdout: '{"schemaVersion":1,"ownedStdio":"windows-job"}',
+      stderr: "",
+    };
+  });
+  const owner = discoverMcpNativeProcessOwner({ SYSTEMROOT: "C:\\Windows" }, "win32");
+  expect(typeof owner?.acquire).toBe("function");
+  expect(spawnSync).toHaveBeenCalledExactlyOnceWith(
+    probeCopy.path,
+    ["--probe-stdio-owner"],
+    expect.objectContaining({ timeout: 15_000, env: { SYSTEMROOT: "C:\\Windows" } }),
+  );
+});
+
+it("refuses a timed-out owner probe with its own body-free diagnostic", () => {
+  vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
+  vi.mocked(spawnSync).mockReturnValueOnce(timedOutProbe());
+  const diagnostics = { record: vi.fn() };
+  expect(discoverMcpNativeProcessOwner({}, "win32", diagnostics)).toBeUndefined();
+  expect(emitServerDiagnostic).toHaveBeenCalledExactlyOnceWith(
+    diagnostics,
+    expect.objectContaining({
+      source: "mcp.native-owner",
+      code: "stage=mcp-native-owner:reason=probe-timeout",
+      errorClass: "McpNativeOwnerProbeTimeout",
+    }),
+  );
+  expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(
+    "synthetic private supervisor path",
+  );
+  expect(discardVerifiedHelperCopy).toHaveBeenCalledExactlyOnceWith(
+    probeCopy,
+    expect.objectContaining({ source: "mcp.native-owner" }),
+  );
+});
 
 it("acquires a fresh private copy for each connection and releases it only once", async () => {
   vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);

@@ -13,6 +13,9 @@ import {
 } from "./coding-runtime/nativeRuntimeProcessBackend.js";
 import { discoverActivatedRuntime } from "./coding-runtime/runtimeLaneDiscovery.js";
 
+// Fresh verified copies can pay a cold process startup cost on Windows.
+const MCP_NATIVE_OWNER_PROBE_TIMEOUT_MS = 15_000;
+
 /** Uses admitted first-party assets without requesting a model or Coding task authority. */
 export function discoverMcpNativeProcessOwner(
   env: NodeJS.ProcessEnv = process.env,
@@ -46,15 +49,17 @@ function probeOwner(
   try {
     const probe = spawnSync(copy.path, ["--probe-stdio-owner"], {
       windowsHide: true,
-      timeout: 2000,
+      timeout: MCP_NATIVE_OWNER_PROBE_TIMEOUT_MS,
       maxBuffer: 1024,
       encoding: "utf8",
       env: {
         SYSTEMROOT: environmentVariableValue(env, "SYSTEMROOT", "win32") ?? "",
       },
     });
-    if (probe.status !== 0) {
-      recordProbeRefusal(diagnostics, "probe-failed");
+    if (probe.error !== undefined || probe.status !== 0) {
+      const code =
+        probe.error !== undefined && "code" in probe.error ? probe.error.code : undefined;
+      recordProbeRefusal(diagnostics, code === "ETIMEDOUT" ? "probe-timeout" : "probe-failed");
       return undefined;
     }
     if (probe.stdout.trim() !== '{"schemaVersion":1,"ownedStdio":"windows-job"}') {
@@ -69,14 +74,15 @@ function probeOwner(
 
 function recordProbeRefusal(
   diagnostics: ServerDiagnosticSink | undefined,
-  reason: "probe-failed" | "probe-mismatch",
+  reason: "probe-failed" | "probe-mismatch" | "probe-timeout",
 ): void {
   emitServerDiagnostic(diagnostics, {
     correlationId: randomUUID(),
     timestamp: new Date().toISOString(),
     operation: "mcp.connection",
     source: "mcp.native-owner",
-    errorClass: "McpNativeOwnerProbeFailure",
+    errorClass:
+      reason === "probe-timeout" ? "McpNativeOwnerProbeTimeout" : "McpNativeOwnerProbeFailure",
     message: "runtime-turn-failed",
     code: `stage=mcp-native-owner:reason=${reason}`,
   });
