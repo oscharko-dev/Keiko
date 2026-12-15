@@ -1562,16 +1562,19 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.refusals).toEqual([]);
   });
 
-  it("refuses a step the supervisor refused, naming the closed reason", async () => {
+  it.each([
+    [8, /outside Program Files/u],
+    [20, /the step was stopped before it could start/u],
+  ])("refuses a step the supervisor refused, naming the closed reason %i", async (code, words) => {
     const h = harness();
     const run = runCommand(input(new AbortController().signal), h.deps);
     await settled();
-    answers(h.child).write(refused(8));
+    answers(h.child).write(refused(code));
     await settled();
     h.child.emit("close", 1, null);
-    await expect(run).rejects.toThrow(/outside Program Files/u);
+    await expect(run).rejects.toThrow(words);
     await expect(run).rejects.toBeInstanceOf(CommandDeniedError);
-    expect(h.refusals).toEqual([{ code: 8, launched: false }]);
+    expect(h.refusals).toEqual([{ code, launched: false }]);
     expect(h.released()).toBe(1);
   });
 

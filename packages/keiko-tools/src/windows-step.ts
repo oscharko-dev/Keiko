@@ -501,6 +501,7 @@ const WINDOWS_STEP_REFUSALS: ReadonlyMap<number, string> = new Map([
       "or as a service",
   ],
   [19, "the path of Keiko's folder is too long; move it to a shorter path"],
+  [20, "the step was stopped before it could start"],
 ]);
 
 /** The closed words for a supervisor refusal code, which never ran the step. */
