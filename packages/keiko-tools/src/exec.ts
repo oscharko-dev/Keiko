@@ -1767,7 +1767,7 @@ interface WindowsStepState {
   readonly responses: WindowsStepResponses;
   readonly release: () => void;
   readonly refused: (code: number, launched: boolean) => void;
-  control: NodeJS.WritableStream | undefined;
+  control: Writable | undefined;
 }
 
 // Resolves the validated cwd. Lexical containment first, then symlink containment via realpath
