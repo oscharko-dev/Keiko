@@ -37,6 +37,8 @@ import { HUNG_TIMEOUTS_BEFORE_RECYCLE, McpReconnectPolicy } from "./mcpReconnect
 import type { McpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 
+const CONFIGURED_MCP_RESPONSE_LIMIT = 2 * 1024 * 1024;
+
 export interface ConfiguredMcpConnections {
   /** Current shared runtime facts only; inspection never starts a transport or executes a tool. */
   readonly inspect: (correlationId: string) => readonly McpServerConnectionView[];
@@ -155,9 +157,15 @@ function governedRequestOptions(
   options: Options,
   transport: McpRemoteTransport,
   correlationId: string,
-): Pick<GatewayFetchOptions, "maxResponseBytes" | "log" | "logContext" | "egress"> {
+  method: string,
+): Pick<
+  GatewayFetchOptions,
+  "maxResponseBytes" | "maxSseEventBytes" | "log" | "logContext" | "egress"
+> {
+  const persistentSse = transport.protocol === "sse" && method === "GET";
   return {
-    maxResponseBytes: 2 * 1024 * 1024,
+    maxResponseBytes: CONFIGURED_MCP_RESPONSE_LIMIT,
+    ...(persistentSse ? { maxSseEventBytes: CONFIGURED_MCP_RESPONSE_LIMIT } : {}),
     log: options.log,
     logContext: { correlationId },
     egress: {
@@ -208,7 +216,7 @@ function remoteTransport(
         ...(body === undefined ? {} : { body }),
         redirect: "manual",
         signal: AbortSignal.any([signal, request.signal]),
-        ...governedRequestOptions(options, transport, requestCorrelationId),
+        ...governedRequestOptions(options, transport, requestCorrelationId, request.method),
       });
       if (response.status >= 300 && response.status < 400) {
         await response.body?.cancel();

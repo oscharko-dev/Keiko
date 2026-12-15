@@ -2514,6 +2514,105 @@ describe("streamingResponseFromNode", () => {
     await expect(reader.read()).rejects.toThrow(/size limit/);
   });
 
+  it("bounds read-ahead from Node when a response consumer slows down", async () => {
+    const src = makePassThrough();
+    const pulled = vi.fn();
+    src.on("data", pulled);
+    const cancel = vi.fn(() => src.destroy());
+    const done = vi.fn();
+    const chunkBytes = src.readableHighWaterMark;
+    const response = streamingResponseFromNode(
+      src as unknown as IncomingMessage,
+      cancel,
+      4 * chunkBytes,
+      done,
+    );
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("Missing test stream");
+    const first = Buffer.alloc(chunkBytes, "a");
+    const second = Buffer.alloc(chunkBytes, "b");
+    try {
+      for (const chunk of [
+        first,
+        second,
+        Buffer.alloc(chunkBytes, "c"),
+        Buffer.alloc(chunkBytes, "d"),
+      ]) {
+        src.write(chunk);
+      }
+      expect((await reader.read()).value).toEqual(new Uint8Array(first));
+      expect(pulled.mock.calls.length).toBeLessThanOrEqual(2);
+      expect((await reader.read()).value).toEqual(new Uint8Array(second));
+      expect(pulled.mock.calls.length).toBeLessThanOrEqual(3);
+    } finally {
+      await reader.cancel();
+    }
+    expect(src.destroyed).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("keeps a legacy event stream open across bounded events and heartbeat lines", async () => {
+    const src = makePassThrough(200, "OK", { "content-type": "text/event-stream; charset=utf-8" });
+    const done = vi.fn();
+    const cancel = vi.fn();
+    const response = streamingResponseFromNode(
+      src as unknown as IncomingMessage,
+      cancel,
+      { finiteBytes: 12, sseEventBytes: 12 },
+      done,
+    );
+    const chunks = [
+      "data:1\r",
+      "\ndata:2\r",
+      "\n\r",
+      "\n: heartbeat\n".repeat(4),
+      "data:3\r\rdata:4\n\n",
+    ];
+    for (const chunk of chunks) src.write(chunk);
+    src.end();
+    await expect(response.text()).resolves.toBe(chunks.join(""));
+    expect(done).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("bounds the pending event through a heartbeat and terminates an oversized event", async () => {
+    const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+    const cancel = vi.fn(() => src.destroy());
+    const done = vi.fn();
+    const response = streamingResponseFromNode(
+      src as unknown as IncomingMessage,
+      cancel,
+      { finiteBytes: 16, sseEventBytes: 16 },
+      done,
+    );
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("Missing test stream");
+    src.write("data: one\n");
+    expect((await reader.read()).done).toBe(false);
+    src.write(": heartbeat\r\n");
+    expect((await reader.read()).done).toBe(false);
+    src.end("data: two\n\n");
+    await expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [200, "application/json"],
+    [503, "text/event-stream"],
+  ] as const)("keeps the finite byte limit on HTTP %i with %s", async (status, contentType) => {
+    const src = makePassThrough(status, "", { "content-type": contentType });
+    const cancel = vi.fn(() => src.destroy());
+    const response = streamingResponseFromNode(src as unknown as IncomingMessage, cancel, {
+      finiteBytes: 8,
+      sseEventBytes: 100,
+    });
+    src.end("test content");
+    await expect(response.text()).rejects.toMatchObject({ validation: "size-exceeded" });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("propagates a stream error to the reader", async () => {
     const src = makePassThrough();
     const res = streamingResponseFromNode(src as unknown as IncomingMessage, noop);

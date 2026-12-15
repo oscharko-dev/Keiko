@@ -681,6 +681,12 @@ at the transport boundary. Native OpenCode reaches these connections through its
 run-bound MCP relay; its configuration contains a revocable relay capability, never provider
 credentials. Disabling or changing a server invalidates that generation and its relay capabilities.
 
+For the legacy transport, the successful event-stream GET is bounded by each event. The governed
+HTTP reader limits UTF-8 bytes within an event and within each heartbeat comment line. Completed
+events release their byte budget for later calls on the same connection. The SDK connection still
+owns cancellation and handles a stream failure through its existing connection lifecycle. POST,
+DELETE, other responses, and Streamable HTTP keep the finite response limit.
+
 Central Settings accepts a bounded JSON or JSONC document for one or more external servers.
 The authenticated preview returns server names and transport kinds at the current registry revision.
 Confirmation revalidates the document and revision and commits the complete batch through the

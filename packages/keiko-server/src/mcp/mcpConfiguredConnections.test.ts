@@ -13,6 +13,7 @@ import {
   ManagedMcpError,
   type ExternalMcpClientOptions,
 } from "@oscharko-dev/keiko-mcp";
+import type { GatewayFetchOptions } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   createConfiguredMcpConnections,
   type ConfiguredMcpConnections,
@@ -320,6 +321,51 @@ describe("configured MCP connections", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["sse", "streamable-http"] as const)(
+    "opts into the event budget for only the legacy GET of %s",
+    async (protocol) => {
+      const url = "https://synthetic.example.test/mcp";
+      const f = fixture({ kind: "remote", url, ...(protocol === "sse" ? { protocol } : {}) });
+      let transport: ExternalMcpClientOptions["transport"] | undefined;
+      const fetch = vi.fn((_url: string, _options: GatewayFetchOptions) =>
+        Promise.resolve(Response.json({})),
+      );
+      const manager = createConfiguredMcpConnections({
+        settings: f.store,
+        stateDir: f.root,
+        log: { write: (): void => undefined },
+        egress: () => undefined,
+        fetch,
+        connect: (options) => {
+          transport = options.transport;
+          return Promise.resolve({
+            signal: new AbortController().signal,
+            tools,
+            call: () => Promise.resolve({ content: [] }),
+            close: () => Promise.resolve(),
+          });
+        },
+      });
+      managers.push(manager);
+      await manager.connect("notes", "response-budget");
+      if (transport?.kind !== "remote") throw new Error("Missing transport");
+      await transport.fetch(url);
+      await transport.fetch(url, { method: "POST", body: "{}" });
+      await transport.fetch(url, { method: "DELETE" });
+
+      expect(fetch.mock.calls.map(([, options]) => options.maxResponseBytes)).toEqual([
+        2 * 1024 * 1024,
+        2 * 1024 * 1024,
+        2 * 1024 * 1024,
+      ]);
+      expect(fetch.mock.calls.map(([, options]) => options.maxSseEventBytes)).toEqual([
+        protocol === "sse" ? 2 * 1024 * 1024 : undefined,
+        undefined,
+        undefined,
+      ]);
+    },
+  );
   it("imports .env into the existing vault and calls a real stdio tool through the production SDK", async () => {
     const f = fixture();
     const program = join(f.root, "synthetic-mcp.mjs");

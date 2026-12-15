@@ -237,6 +237,9 @@ export interface GatewayFetchOptions extends RequestInit {
   readonly timeoutMs?: number | undefined;
   // Override the default 10 MB cap for this fetch (e.g. large Figma render images).
   readonly maxResponseBytes?: number | undefined;
+  // An admitted persistent SSE request uses this event bound for HTTP 200 text/event-stream.
+  // All other responses keep the finite body cap above.
+  readonly maxSseEventBytes?: number | undefined;
   // Activity-log sink (ADR-0019: a local port, see `observability.ts` — this package must not
   // import the BFF's logger). Required, so the compiler finds a request that would lose the cause of
   // its failure, also one made through a variable or an injected `typeof gatewayFetch`.
@@ -579,6 +582,61 @@ async function bodyToWire(
   throw new TypeError("gateway HTTP fallback supports string and byte request bodies only");
 }
 
+type ResponseByteLimit = number | { readonly finiteBytes: number; readonly sseEventBytes: number };
+type AcceptResponseBytes = (chunk: Uint8Array) => boolean;
+
+/** Counts bytes before delivery to the protocol parser. Framing and heartbeat lines stay separate. */
+class SseEventByteBudget {
+  private eventBytes = 0;
+  private lineBytes = 0;
+  private comment = false;
+  private previousCr = false;
+
+  public constructor(private readonly maxBytes: number) {}
+
+  public accepts(chunk: Uint8Array): boolean {
+    for (const byte of chunk) {
+      if (this.lineBreak(byte)) continue;
+      if (this.lineBytes === 0) this.comment = byte === 0x3a;
+      this.lineBytes += 1;
+      if (!this.comment) this.eventBytes += 1;
+      if (this.lineBytes > this.maxBytes || this.eventBytes > this.maxBytes) return false;
+    }
+    return true;
+  }
+
+  private lineBreak(byte: number): boolean {
+    const completesCrLf = this.previousCr && byte === 0x0a;
+    this.previousCr = byte === 0x0d;
+    if (completesCrLf) return true;
+    if (!this.previousCr && byte !== 0x0a) return false;
+    if (this.lineBytes === 0) this.eventBytes = 0;
+    this.lineBytes = 0;
+    return true;
+  }
+}
+
+function responseByteBudget(
+  status: number,
+  headers: Headers,
+  limit: ResponseByteLimit,
+): AcceptResponseBytes {
+  if (
+    typeof limit !== "number" &&
+    status === 200 &&
+    headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream"
+  ) {
+    const budget = new SseEventByteBudget(limit.sseEventBytes);
+    return (chunk) => budget.accepts(chunk);
+  }
+  const maxBytes = typeof limit === "number" ? limit : limit.finiteBytes;
+  let total = 0;
+  return (chunk) => {
+    total += chunk.byteLength;
+    return total <= maxBytes;
+  };
+}
+
 // Converts a Node IncomingMessage into a streaming web Response, enforcing the
 // byte cap inline and destroying the request when the consumer cancels. Unlike a
 // Buffer.concat-on-end approach this delivers SSE chunks incrementally (#152), so
@@ -586,7 +644,7 @@ async function bodyToWire(
 export function streamingResponseFromNode(
   res: import("node:http").IncomingMessage,
   onCancel: () => void,
-  maxBytes: number = MAX_RESPONSE_BYTES,
+  limit: ResponseByteLimit = MAX_RESPONSE_BYTES,
   onDone?: () => void,
 ): Response {
   const init = {
@@ -598,7 +656,8 @@ export function streamingResponseFromNode(
     consumeBodylessNodeResponse(res, onCancel, onDone);
     return new Response(null, init);
   }
-  return new Response(nodeResponseBody(res, onCancel, maxBytes, onDone), init);
+  const accepts = responseByteBudget(init.status, init.headers, limit);
+  return new Response(nodeResponseBody(res, onCancel, accepts, onDone), init);
 }
 
 function consumeBodylessNodeResponse(
@@ -632,46 +691,52 @@ function consumeBodylessNodeResponse(
 function nodeResponseBody(
   res: IncomingMessage,
   onCancel: () => void,
-  maxBytes: number,
+  accepts: AcceptResponseBytes,
   onDone: (() => void) | undefined,
 ): ReadableStream<Uint8Array> {
-  let total = 0;
   let done = false;
   const finish = (): void => {
     if (done) return;
     done = true;
     onDone?.();
   };
-  return new ReadableStream<Uint8Array>({
-    start(controller): void {
-      res.on("data", (chunk: Buffer) => {
-        if (done) return;
-        total += chunk.length;
-        if (total > maxBytes) {
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller): void {
+        res.on("data", (chunk: Buffer) => {
+          if (done) return;
+          if (!accepts(chunk)) {
+            done = true;
+            controller.error(new GatewayResponseBodyValidationError("size-exceeded"));
+            onCancel();
+            return;
+          }
+          controller.enqueue(new Uint8Array(chunk));
+          if (controller.desiredSize !== null && controller.desiredSize <= 0) res.pause();
+        });
+        res.on("end", () => {
+          if (done) return;
+          controller.close();
+          finish();
+        });
+        res.on("error", (error) => {
+          if (done) return;
           done = true;
-          controller.error(new GatewayResponseBodyValidationError("size-exceeded"));
+          controller.error(error);
           onCancel();
-          return;
-        }
-        controller.enqueue(new Uint8Array(chunk));
-      });
-      res.on("end", () => {
-        if (done) return;
-        controller.close();
-        finish();
-      });
-      res.on("error", (error) => {
-        if (done) return;
+        });
+      },
+      pull(): void {
+        res.resume();
+      },
+      cancel(): void {
         done = true;
-        controller.error(error);
         onCancel();
-      });
+      },
     },
-    cancel(): void {
-      done = true;
-      onCancel();
-    },
-  });
+    // Keep small responses reusable without allowing a slow reader to accumulate a whole body.
+    { highWaterMark: res.readableHighWaterMark, size: (chunk) => chunk.byteLength },
+  );
 }
 
 function resolveNodeResponse(
@@ -679,11 +744,11 @@ function resolveNodeResponse(
   resolve: (response: Response) => void,
   reject: Parameters<ConstructorParameters<PromiseConstructor>[0]>[1],
   onCancel: () => void,
-  maxBytes: number,
+  limit: ResponseByteLimit,
   onDone?: () => void,
 ): void {
   try {
-    resolve(streamingResponseFromNode(res, onCancel, maxBytes, onDone));
+    resolve(streamingResponseFromNode(res, onCancel, limit, onDone));
   } catch (error) {
     onCancel();
     reject(error);
@@ -734,11 +799,11 @@ function pinnedLookup(addresses: readonly LookupAddress[]): LookupFunction {
 function fetchWithCaBundle(
   url: string,
   init: PreparedRequestInit,
-  egress?: OutboundHttpEgressConfig,
-  maxResponseBytes?: number,
+  egress: OutboundHttpEgressConfig | undefined,
+  responseLimit: ResponseByteLimit,
   lookup?: LookupFunction,
 ): Promise<Response> {
-  return fetchNodeDirect(url, init, maxResponseBytes, {
+  return fetchNodeDirect(url, init, responseLimit, {
     ca: [...gatewayTrustedCaCertificates(egress?.caBundlePath)],
     lookup,
   });
@@ -749,13 +814,12 @@ function fetchWithCaBundle(
 async function fetchNodeDirect(
   url: string,
   init: PreparedRequestInit,
-  maxResponseBytes: number | undefined,
+  responseLimit: ResponseByteLimit,
   connection: { readonly ca?: string[]; readonly lookup: LookupFunction | undefined },
 ): Promise<Response> {
   const wire = await prepareNodeWire(init);
   const https = usesHttps(url);
   const request = https ? httpsRequest : httpRequest;
-  const cap = maxResponseBytes ?? MAX_RESPONSE_BYTES;
   return new Promise<Response>((resolve, reject) => {
     const req = request(
       url,
@@ -767,7 +831,7 @@ async function fetchNodeDirect(
         signal: init.signal ?? undefined,
       },
       (res) => {
-        resolveNodeResponse(res, resolve, reject, () => req.destroy(), cap);
+        resolveNodeResponse(res, resolve, reject, () => req.destroy(), responseLimit);
       },
     );
     req.on("error", reject);
@@ -1454,7 +1518,7 @@ async function fetchHttpViaProxy(
   init: PreparedRequestInit,
   proxy: URL,
   ca: readonly string[],
-  maxResponseBytes: number | undefined,
+  responseLimit: ResponseByteLimit,
   pinnedAddress: LookupAddress | undefined,
 ): Promise<Response> {
   const prepare = (headers: Record<string, string>): void => {
@@ -1466,7 +1530,6 @@ async function fetchHttpViaProxy(
   const https = proxy.protocol === "https:";
   const requestTarget = proxyRequestTarget(target, pinnedAddress);
   const request = https ? httpsRequest : httpRequest;
-  const cap = maxResponseBytes ?? MAX_RESPONSE_BYTES;
   return responseFromClientRequest((resolve, reject) => {
     const req = request(
       {
@@ -1481,7 +1544,7 @@ async function fetchHttpViaProxy(
         signal: init.signal ?? undefined,
       },
       (res: IncomingMessage) => {
-        resolveNodeResponse(res, resolve, reject, () => req.destroy(), cap);
+        resolveNodeResponse(res, resolve, reject, () => req.destroy(), responseLimit);
       },
     );
     req.on("error", (error) => {
@@ -1497,7 +1560,7 @@ function httpsTunnelResponse(
   socket: tls.TLSSocket,
   wire: NodeRequestWire,
   tunnelKey: string,
-  cap: number,
+  responseLimit: ResponseByteLimit,
 ): Promise<Response> {
   return responseFromClientRequest((resolve, reject) => {
     const req = httpRequest(
@@ -1520,7 +1583,7 @@ function httpsTunnelResponse(
             socket.destroy();
             req.destroy();
           },
-          cap,
+          responseLimit,
           () => {
             if (responseAllowsReuse) releaseIdleHttpsProxyTunnel(tunnelKey, socket);
             else socket.destroy();
@@ -1560,7 +1623,7 @@ async function fetchHttpsViaProxy(
   init: PreparedRequestInit,
   proxy: URL,
   ca: readonly string[],
-  maxResponseBytes: number | undefined,
+  responseLimit: ResponseByteLimit,
   pinnedAddress: LookupAddress | undefined,
 ): Promise<Response> {
   const staticBody = init.prepareBody === undefined ? await bodyToWire(init.body) : undefined;
@@ -1581,8 +1644,7 @@ async function fetchHttpsViaProxy(
         ? staticTunnelWire(init, target, originalHeaders, staticBody)
         : { headers: {}, body: undefined };
     socket.setKeepAlive(true);
-    const cap = maxResponseBytes ?? MAX_RESPONSE_BYTES;
-    return await httpsTunnelResponse(target, init, socket, wire, tunnelKey, cap);
+    return await httpsTunnelResponse(target, init, socket, wire, tunnelKey, responseLimit);
   } catch (error) {
     socket.destroy();
     throw error;
@@ -1594,13 +1656,13 @@ function fetchViaProxy(
   init: PreparedRequestInit,
   proxy: URL,
   egress: OutboundHttpEgressConfig | undefined,
-  maxResponseBytes: number | undefined,
+  responseLimit: ResponseByteLimit,
   pinnedAddress: LookupAddress | undefined,
 ): Promise<Response> {
   const ca = gatewayTrustedCaCertificates(egress?.caBundlePath);
   return target.protocol === "https:"
-    ? fetchHttpsViaProxy(target, init, proxy, ca, maxResponseBytes, pinnedAddress)
-    : fetchHttpViaProxy(target, init, proxy, ca, maxResponseBytes, pinnedAddress);
+    ? fetchHttpsViaProxy(target, init, proxy, ca, responseLimit, pinnedAddress)
+    : fetchHttpViaProxy(target, init, proxy, ca, responseLimit, pinnedAddress);
 }
 
 // `pinnedAddresses` is set exactly when gatewayFetch itself resolved DNS for this target (no
@@ -1610,12 +1672,15 @@ function attemptPrimaryFetch(
   url: string,
   init: PreparedRequestInit,
   doFetch: typeof fetch,
-  maxResponseBytes: number | undefined,
+  responseLimit: ResponseByteLimit,
   pinnedAddresses: readonly LookupAddress[] | undefined,
 ): Promise<Response> {
-  return pinnedAddresses !== undefined
-    ? fetchNodeDirect(url, init, maxResponseBytes, { lookup: pinnedLookup(pinnedAddresses) })
-    : doFetch(url, preparedFetchInit(init));
+  if (pinnedAddresses !== undefined) {
+    return fetchNodeDirect(url, init, responseLimit, { lookup: pinnedLookup(pinnedAddresses) });
+  }
+  if (typeof responseLimit !== "number")
+    throw new TypeError("SSE event budgets require the governed HTTP response stream.");
+  return doFetch(url, preparedFetchInit(init));
 }
 
 // Everything the direct (non-proxied) transport needs for one call, grouped so the two helpers
@@ -1626,7 +1691,7 @@ interface DirectFetchPlan {
   readonly useCaFallback: boolean;
   readonly singleAttempt: boolean;
   readonly egress: OutboundHttpEgressConfig | undefined;
-  readonly maxResponseBytes: number | undefined;
+  readonly responseLimit: ResponseByteLimit;
   readonly pinnedAddresses: readonly LookupAddress[] | undefined;
   readonly log: ModelGatewayLogSink;
 }
@@ -1714,7 +1779,7 @@ async function attemptCaBundleFallback(
       url,
       init,
       plan.egress,
-      plan.maxResponseBytes,
+      plan.responseLimit,
       plan.pinnedAddresses !== undefined ? pinnedLookup(plan.pinnedAddresses) : undefined,
     );
     if (memoOrigin !== undefined) rememberCaBundleOrigin(memoOrigin);
@@ -1754,7 +1819,7 @@ async function fetchDirectDefaultThenCaBundle(
         url,
         init,
         plan.egress,
-        plan.maxResponseBytes,
+        plan.responseLimit,
         pinnedLookup(plan.pinnedAddresses),
       );
     }
@@ -1762,7 +1827,7 @@ async function fetchDirectDefaultThenCaBundle(
       url,
       init,
       plan.doFetch,
-      plan.maxResponseBytes,
+      plan.responseLimit,
       plan.pinnedAddresses,
     );
   } catch (error) {
@@ -1985,6 +2050,22 @@ function oneUseBody(
   };
 }
 
+function responseLimitOf(
+  totalBytes: number | undefined,
+  eventBytes: number | undefined,
+): ResponseByteLimit {
+  const finiteBytes = totalBytes ?? MAX_RESPONSE_BYTES;
+  if (eventBytes === undefined) return finiteBytes;
+  if (
+    !Number.isSafeInteger(finiteBytes) ||
+    finiteBytes <= 0 ||
+    !Number.isSafeInteger(eventBytes) ||
+    eventBytes <= 0
+  )
+    throw new TypeError("SSE event and finite response budgets must be positive safe integers.");
+  return { finiteBytes, sseEventBytes: eventBytes };
+}
+
 // The fetch itself. Split out of `gatewayFetch` so the outcome line can wrap it without pushing
 // either half past the function-length budget.
 async function performGatewayFetch(
@@ -2001,9 +2082,11 @@ async function performGatewayFetch(
     egress,
     timeoutMs,
     maxResponseBytes,
+    maxSseEventBytes,
     log: logOption,
     ...rest
   } = options;
+  const responseLimit = responseLimitOf(maxResponseBytes, maxSseEventBytes);
   const log = resolveLogSink(logOption);
   const init = gatewayRequestInit(
     rest,
@@ -2016,26 +2099,24 @@ async function performGatewayFetch(
   refuseUnpinnableResearchEgress(plan.proxy, egress);
   const dns = await resolveGatewayDns(plan, egress, init.signal ?? undefined);
   if (plan.proxy !== undefined) {
-    const response = await fetchViaProxy(
+    return fetchViaProxy(
       plan.target,
       init,
       plan.proxy,
       egress,
-      maxResponseBytes,
+      responseLimit,
       dns.proxyPinnedAddress,
     );
-    return response;
   }
-  const response = await fetchDirectWithCaFallback(url, init, {
+  return fetchDirectWithCaFallback(url, init, {
     doFetch: plan.doFetch,
     useCaFallback: useCaFallback ?? plan.usesRealTransport,
     singleAttempt,
     egress,
-    maxResponseBytes,
+    responseLimit,
     pinnedAddresses: dns.pinnedAddresses,
     log,
   });
-  return response;
 }
 
 // Size of the request body for the attempt line, for the shapes this transport sends verbatim —
