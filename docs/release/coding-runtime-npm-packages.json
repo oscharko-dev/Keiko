@@ -109,6 +109,38 @@
         "sha256": "66c039e203d866c4654d96d2385541d320cafd7061d21399641b4a08f725cc4e",
         "integrity": "sha512-+AYWF/bouSgL0hkTmym+yzygfmULsuICbRFA1XfFT2yyDyIwpzlUICWLHSRAo5LaFCPUTDAEfKQ8Fh/SqYnHXQ=="
       }
+    },
+    "1.1.10": {
+      "macos-arm64": {
+        "name": "@oscharko-dev/keiko-coding-runtime-darwin-arm64",
+        "opencodeVersion": "2.5.1",
+        "provenance": "compiled",
+        "compiledPinSha256": "2d9b0ff69037bb8e8f3d5eb4e8e2b5de9d6d79a466d5f4f318f0b4f3c65a2f4d",
+        "tarball": "oscharko-dev-keiko-coding-runtime-darwin-arm64-1.1.10.tgz",
+        "sizeBytes": 119677008,
+        "sha256": "f08b29107b63dc7ce619b0bfebcfeb9c7063ef8f18785f26d8f1948d29025c65",
+        "integrity": "sha512-+vPDeYvNI8H5RaOKLNKrlH5aVi7FQlDQDWV3Djhu2vKjKzuaydzCmAIUxY/o0GyqmactbfE7Ms/oNNxPvZh5MA=="
+      },
+      "macos-x64": {
+        "name": "@oscharko-dev/keiko-coding-runtime-darwin-x64",
+        "opencodeVersion": "2.5.1",
+        "provenance": "compiled",
+        "compiledPinSha256": "5f6d1e3c1ba98acf3e95670dfcf8896727ff9ae7a77171c73b1a1459004cf680",
+        "tarball": "oscharko-dev-keiko-coding-runtime-darwin-x64-1.1.10.tgz",
+        "sizeBytes": 119931927,
+        "sha256": "a1d6245e6d1bec360e1b214429ba048494706067669c6974f35e77e6e90a28b3",
+        "integrity": "sha512-hboLCQQAb+z+7rKiIXeYLz5hrJ64IVctHo521nZ0YHIKTRsM9hHqS0YcMu4VPxVIQfLh27jpek1BNbPtxPZDTw=="
+      },
+      "windows-x64": {
+        "name": "@oscharko-dev/keiko-coding-runtime-win32-x64",
+        "opencodeVersion": "2.5.1",
+        "provenance": "compiled",
+        "compiledPinSha256": "0036af75e5654b52e23532d13f403293eb092282d05234e048c0ae2231852d74",
+        "tarball": "oscharko-dev-keiko-coding-runtime-win32-x64-1.1.10.tgz",
+        "sizeBytes": 174454604,
+        "sha256": "cafa32f6e2321471dc3ff424dea232d92cd7bc925b4d09e356ca1d3dbeb6a8e1",
+        "integrity": "sha512-Go8lCb7xtO9X4zA/Bhp/gz/zF3LoWoiL73+xkfK4zJVK4hxh4xk6OnoyBKkgGL63/FDj7pcLUWB9DkkyeY41JA=="
+      }
     }
   }
 }

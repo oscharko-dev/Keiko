@@ -428,6 +428,19 @@ same tarballs and byte-identical receipts on 2026-11-26. All three were publishe
 the SHA-512 of its pinned tarball. The root `optionalDependencies` declare 1.1.9 for
 `darwin-arm64`, `darwin-x64` and `win32-x64` from Keiko 1.5.9 on.
 
+**1.1.10 carries OpenCode 2.5.1 for every target (#4698, #4679).** Besides the upgrade, the
+Windows package carries the resource-bounded relay supervisor from #4688 (`b5a1fc8c…`, 257,024
+bytes, CI run 49164660964), replacing the 1.1.9 supervisor `88dfffdc…`; the helper (`8699612e…`)
+and the step Node.js (`761112ae…`) are unchanged from 1.1.9, and every native file is checked
+against `npmLaneRuntimeApprovals.ts` before it is staged. Each pinned entry in
+`docs/release/coding-runtime-npm-packages.json` records the `compiledPinSha256` taken from the
+builder's `--pack` output, so the register names the compiled runtime pin it was qualified under.
+Two independent builds of each target on a macOS host (Node.js 26.13.1, npm 11.20.0) produced the
+same tarballs and byte-identical receipts on 2026-12-15, and `--verify` passed on each. The npm
+publication runs only from `dev` (`coding-runtime-publish.yml`), so it follows the merge of #4698;
+until a follow-up selects 1.1.10, the root `optionalDependencies` keep 1.1.9 and the release gate
+`selectedCodingRuntimeFailures` blocks a product release.
+
 _Reproducing the pinned bytes._ The reviewed 1.1.7 candidate has 10 files, every file mode 0644
 (`--pack` fixes the modes of a `windows-x64` package by target, so a POSIX host cannot change the
 tarball), and the tarball SHA-256 `2c322007c9693ed6e198b0337f71b4a37adb3d845a7cb275f892f825fbcb401f`
