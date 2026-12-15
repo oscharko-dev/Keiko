@@ -3483,7 +3483,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       posts no prompt and needs its retained session's schedules. When that session cannot be
       continued (its memory text no longer holds for a wake, which carries no Memory, or the entry
       is refused), the run fails before the runtime launches, the task's entry and schedules stay
-      untouched, and the schedule is paused at once for the person (`session-blocked`).
+      untouched, and the schedule is paused at once for the person (`session-blocked`). A copy that
+      failed on a passing filesystem or database fault (a locked database, a full disk) is the one
+      exception (`blockedWakeMayRetry`): the wake still starts nothing and keeps the entry, but it
+      counts as a missed start (`start-failed`), so the backoff and the three-miss pause apply.
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or

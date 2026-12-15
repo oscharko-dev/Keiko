@@ -104,6 +104,16 @@ export type ContinuityOutcome =
    */
   | { readonly kind: "blocked"; readonly reason: ContinuityReason };
 
+/**
+ * The one split of a blocked scheduled wake (#4698 review). A copy that failed on a filesystem or
+ * database fault (a locked database, a full disk) may pass: the wake counts as a missed start and the
+ * schedule's backoff applies. Every other reason says the session itself cannot be continued, and
+ * the schedule pauses at once for the person. Neither starts fresh, and both keep the retained entry.
+ */
+export function blockedWakeMayRetry(reason: ContinuityReason): boolean {
+  return reason === "copy-failed";
+}
+
 export const NO_MEMORY_PROVENANCE: RetainedMemoryProvenance = Object.freeze({
   memories: [],
   complete: true,

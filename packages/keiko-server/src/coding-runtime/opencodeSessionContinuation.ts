@@ -12,6 +12,7 @@ import {
   type CodingSessionContinuity,
   type ContinuityIntent,
   type ContinuityReason,
+  blockedWakeMayRetry,
   type ForkBoundary,
   type RetainedMemoryProvenance,
   type SessionContinuityRecord,
@@ -303,7 +304,7 @@ function recordFallBack(
 ): void {
   const blocked = intent.kind === "resume" && intent.scheduled === true;
   context.service.settle(location.runId, { kind: blocked ? "blocked" : "fresh", reason });
-  const outcome = blocked ? "blocked" : freshOutcome(reason);
+  const outcome = blocked && !blockedWakeMayRetry(reason) ? "blocked" : freshOutcome(reason);
   recordSessionContinuity(context.activityLog, {
     ...lineOf(context, location, intent),
     outcome,

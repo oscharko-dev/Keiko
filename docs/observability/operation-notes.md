@@ -1313,7 +1313,9 @@ slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `au
 counts and the due lag; the control line records a human's pause, resume, delete or list, or the
 pause after three missed wakes (`initiator` `missed-wakes`) or at once after a wake whose retained
 session cannot be continued (`refusal` `session-blocked`, `initiator` `blocked-wake`; the session
-continuity line then records `outcome` `blocked` and its closed reason, and the run's retention
+continuity line then records `outcome` `blocked` and its closed reason; a copy that failed on a
+filesystem or database fault records `outcome` `failed` with `copy-failed` and the wake counts as a
+missed `start-failed` instead; either way the run's retention
 records `skipped` with `wake-blocked` and keeps the entry), and a listing names its closed
 `scheduleSource`: `live` when the task's run held its session and the rows came from that run's
 database, `retained` otherwise. Controls for retained schedules remain available while all open

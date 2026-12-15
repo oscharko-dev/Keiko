@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "eb36948539db6ea636013b1992c150f5a492b855a8db2fd7fa06dcdd0836d9fc",
+    "catalogDigest": "9e642c0c8c76d9d37151145ea4a46c70c220fb59f5e9188957e5ebaba823e1a1",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12291,7 +12291,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1211",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:7596"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:7601"
         ]
       },
       {
@@ -18347,7 +18347,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1179",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6317"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6322"
         ]
       },
       {
@@ -20111,8 +20111,8 @@
         "failureClasses": ["coding-runtime-session-continuity"],
         "proofIds": ["coding-runtime.session-continuity.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:382",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:565"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:392",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:575"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -145229,7 +145229,7 @@
     {
       "op": "coding-runtime.session-continuity",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:385",
+      "site": "packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:395",
       "package": "keiko-server"
     },
     {

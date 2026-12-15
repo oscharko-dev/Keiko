@@ -1,4 +1,4 @@
-import type { ForkBoundary } from "./codingSessionContinuity.js";
+import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
 import { createHash, randomUUID } from "node:crypto";
@@ -5465,14 +5465,19 @@ export class CodingRuntimeOrchestrator {
 
   /**
    * A wake whose retained session could not be continued never launched its runtime: its run failed
-   * before that, and the wake reports the closed refusal so the schedule waits for the person
-   * instead of being retried (#4698 review).
+   * before that. A session that cannot be continued reports the closed refusal so the schedule waits
+   * for the person; a copy that failed on a passing fault reports a missed start, so the schedule's
+   * backoff decides (`blockedWakeMayRetry`, #4698 review).
    */
   private scheduledWakeStarted(result: CodingRuntimeStartResult): ScheduledWakeStart {
     const runId = result.ok ? result.snapshot.runId : result.runId;
     const runIdField = runId === undefined ? {} : { runId };
-    if (runId !== undefined && this.deps.sessionContinuity?.outcome(runId)?.kind === "blocked")
-      return { ok: false, refusal: "session-blocked", ...runIdField };
+    const continuity =
+      runId === undefined ? undefined : this.deps.sessionContinuity?.outcome(runId);
+    if (continuity?.kind === "blocked") {
+      const refusal = blockedWakeMayRetry(continuity.reason) ? "start-failed" : "session-blocked";
+      return { ok: false, refusal, ...runIdField };
+    }
     if (result.ok)
       return { ok: true, runId: runId ?? "", mode: lastAllowedCodingRunMode(result.snapshot) };
     return { ok: false, refusal: scheduledWakeRefusal(result.failureCode), ...runIdField };

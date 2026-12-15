@@ -9,6 +9,7 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
 
 import {
+  blockedWakeMayRetry,
   createCodingSessionContinuity,
   freshSessionNotice,
   type CodingSessionContinuity,
@@ -592,6 +593,25 @@ describe("continuing a retained session only while its memory text still holds",
       scheduled: true,
     });
     expect(result).toMatchObject({ sessionId: SESSION });
+  });
+
+  // #4698 review: a locked database or a full disk may pass, so a wake whose copy failed is a
+  // missed start (the schedule's backoff decides), never a fresh run and never a session the person
+  // has to look at. The entry stays either way.
+  it("blocks a scheduled wake whose copy failed as a failed start, and keeps the entry", () => {
+    const h = harness({ results: { checkout: new Error("SQLITE_BUSY: database is locked") } });
+    h.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+
+    expect(() => seedContinuation(h.context, location())).toThrow(ScheduledWakeBlockedError);
+
+    expect(h.outcomes).toEqual([{ kind: "blocked", reason: "copy-failed" }]);
+    expect(lines(h)).toMatchObject([
+      { action: "resume", outcome: "failed", reason: "copy-failed", level: "warn" },
+    ]);
+    expect(h.calls.removed).toEqual([]);
+    expect(blockedWakeMayRetry("copy-failed")).toBe(true);
+    for (const reason of ["memory-withdrawn", "version-changed", "integrity-failed"] as const)
+      expect(blockedWakeMayRetry(reason)).toBe(false);
   });
 
   it("retains the memory text Memory names for the run, inherited and received alike", () => {

@@ -1389,6 +1389,26 @@ describe("waking a task when its schedule is due", () => {
     expect(h.starts).toHaveLength(1);
   });
 
+  // #4698 review: a wake whose retained copy failed on a passing fault (a locked database, a full
+  // disk) reports `start-failed`, so it is a miss with backoff, and only the last miss pauses.
+  it("pauses a schedule whose copy keeps failing only after its last miss", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+
+    for (let attempt = 1; attempt <= MAX_MISSES; attempt += 1) {
+      h.state.next = { ok: false, refusal: "start-failed", runId: `run-wake-${String(attempt)}` };
+      await h.wakes.tick();
+      expect(h.starts).toHaveLength(attempt);
+      h.clock.value += 4 * 3_600_000;
+    }
+
+    expect(wakeOutcomes(h).filter((outcome) => outcome === "auto-paused")).toHaveLength(1);
+    expect(wakeOutcomes(h).at(-1)).toBe("auto-paused");
+    expect(lines(h, "coding-runtime.schedule.control")).toEqual([
+      expect.objectContaining({ action: "pause", initiator: "missed-wakes", status: "paused" }),
+    ]);
+  });
+
   it("backs off after a miss and waits the minimum interval between a task's wakes", async () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);

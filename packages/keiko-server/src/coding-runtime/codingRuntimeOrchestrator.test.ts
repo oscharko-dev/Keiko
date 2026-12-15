@@ -13984,7 +13984,12 @@ describe("native session continuity requested by a start", () => {
 
   // #4698 review: a scheduled wake declares itself, and one whose session the runtime could not
   // continue reports the closed refusal instead of a started run, so its schedule waits.
-  it("declares a scheduled wake and reports a blocked session as its refusal", async () => {
+  // #4698 review: a session that cannot be continued pauses the schedule for the person; a copy that
+  // failed on a passing fault is a missed start, so the schedule's backoff decides.
+  it.each([
+    ["memory-withdrawn", "session-blocked"],
+    ["copy-failed", "start-failed"],
+  ] as const)("declares a scheduled wake and reports a %s block as %s", async (reason, refusal) => {
     const w = world();
     w.f.manager.start.mockImplementationOnce((request) => {
       expect(w.continuity.take(request.runId)).toEqual({
@@ -13992,7 +13997,7 @@ describe("native session continuity requested by a start", () => {
         taskId: "task-prior",
         scheduled: true,
       });
-      w.continuity.settle(request.runId, { kind: "blocked", reason: "memory-withdrawn" });
+      w.continuity.settle(request.runId, { kind: "blocked", reason });
       return Promise.resolve({ ok: false, retryable: false, failureCode: "spawn-failed" });
     });
 
@@ -14003,7 +14008,7 @@ describe("native session continuity requested by a start", () => {
       consentMode: "supervised-coding",
     });
 
-    expect(result).toEqual({ ok: false, refusal: "session-blocked", runId: "run-2" });
+    expect(result).toEqual({ ok: false, refusal, runId: "run-2" });
     expect(w.f.orchestrator.snapshot().freshSessionReason).toBeUndefined();
   });
 
