@@ -1339,7 +1339,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     lifecycleAdapter?: OpenCodeLifecycleAdapter,
     parentLifetime?: "stdin-eof",
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
-    const { deadline } = request;
     if (portable === undefined) {
       return this.spawnAttestedRuntime(
         request,
@@ -1348,7 +1347,6 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         args,
         lifecycleAdapter,
         parentLifetime,
-        deadline,
       );
     }
     return this.attestAndSpawnRuntime(
@@ -1357,22 +1355,21 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       env,
       portable,
       args,
-      deadline,
       lifecycleAdapter,
       parentLifetime,
     );
   }
 
   private async attestAndSpawnRuntime(
-    request: CodingRuntimeLaunchRequest,
+    request: StartingRuntimeRequest,
     executablePath: string,
     env: Record<string, string>,
     portable: ResolvedPortableRuntime,
     args: readonly string[],
-    deadline: number,
     lifecycleAdapter?: OpenCodeLifecycleAdapter,
     parentLifetime?: "stdin-eof",
   ): Promise<CodingRuntimeStartResult> {
+    const { deadline } = request;
     const availability = await portableAvailabilityFailureAsync(
       portable,
       request,
@@ -1394,19 +1391,18 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       args,
       lifecycleAdapter,
       parentLifetime,
-      deadline,
     );
   }
 
   private spawnAttestedRuntime(
-    request: CodingRuntimeLaunchRequest,
+    request: StartingRuntimeRequest,
     executablePath: string,
     env: Record<string, string>,
     args: readonly string[],
     lifecycleAdapter: OpenCodeLifecycleAdapter | undefined,
     parentLifetime: "stdin-eof" | undefined,
-    deadline: number,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
+    const { deadline } = request;
     if (this.hasActiveTree())
       return this.recordLaunchFailure(request, failure("runtime-already-running", true));
     const proof = proveSpawnWorkspaceRoot(
@@ -1499,11 +1495,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
             throw new Error("runtime-spawn-admission-refused");
         },
       });
-      return launched.ok
-        ? launched
-        : (refused ??
-            startupCancellationFailure(request, this.deps, deadline) ??
-            (timeout.signal.aborted ? failure("start-timeout", true) : launched));
+      if (launched.ok) return launched;
+      const spawnOutcome = timeout.signal.aborted ? failure("start-timeout", true) : launched;
+      return refused ?? startupCancellationFailure(request, this.deps, deadline) ?? spawnOutcome;
     } finally {
       clearTimeout(timer);
     }
