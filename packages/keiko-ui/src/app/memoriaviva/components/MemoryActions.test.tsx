@@ -213,6 +213,30 @@ describe("MemoryActions", () => {
     });
   });
 
+  it("hands back the view's invalidation count a pin started under (#4698)", async () => {
+    const pinned = makeRecord({ pinned: true });
+    let epoch = 3;
+    const pinImpl = vi.fn().mockImplementation(async () => {
+      // Another tab's change arrives while the pin is under way.
+      epoch = 4;
+      return { memory: pinned };
+    });
+    const onRecordChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <MemoryActions
+        record={makeRecord({ pinned: false })}
+        onRecordChange={onRecordChange}
+        viewEpoch={() => epoch}
+        pinImpl={pinImpl}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /^Pin /u }));
+    await waitFor(() => {
+      expect(onRecordChange).toHaveBeenCalledWith(pinned, undefined, 3);
+    });
+  });
+
   it("unpins a pinned memory", async () => {
     const unpinned = makeRecord({ pinned: false });
     const unpinImpl = vi.fn().mockResolvedValue({ memory: unpinned });

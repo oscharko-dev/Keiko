@@ -56,10 +56,14 @@ export const RUN_MEMORIES_REVALIDATE_MS = 30_000;
 export const RUN_MEMORIES_READ_DEADLINE_MS = 10_000;
 
 /**
- * How long a confirmed list is shown without a newer confirmation: one revalidation pause plus one
- * read deadline. A stalled or superseded read can never extend it.
+ * How long a confirmed list is shown without a newer confirmation, counted from the start of the
+ * read that confirmed it: that read's deadline, one revalidation pause, and the next read's
+ * deadline. A healthy list therefore never blinks out between two confirmations, however slowly
+ * each read answers within its deadline, and no excerpt is shown older than this from the moment
+ * the server chose it. A stalled or superseded read can never extend it.
  */
-export const RUN_MEMORIES_FRESH_MS = RUN_MEMORIES_REVALIDATE_MS + RUN_MEMORIES_READ_DEADLINE_MS;
+export const RUN_MEMORIES_FRESH_MS =
+  RUN_MEMORIES_READ_DEADLINE_MS + RUN_MEMORIES_REVALIDATE_MS + RUN_MEMORIES_READ_DEADLINE_MS;
 
 /** The first pause before a failed read is tried again; it doubles up to the revalidation pause. */
 export const RUN_MEMORIES_RETRY_MS = 2_000;
@@ -76,8 +80,8 @@ export function runMemoriesRetryDelayMs(failures: number): number {
 /**
  * The memories one run used, as read under one view key; empty while unknown or unpaired.
  * `failures` counts the reads in a row that could not reach the server for this key: an
- * unavailable read, unlike a confirmed empty list, is tried again. `confirmedAt` is when the server
- * last confirmed `view` (epoch ms), bounding how long it is shown.
+ * unavailable read, unlike a confirmed empty list, is tried again. `confirmedAt` is when the read
+ * that last confirmed `view` began (epoch ms), bounding how long it is shown.
  */
 interface RunMemories {
   readonly key: string | undefined;
@@ -115,7 +119,7 @@ function nextRunMemories(
   key: string,
   runId: string,
   outcome: ReadOutcome,
-  nowMs: number,
+  readStartedAt: number,
 ): RunMemories {
   const kept = previous.runId === runId ? previous : UNREAD;
   const run = {
@@ -133,7 +137,7 @@ function nextRunMemories(
   if (outcome === "unpaired") {
     return { ...run, view: NONE, failures: 0, confirmedAt: 0, unpaired: true };
   }
-  return { ...run, ...confirmedReadState(kept, outcome), failures: 0, confirmedAt: nowMs };
+  return { ...run, ...confirmedReadState(kept, outcome), failures: 0, confirmedAt: readStartedAt };
 }
 
 /**
@@ -290,9 +294,12 @@ export function useCodingWorkbenchRunMemories(input: {
   useEffect(() => {
     if (key === undefined || runId === undefined) return;
     const controller = new AbortController();
-    void readRunMemories(runId, controller.signal).then((outcome) => {
+    // A confirmation is as old as the read that produced it: the server chose its excerpts after
+    // this moment, so the display window starts here, never when a late answer arrives.
+    const startedAt = Date.now();
+    void readRunMemories(runId, controller.signal, startedAt).then((outcome) => {
       if (controller.signal.aborted) return;
-      setRead((previous) => nextRunMemories(previous, key, runId, outcome, Date.now()));
+      setRead((previous) => nextRunMemories(previous, key, runId, outcome, startedAt));
     });
     return (): void => {
       controller.abort();
@@ -359,12 +366,17 @@ function untilAborted<T>(start: () => Promise<T>, signal: AbortSignal): Promise<
 }
 
 /**
- * One read under {@link RUN_MEMORIES_READ_DEADLINE_MS}. `unpaired` means the window has no session
- * yet (the pairing owner was told). `undefined` means unavailable: a failure or an expired deadline,
- * reported body-free. A superseded read also answers `undefined`, unreported;
- * its caller ignores it.
+ * One read under {@link RUN_MEMORIES_READ_DEADLINE_MS}, counted from `startedAt`. `unpaired` means
+ * the window has no session yet (the pairing owner was told). `undefined` means unavailable: a
+ * failure or an expired deadline, reported body-free. The deadline is also checked against the
+ * clock when an answer arrives, since a suspended page can take a late answer before its timer
+ * runs. A superseded read also answers `undefined`, unreported; its caller ignores it.
  */
-async function readRunMemories(runId: string, superseded: AbortSignal): Promise<ReadOutcome> {
+async function readRunMemories(
+  runId: string,
+  superseded: AbortSignal,
+  startedAt: number,
+): Promise<ReadOutcome> {
   const deadline = new AbortController();
   const timer = setTimeout(() => {
     deadline.abort(new Error("run memories read deadline expired"));
@@ -377,6 +389,8 @@ async function readRunMemories(runId: string, superseded: AbortSignal): Promise<
       () => fetchCodingWorkbenchRunMemories(runId, { signal }),
       signal,
     );
+    if (Date.now() >= startedAt + RUN_MEMORIES_READ_DEADLINE_MS)
+      throw new Error("run memories read deadline expired");
     if (payload.session === "unpaired") return "unpaired";
     return {
       memories: payload.memories ?? [],

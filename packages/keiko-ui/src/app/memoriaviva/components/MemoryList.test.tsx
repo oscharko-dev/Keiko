@@ -310,6 +310,42 @@ describe("MemoryListContent — loading state", () => {
     expect(document.activeElement).toBe(row);
   });
 
+  it.each([["proposed"], ["superseded"]] as const)(
+    "withholds an expanded source quote of a %s row while another tab's change is checked (#4698)",
+    async (status) => {
+      const base = makeRecord({ body: "Held private preference", status });
+      const record = {
+        ...base,
+        sourceChatTitle: "Synthetic private chat",
+        provenance: { ...base.provenance, evidenceSpan: "Synthetic private quote" },
+      };
+      const reload = deferred<MemoryListResponse>();
+      const load = vi
+        .fn()
+        .mockResolvedValueOnce(makeListResponse([record]))
+        .mockReturnValueOnce(reload.promise);
+      const user = userEvent.setup();
+      renderDefaultList(load);
+      await user.click(await screen.findByRole("button", { name: /show what you said/iu }));
+      expect(screen.getByText("Synthetic private quote")).toBeVisible();
+      const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+      try {
+        otherTab.postMessage("invalidated");
+        await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+      } finally {
+        otherTab.close();
+      }
+      expect(screen.queryByText("Synthetic private quote")).not.toBeInTheDocument();
+      expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Synthetic private chat/u)).not.toBeInTheDocument();
+      // The row and its controls stay.
+      expect(screen.getAllByRole("button", { name: /delete/iu }).length).toBeGreaterThan(0);
+      await act(async () => reload.resolve(makeListResponse([record])));
+      expect(await screen.findByText(record.body)).toBeInTheDocument();
+      expect(screen.getByText("Synthetic private quote")).toBeInTheDocument();
+    },
+  );
+
   it("reloads the open list after forgetting in another surface and discards its older response", async () => {
     const forgotten = makeRecord({ body: "Forgotten from a different surface" });
     const retained = makeRecord({ id: makeMemoryId(2), body: "Still in the vault" });

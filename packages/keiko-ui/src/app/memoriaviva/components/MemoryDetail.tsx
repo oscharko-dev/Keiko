@@ -299,6 +299,16 @@ export function MemoryDetail({
   const [readingContent, setReadingContent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  // Counts invalidations from outside this view (another tab, a Memory setting, Delete all). A write
+  // that started under an older count is not the newest truth; the record is read again instead.
+  const viewEpochRef = useRef(0);
+  const viewEpoch = useCallback((): number => viewEpochRef.current, []);
+  const shownRecordRef = useRef<MemoryRecord | null>(null);
+  // The current reader, for a write result that a newer invalidation superseded.
+  const loadRef = useRef<(change?: "updated" | "edited") => Promise<void>>(() => Promise.resolve());
+  useEffect(() => {
+    shownRecordRef.current = record;
+  }, [record]);
   const savedSuccessor = useRef<string | undefined>(undefined);
   const removedIdRef = useRef<string | undefined>(undefined);
   // True after a destructive action (forget/delete) cleared the record — the
@@ -324,10 +334,18 @@ export function MemoryDetail({
   }, [id]);
 
   const handleRecordChange = useCallback(
-    (updated: MemoryRecord | null, liveCodingSessionKeeps?: LiveCodingSessionMemoryHold): void => {
+    (
+      updated: MemoryRecord | null,
+      liveCodingSessionKeeps?: LiveCodingSessionMemoryHold,
+      startedEpoch?: number,
+    ): void => {
       setLiveSessionKeeps(updated === null ? liveCodingSessionKeeps : undefined);
       if (updated === null) showRemovedRecord();
-      else if (removedIdRef.current !== id) {
+      else if (startedEpoch !== undefined && startedEpoch !== viewEpochRef.current) {
+        // Superseded by a newer invalidation: read again, the text hidden until the read succeeds.
+        if (updated.id === id) void loadRef.current("edited");
+        else setSuccessor({ original: requestedId, id: updated.id });
+      } else if (removedIdRef.current !== id) {
         // The saved record is the newest truth: a read that started before it (correctMemory
         // announces the edit of the old entry first) must not settle over it.
         requestSeqRef.current += 1;
@@ -393,6 +411,10 @@ export function MemoryDetail({
   );
 
   useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  useEffect(() => {
     if (savedSuccessor.current === id) savedSuccessor.current = undefined;
     else void load();
     return (): void => {
@@ -405,12 +427,15 @@ export function MemoryDetail({
       subscribeMemoryVaultViewChanges((change) => {
         // Another tab changed something: hide the text, keep the actions and any open dialog.
         if (change.kind === "changed-elsewhere") {
+          viewEpochRef.current += 1;
           void load("edited");
           return;
         }
         if (change.kind === "cleared" || change.kind === "invalidated") {
+          viewEpochRef.current += 1;
           if (change.ids.includes(id)) showRemovedRecord();
-          else void load();
+          // A shown record is verified again with its text hidden, so a failed read keeps it hidden.
+          else void load(shownRecordRef.current?.id === id ? "edited" : undefined);
           return;
         }
         if (!change.ids.includes(id)) return;
@@ -474,6 +499,7 @@ export function MemoryDetail({
             key={requestedId}
             record={record}
             onRecordChange={handleRecordChange}
+            viewEpoch={viewEpoch}
             contentPending={readingContent}
             textHidden={textHidden}
           />

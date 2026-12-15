@@ -14,6 +14,7 @@ import type {
   MemoryRecord,
   UserId,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { UNCONFIRMED_MEMORY_UPDATE_REASON } from "@oscharko-dev/keiko-contracts/memory";
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import { memorySourceSha256, renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
@@ -253,6 +254,22 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     const shown = memoryResultStillHeld(vault, memory);
     expect(shown.context.memories.map(({ memoryId }) => memoryId)).toEqual(["mem-m"]);
     expect(shown.context.text).toBe(memoryResult([entry("mem-m", body)]).context.text);
+  });
+
+  it("leaves out a pinned unconfirmed update once it is unpinned while the turn waits (#4698)", () => {
+    accepted("mem-a", FIRST);
+    vault.updateMemory(
+      "mem-a" as MemoryId,
+      { pinned: true, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON },
+      Date.now(),
+    );
+    accepted("mem-b", SECOND);
+    const memory = memoryResult([entry("mem-a", FIRST), entry("mem-b", SECOND)]);
+    const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    expect(attempt(request)).toBe(request.messages);
+    vault.updateMemory("mem-a" as MemoryId, { pinned: false }, Date.now());
+    expect(attempt(request)[1]?.content).not.toContain(FIRST);
+    expect(attempt(request)[1]?.content).toContain(SECOND);
   });
 
   it("removes the whole memory block, and its blank line, once no memory is left", () => {
