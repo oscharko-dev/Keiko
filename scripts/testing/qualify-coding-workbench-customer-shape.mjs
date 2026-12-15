@@ -60,11 +60,11 @@ import { resolveHostExecutable } from "../lib/host-executable.mjs";
 import { hostNpmInvocation } from "../lib/host-npm-invocation.mjs";
 import { platformRuntimePackages } from "../release-workspace-policy.mjs";
 import {
+  beforeLabRequestDeadline,
   openApiSession,
   selectLabCheckout,
-  stopUnfinishedRun,
 } from "./coding-workbench-lab/lab-common.mjs";
-import { startRun as startApiRun, watchRun } from "./coding-workbench-lab/wb-run.mjs";
+import { startRun as startApiRun, watchRunWithCleanup } from "./coding-workbench-lab/wb-run.mjs";
 
 const CSRF = { "X-Keiko-CSRF": "1" };
 const TURN_TIMEOUT_MS = 120_000;
@@ -842,38 +842,47 @@ function readJson(path) {
 }
 
 async function admitNpmRuntime(port, pairingSecret, repository, runtime) {
-  const session = await openApiSession(`http://127.0.0.1:${port}`, {
-    KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
-  });
+  const deadline = Date.now() + TURN_TIMEOUT_MS;
+  const session = await beforeLabRequestDeadline(deadline, (options) =>
+    openApiSession(
+      `http://127.0.0.1:${port}`,
+      {
+        KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: pairingSecret,
+      },
+      options,
+    ),
+  );
+  const request = (method, path, body, { timeoutMs = TURN_TIMEOUT_MS } = {}) =>
+    beforeLabRequestDeadline(Math.min(deadline, Date.now() + timeoutMs), (options) =>
+      session.request(method, path, body, options),
+    );
   const mode = "supervised-coding";
-  const ready = await session.request(
+  const ready = await request(
     "GET",
     `/api/coding-workbench/runtime/readiness?requestedMode=${mode}`,
   );
   assertNpmRuntimeReadiness(ready, runtime.opencodeVersion);
-  const activated = await session.request(
+  const activated = await request(
     "POST",
     "/api/gateway/readiness",
     { modelId: CUSTOMER_SHAPE_MODEL },
     { timeoutMs: 30_000 },
   );
   if (activated.status >= 300) throw new Error("the synthetic model did not activate");
-  const post = (path, body) => session.request("POST", path, body);
-  await selectLabCheckout(post, repository, "main");
-  const runId = await startApiRun(session, {
-    repository,
-    text: "Reply briefly without using a tool or changing any file.",
-    mode: { id: mode, label: "Supervised workspace" },
-    model: CUSTOMER_SHAPE_MODEL,
-  });
+  await selectLabCheckout((path, body) => request("POST", path, body), repository, "main");
+  const runId = await startApiRun(
+    { request },
+    {
+      repository,
+      text: "Reply briefly without using a tool or changing any file.",
+      mode: { id: mode, label: "Supervised workspace" },
+      model: CUSTOMER_SHAPE_MODEL,
+    },
+  );
   if (typeof runId !== "string" || runId.length === 0) {
     throw new Error("the installed runtime returned no run id");
   }
-  const snapshot = await watchRun(session, runId, {
-    approve: "none",
-    deadline: Date.now() + TURN_TIMEOUT_MS,
-  });
-  await stopUnfinishedRun(post, runId, snapshot);
+  const snapshot = await watchRunWithCleanup(session, runId, { approve: "none", deadline });
   if (snapshot?.state !== "succeeded") throw new Error("the installed runtime did not succeed");
   return runId;
 }

@@ -10,8 +10,10 @@ import { realpath } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import {
+  LabRequestDeadlineError,
   TERMINAL_STATES,
   approvalPolicyLine,
+  beforeLabRequestDeadline,
   describeSnapshot,
   exitCodeForState,
   formatTaskList,
@@ -27,6 +29,7 @@ import {
   runMain,
   stopUnfinishedRun,
   selectLabCheckout,
+  watchOrStop,
 } from "./lab-common.mjs";
 
 const USAGE = [
@@ -59,6 +62,7 @@ const OPTIONS = {
   "list-tasks": { type: "boolean" },
 };
 const POLL_MS = 3000;
+const STOP_TIMEOUT_MS = 15_000;
 // Key of the one notice a paused run gets; permission request ids never look like it.
 const PAUSED_NOTICE = "paused";
 
@@ -153,18 +157,41 @@ export async function watchRun(
   let last = "";
   let snapshot;
   const gates = { approve, decided: new Set(), announced: new Set() };
-  while (now() < deadline) {
-    const response = await session.request("GET", `/api/coding-workbench/runtime/runs/${runId}`);
-    snapshot = response.json.snapshot ?? response.json;
-    const line = describeSnapshot(snapshot);
-    if (line !== last) {
-      log(line);
-      last = line;
+  const bounded = {
+    request: (method, path, body) =>
+      beforeLabRequestDeadline(
+        deadline,
+        (options) => session.request(method, path, body, options),
+        now,
+      ),
+  };
+  try {
+    while (now() < deadline) {
+      const response = await bounded.request("GET", `/api/coding-workbench/runtime/runs/${runId}`);
+      snapshot = response.json.snapshot ?? response.json;
+      const line = describeSnapshot(snapshot);
+      if (line !== last) {
+        log(line);
+        last = line;
+      }
+      if (TERMINAL_STATES.includes(snapshot.state)) break;
+      await answerGates(bounded, runId, snapshot, gates);
+      await wait(Math.max(0, Math.min(POLL_MS, deadline - now())));
     }
-    if (TERMINAL_STATES.includes(snapshot.state)) break;
-    await answerGates(session, runId, snapshot, gates);
-    await wait(POLL_MS);
+  } catch (error) {
+    if (!(error instanceof LabRequestDeadlineError)) throw error;
   }
+  return snapshot;
+}
+
+/** A timed-out or failed watcher may still own a live run. Stop it with a fresh request budget. */
+export async function watchRunWithCleanup(session, runId, options) {
+  const post = (path, body) =>
+    beforeLabRequestDeadline(Date.now() + STOP_TIMEOUT_MS, (requestOptions) =>
+      session.request("POST", path, body, requestOptions),
+    );
+  const snapshot = await watchOrStop(() => watchRun(session, runId, options), post, runId);
+  await stopUnfinishedRun(post, runId, snapshot);
   return snapshot;
 }
 
@@ -188,8 +215,10 @@ export async function operateRun(session, { approve, repo, branch, task, model, 
   await selectCheckout(session, repo, branch);
   const repository = await realpath(repo);
   const runId = await startRun(session, { text: task.text, mode: task.mode, model, repository });
-  const snapshot = await watchRun(session, runId, { approve, deadline: Date.now() + timeoutMs });
-  await stopUnfinishedRun((path, body) => session.request("POST", path, body), runId, snapshot);
+  const snapshot = await watchRunWithCleanup(session, runId, {
+    approve,
+    deadline: Date.now() + timeoutMs,
+  });
   const summary = {
     state: snapshot?.state,
     failure: snapshot?.failure,

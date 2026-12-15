@@ -40,9 +40,16 @@ export const MODES = Object.freeze([
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const TASKS_FILE = new URL("./tasks.json", import.meta.url);
 const MIN_RUN_SUFFIX_LENGTH = 6;
+const MAX_LAB_REQUEST_TIMEOUT_MS = 2_147_483_647;
 
 /** A mistake in how the operator invoked a script: reported as usage, exit code 2. */
 export class UsageError extends Error {}
+
+export class LabRequestDeadlineError extends Error {
+  constructor() {
+    super("the Coding Workbench request deadline expired");
+  }
+}
 
 // Playwright's request errors embed their call log, request headers included (#4120).
 const SECRET_HEADER = /\b((?:set-)?cookie|(?:proxy-)?authorization)(\s*[:=]\s*)[^\r\n]*/giu;
@@ -404,7 +411,7 @@ export async function mintPairing(env = process.env) {
 }
 
 async function timedJsonResponse(baseUrl, path, init, timeoutMs) {
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_LAB_REQUEST_TIMEOUT_MS) {
     throw new UsageError("invalid-request-timeout");
   }
   const { gatewayFetch } = await importBuilt("keiko-model-gateway", "http.js");
@@ -447,14 +454,38 @@ export async function callJson(baseUrl, headers, method, path, body, { signal, t
   };
 }
 
+/** Bounds both the transport and the caller's wait, and refuses responses that arrive at expiry. */
+export async function beforeLabRequestDeadline(deadline, request, now = Date.now) {
+  if (deadline === Number.POSITIVE_INFINITY) return request({});
+  const timeoutMs = Math.min(MAX_LAB_REQUEST_TIMEOUT_MS, Math.ceil(deadline - now()));
+  const error = new LabRequestDeadlineError();
+  if (!(timeoutMs > 0)) throw error;
+  const controller = new globalThis.AbortController();
+  let timer;
+  const expiry = new Promise((_, reject) => {
+    timer = globalThis.setTimeout(() => {
+      reject(error);
+      controller.abort(error);
+    }, timeoutMs);
+  });
+  try {
+    const result = await Promise.race([request({ signal: controller.signal, timeoutMs }), expiry]);
+    if (now() >= deadline) throw error;
+    return result;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 /** Pairs an app session; request options accept cancellation and an explicit whole-request deadline. */
-export async function openApiSession(baseUrl, env = process.env) {
+export async function openApiSession(baseUrl, env = process.env, { signal } = {}) {
   const { attestation } = await mintPairing(env);
   const cookies = await importBuilt("keiko-server", "coding-app-session/sessionCookie.js");
   const paired = await globalThis.fetch(`${baseUrl}/api/coding-workbench/app-session/pair`, {
     method: "POST",
     headers: CSRF_HEADERS,
     body: JSON.stringify(attestation),
+    ...(signal === undefined ? {} : { signal }),
   });
   const prefix = `${cookies.APP_SESSION_COOKIE_NAME}=`;
   const cookie = paired.headers
