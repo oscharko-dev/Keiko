@@ -257,7 +257,8 @@ async function seedRetiredLocalRun(
     execFileSync("git", ["branch", "topic"], { cwd: root });
     initial.store.createProject(root);
   }
-  const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId, options);
+  const admission = options.retryAdmission === true ? retainedRetryAdmission(roots[0]) : {};
+  const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId, admission);
   if (options.retainHistory === true) seedLegacyRemovalHistory(initial, roots[0]);
   await initial.dispose?.();
   return workspaceId;
@@ -285,7 +286,7 @@ function seedRetiredLocalSnapshot(
   initial: UiHandlerDeps,
   root: string,
   retainWorkspaceId: boolean,
-  options: RetiredLocalRunOptions,
+  admission: Partial<ReturnType<typeof retainedRetryAdmission>>,
 ): string | undefined {
   const view = initial.workbenchSelection?.(4);
   const bound = view?.workspaceLifecycle?.selectLocal?.({
@@ -301,7 +302,7 @@ function seedRetiredLocalSnapshot(
     ...binding,
     taskDigest: createHash("sha256").update(bound.instance.taskId).digest("hex"),
     ...(retainWorkspaceId ? { workspaceId } : {}),
-    ...(options.retryAdmission === true ? retainedRetryAdmission(root) : {}),
+    ...admission,
   });
   return retainWorkspaceId ? workspaceId : undefined;
 }

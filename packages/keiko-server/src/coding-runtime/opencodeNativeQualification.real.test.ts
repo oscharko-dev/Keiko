@@ -5469,7 +5469,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
         (await client.sessions()).some((session) => session.id === successor.turn.sessionId),
       ).toBe(true);
       const wakes = new CodingScheduledWakes({
-        store: () => store,
+        store: (): RetainedSessionStore => store,
         runtimeVersion: successor.context.runtimeVersion,
         activityLog: successor.context.activityLog,
         host: wakeHost(run, successor),

@@ -132,7 +132,7 @@ function unconnectedMcpFixture(): NonNullable<ProductionOpenCodeBackendInput["mc
     connect: () => Promise.reject(new Error("Unexpected MCP connection in backend fixture")),
     generation: () => generation.signal,
     serve: () => Promise.reject(new Error("Unexpected MCP request in backend fixture")),
-    close: () => {
+    close: (): Promise<void> => {
       generation.abort();
       return Promise.resolve();
     },

@@ -43,7 +43,11 @@ import {
   createCodingSessionContinuity,
   type CodingSessionContinuity,
 } from "./codingSessionContinuity.js";
-import { retainedSessionKey, type RetainedSessionStore } from "./opencodeSessionRetention.js";
+import {
+  retainedSessionKey,
+  type RetainedSessionStore,
+  type RetainedWakePredecessor,
+} from "./opencodeSessionRetention.js";
 import { CodingRunMemoryLedger } from "./codingRuntimeProjectMemory.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import { createInMemoryRuntimeCapabilityStore } from "./runtimeCapabilityStore.js";
@@ -1524,7 +1528,7 @@ async function startBridgeFixture(
   readonly runtime: OpenCodeRuntimeComposition;
   readonly preparation: OpenCodeLifecyclePrepareRequest;
   readonly stateBaseRoot: string;
-  stop(): Promise<void>;
+  readonly stop: () => Promise<void>;
 }> {
   const runId = fixtureRunId(control);
   const root = tempDir("keiko-opencode-tool-bridge-");
@@ -13723,7 +13727,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
             memoryProvenance: { memories: [], complete: true },
             ...(input.purpose === "schedule-wake"
               ? {
-                  fenceWakePredecessor: () => {
+                  fenceWakePredecessor: (): RetainedWakePredecessor => {
                     calls.wakePredecessor.push("fenced");
                     return {
                       scheduleModes: { aut_wake: "governed-assist" },

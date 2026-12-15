@@ -674,26 +674,28 @@ class Store {
           renameSync(aside, entry);
           rewriteWakeManifest(entry, expected, "restore");
         },
-        discard: (): void => discardWakePredecessor(aside, expected.directory),
+        discard: (): void => {
+          discardWakePredecessor(aside, expected.directory);
+        },
       };
     };
   }
 
   private retireWakePredecessor(entry: string, expected: WakePredecessorEvidence): string {
-    let attemptedWrite = false;
+    const retirement = { writeStarted: false };
     try {
-      rewriteWakeManifest(entry, expected, "retire", () => {
-        attemptedWrite = true;
-      });
+      rewriteWakeManifest(entry, expected, "retire", retirement);
       return this.moveAside(entry);
     } catch (error) {
-      if (!attemptedWrite) throw error;
+      if (!retirement.writeStarted) throw error;
       // The scheduler has not been released. Recover only the same directory and manifest;
       // an unreadable or displaced predecessor stays retired.
       try {
         rewriteWakeManifest(entry, expected, "rollback");
       } catch (restoreError) {
-        throw new AggregateError([error, restoreError], "retained-wake-predecessor-changed");
+        throw new AggregateError([error, restoreError], "retained-wake-predecessor-changed", {
+          cause: restoreError,
+        });
       }
       throw error;
     }
@@ -1103,7 +1105,7 @@ function rewriteWakeManifest(
   entry: string,
   expected: WakePredecessorEvidence,
   action: "retire" | "restore" | "rollback",
-  onWrite?: () => void,
+  retirement?: { writeStarted: boolean },
 ): void {
   assertWakeDirectory(entry, expected.directory);
   const path = join(entry, MANIFEST_FILE);
@@ -1120,7 +1122,7 @@ function rewriteWakeManifest(
     if (!actual.equals(before)) throw new Error("retained-wake-manifest-changed");
     assertWakeDirectory(entry, expected.directory);
     assertWakeManifestFile(lstatSync(path, { bigint: true }), expected);
-    onWrite?.();
+    if (retirement !== undefined) retirement.writeStarted = true;
     if (writeSync(fd, after, 0, 1, 0) !== 1) throw new Error("retained-wake-manifest-short-write");
     // Make retirement durable on the existing inode before relying on a directory rename.
     fsyncSync(fd);
