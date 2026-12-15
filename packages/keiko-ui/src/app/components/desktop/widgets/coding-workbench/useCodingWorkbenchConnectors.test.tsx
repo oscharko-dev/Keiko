@@ -245,10 +245,41 @@ describe("the Jira Pod the person picks for the next run", () => {
     act(() => result.current.menu.onJiraAdministrationChange?.(true));
     expect(result.current.connectorScopes).toBeUndefined();
     act(() => result.current.menu.onOpen?.());
-    await waitFor(() => expect(result.current.menu.failed).toBe(false));
+    await waitFor(() => expect(result.current.menu.podsLoading).toBe(false));
     act(() => result.current.menu.onJiraAdministrationChange?.(true));
     expect(result.current.jiraPodId).toBe(READY_POD);
     expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+  });
+
+  it("admits neither stale picks nor stale grants after Retry begins, and still allows clearing", async () => {
+    const choices = [pod(READY_POD, "Acme Jira"), pod(OTHER_POD, "Other Jira")];
+    const list = vi.fn(() => Promise.resolve(choices));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(2));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    const previous = result.current.menu;
+    let confirm!: (pods: AtlassianConnectorMetadata[]) => void;
+    list.mockReturnValueOnce(
+      new Promise((resolve) => {
+        confirm = resolve;
+      }),
+    );
+    act(() => {
+      previous.onRetryPods?.();
+      previous.onPodChange(OTHER_POD);
+      previous.onJiraAdministrationChange?.(true);
+    });
+
+    expect(result.current.menu.podsLoading).toBe(true);
+    expect(result.current.jiraPodId).toBe(READY_POD);
+    expect(result.current.connectorScopes).toBeUndefined();
+    act(() => result.current.menu.onPodChange(null));
+    expect(result.current.jiraPodId).toBeUndefined();
+
+    await act(async () => confirm(choices));
+    expect(result.current.menu.podsLoading).toBe(false);
+    act(() => result.current.menu.onPodChange(OTHER_POD));
+    expect(result.current.jiraPodId).toBe(OTHER_POD);
   });
 
   it("drops a pick that a list read without failure no longer names", async () => {

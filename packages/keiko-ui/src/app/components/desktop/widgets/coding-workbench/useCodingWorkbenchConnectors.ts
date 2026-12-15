@@ -100,8 +100,8 @@ function useJiraRunSelection(list: typeof listAtlassianConnectors): {
   readonly catalog: ReturnType<typeof usePodChoices>;
   readonly jiraPodId: string | undefined;
   readonly jiraAdministrationEnabled: boolean;
-  readonly setAdministrationPodId: (podId: string | undefined) => void;
-  readonly setPicked: (podId: string | undefined) => void;
+  readonly onJiraAdministrationChange: (enabled: boolean) => void;
+  readonly onPodChange: (podId: string | null) => boolean;
 } {
   const catalog = usePodChoices(list, true);
   const [jiraPodId, setPicked] = useHeldPick(catalog);
@@ -109,22 +109,23 @@ function useJiraRunSelection(list: typeof listAtlassianConnectors): {
     catalog,
     jiraPodId,
   );
-  return { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked };
-}
-
-/** Switching the grant off always goes; switching it on follows the one pick rule (#4698). */
-function administrationChange(
-  list: PodList,
-  jiraPodId: string | undefined,
-  setAdministrationPodId: (podId: string | undefined) => void,
-): (enabled: boolean) => void {
-  return (enabled) => {
-    if (!enabled || admitsNewPick(list, jiraPodId ?? null))
-      setAdministrationPodId(enabled ? jiraPodId : undefined);
+  return {
+    catalog,
+    jiraPodId,
+    jiraAdministrationEnabled,
+    onJiraAdministrationChange: (enabled): void => {
+      if (!enabled || (jiraPodId !== undefined && catalog.admitPick(jiraPodId)))
+        setAdministrationPodId(enabled ? jiraPodId : undefined);
+    },
+    onPodChange: (podId): boolean => {
+      if (!catalog.admitPick(podId)) return false;
+      setAdministrationPodId(undefined);
+      setPicked(podId ?? undefined);
+      return true;
+    },
   };
 }
 
-/** What the composer's connector menu shows and changes; the window owns the selection. */
 export type CodingWorkbenchConnectors = Pick<
   ConnectorsMenuProps,
   | "servers"
@@ -145,10 +146,11 @@ export type CodingWorkbenchConnectors = Pick<
   | "podsFailed"
   | "onRetryPods"
   | "onServersChange"
-  | "onPodChange"
   | "onOpen"
   | "podsUnsupported"
->;
+> & {
+  readonly onPodChange: (podId: string | null) => boolean;
+};
 
 interface WorkbenchConnectorSelection {
   readonly menu: CodingWorkbenchConnectors;
@@ -178,6 +180,7 @@ export function withPodTools(
       github: undefined,
       knowledge: undefined,
       jiraAdministrationEnabled: false,
+      onPodChange: () => false,
       podsUnsupported: podTools === false,
     },
     jiraPodId: undefined,
@@ -219,7 +222,7 @@ export function useCodingWorkbenchConnectors(
   mcpSelectionPolicy: CodingWorkbenchMcpSelectionPolicy = "implicit",
 ): WorkbenchConnectorSelection {
   const servers = useMcpServerChoices();
-  const { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked } =
+  const { catalog, jiraPodId, jiraAdministrationEnabled, onJiraAdministrationChange, onPodChange } =
     useJiraRunSelection(list);
   const github = useGitHubRunSelection();
   const knowledge = useCodingWorkbenchKnowledgePods();
@@ -235,7 +238,7 @@ export function useCodingWorkbenchConnectors(
       github: github.menu,
       knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
       jiraAdministrationEnabled,
-      onJiraAdministrationChange: administrationChange(catalog, jiraPodId, setAdministrationPodId),
+      onJiraAdministrationChange,
       loading: servers.loading,
       // The selection is local to this window: nothing is saved, so no save alert; each list that
       // did not load says so in its own section (#4698 review).
@@ -246,11 +249,7 @@ export function useCodingWorkbenchConnectors(
       podsFailed: catalog.failed,
       onRetryPods: catalog.reload,
       onServersChange: mcp.update,
-      onPodChange: (podId): void => {
-        if (!admitsNewPick(catalog, podId)) return;
-        setAdministrationPodId(undefined);
-        setPicked(podId ?? undefined);
-      },
+      onPodChange,
       onOpen: (): void => {
         for (const source of [servers, catalog, github, knowledge]) source.reload();
       },

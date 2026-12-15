@@ -9,7 +9,7 @@ import type { McpServerChoice } from "./useMcpServerChoices";
 import type { PodChoice } from "./useJiraPodChoices";
 import { jiraFailureKey } from "./jiraFailureText";
 import { useFocusFallback } from "./useFocusFallback";
-import { admitsNewPick } from "./podPickAdmission";
+import { admitsJiraPick, type JiraPodSnapshot } from "./podPickAdmission";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -319,6 +319,7 @@ interface PodSwitchesProps {
   readonly emptyLabel: string;
   readonly failedLabel: string;
   readonly repairHint: string;
+  readonly canPick?: (pod: PodChoice | undefined) => boolean;
   readonly onChange: (id: string | null) => void;
   readonly onRetry?: (() => void) | undefined;
 }
@@ -335,6 +336,11 @@ function PodSwitches(props: PodSwitchesProps): ReactNode {
   const t = useTranslate();
   const focus = useFocusFallback();
   const rows = podRows(props);
+  const checking = props.canPick !== undefined && props.loading;
+  const confirmed = props.canPick === undefined || (!checking && props.failed !== true);
+  const admits =
+    props.canPick ??
+    ((pod: PodChoice | undefined): boolean => props.failed !== true && pod?.ready === true);
   return (
     <div ref={focus.ref} className={styles.cmpRows}>
       {props.failed === true ? (
@@ -346,15 +352,18 @@ function PodSwitches(props: PodSwitchesProps): ReactNode {
       {rows.map((row) => {
         const bound = row.id === props.boundPodId;
         const pod = "ready" in row ? row : undefined;
+        const tone = pod?.ready === true ? "connected" : "attention";
+        const canPick = admits(pod);
         return (
           <SwitchRow
             key={row.id}
             label={pod?.name ?? props.unavailableLabel}
             checked={bound}
-            disabled={props.busy || (!bound && (props.failed === true || pod?.ready !== true))}
-            tone={pod?.ready === true ? "connected" : "attention"}
-            hint={podRowHint(pod, props, t)}
+            disabled={props.busy || (!bound && !canPick)}
+            tone={confirmed ? tone : undefined}
+            hint={checking ? t("chat.connectors.checking") : podRowHint(pod, props, t)}
             onToggle={(on, from) => {
+              if (on && !canPick) return;
               if (!on) focus.leaving(from);
               props.onChange(on ? row.id : null);
             }}
@@ -396,8 +405,13 @@ function CatalogFailure({
   );
 }
 
+function jiraSnapshot(props: PodSectionProps): JiraPodSnapshot {
+  return { pods: props.pods, loading: props.podsLoading, failed: props.podsFailed };
+}
+
 function PodSection(props: PodSectionProps): ReactNode {
   const t = useTranslate();
+  const snapshot = jiraSnapshot(props);
   return (
     <section className={styles.cmpSection} aria-label={t("chat.connectors.jira")}>
       <SectionHeader
@@ -415,6 +429,7 @@ function PodSection(props: PodSectionProps): ReactNode {
         emptyLabel={t("chat.connectors.noPods")}
         failedLabel={t("chat.connectors.jiraLoadFailed")}
         repairHint={t("chat.jira.verifyRequired")}
+        canPick={(pod) => pod !== undefined && admitsJiraPick(snapshot, pod.id)}
         onChange={props.onPodChange}
         onRetry={props.onRetryPods}
       />
@@ -637,11 +652,10 @@ function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   // A stored grant is always shown as stored and stays revocable, whatever the Jira list says about
   // the Pod right now (#4698 review): a Pod its custody re-verifies is briefly not ready, and the
   // grant applies again once it is. A read list that shows the Pod not ready adds that state as a
-  // hint. Switching it on follows the one pick rule (`admitsNewPick`) on a list that is not loading.
+  // hint. Switching it on requires the same confirmed snapshot as a new Jira Pod pick.
   const granted = props.jiraAdministrationEnabled === true;
   const waiting = granted && grantWaits(ready, props);
-  const canSwitchOn =
-    !props.podsLoading && admitsNewPick({ failed: props.podsFailed, pods: props.pods }, boundPodId);
+  const canSwitchOn = admitsJiraPick(jiraSnapshot(props), boundPodId);
   return (
     <>
       <SwitchRow

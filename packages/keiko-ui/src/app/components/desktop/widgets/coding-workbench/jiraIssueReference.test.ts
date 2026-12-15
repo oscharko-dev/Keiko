@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PodChoice } from "../../useJiraPodChoices";
-import { jiraIssueSuggestion } from "./jiraIssueReference";
+import { jiraIssueSuggestion as suggestFromCatalog } from "./jiraIssueReference";
 
 const acme: PodChoice = {
   id: "pod-acme",
@@ -21,7 +21,24 @@ const offline: PodChoice = {
   baseUrl: "https://off.test",
 };
 
+function jiraIssueSuggestion(
+  draft: string,
+  pods: Parameters<typeof suggestFromCatalog>[1]["pods"],
+  boundPodId: string | undefined,
+): ReturnType<typeof suggestFromCatalog> {
+  return suggestFromCatalog(draft, { pods, loading: false, failed: false }, boundPodId);
+}
+
 describe("jiraIssueSuggestion", () => {
+  it.each([
+    { loading: true, failed: false },
+    { loading: false, failed: true },
+  ])("offers no choice from unconfirmed Jira rows", (state) => {
+    expect(
+      suggestFromCatalog("Fix Jira APP-12", { pods: [acme], ...state }, undefined),
+    ).toBeUndefined();
+  });
+
   it("names the Pod whose site a pasted issue link belongs to", () => {
     expect(
       jiraIssueSuggestion("Fix https://ctx.test/jira/browse/PAY-42 please", [acme, ctx], undefined),

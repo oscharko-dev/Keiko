@@ -1,3 +1,4 @@
+import { admitsJiraPick, type JiraPodSnapshot } from "../../podPickAdmission";
 import type { PodChoice } from "../../useJiraPodChoices";
 
 /** A Jira issue the task names, and the ready Jira Pod that can read it. */
@@ -127,7 +128,7 @@ function soleSiteKey(text: string, pods: readonly PodChoice[]): JiraIssueSuggest
  */
 export function jiraIssueSuggestion(
   draft: string,
-  pods: readonly PodChoice[],
+  catalog: JiraPodSnapshot & { readonly pods: readonly PodChoice[] },
   boundPodId: string | undefined,
 ): JiraIssueSuggestion | undefined {
   if (boundPodId !== undefined) return undefined;
@@ -136,6 +137,9 @@ export function jiraIssueSuggestion(
   const text = draft.slice(0, ISSUE_SCAN_MAX_CHARS);
   const link = firstIssueLink(text);
   // A link names its site; one on a site no Pod reads names none, and no bare key overrides it.
+  const { pods } = catalog;
   const identified = link === undefined ? soleSiteKey(text, pods) : linkSuggestion(link, pods);
-  return identified?.pod.ready === true ? identified : undefined;
+  return identified !== undefined && admitsJiraPick(catalog, identified.pod.id)
+    ? identified
+    : undefined;
 }

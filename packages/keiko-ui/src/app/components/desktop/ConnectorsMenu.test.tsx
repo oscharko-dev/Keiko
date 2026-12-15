@@ -786,6 +786,30 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(onRetryPods).toHaveBeenCalledOnce();
   });
 
+  it("allows only clearing a Jira pick while Retry still shows the last ready rows", async () => {
+    const user = userEvent.setup();
+    const onPodChange = vi.fn();
+    const choices = {
+      pods: [
+        { id: "pod-one", name: "Lab Jira", ready: true },
+        { id: "pod-three", name: "Ops Jira", ready: true },
+      ],
+      boundPodId: "pod-one",
+      onPodChange,
+    };
+    const { rerender } = render(<ConnectorsMenu {...props({ ...choices, podsLoading: true })} />);
+    const section = within(await openMenu(user)).getByRole("region", { name: "Jira Pods" });
+    const newPick = within(section).getByRole("switch", { name: /Ops Jira/ });
+    expect(newPick).toBeDisabled();
+    await user.click(within(section).getByRole("switch", { name: /Lab Jira/ }));
+    expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
+
+    rerender(<ConnectorsMenu {...props(choices)} />);
+    expect(newPick).toBeEnabled();
+    await user.click(newPick);
+    expect(onPodChange).toHaveBeenLastCalledWith("pod-three");
+  });
+
   it("shows a held administration grant switched on while the list loads, and lets it be cleared", async () => {
     const user = userEvent.setup();
     const onJiraAdministrationChange = vi.fn();

@@ -2801,13 +2801,22 @@ function WorkbenchColumns(
             suggestion={
               runIsActive
                 ? undefined
-                : jiraIssueSuggestion(taskIntent, connectors.menu.pods, connectors.jiraPodId)
+                : jiraIssueSuggestion(
+                    taskIntent,
+                    {
+                      pods: connectors.menu.pods,
+                      loading: connectors.menu.podsLoading,
+                      failed: connectors.menu.podsFailed,
+                    },
+                    connectors.jiraPodId,
+                  )
             }
             locked={configurationLocked}
-            onChoose={(podId): void => {
-              connectors.menu.onPodChange(podId);
+            onChoose={(podId): boolean => {
+              if (!connectors.menu.onPodChange(podId)) return false;
               // The chosen suggestion leaves; the person writes on in the composer.
               composerHandle.current?.focus();
+              return true;
             }}
           />
           <CodexSubscriptionAuthCard state={state} actions={actions} />
