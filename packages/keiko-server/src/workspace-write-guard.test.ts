@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { UiHandlerDeps } from "./deps.js";
 import type {
@@ -356,6 +357,36 @@ describe("the workspace write guard on every Workbench", () => {
       code: "RUN_ACTIVE",
     });
     expect(deps.writes).toEqual([]);
+  });
+
+  it.each([
+    [{ cause: "run-executing" }, "run-executing"],
+    [{ cause: "run-starting" }, "run-starting"],
+    [{ cause: "runtime-slot-held", undoWindowOpen: true }, "retained-undo"],
+    [{ cause: "runtime-slot-held", undoWindowClosing: true }, "retained-undo"],
+    [{ cause: "recovery-unacknowledged" }, "recovery-unacknowledged"],
+  ] as const)("keeps the write denial and reports the %j hold", async (block, reason) => {
+    const { deps } = compose({});
+    const activityLog = createBufferedServerLogSink();
+    Object.assign(deps, {
+      activityLog,
+      workbenchWorkspaceHold: () => ({ ...block, runId: "run-1" }),
+    });
+    await expect(
+      deps.workspaceReconciliation?.reconcile(undefined, "corr-hold"),
+    ).rejects.toMatchObject({
+      code: "RUN_ACTIVE",
+      status: 409,
+      reason,
+    });
+    expect(deps.writes).toEqual([]);
+    const refusal = activityLog.events.find(
+      (event) => event.op === "coding-runtime.workspace-selection.refused",
+    );
+    expect(refusal).toMatchObject({
+      correlationId: "corr-hold",
+      extra: { blockedBy: block.cause, runId: "run-1" },
+    });
   });
 
   it("lets a provision and a reconciliation pass through when no run uses the workspace", async () => {

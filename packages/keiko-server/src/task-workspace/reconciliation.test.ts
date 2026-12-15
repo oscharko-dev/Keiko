@@ -32,6 +32,7 @@ import type {
   WorkspaceReconciliationReport,
 } from "@oscharko-dev/keiko-contracts";
 import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
+import type { WorkspaceRunHoldReason } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { runMigrations } from "../store/schema.js";
 import { buildWorkspaceInstanceStoreOverDatabase, type WorkspaceInstanceStore } from "./store.js";
 import {
@@ -41,7 +42,7 @@ import {
 } from "./active-store.js";
 import { createWorkspaceProvisioningService } from "./provisioning.js";
 import { createWorkspaceReconciliationService } from "./reconciliation.js";
-import { TaskWorkspaceError } from "./errors.js";
+import { TaskWorkspaceError, WorkspaceRunHoldError } from "./errors.js";
 import type { WorkspaceProvisioningService, WorkspaceReconciliationService } from "./types.js";
 import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
 
@@ -422,10 +423,11 @@ describe("restart restoration (AC1)", () => {
   describe("a pointer onto a workspace a live run holds", () => {
     function runHolds(
       workspaceId: string,
+      reason: WorkspaceRunHoldReason = "run-executing",
     ): (write: { readonly kind: string; readonly workspaceId?: string }) => void {
       return (write) => {
         if (write.workspaceId === workspaceId) {
-          throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+          throw new WorkspaceRunHoldError(reason);
         }
       };
     }
@@ -462,6 +464,53 @@ describe("restart restoration (AC1)", () => {
       });
       expect(pointerStore.get()?.workspaceId).toBe(instance.workspaceId);
     });
+
+    it("keeps a legacy write refusal blocked without treating it as proof of a live owner", async () => {
+      const instance = await boundTask("t-unclassified-hold");
+      const before = store.getById(instance.workspaceId);
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "unclassified-hold",
+        undefined,
+        () => {
+          throw new TaskWorkspaceError("RUN_ACTIVE", "Synthetic blocked workspace.");
+        },
+      );
+      expect(entryFor(report, instance.workspaceId)).toMatchObject({
+        status: "locked",
+        runHold: "runtime-slot-held",
+        repairable: false,
+        operatorActionRequired: false,
+      });
+      expect(report.activeRestoration).toMatchObject({ kind: "recovery-required" });
+      expect(store.getById(instance.workspaceId)).toEqual(before);
+    });
+
+    it.each([
+      ["run-starting", "locked", false],
+      ["retained-undo", "locked", false],
+      ["recovery-unacknowledged", "recovery-required", true],
+    ] as const)(
+      "projects the %s hold without changing the workspace row",
+      async (reason, status, operatorActionRequired) => {
+        const instance = await boundTask("t-typed-hold");
+        const before = store.getById(instance.workspaceId);
+        const report = await reconciliation().reconcile(
+          repoRoot,
+          "typed-workspace-hold",
+          undefined,
+          runHolds(instance.workspaceId, reason),
+        );
+        expect(entryFor(report, instance.workspaceId)).toMatchObject({
+          status,
+          runHold: reason,
+          operatorActionRequired,
+          repairable: false,
+        });
+        expect(report.activeRestoration).toMatchObject({ kind: "recovery-required" });
+        expect(store.getById(instance.workspaceId)).toEqual(before);
+      },
+    );
 
     it("verifies the binding again once the run has settled (reload after the run)", async () => {
       const instance = await boundTask("t-settled");
@@ -663,7 +712,7 @@ describe("external change surfaced as explicit recoverable state (AC2)", () => {
     const activityLog = createBufferedServerLogSink();
     const admit = vi.fn((write: { readonly kind: string; readonly workspaceId?: string }) => {
       if (write.workspaceId === used.workspaceId) {
-        throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+        throw new WorkspaceRunHoldError("run-executing");
       }
     });
     const report = await reconciliation(activityLog).reconcile(

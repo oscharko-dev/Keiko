@@ -14301,7 +14301,7 @@ describe("post-completion undo window", () => {
     readonly log: ReturnType<typeof captureActivityLog>;
     readonly hold: ReturnType<typeof vi.fn>;
     readonly revert: ReturnType<typeof vi.fn>;
-    readonly commitRevert: ReturnType<typeof vi.fn>;
+    readonly commitRevert: ReturnType<typeof vi.fn<() => Promise<"committed">>>;
     readonly finish: (outcome: "succeeded" | "failed") => void;
   }
 
@@ -14714,6 +14714,34 @@ describe("post-completion undo window", () => {
       stopped: true,
     });
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toBeUndefined();
+  });
+
+  it("holds the workspace until the Undo owner finishes the staged write", async () => {
+    const run = heldRun();
+    run.f.manager.health.mockReturnValue({ status: "stopped" });
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    const entered = deferred<undefined>();
+    const committed = deferred<"committed">();
+    run.commitRevert.mockImplementation(() => {
+      entered.resolve(undefined);
+      return committed.promise;
+    });
+    const selection = run.f.orchestrator.prepareWorkspaceSelection();
+    try {
+      await entered.promise;
+      expect(run.f.orchestrator.workspaceSelectionBlock()).toMatchObject({
+        cause: "runtime-slot-held",
+        runId: "run-1",
+        undoWindowClosing: true,
+      });
+    } finally {
+      committed.resolve("committed");
+      await selection;
+    }
+    expect(await selection).toBe(true);
+    expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
   });
 
   it("stops the runtime as before when the settled turn changed nothing", async () => {

@@ -688,6 +688,55 @@ describe("entry derivation", () => {
     expect(built.operatorActionRequired).toBe(false);
     expect(validateWorkspaceReconciliationEntry(built).ok).toBe(true);
   });
+
+  it.each([
+    ["run-executing", "run-owned", "restored", false],
+    ["run-starting", "locked", "recovery-required", false],
+    ["retained-undo", "locked", "recovery-required", false],
+    ["runtime-slot-held", "locked", "recovery-required", false],
+    ["recovery-unacknowledged", "recovery-required", "recovery-required", true],
+  ] as const)(
+    "projects the %s hold from the live observation",
+    (reason, status, restoration, operatorActionRequired) => {
+      const current = entry({});
+      const report = deriveReconciliationEntry({
+        ...current,
+        heldObservation: { reason, outcome: classifyWorkspaceReconciliation(healthyFacts()) },
+      });
+      expect(report).toMatchObject({
+        status,
+        runHold: reason,
+        repairable: false,
+        operatorActionRequired,
+      });
+      expect(resolveActiveRestoration(current.workspaceId, [report])).toMatchObject({
+        kind: restoration,
+      });
+      expect(validateWorkspaceReconciliationEntry(report).ok).toBe(true);
+      expect(
+        validateWorkspaceReconciliationEntry({ ...report, runHold: "unregistered-hold" }).ok,
+      ).toBe(false);
+    },
+  );
+
+  it.each([
+    [{ worktreeDirExists: false }, "missing"],
+    [{ gitPointerPresent: false }, "stale-pointer"],
+    [{ taskBranchPresent: false }, "drifted"],
+  ] as const)("keeps observed binding damage ahead of a live actor's hold", (facts, status) => {
+    const current = entry({});
+    const report = deriveReconciliationEntry({
+      ...current,
+      heldObservation: {
+        reason: "run-executing",
+        outcome: classifyWorkspaceReconciliation(healthyFacts(facts)),
+      },
+    });
+    expect(report).toMatchObject({ status, runHold: "run-executing", repairable: false });
+    expect(resolveActiveRestoration(current.workspaceId, [report])).toMatchObject({
+      kind: "recovery-required",
+    });
+  });
 });
 
 describe("resolveActiveRestoration", () => {

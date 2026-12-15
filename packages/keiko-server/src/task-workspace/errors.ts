@@ -44,7 +44,10 @@ export type TaskWorkspaceErrorCode =
   | "REPOSITORY_UNREACHABLE";
 
 import { CodedHttpError, httpStatusFor } from "@oscharko-dev/keiko-contracts/runtime/http-error";
-import type { WorkspaceFailureClass } from "@oscharko-dev/keiko-contracts";
+import type {
+  WorkspaceFailureClass,
+  WorkspaceRunHoldReason,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 
 // The content-free outcome recorded in lifecycle evidence. `blocked` = a precondition/safety/conflict
 // gate rejected the request before or instead of mutating; `failed` = a mutation was attempted and
@@ -187,6 +190,13 @@ export class TaskWorkspaceError extends CodedHttpError {
   // taxonomy. Route mappers surface it in the error body so the BFF/UI can branch on a stable signal.
   public get failureClass(): WorkspaceFailureClass {
     return classifyTaskWorkspaceError(this.code);
+  }
+}
+
+/** Internal proof for reporting a held workspace while retaining the public RUN_ACTIVE refusal. */
+export class WorkspaceRunHoldError extends TaskWorkspaceError {
+  public constructor(public readonly reason: WorkspaceRunHoldReason) {
+    super("RUN_ACTIVE", "A coding run is still using this workspace.");
   }
 }
 

@@ -545,6 +545,12 @@ order in `mutex.ts`) and never call back into `reconcile()`.
 
 **D4 — Active-workspace restoration on startup is conservative.**
 
+When a live pass cannot write a row because Coding holds the workspace, its report includes the
+closed `runHold` reason without changing the persisted instance. Only the exact admitted actor
+can establish `run-owned`. A reservation or retained Undo remains a write hold, and a durable
+unacknowledged run requires operator action in the Workbench. A missing or broken binding takes
+precedence over every hold, including when a live advisory lock also protects the row.
+
 Conservative means: classify first, restore only if clean. The reconciliation
 service does not auto-promote `recovery-required` → `active`. It does not
 automatically recreate a missing worktree. It does not automatically resolve

@@ -956,6 +956,8 @@ export interface WorkspaceSelectionBlock {
    * still write to its workspace, so another Workbench must not move that workspace or checkout.
    */
   readonly undoWindowOpen?: true;
+  /** The window no longer accepts Undo but its owner may still commit a staged revert. */
+  readonly undoWindowClosing?: true;
 }
 
 /**
@@ -2680,6 +2682,8 @@ export class CodingRuntimeOrchestrator {
   private readonly operations: CodingRuntimeOperationCoordinator;
   // #3904 AC3: the succeeded run whose runtime is held so its newest turn can still be undone.
   private readonly undoWindow: CodingRuntimeUndoWindow;
+  // The held runtime must keep its exact actor through terminal publication and opening Undo.
+  private undoSettlementRunId: string | undefined;
   private readonly projection: CodingRuntimeOrchestratorState;
   private readonly now: () => Date;
   private readonly newRunId: () => string;
@@ -3212,12 +3216,15 @@ export class CodingRuntimeOrchestrator {
       if (current.recoveryAcknowledgedAt === undefined)
         return { cause: "recovery-unacknowledged", runId: current.runId };
     }
+    const undoRunId = this.undoWindow.heldRunId();
+    if (undoRunId !== undefined)
+      return { cause: "runtime-slot-held", runId: undoRunId, undoWindowOpen: true };
+    const closingUndoRunId = this.undoSettlementRunId ?? this.undoWindow.endingRunId();
+    if (closingUndoRunId !== undefined)
+      return { cause: "runtime-slot-held", runId: closingUndoRunId, undoWindowClosing: true };
     const health = this.deps.manager.health();
     if (health.status === "stopped") return undefined;
-    const runId = health.activeRunId;
-    return this.undoWindow.heldRunId() === runId
-      ? { cause: "runtime-slot-held", runId, undoWindowOpen: true }
-      : { cause: "runtime-slot-held", runId };
+    return { cause: "runtime-slot-held", runId: health.activeRunId };
   }
   snapshot(): PublicSnapshot {
     const active = this.current();
@@ -4620,10 +4627,18 @@ export class CodingRuntimeOrchestrator {
     if (verificationFailure !== undefined)
       this.recordVerificationNotEvidenced(runId, verificationFailure.gap);
     const ended = await this.endForSettlement(runId, truthfulOutcome);
-    const live = this.current();
-    if (live?.runId === runId)
-      this.settleStoppedTask(live, truthfulOutcome, ended.stopped, cause, verificationFailure);
-    if (ended.held) await this.openOrReleaseUndoWindow(runId);
+    if (ended.held) this.undoSettlementRunId = runId;
+    try {
+      const live = this.current();
+      if (live?.runId === runId)
+        this.settleStoppedTask(live, truthfulOutcome, ended.stopped, cause, verificationFailure);
+      if (ended.held) await this.openOrReleaseUndoWindow(runId);
+    } finally {
+      if (ended.held) {
+        this.undoSettlementRunId = undefined;
+        this.retireSettledController(runId);
+      }
+    }
   }
 
   /**
@@ -7350,7 +7365,9 @@ export class CodingRuntimeOrchestrator {
     if (
       this.settledRunId !== runId ||
       this.startup?.runId === runId ||
+      this.undoSettlementRunId === runId ||
       this.undoWindow.heldRunId() === runId ||
+      this.undoWindow.endingRunId() === runId ||
       this.description?.jobs.hasLiveDispatch(runId) === true
     )
       return;
