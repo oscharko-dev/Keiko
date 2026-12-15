@@ -1331,8 +1331,10 @@ write cannot confirm Keiko's hold or a release, it records `refused` with
 `wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
 keeps it ineligible after an interruption. After a confirmed release or an unconfirmed handoff,
 the fenced copy stays through settlement and successor publication. The store removes it once a
-published successor verifies or the usual retention rules remove it. If successor retention
-fails, its existing closed refusal or failure outcome describes that attempt.
+durably published successor verifies and identifies that exact fence through its confirmed handoff,
+or the usual retention rules remove it. If successor retention fails, its existing closed refusal
+or failure outcome describes that attempt. A failed durability check counts the pending deletion as
+blocked while the store continues to prune other entries.
 Lines of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
 

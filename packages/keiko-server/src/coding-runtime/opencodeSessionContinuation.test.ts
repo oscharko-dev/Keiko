@@ -1472,8 +1472,10 @@ describe("retaining a settled run", () => {
 
       expect(lines(fixture.h)).toMatchObject([{ action: "retain", outcome: "retained" }]);
       const reopened = createRetainedSessionStore({ root: fixture.storeRoot });
-      expect(reopened.prune().entryCount).toBe(1);
-      expect(readdirSync(fixture.storeRoot)).toEqual([retainedSessionKey(TASK)]);
+      const entryCount = process.platform === "win32" ? 2 : 1;
+      expect(reopened.prune().entryCount).toBe(entryCount);
+      expect(readdirSync(fixture.storeRoot)).toHaveLength(entryCount);
+      expect(reopened.listTaskIds()).toEqual([TASK]);
       expect(reopened.readEntry(TASK, (_, manifest) => manifest.retainedByRunId)).toBe(RUN);
     },
   );

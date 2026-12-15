@@ -277,7 +277,8 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       const tree = this.backend.spawnOwnedTree(request, preflight.sandbox);
       return this.recordOwnedTree(request, tree, preflight.sandbox);
     } catch (error) {
-      return this.spawnFailure(request, error);
+      recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
+      return { ok: false, failureCode: "spawn-failed" };
     } finally {
       this.spawning = false;
     }
@@ -295,7 +296,8 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       const tree = await spawnAsync(request, preflight.sandbox, admission);
       return this.recordOwnedTree(request, tree, preflight.sandbox);
     } catch (error) {
-      return this.spawnFailure(request, error);
+      recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
+      return { ok: false, failureCode: "spawn-failed" };
     } finally {
       this.spawning = false;
     }
@@ -324,15 +326,6 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
     this.ownedRunIds.set(tree, request.runId);
     this.ownedTreeBindingIds.set(tree, request.treeBindingId);
     return { ok: true, tree, sandboxAttestation: sandbox.attestation };
-  }
-
-  private spawnFailure(
-    request: RuntimeSupervisorLaunchRequest,
-    error: unknown,
-  ): RuntimeSupervisorSpawnResult {
-    // The closed code is all the caller gets. Only the error class and Keiko frames are logged.
-    recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
-    return { ok: false, failureCode: "spawn-failed" };
   }
 
   private recordTreeRefusal(errorKind: "validation-failed" | "conflict"): void {

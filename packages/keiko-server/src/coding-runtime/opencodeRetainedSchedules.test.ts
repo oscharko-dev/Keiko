@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import {
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -59,6 +60,7 @@ const VERSION = OPENCODE_PINNED_VERSION;
 const NOW = 1_800_000_000_000;
 const WORKSPACE_KEY = createHash("sha256").update("workspace").digest("hex");
 const TASK = "task-1";
+const directorySyncAvailable = process.platform !== "win32";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -345,46 +347,168 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     if (otherName === undefined) throw new Error("Missing unrelated fenced predecessor");
 
     expect(retain(f, copy.path, "autonomous-delivery", predecessor)).toMatchObject({ ok: true });
-    expect(f.store.prune().entryCount).toBe(2);
-    expect(f.store.prune().entryCount).toBe(2);
-    expect(existsSync(hidden)).toBe(false);
+    const entryCount = directorySyncAvailable ? 2 : 3;
+    expect(f.store.prune().entryCount).toBe(entryCount);
+    expect(f.store.prune().entryCount).toBe(entryCount);
+    expect(existsSync(hidden)).toBe(!directorySyncAvailable);
     expect(existsSync(join(root, otherName, "opencode.db"))).toBe(true);
     expect(f.store.listTaskIds()).toEqual([TASK]);
   });
 
-  it("keeps proof through an ordinary successor edit and prunes the exact fence after restart", async () => {
+  it.skipIf(process.platform === "win32").each([
+    [1, "database"],
+    [2, "manifest"],
+    [3, "canonical directory"],
+    [4, "retention root"],
+  ] as const)(
+    "keeps the original when fsync %s fails at the successor's %s",
+    async (callToFail) => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+      const wake = wakeCopy(f);
+      const predecessor = wake.fence();
+      const fence = hiddenPredecessor(root);
+      const original = readFileSync(join(fence, "opencode.db"));
+      const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+      let calls = 0;
+      const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd): void => {
+        calls += 1;
+        if (calls === callToFail)
+          throw Object.assign(new Error("test fsync failure"), { code: "EIO" });
+        actual.fsyncSync(fd);
+      });
+      try {
+        expect(retain(f, wake.path, "governed-assist", predecessor)).toMatchObject({
+          ok: true,
+          entryCount: 2,
+          blockedCount: 1,
+        });
+        expect(calls).toBe(callToFail);
+        expect(readFileSync(join(fence, "opencode.db"))).toEqual(original);
+        expect(f.store.listTaskIds()).toEqual([TASK]);
+      } finally {
+        sync.mockRestore();
+      }
+
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune().entryCount).toBe(1);
+      expect(existsSync(fence)).toBe(false);
+    },
+  );
+
+  it.skipIf(!directorySyncAvailable)(
+    "publishes a different task while the older successor cannot be synced",
+    () => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+      const wake = wakeCopy(f);
+      const predecessor = wake.fence();
+      const fence = hiddenPredecessor(root);
+      const original = readFileSync(join(fence, "opencode.db"));
+      const other = "task-unrelated";
+      const fresh = f.source([schedule("aut_new")]);
+      const sync = vi.spyOn(fs, "fsyncSync").mockImplementation(() => {
+        throw Object.assign(new Error("test durability failure"), { code: "EIO" });
+      });
+      try {
+        expect(retain(f, wake.path, "governed-assist", predecessor)).toMatchObject({
+          ok: true,
+          entryCount: 2,
+          blockedCount: 1,
+        });
+        expect(retain(f, fresh, "governed-assist", undefined, other)).toMatchObject({
+          ok: true,
+          entryCount: 3,
+          blockedCount: 1,
+        });
+        expect(readFileSync(join(fence, "opencode.db"))).toEqual(original);
+        expect([...f.store.listTaskIds()].sort()).toEqual([TASK, other].sort());
+        expect(listRetainedSchedules(f.store, other, VERSION)?.schedules).toMatchObject([
+          { id: "aut_new", consentMode: "governed-assist" },
+        ]);
+      } finally {
+        sync.mockRestore();
+      }
+
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune()).toMatchObject({ entryCount: 2, blocked: 0 });
+      expect(existsSync(fence)).toBe(false);
+    },
+  );
+
+  it("leaves a fence to the normal limits when directory durability is unavailable", async () => {
     const f = fixture();
     const root = join(f.root, "retained");
     expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
     const wake = wakeCopy(f);
     const predecessor = wake.fence();
     const fence = hiddenPredecessor(root);
+    f.clock.value += 1;
+
     const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
-    const remove = vi.spyOn(fs, "rmSync").mockImplementation((path, options): void => {
-      if (path === fence) throw new Error("test interruption after publication");
-      actual.rmSync(path, options);
+    const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd): void => {
+      if (fstatSync(fd).isDirectory())
+        throw Object.assign(new Error("test unsupported directory sync"), { code: "EINVAL" });
+      actual.fsyncSync(fd);
     });
     try {
-      expect(() => retain(f, wake.path, "governed-assist", predecessor)).toThrow(
-        "test interruption after publication",
-      );
-      expect(
-        f.store.editEntry(TASK, (database) =>
-          database.prepare("UPDATE automation SET status = 'paused'").run(),
-        ),
-      ).toMatchObject({ ok: true });
+      expect(retain(f, wake.path, "governed-assist", predecessor)).toMatchObject({
+        ok: true,
+        entryCount: 2,
+      });
       expect(existsSync(fence)).toBe(true);
     } finally {
-      remove.mockRestore();
+      sync.mockRestore();
     }
 
-    const restarted = createRetainedSessionStore({ root, now: () => NOW });
-    expect(restarted.prune().entryCount).toBe(1);
+    const expired = createRetainedSessionStore({
+      root,
+      now: () => NOW + 2,
+      limits: { maxAgeMs: 1 },
+    });
+    expect(expired.prune()).toMatchObject({ expired: 1, entryCount: 1 });
     expect(existsSync(fence)).toBe(false);
-    expect(listRetainedSchedules(restarted, TASK, VERSION)?.schedules).toMatchObject([
-      { id: "aut_a", status: "paused" },
-    ]);
+    expect(expired.listTaskIds()).toEqual([TASK]);
   });
+
+  it.skipIf(!directorySyncAvailable)(
+    "keeps proof through an ordinary successor edit and prunes the exact fence after restart",
+    async () => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+      const wake = wakeCopy(f);
+      const predecessor = wake.fence();
+      const fence = hiddenPredecessor(root);
+      const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+      const remove = vi.spyOn(fs, "rmSync").mockImplementation((path, options): void => {
+        if (path === fence) throw new Error("test interruption after publication");
+        actual.rmSync(path, options);
+      });
+      try {
+        expect(() => retain(f, wake.path, "governed-assist", predecessor)).toThrow(
+          "test interruption after publication",
+        );
+        expect(
+          f.store.editEntry(TASK, (database) =>
+            database.prepare("UPDATE automation SET status = 'paused'").run(),
+          ),
+        ).toMatchObject({ ok: true });
+        expect(existsSync(fence)).toBe(true);
+      } finally {
+        remove.mockRestore();
+      }
+
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune().entryCount).toBe(1);
+      expect(existsSync(fence)).toBe(false);
+      expect(listRetainedSchedules(restarted, TASK, VERSION)?.schedules).toMatchObject([
+        { id: "aut_a", status: "paused" },
+      ]);
+    },
+  );
 
   it("makes an interrupted handoff ineligible after reopening and pruning", () => {
     const f = fixture();
@@ -439,7 +563,7 @@ describe("fencing a scheduled wake's exact predecessor", () => {
       expect(reopened.store.prune().entryCount).toBe(2);
       expect(retain(reopened, next.path, "governed-assist", predecessor).ok).toBe(true);
       const restarted = createRetainedSessionStore({ root, now: () => NOW });
-      expect(restarted.prune().entryCount).toBe(2);
+      expect(restarted.prune().entryCount).toBe(directorySyncAvailable ? 2 : 3);
       expect(readFileSync(join(retainedFence, "opencode.db"))).toEqual(database);
       expect(listRetainedSchedules(restarted, TASK, VERSION)?.schedules).toMatchObject([
         { id: "aut_next", consentMode: "governed-assist" },

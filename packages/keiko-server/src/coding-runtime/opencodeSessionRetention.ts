@@ -1,4 +1,9 @@
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import {
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "../diagnostics-log.js";
 import { processServerLogSinkFor } from "../process-log-sink.js";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -37,6 +42,13 @@ import {
   protectWindowsOwnerPrivateFile,
   windowsOwnerPrivateVerdict,
 } from "@oscharko-dev/keiko-security/windows-owner-private";
+import {
+  openSafeArtifactFile,
+  SafeArtifactFileError,
+  syncSafeArtifactDirectory,
+  verifySafeArtifactFileDescriptor,
+  type OpenSafeArtifactFileOptions,
+} from "@oscharko-dev/keiko-security/fs-hardening";
 
 import { NATIVE_SESSION_ANCESTRY_MAX_DEPTH } from "./opencodeNativeSessionTree.js";
 import {
@@ -295,7 +307,7 @@ export interface PruneResult {
   readonly orphaned: number;
   readonly invalid: number;
   readonly quota: number;
-  /** Entries left in place because a process holds them open; the next pruning retries them. */
+  /** Entries left in place because removal or successor durability failed; pruning retries them. */
   readonly blocked: number;
   readonly entryCount: number;
 }
@@ -637,8 +649,12 @@ class Store {
       const kept = this.pruneEntry(name, taskKey, isLiveTask, counts);
       if (kept !== undefined) entries.push(kept);
     }
-    const remaining = this.evictOverQuota(entries, counts);
-    return { ...counts, entryCount: remaining + counts.blocked };
+    this.evictOverQuota(entries, counts);
+    return {
+      ...counts,
+      blocked: counts.blocked + entries.filter((entry) => entry.durabilityBlocked).length,
+      entryCount: entries.length + counts.blocked,
+    };
   }
 
   // The steps of a retain, in the order that makes a refusal cost nothing: the compacted copy is
@@ -920,8 +936,17 @@ class Store {
     const { manifest, fence } = this.pruningFacts(path, canonical);
     const verdict = this.pruneVerdict(taskKey, manifest, isLiveTask);
     if (verdict === "kept" && manifest !== undefined) {
-      if (canonical || fence === undefined || !this.hasFencedSuccessor(taskKey, fence)) {
-        return { path, bytes: manifest.databaseBytes, retainedAtMs: manifest.retainedAtMs };
+      const successor =
+        canonical || fence === undefined
+          ? "unverified"
+          : this.fencedSuccessorVerdict(taskKey, path, fence);
+      if (successor !== "durable") {
+        return {
+          path,
+          bytes: manifest.databaseBytes,
+          retainedAtMs: manifest.retainedAtMs,
+          durabilityBlocked: successor === "blocked",
+        };
       }
     }
     if (!removeUnlessHeld(path)) counts.blocked += 1;
@@ -943,17 +968,38 @@ class Store {
     return fence === undefined ? {} : { manifest: fence, fence };
   }
 
-  private hasFencedSuccessor(taskKey: string, fence: WakeFenceReceipt): boolean {
-    const entry = join(this.root, taskKey);
-    const manifest = this.readManifest(entry);
-    const database = join(entry, DATABASE_FILE);
-    return (
-      manifest?.taskId === fence.taskId &&
-      manifest.sessionId === fence.sessionId &&
-      manifest.wakeFenceSha256 === fence.sha256 &&
-      fileSize(database, "retained") === manifest.databaseBytes &&
-      this.verifiedDatabase(database, manifest)
-    );
+  private fencedSuccessorVerdict(
+    taskKey: string,
+    path: string,
+    fence: WakeFenceReceipt,
+  ): "durable" | "unverified" | "blocked" {
+    // Node cannot sync Windows directories. Keep the fence under the ordinary retention limits.
+    if (process.platform === "win32") return "unverified";
+    let correlationId: string = UNKNOWN_CORRELATION_ID;
+    try {
+      const entry = join(this.root, taskKey);
+      const manifest = this.readManifest(entry);
+      if (!manifestContinuesFence(manifest, fence)) return "unverified";
+      correlationId = manifest.retainedByRunId ?? UNKNOWN_CORRELATION_ID;
+      if (!durableWakeSuccessor(this.root, entry, manifest)) return "unverified";
+      return fencedWakePruningFacts(path, this.limits.maxManifestBytes)?.sha256 === fence.sha256
+        ? "durable"
+        : "unverified";
+    } catch (error) {
+      // The retain that triggered this prune may belong to a different task. Keep this failure
+      // with its fence and include it once in the existing body-free blocked count.
+      emitServerDiagnostic(
+        undefined,
+        serverDiagnosticFromError({
+          correlationId,
+          operation: "coding-runtime.session-continuity",
+          source: "opencode-session-retention.fence-durability",
+          error,
+          redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+        }),
+      );
+      return "blocked";
+    }
   }
 
   private pruneVerdict(
@@ -969,7 +1015,7 @@ class Store {
   private evictOverQuota(
     entries: PrunableEntry[],
     counts: { quota: number; blocked: number },
-  ): number {
+  ): void {
     entries.sort((a, b) => a.retainedAtMs - b.retainedAtMs);
     let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
     while (
@@ -982,7 +1028,6 @@ class Store {
       if (removeUnlessHeld(oldest.path)) counts.quota += 1;
       else counts.blocked += 1;
     }
-    return entries.length;
   }
 }
 
@@ -1003,6 +1048,7 @@ interface PrunableEntry {
   readonly path: string;
   readonly bytes: number;
   readonly retainedAtMs: number;
+  readonly durabilityBlocked: boolean;
 }
 
 type CheckoutInput = Parameters<RetainedSessionStore["checkout"]>[0];
@@ -1086,6 +1132,17 @@ function wakeReceiptFor({
   return receipt?.taskId === binding.taskId && receipt.sessionId === sessionId
     ? receipt
     : undefined;
+}
+
+function manifestContinuesFence(
+  manifest: RetainedSessionManifest | undefined,
+  fence: WakeFenceReceipt,
+): manifest is RetainedSessionManifest {
+  return (
+    manifest?.taskId === fence.taskId &&
+    manifest.sessionId === fence.sessionId &&
+    manifest.wakeFenceSha256 === fence.sha256
+  );
 }
 
 function manifestOf(
@@ -1405,23 +1462,113 @@ function isAbsentPath(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
+function durableWakeSuccessor(
+  root: string,
+  entry: string,
+  manifest: RetainedSessionManifest,
+): boolean {
+  const rootIdentity = lstatSync(root, { bigint: true });
+  const entryIdentity = lstatSync(entry, { bigint: true });
+  const options = {
+    artifactClass: "manifest",
+    trustedRoot: root,
+    mode: "read-write-existing",
+  } as const;
+  const database = join(entry, DATABASE_FILE);
+  const manifestPath = join(entry, MANIFEST_FILE);
+  return withDurabilityFile(database, options, (databaseFd) =>
+    withDurabilityFile(manifestPath, options, (manifestFd) => {
+      const databaseBefore = fstatSync(databaseFd, { bigint: true });
+      const manifestBefore = fstatSync(manifestFd, { bigint: true });
+      if (!openedSuccessorMatches(databaseFd, manifestFd, manifest)) return false;
+      syncWakeFiles(databaseFd, manifestFd);
+      if (syncSafeArtifactDirectory(entry, options) !== "verified") return false;
+      if (syncSafeArtifactDirectory(root, options) !== "verified") return false;
+      verifySafeArtifactFileDescriptor(databaseFd, database, options);
+      verifySafeArtifactFileDescriptor(manifestFd, manifestPath, options);
+      assertWakeDirectory(entry, entryIdentity);
+      assertWakeDirectory(root, rootIdentity);
+      return (
+        sameDurabilityState(databaseFd, databaseBefore) &&
+        sameDurabilityState(manifestFd, manifestBefore)
+      );
+    }),
+  );
+}
+
+function sameDurabilityState(descriptor: number, before: BigIntStats): boolean {
+  const after = fstatSync(descriptor, { bigint: true });
+  return (
+    after.size === before.size &&
+    after.mtimeNs === before.mtimeNs &&
+    after.ctimeNs === before.ctimeNs
+  );
+}
+
+function withDurabilityFile<Value>(
+  path: string,
+  options: OpenSafeArtifactFileOptions,
+  use: (descriptor: number) => Value,
+): Value {
+  const descriptor = openSafeArtifactFile(path, options);
+  try {
+    return use(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function openedSuccessorMatches(
+  databaseFd: number,
+  manifestFd: number,
+  manifest: RetainedSessionManifest,
+): boolean {
+  const expected = Buffer.from(JSON.stringify(manifest));
+  const opened = Buffer.alloc(expected.length);
+  if (
+    fstatSync(databaseFd).size !== manifest.databaseBytes ||
+    fstatSync(manifestFd).size !== expected.length ||
+    readSync(manifestFd, opened, 0, opened.length, 0) !== expected.length ||
+    !opened.equals(expected)
+  )
+    return false;
+  const hashed = hashOpenedFile(databaseFd, manifest.databaseBytes);
+  return hashed.bytes === manifest.databaseBytes && hashed.sha256 === manifest.databaseSha256;
+}
+
+function syncWakeFiles(databaseFd: number, manifestFd: number): void {
+  try {
+    fsyncSync(databaseFd);
+    fsyncSync(manifestFd);
+  } catch {
+    throw new SafeArtifactFileError("manifest", "durability-failed");
+  }
+}
+
 function hashFile(path: string): { readonly sha256: string; readonly bytes: number } {
-  const hash = createHash("sha256");
   const fd = openSync(path, "r");
   try {
     if (!fstatSync(fd).isFile()) throw new Error("retained-file-invalid");
-    const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
-    let bytes = 0;
-    for (;;) {
-      const read = readSync(fd, chunk, 0, chunk.length, null);
-      if (read === 0) break;
-      hash.update(chunk.subarray(0, read));
-      bytes += read;
-    }
-    return { sha256: hash.digest("hex"), bytes };
+    return hashOpenedFile(fd);
   } finally {
     closeSync(fd);
   }
+}
+
+function hashOpenedFile(
+  descriptor: number,
+  limit = Number.POSITIVE_INFINITY,
+): { readonly sha256: string; readonly bytes: number } {
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+  let bytes = 0;
+  while (bytes < limit) {
+    const read = readSync(descriptor, chunk, 0, Math.min(chunk.length, limit - bytes), bytes);
+    if (read === 0) break;
+    hash.update(chunk.subarray(0, read));
+    bytes += read;
+  }
+  return { sha256: hash.digest("hex"), bytes };
 }
 
 /**

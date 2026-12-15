@@ -516,11 +516,11 @@ function verifiedCopy(
   try {
     return verifiedHelperExecutionCopy(helperPath, pin, { correlationId });
   } catch (error) {
-    return refuseVerifiedCopy(error, correlationId);
+    throw verifiedCopyRefusal(error, correlationId);
   }
 }
 
-function refuseVerifiedCopy(error: unknown, correlationId: string | undefined): never {
+function verifiedCopyRefusal(error: unknown, correlationId: string | undefined): CommandDeniedError {
   emitServerDiagnostic(
     undefined,
     serverDiagnosticFromError({
@@ -531,7 +531,7 @@ function refuseVerifiedCopy(error: unknown, correlationId: string | undefined): 
       redact: () => "The Windows step supervisor could not be verified against its pin.",
     }),
   );
-  throw new CommandDeniedError(
+  return new CommandDeniedError(
     `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}the Windows step supervisor could not be verified against its pin`,
     "keiko-runtime-supervisor.exe",
   );
@@ -596,7 +596,7 @@ async function prepareStepSupervisorCopy(
     copy = await prepareVerifiedHelperExecutionCopy(helperPath, pin, { correlationId, signal });
   } catch (error) {
     if (signal.aborted) throw error;
-    return refuseVerifiedCopy(error, correlationId);
+    throw verifiedCopyRefusal(error, correlationId);
   }
   let removal: Promise<void> | undefined;
   const discard = (): Promise<void> => (removal ??= discardCopy(copy, correlationId));

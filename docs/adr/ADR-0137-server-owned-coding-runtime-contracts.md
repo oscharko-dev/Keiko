@@ -3488,17 +3488,21 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       exception (`blockedWakeMayRetry`): the wake still starts nothing and keeps the entry, but it
       counts as a missed start (`start-failed`), so the backoff and the three-miss pause apply.
       A wake that stops before attempting the lease handoff leaves the retained predecessor intact
-      even when its private copy reached readiness. A refused first dispatch counts as a missed
-      start. Only an accepted first dispatch reports `started` and makes the scheduler track the
+      even when its private copy reached readiness. Stop closes dispatch admission before its first
+      asynchronous shutdown step. A refused first dispatch counts as a missed start. Only an
+      accepted first dispatch reports `started` and makes the scheduler track the
       exact run's settlement and retention. Once SQLite has prepared the release, the wake syncs an
       ineligible marker into the exact predecessor's existing manifest and moves that entry aside
       before writing the lease. The marker keeps the entry ineligible if the directory move is
       rolled back after an interruption. A zero-row write restores the predecessor only after
       verifying that Keiko still held the lease. A confirmed release or an unconfirmed handoff keeps
       the predecessor fenced against resumption and automatic wakes. The store keeps that copy
-      through settlement and successor publication, including when retention fails. It prunes the
-      predecessor once an audited successor publishes with the prior schedule consent and its
-      database verifies. The store's existing age, quota and orphan pruning still applies.
+      through settlement and successor publication, including when retention fails. A successor
+      must carry the confirmed handoff proof for that exact predecessor and native session. The
+      store prunes that predecessor after the audited successor publishes with the prior schedule
+      consent, its database verifies, and the store confirms durable publication. A fresh session for
+      the same task may publish independently. When durable publication cannot be confirmed, the
+      store's existing age, quota and orphan pruning still applies to the fenced copy.
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or
