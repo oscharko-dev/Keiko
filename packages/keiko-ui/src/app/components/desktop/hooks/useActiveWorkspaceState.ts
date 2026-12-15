@@ -14,7 +14,7 @@
 // and commits that read, whether or not a newer click superseded it. The surface therefore ends on
 // the server's pointer, never on the click order (#3381 review).
 
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type {
   WorkspaceBinding,
   WorkspaceInstance,
@@ -259,6 +259,16 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   return "Task workspace action failed.";
 }
 
+interface WorkspaceOperationScope {
+  readonly workbenchSlot: number;
+  readonly redemptions: number;
+  operationSeq: number;
+  mutationSeq: number;
+  inFlightMutations: number;
+  switchTail: Promise<boolean> | null;
+  verifiedWorkspaceId: string | null;
+}
+
 /**
  * The active workspace of one Coding Workbench slot. The shell holds slot 0, the workspace every
  * other surface follows; each further Coding Workbench window holds its own (owner decision
@@ -269,21 +279,34 @@ export function useActiveWorkspaceState(
 ): ActiveWorkspaceApi {
   const [state, dispatch] = useReducer(reducer, INITIAL);
   const t = useTranslate();
-  const operationSeqRef = useRef(0);
-  const mutationSeqRef = useRef(0);
-  const switchTail = useRef<Promise<boolean> | null>(null);
-  // How many mutations have reached the server and not yet answered. Zero at the moment one
-  // answers means that mutation is the last applied request of the burst — the one whose effect
-  // the server ends on, and therefore the one that owns the authoritative re-read.
-  const inFlightMutationsRef = useRef(0);
-  // The workspace identity whose restore verification this session holds — NOT a per-session "has
-  // verified once" flag. Restore-time verification exists for the case where a pointer is claimed
-  // without runtime start authority (release-audit F-09b), and `switchTo` routes through the same
-  // `reload`, so a session-wide latch would let every workspace activated after the first claim its
-  // binding unverified (`setActiveTaskWorkspace` does not reconcile). Keying on the identity keeps
-  // repeated reloads of the SAME workspace off the heavy git/filesystem pass (#2841 review) while
-  // every newly activated binding is verified before a surface claims it.
-  const verifiedWorkspaceIdRef = useRef<string | null>(null);
+  const redemptions = useCodingAppSessionRedemptions();
+  // One committed slot and pairing own their counters, switch queue and restore verification.
+  const scope = useMemo<WorkspaceOperationScope>(
+    () => ({
+      workbenchSlot,
+      redemptions,
+      operationSeq: 0,
+      mutationSeq: 0,
+      inFlightMutations: 0,
+      switchTail: null,
+      verifiedWorkspaceId: null,
+    }),
+    [redemptions, workbenchSlot],
+  );
+  const currentScope = useRef<WorkspaceOperationScope | null>(scope);
+  useLayoutEffect(() => {
+    currentScope.current = scope;
+    return (): void => {
+      currentScope.current = null;
+      scope.verifiedWorkspaceId = null;
+      scope.operationSeq += 1;
+    };
+  }, [scope]);
+  const ownsScope = useCallback((): boolean => currentScope.current === scope, [scope]);
+  const ownsOperation = useCallback(
+    (operationSeq: number): boolean => ownsScope() && scope.operationSeq === operationSeq,
+    [ownsScope, scope],
+  );
 
   // Re-reads the active binding plus the inventory, committing both in one settle. An inventory
   // failure never hides the active binding — the list degrades to empty (and leaves a diagnostic).
@@ -298,66 +321,72 @@ export function useActiveWorkspaceState(
       // actually granted is cached: a rejected or failed verification leaves nothing held and the next
       // load re-verifies whatever is active (fail closed). Switching away and back therefore verifies
       // again — the earlier workspace may have drifted while another one was bound.
-      const readActive = async (): Promise<ActiveWorkspaceView | null> => {
-        const verifiedWorkspaceId = verifiedWorkspaceIdRef.current;
-        verifiedWorkspaceIdRef.current = null;
-        const restored = await restoreVerifiedActiveTaskWorkspace({
-          verifiedWorkspaceId,
-          workbenchSlot,
-        });
-        verifiedWorkspaceIdRef.current = restored.verified
-          ? (restored.view?.instance.workspaceId ?? null)
-          : null;
-        return restored.view;
+      const verifiedWorkspaceId = scope.verifiedWorkspaceId;
+      scope.verifiedWorkspaceId = null;
+      const restored = await restoreVerifiedActiveTaskWorkspace({
+        verifiedWorkspaceId,
+        workbenchSlot: scope.workbenchSlot,
+      });
+      const ownsRestore = (): boolean => {
+        if (ownsOperation(operationSeq)) return true;
+        if (restored.verified) {
+          reportClientDiagnostic("Superseded active workspace verification discarded.", {
+            correlationId: newClientCorrelationId(),
+          });
+        }
+        return false;
       };
-      const active = await readActive();
-      // A superseded operation stops here: its inventory would be discarded anyway.
-      if (operationSeqRef.current !== operationSeq) return;
+      if (!ownsRestore()) return;
       // The inventory is EVERY managed workspace, not the selected folder's: the active pointer is
       // global, so a switch may target any repository, and a workspace paused in one repository
       // must stay resumable from this panel whatever folder is selected. Scoping the list to the
       // folder left the panel saying "no managed task workspaces yet" right under a bound or
       // just-paused workspace whenever the two differed (observed live, 2026-09-03).
       const inventory = await readInventory();
-      if (operationSeqRef.current !== operationSeq) return;
+      if (!ownsRestore()) return;
+      scope.verifiedWorkspaceId = restored.verified
+        ? (restored.view?.instance.workspaceId ?? null)
+        : null;
       dispatch({
         kind: mode,
         instances: inventory.instances,
         inventoryUnavailable: inventory.unavailable,
-        active,
+        active: restored.view,
       });
     },
-    [workbenchSlot],
+    [ownsOperation, scope],
   );
 
   const refresh = useCallback(async (): Promise<boolean> => {
-    const operationSeq = (operationSeqRef.current += 1);
+    if (!ownsScope()) return false;
+    const operationSeq = (scope.operationSeq += 1);
     dispatch({ kind: "load-start" });
     try {
       await reload(operationSeq, "settle");
-      return operationSeqRef.current === operationSeq;
+      return ownsOperation(operationSeq);
     } catch (error) {
-      if (operationSeqRef.current !== operationSeq) return false;
+      if (!ownsOperation(operationSeq)) return false;
       dispatch(failure("read-failed", error, t));
       return false;
     }
-  }, [reload, t]);
+  }, [ownsOperation, ownsScope, reload, scope, t]);
 
   // The post-mutation read, committed under its own operation sequence so a newer operation still
   // wins the state. A read that fails after an APPLIED mutation surfaces as the error without
   // denying that the mutation happened.
   const commitServerTruth = useCallback(
     async (mode: ReloadMode): Promise<void> => {
-      const operationSeq = (operationSeqRef.current += 1);
+      if (!ownsScope()) return;
+      const operationSeq = (scope.operationSeq += 1);
       try {
         await reload(operationSeq, mode);
       } catch (error) {
-        if (operationSeqRef.current === operationSeq) {
+        if (ownsOperation(operationSeq)) {
           dispatch(failure("read-failed", error, t));
         }
       }
     },
-    [reload, t],
+    [ownsOperation, ownsScope, reload, scope, t],
   );
 
   // Shared mutation envelope: guard with `switching`, run the wire call, then reload + commit
@@ -384,53 +413,55 @@ export function useActiveWorkspaceState(
         return false;
       }
       if (latest) dispatch(failure("read-failed", error, t));
-      if (latest || inFlightMutationsRef.current === 0) await commitServerTruth("reconcile");
+      if (latest || scope.inFlightMutations === 0) await commitServerTruth("reconcile");
       return false;
     },
-    [commitServerTruth, t],
+    [commitServerTruth, scope, t],
   );
 
   const mutate = useCallback(
     async (action: () => Promise<unknown>): Promise<boolean> => {
-      const mutationSeq = (mutationSeqRef.current += 1);
-      const operationSeq = (operationSeqRef.current += 1);
-      inFlightMutationsRef.current += 1;
+      if (!ownsScope()) return false;
+      const mutationSeq = (scope.mutationSeq += 1);
+      const operationSeq = (scope.operationSeq += 1);
+      scope.inFlightMutations += 1;
       dispatch({ kind: "mutate-start" });
       const outcome = await runMutation(action);
-      inFlightMutationsRef.current -= 1;
+      scope.inFlightMutations -= 1;
+      if (!ownsScope()) return outcome.ok;
       if (!outcome.ok) {
-        const latest =
-          mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq;
+        const latest = scope.mutationSeq === mutationSeq && ownsOperation(operationSeq);
         return settleFailedMutation(outcome.error, latest);
       }
-      // `mutationSeqRef` orders the CLIENT's commits; it cannot un-apply a request the server is
+      // The mutation sequence orders the CLIENT's commits; it cannot un-apply a request the server is
       // already executing. Two switches in flight settle in whatever order the server answers, so
       // the newest CLICK is not necessarily the newest server pointer: if ws-2 answers first and
       // reloads, and ws-1's POST lands last, the server is on ws-1 while the surface advertises
       // ws-2 — every bound surface then claims a root the runtime does not have (#3381 review).
       // The LAST applied request to settle therefore always re-reads, superseded or not, and that
       // read is what the surface ends on: the state converges on the server, never on click order.
-      const superseded = mutationSeqRef.current !== mutationSeq;
-      if (superseded && inFlightMutationsRef.current > 0) return true;
+      const superseded = scope.mutationSeq !== mutationSeq;
+      if (superseded && scope.inFlightMutations > 0) return true;
       await commitServerTruth(superseded ? "reconcile" : "settle");
       return true;
     },
-    [commitServerTruth, settleFailedMutation],
+    [commitServerTruth, ownsOperation, ownsScope, scope, settleFailedMutation],
   );
 
   const switchTo = useCallback(
     (workspaceId: string): Promise<boolean> => {
+      if (!ownsScope()) return Promise.resolve(false);
       // Serialize server mutations, not merely UI responses: the latest selection must be
       // the final applied pointer. Other mutation outcomes still reconcile with server truth.
       const run = (): Promise<boolean> =>
         mutate(() =>
           setActiveTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
         );
-      const pending = switchTail.current?.then(run, run) ?? run();
-      switchTail.current = pending;
+      const pending = scope.switchTail?.then(run, run) ?? run();
+      scope.switchTail = pending;
       return pending;
     },
-    [mutate, workbenchSlot],
+    [mutate, ownsScope, scope, workbenchSlot],
   );
 
   const clearActive = useCallback(
@@ -501,13 +532,12 @@ export function useActiveWorkspaceState(
   // would still pass for the displayed repository while the server starts a run elsewhere. Every
   // later pairing or local restore therefore re-reads the pointer, like each session-bound read
   // (F65); the boot-time load stays with the shell.
-  const redemptions = useCodingAppSessionRedemptions();
-  const seenRedemptions = useRef(redemptions);
+  const seenRedemptions = useRef(scope.redemptions);
   useEffect(() => {
-    if (seenRedemptions.current === redemptions) return;
-    seenRedemptions.current = redemptions;
+    if (seenRedemptions.current === scope.redemptions) return;
+    seenRedemptions.current = scope.redemptions;
     void refresh();
-  }, [redemptions, refresh]);
+  }, [refresh, scope.redemptions]);
 
   const activeBinding: WorkspaceBinding | null = state.active?.binding ?? null;
   const activeInstance: WorkspaceInstance | null = state.active?.instance ?? null;
