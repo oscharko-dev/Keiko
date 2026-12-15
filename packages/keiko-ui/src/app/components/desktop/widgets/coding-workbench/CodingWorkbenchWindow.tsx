@@ -1334,17 +1334,17 @@ const RUN_STARTING_MUTATIONS: ReadonlySet<CodingWorkbenchMutationKind | null> = 
   "retry",
 ]);
 
+// The saved draft is still being read: a window with no server draft has no base to wait for.
+function draftBaseLoading(persistence: ChatDraftPersistence | undefined): boolean {
+  return persistence?.phase === "loading";
+}
+
 /**
  * The composer's task and follow-up text lives in the window's private server draft (#4271), so a
  * reload while a start is in flight, or before a follow-up is sent, restores what was typed. Without
  * a window identity the server keeps drafts for (an embedded or test render, or a window restored
  * under another id) it stays local to the component instead of asking for a draft it cannot have.
  */
-// The saved draft is still being read: a window with no server draft has no base to wait for.
-function draftBaseLoading(persistence: ChatDraftPersistence | undefined): boolean {
-  return persistence?.phase === "loading";
-}
-
 function useWorkbenchComposerDraft(
   draftKey: string | undefined,
 ): readonly [string, (value: string) => void, ChatDraftPersistence | undefined] {

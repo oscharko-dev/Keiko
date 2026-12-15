@@ -590,7 +590,6 @@ function carriesOwnAssessment(message: ChatMessage): boolean {
   return message.groundedAnswer !== undefined && message.content.includes("<assessment>");
 }
 
-/** The answer as reading text for copying and speech: a grounded answer's assessment tags go. */
 /**
  * The answer as it leaves the Chat, by Copy or into a coding task (#4698 review): Keiko's note
  * about a claim the answer makes always travels with it, so the next reader and the next run see
@@ -604,6 +603,7 @@ function answerWithClaimNotice(
   return claimNoticeText === undefined ? text : `${text}\n\n${claimNoticeText}`;
 }
 
+/** The answer as reading text for copying and speech: a grounded answer's assessment tags go. */
 function answerReadingText(message: ChatMessage): string {
   return carriesOwnAssessment(message) ? ownAssessmentPlainText(message.content) : message.content;
 }
