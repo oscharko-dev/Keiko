@@ -227,7 +227,11 @@ import {
 import { ApprovedSkillsDisclosure } from "./CodingWorkbenchApprovedSkills";
 import { CodingWorkbenchPairingHold, useHeldNotice } from "./codingWorkbenchPairingHold";
 import { CodingWorkbenchMcpServers } from "./CodingWorkbenchMcpServers";
-import { CodingWorkbenchRunMemories, runMemoriesRefreshSignal } from "./CodingWorkbenchRunMemories";
+import {
+  CodingWorkbenchRunMemories,
+  runMemoriesRefreshSignal,
+  runMemoriesRunId,
+} from "./CodingWorkbenchRunMemories";
 import { ResearchGrantChip } from "./CodingWorkbenchResearchGrant";
 import { CodingWorkbenchTrustAffordance } from "./CodingWorkbenchTrustAffordance";
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
@@ -2678,7 +2682,7 @@ function WorkbenchColumns(
                 revision={state.run.value?.revision}
               />
               <CodingWorkbenchRunMemories
-                runId={state.run.value?.runId}
+                runId={runMemoriesRunId(state.run.value?.runId, history.detail?.task)}
                 refresh={runMemoriesRefreshSignal(state.run.value?.state, activity.feed)}
               />
               <Timeline

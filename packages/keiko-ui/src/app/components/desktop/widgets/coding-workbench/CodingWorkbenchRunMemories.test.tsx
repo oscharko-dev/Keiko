@@ -6,6 +6,7 @@ import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contract
 import {
   RunMemoriesView,
   runMemoriesRefreshSignal,
+  runMemoriesRunId,
   runMemoriesSignalIsLive,
 } from "./CodingWorkbenchRunMemories";
 
@@ -155,5 +156,15 @@ describe("runMemoriesRefreshSignal", () => {
       runMemoriesRefreshSignal("running", feed([])),
     );
     expect(runMemoriesRefreshSignal(undefined, null)).toBe("-|");
+  });
+});
+
+// #4698 review: a task opened from Coding History lists its own run's memories, not the slot's.
+describe("runMemoriesRunId", () => {
+  it("reads the live run while it is shown, and the shown task's latest run otherwise", () => {
+    expect(runMemoriesRunId("run-live", { latestRunId: "run-old" })).toBe("run-live");
+    expect(runMemoriesRunId(undefined, { latestRunId: "run-old" })).toBe("run-old");
+    expect(runMemoriesRunId(undefined, {})).toBeUndefined();
+    expect(runMemoriesRunId(undefined, undefined)).toBeUndefined();
   });
 });
