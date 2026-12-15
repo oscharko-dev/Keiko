@@ -471,15 +471,15 @@ function locatedFences(text: string, fence: MemoryFence): readonly LocatedFence[
   return located;
 }
 
-// Each retained record authorizes one copy of its text. Consume that copy while preserving the
-// original order, including when several records render as identical excerpts.
+// The rendered text limits how many copies can remain. Traverse the surviving records in their
+// ranked order so an equivalent excerpt keeps the position of its retained record.
 function matchRenderedOccurrences(
   items: readonly string[],
   retained: readonly string[],
 ): readonly string[] {
   const remaining = new Map<string, number>();
-  for (const text of retained) remaining.set(text, (remaining.get(text) ?? 0) + 1);
-  return items.filter((item) => {
+  for (const item of items) remaining.set(item, (remaining.get(item) ?? 0) + 1);
+  return retained.filter((item) => {
     const count = remaining.get(item) ?? 0;
     if (count === 0) return false;
     remaining.set(item, count - 1);
