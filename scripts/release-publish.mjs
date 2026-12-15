@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   chmodSync,
@@ -54,6 +55,10 @@ import {
   uploadedDownloadSetFailure,
 } from "./lib/portable-release-verification.mjs";
 import { sha256, sha256FileChunked } from "./lib/digest.mjs";
+import {
+  assertNpmReleaseReceipts,
+  assertNpmReleaseTarball,
+} from "./lib/customer-shape-evidence.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
 import { resolveGithubRepository } from "./lib/github-repository.mjs";
@@ -1827,13 +1832,53 @@ function packageRecord(manifest, packageDir) {
   };
 }
 
-function publishPackage(pkg, npmEnv, options, hasToken) {
+function loadQualifiedNpmRoot(manifest, options) {
+  if (!stableLatestRelease(manifest, options) || options.dryRun) return undefined;
+  const { KEIKO_NPM_PRODUCT_TARBALL, KEIKO_NPM_PRODUCT_SHA256, KEIKO_NPM_RUNTIME_RECEIPT_DIR } =
+    process.env;
+  if (!KEIKO_NPM_PRODUCT_TARBALL || !KEIKO_NPM_PRODUCT_SHA256 || !KEIKO_NPM_RUNTIME_RECEIPT_DIR) {
+    fail("stable latest requires the staged root npm tarball and its native admission receipts.");
+  }
+  const tarballPath = resolve(KEIKO_NPM_PRODUCT_TARBALL);
+  assertNpmReleaseTarball(tarballPath, KEIKO_NPM_PRODUCT_SHA256);
+  const receipts = readdirSync(KEIKO_NPM_RUNTIME_RECEIPT_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) =>
+      readJsonFile(join(KEIKO_NPM_RUNTIME_RECEIPT_DIR, entry.name, "npm-runtime-receipt.json")),
+    );
+  assertNpmReleaseReceipts({
+    manifest,
+    lockfile: readJson("package-lock.json"),
+    register: readCodingRuntimeReleases(),
+    commit: run("git", ["rev-parse", "HEAD"]).stdout.trim(),
+    manifestSha256: sha256FileChunked(join(repoRoot, "package.json")),
+    lockfileSha256: sha256FileChunked(join(repoRoot, "package-lock.json")),
+    productSha256: KEIKO_NPM_PRODUCT_SHA256,
+    receipts,
+  });
+  const sha512 = createHash("sha512").update(readFileSync(tarballPath)).digest("base64");
+  return { tarballPath, sha256: KEIKO_NPM_PRODUCT_SHA256, integrity: `sha512-${sha512}` };
+}
+
+function assertPublishedNpmRootIntegrity(pkg, npmEnv, registry) {
+  if (pkg.qualifiedRoot === undefined) return;
+  const result = commandResult(
+    "npm",
+    ["view", pkg.spec, "dist.integrity", "--json", "--registry", registry],
+    { env: npmEnv, killSignal: "SIGKILL", timeout: REGISTRY_OBSERVATION_TIMEOUT_MS },
+  );
+  if (jsonFromCommand(result) !== pkg.qualifiedRoot.integrity) {
+    fail(`${pkg.spec} registry integrity does not match the qualified root tarball.`);
+  }
+}
+
+function publishPackage(pkg, npmEnv, options, hasToken, versionExists) {
   if (options.dryRun) {
     publishPackageDryRun(pkg, npmEnv, options);
     return;
   }
 
-  if (versionExistsBeforePublish(pkg, options.registry)) {
+  if (versionExists ?? versionExistsBeforePublish(pkg, options.registry)) {
     console.log(`release-publish: SKIP ${pkg.spec} already exists.`);
   } else {
     publishPackageToRegistry(pkg, npmEnv, options);
@@ -1862,12 +1907,17 @@ function publishPackageDryRun(pkg, npmEnv, options) {
 }
 
 function publishPackageToRegistry(pkg, npmEnv, options) {
-  console.log(`release-publish: PUBLISH ${pkg.spec} from ${pkg.packageDir}.`);
+  const { qualifiedRoot } = pkg;
+  if (qualifiedRoot !== undefined)
+    assertNpmReleaseTarball(qualifiedRoot.tarballPath, qualifiedRoot.sha256);
+  console.log(
+    `release-publish: PUBLISH ${pkg.spec} from ${qualifiedRoot === undefined ? pkg.packageDir : "the qualified root tarball"}.`,
+  );
   run(
     "npm",
     [
       "publish",
-      ".",
+      qualifiedRoot?.tarballPath ?? ".",
       "--access",
       "public",
       "--tag",
@@ -1939,8 +1989,8 @@ function waitForVerifiedPackageState(pkg, npmEnv, registry, tag, label) {
 
 function verifyPackage(pkg, npmEnv, registry, tag) {
   const state = waitForVerifiedPackageState(pkg, npmEnv, registry, tag, "VERIFY");
-  if (verificationSucceeded(pkg, state)) return;
-  failVerification(pkg, state, registry, tag);
+  if (!verificationSucceeded(pkg, state)) failVerification(pkg, state, registry, tag);
+  assertPublishedNpmRootIntegrity(pkg, npmEnv, registry);
 }
 
 function waitForRegistryPropagation() {
@@ -2071,21 +2121,28 @@ if (!options.allowUntagged) {
   ensureReleaseTag(rootManifest.version);
 }
 ensureTrackedTreeIsClean();
+rootPackage.qualifiedRoot = loadQualifiedNpmRoot(rootManifest, options);
 
 const { cleanup, env: npmEnv, hasToken } = createNpmEnvironment(options.registry);
 let stagedPackage;
 try {
-  runReleaseGates();
-  stagedPackage = createStagedPublishPackage();
-  // The staged tarball carries the vendored workspaces and nothing else: third-party runtime
-  // dependencies are declared, never embedded (#3565). 1.1.2 embedded the external closure to
-  // repair `npm install -g`, which doubled the tarball and embedded 20 third-party packages; a
-  // customer's repository firewall refused to evaluate that artefact, and the release could not
-  // be installed at all. The installable-package smoke stages the same way.
-  rootPackage.packageDir = stagedPackage.packageDir;
+  // Stable latest already passed prepack in the credential-free stage and is published as the
+  // exact tarball the native consumers installed. Local previews and prereleases use the same
+  // staging producer to make their own package.
+  if (rootPackage.qualifiedRoot === undefined) {
+    runReleaseGates();
+    stagedPackage = createStagedPublishPackage();
+    rootPackage.packageDir = stagedPackage.packageDir;
+  }
   // Stable publication is one transaction: this run uploads, API-binds and signs the exact
   // three-target bundle before npm learns the latest dist-tag. A prepublished unsigned evaluation
   // surface cannot satisfy the release-trust contract.
+  const qualifiedVersionExists =
+    rootPackage.qualifiedRoot === undefined
+      ? undefined
+      : versionExistsBeforePublish(rootPackage, options.registry);
+  if (qualifiedVersionExists === true)
+    assertPublishedNpmRootIntegrity(rootPackage, npmEnv, options.registry);
   const uploadsAssets = portableAssets.length > 0;
   if (stableLatestRelease(rootManifest, options) && !uploadsAssets) {
     fail(
@@ -2103,7 +2160,7 @@ try {
   for (const pkg of workspacePackages) {
     publishPackage(pkg, npmEnv, options, hasToken);
   }
-  publishPackage(rootPackage, npmEnv, options, hasToken);
+  publishPackage(rootPackage, npmEnv, options, hasToken, qualifiedVersionExists);
 
   if (!options.dryRun) {
     for (const pkg of publishPlan) {

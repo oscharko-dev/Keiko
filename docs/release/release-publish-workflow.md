@@ -902,11 +902,19 @@ The publish job runs `npm run release:publish -- --tag "$NPM_DIST_TAG"` once `au
 dispatch — either a direct tag dispatch by an allowlisted owner, or the `github-actions[bot]`
 dispatch from `release-advance.yml` for a commit a successful owner release request authorized — and
 after it re-verifies the release-required checks of the commit it was dispatched for and validates
-the green `Portable assets` run of that commit as its input.
+the green `Portable assets` run of that commit as its input. The Ubuntu staging job runs
+`prepack` and uploads one root npm tarball before the publication credentials are available.
+The macOS arm64, Intel macOS and Windows x64 npm jobs each install that artifact and record its
+SHA-256, checkout, runtime package and locked registry integrity with their admission result.
+The publisher verifies all three receipts before creating or modifying the portable release and
+passes the same tarball to npm with package scripts disabled. The pre-pin candidate run still
+builds a temporary package per native target.
+
 The script:
 
 - checks version and publish-manifest consistency,
-- checks workspace SBOM/license policy through the `check:workspace-supply-chain` gate in `prepack`,
+- requires the credential-free staging job's package, including its workspace SBOM/license policy
+  check through the `check:workspace-supply-chain` gate in `prepack`,
 - checks release-impact metadata for the current package version,
 - requires portable production artifacts to carry valid Keiko release trust and truthful native
   platform-evidence status, plus Linux runtime qualification, before they may be treated as
@@ -1022,9 +1030,14 @@ attestation on the registry. The governed local publish is a recovery path when 
 cannot complete. When a version ships that way, record that it carries no publish attestation — of
 the 0.3.x line only 0.3.8 does.
 
-The local publish must run on **Linux**: the publish gates re-check editor bundle evidence whose
-gzip sizes are Linux-anchored, and a macOS run fails it for platform reasons alone. Any Linux host
-with Node, `gh`, and the credentials below works directly. The `gates` container
+Run local stable recovery on **Linux** using the artifact and receipts from the same authorized
+tagged release run. Download the `npm-root-release-<attempt>` artifact and all
+`npm-runtime-release-<artifact-id>-<attempt>-<target>` receipts for that artifact. Keep the receipt
+artifacts in distinct subdirectories. Set `KEIKO_NPM_PRODUCT_TARBALL` to the downloaded
+`keiko-root.tgz`, `KEIKO_NPM_PRODUCT_SHA256` to the SHA-256 printed by the staging job, and
+`KEIKO_NPM_RUNTIME_RECEIPT_DIR` to their parent directory. The script checks the exact tag and
+archive and refuses a missing or mismatched receipt before release changes. Any Linux host with
+Node, `gh`, and the credentials below can use those artifacts. The `gates` container
 (`docker/gates/docker-compose.yml`) is the closest ready-made Linux userland, but it is a gate
 image, not a release image, so a publish from it needs three things added in the same
 `docker compose run` invocation:

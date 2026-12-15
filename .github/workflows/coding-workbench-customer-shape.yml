@@ -36,6 +36,12 @@ on:
       qualify_npm_runtime:
         type: boolean
         required: true
+      staged_root_artifact_id:
+        type: string
+        required: true
+      staged_root_sha256:
+        type: string
+        required: true
 
 permissions: {}
 
@@ -287,6 +293,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm install --package-lock-only --include=optional --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
       - name: Build the unpublished root package
+        if: ${{ inputs.npm_runtime_candidate }}
         shell: pwsh
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
@@ -296,14 +303,38 @@ jobs:
           npm run prepare:bin
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build:ui
+      - name: Build the released-artifact qualification harness
+        if: ${{ inputs.qualify_npm_runtime }}
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+      - name: Download the staged root release tarball
+        if: ${{ inputs.qualify_npm_runtime }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.staged_root_artifact_id }}
+          path: ${{ runner.temp }}/keiko-npm-product
+          merge-multiple: true
       - name: Install and admit the npm runtime from the reviewed registry artifact
         shell: pwsh
         env:
           RUNTIME_TARGET: ${{ matrix.target }}
-        run: node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-target $env:RUNTIME_TARGET (Join-Path $env:RUNNER_TEMP "npm-runtime-receipt.json")
+          STAGED_ROOT_SHA256: ${{ inputs.staged_root_sha256 }}
+          QUALIFY_STAGED_RELEASE: ${{ inputs.qualify_npm_runtime }}
+        run: |
+          $receipt = Join-Path $env:RUNNER_TEMP "npm-runtime-receipt.json"
+          if ($env:QUALIFY_STAGED_RELEASE -eq "true") {
+            $archive = Join-Path $env:RUNNER_TEMP "keiko-npm-product/keiko-root.tgz"
+            node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-release $env:RUNTIME_TARGET $receipt $archive $env:STAGED_ROOT_SHA256
+          } else {
+            node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-target $env:RUNTIME_TARGET $receipt
+          }
+          exit $LASTEXITCODE
       - name: Retain the identity and admission evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: npm-runtime-qualification-${{ matrix.target }}
+          name: ${{ inputs.qualify_npm_runtime && format('npm-runtime-release-{0}-{1}-{2}', inputs.staged_root_artifact_id, github.run_attempt, matrix.target) || format('npm-runtime-qualification-{0}', matrix.target) }}
           path: ${{ runner.temp }}/npm-runtime-receipt.json
           if-no-files-found: error

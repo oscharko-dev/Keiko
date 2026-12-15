@@ -15,7 +15,7 @@ import {
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { chromium, expect } from "@playwright/test";
 import { encodeCodingAppSessionPairingFragment } from "../../packages/keiko-contracts/dist/coding-app-session.js";
@@ -38,6 +38,7 @@ import {
 } from "../lib/customer-shape-litellm-twin.mjs";
 import {
   activityLogLines,
+  assertNpmReleaseTarball,
   assertNpmRuntimeAdmission,
   assertNpmRuntimeReadiness,
   completedTurnEvidence,
@@ -913,14 +914,24 @@ async function qualifyNpmInstall(project, stateDir, target, runtime) {
   }
 }
 
-async function qualifyNpmRuntime(target, receiptPath) {
+function npmQualificationArtifact(release, manifest) {
+  if (release !== undefined) {
+    assertNpmReleaseTarball(release.tarballPath, release.sha256);
+    return { tarballPath: release.tarballPath, manifest };
+  }
+  process.env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS = "1";
+  return packRoot();
+}
+
+async function qualifyNpmRuntime(target, receiptPath, release) {
   const platform = platformRuntimePackages[target];
   if (platform?.os !== process.platform || platform?.cpu !== process.arch) {
     throw new Error("the Node runtime does not match the qualification target");
   }
+  const manifest = readJson("package.json");
   const runtime = npmRuntimeCandidateIdentity({
     target,
-    manifest: readJson("package.json"),
+    manifest,
     lockfile: readJson("package-lock.json"),
     register: readJson(CODING_RUNTIME_RELEASES_FILE),
   });
@@ -934,9 +945,11 @@ async function qualifyNpmRuntime(target, receiptPath) {
       join(project, "package.json"),
       '{"name":"keiko-npm-qualification","private":true}',
     );
-    process.env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS = "1";
-    artifact = packRoot();
+    artifact = npmQualificationArtifact(release, manifest);
     const productSha256 = installCandidateWithNpm(project, artifact, runtime);
+    if (release !== undefined && productSha256 !== release.sha256) {
+      throw new Error("npm did not install the staged release tarball");
+    }
     await qualifyNpmInstall(project, join(scratch, "state"), target, runtime);
     const receipt = {
       schemaVersion: 1,
@@ -949,25 +962,31 @@ async function qualifyNpmRuntime(target, receiptPath) {
       manifestSha256: sha256(readFileSync("package.json")),
       lockfileSha256: sha256(readFileSync("package-lock.json")),
       productSha256,
+      productOrigin: release === undefined ? "temporary-candidate" : "staged-release",
       runtime,
       admission: "succeeded",
     };
     writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
   } finally {
-    artifact?.cleanup();
+    artifact?.cleanup?.();
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-const [mode, target, receiptPath] = process.argv.slice(2);
-if (mode === "--npm-runtime-target" && target !== undefined && receiptPath !== undefined) {
+const [mode, target, receiptPath, tarballPath, productSha256] = process.argv.slice(2);
+if (mode === "--npm-runtime-target" && process.argv.length === 5) {
   await qualifyNpmRuntime(target, receiptPath);
+} else if (mode === "--npm-runtime-release" && process.argv.length === 7) {
+  await qualifyNpmRuntime(target, receiptPath, {
+    tarballPath: resolve(tarballPath),
+    sha256: productSha256,
+  });
 } else if (mode === undefined) {
   // Fail before packing when the earlier qualification's ripgrep is not provisioned.
   customerShapeRipgrepEnvironment();
   await main();
 } else {
   throw new Error(
-    "usage: qualify-coding-workbench-customer-shape [--npm-runtime-target TARGET FILE]",
+    "usage: qualify-coding-workbench-customer-shape [--npm-runtime-target TARGET FILE | --npm-runtime-release TARGET FILE TARBALL SHA256]",
   );
 }

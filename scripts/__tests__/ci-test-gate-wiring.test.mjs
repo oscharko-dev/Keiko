@@ -508,7 +508,8 @@ describe("CI test/gate wiring guard", () => {
     // The Node 26-only baseline retires the duplicate compatibility matrix.
     // `sonar-rules-engine` (#4667) adds one lane for the whole-tree SonarJS check after a rule
     // engine change, with the same pinned setup and verification.
-    expect(nodeSetupCount).toBe(35);
+    // The tagged release stages its one npm root tarball on a separate Ubuntu job.
+    expect(nodeSetupCount).toBe(36);
     expect(verificationCount).toBe(nodeSetupCount);
     expect(runtimeWorkflows).not.toMatch(/node-version: "(?:22|24)\./u);
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");

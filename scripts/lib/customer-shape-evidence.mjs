@@ -1,5 +1,8 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { EXPECTED_EXACT_TOOLCHAINS } from "../check-runtime-toolchain.mjs";
+import { sha256FileChunked } from "./digest.mjs";
 import {
   ACTIVITY_LOG_DIRECTORY_NAME,
   orderActivityLogFileNames,
@@ -12,7 +15,11 @@ import {
   diagnosticSufficiencyStatus,
 } from "../../packages/keiko-contracts/dist/observability.js";
 import { reviewedRelease } from "./coding-runtime-releases.mjs";
-import { platformRuntimePackageName } from "../release-workspace-policy.mjs";
+import {
+  platformRuntimePackageName,
+  platformRuntimePackages,
+  requiredPlatformRuntimePackageNames,
+} from "../release-workspace-policy.mjs";
 
 // The release failure report is printed to public CI logs. Only reviewed closed values may cross
 // that boundary; a future producer that changes its vocabulary is redacted until reviewed here.
@@ -605,6 +612,67 @@ export function npmRuntimeCandidateIdentity({ target, manifest, lockfile, regist
   };
   assertRuntimeLockEntry(lockfile.packages[`node_modules/${name}`], runtime);
   return runtime;
+}
+
+/** Bind a regular tarball's content to the digest from the credential-free stage. */
+export function assertNpmReleaseTarball(tarballPath, expectedSha256) {
+  if (
+    typeof expectedSha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(expectedSha256) ||
+    !lstatSync(tarballPath).isFile() ||
+    sha256FileChunked(tarballPath) !== expectedSha256
+  ) {
+    throw new Error("the root npm tarball does not match the staged release digest");
+  }
+}
+
+function receiptRuntimeMatches(receipt, expected, target, platform) {
+  return (
+    receipt?.target === target &&
+    receipt.platform === platform.os &&
+    receipt.architecture === platform.cpu &&
+    EXPECTED_EXACT_TOOLCHAINS.some(({ node }) => node === receipt.nodeVersion) &&
+    receipt.admission === "succeeded" &&
+    isDeepStrictEqual(receipt.runtime, expected)
+  );
+}
+
+function assertReleaseReceiptBinding(receipt, release) {
+  if (
+    receipt?.schemaVersion !== 1 ||
+    receipt.kind !== "keiko-npm-runtime-qualification" ||
+    receipt.productOrigin !== "staged-release" ||
+    receipt.commit !== release.commit ||
+    receipt.productSha256 !== release.productSha256 ||
+    receipt.manifestSha256 !== release.manifestSha256 ||
+    receipt.lockfileSha256 !== release.lockfileSha256
+  ) {
+    throw new Error("an npm runtime receipt does not match the exact staged release");
+  }
+}
+
+/** Every shipping target must attest the same release bytes and its exact locked npm runtime. */
+export function assertNpmReleaseReceipts(release) {
+  const shipping = new Set(requiredPlatformRuntimePackageNames);
+  const targets = new Set(
+    Object.keys(platformRuntimePackages).filter((target) =>
+      shipping.has(platformRuntimePackageName(target)),
+    ),
+  );
+  const qualified = new Set();
+  for (const receipt of release.receipts) {
+    assertReleaseReceiptBinding(receipt, release);
+    const target = receipt.target;
+    if (!targets.has(target)) throw new Error("an npm runtime receipt names an unqualified target");
+    const runtime = npmRuntimeCandidateIdentity({ ...release, target });
+    if (!receiptRuntimeMatches(receipt, runtime, target, platformRuntimePackages[target])) {
+      throw new Error(`the npm runtime receipt does not attest the reviewed ${target} runtime`);
+    }
+    qualified.add(target);
+  }
+  if (qualified.size !== targets.size) {
+    throw new Error("the staged release does not have admission receipts for every npm target");
+  }
 }
 
 /** Find the one npm-resolved runtime in the fresh consumer of the exact staged root tarball. */

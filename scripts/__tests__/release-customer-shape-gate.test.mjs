@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
+import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 import {
+  assertNpmReleaseReceipts,
   assertNpmRuntimeAdmission,
   assertNpmRuntimeReadiness,
   npmRuntimeCandidateIdentity,
@@ -11,6 +13,7 @@ import {
 import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "../lib/coding-runtime-releases.mjs";
 import {
   platformRuntimePackageName,
+  platformRuntimePackages,
   requiredPlatformRuntimePackageNames,
 } from "../release-workspace-policy.mjs";
 
@@ -84,7 +87,7 @@ describe("native npm runtime qualification", () => {
   it("requires the reusable three-target qualification before exposing publication credentials", () => {
     const release = parse(workflow);
     expect(release.jobs["qualify-npm-runtime"]).toMatchObject({
-      needs: "authorize",
+      needs: ["authorize", "stage-npm-root"],
       permissions: { contents: "read" },
       uses: "./.github/workflows/coding-workbench-customer-shape.yml",
       with: { qualify_npm_runtime: true },
@@ -106,6 +109,34 @@ describe("native npm runtime qualification", () => {
     expect(native.steps.at(-1)?.with?.["if-no-files-found"]).toBe("error");
   });
 
+  it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
+    const release = parse(workflow);
+    const stage = release.jobs["stage-npm-root"];
+    expect(stage).toMatchObject({
+      needs: "authorize",
+      "runs-on": "ubuntu-latest",
+      permissions: { contents: "read" },
+    });
+    expect(stage.environment).toBeUndefined();
+    expect(stage.steps.some((step) => step.run?.includes("--stage-release-root"))).toBe(true);
+    expect(release.jobs["qualify-npm-runtime"].with).toMatchObject({
+      staged_root_artifact_id: "${{ needs.stage-npm-root.outputs.artifact-id }}",
+      staged_root_sha256: "${{ needs.stage-npm-root.outputs.sha256 }}",
+    });
+    expect(release.jobs.publish.needs).toContain("stage-npm-root");
+    const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
+    const build = native.steps.find((step) => step.name === "Build the unpublished root package");
+    expect(build.if).toBe("${{ inputs.npm_runtime_candidate }}");
+    expect(
+      native.steps.some(
+        (step) => step.with?.["artifact-ids"] === "${{ inputs.staged_root_artifact_id }}",
+      ),
+    ).toBe(true);
+    const publish = release.jobs.publish.steps.find((step) => step.name === "Publish package");
+    expect(publish.env.KEIKO_NPM_PRODUCT_SHA256).toBe("${{ needs.stage-npm-root.outputs.sha256 }}");
+    expect(publish.env.KEIKO_NPM_RUNTIME_RECEIPT_DIR).toBeDefined();
+  });
+
   it.each(reviewedRelease(register, "1.1.11"))("binds the installed $target archive", (entry) => {
     const f = npmRuntimeFixture(entry);
     expect(npmRuntimeCandidateIdentity(f)).toEqual(f.runtime);
@@ -118,6 +149,67 @@ describe("native npm runtime qualification", () => {
     expect(() => npmRuntimeInstalledPath(install)).toThrow(/reviewed registry artifact/u);
     f.installed.packages[f.productPath].integrity = "different-root";
     expect(() => npmRuntimeInstalledPath(install)).toThrow(/staged Keiko tarball/u);
+  });
+
+  it("requires a receipt for every platform tied to the same staged tarball and checkout", () => {
+    const fixtures = reviewedRelease(register, "1.1.11").map(npmRuntimeFixture);
+    const pins = Object.assign(
+      {},
+      ...fixtures.map(({ manifest }) => manifest.optionalDependencies),
+    );
+    const lockfile = {
+      packages: {
+        ...Object.assign({}, ...fixtures.map(({ lockfile }) => lockfile.packages)),
+        "": { optionalDependencies: pins },
+      },
+    };
+    const source = {
+      commit: "a".repeat(40),
+      productSha256: "b".repeat(64),
+      manifestSha256: "c".repeat(64),
+      lockfileSha256: "d".repeat(64),
+    };
+    const receipts = fixtures.map(({ target, runtime }) => ({
+      ...source,
+      schemaVersion: 1,
+      kind: "keiko-npm-runtime-qualification",
+      productOrigin: "staged-release",
+      target,
+      runtime,
+      platform: platformRuntimePackages[target].os,
+      architecture: platformRuntimePackages[target].cpu,
+      nodeVersion: EXPECTED_NODE_BASELINE,
+      admission: "succeeded",
+    }));
+    const release = {
+      ...source,
+      manifest: { optionalDependencies: pins },
+      lockfile,
+      register,
+      receipts,
+    };
+    expect(() => assertNpmReleaseReceipts(release)).not.toThrow();
+    expect(() => assertNpmReleaseReceipts({ ...release, receipts: receipts.slice(1) })).toThrow(
+      /every npm target/u,
+    );
+    for (const patch of [
+      { productSha256: "e".repeat(64) },
+      { commit: "e".repeat(40) },
+      { productOrigin: "temporary-candidate" },
+    ]) {
+      const changed = receipts.map((receipt, index) =>
+        index === 0 ? { ...receipt, ...patch } : receipt,
+      );
+      expect(() => assertNpmReleaseReceipts({ ...release, receipts: changed })).toThrow(
+        /exact staged release/u,
+      );
+    }
+    const otherRuntime = receipts.map((receipt, index) =>
+      index === 0 ? { ...receipt, runtime: { ...receipt.runtime, integrity: "other" } } : receipt,
+    );
+    expect(() => assertNpmReleaseReceipts({ ...release, receipts: otherRuntime })).toThrow(
+      /reviewed .* runtime/u,
+    );
   });
 
   it("refuses readiness without the selected native npm lane and same-instance terminal run", () => {

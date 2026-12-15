@@ -45,6 +45,10 @@ import {
   approvedOpenCodeVersion,
   codingRuntimeReleasesForPublishTest,
 } from "./coding-runtime-releases-fixture.mjs";
+import { npmRuntimeCandidateIdentity } from "../../lib/customer-shape-evidence.mjs";
+import { sha256 } from "../../lib/digest.mjs";
+import { platformRuntimePackages } from "../../release-workspace-policy.mjs";
+import { EXPECTED_NODE_BASELINE } from "../../check-runtime-toolchain.mjs";
 import { expect } from "vitest";
 
 const APPROVED_SIDECAR = JSON.parse(readFileSync("portable-runtime-approvals.json", "utf8"))
@@ -856,7 +860,22 @@ function makeShStub(binDir, logFile) {
 
 function makeStub(binDir, name, body, logFile, stateFile) {
   const path = join(binDir, name);
-  writeFileSync(path, `#!/usr/bin/env node\n${stubPrologue(logFile, stateFile)}${body}\n`, "utf8");
+  const registryIntegrity =
+    name === "npm"
+      ? [
+          'if (argv[0] === "view" && argv[2] === "dist.integrity") {',
+          '  log("npm");',
+          "  process.stdout.write(JSON.stringify(state().publishedIntegrity ?? process.env.KEIKO_TEST_NPM_PRODUCT_INTEGRITY));",
+          "  process.exit(0);",
+          "}",
+          "",
+        ].join("\n")
+      : "";
+  writeFileSync(
+    path,
+    `#!/usr/bin/env node\n${stubPrologue(logFile, stateFile)}${registryIntegrity}${body}\n`,
+    "utf8",
+  );
   chmodSync(path, 0o755);
 }
 
@@ -1351,6 +1370,53 @@ function runOrchestrator(env, extraArgs, logFile, stateFile) {
   };
 }
 
+function qualifiedNpmRootFixture(directory, receiptOverrides) {
+  const tarballPath = join(directory, "keiko-root.tgz");
+  const artifactBytes = Buffer.from("synthetic staged npm root bytes");
+  writeFileSync(tarballPath, artifactBytes);
+  const receiptsPath = join(directory, "npm-runtime-receipts");
+  mkdirSync(receiptsPath);
+  const manifestBytes = readFileSync(join(REPO_ROOT, "package.json"));
+  const lockfileBytes = readFileSync(join(REPO_ROOT, "package-lock.json"));
+  const lockfile = JSON.parse(lockfileBytes.toString("utf8"));
+  const register = codingRuntimeReleasesForPublishTest();
+  const productSha256 = sha256(artifactBytes);
+  for (const [target, { os, cpu }] of Object.entries(platformRuntimePackages)) {
+    const targetDirectory = join(receiptsPath, target);
+    mkdirSync(targetDirectory);
+    writeFileSync(
+      join(targetDirectory, "npm-runtime-receipt.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "keiko-npm-runtime-qualification",
+        productOrigin: "staged-release",
+        commit: HEAD_SHA,
+        target,
+        platform: os,
+        architecture: cpu,
+        nodeVersion: EXPECTED_NODE_BASELINE,
+        manifestSha256: sha256(manifestBytes),
+        lockfileSha256: sha256(lockfileBytes),
+        productSha256,
+        runtime: npmRuntimeCandidateIdentity({
+          target,
+          manifest: ROOT_MANIFEST,
+          lockfile,
+          register,
+        }),
+        admission: "succeeded",
+        ...receiptOverrides[target],
+      }),
+    );
+  }
+  return {
+    KEIKO_NPM_PRODUCT_TARBALL: tarballPath,
+    KEIKO_NPM_PRODUCT_SHA256: productSha256,
+    KEIKO_NPM_RUNTIME_RECEIPT_DIR: receiptsPath,
+    KEIKO_TEST_NPM_PRODUCT_INTEGRITY: `sha512-${createHash("sha512").update(artifactBytes).digest("base64")}`,
+  };
+}
+
 // Run the real scripts/release-publish.mjs with stub npm/gh/git prepended to PATH.
 // `npmBody` is the stub-`npm` behaviour under test; `initState` seeds the publish state.
 // Returns the exit status, stdout/stderr, and the ordered list of intercepted calls.
@@ -1360,6 +1426,7 @@ export function runPublish({
   portableAssets = true,
   portableFixtureOptions = {},
   qualificationEnv = {},
+  npmReceiptOverrides = {},
   extraArgs = [],
   codingRuntimeReleases = codingRuntimeReleasesForPublishTest(),
   signingKeyPair = generateKeyPairSync("ed25519"),
@@ -1375,7 +1442,10 @@ export function runPublish({
     catalogFile,
     runtimeReleasesFile,
     signingKeyPair,
-    qualificationEnv,
+    qualificationEnv: {
+      ...qualifiedNpmRootFixture(binDir, npmReceiptOverrides),
+      ...qualificationEnv,
+    },
   });
   if (portableAssets) {
     env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(

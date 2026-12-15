@@ -61,6 +61,7 @@ import {
   RELEASE_VERSION_IS_PRERELEASE,
   NO_REGISTRY_TOKEN_ENV,
   assertReleaseBuildPresent,
+  expectNoPublicationSideEffect,
 } from "./support/release-publish-pipeline-harness.mjs";
 
 beforeAll(assertReleaseBuildPresent);
@@ -73,6 +74,48 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
 
     afterEach(() => {
       lastRun = undefined;
+    });
+
+    it.each([
+      [undefined, "requires the staged root npm tarball"],
+      ["f".repeat(64), "does not match the staged release digest"],
+    ])(
+      "refuses missing or wrong staged root digest %j before any publication",
+      (digest, message) => {
+        lastRun = runPublish({
+          npmBody: npmStub("", { failOnPublish: true }),
+          initState: { published: false },
+          qualificationEnv: { KEIKO_NPM_PRODUCT_SHA256: digest },
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain(message);
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
+    it("refuses a native receipt for different root bytes before any publication", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmReceiptOverrides: { "macos-arm64": { productSha256: "f".repeat(64) } },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "an npm runtime receipt does not match the exact staged release",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses a registry version with different bytes before any publication", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: true, tagged: true, publishedIntegrity: "sha512-other" },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "registry integrity does not match the qualified root tarball",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
     });
 
     it("refuses a stable latest publish whose GitHub release carries no downloads", () => {
@@ -959,7 +1002,9 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
       expect(lastRun.stdout).toContain(`PASS - ${RELEASE_SPEC} published as latest`);
       const publishLine = lastRun.calls.find((l) => l.startsWith('npm ["publish"'));
-      expect(publishLine).toBeDefined();
+      expect(publishLine).toMatch(/npm \["publish","[^"]*keiko-root\.tgz",/u);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["run","prepack"'))).toBe(false);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["pack"'))).toBe(false);
       // Where the OIDC endpoint exists, the publish attests provenance — and only there.
       expect(publishLine).toContain('"--provenance"');
       // The whole point of this scenario: no dist-tag WRITE was needed or attempted.
