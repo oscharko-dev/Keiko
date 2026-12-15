@@ -98,7 +98,7 @@ export function discoverSupervisorRuntime(
       ? { kind: "activated-runtime", runtime: dev.runtime }
       : undefined;
   }
-  const npm = discoverNpmLaneRuntimeSupervisor(host);
+  const npm = discoverNpmLaneRuntimeSupervisor(host, { deferAttestationForSingleCopy: true });
   return npm.outcome === "found"
     ? {
         kind: "npm-supervisor",

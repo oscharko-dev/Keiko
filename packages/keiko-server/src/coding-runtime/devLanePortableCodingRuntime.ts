@@ -274,10 +274,10 @@ export function discoverNpmLaneOpenCode(
 
 /**
  * The Windows supervisor of the installed npm runtime package: the first installed copy whose
- * layout is admitted and whose bytes match the compiled pin. The caller still attests the bytes it
- * executes against `sha256` and `sizeBytes`, both compiled into this server, at the time of use. A verification step runs only this supervisor, so it needs
- * neither the OpenCode payload tree nor the secure-read helper, which the sidecar's own launch path
- * attests (#4491). `refused` is a present package whose layout is not the approved one.
+ * layout is admitted and whose bytes match the compiled pin. The verification caller may defer
+ * that check for a single installed copy because it already attests the bytes at the time of use.
+ * A verification step runs only this supervisor, so it needs neither the OpenCode payload tree
+ * nor the secure-read helper, which the sidecar's own launch path attests (#4491).
  */
 export type NpmLaneSupervisorDiscovery =
   | { readonly outcome: "inactive" | "refused" }
@@ -296,13 +296,13 @@ function supervisorMatchesPin(path: string, pin: NpmLaneRuntimeSupervisorApprova
 function admittedSupervisorPath(
   runtimeRoot: string,
   target: DevLaneOpenCodeTarget,
-  pin: NpmLaneRuntimeSupervisorApproval,
+  pin: NpmLaneRuntimeSupervisorApproval | undefined,
 ): string | undefined {
   const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
   const admitted =
     isRegularFile(path) &&
     trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]) &&
-    supervisorMatchesPin(path, pin);
+    (pin === undefined || supervisorMatchesPin(path, pin));
   return admitted ? path : undefined;
 }
 
@@ -315,7 +315,7 @@ function matchingSupervisors(
   input: DevLaneOpenCodeDiscoveryInput,
   packageRoots: readonly string[],
   target: DevLaneOpenCodeTarget,
-  pin: NpmLaneRuntimeSupervisorApproval,
+  pin: NpmLaneRuntimeSupervisorApproval | undefined,
 ): readonly string[] {
   const admitted: string[] = [];
   for (const packageRoot of packageRoots) {
@@ -375,6 +375,7 @@ function reportDiscoveryFailure(
 
 export function discoverNpmLaneRuntimeSupervisor(
   input: DevLaneOpenCodeDiscoveryInput,
+  options: { readonly deferAttestationForSingleCopy?: boolean } = {},
 ): NpmLaneSupervisorDiscovery {
   const target = targetFromDiscoveryInput(input);
   if (target !== "windows-x64") return { outcome: "inactive" };
@@ -385,10 +386,16 @@ export function discoverNpmLaneRuntimeSupervisor(
     if (packageRoots.length === 0) return { outcome: "inactive" };
     const pin = approval.runtimeSupervisor;
     if (pin === undefined) return { outcome: "refused" };
-    // Every installed copy is judged against the same compiled supervisor pin, layout and bytes; a
-    // damaged or unreadable nearest copy never hides a later one that matches. The step attests the
-    // bytes it executes again (time of use).
-    const admitted = matchingSupervisors(input, packageRoots, target, pin);
+    // A damaged or unreadable nearest copy must not hide a later one that matches. With only one
+    // copy, the verification caller can judge the bytes once and report a precise refusal.
+    const deferAttestation =
+      options.deferAttestationForSingleCopy === true && packageRoots.length === 1;
+    const admitted = matchingSupervisors(
+      input,
+      packageRoots,
+      target,
+      deferAttestation ? undefined : pin,
+    );
     const path = preferredSupervisor(input, admitted, approval.stepNode);
     return path === undefined
       ? { outcome: "refused" }

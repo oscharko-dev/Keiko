@@ -261,6 +261,7 @@ describe("what a verification attests on the npm lane (#4491)", () => {
 
     expect(await resolveWindowsStepSupervisor(resolveInput(install, events))).toBeUndefined();
     expect(supervisorOutcome(events)).toBe("pin-mismatch");
+    expect(state.hashedFiles).toEqual([]);
   });
 
   it("refuses a replaced step Node.js and offers the supervisor without it", async () => {
