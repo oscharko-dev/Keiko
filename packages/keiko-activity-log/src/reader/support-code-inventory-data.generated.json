@@ -2578,6 +2578,7 @@
     "keiko-server/memory-attempt-refresh",
     "keiko-server/memory-audit-event-builders",
     "keiko-server/memory-audit-handler",
+    "keiko-server/memory-audit-ledger",
     "keiko-server/memory-autonomy-policy-handlers",
     "keiko-server/memory-capture-audit",
     "keiko-server/memory-capture-decision-log",
