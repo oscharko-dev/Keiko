@@ -2598,6 +2598,107 @@ describe("streamingResponseFromNode", () => {
     expect(done).not.toHaveBeenCalled();
   });
 
+  it.each(["separated", "coalesced"] as const)(
+    "delivers complete SSE frames before the next refused frame with %s writes",
+    async (delivery) => {
+      const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+      const cancel = vi.fn(() => src.destroy());
+      const done = vi.fn();
+      const response = streamingResponseFromNode(
+        src as unknown as IncomingMessage,
+        cancel,
+        { finiteBytes: 16, sseEventBytes: 16 },
+        done,
+      );
+      const reader = response.body?.getReader();
+      if (reader === undefined) throw new Error("Missing test stream");
+      const admitted = ["data: one\r\n\r\n", "data: two\n\n"];
+      const refused = "data: " + "x".repeat(16) + "\n\n";
+      if (delivery === "separated") {
+        for (const frame of admitted) src.write(frame);
+        src.end(refused);
+      } else {
+        src.end(admitted.join("") + refused);
+      }
+
+      const decoder = new TextDecoder();
+      let received = "";
+      try {
+        while (received.length < admitted.join("").length) {
+          const next = await reader.read();
+          if (next.done) break;
+          received += decoder.decode(next.value, { stream: true });
+        }
+        expect(received).toBe(admitted.join(""));
+        await expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" });
+      } finally {
+        reader.releaseLock();
+        src.destroy();
+      }
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(done).not.toHaveBeenCalled();
+    },
+  );
+
+  it("services concurrent SSE reads in order before an over-budget event", async () => {
+    const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+    const cancel = vi.fn(() => src.destroy());
+    const response = streamingResponseFromNode(src as unknown as IncomingMessage, cancel, {
+      finiteBytes: 16,
+      sseEventBytes: 16,
+    });
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("Missing test stream");
+    const first = "data: one\n\n";
+    const second = "data: two\n\n";
+    const encoder = new TextEncoder();
+    const observed = Promise.all([
+      expect(reader.read()).resolves.toEqual({ done: false, value: encoder.encode(first) }),
+      expect(reader.read()).resolves.toEqual({ done: false, value: encoder.encode(second) }),
+      expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" }),
+    ]);
+    try {
+      src.write(first);
+      src.end(second + "data: " + "x".repeat(16) + "\n\n");
+      await observed;
+    } finally {
+      reader.releaseLock();
+      src.destroy();
+    }
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(["separated", "coalesced"] as const)(
+    "completes bare CR framing before reporting a refusal with %s writes",
+    async (delivery) => {
+      const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+      const cancel = vi.fn(() => src.destroy());
+      const response = streamingResponseFromNode(src as unknown as IncomingMessage, cancel, {
+        finiteBytes: 16,
+        sseEventBytes: 16,
+      });
+      const reader = response.body?.getReader();
+      if (reader === undefined) throw new Error("Missing test stream");
+      const frame = "data: one\r\r";
+      const refused = "data: " + "x".repeat(16) + "\n\n";
+      if (delivery === "separated") src.write(frame);
+      src.end(delivery === "coalesced" ? frame + refused : refused);
+
+      const decoder = new TextDecoder();
+      try {
+        const first = await reader.read();
+        const received = decoder.decode(first.value);
+        const suffix = received.endsWith("\r") ? decoder.decode((await reader.read()).value) : "";
+        expect(received + suffix).toBe(frame + "\n");
+        await expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" });
+      } finally {
+        reader.releaseLock();
+        src.destroy();
+      }
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([
     [200, "application/json"],
     [503, "text/event-stream"],

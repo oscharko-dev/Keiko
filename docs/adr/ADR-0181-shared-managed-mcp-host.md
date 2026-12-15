@@ -683,9 +683,11 @@ credentials. Disabling or changing a server invalidates that generation and its 
 
 For the legacy transport, the successful event-stream GET is bounded by each event. The governed
 HTTP reader limits UTF-8 bytes within an event and within each heartbeat comment line. Completed
-events release their byte budget for later calls on the same connection. The SDK connection still
-owns cancellation and handles a stream failure through its existing connection lifecycle. POST,
-DELETE, other responses, and Streamable HTTP keep the finite response limit.
+events release their byte budget for later calls on the same connection. When a later event exceeds
+its budget, the reader delivers completed events before reporting the size refusal, regardless of
+how the network grouped the bytes. The SDK connection owns cancellation and handles a stream
+failure through its existing connection lifecycle. POST, DELETE, other responses, and Streamable HTTP
+keep the finite response limit.
 
 Central Settings accepts a bounded JSON or JSONC document for one or more external servers.
 The authenticated preview returns server names and transport kinds at the current registry revision.

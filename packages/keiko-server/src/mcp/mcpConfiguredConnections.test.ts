@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   parseMcpServerRegistry,
@@ -13,7 +15,10 @@ import {
   ManagedMcpError,
   type ExternalMcpClientOptions,
 } from "@oscharko-dev/keiko-mcp";
-import type { GatewayFetchOptions } from "@oscharko-dev/keiko-model-gateway/internal/http";
+import {
+  streamingResponseFromNode,
+  type GatewayFetchOptions,
+} from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   createConfiguredMcpConnections,
   type ConfiguredMcpConnections,
@@ -87,6 +92,80 @@ function probeRequest(): Request {
       params: { name: "probe", arguments: {} },
     }),
   });
+}
+
+function legacySseReply(
+  id: string | number,
+  payload: { result: unknown } | { error: { code: number; message: string } },
+  lineEnding = "\n",
+): string {
+  const message = JSON.stringify({ jsonrpc: "2.0", id, ...payload });
+  return `event: message${lineEnding}data: ${message}${lineEnding}${lineEnding}`;
+}
+
+function legacySseFixture(): {
+  upstream: PassThrough;
+  fetch: (url: string, options: GatewayFetchOptions) => Promise<Response>;
+  eventLimit: Promise<number>;
+  toolRequest: Promise<string | number>;
+  cancel: ReturnType<typeof vi.fn<() => void>>;
+} {
+  const upstream = Object.assign(new PassThrough(), {
+    statusCode: 200,
+    statusMessage: "OK",
+    headers: { "content-type": "text/event-stream" },
+  });
+  const cancel = vi.fn((): void => {
+    upstream.destroy();
+  });
+  const eventLimit = deferred<number>();
+  const toolRequest = deferred<string | number>();
+  const fetch = async (url: string, options: GatewayFetchOptions): Promise<Response> => {
+    if (options.method === "GET") {
+      const { maxResponseBytes: finiteBytes, maxSseEventBytes: sseEventBytes } = options;
+      if (finiteBytes === undefined || sseEventBytes === undefined)
+        throw new Error("Missing governed legacy SSE budget");
+      const response = streamingResponseFromNode(upstream as unknown as IncomingMessage, cancel, {
+        finiteBytes,
+        sseEventBytes,
+      });
+      eventLimit.resolve(sseEventBytes);
+      upstream.write("event: endpoint\ndata: /messages\n\n");
+      return response;
+    }
+    const request = (await new Request(url, options).json()) as {
+      method: string;
+      id?: string | number;
+    };
+    if (request.id === undefined) return new Response(null, { status: 202 });
+    if (request.method === "initialize") {
+      upstream.write(
+        legacySseReply(request.id, {
+          result: {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {} },
+            serverInfo: { name: "synthetic-sse", version: "1" },
+          },
+        }),
+      );
+    } else if (request.method === "tools/list") {
+      upstream.write(legacySseReply(request.id, { result: { tools } }));
+    } else if (request.method === "tools/call") {
+      toolRequest.resolve(request.id);
+    } else {
+      upstream.write(
+        legacySseReply(request.id, { error: { code: -32601, message: "Method not found" } }),
+      );
+    }
+    return new Response(null, { status: 202 });
+  };
+  return {
+    upstream,
+    fetch,
+    eventLimit: eventLimit.promise,
+    toolRequest: toolRequest.promise,
+    cancel,
+  };
 }
 
 describe("configured MCP connections", () => {
@@ -366,6 +445,41 @@ describe("configured MCP connections", () => {
       ]);
     },
   );
+
+  it.each(["separated", "coalesced"] as const)(
+    "delivers a bare-CR legacy SDK result before an oversized event in %s writes",
+    async (delivery) => {
+      const url = "https://synthetic.example.test/sse";
+      const f = fixture({ kind: "remote", url, protocol: "sse" }, {}, true);
+      const { upstream, fetch, eventLimit, toolRequest, cancel } = legacySseFixture();
+      const manager = createConfiguredMcpConnections({
+        settings: f.store,
+        stateDir: f.root,
+        log: { write: (): void => undefined },
+        egress: () => undefined,
+        fetch,
+      });
+      managers.push(manager);
+      try {
+        const connection = await manager.connect("notes", "legacy-sse-refusal");
+        const content = [{ type: "text", text: "synthetic valid result" }];
+        const observed = Promise.allSettled([connection.call("probe", {}, context())]);
+        const reply = legacySseReply(await toolRequest, { result: { content } }, "\r");
+        const overflow = `data: ${"x".repeat(await eventLimit)}\n\n`;
+        if (delivery === "separated") upstream.write(reply);
+        upstream.write(delivery === "coalesced" ? reply + overflow : overflow);
+
+        await expect(observed).resolves.toMatchObject([
+          { status: "fulfilled", value: { content } },
+        ]);
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(upstream.destroyed).toBe(true);
+      } finally {
+        upstream.destroy();
+      }
+    },
+  );
+
   it("imports .env into the existing vault and calls a real stdio tool through the production SDK", async () => {
     const f = fixture();
     const program = join(f.root, "synthetic-mcp.mjs");

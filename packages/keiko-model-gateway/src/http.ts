@@ -583,7 +583,11 @@ async function bodyToWire(
 }
 
 type ResponseByteLimit = number | { readonly finiteBytes: number; readonly sseEventBytes: number };
-type AcceptResponseBytes = (chunk: Uint8Array) => boolean;
+
+interface ResponseByteBudget {
+  readonly admit: (chunk: Uint8Array) => number;
+  readonly prefetch: boolean;
+}
 
 /** Counts bytes before delivery to the protocol parser. Framing and heartbeat lines stay separate. */
 class SseEventByteBudget {
@@ -594,15 +598,21 @@ class SseEventByteBudget {
 
   public constructor(private readonly maxBytes: number) {}
 
-  public accepts(chunk: Uint8Array): boolean {
+  public admittedBytes(chunk: Uint8Array): number {
+    let bytes = 0;
+    let completed = 0;
     for (const byte of chunk) {
-      if (this.lineBreak(byte)) continue;
+      bytes += 1;
+      if (this.lineBreak(byte)) {
+        if (this.eventBytes === 0) completed = bytes;
+        continue;
+      }
       if (this.lineBytes === 0) this.comment = byte === 0x3a;
       this.lineBytes += 1;
       if (!this.comment) this.eventBytes += 1;
-      if (this.lineBytes > this.maxBytes || this.eventBytes > this.maxBytes) return false;
+      if (this.lineBytes > this.maxBytes || this.eventBytes > this.maxBytes) return completed;
     }
-    return true;
+    return bytes;
   }
 
   private lineBreak(byte: number): boolean {
@@ -620,20 +630,25 @@ function responseByteBudget(
   status: number,
   headers: Headers,
   limit: ResponseByteLimit,
-): AcceptResponseBytes {
+): ResponseByteBudget {
   if (
     typeof limit !== "number" &&
     status === 200 &&
     headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream"
   ) {
     const budget = new SseEventByteBudget(limit.sseEventBytes);
-    return (chunk) => budget.accepts(chunk);
+    // An SSE refusal must reach the reader after previously admitted bytes. A zero-byte queue
+    // keeps them with the current read, where a later stream error cannot discard them.
+    return { admit: (chunk) => budget.admittedBytes(chunk), prefetch: false };
   }
   const maxBytes = typeof limit === "number" ? limit : limit.finiteBytes;
   let total = 0;
-  return (chunk) => {
-    total += chunk.byteLength;
-    return total <= maxBytes;
+  return {
+    admit: (chunk): number => {
+      total += chunk.byteLength;
+      return total <= maxBytes ? chunk.byteLength : 0;
+    },
+    prefetch: true,
   };
 }
 
@@ -656,8 +671,14 @@ export function streamingResponseFromNode(
     consumeBodylessNodeResponse(res, onCancel, onDone);
     return new Response(null, init);
   }
-  const accepts = responseByteBudget(init.status, init.headers, limit);
-  return new Response(nodeResponseBody(res, onCancel, accepts, onDone), init);
+  const budget = responseByteBudget(init.status, init.headers, limit);
+  const source = new NodeResponseBody(res, budget, onCancel, onDone);
+  // Prefetch keeps small finite responses reusable while bounding read-ahead for a slow reader.
+  const highWaterMark = budget.prefetch ? res.readableHighWaterMark : 0;
+  return new Response(
+    new ReadableStream<Uint8Array>(source, new ByteLengthQueuingStrategy({ highWaterMark })),
+    init,
+  );
 }
 
 function consumeBodylessNodeResponse(
@@ -688,55 +709,77 @@ function consumeBodylessNodeResponse(
   res.resume();
 }
 
-function nodeResponseBody(
-  res: IncomingMessage,
-  onCancel: () => void,
-  accepts: AcceptResponseBytes,
-  onDone: (() => void) | undefined,
-): ReadableStream<Uint8Array> {
-  let done = false;
-  const finish = (): void => {
-    if (done) return;
-    done = true;
-    onDone?.();
-  };
-  return new ReadableStream<Uint8Array>(
-    {
-      start(controller): void {
-        res.on("data", (chunk: Buffer) => {
-          if (done) return;
-          if (!accepts(chunk)) {
-            done = true;
-            controller.error(new GatewayResponseBodyValidationError("size-exceeded"));
-            onCancel();
-            return;
-          }
-          controller.enqueue(new Uint8Array(chunk));
-          if (controller.desiredSize !== null && controller.desiredSize <= 0) res.pause();
-        });
-        res.on("end", () => {
-          if (done) return;
-          controller.close();
-          finish();
-        });
-        res.on("error", (error) => {
-          if (done) return;
-          done = true;
-          controller.error(error);
-          onCancel();
-        });
-      },
-      pull(): void {
-        res.resume();
-      },
-      cancel(): void {
-        done = true;
-        onCancel();
-      },
-    },
-    // Keep small responses reusable without allowing a slow reader to accumulate a whole body.
-    { highWaterMark: res.readableHighWaterMark, size: (chunk) => chunk.byteLength },
-  );
+class NodeResponseBody {
+  private done = false;
+  private deferredRefusal: GatewayResponseBodyValidationError | undefined;
+  private lastAdmittedByte: number | undefined;
+
+  public constructor(
+    private readonly response: IncomingMessage,
+    private readonly budget: ResponseByteBudget,
+    private readonly onCancel: () => void,
+    private readonly onDone: (() => void) | undefined,
+  ) {}
+
+  public start(controller: ReadableStreamDefaultController<Uint8Array>): void {
+    if (!this.budget.prefetch) this.response.pause();
+    this.response.on("data", (chunk: Buffer) => {
+      this.receive(controller, chunk);
+    });
+    this.response.on("end", () => {
+      if (this.done) return;
+      this.done = true;
+      controller.close();
+      this.onDone?.();
+    });
+    this.response.on("error", (error) => {
+      if (this.done) return;
+      controller.error(error);
+      this.cancel();
+    });
+  }
+
+  public pull(controller: ReadableStreamDefaultController<Uint8Array>): void {
+    if (this.deferredRefusal !== undefined) controller.error(this.deferredRefusal);
+    else if (!this.done) this.response.resume();
+  }
+
+  public cancel(): void {
+    if (this.done) return;
+    this.done = true;
+    this.onCancel();
+  }
+
+  private receive(controller: ReadableStreamDefaultController<Uint8Array>, chunk: Buffer): void {
+    if (this.done) return;
+    // With no queue, enqueue can immediately satisfy a read and pull again. Publish the pause and
+    // any terminal refusal first so that pull either resumes the source or delivers the error.
+    if (!this.budget.prefetch) this.response.pause();
+    const admitted = this.budget.admit(chunk);
+    const refused = admitted < chunk.byteLength;
+    const bytes = this.admittedChunk(chunk, admitted, refused);
+    if (refused) {
+      this.deferredRefusal = new GatewayResponseBodyValidationError("size-exceeded");
+      if (bytes.length === 0) controller.error(this.deferredRefusal);
+      this.cancel();
+    }
+    if (bytes.length > 0) controller.enqueue(bytes);
+    if (this.budget.prefetch && controller.desiredSize !== null && controller.desiredSize <= 0)
+      this.response.pause();
+  }
+
+  private admittedChunk(chunk: Buffer, admitted: number, refused: boolean): Uint8Array {
+    if (admitted > 0) this.lastAdmittedByte = chunk[admitted - 1];
+    const prefix = chunk.subarray(0, admitted);
+    // The legacy parser waits for the byte after a bare CR. Complete that line ending before
+    // failing the stream, even if its CR was the last byte sent by an earlier read.
+    if (this.budget.prefetch || !refused || this.lastAdmittedByte !== 0x0d)
+      return new Uint8Array(prefix);
+    const framed = new Uint8Array(admitted + 1);
+    framed.set(prefix);
+    framed[admitted] = 0x0a;
+    return framed;
+  }
 }
 
 function resolveNodeResponse(
