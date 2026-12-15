@@ -22,7 +22,7 @@ describe("CodingWorkbenchJiraIssueHint", () => {
   it("offers the Pod for the named issue and selects it on request", async () => {
     const onChoose = vi.fn<(podId: string) => void>();
     const { container } = render(
-      <CodingWorkbenchJiraIssueHint suggestion={suggestion} onChoose={onChoose} />,
+      <CodingWorkbenchJiraIssueHint suggestion={suggestion} locked={false} onChoose={onChoose} />,
     );
     expect(screen.getByText(/PAY-42/u)).toHaveTextContent("Acme");
     expect(await axe(container)).toHaveNoViolations();
@@ -32,7 +32,21 @@ describe("CodingWorkbenchJiraIssueHint", () => {
   });
 
   it("renders nothing without a suggestion", () => {
-    render(<CodingWorkbenchJiraIssueHint suggestion={undefined} onChoose={vi.fn()} />);
+    render(
+      <CodingWorkbenchJiraIssueHint suggestion={undefined} locked={false} onChoose={vi.fn()} />,
+    );
     expect(screen.queryByTestId("coding-workbench-jira-issue-hint")).not.toBeInTheDocument();
+  });
+
+  // #4698 review: while a start reads its issue, the connector menu is locked and the start keeps the
+  // Pods it took; the suggestion follows the same lock instead of changing a Pod the start ignores.
+  it("offers no choice while the start's configuration is locked", () => {
+    const onChoose = vi.fn<(podId: string) => void>();
+    render(<CodingWorkbenchJiraIssueHint suggestion={suggestion} locked onChoose={onChoose} />);
+    const button = screen.getByRole("button", { name: "Use this Jira Pod" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(reported).not.toHaveBeenCalled();
   });
 });

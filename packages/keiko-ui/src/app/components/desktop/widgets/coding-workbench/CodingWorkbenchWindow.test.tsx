@@ -8486,6 +8486,38 @@ describe("CodingWorkbenchWindow finished answers", () => {
     renderRunInState("succeeded");
     expect(copyButtons()).toHaveLength(1);
   });
+
+  // #4698 review: a reference added while a send owns the draft kept the delivered text from being
+  // cleared, ready to be sent again. While a send is pending, a diff offers no line reference.
+  it("offers a diff line reference only while no send owns the draft", () => {
+    const diff = [
+      "Changed:",
+      "",
+      "```diff",
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,1 +10,1 @@",
+      "-const old = 2;",
+      "+const fresh = 2;",
+      "```",
+    ].join("\n");
+    const view = renderRunInState("succeeded", answerFeed(diff));
+    expect(screen.getByRole("button", { name: "Comment on line 10 of src/a.ts" })).toBeTruthy();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({ state: "succeeded", runId: "run-1" }),
+        },
+        mutation: { status: "pending", kind: "follow-up", requestId: "req-1", error: null },
+      }),
+      actions: actions(),
+    });
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(screen.queryByRole("button", { name: /^Comment on/u })).toBeNull();
+  });
 });
 
 // #3897: the Build | Plan switch, as in standalone OpenCode's primary agent switch.

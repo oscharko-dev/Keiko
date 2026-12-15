@@ -16,9 +16,12 @@ import workbenchStyles from "./CodingWorkbenchWindow.module.css";
  */
 export function CodingWorkbenchJiraIssueHint({
   suggestion,
+  locked,
   onChoose,
 }: {
   readonly suggestion: JiraIssueSuggestion | undefined;
+  /** The start's configuration holds still, as the connector menu does: choosing is unavailable. */
+  readonly locked: boolean;
   readonly onChoose: (podId: string) => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
@@ -32,6 +35,7 @@ export function CodingWorkbenchJiraIssueHint({
       <button
         type="button"
         className={workbenchStyles.button}
+        disabled={locked}
         onClick={() => {
           onChoose(pod.id);
           reportCodingWorkbenchInteraction({ interaction: "jira-issue-pod-chosen" });

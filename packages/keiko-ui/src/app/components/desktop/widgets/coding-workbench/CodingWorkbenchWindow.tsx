@@ -2254,15 +2254,43 @@ function canStartAtLocation(
   return state.canStart && locationState.ready && !locationState.unbound && taskBranchMove === null;
 }
 
-/** A diff line's reference goes after the draft's own words, and the person writes on from there. */
+// The start's configuration (model, mode, connectors) holds still while a run is active, a send or
+// the authority change is pending, or the task's issue is read: a start already took what it shows.
+// Every path that changes the connectors, the menu and the Jira issue suggestion, passes this one
+// lock (#4698 review).
+function startConfigurationLocked(
+  state: CodingWorkbenchRuntimeState,
+  authorityPending: boolean,
+  issuePending: boolean,
+): boolean {
+  return (
+    activeRunState(state.run.value?.state) ||
+    state.mutation.status === "pending" ||
+    authorityPending ||
+    issuePending
+  );
+}
+
+// The composer's draft belongs to a pending issue read or send while either runs: the composer is
+// read-only then, and nothing else may write into the text that is being delivered.
+function composerDraftOwned(issuePending: boolean, state: CodingWorkbenchRuntimeState): boolean {
+  return issuePending || state.mutation.status === "pending";
+}
+
+/**
+ * A diff line's reference goes after the draft's own words, and the person writes on from there.
+ * None while a pending send owns the draft (#4698 review): the reference would keep the delivered
+ * text from being cleared, ready to be sent again.
+ */
 function useAddLineReference(
   taskIntent: string,
   onTaskIntentChange: (taskIntent: string) => void,
   composerHandle: RefObject<ComposerHandle | null>,
-): AddLineReference {
+  draftOwned: boolean,
+): AddLineReference | null {
   const latest = useRef({ taskIntent, onTaskIntentChange });
   latest.current = { taskIntent, onTaskIntentChange };
-  return useCallback(
+  const add = useCallback(
     (reference: string): void => {
       const { taskIntent: draft, onTaskIntentChange: change } = latest.current;
       change(`${seededDraft(draft, reference)} `);
@@ -2270,6 +2298,7 @@ function useAddLineReference(
     },
     [composerHandle],
   );
+  return draftOwned ? null : add;
 }
 
 function WorkbenchColumns(
@@ -2310,7 +2339,6 @@ function WorkbenchColumns(
   const runIsActive = runIsActiveFrom(state);
   const t = useCodingWorkbenchTranslate();
   const composerHandle = useRef<ComposerHandle | null>(null);
-  const addLineReference = useAddLineReference(taskIntent, onTaskIntentChange, composerHandle);
   const draftSettlement = useDraftSettlement(state.mutation);
   const connectors = withPodTools(
     useCodingWorkbenchConnectors(),
@@ -2321,6 +2349,14 @@ function WorkbenchColumns(
     `${activeWorkspace.activeBinding?.workspaceId ?? ""}:${history.conversationId ?? ""}`,
   );
   const issuePending = issueIntake.state.kind === "loading";
+  const draftOwned = composerDraftOwned(issuePending, state);
+  const configurationLocked = startConfigurationLocked(state, authority.pending, issuePending);
+  const addLineReference = useAddLineReference(
+    taskIntent,
+    onTaskIntentChange,
+    composerHandle,
+    draftOwned,
+  );
   const [resumeSelection, setResumeSelection] = useState<ResumeModeSelection | null>(null);
   const showSetup = repositoryRoot === null && !runIsActive;
   const startBlocker = workbenchStartBlocker(
@@ -2477,7 +2513,7 @@ function WorkbenchColumns(
       canStart={canStartAtLocation(state, locationState, taskBranchMove)}
       runState={state.run.value?.state}
       canResume={operatorResumeAvailable(resumeMode, pausedRun?.pauseReason)}
-      mutationPending={issuePending || state.mutation.status === "pending"}
+      mutationPending={draftOwned}
       stopPending={pendingMutation === "stop"}
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startCancellable={pendingMutation === "start"}
@@ -2488,12 +2524,7 @@ function WorkbenchColumns(
       activeRunMode={activeRunMode(state)}
       requestedMode={state.requestedMode}
       runtimePreference={state.runtimePreference}
-      configurationLocked={
-        activeRunState(state.run.value?.state) ||
-        state.mutation.status === "pending" ||
-        authority.pending ||
-        issuePending
-      }
+      configurationLocked={configurationLocked}
       onRequestedModeChange={authority.onChange}
       onRuntimePreferenceChange={actions.setRuntimePreference}
       models={codingModels}
@@ -2767,7 +2798,12 @@ function WorkbenchColumns(
                 ? undefined
                 : jiraIssueSuggestion(taskIntent, connectors.menu.pods, connectors.jiraPodId)
             }
-            onChoose={connectors.menu.onPodChange}
+            locked={configurationLocked}
+            onChoose={(podId): void => {
+              connectors.menu.onPodChange(podId);
+              // The chosen suggestion leaves; the person writes on in the composer.
+              composerHandle.current?.focus();
+            }}
           />
           <CodexSubscriptionAuthCard state={state} actions={actions} />
           <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />
