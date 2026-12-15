@@ -20,7 +20,11 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
-import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
+import {
+  keepBasePrewarm,
+  type CodingJiraConnections,
+  type CodingJiraRunAuthority,
+} from "./codingJiraPodMcp.js";
 
 // Twice the most runs the parallel-session ceiling can hold at once, so a raised ceiling never
 // denies a live run its server; the bound still stops a leak of unclosed hosts.
@@ -251,7 +255,7 @@ export class CodingRunToolRelay<
     const name = this.#options.serverName;
     let entry: Entry<Binding, Context> | undefined;
     const runEntry = (): Entry<Binding, Context> => (entry ??= this.#entry(binding, authority));
-    return {
+    return keepBasePrewarm(base, name, {
       generation: (server, correlationId): AbortSignal => {
         if (server.name !== name)
           return base?.generation(server, correlationId) ?? AbortSignal.abort();
@@ -264,7 +268,7 @@ export class CodingRunToolRelay<
         if (base === undefined) return Promise.reject(denied());
         return base.serve(server, request, context);
       },
-    };
+    });
   }
 
   async #serve(

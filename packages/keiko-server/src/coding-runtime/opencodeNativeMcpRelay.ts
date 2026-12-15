@@ -12,7 +12,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { randomUUID } from "node:crypto";
-import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
+import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import {
   MCP_RELAY_PATH_PREFIX,
   recordMcpRelay,
@@ -30,10 +30,7 @@ import {
  * Gateway, and Keiko adds the credentials it reads from its own environment.
  */
 export interface OpenCodeMcpRelayInput {
-  readonly managed?:
-    | (Pick<ConfiguredMcpConnections, "generation" | "serve"> &
-        Partial<Pick<ConfiguredMcpConnections, "connect">>)
-    | undefined;
+  readonly managed?: CodingJiraConnections | undefined;
   readonly relay: McpCredentialRelay;
   /** Keiko's attested loopback origin. */
   readonly origin: string;

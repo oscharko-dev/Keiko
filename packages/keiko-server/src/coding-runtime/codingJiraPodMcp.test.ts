@@ -44,6 +44,7 @@ import {
   CODING_JIRA_TOOL_RISKS,
   codingJiraServerDefinition,
   type CodingJiraPodBinding,
+  CODING_JIRA_SERVER_NAME,
 } from "./codingJiraPodBinding.js";
 import { codingJiraCatalogAccounting } from "./codingJiraCatalogBudget.js";
 import {
@@ -487,6 +488,20 @@ describe("serving the bound Pod through the relay", () => {
     expect(base.generation).toHaveBeenCalledOnce();
     expect(base.serve).toHaveBeenCalledOnce();
     expect(h.http).not.toHaveBeenCalled();
+  });
+
+  // #4698 review: wrapping the run's connections keeps every configured server's prewarm.
+  it("keeps the prewarming of every other configured server and warms nothing for its own", async () => {
+    const h = harness();
+    const base = {
+      generation: vi.fn(() => new AbortController().signal),
+      serve: vi.fn(() => Promise.resolve(new Response("ok"))),
+      connect: vi.fn(() => Promise.resolve({})),
+    };
+    const connections = h.pods.connections(base, bound(h), runAuthority(h));
+    await connections.connect?.("wiki", "run-jira-1");
+    await connections.connect?.(CODING_JIRA_SERVER_NAME, "run-jira-1");
+    expect(base.connect).toHaveBeenCalledExactlyOnceWith("wiki", "run-jira-1");
   });
 
   it("fails closed for another server when the run has no managed connections", async () => {
