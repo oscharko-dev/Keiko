@@ -99,7 +99,9 @@ import {
   type OpenCodeLifecycleHandshakeRequest,
   type OpenCodeLifecyclePrepareRequest,
   type OpenCodeLifecyclePrepareResult,
+  OPENCODE_PREPARE_RELAY_CAPACITY,
 } from "./codingRuntimeManager.js";
+import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 import {
   releaseNativeToolWrites,
   reserveNativeToolWrite,
@@ -2544,7 +2546,7 @@ function recordPrepareFailure(
     source: "opencode-runtime-composition.prepare",
     errorClass: contentFreeErrorClass(error),
     message: "runtime-start-failed",
-    code: "config-materialization-failed",
+    code: prepareFailureReason(error),
     ...(detail.frames === undefined ? {} : { frames: detail.frames }),
     ...(detail.causeChain === undefined ? {} : { causeChain: detail.causeChain }),
   });
@@ -3192,8 +3194,17 @@ async function prepare(
         ? AbortSignal.timeout(request.timeoutMs)
         : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
     );
-    return { ok: false, reason: "config-materialization-failed" };
+    return { ok: false, reason: prepareFailureReason(error) };
   }
+}
+
+// A full MCP relay is a capacity the next start may find free; every other throw is a failed
+// materialization.
+function prepareFailureReason(error: unknown): string {
+  return error instanceof CodingRuntimeLaunchRejectedError &&
+    error.reason === OPENCODE_PREPARE_RELAY_CAPACITY
+    ? OPENCODE_PREPARE_RELAY_CAPACITY
+    : "config-materialization-failed";
 }
 
 function preparedRun(

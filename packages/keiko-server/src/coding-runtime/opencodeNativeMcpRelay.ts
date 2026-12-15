@@ -21,6 +21,7 @@ import {
   type McpRelayTarget,
 } from "../mcp/mcpCredentialRelay.js";
 import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
+import { OPENCODE_PREPARE_RELAY_CAPACITY } from "./codingRuntimeManager.js";
 import {
   mcpServersNeedingRelay,
   type OpenCodeNativeMcpRelayEndpoint,
@@ -164,8 +165,16 @@ function prewarmManaged(
   runId: string,
   log: ServerLogSink | undefined,
 ): void {
-  if (manager.connect === undefined) return;
-  manager.connect(server.name, runId).then(
+  const connect = manager.connect;
+  if (connect === undefined) return;
+  // A port that throws at once fails like one that rejects: on the log, never past the binding.
+  let warming: Promise<unknown>;
+  try {
+    warming = connect(server.name, runId);
+  } catch (error) {
+    warming = Promise.reject(error instanceof Error ? error : new Error("prewarm-failed"));
+  }
+  warming.then(
     () => undefined,
     (error: unknown) => {
       recordMcpRelay(log, runId, {
@@ -273,11 +282,15 @@ function reserveRelays(
       refusedServerCount: refusedServerCount + prepared.length,
       reason: "relay-unavailable",
     });
-    throw new CodingRuntimeLaunchRejectedError("host-unavailable", true, "mcp-relay-capacity");
+    throw new CodingRuntimeLaunchRejectedError(
+      "host-unavailable",
+      true,
+      OPENCODE_PREPARE_RELAY_CAPACITY,
+    );
   }
   prepared.forEach((server, index) => {
     const binding = bindings[index];
-    if (binding === undefined) return;
+    if (binding === undefined) throw new Error("relay-bind-invariant");
     endpoints.set(server.name, {
       url: `${relay.origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`,
       capability: binding.capability,

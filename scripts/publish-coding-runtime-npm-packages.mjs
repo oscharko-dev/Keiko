@@ -24,8 +24,10 @@
 // The shipping build never runs where the publish privilege is (#4698 review): `--verify-only`
 // verifies a signed version under it in a job without OIDC and writes body-free evidence
 // (`--evidence-out`): per target the pinned tarball digest and the digest of the receipt its
-// verifier judged. The publish run takes that evidence (`--evidence`), imports no shipping code, and
-// binds it to the exact pinned bytes it uploads and to this checkout's key withdrawal policy.
+// verifier judged. The evidence is not an attestation: the workflow's `needs` makes the publish job
+// run only after that verify job succeeded, and the evidence only lets the publish run, which imports
+// no shipping code, refuse bytes or a receipt other than those judged; it re-checks the pins and
+// this checkout's key withdrawal policy itself.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -465,12 +467,14 @@ const MODE_FLAGS = {
 
 /** The `--flag <value>` pairs a mode admits, each at most once, or undefined when malformed. */
 function modeFlags(mode, rest) {
-  const flags = {};
+  const flags = Object.create(null);
   if (rest.length % 2 !== 0) return undefined;
   for (let index = 0; index < rest.length; index += 2) {
-    const key = MODE_FLAGS[mode][rest[index]];
-    if (key === undefined || key in flags) return undefined;
-    flags[key] = rest[index + 1];
+    const [flag, value] = [rest[index], rest[index + 1]];
+    if (!Object.hasOwn(MODE_FLAGS[mode], flag) || value.startsWith("--")) return undefined;
+    const key = MODE_FLAGS[mode][flag];
+    if (Object.hasOwn(flags, key)) return undefined;
+    flags[key] = value;
   }
   return flags;
 }

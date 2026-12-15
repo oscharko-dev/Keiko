@@ -424,6 +424,12 @@ export interface OpenCodeLifecyclePrepareRequest {
   readonly timeoutMs: number;
 }
 
+/**
+ * The prepare refusal of a run whose MCP relays found no room for all of its servers (#4698 review):
+ * a capacity the next start may find free, so the start fails as retryable and unavailable.
+ */
+export const OPENCODE_PREPARE_RELAY_CAPACITY = "mcp-relay-capacity";
+
 export type OpenCodeLifecyclePrepareResult =
   | {
       readonly ok: true;
@@ -2576,7 +2582,10 @@ async function prepareOpenCodeLaunch(
       signal: request.signal,
       timeoutMs: request.startTimeoutMs,
     });
-    if (!result.ok) return failure("protocol-schema-mismatch", false);
+    if (!result.ok)
+      return result.reason === OPENCODE_PREPARE_RELAY_CAPACITY
+        ? failure("host-unavailable", true)
+        : failure("protocol-schema-mismatch", false);
     return {
       ok: true,
       env: mergePreparedOpenCodeEnv(env, result.env),

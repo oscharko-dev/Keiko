@@ -672,6 +672,8 @@ describe("coding-runtime publisher command line", () => {
       ["1.1.4", "dir", "--shipping-root", "x"],
       ["--verify-only", "1.1.4", "dir", "--evidence", "x"],
       ["1.1.4", "dir", "--evidence", "x", "--evidence", "y"],
+      ["1.1.4", "dir", "--evidence", "--shipping-root"],
+      ["1.1.4", "dir", "constructor", "x"],
       ["--shipping-commit"],
       ["--shipping-commit", "1.1.4", "x"],
     ];

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
+import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -7131,6 +7132,32 @@ describe("private OpenCode tool bridge", () => {
         causeChain: ["TypeError"],
       });
       expect(diagnostics.read()).not.toContain("PRIVATE_");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698 review: a relay without room for every server of the run ends the start as retryable and
+  // unavailable, never as a failed materialization, and names that cause on the log.
+  it("ends a start whose MCP relays found no room as retryable, with the cause on the log", async () => {
+    const diagnostics = persistedDiagnostics();
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        diagnostics: diagnostics.sink,
+        readToolProfile: () => "native",
+        configDocuments: () =>
+          Promise.reject(
+            new CodingRuntimeLaunchRejectedError("host-unavailable", true, "mcp-relay-capacity"),
+          ),
+        expectedStart: { ok: false, failureCode: "host-unavailable", retryable: true },
+      },
+    );
+    try {
+      expect(
+        expectPersistedDiagnostic(diagnostics.read(), "opencode-runtime-composition.prepare"),
+      ).toMatchObject({ code: "mcp-relay-capacity" });
     } finally {
       await fixture.stop();
     }
