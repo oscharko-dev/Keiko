@@ -116,12 +116,17 @@ export function runWindowsProgramCommandAsync(
   return new Promise((resolve) => {
     let result: WindowsProgramResult | undefined;
     let timedOut = false;
-    const child = execFile(command, args, options, (error, stdout, stderr) => {
-      result = { status: error === null ? 0 : null, error: error ?? undefined, stdout, stderr };
-      if (typeof error?.code === "number") {
-        result = { ...result, status: error.code, error: undefined };
-      }
-    });
+    const child = execFile(
+      command,
+      args,
+      { ...options, windowsHide: true },
+      (error, stdout, stderr) => {
+        result = { status: error === null ? 0 : null, error: error ?? undefined, stdout, stderr };
+        if (typeof error?.code === "number") {
+          result = { ...result, status: error.code, error: undefined };
+        }
+      },
+    );
     const abort = (): void => {
       child.kill();
     };
