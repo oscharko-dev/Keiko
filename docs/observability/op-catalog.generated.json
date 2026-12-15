@@ -145191,14 +145191,14 @@
     {
       "op": "coding-runtime.safe-activity",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2791",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2812",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.safe-activity",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2809",
+      "site": "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.ts:2830",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

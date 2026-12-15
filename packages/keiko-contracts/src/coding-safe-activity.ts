@@ -342,6 +342,13 @@ export interface CodingSafeActivityToolPresentation extends CodingSafeActivityTo
    * the recalled text is shown only through the run's revalidated Memory view (ADR-0141).
    */
   readonly memoryRecallCount?: number;
+  /**
+   * Keiko withheld this call's command, input, output and error text for good, because they can
+   * carry recalled memory: a Keiko-managed recall, or a Code Mode program that called one. Unlike
+   * `detailOmitted`, no update and no detail read brings them back; the run's revalidated Memory
+   * view shows what was recalled (ADR-0141).
+   */
+  readonly textsWithheld?: true;
   /** A subagent call's agent name (the model's argument). Same rules as the detail texts. */
   readonly agentName?: CodingSafeActivityToolText;
   /** A subagent call's short task description. Same rules as the detail texts. */
@@ -1184,6 +1191,7 @@ export function isCodingSafeActivityToolPresentation(
     "addedLineCount",
     "removedLineCount",
     "memoryRecallCount",
+    "textsWithheld",
     "command",
     "input",
     "output",
@@ -1209,6 +1217,7 @@ function validPresentationScalars(value: Record<string, unknown>): boolean {
     (value.exitCode === undefined || Number.isSafeInteger(value.exitCode)) &&
     (value.addedLineCount === undefined) === (value.removedLineCount === undefined) &&
     (value.detailOmitted === undefined || value.detailOmitted === true) &&
+    (value.textsWithheld === undefined || value.textsWithheld === true) &&
     (value.outputShortened === undefined || isOutputShortened(value.outputShortened))
   );
 }

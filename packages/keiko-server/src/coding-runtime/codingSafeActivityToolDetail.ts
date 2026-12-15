@@ -42,6 +42,7 @@ type ToolDetail = Pick<
   | "addedLineCount"
   | "removedLineCount"
   | "memoryRecallCount"
+  | "textsWithheld"
 >;
 
 /** What the projection knows about the run's tools beyond the row itself. */
@@ -49,9 +50,6 @@ export interface OpenCodeToolDetailContext {
   /** `keiko-memory_` rows are Keiko's own recall, not a server the run configured under that name. */
   readonly managedMemoryRecall: boolean;
 }
-
-// The runtime names an MCP server's tools `<server>_<tool>`.
-const MEMORY_RECALL_TOOL_PREFIX = `${CODING_MEMORY_RECALL_SERVER_NAME}_`;
 
 /** What one finished or running OpenCode tool part shows beside its state. */
 export function openCodeToolDetail(
@@ -63,7 +61,8 @@ export function openCodeToolDetail(
 ): ToolDetail {
   // Absent context reads as Keiko's own recall: fail closed, no memory text on the row.
   if (context?.managedMemoryRecall !== false) {
-    if (name.startsWith(MEMORY_RECALL_TOOL_PREFIX)) return memoryRecallDetail(part, state);
+    if (normalizedToolName(name).startsWith(NESTED_RECALL_PREFIX))
+      return memoryRecallDetail(part, state);
     if (name === "execute" && programMayRecall(state))
       return recallingProgramDetail(name, part, state, displayState);
   }
@@ -96,6 +95,7 @@ function memoryRecallDetail(
   return {
     ...present("durationMs", partDuration(part)),
     ...present("memoryRecallCount", recalledMemoryCount(state)),
+    textsWithheld: true,
   };
 }
 
@@ -103,7 +103,9 @@ function memoryRecallDetail(
  * A Code Mode program that may have recalled memory shows its kind, state and timing only: its
  * result, error and source can carry what a nested managed recall returned (#4698 review). The
  * runtime reports every nested call a program made (`metadata.toolCalls`); a program that reports
- * a call to Keiko's recall server is held body-free. Every other program keeps its input and output
+ * a call to Keiko's recall server is held body-free. Before the runtime reports its calls, a
+ * pending or running program whose source names that server is held as well, since its row would
+ * otherwise show the source until it settles. Every other program keeps its input and output
  * (owner decision 2026-11-30).
  */
 function recallingProgramDetail(
@@ -116,6 +118,7 @@ function recallingProgramDetail(
     ...programDetail(name, state),
     ...present("failureOrigin", failureOrigin(name, state, displayState)),
     ...present("durationMs", partDuration(part)),
+    textsWithheld: true,
   };
 }
 
@@ -125,17 +128,19 @@ const NESTED_RECALL_PREFIX = `${CODING_MEMORY_RECALL_SERVER_NAME.replaceAll("-",
 
 function programMayRecall(state: Readonly<Record<string, unknown>>): boolean {
   const calls = record(state.metadata)?.toolCalls;
-  if (!Array.isArray(calls)) return false;
-  return calls.some((call) => {
-    const tool = record(call)?.tool;
-    return (
-      typeof tool === "string" &&
-      tool
-        .toLowerCase()
-        .replaceAll(/[^a-z0-9]/gu, "_")
-        .startsWith(NESTED_RECALL_PREFIX)
-    );
-  });
+  if (Array.isArray(calls) && calls.some((call) => namesRecallServer(record(call)?.tool)))
+    return true;
+  if (state.status !== "pending" && state.status !== "running") return false;
+  const code = record(state.input)?.code;
+  return typeof code === "string" && normalizedToolName(code).includes(NESTED_RECALL_PREFIX);
+}
+
+function namesRecallServer(tool: unknown): boolean {
+  return typeof tool === "string" && normalizedToolName(tool).startsWith(NESTED_RECALL_PREFIX);
+}
+
+function normalizedToolName(text: string): string {
+  return text.toLowerCase().replaceAll(/[^a-z0-9]/gu, "_");
 }
 
 // The count the recall reported in its own serialized result. Memory text inside it is JSON-escaped,

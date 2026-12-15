@@ -804,6 +804,19 @@ describe("a Code Mode program that may have recalled memory", () => {
     expect(isCodingSafeActivityToolPresentation(detail)).toBe(true);
   });
 
+  it("holds a running program whose source names the recall server before calls are reported", () => {
+    const running = { status: "running", input: program(undefined).input };
+    const detail = openCodeToolDetail("execute", part, running, "running");
+    expect(detail).toEqual({ textsWithheld: true });
+  });
+
+  it("treats a direct recall tool in any spelling as Keiko's recall", () => {
+    const state = { status: "completed", input: { question: "q" }, content: [] };
+    const detail = openCodeToolDetail("keiko_memory_memory_recall", part, state, "succeeded");
+    expect(detail).toMatchObject({ textsWithheld: true });
+    expect(detail.input).toBeUndefined();
+  });
+
   it("keeps the input and output of a program that reports no nested call (owner decision)", () => {
     const detail = openCodeToolDetail("execute", part, program(undefined), "succeeded");
     expect(JSON.stringify(detail)).toContain(recalled);

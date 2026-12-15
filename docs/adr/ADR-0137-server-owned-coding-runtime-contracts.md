@@ -3687,7 +3687,9 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   row is projected at its one owner (`openCodeToolDetail`) with its state, timing and closed
   `memoryRecallCount` only, never the model-written question, which can quote remembered text. A
   Code Mode `execute` row whose runtime-reported nested calls (`metadata.toolCalls`) include a call
-  to the recall server shows its kind, state and timing only, never its source, result or error.
+  to the recall server, or a pending or running one whose source names that server, shows its kind,
+  state and timing only, never its source, result or error. Such rows carry `textsWithheld`, and the
+  projection then drops every text an earlier update of the call carried.
   So a Forget, an edit or Memory switched off takes the text off the screen everywhere; a server the
   run configured under the recall name keeps ordinary rows.
 - **A retained session continues only while its memory text still holds.** OpenCode replays a
