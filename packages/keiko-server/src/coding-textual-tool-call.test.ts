@@ -360,6 +360,15 @@ describe("tool-shaped markup the answer quotes as code", () => {
 
   // #4698 review (4909550855): the answer was trimmed before its layout was read, so an indented
   // CommonMark code block lost its indentation and its example was read as a call.
+  it("keeps a tag named in prose apart from the closed example that follows it", () => {
+    for (const answer of [
+      "Use <edit> like this:\n\n```xml\n<edit><path>a.ts</path></edit>\n```\nthen run the tests.",
+      "Use <edit> like `<edit><path>a.ts</path></edit>` and then run the tests again.",
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+  });
+
   it("keeps an indented code block literal", () => {
     for (const answer of [
       '    <shell command="npm test --workspace keiko-server" />',
@@ -377,6 +386,49 @@ describe("tool-shaped markup the answer quotes as code", () => {
     expect(
       detectTextualToolCall('\n\n```\n{"name":"edit","arguments":{"path":"a.ts"}}\n```\n', TOOLS),
     ).toBe("json-call");
+  });
+
+  // #4698 lab audit of 271831523: a call opened outside code was closed at the start of the first
+  // code range inside its own argument, so every call whose argument held a backtick, a fence or an
+  // indented line lost its closing tag and its markup became the final answer again (M-1).
+  const markdownWithFence = "# Notes\n\n```ts\nconst a = 1;\n```\n\nDone.";
+  const pythonWithIndent = "def main():\n    pass\n\n    print('x')\n";
+  it.each([
+    ["named-element", "<subagent><prompt>Read `src/a.ts` and fix it</prompt></subagent>"],
+    [
+      "wrapper-element",
+      '<tool_call>{"name":"shell","arguments":{"command":"echo `date` > out.txt"}}</tool_call>',
+    ],
+    [
+      "function-tag",
+      "<function=shell><parameter=command>echo `date` > out.txt</parameter></function>",
+    ],
+    [
+      "named-element",
+      `<write><path>NOTES.md</path><content>${markdownWithFence}</content></write>`,
+    ],
+    ["named-element", `<write><path>main.py</path><content>${pythonWithIndent}</content></write>`],
+    ["named-element", "<execute>await tools.shell({ command: `npm test` })</execute>"],
+    // Adversarial variants of the same class: several code ranges, an unclosed backtick, a tilde
+    // fence, code right before the closing tag, and a call after a quoted example.
+    ["named-element", "<shell><command>git log `a` `b` ``c``</command></shell>"],
+    ["named-element", "<write><path>a.md</path><content>~~~\nx\n~~~</content></write>"],
+    ["named-element", "<write><path>a.md</path><content>tick ` only</content></write>"],
+    ["named-element", "<write><path>a.py</path><content>x = 1\n\n    y = 2</content></write>"],
+    [
+      "named-element",
+      "<write><path>a.md</path><content>```\n<edit>x</edit>\n```</content></write>",
+    ],
+    [
+      "function-tag",
+      "<function=write><parameter=path>a.py</parameter><parameter=content>x = 1\n\n    y = 2\n</parameter></function>",
+    ],
+    [
+      "named-element",
+      "`ls`\n<shell><command>echo `date` && npm test --workspace keiko-server</command></shell>",
+    ],
+  ])("still detects a %s call whose argument holds code: %s", (form, answer) => {
+    expect(detectTextualToolCall(answer, TOOLS)).toBe(form);
   });
 
   it("still detects a bare call and a triple-backtick tool fence beside quoted code", () => {

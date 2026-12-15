@@ -120,31 +120,40 @@ function openingTagIndexes(lower: string, tag: string): readonly number[] {
 }
 
 /**
- * The end of the stretch of the answer a tag opened at an index may close in: the code range that
- * holds it, or, outside code, the start of the next code range. A closing tag in another code block
- * or inline span belongs to that example, never to this element (#4698 review).
+ * Pairs a tag with its closing tag by the same kind of place (#4698 review): a tag opened inside a
+ * code range closes with the last closing tag inside that same range; a tag opened outside code
+ * closes with the last closing tag outside every code range, however much code lies between (a
+ * real call's argument may hold backticks, a fence or indented code). A closing tag in another code
+ * range belongs to that example, never to this element. A range that runs to the end of the answer
+ * (a fence that never closes, indented code on the last lines) was opened by the argument itself:
+ * an example ends before what follows it, so for a tag opened outside code it holds nothing.
+ * Returns the closing tag's index, or -1.
  */
-type CloseBound = (at: number) => number;
+type CloseBound = (closing: string, from: number, at: number) => number;
 
-function closeBoundOf(ranges: readonly TextRange[], length: number): CloseBound {
-  const sorted = [...ranges].sort((left, right) => left.start - right.start);
-  return (at) => {
-    for (const range of sorted) {
-      if (at >= range.start && at < range.end) return range.end;
-      if (range.start > at) return range.start;
+function closeBoundOf(lower: string, ranges: readonly TextRange[]): CloseBound {
+  const holding = (index: number, among: readonly TextRange[]): TextRange | undefined =>
+    among.find((range) => index >= range.start && index < range.end);
+  const examples = ranges.filter((range) => range.end < lower.length);
+  return (closing, from, at) => {
+    const own = holding(at, ranges);
+    if (own !== undefined) {
+      const found = lower.lastIndexOf(closing, own.end - closing.length);
+      return found >= from ? found : -1;
     }
-    return length;
+    for (
+      let found = lower.lastIndexOf(closing);
+      found >= from;
+      found = found === 0 ? -1 : lower.lastIndexOf(closing, found - 1)
+    ) {
+      if (holding(found, examples) === undefined) return found;
+    }
+    return -1;
   };
 }
 
-// The last closing tag that starts at or after `from` and ends by `limit`, or -1.
-function lastCloseWithin(lower: string, closing: string, from: number, limit: number): number {
-  const at = lower.lastIndexOf(closing, limit - closing.length);
-  return at >= from ? at : -1;
-}
-
 // A tag's span: a self-closing or unclosed opening tag, or everything up to the last closing tag in
-// the same stretch of the answer (`CloseBound`).
+// the same kind of place (`CloseBound`).
 function elementSpan(
   text: string,
   lower: string,
@@ -157,7 +166,7 @@ function elementSpan(
   if (opened === -1) return undefined;
   if (lower.slice(start, opened).endsWith("/>")) return { start, end: opened, form };
   const closing = `</${tag}>`;
-  const closeAt = lastCloseWithin(lower, closing, opened, bound(start));
+  const closeAt = bound(closing, opened, start);
   return { start, end: closeAt === -1 ? opened : closeAt + closing.length, form };
 }
 
@@ -173,14 +182,14 @@ function attributeNames(opening: string): string[] {
 // `<task>text</task>` is a word in a sentence or a prompt template, not a call.
 function hasToolCallShape(
   lower: string,
-  element: { readonly start: number; readonly opened: number; readonly limit: number },
+  element: { readonly start: number; readonly opened: number; readonly bound: CloseBound },
   tag: string,
   params: ReadonlySet<string>,
 ): boolean {
-  const { start, opened, limit } = element;
+  const { start, opened, bound } = element;
   const opening = lower.slice(start + tag.length + 1, opened);
   if (attributeNames(opening).some((name) => params.has(name))) return true;
-  const closeAt = lastCloseWithin(lower, `</${tag}>`, opened, limit);
+  const closeAt = bound(`</${tag}>`, opened, start);
   if (closeAt === -1) return false;
   const body = lower.slice(opened, closeAt);
   // A tool with one parameter takes its argument as the element's body: `<execute>code</execute>`
@@ -220,7 +229,7 @@ function namedElementSpans(
     for (const start of openingTagIndexes(lower, name)) {
       const opened = tagEnd(text, start);
       if (opened === -1) continue;
-      const element = { start, opened, limit: bound(start) };
+      const element = { start, opened, bound };
       if (!hasToolCallShape(lower, element, name, params)) continue;
       const span = elementSpan(text, lower, start, name, "named-element", bound);
       if (span !== undefined) spans.push(span);
@@ -599,7 +608,7 @@ export function detectTextualToolCall(
   const names: ReadonlySet<string> = new Set(tools.keys());
   const layout = codeLayout(text);
   const { fences: blocks, spans: quoted, indented } = layout;
-  const bound = closeBoundOf([...blocks, ...indented, ...quoted], text.length);
+  const bound = closeBoundOf(lower, [...blocks, ...indented, ...quoted]);
   const sole = soleToolFence(text, blocks);
   const inScope = (span: Span): boolean =>
     (sole === undefined ? !insideFence(span, blocks) : insideFence(span, [sole])) &&
@@ -668,12 +677,12 @@ function attributeElementSpans(text: string, lower: string, bound: CloseBound): 
   return spans;
 }
 
-// The element of this name that wraps the others, closed in the same stretch of the answer.
+// The element of this name that wraps the others, closed in the same kind of place.
 function sameNameWrapper(lower: string, name: string, bound: CloseBound): Span | undefined {
   const [first] = openingTagIndexes(lower, name);
   if (first === undefined) return undefined;
   const closing = `</${name}>`;
-  const closeAt = lastCloseWithin(lower, closing, first, bound(first));
+  const closeAt = bound(closing, first, first);
   return closeAt > first
     ? { start: first, end: closeAt + closing.length, form: "named-element" }
     : undefined;
