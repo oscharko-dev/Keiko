@@ -364,6 +364,9 @@ describe("tool-shaped markup the answer quotes as code", () => {
     for (const answer of [
       "Use <edit> like this:\n\n```xml\n<edit><path>a.ts</path></edit>\n```\nthen run the tests.",
       "Use <edit> like `<edit><path>a.ts</path></edit>` and then run the tests again.",
+      // A closed example that ends the answer is still an example.
+      "<edit> takes a path: `<edit><path>a.ts</path></edit>`",
+      "<edit> takes a path:\n\n```xml\n<edit><path>a.ts</path></edit>\n```",
     ]) {
       expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
     }
@@ -414,6 +417,24 @@ describe("tool-shaped markup the answer quotes as code", () => {
     ["named-element", "<shell><command>git log `a` `b` ``c``</command></shell>"],
     ["named-element", "<write><path>a.md</path><content>~~~\nx\n~~~</content></write>"],
     ["named-element", "<write><path>a.md</path><content>tick ` only</content></write>"],
+    // A fence the argument leaves open ends at the call's own closing tag: the model's turn token,
+    // a second call or a plan element after it is still markup.
+    [
+      "named-element",
+      "<write><path>a.md</path><content>```\nconst a = 1;\n```</content></write><tool_call|>",
+    ],
+    [
+      "named-element",
+      "<write><path>a.md</path><content>~~~\nx\n~~~</content></write>\n<|tool_call>",
+    ],
+    [
+      "named-element",
+      '<write><path>a.md</path><content>```\nx\n```</content></write>\n<shell command="npm test --workspace keiko-server" />',
+    ],
+    [
+      "named-element",
+      "<write><path>a.py</path><content>x = 1\n\n    y = 2</content></write><tool_call|>",
+    ],
     ["named-element", "<write><path>a.py</path><content>x = 1\n\n    y = 2</content></write>"],
     [
       "named-element",

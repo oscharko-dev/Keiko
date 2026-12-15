@@ -124,17 +124,22 @@ function openingTagIndexes(lower: string, tag: string): readonly number[] {
  * code range closes with the last closing tag inside that same range; a tag opened outside code
  * closes with the last closing tag outside every code range, however much code lies between (a
  * real call's argument may hold backticks, a fence or indented code). A closing tag in another code
- * range belongs to that example, never to this element. A range that runs to the end of the answer
- * (a fence that never closes, indented code on the last lines) was opened by the argument itself:
- * an example ends before what follows it, so for a tag opened outside code it holds nothing.
+ * range belongs to that example, never to this element. A closed fence or inline span is always an
+ * example; only an open-ended range (`CodeLayout.openEnded`: a fence that never closes, indented
+ * code on the last lines) was opened by the argument itself, so for a tag opened outside code it
+ * holds nothing.
  * Returns the closing tag's index, or -1.
  */
 type CloseBound = (closing: string, from: number, at: number) => number;
 
-function closeBoundOf(lower: string, ranges: readonly TextRange[]): CloseBound {
+function closeBoundOf(
+  lower: string,
+  ranges: readonly TextRange[],
+  openEnded: readonly TextRange[],
+): CloseBound {
   const holding = (index: number, among: readonly TextRange[]): TextRange | undefined =>
     among.find((range) => index >= range.start && index < range.end);
-  const examples = ranges.filter((range) => range.end < lower.length);
+  const examples = ranges.filter((range) => !openEnded.includes(range));
   return (closing, from, at) => {
     const own = holding(at, ranges);
     if (own !== undefined) {
@@ -409,6 +414,11 @@ interface CodeLayout {
   readonly indented: readonly TextRange[];
   /** Inline code spans, which may cross line breaks but never a block boundary. */
   readonly spans: readonly TextRange[];
+  /**
+   * The code ranges that nothing closes before the answer ends: a fence that never closes, and an
+   * indented block on the last lines. Every other range is a closed example.
+   */
+  readonly openEnded: readonly TextRange[];
 }
 
 const INDENTED_CODE_COLUMNS = 4;
@@ -444,8 +454,13 @@ class CodeLayoutScan {
     this.endIndented();
     this.endParagraph();
     const { open, text } = this;
-    if (open !== undefined) this.fences.push(fenceBlock(text, open, text.length, text.length));
-    return { fences: this.fences, indented: this.indented, spans: this.spans };
+    const openEnded: TextRange[] = this.indented.filter((range) => range.end >= text.length);
+    if (open !== undefined) {
+      const unclosed = fenceBlock(text, open, text.length, text.length);
+      this.fences.push(unclosed);
+      openEnded.push(unclosed);
+    }
+    return { fences: this.fences, indented: this.indented, spans: this.spans, openEnded };
   }
 
   private take(entry: Line): void {
@@ -586,6 +601,35 @@ function markupShare(text: string, spans: readonly Span[]): number {
   return total === 0 ? 0 : marked / total;
 }
 
+// Whether a span is read as markup: outside every code range, or inside the one tool fence.
+function scopeOf(
+  sole: TextRange | undefined,
+  code: {
+    readonly fences: readonly TextRange[];
+    readonly spans: readonly TextRange[];
+    readonly indented: readonly TextRange[];
+  },
+): (span: Span) => boolean {
+  return (span) =>
+    (sole === undefined ? !insideFence(span, code.fences) : insideFence(span, [sole])) &&
+    !insideFence(span, code.spans) &&
+    !insideFence(span, code.indented);
+}
+
+// An open-ended code range that starts inside a call was opened by that call's argument: it ends
+// where the call does.
+function endAtOwnCall(
+  ranges: readonly TextRange[],
+  calls: readonly Span[],
+  openEnded: readonly TextRange[],
+): TextRange[] {
+  return ranges.map((range) => {
+    if (!openEnded.includes(range)) return range;
+    const owner = calls.find((call) => range.start >= call.start && range.start < call.end);
+    return owner === undefined ? range : { start: range.start, end: owner.end };
+  });
+}
+
 /**
  * The form of the tool-call markup that makes up the answer, or undefined. Only a tool the request
  * advertised can make a detection: an XML element named after a tool that has a tool call's shape
@@ -608,17 +652,24 @@ export function detectTextualToolCall(
   const names: ReadonlySet<string> = new Set(tools.keys());
   const layout = codeLayout(text);
   const { fences: blocks, spans: quoted, indented } = layout;
-  const bound = closeBoundOf(lower, [...blocks, ...indented, ...quoted]);
+  const { openEnded } = layout;
+  const bound = closeBoundOf(lower, [...blocks, ...indented, ...quoted], openEnded);
   const sole = soleToolFence(text, blocks);
-  const inScope = (span: Span): boolean =>
-    (sole === undefined ? !insideFence(span, blocks) : insideFence(span, [sole])) &&
-    !insideFence(span, quoted) &&
-    !insideFence(span, indented);
-  const spans = [
+  const candidates = [
     ...namedElementSpans(text, lower, tools, bound),
     ...functionTagSpans(text, lower, names, bound),
     ...wrapperSpans(text, lower, names, bound),
-  ].filter(inScope);
+  ];
+  const opened = scopeOf(sole, { fences: blocks, spans: quoted, indented });
+  // A range a call's own argument left open ends at that call's closing tag, so a second call or
+  // the model's turn token after it is read as markup, not as code (#4698 lab audit).
+  const calls = candidates.filter(opened);
+  const inScope = scopeOf(sole, {
+    fences: endAtOwnCall(blocks, calls, openEnded),
+    spans: endAtOwnCall(quoted, calls, openEnded),
+    indented: endAtOwnCall(indented, calls, openEnded),
+  });
+  const spans = candidates.filter(inScope);
   spans.push(...jsonCallSpans(text, names, layout));
   const [first] = spans;
   if (first === undefined) return undefined;
