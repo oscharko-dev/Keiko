@@ -252,13 +252,26 @@ async function saveMemoryDraft(
   origin: symbol | undefined,
 ): Promise<MemoryRecord | null> {
   const patch = metadataPatch(original, draft);
-  const revision = { expectedUpdatedAt: original.updatedAt, expectedStatus: "accepted" } as const;
-  const view = origin === undefined ? ([] as const) : ([undefined, origin] as const);
-  if (body !== original.body.trim())
-    return (await write.correct(original.id, { ...patch, ...revision, body }, ...view)).memory;
+  const input = {
+    ...patch,
+    expectedUpdatedAt: original.updatedAt,
+    expectedStatus: "accepted",
+  } as const;
+  if (body !== original.body.trim()) {
+    const correction = { ...input, body };
+    const response =
+      origin === undefined
+        ? write.correct(original.id, correction)
+        : write.correct(original.id, correction, undefined, origin);
+    return (await response).memory;
+  }
   // Nothing changed: no write, and no record to publish as newer than what the view holds.
   if (Object.keys(patch).length === 0) return null;
-  return (await write.edit(original.id, { ...patch, ...revision }, ...view)).memory;
+  const response =
+    origin === undefined
+      ? write.edit(original.id, input)
+      : write.edit(original.id, input, undefined, origin);
+  return (await response).memory;
 }
 
 function editBaseMustBeReadAgain(error: unknown): boolean {
