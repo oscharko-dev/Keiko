@@ -22,7 +22,14 @@ import {
 } from "../../packages/keiko-contracts/dist/opencode-runtime-pins.js";
 import * as trust from "../../packages/keiko-security/dist/opencode-runtime-approval-trust.js";
 import { computePortableSidecarPayloadTreeDigest } from "../../packages/keiko-security/dist/portable-tree-attestation.js";
-import { keygen, main, sign, verify } from "../opencode-runtime-approval.mjs";
+import {
+  keygen,
+  main,
+  QUALIFICATION_KIND,
+  qualify,
+  sign,
+  verify,
+} from "../opencode-runtime-approval.mjs";
 
 const roots = [];
 const [MAJOR, MINOR, PATCH] = OPENCODE_PINNED_VERSION.split(".").map(Number);
@@ -94,6 +101,8 @@ function deps(overrides = {}) {
     pinnedVersion: OPENCODE_PINNED_VERSION,
     treeDigest: computePortableSidecarPayloadTreeDigest,
     platform: "darwin",
+    shippingCheckout: () => CHECKOUT,
+    runRealSuites: () => PASSED,
     now: () => new Date("2026-12-12T06:00:00.000Z"),
     readKey: () => (stored === undefined ? { kind: "absent" } : { kind: "found", secret: stored }),
     // Like the keychain's create-only add: an existing item is left alone.
@@ -104,6 +113,14 @@ function deps(overrides = {}) {
     },
     ...overrides,
   };
+}
+
+const CHECKOUT = { commit: "f".repeat(40), clean: true };
+const PASSED = { exitCode: 0, suites: 15, passed: 120, failed: 0, skipped: 2 };
+
+/** The sign options with a receipt of the package as it is now, qualified in the shipping build. */
+function qualified(packageDir, owner, options = OPTIONS) {
+  return { ...options, qualification: qualify(packageDir, options, owner) };
 }
 
 const OPTIONS = {
@@ -164,7 +181,7 @@ describe("opencode-runtime-approval", () => {
     const owner = deps();
     keygen(owner);
     const packageDir = runtimePackage();
-    sign(packageDir, OPTIONS, owner);
+    sign(packageDir, qualified(packageDir, owner), owner);
     const approvalPath = join(packageDir, "runtime", "opencode-runtime-approval.json");
     const signed = JSON.parse(readFileSync(approvalPath, "utf8")).approval;
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -209,7 +226,10 @@ describe("opencode-runtime-approval", () => {
     const { publicKeyPem, keyId } = keygen(owner);
     const build = { ...owner, trustedKeys: [trustedKey(publicKeyPem)] };
     const packageDir = runtimePackage();
-    expect(sign(packageDir, OPTIONS, owner)).toMatchObject({ keyId, version: NEWER });
+    expect(sign(packageDir, qualified(packageDir, owner), owner)).toMatchObject({
+      keyId,
+      version: NEWER,
+    });
     expect(verify(packageDir, {}, build)).toEqual({ ok: true, keyId, version: NEWER });
     // The shipped trust holds only the owner key, so a stranger's signature is refused.
     expect(verify(packageDir, {}, owner)).toEqual({ ok: false, reason: "key-untrusted" });
@@ -221,7 +241,7 @@ describe("opencode-runtime-approval", () => {
         { relativePath: "bin/opencode", sha256: sha256(EXECUTABLE) },
       ]),
     );
-    expect(() => sign(packageDir, OPTIONS, owner)).toThrow(/already carries/u);
+    expect(() => sign(packageDir, qualified(packageDir, owner), owner)).toThrow(/already carries/u);
     write(join(packageDir, "runtime", "opencode-compatible", "payload", "bin", "opencode"), "x");
     expect(verify(packageDir, {}, build)).toMatchObject({ ok: false });
   });
@@ -230,7 +250,7 @@ describe("opencode-runtime-approval", () => {
     const owner = deps();
     const { publicKeyPem } = keygen(owner);
     const packageDir = runtimePackage();
-    sign(packageDir, OPTIONS, owner);
+    sign(packageDir, qualified(packageDir, owner), owner);
     // A key the shipping build does not trust yet: the named key's signature holds, the check fails.
     expect(verify(packageDir, { publicKeyPem }, owner)).toEqual({
       ok: false,
@@ -257,7 +277,7 @@ describe("opencode-runtime-approval", () => {
     const owner = deps();
     const { publicKeyPem, keyId } = keygen(owner);
     const packageDir = runtimePackage();
-    sign(packageDir, OPTIONS, owner);
+    sign(packageDir, qualified(packageDir, owner), owner);
     const approvalFile = join(packageDir, "runtime", "opencode-runtime-approval.json");
     const build = {
       ...owner,
@@ -278,7 +298,7 @@ describe("opencode-runtime-approval", () => {
     const owner = deps();
     const { publicKeyPem } = keygen(owner);
     const packageDir = runtimePackage();
-    sign(packageDir, OPTIONS, owner);
+    sign(packageDir, qualified(packageDir, owner), owner);
     const approvalFile = join(packageDir, "runtime", "opencode-runtime-approval.json");
     const moved = join(packageDir, "elsewhere.json");
     writeFileSync(moved, readFileSync(approvalFile));
@@ -301,7 +321,7 @@ describe("opencode-runtime-approval", () => {
     const owner = deps();
     const { publicKeyPem } = keygen(owner);
     const packageDir = runtimePackage();
-    sign(packageDir, OPTIONS, owner);
+    sign(packageDir, qualified(packageDir, owner), owner);
     const approvalFile = join(packageDir, "runtime", "opencode-runtime-approval.json");
     const document = JSON.parse(readFileSync(approvalFile, "utf8"));
     let nested = {};
@@ -319,11 +339,11 @@ describe("opencode-runtime-approval", () => {
     const { publicKeyPem } = keygen(owner);
     const build = { ...owner, trustedKeys: [trustedKey(publicKeyPem)] };
     const rebuilt = runtimePackage();
-    sign(rebuilt, OPTIONS, owner);
+    sign(rebuilt, qualified(rebuilt, owner), owner);
     write(join(rebuilt, "runtime", "native", "keiko-secure-workspace-read"), "rebuilt", 0o755);
     expect(verify(rebuilt, {}, build)).toMatchObject({ ok: false });
     const missing = runtimePackage();
-    sign(missing, OPTIONS, owner);
+    sign(missing, qualified(missing, owner), owner);
     rmSync(join(missing, "runtime", "native", "keiko-secure-workspace-read"));
     expect(verify(missing, {}, build)).toMatchObject({ ok: false });
     // A package without any approval is not publishable through this command.
@@ -343,7 +363,9 @@ describe("opencode-runtime-approval", () => {
     ).toThrow(/newer than/u);
     expect(() => sign(packageDir, { ...OPTIONS, commit: "abc" }, owner)).toThrow(/--commit/u);
     expect(() => sign(runtimePackage("other-package"), OPTIONS, owner)).toThrow(/not a Keiko/u);
-    expect(() => sign(packageDir, OPTIONS, deps())).toThrow(/run keygen first/u);
+    expect(() => sign(packageDir, qualified(packageDir, deps()), deps())).toThrow(
+      /run keygen first/u,
+    );
   });
 
   it("signs the next release from the shipping pin's build, which the scratch build cannot", () => {
@@ -355,7 +377,7 @@ describe("opencode-runtime-approval", () => {
     expect(() =>
       sign(packageDir, { ...OPTIONS, upstreamVersion: OPENCODE_PINNED_VERSION }, owner),
     ).toThrow(/sign from a build of the shipping Keiko version/u);
-    expect(sign(packageDir, OPTIONS, owner)).toMatchObject({ version: NEWER });
+    expect(sign(packageDir, qualified(packageDir, owner), owner)).toMatchObject({ version: NEWER });
     const build = { ...owner, trustedKeys: [trustedKey(publicKeyPem)] };
     expect(verify(packageDir, {}, build)).toMatchObject({ ok: true, version: NEWER });
   });
@@ -373,6 +395,133 @@ describe("opencode-runtime-approval", () => {
     expect(keygen(landed).publicKeyPem).toMatch(/BEGIN PUBLIC KEY/u);
     const lost = deps({ readKey: () => ({ kind: "absent" }), createKey: () => "failed" });
     expect(() => keygen(lost)).toThrow(/did not store the key/u);
+  });
+
+  // #4698 review: the signed candidate is bound to the executable bytes that were qualified.
+  it("qualifies the package's own bytes and signs only those bytes, in that checkout", () => {
+    const runs = [];
+    const owner = deps({
+      runRealSuites: (input) => {
+        runs.push(input);
+        return PASSED;
+      },
+    });
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const compatible = join(packageDir, "runtime", "opencode-compatible");
+    const receipt = qualify(packageDir, OPTIONS, owner);
+    expect(runs).toEqual([
+      {
+        binary: join(compatible, "payload", "bin", "opencode"),
+        resourceRoot: compatible,
+        candidate: {
+          version: NEWER,
+          commit: OPTIONS.commit,
+          rawSchemaSha256: OPTIONS.rawSchemaSha256,
+        },
+      },
+    ]);
+    expect(receipt).toMatchObject({
+      kind: QUALIFICATION_KIND,
+      target: "macos-arm64",
+      packageName: PACKAGE_NAME,
+      shippingCommit: CHECKOUT.commit,
+      suites: { files: 15, passed: 120, skipped: 2 },
+      qualifiedAgainst: {
+        version: OPENCODE_PINNED_VERSION,
+        protocolSurfaceSha256: OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
+      },
+    });
+    // Body-free: no path of the operator's machine.
+    expect(JSON.stringify(receipt)).not.toContain(packageDir);
+    const approval = join(packageDir, "runtime", "opencode-runtime-approval.json");
+    const withReceipt = { ...OPTIONS, qualification: receipt };
+    expect(() => sign(packageDir, OPTIONS, owner)).toThrow(/not a qualification receipt/u);
+    expect(() =>
+      sign(packageDir, { ...withReceipt, qualification: { ...receipt, kind: "other" } }, owner),
+    ).toThrow(/not a qualification receipt/u);
+    expect(() => sign(packageDir, { ...withReceipt, commit: "9".repeat(40) }, owner)).toThrow(
+      /not the one that was qualified/u,
+    );
+    const elsewhere = {
+      ...owner,
+      shippingCheckout: () => ({ commit: "1".repeat(40), clean: true }),
+    };
+    expect(() => sign(packageDir, withReceipt, elsewhere)).toThrow(/another Keiko checkout/u);
+    // The same version rebuilt after qualification is not the qualified build.
+    write(join(compatible, "payload", "bin", "opencode"), "#!/bin/sh\necho rebuilt\n", 0o755);
+    expect(() => sign(packageDir, withReceipt, owner)).toThrow(/not the one that was qualified/u);
+    expect(() => readFileSync(approval)).toThrow();
+    write(join(compatible, "payload", "bin", "opencode"), EXECUTABLE, 0o755);
+    expect(sign(packageDir, withReceipt, owner)).toMatchObject({ version: NEWER });
+  });
+
+  it("qualifies nothing unless every suite ran green on unchanged bytes in a clean checkout", () => {
+    const packageDir = runtimePackage();
+    const refused = (overrides) => () => qualify(packageDir, OPTIONS, deps(overrides));
+    expect(refused({ runRealSuites: () => ({ ...PASSED, failed: 1 }) })).toThrow(
+      /did not qualify/u,
+    );
+    expect(refused({ runRealSuites: () => ({ ...PASSED, exitCode: 1 }) })).toThrow(
+      /did not qualify/u,
+    );
+    expect(refused({ runRealSuites: () => ({ ...PASSED, passed: 0 }) })).toThrow(
+      /did not qualify/u,
+    );
+    expect(refused({ shippingCheckout: () => ({ ...CHECKOUT, clean: false }) })).toThrow(
+      /unmodified checkout/u,
+    );
+    expect(refused({ shippingCheckout: () => ({ commit: "", clean: true }) })).toThrow(
+      /unmodified checkout/u,
+    );
+    const executable = join(
+      packageDir,
+      "runtime",
+      "opencode-compatible",
+      "payload",
+      "bin",
+      "opencode",
+    );
+    const swapped = {
+      runRealSuites: () => {
+        write(executable, "#!/bin/sh\necho swapped\n", 0o755);
+        return PASSED;
+      },
+    };
+    expect(refused(swapped)).toThrow(/changed while it was qualified/u);
+  });
+
+  it("writes the receipt from the command line and requires it to sign", async () => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const receiptFile = join(roots[0], "qualification.json");
+    const candidate = [
+      "--upstream-version",
+      NEWER,
+      "--commit",
+      OPTIONS.commit,
+      "--raw-schema-sha256",
+      OPTIONS.rawSchemaSha256,
+      "--protocol-surface-sha256",
+      OPTIONS.protocolSurfaceSha256,
+    ];
+    const printed = [];
+    const print = (line) => printed.push(line);
+    await expect(main(["qualify", packageDir, ...candidate], owner, print)).rejects.toThrow(
+      /--receipt/u,
+    );
+    await expect(main(["sign", packageDir, ...candidate], owner, print)).rejects.toThrow(
+      /--qualification/u,
+    );
+    expect(
+      await main(["qualify", packageDir, ...candidate, "--receipt", receiptFile], owner, print),
+    ).toBe(0);
+    expect(JSON.parse(readFileSync(receiptFile, "utf8")).kind).toBe(QUALIFICATION_KIND);
+    expect(
+      await main(["sign", packageDir, ...candidate, "--qualification", receiptFile], owner, print),
+    ).toBe(0);
+    expect(printed.join("\n")).toMatch(/Qualified OpenCode .* 120 tests passed/u);
   });
 
   it("prints usage for an unknown command", async () => {
