@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -45,10 +46,13 @@ function LearnedSection({
   readonly record: MemoryRecord;
   readonly t: I18nTranslate;
 }): ReactNode {
+  const locale = useLocale();
   return (
     <section aria-label={t("memoria.learned.title")} className="mc-section">
       <h2 className="lk-section-head">{t("memoria.learned.title")}</h2>
-      <p className="mc-learned">{learnedLabel(record.provenance, t, record.sourceChatTitle)}</p>
+      <p className="mc-learned">
+        {learnedLabel(record.provenance, t, locale, record.sourceChatTitle)}
+      </p>
       <p className="mc-learned">{sourceKindLabel(record.provenance.sourceKind, t)}</p>
       <MemoryEvidence evidence={record.provenance.evidenceSpan} />
     </section>

@@ -348,6 +348,32 @@ describe("MemoryJournal loading and ordering", () => {
   );
 });
 
+// #4698: the test browser speaks English; the time follows the language chosen in Keiko.
+describe("MemoryJournal capture time", () => {
+  it("writes the capture time in the UI language and keeps an ISO value for machines", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      // Local noon is 3 March in every time zone.
+      const occurredAt = new Date(2026, 2, 3, 12).getTime();
+      expect(new Date(occurredAt).toLocaleDateString(undefined, { month: "long" })).toBe("March");
+      render(
+        <I18nProvider>
+          <MemoryJournal
+            onBack={vi.fn()}
+            fetchRecentCapturesImpl={fetchWith([makeCapture("dated", occurredAt)])}
+          />
+        </I18nProvider>,
+      );
+      const time = (await screen.findByText(/^Erfasst /u)).closest("time");
+      expect(time).toHaveAttribute("dateTime", new Date(occurredAt).toISOString());
+      expect(time?.textContent).toMatch(/^Erfasst 3\. März 2026/u);
+      expect(time?.textContent).not.toContain(new Date(occurredAt).toISOString());
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+});
+
 // #4214: nobody approves a memory. The Journal offers no Keep; a capture Keiko does not use is
 // marked as unused and, like every other row, can be deleted.
 describe("MemoryJournal without approval", () => {

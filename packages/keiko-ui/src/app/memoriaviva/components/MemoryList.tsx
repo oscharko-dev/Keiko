@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "@/lib/i18n";
 import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
 
 import {
@@ -136,6 +137,7 @@ function UnusedRow({
   registerRow,
   t,
 }: DeletableMemoryRowProps): ReactNode {
+  const locale = useLocale();
   return (
     <li className="mc-row-item mc-row-unused" data-status={record.status}>
       <div className="mc-row mc-row-static">
@@ -144,7 +146,7 @@ function UnusedRow({
           metadata={
             <>
               <span className="mc-row-learned">
-                {learnedLabel(record.provenance, t, record.sourceChatTitle)}
+                {learnedLabel(record.provenance, t, locale, record.sourceChatTitle)}
               </span>
               {record.status === "proposed" ? (
                 <span>{t(`memoria.scope.${record.scope.kind}`)}</span>
@@ -168,6 +170,7 @@ function UnusedRow({
 
 function MemoryRow(props: MemoryRowProps): ReactNode {
   const { record, busyId, onOpenDetail, onDelete, registerRow, t } = props;
+  const locale = useLocale();
   if (record.status !== "accepted") return <UnusedRow {...props} />;
   const row = (
     <MemoryRowScaffold
@@ -175,7 +178,7 @@ function MemoryRow(props: MemoryRowProps): ReactNode {
       metadata={
         <>
           <span className="mc-row-learned">
-            {learnedLabel(record.provenance, t, record.sourceChatTitle)}
+            {learnedLabel(record.provenance, t, locale, record.sourceChatTitle)}
           </span>
           <span className="mc-row-source">{sourceKindLabel(record.provenance.sourceKind, t)}</span>
           {record.pinned ? (

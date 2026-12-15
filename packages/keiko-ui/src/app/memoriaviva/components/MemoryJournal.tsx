@@ -1,6 +1,8 @@
 "use client";
 
 import { measureMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+import { formatCalendarDateTime, toSafeIsoString } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -130,9 +132,22 @@ function isUnused(capture: JournalCapture): boolean {
   return (capture.currentStatus ?? capture.outcome) === "proposed";
 }
 
-function captureTime(occurredAt: number): string {
-  const date = new Date(occurredAt);
-  return Number.isNaN(date.getTime()) ? "—" : date.toISOString();
+// Shown in the UI language, never the browser's; the machine-readable value stays ISO.
+function CaptureTime({
+  occurredAt,
+  t,
+}: {
+  readonly occurredAt: number;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  const locale = useLocale();
+  return (
+    <time dateTime={toSafeIsoString(occurredAt)}>
+      {t("memoria.journal.capturedAt", {
+        time: formatCalendarDateTime(occurredAt, locale) ?? "—",
+      })}
+    </time>
+  );
 }
 
 function JournalMetadata({
@@ -163,9 +178,7 @@ function JournalMetadata({
           {t("memoria.journal.reason", { reason: reasonLabel(capture, t) })}
         </span>
       )}
-      <time dateTime={captureTime(capture.occurredAt)}>
-        {t("memoria.journal.capturedAt", { time: captureTime(capture.occurredAt) })}
-      </time>
+      <CaptureTime occurredAt={capture.occurredAt} t={t} />
     </>
   );
 }
