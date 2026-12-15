@@ -23,6 +23,7 @@ import {
 } from "../cards/shared/diffWindow";
 import { diffLabels } from "./CodingWorkbenchChanges";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
+import { DiffBlockView } from "./CodingWorkbenchRichContent";
 import { ChangesetReviewPanel } from "./CodingWorkbenchWindow";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
@@ -706,6 +707,46 @@ describe("opening a diff's file in the Editor", () => {
       </CodingWorkbenchOpenFileProvider>,
     );
     expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe("a diff that names no file (#4698)", () => {
+  // A tool diff without file headers is shown under the "Diff" label; that label is not a path.
+  function renderBlock(text: string, add: (reference: string) => void, open: Mock): void {
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchLineCommentProvider value={add}>
+          <DiffBlockView text={text} standard={null} surface="tool-diff" />
+        </CodingWorkbenchLineCommentProvider>
+      </CodingWorkbenchOpenFileProvider>,
+    );
+  }
+
+  it.each([
+    ["plain added and removed lines", "-const old = 2;\n+const fresh = 2;\n"],
+    ["a hunk without file headers", "@@ -10,1 +10,1 @@\n-const old = 2;\n+const fresh = 2;\n"],
+  ])("offers no file-bound action for %s", (_case, text) => {
+    const add = vi.fn<(reference: string) => void>();
+    const open = vi.fn();
+    renderBlock(text, add, open);
+    expect(screen.getByText("const fresh = 2;")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Comment on/u })).toBeNull();
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("keeps the actions for a diff that names its file", () => {
+    const named = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,1 +10,1 @@",
+      "-const old = 2;",
+      "+const fresh = 2;",
+      "",
+    ].join("\n");
+    renderBlock(named, vi.fn<(reference: string) => void>(), vi.fn());
+    expect(screen.getByRole("button", { name: "Comment on line 10 of src/a.ts" })).toBeTruthy();
   });
 });
 

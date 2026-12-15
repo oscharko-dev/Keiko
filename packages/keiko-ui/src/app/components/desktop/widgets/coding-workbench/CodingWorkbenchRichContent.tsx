@@ -204,28 +204,40 @@ function plainDiffFile(text: string, path: string): GitEditorDiffFile | null {
   };
 }
 
+interface ShownDiff {
+  readonly files: readonly GitEditorDiffFile[];
+  /** Files the diff named no path for: they carry the display label, never a repository path. */
+  readonly unnamed: ReadonlySet<GitEditorDiffFile>;
+}
+
 // The files a model-written diff shows. A diff whose headers parse but carry no hunk (a mode change,
 // a bare rename) has nothing to review and keeps its code view; so does anything that is not a diff.
-function diffFiles(text: string, unnamedPath: string): readonly GitEditorDiffFile[] | null {
+function diffFiles(text: string, unnamedPath: string): ShownDiff | null {
   const parsed = parseUnifiedDiff(text);
   if (parsed.files.length === 0) {
     const plain = plainDiffFile(text, unnamedPath);
-    return plain === null ? null : [plain];
+    return plain === null ? null : { files: [plain], unnamed: new Set([plain]) };
   }
-  const shown = parsed.files
+  const unnamed = new Set<GitEditorDiffFile>();
+  const files = parsed.files
     .filter((file) => file.binary || file.hunks.length > 0)
-    .map((file) => (file.path === UNKNOWN_DIFF_PATH ? { ...file, path: unnamedPath } : file));
-  return shown.length === 0 ? null : shown;
+    .map((file) => {
+      if (file.path !== UNKNOWN_DIFF_PATH) return file;
+      const labelled = { ...file, path: unnamedPath };
+      unnamed.add(labelled);
+      return labelled;
+    });
+  return files.length === 0 ? null : { files, unnamed };
 }
 
 function DiffSections({
   surface,
-  files,
+  diff,
   labels,
   idPrefix,
 }: {
   readonly surface: ClientCodingWorkbenchDiffSurface;
-  readonly files: readonly GitEditorDiffFile[];
+  readonly diff: ShownDiff;
   readonly labels: DiffViewLabels;
   readonly idPrefix: string;
 }): ReactNode {
@@ -233,7 +245,8 @@ function DiffSections({
     <div className="rv-body">
       <CodingWorkbenchDiffFiles
         surface={surface}
-        files={files}
+        files={diff.files}
+        unnamed={diff.unnamed}
         idPrefix={idPrefix}
         labels={labels}
       />
@@ -264,9 +277,9 @@ export function DiffBlockView({
   const unnamedPath = t("codingWorkbench.richContent.diff.unnamedFile");
   // Parsed and laid out once per distinct block: the element tree is memoized with its source.
   const body = useMemo(() => {
-    const files = diffFiles(text, unnamedPath);
-    return files === null ? null : (
-      <DiffSections surface={surface} files={files} labels={labels} idPrefix={idPrefix} />
+    const diff = diffFiles(text, unnamedPath);
+    return diff === null ? null : (
+      <DiffSections surface={surface} diff={diff} labels={labels} idPrefix={idPrefix} />
     );
   }, [surface, text, unnamedPath, labels, idPrefix]);
   if (body === null) return standard;
