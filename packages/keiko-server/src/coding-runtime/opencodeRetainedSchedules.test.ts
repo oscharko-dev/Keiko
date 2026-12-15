@@ -39,7 +39,12 @@ import {
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  return { ...actual, fsyncSync: vi.fn(actual.fsyncSync), renameSync: vi.fn(actual.renameSync) };
+  return {
+    ...actual,
+    fsyncSync: vi.fn(actual.fsyncSync),
+    renameSync: vi.fn(actual.renameSync),
+    rmSync: vi.fn(actual.rmSync),
+  };
 });
 
 /**
@@ -347,6 +352,40 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     expect(f.store.listTaskIds()).toEqual([TASK]);
   });
 
+  it("keeps proof through an ordinary successor edit and prunes the exact fence after restart", async () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+    const wake = wakeCopy(f);
+    const predecessor = wake.fence();
+    const fence = hiddenPredecessor(root);
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const remove = vi.spyOn(fs, "rmSync").mockImplementation((path, options): void => {
+      if (path === fence) throw new Error("test interruption after publication");
+      actual.rmSync(path, options);
+    });
+    try {
+      expect(() => retain(f, wake.path, "governed-assist", predecessor)).toThrow(
+        "test interruption after publication",
+      );
+      expect(
+        f.store.editEntry(TASK, (database) =>
+          database.prepare("UPDATE automation SET status = 'paused'").run(),
+        ),
+      ).toMatchObject({ ok: true });
+      expect(existsSync(fence)).toBe(true);
+    } finally {
+      remove.mockRestore();
+    }
+
+    const restarted = createRetainedSessionStore({ root, now: () => NOW });
+    expect(restarted.prune().entryCount).toBe(1);
+    expect(existsSync(fence)).toBe(false);
+    expect(listRetainedSchedules(restarted, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_a", status: "paused" },
+    ]);
+  });
+
   it("makes an interrupted handoff ineligible after reopening and pruning", () => {
     const f = fixture();
     expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
@@ -370,14 +409,45 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     const hidden = hiddenPredecessor(join(f.root, "retained"));
     expect(existsSync(join(hidden, "opencode.db"))).toBe(true);
     expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
-
-    const next = f.source([schedule("aut_next")]);
-    expect(retain({ ...f, store: reopened }, next, "governed-assist")).toMatchObject({ ok: true });
-    expect(existsSync(hidden)).toBe(false);
-    expect(listRetainedSchedules(reopened, TASK, VERSION)?.schedules).toMatchObject([
-      { id: "aut_next", consentMode: "governed-assist" },
-    ]);
   });
+
+  it.each(["aside", "canonical", "legacy aside"] as const)(
+    "keeps an older %s fence when a fresh session publishes and wakes",
+    (layout) => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      const key = retainedSessionKey(TASK);
+      expect(retain(f, f.source([schedule("aut_old")]), "supervised-coding").ok).toBe(true);
+      wakeCopy(f).fence();
+      const original = hiddenPredecessor(root);
+      const database = readFileSync(join(original, "opencode.db"));
+      if (layout === "canonical") renameSync(original, join(root, key));
+      const legacy = join(root, `.wake-fenced-${key}`);
+      if (layout === "legacy aside" && original !== legacy) renameSync(original, legacy);
+
+      const reopened = { ...f, store: createRetainedSessionStore({ root, now: () => NOW }) };
+      expect(listRetainedSchedules(reopened.store, TASK, VERSION)).toBeUndefined();
+      expect(retain(reopened, f.source([schedule("aut_next")]), "governed-assist").ok).toBe(true);
+      const retainedFence = hiddenPredecessor(root);
+      expect(readFileSync(join(retainedFence, "opencode.db"))).toEqual(database);
+      expect(listRetainedSchedules(reopened.store, TASK, VERSION)?.schedules).toMatchObject([
+        { id: "aut_next", consentMode: "governed-assist" },
+      ]);
+
+      const next = wakeCopy(reopened, "fresh-wake.db");
+      const predecessor = next.fence();
+      expect(reopened.store.prune().entryCount).toBe(2);
+      expect(retain(reopened, next.path, "governed-assist", predecessor).ok).toBe(true);
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune().entryCount).toBe(2);
+      expect(readFileSync(join(retainedFence, "opencode.db"))).toEqual(database);
+      expect(listRetainedSchedules(restarted, TASK, VERSION)?.schedules).toMatchObject([
+        { id: "aut_next", consentMode: "governed-assist" },
+      ]);
+      restarted.remove(TASK);
+      expect(readdirSync(root)).toEqual([]);
+    },
+  );
 
   it.each(["explicitly", "during orphan pruning"] as const)(
     "removes a fenced predecessor when its task is removed %s",
@@ -399,6 +469,28 @@ describe("fencing a scheduled wake's exact predecessor", () => {
       expect(readdirSync(join(f.root, "retained"))).toEqual([]);
     },
   );
+
+  it("explicitly removes every exact fence of the task and leaves other directories alone", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    const unrelated = "different-task";
+    expect(retain(f, f.source([schedule("aut_old")]), "governed-assist").ok).toBe(true);
+    wakeCopy(f, "old-wake.db").fence();
+    expect(retain(f, f.source([schedule("aut_next")]), "governed-assist").ok).toBe(true);
+    wakeCopy(f, "new-wake.db").fence();
+    expect(
+      retain(f, f.source([schedule("aut_elsewhere")]), "governed-assist", undefined, unrelated).ok,
+    ).toBe(true);
+    wakeCopy(f, "unrelated-wake.db", unrelated).fence();
+    expect(f.store.prune().entryCount).toBe(3);
+
+    const other = readdirSync(root).find((name) => name.endsWith(retainedSessionKey(unrelated)));
+    const unrecognized = `.wake-fenced-unrecognized-${retainedSessionKey(TASK)}`;
+    mkdirSync(join(root, unrecognized));
+    f.store.remove(TASK);
+
+    expect(readdirSync(root).sort()).toEqual([other, unrecognized].sort());
+  });
 
   it("keeps a canonical fence attributable if publishing a successor fails", async () => {
     const f = fixture();
@@ -443,6 +535,25 @@ describe("fencing a scheduled wake's exact predecessor", () => {
     expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
       { id: "aut_a", status: "active", runCount: 0, consentMode: "supervised-coding" },
     ]);
+  });
+
+  it("revokes the receipt after definitive refusal even when the same original is fenced again", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+    const first = wakeCopy(f, "first-wake.db");
+    const refused = first.fence();
+    refused.restore();
+    const next = wakeCopy(f, "next-wake.db");
+    const released = next.fence();
+
+    expect(retain(f, first.path, "governed-assist", refused)).toEqual({
+      ok: false,
+      reason: "session-mismatch",
+    });
+    expect(f.store.prune().entryCount).toBe(1);
+    expect(f.store.listTaskIds()).toEqual([]);
+    expect(retain(f, next.path, "governed-assist", released).ok).toBe(true);
+    expect(f.store.listTaskIds()).toEqual([TASK]);
   });
 
   it("refuses to take or restore a predecessor across a newer entry", () => {

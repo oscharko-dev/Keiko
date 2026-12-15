@@ -1,7 +1,15 @@
 import { NATIVE_SESSION_ANCESTRY_MAX_DEPTH } from "./opencodeNativeSessionTree.js";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1447,10 +1455,26 @@ describe("retaining a settled run", () => {
       );
       expect(lines(replacement)).toMatchObject([{ action: "retain", outcome: "retained" }]);
       expect(reopened.listTaskIds()).toEqual([TASK]);
-      expect(existsSync(fixture.fencedDatabase)).toBe(false);
+      expect(readFileSync(fixture.fencedDatabase)).toEqual(fixture.previousDatabase);
       expect(reopened.readEntry(TASK, (_, manifest) => manifest.retainedByRunId)).toBe(
         successorRunId,
       );
+    },
+  );
+
+  it.each(["aside", "canonical"] as const)(
+    "replaces the exact %s fence after a released Wake retains its checked-out session",
+    (layout) => {
+      const fixture = prepareReleasedWake();
+      const canonical = join(fixture.storeRoot, retainedSessionKey(TASK));
+      if (layout === "canonical") renameSync(dirname(fixture.fencedDatabase), canonical);
+      retainSettledRun(fixture.h.context, fixture.run, "succeeded");
+
+      expect(lines(fixture.h)).toMatchObject([{ action: "retain", outcome: "retained" }]);
+      const reopened = createRetainedSessionStore({ root: fixture.storeRoot });
+      expect(reopened.prune().entryCount).toBe(1);
+      expect(readdirSync(fixture.storeRoot)).toEqual([retainedSessionKey(TASK)]);
+      expect(reopened.readEntry(TASK, (_, manifest) => manifest.retainedByRunId)).toBe(RUN);
     },
   );
 

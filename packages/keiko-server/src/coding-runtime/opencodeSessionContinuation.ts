@@ -763,7 +763,8 @@ function retainInput(
   run: SettledContinuedRun,
   taskId: string,
 ): Parameters<NonNullable<CodingSessionContinuity["store"]>["retain"]>[0] {
-  const wakePredecessor = run.scheduledWakeHandoff?.predecessor;
+  const handoff = run.scheduledWakeHandoff;
+  const wakePredecessor = handoff?.disposition === "released" ? handoff.predecessor : undefined;
   return {
     binding: bindingOf(
       context,
