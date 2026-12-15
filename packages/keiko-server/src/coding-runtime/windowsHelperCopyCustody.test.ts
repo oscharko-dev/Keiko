@@ -1,13 +1,21 @@
 import { lstatSync, type BigIntStats } from "node:fs";
 import { userInfo } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { assertWindowsLocalVolume } from "@oscharko-dev/keiko-security/windows-local-volume";
+import {
+  assertWindowsLocalVolume,
+  assertWindowsLocalVolumeAsync,
+} from "@oscharko-dev/keiko-security/windows-local-volume";
 import {
   inspectWindowsOwnerPrivateFiles,
+  inspectWindowsOwnerPrivateFilesAsync,
   protectWindowsOwnerPrivateFile,
 } from "@oscharko-dev/keiko-security/windows-owner-private";
+import { deferred } from "../_support.js";
 import { emitServerDiagnostic } from "../diagnostics-log.js";
-import { windowsHelperCopyCustody } from "./windowsHelperCopyCustody.js";
+import {
+  prepareWindowsHelperCopyCustody,
+  windowsHelperCopyCustody,
+} from "./windowsHelperCopyCustody.js";
 
 vi.mock("node:fs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:fs")>()),
@@ -19,10 +27,12 @@ vi.mock("node:os", async (importOriginal) => ({
 }));
 vi.mock("@oscharko-dev/keiko-security/windows-local-volume", () => ({
   assertWindowsLocalVolume: vi.fn(),
+  assertWindowsLocalVolumeAsync: vi.fn(),
 }));
 vi.mock("@oscharko-dev/keiko-security/windows-owner-private", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@oscharko-dev/keiko-security/windows-owner-private")>()),
   inspectWindowsOwnerPrivateFiles: vi.fn(),
+  inspectWindowsOwnerPrivateFilesAsync: vi.fn(),
   protectWindowsOwnerPrivateFile: vi.fn(),
 }));
 vi.mock("../diagnostics-log.js", async (importOriginal) => ({
@@ -92,6 +102,22 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllEnvs());
+
+it("abandons a Windows custody attempt stopped during the volume query", async () => {
+  const pending = deferred<undefined>();
+  const cancellation = new AbortController();
+  vi.mocked(assertWindowsLocalVolumeAsync).mockReturnValueOnce(pending.promise);
+  const preparing = prepareWindowsHelperCopyCustody(cancellation.signal, "fixture-copy");
+  expect(assertWindowsLocalVolumeAsync).toHaveBeenCalledExactlyOnceWith(
+    PROFILE,
+    cancellation.signal,
+    expect.anything(),
+  );
+  cancellation.abort(new Error("test-stop"));
+  pending.resolve(undefined);
+  await expect(preparing).rejects.toThrow("test-stop");
+  expect(inspectWindowsOwnerPrivateFilesAsync).not.toHaveBeenCalled();
+});
 
 it("anchors allocation at the verified OS profile without using AppData or ambient paths", () => {
   custodyFacts(READABLE);

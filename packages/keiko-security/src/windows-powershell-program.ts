@@ -16,6 +16,7 @@
 //   - the HOST START has its own allowance (`WINDOWS_POWERSHELL_HOST_START_TIMEOUT_MS`), which only
 //     bounds a host that never reaches the program.
 // The verdict stays fail closed in both cases, and the two are told apart in the evidence.
+import { execFile } from "node:child_process";
 import { win32 as win32Path } from "node:path";
 import {
   activityLogEvent,
@@ -100,6 +101,50 @@ export type WindowsProgramRunner = (
   readonly stdout: string | Buffer | null;
   readonly stderr: string | Buffer | null;
 };
+
+type WindowsProgramParameters = Parameters<WindowsProgramRunner>;
+type WindowsProgramResult = ReturnType<WindowsProgramRunner>;
+
+/** Runs an inbox executable under the command bound or the caller's shorter startup budget. */
+export function runWindowsProgramCommandAsync(
+  command: WindowsProgramParameters[0],
+  args: WindowsProgramParameters[1],
+  { input, timeout, ...options }: WindowsProgramParameters[2],
+  signal: AbortSignal,
+): Promise<WindowsProgramResult> {
+  signal.throwIfAborted();
+  return new Promise((resolve) => {
+    let result: WindowsProgramResult | undefined;
+    let timedOut = false;
+    const child = execFile(command, args, options, (error, stdout, stderr) => {
+      result = { status: error === null ? 0 : null, error: error ?? undefined, stdout, stderr };
+      if (typeof error?.code === "number") {
+        result = { ...result, status: error.code, error: undefined };
+      }
+    });
+    const abort = (): void => {
+      child.kill();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeout);
+    timer.unref();
+    signal.addEventListener("abort", abort, { once: true });
+    child.once("close", () => {
+      signal.removeEventListener("abort", abort);
+      clearTimeout(timer);
+      const completed = result ?? { status: null, stdout: null, stderr: null };
+      const error = timedOut
+        ? Object.assign(new Error("command-timeout"), { code: "ETIMEDOUT" })
+        : completed.error;
+      resolve({ ...completed, error });
+    });
+    // A child refusing its bounded input cannot produce an accepted response.
+    child.stdin?.once("error", abort);
+    child.stdin?.end(input);
+  });
+}
 
 const SECURITY_WINDOWS_PROGRAM_RUN_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -295,7 +340,28 @@ export function runBoundedPowerShellProgram(run: BoundedPowerShellRun): BoundedP
   const now = run.now ?? ((): number => performance.now());
   programObserver?.(boundedPowerShellTimeoutMs(run.workTimeoutMs));
   const startedAt = now();
-  const result = run.runner(
+  return interpretProgramResult(
+    run,
+    run.runner(...boundedProgramInvocation(run)),
+    now() - startedAt,
+  );
+}
+
+export async function runBoundedPowerShellProgramAsync(
+  run: Omit<BoundedPowerShellRun, "runner">,
+  signal: AbortSignal,
+): Promise<BoundedPowerShellResult> {
+  const now = run.now ?? ((): number => performance.now());
+  const startedAt = now();
+  const result = await runWindowsProgramCommandAsync(...boundedProgramInvocation(run), signal);
+  signal.throwIfAborted();
+  return interpretProgramResult(run, result, now() - startedAt);
+}
+
+function boundedProgramInvocation(
+  run: Omit<BoundedPowerShellRun, "runner">,
+): WindowsProgramParameters {
+  return [
     run.executable,
     [
       "-NoLogo",
@@ -315,8 +381,15 @@ export function runBoundedPowerShellProgram(run: BoundedPowerShellRun): BoundedP
       timeout: boundedPowerShellTimeoutMs(run.workTimeoutMs),
       windowsHide: true,
     },
-  );
-  const durationMs = Math.round(now() - startedAt);
+  ];
+}
+
+function interpretProgramResult(
+  run: Omit<BoundedPowerShellRun, "runner">,
+  result: WindowsProgramResult,
+  elapsedMs: number,
+): BoundedPowerShellResult {
+  const durationMs = Math.round(elapsedMs);
   const stdout = startedOutput(commandOutputText(result.stdout));
   const timedOut = runnerTimedOut(result.error);
   if (stdout === undefined && timedOut) {

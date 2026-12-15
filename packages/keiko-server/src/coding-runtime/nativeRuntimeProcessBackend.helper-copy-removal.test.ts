@@ -17,17 +17,25 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { deferred } from "../_support.js";
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
   discardVerifiedHelperCopy,
   onFirstCall,
+  prepareVerifiedHelperExecutionCopy,
   removeHelperCopyDirectory,
   verifiedHelperExecutionCopy,
 } from "./nativeRuntimeProcessBackend.js";
 import type { WindowsHelperCopyCustody } from "./windowsHelperCopyCustody.js";
 
 const windowsHelperCopyCustody = vi.hoisted(() => vi.fn<() => WindowsHelperCopyCustody>());
-vi.mock("./windowsHelperCopyCustody.js", () => ({ windowsHelperCopyCustody }));
+const prepareWindowsHelperCopyCustody = vi.hoisted(() =>
+  vi.fn<() => Promise<WindowsHelperCopyCustody<Promise<void>>>>(),
+);
+vi.mock("./windowsHelperCopyCustody.js", () => ({
+  windowsHelperCopyCustody,
+  prepareWindowsHelperCopyCustody,
+}));
 
 function refusal(code: string): Error {
   return Object.assign(new Error("refused"), { code });
@@ -153,6 +161,7 @@ describe("discardVerifiedHelperCopy", () => {
 describe("the shared verified Windows execution copy", () => {
   afterEach(() => {
     vi.mocked(windowsHelperCopyCustody).mockReset();
+    vi.mocked(prepareWindowsHelperCopyCustody).mockReset();
   });
 
   function copyFixture(): {
@@ -178,6 +187,24 @@ describe("the shared verified Windows execution copy", () => {
     try {
       return verifiedHelperExecutionCopy(fixture.source, fixture.hash, {
         correlationId: "copy-fixture",
+      });
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+    }
+  }
+
+  async function prepareCopyWindows(
+    fixture: Pick<ReturnType<typeof copyFixture>, "source" | "hash">,
+    signal: AbortSignal,
+    maxSourceBytes: number,
+  ): ReturnType<typeof prepareVerifiedHelperExecutionCopy> {
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      return await prepareVerifiedHelperExecutionCopy(fixture.source, fixture.hash, {
+        correlationId: "copy-fixture",
+        signal,
+        maxSourceBytes,
       });
     } finally {
       Object.defineProperty(process, "platform", { value: platform });
@@ -220,6 +247,49 @@ describe("the shared verified Windows execution copy", () => {
         await copy.cleanup();
       }
       expect(existsSync(dirname(copy.path))).toBe(false);
+    } finally {
+      rmSync(fixture.directory, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a Windows copy cancelled while the written image awaits attestation", async () => {
+    const fixture = copyFixture();
+    const controller = new AbortController();
+    const entered = deferred<undefined>();
+    const finish = deferred<undefined>();
+    const custody = custodyFixture(fixture.parent);
+    prepareWindowsHelperCopyCustody.mockResolvedValueOnce({
+      root: custody.root,
+      protect(directory): Promise<void> {
+        custody.protect(directory);
+        return Promise.resolve();
+      },
+      attest: (...args): Promise<void> => {
+        custody.attest(...args);
+        entered.resolve(undefined);
+        return finish.promise;
+      },
+    });
+    const pending = prepareCopyWindows(fixture, controller.signal, 1024);
+    try {
+      await Promise.race([entered.promise, pending]);
+      expect(readdirSync(fixture.parent)).toHaveLength(1);
+      controller.abort(new Error("fixture cancellation"));
+      finish.resolve(undefined);
+      await expect(pending).rejects.toThrow("fixture cancellation");
+      expect(readdirSync(fixture.parent)).toEqual([]);
+    } finally {
+      finish.resolve(undefined);
+      rmSync(fixture.directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an oversized opened source before applying Windows custody", async () => {
+    const fixture = copyFixture();
+    try {
+      await expect(prepareCopyWindows(fixture, new AbortController().signal, 1)).rejects.toThrow();
+      expect(prepareWindowsHelperCopyCustody).not.toHaveBeenCalled();
+      expect(readdirSync(fixture.parent)).toEqual([]);
     } finally {
       rmSync(fixture.directory, { recursive: true, force: true });
     }

@@ -1,3 +1,4 @@
+import { deferred } from "../_support.js";
 import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
@@ -62,6 +63,7 @@ import {
   type RuntimeProcessSupervisor,
   type RuntimeProcessTree,
   type RuntimeQualificationIdentity,
+  type RuntimeSpawnAdmission,
   type RuntimeSupervisorLaunchRequest,
   type RuntimeTreeSignal,
 } from "./runtimeProcessSupervisor.js";
@@ -280,6 +282,33 @@ function testSupervisor(
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
     backend: new TestRuntimeProcessBackend(spawn, timer, TEST_QUALIFICATION, supportsStdinLifetime),
+    qualifications: [TEST_QUALIFICATION],
+    planSandbox: testSandboxPlanner,
+  });
+}
+
+function testAsyncSupervisor(
+  spawn: CodingRuntimeSpawnFn,
+  prepare: (signal: AbortSignal) => Promise<void>,
+): RuntimeProcessSupervisor {
+  const backend = new TestRuntimeProcessBackend(
+    spawn,
+    { setTimer: setTimeout },
+    TEST_QUALIFICATION,
+  );
+  return createRuntimeProcessSupervisor({
+    backend: Object.assign(backend, {
+      async spawnOwnedTreeAsync(
+        request: RuntimeSupervisorLaunchRequest,
+        _sandbox: unknown,
+        admission: RuntimeSpawnAdmission,
+      ): Promise<RuntimeProcessTree> {
+        await prepare(admission.signal);
+        admission.beforeSpawn();
+        return backend.spawnOwnedTree(request);
+      },
+    }),
+    runId: "run-1988",
     qualifications: [TEST_QUALIFICATION],
     planSandbox: testSandboxPlanner,
   });
@@ -6730,6 +6759,165 @@ describe("portable attestation post-await spawn controls", () => {
     );
     expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("private error body");
     expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("private nested body");
+  });
+});
+
+describe("asynchronous native custody startup", () => {
+  it("keeps Stop responsive and refuses a second start while the supervisor prepares", async () => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const custody = deferred<undefined>();
+    const entered = deferred<AbortSignal>();
+    const supervisor = testAsyncSupervisor(harness.spawn, (signal) => {
+      entered.resolve(signal);
+      return custody.promise;
+    });
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      supervisor,
+    });
+    const request = launchRequest(
+      fixture.workspaceRoot,
+      fixture.managedRoot,
+      fixture.executablePath,
+    );
+    const starting = Promise.resolve(manager.start(request));
+    const signal = await Promise.race([entered.promise, starting.then(() => undefined)]);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    try {
+      expect(manager.health()).toEqual({ status: "starting", activeRunId: request.runId });
+      expect(await manager.start({ ...request, runId: "another-run" })).toMatchObject({
+        ok: false,
+        failureCode: "runtime-already-running",
+      });
+      const stopping = manager.stop(request.runId);
+      expect(signal?.aborted).toBe(true);
+      custody.resolve(undefined);
+      await expect(stopping).resolves.toEqual({ ok: true, status: "stopped" });
+    } finally {
+      custody.resolve(undefined);
+    }
+    await expect(starting).resolves.toMatchObject({ ok: false, failureCode: "start-aborted" });
+    expect(harness.children).toHaveLength(0);
+  });
+
+  it.each([
+    { change: "authority", failureCode: "authority-resolution-failed" },
+    { change: "root", failureCode: "workspace-root-denied" },
+    { change: "deadline", failureCode: "start-timeout" },
+  ] as const)("rechecks $change after custody and before the process starts", async (testCase) => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const entered = deferred<undefined>();
+    const custody = deferred<undefined>();
+    let current = true;
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      now: () => (!current && testCase.change === "deadline" ? 10_000 : 1000),
+      canSpawnRuntime: () => current || testCase.change !== "authority",
+      resolveWorkspaceRootAccess: () =>
+        current || testCase.change !== "root"
+          ? {
+              kind: "managed-task",
+              canonicalRoot: fixture.workspaceRoot,
+              repositoryRoot: fixture.workspaceRoot,
+              fs: nodeWorkspaceFs,
+            }
+          : undefined,
+      supervisor: testAsyncSupervisor(harness.spawn, () => {
+        entered.resolve(undefined);
+        return custody.promise;
+      }),
+    });
+    const request = launchRequest(
+      fixture.workspaceRoot,
+      fixture.managedRoot,
+      fixture.executablePath,
+    );
+    const starting = manager.start({ ...request, startTimeoutMs: 1_000 });
+    await entered.promise;
+    current = false;
+    custody.resolve(undefined);
+    expect(await starting).toMatchObject({ ok: false, failureCode: testCase.failureCode });
+    expect(harness.children).toHaveLength(0);
+    expect(manager.health()).toEqual({ status: "stopped" });
+  });
+
+  it("gives the handshake only the time left in the original startup deadline", async () => {
+    vi.useFakeTimers();
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const handshake = deferred<{ readonly ok: true }>();
+    const entered = deferred<AbortSignal>();
+    let clock = 1_000;
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      now: () => clock,
+      supervisor: testSupervisor(() => {
+        clock += 90;
+        return {
+          ...child.handle,
+          kill: (): void => {
+            child.exit(0);
+          },
+        };
+      }),
+      openCodeLifecycleAdapter: {
+        handshake({ signal }) {
+          entered.resolve(signal);
+          return handshake.promise;
+        },
+      },
+    });
+    const request = launchRequest(
+      fixture.workspaceRoot,
+      fixture.managedRoot,
+      fixture.executablePath,
+    );
+    const starting = Promise.resolve(manager.start({ ...request, startTimeoutMs: 100 }));
+    try {
+      const signal = await entered.promise;
+      clock += 10;
+      await vi.advanceTimersByTimeAsync(10);
+      expect(signal.aborted).toBe(true);
+      await expect(starting).resolves.toMatchObject({ ok: false, failureCode: "start-timeout" });
+    } finally {
+      handshake.resolve({ ok: true });
+      await starting;
+      await manager.stop(request.runId);
+      vi.useRealTimers();
+    }
+  });
+
+  it("disposes an OpenCode prepare that returns success after the original deadline", async () => {
+    const fixture = createManagedFixture();
+    const spawn = createSpawnHarness();
+    const dispose = vi.fn(() => true);
+    let clock = 1_000;
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      now: () => clock,
+      supervisor: testSupervisor(spawn.spawn),
+      openCodeLifecycleAdapter: {
+        prepare: () => {
+          clock += 100;
+          return Promise.resolve({ ok: true });
+        },
+        handshake: vi.fn(() => Promise.resolve({ ok: true })),
+        dispose,
+      },
+    });
+    const request = launchRequest(
+      fixture.workspaceRoot,
+      fixture.managedRoot,
+      fixture.executablePath,
+    );
+    expect(await manager.start({ ...request, startTimeoutMs: 100 })).toMatchObject({
+      ok: false,
+      failureCode: "start-timeout",
+    });
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(spawn.children).toHaveLength(0);
   });
 });
 

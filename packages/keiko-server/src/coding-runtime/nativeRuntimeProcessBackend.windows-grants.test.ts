@@ -156,6 +156,53 @@ function launch(runtime: string, workspace: string): RuntimeSupervisorLaunchRequ
 }
 
 describe("a confined Windows launch", () => {
+  it("releases the prepared execution copy when admission closes before spawn", async () => {
+    const paths = fixture();
+    const request = launch(paths.runtime, paths.workspace);
+    const spawnHelper = vi.fn(() => new FakeHelper());
+    const backend = createNativeRuntimeProcessBackend({
+      helperPath: paths.helper,
+      useWindowsRelayConfinement: true,
+      expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+      runtimeRoots: [dirname(paths.runtime)],
+      workspaceRoot: paths.workspace,
+      gatewayConfinement: createRuntimeGatewayConfinement({
+        gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+        runId: request.runId,
+        treeBindingId: request.treeBindingId,
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+      }),
+      spawnHelper,
+    });
+    const supervisor = createRuntimeProcessSupervisor({
+      backend,
+      qualifications: [request.qualification],
+      planSandbox: planWindowsGatewayRuntimeSandbox,
+    });
+    const preflight = supervisor.preflight(request);
+    if (!preflight.ok) throw new Error("expected an admitted test launch");
+    const allocate = vi.mocked(mkdtempSync).mockClear();
+    const beforeSpawn = vi.fn((): never => {
+      throw new Error("test-admission-closed");
+    });
+    const result = backend.spawnOwnedTreeAsync?.(request, preflight.sandbox, {
+      signal: new AbortController().signal,
+      beforeSpawn,
+    });
+    expect(result).toBeInstanceOf(Promise);
+    await expect(result).rejects.toThrow("test-admission-closed");
+    const directory: unknown = allocate.mock.results[0]?.value;
+    if (typeof directory !== "string") throw new Error("expected the execution copy directory");
+    roots.push(directory);
+    expect(beforeSpawn).toHaveBeenCalledOnce();
+    expect(spawnHelper).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(existsSync(directory)).toBe(false);
+    });
+  });
+
   it("discards the exact execution copy without launching when the grant frame refuses", async () => {
     const paths = fixture();
     const request = launch(paths.runtime, paths.workspace);

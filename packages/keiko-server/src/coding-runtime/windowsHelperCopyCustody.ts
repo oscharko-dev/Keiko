@@ -1,10 +1,15 @@
 import { lstatSync, readdirSync, type BigIntStats } from "node:fs";
 import { userInfo } from "node:os";
 import { win32 } from "node:path";
-import { assertWindowsLocalVolume } from "@oscharko-dev/keiko-security/windows-local-volume";
+import {
+  assertWindowsLocalVolume,
+  assertWindowsLocalVolumeAsync,
+} from "@oscharko-dev/keiko-security/windows-local-volume";
 import {
   inspectWindowsOwnerPrivateFiles,
+  inspectWindowsOwnerPrivateFilesAsync,
   protectWindowsOwnerPrivateFile,
+  protectWindowsOwnerPrivateFileAsync,
   windowsOwnerPrivateDirectoryVerdict,
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateFacts,
@@ -20,10 +25,10 @@ interface CheckedDirectory {
   readonly identity: BigIntStats;
 }
 
-export interface WindowsHelperCopyCustody {
+export interface WindowsHelperCopyCustody<Prepared = void> {
   readonly root: string;
-  readonly protect: (directory: CheckedDirectory) => void;
-  readonly attest: (directory: CheckedDirectory, path: string, opened: BigIntStats) => void;
+  readonly protect: (directory: CheckedDirectory) => Prepared;
+  readonly attest: (directory: CheckedDirectory, path: string, opened: BigIntStats) => Prepared;
 }
 
 type CopyCustodyStage = "profile" | "ancestor" | "parent" | "directory" | "file";
@@ -36,17 +41,39 @@ function verifyCopyStage<T>(correlationId: string, stage: CopyCustodyStage, chec
   try {
     return check();
   } catch (error) {
-    emitServerDiagnostic(undefined, {
-      correlationId,
-      timestamp: new Date().toISOString(),
-      operation: "coding.runtime.native-helper",
-      source: "coding.runtime.native-helper",
-      errorClass: "WindowsHelperCopyCustodyFailure",
-      message: "runtime-turn-failed",
-      code: `stage=windows-helper-copy:reason=${stage}`,
-    });
+    recordCopyStageRefusal(correlationId, stage);
     throw error;
   }
+}
+
+async function verifyCopyStageAsync<T>(
+  correlationId: string,
+  stage: CopyCustodyStage,
+  signal: AbortSignal,
+  check: () => Promise<T>,
+): Promise<T> {
+  signal.throwIfAborted();
+  try {
+    const result = await check();
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    recordCopyStageRefusal(correlationId, stage);
+    throw error;
+  }
+}
+
+function recordCopyStageRefusal(correlationId: string, stage: CopyCustodyStage): void {
+  emitServerDiagnostic(undefined, {
+    correlationId,
+    timestamp: new Date().toISOString(),
+    operation: "coding.runtime.native-helper",
+    source: "coding.runtime.native-helper",
+    errorClass: "WindowsHelperCopyCustodyFailure",
+    message: "runtime-turn-failed",
+    code: `stage=windows-helper-copy:reason=${stage}`,
+  });
 }
 
 function copyParent(): string {
@@ -134,14 +161,60 @@ function attestParent(
       );
 }
 
-function protectCopyDirectory(
-  { path, identity }: CheckedDirectory,
-  securityLogSink: ReturnType<typeof processServerLogSinkFor>,
-): void {
+function assertFreshCopyDirectory({ path, identity }: CheckedDirectory): void {
   const current = lstatSync(path, { bigint: true });
   if (!current.isDirectory() || !sameIdentity(current, identity) || readdirSync(path).length !== 0)
     unsafeCopy();
-  protectWindowsOwnerPrivateFile(path, { inheritToChildren: true, securityLogSink });
+}
+
+interface CheckedProfile {
+  readonly root: string;
+  readonly account: string;
+  readonly parents: readonly CheckedDirectory[];
+  readonly correlationId: string;
+}
+
+function checkedProfile(
+  root: string,
+  paths: readonly string[],
+  inspection: WindowsOwnerPrivateInspection,
+  correlationId: string,
+): CheckedProfile {
+  return {
+    root,
+    account: inspection.principal.userSid,
+    parents: paths.map((path, index) => attestParent(root, path, index, inspection, correlationId)),
+    correlationId,
+  };
+}
+
+function attestCopyDirectory(
+  profile: CheckedProfile,
+  directory: CheckedDirectory,
+  facts: WindowsOwnerPrivateInspection,
+): void {
+  if (facts.principal.userSid !== profile.account) return unsafeCopy();
+  const checked = attestDirectory(directory.path, profile.parents.length, facts, "none");
+  if (!sameIdentity(checked.identity, directory.identity)) unsafeCopy();
+}
+
+function attestCopyFile(
+  profile: CheckedProfile,
+  facts: WindowsOwnerPrivateInspection,
+  path: string,
+  opened: BigIntStats,
+): void {
+  const { root, parents, correlationId } = profile;
+  parents.forEach(({ path: folder, identity }, index) => {
+    verifyCopyStage(correlationId, folder === root ? "parent" : "ancestor", () => {
+      const policy = folder === root ? "directory-parent" : "directory-ancestor";
+      const current = attestDirectory(folder, index, facts, policy);
+      if (!sameIdentity(current.identity, identity)) unsafeCopy();
+    });
+  });
+  verifyCopyStage(correlationId, "file", () => {
+    attestOpenedCopy(path, opened, facts, parents.length + 1);
+  });
 }
 
 /** Proves the Windows allocation root before creation, then re-proves it with the opened copy. */
@@ -158,15 +231,16 @@ export function windowsHelperCopyCustody(
   const inspection = verifyCopyStage(correlationId, "ancestor", () =>
     inspectWindowsOwnerPrivateFiles(paths, { securityLogSink }),
   );
-  const parents = paths.map((path, index) =>
-    attestParent(root, path, index, inspection, correlationId),
-  );
-  const account = inspection.principal.userSid;
+  const profile = checkedProfile(root, paths, inspection, correlationId);
   return {
     root,
     protect(directory): void {
       verifyCopyStage(correlationId, "directory", () => {
-        protectCopyDirectory(directory, securityLogSink);
+        assertFreshCopyDirectory(directory);
+        protectWindowsOwnerPrivateFile(directory.path, {
+          inheritToChildren: true,
+          securityLogSink,
+        });
       });
     },
     attest(directory, path, opened): void {
@@ -174,21 +248,55 @@ export function windowsHelperCopyCustody(
         const facts = inspectWindowsOwnerPrivateFiles([...paths, directory.path, path], {
           securityLogSink,
         });
-        if (facts.principal.userSid !== account) return unsafeCopy();
-        const checked = attestDirectory(directory.path, parents.length, facts, "none");
-        if (!sameIdentity(checked.identity, directory.identity)) return unsafeCopy();
+        attestCopyDirectory(profile, directory, facts);
         return facts;
       });
-      parents.forEach(({ path: folder, identity }, index) => {
-        verifyCopyStage(correlationId, folder === root ? "parent" : "ancestor", () => {
-          const policy = folder === root ? "directory-parent" : "directory-ancestor";
-          if (!sameIdentity(attestDirectory(folder, index, current, policy).identity, identity))
-            unsafeCopy();
-        });
+      attestCopyFile(profile, current, path, opened);
+    },
+  };
+}
+
+/** Performs the same custody checks off the listener's event loop under its original signal. */
+export async function prepareWindowsHelperCopyCustody(
+  signal: AbortSignal,
+  correlationId: string = UNKNOWN_CORRELATION_ID,
+): Promise<WindowsHelperCopyCustody<Promise<void>>> {
+  const securityLogSink = processServerLogSinkFor(correlationId);
+  const check = { securityLogSink };
+  const root = await verifyCopyStageAsync(correlationId, "profile", signal, async () => {
+    const profile = copyParent();
+    await assertWindowsLocalVolumeAsync(profile, signal, check);
+    return profile;
+  });
+  const paths = directoryChain(root);
+  const inspection = await verifyCopyStageAsync(correlationId, "ancestor", signal, () =>
+    inspectWindowsOwnerPrivateFilesAsync(paths, check, signal),
+  );
+  const profile = checkedProfile(root, paths, inspection, correlationId);
+  return {
+    root,
+    protect(directory): Promise<void> {
+      return verifyCopyStageAsync(correlationId, "directory", signal, () => {
+        assertFreshCopyDirectory(directory);
+        return protectWindowsOwnerPrivateFileAsync(
+          directory.path,
+          { inheritToChildren: true, securityLogSink },
+          signal,
+        );
       });
-      verifyCopyStage(correlationId, "file", () => {
-        attestOpenedCopy(path, opened, current, parents.length + 1);
+    },
+    async attest(directory, path, opened): Promise<void> {
+      const current = await verifyCopyStageAsync(correlationId, "directory", signal, async () => {
+        const facts = await inspectWindowsOwnerPrivateFilesAsync(
+          [...paths, directory.path, path],
+          check,
+          signal,
+        );
+        signal.throwIfAborted();
+        attestCopyDirectory(profile, directory, facts);
+        return facts;
       });
+      attestCopyFile(profile, current, path, opened);
     },
   };
 }

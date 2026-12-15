@@ -105,6 +105,8 @@ import {
   type RuntimeProcessTree,
   type RuntimeQualificationIdentity,
   type RuntimeReapReceipt,
+  type RuntimeSupervisorLaunchRequest,
+  type RuntimeSupervisorSpawnResult,
 } from "./runtimeProcessSupervisor.js";
 import {
   createCodingRuntimeLineParser,
@@ -790,9 +792,13 @@ interface ResolvedPortableRuntime {
   readonly executablePath: string;
 }
 
-interface AttestedRuntimeOptions {
-  readonly deadline?: number;
+interface PendingRuntimeStart {
+  readonly runId: string;
+  readonly cancel: AbortController;
+  readonly settled: Promise<void>;
 }
+
+type StartingRuntimeRequest = CodingRuntimeLaunchRequest & { readonly deadline: number };
 
 interface OpenCodeStartupMailbox extends OpenCodeStartupOutput {
   offer(line: string): void;
@@ -912,6 +918,7 @@ const unavailableRuntimeBackend = {
 
 class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   private active: ActiveRuntime | undefined;
+  private pendingStart: PendingRuntimeStart | undefined;
   private lastResult:
     { readonly runId: string; readonly result: CodingRuntimeRunResult } | undefined;
 
@@ -920,10 +927,13 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   public start(
     input: CodingRuntimeLaunchRequest,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
-    if (this.active !== undefined && this.active.status !== "stopped") {
+    if (this.pendingStart !== undefined || this.hasActiveTree()) {
       return failure("runtime-already-running", true);
     }
-    const request = launchWithAuthoritySignal(input);
+    const request = {
+      ...launchWithAuthoritySignal(input),
+      deadline: this.deps.now() + input.startTimeoutMs,
+    };
     const cancelled = cancellationFailure(request, this.deps);
     if (cancelled !== undefined) return cancelled;
     const adapter = validateAdapterSelection(request);
@@ -936,11 +946,40 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       portable.value?.executablePath,
     );
     if (!preflight.ok) return this.recordLaunchFailure(request, preflight);
+    if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined)
+      return this.startWithPendingOwnership(request, portable.value, preflight);
     return this.startAfterPreflight(request, portable.value, preflight);
   }
 
+  private hasActiveTree(): boolean {
+    return this.active !== undefined && this.active.status !== "stopped";
+  }
+
+  private async startWithPendingOwnership(
+    request: StartingRuntimeRequest,
+    portable: ResolvedPortableRuntime | undefined,
+    preflight: PreflightOk,
+  ): Promise<CodingRuntimeStartResult> {
+    const cancel = new AbortController();
+    let finish: (() => void) | undefined;
+    const settled = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    this.pendingStart = { runId: request.runId, cancel, settled };
+    try {
+      const signal =
+        request.signal === undefined
+          ? cancel.signal
+          : AbortSignal.any([cancel.signal, request.signal]);
+      return await this.startAfterPreflight({ ...request, signal }, portable, preflight);
+    } finally {
+      this.pendingStart = undefined;
+      finish?.();
+    }
+  }
+
   private startAfterPreflight(
-    request: CodingRuntimeLaunchRequest,
+    request: StartingRuntimeRequest,
     portable: ResolvedPortableRuntime | undefined,
     preflight: PreflightOk,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
@@ -980,6 +1019,8 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     resultStatus: CodingRuntimeTerminalStatus = "cancelled",
   ): Promise<CodingRuntimeStopResult> {
     const active = this.active;
+    if (this.pendingStart !== undefined && !this.hasActiveTree())
+      return this.stopPendingStart(this.pendingStart, runId);
     if (active === undefined) return Promise.resolve({ ok: true, status: "stopped" });
     if (active.context.runId !== runId) {
       return Promise.resolve({
@@ -1001,6 +1042,19 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const stopping = this.stopActive(active);
     active.stopPromise = stopping;
     return stopping;
+  }
+
+  private async stopPendingStart(
+    pending: PendingRuntimeStart,
+    runId: string,
+  ): Promise<CodingRuntimeStopResult> {
+    if (pending.runId !== runId)
+      return { ok: false, failureCode: "runtime-run-mismatch", retryable: false };
+    pending.cancel.abort();
+    await pending.settled;
+    if (this.active?.context.runId === runId && this.active.status === "recovery-required")
+      return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
+    return { ok: true, status: "stopped" };
   }
 
   public async hold(
@@ -1253,7 +1307,10 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   }
 
   public health(): CodingRuntimeHealthReport {
-    if (this.active === undefined || this.active.status === "stopped") return { status: "stopped" };
+    if (this.active === undefined || this.active.status === "stopped")
+      return this.pendingStart === undefined
+        ? { status: "stopped" }
+        : { status: "starting", activeRunId: this.pendingStart.runId };
     if (this.active.status === "restart-denied") {
       return {
         status: "restart-denied",
@@ -1274,7 +1331,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   }
 
   private spawnRuntime(
-    request: CodingRuntimeLaunchRequest,
+    request: StartingRuntimeRequest,
     executablePath: string,
     env: Record<string, string>,
     portable: ResolvedPortableRuntime | undefined,
@@ -1282,6 +1339,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     lifecycleAdapter?: OpenCodeLifecycleAdapter,
     parentLifetime?: "stdin-eof",
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
+    const { deadline } = request;
     if (portable === undefined) {
       return this.spawnAttestedRuntime(
         request,
@@ -1290,7 +1348,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         args,
         lifecycleAdapter,
         parentLifetime,
-        {},
+        deadline,
       );
     }
     return this.attestAndSpawnRuntime(
@@ -1299,6 +1357,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       env,
       portable,
       args,
+      deadline,
       lifecycleAdapter,
       parentLifetime,
     );
@@ -1310,10 +1369,10 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     env: Record<string, string>,
     portable: ResolvedPortableRuntime,
     args: readonly string[],
+    deadline: number,
     lifecycleAdapter?: OpenCodeLifecycleAdapter,
     parentLifetime?: "stdin-eof",
   ): Promise<CodingRuntimeStartResult> {
-    const deadline = this.deps.now() + request.startTimeoutMs;
     const availability = await portableAvailabilityFailureAsync(
       portable,
       request,
@@ -1335,7 +1394,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       args,
       lifecycleAdapter,
       parentLifetime,
-      { deadline },
+      deadline,
     );
   }
 
@@ -1346,10 +1405,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     args: readonly string[],
     lifecycleAdapter: OpenCodeLifecycleAdapter | undefined,
     parentLifetime: "stdin-eof" | undefined,
-    options: AttestedRuntimeOptions,
+    deadline: number,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
-    const { deadline } = options;
-    if (this.active !== undefined && this.active.status !== "stopped")
+    if (this.hasActiveTree())
       return this.recordLaunchFailure(request, failure("runtime-already-running", true));
     const proof = proveSpawnWorkspaceRoot(
       this.deps.resolveWorkspaceRootAccess,
@@ -1364,14 +1422,35 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const eligible = runtimeSpawnEligibilityFailure(request, this.deps, deadline);
     if (eligible !== undefined)
       return this.recordUnspawnedFailure(request, eligible, lifecycleAdapter);
-    const launched = this.deps.supervisor.spawnOwnedTree({
+    const launch = {
       ...supervisorLaunchRequest(request, executablePath, env, args, proof.cwd),
       ...(parentLifetime === undefined ? {} : { parentLifetime }),
-    });
+    };
+    if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined) {
+      return this.launchPreparedTree(request, launch, deadline).then((launched) =>
+        this.finishAttestedSpawn(request, launched, deadline, lifecycleAdapter),
+      );
+    }
+    return this.finishAttestedSpawn(
+      request,
+      this.deps.supervisor.spawnOwnedTree(launch),
+      deadline,
+      lifecycleAdapter,
+    );
+  }
+
+  private finishAttestedSpawn(
+    request: CodingRuntimeLaunchRequest,
+    launched: RuntimeSupervisorSpawnResult | FailureResult,
+    deadline: number,
+    lifecycleAdapter?: OpenCodeLifecycleAdapter,
+  ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
     if (!launched.ok) {
       return this.recordUnspawnedFailure(
         request,
-        failure(launched.failureCode, launched.failureCode === "spawn-failed"),
+        "retryable" in launched
+          ? launched
+          : failure(launched.failureCode, launched.failureCode === "spawn-failed"),
         lifecycleAdapter,
       );
     }
@@ -1381,16 +1460,78 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
-    return this.completeAttestedRuntime(request, active, lifecycleAdapter);
+    if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined) {
+      const cancelled = startupCancellationFailure(request, this.deps, deadline);
+      if (cancelled !== undefined)
+        return this.failCodexStart(request, active, cancelled.failureCode);
+    }
+    return this.completeAttestedRuntime(request, active, deadline, lifecycleAdapter);
+  }
+
+  private async launchPreparedTree(
+    request: CodingRuntimeLaunchRequest,
+    launch: RuntimeSupervisorLaunchRequest,
+    deadline: number,
+  ): Promise<RuntimeSupervisorSpawnResult | FailureResult> {
+    const supervisor = this.deps.supervisor;
+    if (supervisor.spawnOwnedTreeAsync === undefined) return supervisor.spawnOwnedTree(launch);
+    const cancelled = startupCancellationFailure(request, this.deps, deadline);
+    if (cancelled !== undefined) return cancelled;
+    const timeout = new AbortController();
+    const timer = setTimeout(
+      () => {
+        timeout.abort();
+      },
+      Math.max(0, deadline - this.deps.now()),
+    );
+    timer.unref();
+    const signal =
+      request.signal === undefined
+        ? timeout.signal
+        : AbortSignal.any([timeout.signal, request.signal]);
+    let refused: FailureResult | undefined;
+    try {
+      const launched = await supervisor.spawnOwnedTreeAsync(launch, {
+        signal,
+        beforeSpawn: () => {
+          refused = this.preparedTreeRefusal(request, launch.cwd, deadline);
+          if (refused !== undefined || signal.aborted)
+            throw new Error("runtime-spawn-admission-refused");
+        },
+      });
+      return launched.ok
+        ? launched
+        : (refused ??
+            startupCancellationFailure(request, this.deps, deadline) ??
+            (timeout.signal.aborted ? failure("start-timeout", true) : launched));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private preparedTreeRefusal(
+    request: CodingRuntimeLaunchRequest,
+    admittedCwd: string,
+    deadline: number,
+  ): FailureResult | undefined {
+    if (this.pendingStart?.runId !== request.runId || this.hasActiveTree())
+      return failure("runtime-already-running", true);
+    const proof = proveSpawnWorkspaceRoot(
+      this.deps.resolveWorkspaceRootAccess,
+      request.workspaceRoot,
+    );
+    if (!proof.ok || proof.cwd !== admittedCwd) return failure("workspace-root-denied", false);
+    return runtimeSpawnEligibilityFailure(request, this.deps, deadline);
   }
 
   private completeAttestedRuntime(
     request: CodingRuntimeLaunchRequest,
     active: ActiveRuntime,
+    deadline: number,
     lifecycleAdapter?: OpenCodeLifecycleAdapter,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
     if (request.adapterKind === "opencode-compatible" && lifecycleAdapter !== undefined) {
-      return this.completeOpenCodeStart(request, active, lifecycleAdapter);
+      return this.completeOpenCodeStart(request, active, lifecycleAdapter, deadline);
     }
     active.status = "ready";
     this.emit(runtimeEvent(active, this.nextSequence(active), "runtime-started", {}));
@@ -1398,7 +1539,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   }
 
   private async prepareAndSpawnOpenCode(
-    request: CodingRuntimeLaunchRequest,
+    request: StartingRuntimeRequest,
     executablePath: string,
     env: Record<string, string>,
     portable: ResolvedPortableRuntime | undefined,
@@ -1412,8 +1553,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       executablePath,
       env,
       portable.verification,
+      this.deps.now,
     );
     if (!prepared.ok) return this.recordLaunchFailure(request, prepared);
+    const cancelled = startupCancellationFailure(request, this.deps, request.deadline);
+    if (cancelled !== undefined)
+      return await this.recordUnspawnedFailure(request, cancelled, adapter);
     const parentLifetime =
       this.deps.supervisor.supportsStdinLifetime === true ? prepared.parentLifetime : undefined;
     return await this.spawnRuntime(
@@ -1433,7 +1578,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     portable: ResolvedPortableRuntime | undefined,
     adapter: CodexLifecycleAdapter,
   ): Promise<CodingRuntimeStartResult> {
-    const deadline = createCodexStartupDeadline(request);
+    const deadline = createCodexStartupDeadline(request, this.deps.now());
     try {
       const initiallyCancelled = deadline.failureCode();
       if (initiallyCancelled !== undefined) {
@@ -1499,20 +1644,24 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     );
     if (!proof.ok)
       return this.recordLaunchFailure(request, failure("workspace-root-denied", false));
-    const launched = this.deps.supervisor.spawnOwnedTree(
-      supervisorLaunchRequest(
-        request,
-        executablePath,
-        env,
-        FIXED_CODEX_ARGS,
-        proof.cwd,
-        egressPolicy,
-      ),
+    const launch = supervisorLaunchRequest(
+      request,
+      executablePath,
+      env,
+      FIXED_CODEX_ARGS,
+      proof.cwd,
+      egressPolicy,
     );
+    const launched =
+      this.deps.supervisor.spawnOwnedTreeAsync === undefined
+        ? this.deps.supervisor.spawnOwnedTree(launch)
+        : await this.launchPreparedTree(request, launch, deadline.expiresAt);
     if (!launched.ok) {
       return this.recordLaunchFailure(
         request,
-        failure(launched.failureCode, launched.failureCode === "spawn-failed"),
+        "retryable" in launched
+          ? launched
+          : failure(launched.failureCode, launched.failureCode === "spawn-failed"),
       );
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, undefined, adapter);
@@ -1573,6 +1722,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     request: CodingRuntimeLaunchRequest,
     active: ActiveRuntime,
     adapter: OpenCodeLifecycleAdapter,
+    deadline: number,
   ): Promise<CodingRuntimeStartResult> {
     const handshakeFailure = await openCodeHandshakeFailure(
       adapter,
@@ -1583,6 +1733,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       },
       this.deps.diagnostics,
       this.deps.now,
+      deadline,
     );
     active.startupOutput?.close();
     active.startupOutput = undefined;
@@ -2217,7 +2368,7 @@ function portableAvailabilityFailure(
 function runtimeSpawnEligibilityFailure(
   request: CodingRuntimeLaunchRequest,
   deps: NormalizedCodingRuntimeManagerDeps,
-  deadline: number | undefined,
+  deadline: number,
 ): FailureResult | undefined {
   try {
     if (
@@ -2236,11 +2387,18 @@ function runtimeSpawnEligibilityFailure(
     });
     return failure("authority-resolution-failed", false);
   }
-  const cancelled = cancellationFailure(request, deps);
-  if (cancelled !== undefined) return cancelled;
-  return deadline !== undefined && deps.now() >= deadline
-    ? failure("start-timeout", true)
-    : undefined;
+  return startupCancellationFailure(request, deps, deadline);
+}
+
+function startupCancellationFailure(
+  request: CodingRuntimeLaunchRequest,
+  deps: NormalizedCodingRuntimeManagerDeps,
+  deadline: number,
+): FailureResult | undefined {
+  return (
+    cancellationFailure(request, deps) ??
+    (deps.now() >= deadline ? failure("start-timeout", true) : undefined)
+  );
 }
 
 function launchWithAuthoritySignal(
@@ -2330,12 +2488,16 @@ type CodexStartupStep<T> =
 
 interface CodexStartupDeadline {
   readonly signal: AbortSignal;
+  readonly expiresAt: number;
   failureCode(): CodexStartupCancellationCode | undefined;
   race<T>(promise: Promise<T>): Promise<CodexStartupStep<T>>;
   dispose(): void;
 }
 
-function createCodexStartupDeadline(request: CodingRuntimeLaunchRequest): CodexStartupDeadline {
+function createCodexStartupDeadline(
+  request: CodingRuntimeLaunchRequest,
+  now: number,
+): CodexStartupDeadline {
   const controller = new AbortController();
   let cancellationCode: CodexStartupCancellationCode | undefined;
   let cancel: ((code: CodexStartupCancellationCode) => void) | undefined;
@@ -2362,6 +2524,7 @@ function createCodexStartupDeadline(request: CodingRuntimeLaunchRequest): CodexS
   timer.unref();
   return {
     signal: controller.signal,
+    expiresAt: now + request.startTimeoutMs,
     failureCode: (): CodexStartupCancellationCode | undefined => cancellationCode,
     async race<T>(promise: Promise<T>): Promise<CodexStartupStep<T>> {
       const operation = promise.then(
@@ -2568,30 +2731,52 @@ interface PreparedOpenCodeLaunch {
 
 async function prepareOpenCodeLaunch(
   adapter: OpenCodeLifecycleAdapter,
-  request: CodingRuntimeLaunchRequest,
+  request: StartingRuntimeRequest,
   executablePath: string,
   env: Record<string, string>,
   verification: PortableSidecarRuntimeVerification,
+  now: () => number,
 ): Promise<PreparedOpenCodeLaunch | FailureResult> {
   if (adapter.prepare === undefined) return { ok: true, env };
+  const remaining = request.deadline - now();
+  if (remaining <= 0) return failure("start-timeout", true);
+  const timeout = new AbortController();
+  const timer = setTimeout(() => {
+    timeout.abort();
+  }, remaining);
+  timer.unref();
+  const signal =
+    request.signal === undefined
+      ? timeout.signal
+      : AbortSignal.any([timeout.signal, request.signal]);
   try {
     const result = await adapter.prepare({
       runId: request.runId,
       executablePath,
       env,
       verification,
-      signal: request.signal,
-      timeoutMs: request.startTimeoutMs,
+      signal,
+      timeoutMs: remaining,
     });
-    if (!result.ok) return openCodePrepareFailure(result.reason);
+    if (!result.ok) {
+      if (signal.aborted || now() >= request.deadline)
+        return refusedOpenCodePreparation(request.signal);
+      return openCodePrepareFailure(result.reason);
+    }
     return {
       ok: true,
       env: mergePreparedOpenCodeEnv(env, result.env),
       ...(result.parentLifetime === "stdin-eof" ? { parentLifetime: result.parentLifetime } : {}),
     };
   } catch {
-    return failure(request.signal?.aborted === true ? "start-aborted" : "start-timeout", true);
+    return refusedOpenCodePreparation(request.signal);
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+function refusedOpenCodePreparation(signal: AbortSignal | undefined): FailureResult {
+  return failure(signal?.aborted === true ? "start-aborted" : "start-timeout", true);
 }
 
 function openCodePrepareFailure(reason: string): FailureResult {
@@ -2624,7 +2809,14 @@ async function openCodeHandshakeFailure(
   onPermission: (event: SidecarPermissionEvent) => void,
   diagnostics: ServerDiagnosticSink | undefined,
   now: () => number,
+  deadline: number,
 ): Promise<FailureResult | undefined> {
+  const remaining = deadline - now();
+  if (request.signal?.aborted === true) return failure("start-aborted", true);
+  if (remaining <= 0) {
+    emitOpenCodeHandshakeDiagnostic(diagnostics, request.runId, "timeout", now);
+    return failure("start-timeout", true);
+  }
   const controller = new AbortController();
   let resolveCancellation: ((outcome: OpenCodeHandshakeSettlement) => void) | undefined;
   const cancellation = new Promise<OpenCodeHandshakeSettlement>((resolve) => {
@@ -2634,29 +2826,46 @@ async function openCodeHandshakeFailure(
     controller.abort();
     resolveCancellation?.({ kind: "aborted" });
   };
-  if (request.signal?.aborted === true) abort();
-  else request.signal?.addEventListener("abort", abort, { once: true });
+  request.signal?.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(() => {
     controller.abort();
     resolveCancellation?.({ kind: "timeout" });
-  }, request.startTimeoutMs);
+  }, remaining);
   timer.unref();
-  const handshake = settleOpenCodeHandshake(adapter, request, active, onPermission, controller);
+  const handshake = settleOpenCodeHandshake(
+    adapter,
+    request,
+    active,
+    onPermission,
+    controller,
+    remaining,
+  );
   try {
     const outcome = await Promise.race([handshake, cancellation]);
-    if (outcome.kind === "ok") return undefined;
-    if (outcome.kind === "aborted") return failure("start-aborted", true);
-    if (outcome.kind === "timeout") {
-      emitOpenCodeHandshakeDiagnostic(diagnostics, request.runId, "timeout", now);
-      return failure("start-timeout", true);
-    }
-    emitOpenCodeHandshakeDiagnostic(diagnostics, request.runId, outcome.reason, now);
-    return failure(openCodeHandshakeFailureCode(outcome.reason), false);
+    return openCodeHandshakeOutcome(outcome, request, diagnostics, now, deadline);
   } finally {
     clearTimeout(timer);
     request.signal?.removeEventListener("abort", abort);
     resolveCancellation = undefined;
   }
+}
+
+function openCodeHandshakeOutcome(
+  outcome: OpenCodeHandshakeSettlement,
+  request: CodingRuntimeLaunchRequest,
+  diagnostics: ServerDiagnosticSink | undefined,
+  now: () => number,
+  deadline: number,
+): FailureResult | undefined {
+  if (outcome.kind === "aborted" || request.signal?.aborted === true)
+    return failure("start-aborted", true);
+  if (outcome.kind === "timeout" || now() >= deadline) {
+    emitOpenCodeHandshakeDiagnostic(diagnostics, request.runId, "timeout", now);
+    return failure("start-timeout", true);
+  }
+  if (outcome.kind === "ok") return undefined;
+  emitOpenCodeHandshakeDiagnostic(diagnostics, request.runId, outcome.reason, now);
+  return failure(openCodeHandshakeFailureCode(outcome.reason), false);
 }
 
 function settleOpenCodeHandshake(
@@ -2665,6 +2874,7 @@ function settleOpenCodeHandshake(
   active: ActiveRuntime,
   onPermission: (event: SidecarPermissionEvent) => void,
   controller: AbortController,
+  remaining: number,
 ): Promise<OpenCodeHandshakeSettlement> {
   return Promise.resolve()
     .then(async () => {
@@ -2674,7 +2884,7 @@ function settleOpenCodeHandshake(
         startupOutput: active.startupOutput ?? closedStartupOutput,
         onPermission,
         signal: controller.signal,
-        timeoutMs: request.startTimeoutMs,
+        timeoutMs: remaining,
       });
       return result.ok
         ? { kind: "ok" as const }
