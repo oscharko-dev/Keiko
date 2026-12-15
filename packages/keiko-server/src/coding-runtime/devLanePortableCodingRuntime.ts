@@ -315,12 +315,21 @@ function matchingSupervisors(
   input: DevLaneOpenCodeDiscoveryInput,
   packageRoots: readonly string[],
   target: DevLaneOpenCodeTarget,
-  pin: NpmLaneRuntimeSupervisorApproval | undefined,
+  pin: NpmLaneRuntimeSupervisorApproval,
+  deferAttestationForSingleCopy: boolean | undefined,
 ): readonly string[] {
+  // A damaged or unreadable nearest copy must not hide a later one that matches. With only one
+  // copy, the verification caller can judge the bytes once and report a precise refusal.
+  const rankingPin =
+    deferAttestationForSingleCopy === true && packageRoots.length === 1 ? undefined : pin;
   const admitted: string[] = [];
   for (const packageRoot of packageRoots) {
     try {
-      const path = admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin);
+      const path = admittedSupervisorPath(
+        join(packageRoot, NPM_LANE_RUNTIME_DIR),
+        target,
+        rankingPin,
+      );
       if (path !== undefined) admitted.push(path);
     } catch (error) {
       reportDiscoveryFailure(input, error);
@@ -386,15 +395,12 @@ export function discoverNpmLaneRuntimeSupervisor(
     if (packageRoots.length === 0) return { outcome: "inactive" };
     const pin = approval.runtimeSupervisor;
     if (pin === undefined) return { outcome: "refused" };
-    // A damaged or unreadable nearest copy must not hide a later one that matches. With only one
-    // copy, the verification caller can judge the bytes once and report a precise refusal.
-    const deferAttestation =
-      options.deferAttestationForSingleCopy === true && packageRoots.length === 1;
     const admitted = matchingSupervisors(
       input,
       packageRoots,
       target,
-      deferAttestation ? undefined : pin,
+      pin,
+      options.deferAttestationForSingleCopy,
     );
     const path = preferredSupervisor(input, admitted, approval.stepNode);
     return path === undefined
