@@ -94,13 +94,13 @@ const HELPER_WINDOWS_X64 = {
   helperSourceCommit: "d88ac1cb81652776af37590014afb8482d3cb764",
 } as const;
 
-// CI run 49164660964 of windows-gateway-confinement.yml at 2318f69bf built and qualified the
-// resource-bounded relay supervisor (#4682, artifact 16696669701). Run 49161818643 at fbc4adcc7
-// built and qualified the same bytes. The source digest also binds the separately built fixture.
+// The relay-confinement job of windows-gateway-confinement.yml built this supervisor at
+// 27cc4f19f (run 49596134207, artifact 16906092916), including host admission for Windows steps.
+// The source digest also binds the separately built fixture.
 const RUNTIME_SUPERVISOR_WINDOWS_X64: NpmLaneRuntimeSupervisorApproval = Object.freeze({
-  sha256: "b5a1fc8cb8a0b77bdd214a9bc67210652436aff9bf4001e9e1883c6a42e78e20",
-  sizeBytes: 257_024,
-  sourceTreeSha256: "2997020b532ec2db2a100e64ab53d3eec9f4c8ee46999dc0db8e6d55ebf9c0c7",
+  sha256: "aea858539988850aef965a7af2ad8a042afaeada5e2da2d5d4138a0a6d73708f",
+  sizeBytes: 258_048,
+  sourceTreeSha256: "53b0d6e28a351c60cbad9936f77a9ecf2a518da3b069f90bdc064e467c4a37b1",
 });
 
 // CI run 45788444328 of windows-step-node.yml at 18449b133 (artifact

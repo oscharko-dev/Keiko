@@ -63,10 +63,10 @@ describe("npm-lane runtime approvals", () => {
       protocolSchemaSha256: approvedRuntime().protocolSchema.sha256,
       sbomSha256: "228cfd49631dcc99d270ca27a809ceb767f12d71ec4ae34ff40546ed6e539a28",
       runtimeSupervisor: {
-        // #4682: the release relay with per-run limits, qualified on windows-latest.
-        sha256: "b5a1fc8cb8a0b77bdd214a9bc67210652436aff9bf4001e9e1883c6a42e78e20",
-        sizeBytes: 257_024,
-        sourceTreeSha256: "2997020b532ec2db2a100e64ab53d3eec9f4c8ee46999dc0db8e6d55ebf9c0c7",
+        // #4698: the release relay built on windows-latest with host admission for steps.
+        sha256: "aea858539988850aef965a7af2ad8a042afaeada5e2da2d5d4138a0a6d73708f",
+        sizeBytes: 258_048,
+        sourceTreeSha256: "53b0d6e28a351c60cbad9936f77a9ecf2a518da3b069f90bdc064e467c4a37b1",
       },
     });
     const npm = NPM_LANE_RUNTIME_APPROVALS["windows-x64"];

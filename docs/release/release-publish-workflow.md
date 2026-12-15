@@ -436,9 +436,18 @@ against `npmLaneRuntimeApprovals.ts` before it is staged. Each pinned entry in
 `docs/release/coding-runtime-npm-packages.json` records the `compiledPinSha256` taken from the
 builder's `--pack` output, so the register names the compiled runtime pin it was qualified under.
 Two independent builds of each target on a macOS host (Node.js 26.13.1, npm 11.20.0) produced the
-same tarballs and byte-identical receipts on 2026-12-15, and `--verify` passed on each. The npm
-publication runs only from `dev` (`coding-runtime-publish.yml`), so it follows the merge of #4698;
-until a follow-up selects 1.1.10, the root `optionalDependencies` keep 1.1.9 and the release gate
+same tarballs and byte-identical receipts on 2026-12-15, and `--verify` passed on each. The immutable
+`coding-runtime-1.1.10` prerelease preserves those artifacts. Version 1.1.11 supersedes it for npm
+publication after #4698.
+
+**1.1.11 carries OpenCode 2.5.1 for every target (#4698).** The Windows package carries the
+supervisor that requires host admission for verification steps (`aea85853…`, 258,048 bytes).
+The `relay-confinement` job built it from `27cc4f19f` in CI run 49596134207, artifact 16906092916.
+The secure-read helper, patched step Node.js, ripgrep and both macOS runtime payloads retain their
+approved bytes. Two independent candidate preparations produced byte-identical tarballs and receipts
+for every target. The release owner publishes 1.1.11 on npm from `dev` after #4698 merges. The manifest
+and lockfile selection then follows in #4707 after npm reports the registered integrity. Until that
+follow-up, the root `optionalDependencies` keep 1.1.9 and the release gate
 `selectedCodingRuntimeFailures` blocks a product release.
 
 _Reproducing the pinned bytes._ The reviewed 1.1.7 candidate has 10 files, every file mode 0644
