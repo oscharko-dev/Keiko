@@ -225,6 +225,47 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     );
   });
 
+  it.each([false, true])(
+    "keeps the surviving copies of equivalent recall and profile entries (multipart: %s)",
+    (multipart) => {
+      accepted("mem-recall-gone", FIRST);
+      accepted("mem-recall-kept", FIRST);
+      accepted("mem-recall-also-kept", FIRST);
+      accepted("mem-profile-gone", PROFILE);
+      accepted("mem-profile-kept", PROFILE);
+      const recallKept = [entry("mem-recall-kept", FIRST), entry("mem-recall-also-kept", FIRST)];
+      const profileKept = profileLine("mem-profile-kept", PROFILE);
+      const memory = memoryResult(
+        [entry("mem-recall-gone", FIRST), ...recallKept],
+        [profileLine("mem-profile-gone", PROFILE), profileKept],
+      );
+      const retained = memoryResult(recallKept, [profileKept]);
+      const original = turnRequest(memory);
+      const image = {
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,AA==" },
+      } as const;
+      const withParts = ({ messages, ...request }: GatewayCallRequest): GatewayCallRequest => ({
+        ...request,
+        messages: messages.map((message) =>
+          multipart && message.role === "user"
+            ? { ...message, contentParts: [{ type: "text", text: message.content }, image] }
+            : message,
+        ),
+      });
+      const request = withMemoryAttemptRefresh(vault, memory, withParts(original));
+      expect(attempt(request)).toBe(request.messages);
+
+      forget("mem-recall-gone");
+      forget("mem-profile-gone");
+      expect(attempt(request)).toEqual(withParts(turnRequest(retained)).messages);
+      const delivered = memoryResultStillHeld(vault, memory);
+      expect(delivered.context.text).toBe(retained.context.text);
+      expect(delivered.context.memories).toEqual(recallKept);
+      expect(delivered.context.profile?.entries).toEqual([profileKept]);
+    },
+  );
+
   it.each([
     ["edited", { body: "The deploy window is Friday." }],
     ["expired", { validity: { validFrom: 1, validUntil: 2 } }],
@@ -673,6 +714,17 @@ describe("the turn's memory result as its answer shows it", () => {
 });
 
 describe("the memory result an assembled prompt carries", () => {
+  it("only keeps one of two equivalent multi-line excerpts when the prompt kept one entry", () => {
+    const body = "Deploy steps:\n- build\n- run the smoke suite";
+    accepted("mem-a", body);
+    accepted("mem-b", body);
+    const kept = entry("mem-b", body);
+    const memory = memoryResult([entry("mem-a", body), kept]);
+    const narrowed = memoryAsAssembled(memory, { memoryEntries: [kept], continuityIncluded: true });
+    expect(narrowed.context.memories).toEqual([kept]);
+    expect(narrowed.context.text).toBe(memoryResult([kept]).context.text);
+  });
+
   it("keeps a kept multi-line entry whole when the prompt drops another one (#4698)", () => {
     const body = "Deploy steps:\n- build\n- run the smoke suite";
     accepted("mem-a", FIRST);

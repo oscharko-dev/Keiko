@@ -432,7 +432,10 @@ function withoutGone(
   attempt: AttemptRefresh,
 ): string {
   if (only === undefined) return text;
-  const kept = only.parts.items.filter((item) => keptText(fence, attempt.gone).has(item));
+  const retained = fence.carried
+    .filter(({ key }) => !attempt.gone.has(key))
+    .map(({ rendered }) => rendered);
+  const kept = matchRenderedOccurrences(only.parts.items, retained);
   const after = text.slice(only.end + fence.closing.length);
   if (kept.length === 0) {
     const before = withoutTrailingBlankLine(text.slice(0, only.start));
@@ -468,10 +471,20 @@ function locatedFences(text: string, fence: MemoryFence): readonly LocatedFence[
   return located;
 }
 
-// Texts of occurrences that still hold. A gone occurrence rendered exactly like one that holds is
-// the same text, so it may stay.
-function keptText(fence: MemoryFence, gone: ReadonlySet<OccurrenceKey>): ReadonlySet<string> {
-  return new Set(fence.carried.filter(({ key }) => !gone.has(key)).map(({ rendered }) => rendered));
+// Each retained record authorizes one copy of its text. Consume that copy while preserving the
+// original order, including when several records render as identical excerpts.
+function matchRenderedOccurrences(
+  items: readonly string[],
+  retained: readonly string[],
+): readonly string[] {
+  const remaining = new Map<string, number>();
+  for (const text of retained) remaining.set(text, (remaining.get(text) ?? 0) + 1);
+  return items.filter((item) => {
+    const count = remaining.get(item) ?? 0;
+    if (count === 0) return false;
+    remaining.set(item, count - 1);
+    return true;
+  });
 }
 
 function withoutTrailingBlankLine(text: string): string {
@@ -534,9 +547,8 @@ function contextTextOf(
   text: string,
   memories: readonly ConversationMemoryContextEntryWire[],
 ): string {
-  const kept = new Set(memories.map((entry) => renderMemoryContextEntry(entry)));
   const parts = groupedLines(text, isMemoryContextContinuationLine);
-  const items = parts.items.filter((item) => kept.has(item));
+  const items = matchRenderedOccurrences(parts.items, memories.map(renderMemoryContextEntry));
   return items.length === 0 ? "" : [...parts.header, ...items].join("\n");
 }
 
