@@ -737,12 +737,15 @@ describe("a managed memory recall row", () => {
   };
   const part = { type: "tool", id: "call", name: "keiko-memory_memory.recall", time: {}, state };
 
-  it("carries the count and the question but never the recalled text", () => {
+  // The model writes the question and can quote remembered text from the run's context into it,
+  // so the row carries neither the question nor the recalled text.
+  it("carries the count but never the question or the recalled text", () => {
     const detail = openCodeToolDetail(part.name, part, state, "succeeded");
     expect(detail.memoryRecallCount).toBe(2);
     expect(detail.output).toBeUndefined();
+    expect(detail.input).toBeUndefined();
     expect(JSON.stringify(detail)).not.toContain("the team uses tabs");
-    expect(detail.input?.text).toContain("Which indentation?");
+    expect(JSON.stringify(detail)).not.toContain("Which indentation?");
     expect(isCodingSafeActivityToolPresentation(detail)).toBe(true);
   });
 
@@ -770,5 +773,64 @@ describe("a managed memory recall row", () => {
     });
     expect(detail.memoryRecallCount).toBeUndefined();
     expect(detail.output?.head).toContain("the team uses tabs");
+  });
+});
+
+// #4698 review: a Code Mode program can call Keiko's recall inside its `execute` row, whose result,
+// error and source then carry the recalled text. Such a row shows its kind, state and timing only.
+describe("a Code Mode program that may have recalled memory", () => {
+  const recalled = "the team uses tabs";
+  function program(metadata: unknown): Readonly<Record<string, unknown>> {
+    return {
+      status: "completed",
+      input: { code: `return await tools.keiko_memory.recall({ question: "${recalled}?" });` },
+      content: [{ type: "text", text: recalled }],
+      ...(metadata === undefined ? {} : { metadata }),
+    };
+  }
+  const part = { type: "tool", id: "call", name: "execute", time: { start: 1, end: 5 } };
+
+  it.each([
+    "keiko-memory_memory.recall",
+    "keiko-memory.memory.recall",
+    "keiko_memory_memory_recall",
+  ])("keeps the recalled text off a program that called %s", (tool) => {
+    const state = program({ toolCalls: [{ tool: "shell" }, { tool, status: "completed" }] });
+    const detail = openCodeToolDetail("execute", part, state, "succeeded");
+    expect(JSON.stringify(detail)).not.toContain(recalled);
+    expect(detail.output).toBeUndefined();
+    expect(detail.input).toBeUndefined();
+    expect(detail.programKind).toBe("command");
+    expect(isCodingSafeActivityToolPresentation(detail)).toBe(true);
+  });
+
+  it("keeps the input and output of a program that reports no nested call (owner decision)", () => {
+    const detail = openCodeToolDetail("execute", part, program(undefined), "succeeded");
+    expect(JSON.stringify(detail)).toContain(recalled);
+  });
+
+  it("keeps the error text off a failed program that called the recall", () => {
+    const failed = {
+      status: "error",
+      input: { code: "return 1;" },
+      error: { type: "unknown", message: recalled },
+      metadata: { toolCalls: [{ tool: "keiko-memory_memory.recall" }] },
+    };
+    const detail = openCodeToolDetail("execute", part, failed, "failed");
+    expect(JSON.stringify(detail)).not.toContain(recalled);
+  });
+
+  it("shows a program's ordinary result when it reports no recall call", () => {
+    const state = program({ toolCalls: [{ tool: "shell" }, { tool: "keiko-memoryx_other" }] });
+    const detail = openCodeToolDetail("execute", part, state, "succeeded");
+    expect(JSON.stringify(detail)).toContain(recalled);
+  });
+
+  it("shows a program's ordinary result where the run configured its own server of that name", () => {
+    const state = program({ toolCalls: [{ tool: "keiko-memory_memory.recall" }] });
+    const detail = openCodeToolDetail("execute", part, state, "succeeded", {
+      managedMemoryRecall: false,
+    });
+    expect(JSON.stringify(detail)).toContain(recalled);
   });
 });

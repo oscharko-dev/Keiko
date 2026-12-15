@@ -62,8 +62,11 @@ export function openCodeToolDetail(
   context?: OpenCodeToolDetailContext,
 ): ToolDetail {
   // Absent context reads as Keiko's own recall: fail closed, no memory text on the row.
-  if (context?.managedMemoryRecall !== false && name.startsWith(MEMORY_RECALL_TOOL_PREFIX))
-    return memoryRecallDetail(part, state);
+  if (context?.managedMemoryRecall !== false) {
+    if (name.startsWith(MEMORY_RECALL_TOOL_PREFIX)) return memoryRecallDetail(part, state);
+    if (name === "execute" && programMayRecall(state))
+      return recallingProgramDetail(name, part, state, displayState);
+  }
   // A Code Mode `execute` row is named by the nested calls the runtime reports it made
   // (`metadata.toolCalls`), never by the program's source text, which names what it mentions, not
   // what ran (#4491).
@@ -79,11 +82,12 @@ export function openCodeToolDetail(
 }
 
 /**
- * A Keiko-managed recall row (#4698 review): its state, timing, the question and the closed count,
- * never the recalled text. That text stays in the run's revalidated Memory view, so a Forget, an
- * edit or Memory switched off takes it off the screen everywhere (ADR-0141). No result or error
- * text is shown at all, so no path through the runtime's error message can carry a memory either;
- * the failed state alone says that the recall failed.
+ * A Keiko-managed recall row (#4698 review): its state, timing and the closed count, never the
+ * recalled text and never the model-written question, which can quote remembered text from the
+ * run's context. That text stays in the run's revalidated Memory view, so a Forget, an edit or
+ * Memory switched off takes it off the screen everywhere (ADR-0141). No result or error text is
+ * shown at all, so no path through the runtime's error message can carry a memory either; the
+ * failed state alone says that the recall failed.
  */
 function memoryRecallDetail(
   part: Readonly<Record<string, unknown>>,
@@ -91,9 +95,47 @@ function memoryRecallDetail(
 ): ToolDetail {
   return {
     ...present("durationMs", partDuration(part)),
-    ...present("input", toolInput(state)),
     ...present("memoryRecallCount", recalledMemoryCount(state)),
   };
+}
+
+/**
+ * A Code Mode program that may have recalled memory shows its kind, state and timing only: its
+ * result, error and source can carry what a nested managed recall returned (#4698 review). The
+ * runtime reports every nested call a program made (`metadata.toolCalls`); a program that reports
+ * a call to Keiko's recall server is held body-free. Every other program keeps its input and output
+ * (owner decision 2026-11-30).
+ */
+function recallingProgramDetail(
+  name: string,
+  part: Readonly<Record<string, unknown>>,
+  state: Readonly<Record<string, unknown>>,
+  displayState: CodingSafeActivityToolState,
+): ToolDetail {
+  return {
+    ...programDetail(name, state),
+    ...present("failureOrigin", failureOrigin(name, state, displayState)),
+    ...present("durationMs", partDuration(part)),
+  };
+}
+
+// Every spelling the runtime may give a nested call to Keiko's recall server (`keiko-memory_…`,
+// `keiko-memory.…`, `keiko_memory_…`) normalizes to this prefix.
+const NESTED_RECALL_PREFIX = `${CODING_MEMORY_RECALL_SERVER_NAME.replaceAll("-", "_")}_`;
+
+function programMayRecall(state: Readonly<Record<string, unknown>>): boolean {
+  const calls = record(state.metadata)?.toolCalls;
+  if (!Array.isArray(calls)) return false;
+  return calls.some((call) => {
+    const tool = record(call)?.tool;
+    return (
+      typeof tool === "string" &&
+      tool
+        .toLowerCase()
+        .replaceAll(/[^a-z0-9]/gu, "_")
+        .startsWith(NESTED_RECALL_PREFIX)
+    );
+  });
 }
 
 // The count the recall reported in its own serialized result. Memory text inside it is JSON-escaped,
