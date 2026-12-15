@@ -11248,7 +11248,8 @@ describe("mapped OpenCode MCP offers", () => {
     expect(await complete).toBe(true);
     expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
     expect(await send("A later turn may use a subset")).toMatchObject({ status: 200 });
-    expect(chat).toHaveBeenCalledOnce();
+    expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 200 });
+    expect(chat).toHaveBeenCalledTimes(2);
   });
 
   it.each(["wrong-run", "retired", "unselected", "replaces-mapped-tool"])(

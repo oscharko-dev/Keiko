@@ -1350,11 +1350,10 @@ function mappedMcpBinding(
       },
       mappedMcpTools: (runId): ReadonlySet<string> | undefined => bindings.get(runId)?.aliases,
       mappedMcpReadiness: (runId, tools): boolean => {
+        if (!isChallengeArmed(runId)) return true;
         const ready = mappedMcpOffersAllServers(bindings.get(runId), tools);
-        if (isChallengeArmed(runId)) {
-          if (ready) rejected.delete(runId);
-          else rejected.add(runId);
-        }
+        if (ready) rejected.delete(runId);
+        else rejected.add(runId);
         return ready;
       },
       mappedMcpReadinessRejected: (runId): boolean => rejected.has(runId),
