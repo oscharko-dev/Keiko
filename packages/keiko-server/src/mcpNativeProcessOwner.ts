@@ -7,8 +7,7 @@ import {
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
 import { assertMcpNativeStdioOwner, type McpNativeStdioOwner } from "@oscharko-dev/keiko-mcp";
-import { discoverQualifiedPortableOpenCode } from "./coding-runtime/productionPortableCodingRuntime.js";
-import { discoverDevLaneOpenCode } from "./coding-runtime/devLanePortableCodingRuntime.js";
+import { discoverActivatedRuntime } from "./coding-runtime/runtimeLaneDiscovery.js";
 
 /** Uses admitted first-party assets without requesting a model or Coding task authority. */
 export function discoverMcpNativeProcessOwner(
@@ -17,10 +16,9 @@ export function discoverMcpNativeProcessOwner(
   diagnostics?: ServerDiagnosticSink,
 ): McpNativeStdioOwner | undefined {
   if (platform !== "win32") return undefined;
-  const owner = selectedOwner(env);
-  if (owner === undefined) return undefined;
   try {
-    return probeOwner(owner, env, diagnostics);
+    const owner = selectedOwner(env, diagnostics);
+    return owner === undefined ? undefined : probeOwner(owner, env, diagnostics);
   } catch (error) {
     emitServerDiagnostic(diagnostics, {
       correlationId: randomUUID(),
@@ -74,12 +72,17 @@ function recordProbeRefusal(
   });
 }
 
-function selectedOwner(env: NodeJS.ProcessEnv): McpNativeStdioOwner | undefined {
-  const portable = discoverQualifiedPortableOpenCode({ env });
-  const development = portable === undefined ? discoverDevLaneOpenCode({ env }) : undefined;
-  const runtime =
-    portable ?? (development?.outcome === "activated" ? development.runtime : undefined);
-  if (runtime?.nativeHelperPath === undefined || runtime.nativeHelperSha256 === undefined)
+function selectedOwner(
+  env: NodeJS.ProcessEnv,
+  diagnostics: ServerDiagnosticSink | undefined,
+): McpNativeStdioOwner | undefined {
+  const runtime = discoverActivatedRuntime({ env, platform: "win32", diagnostics });
+  if (
+    runtime?.target !== "windows-x64" ||
+    runtime.nativeHelperPath === undefined ||
+    !("nativeHelperSha256" in runtime) ||
+    runtime.nativeHelperSha256 === undefined
+  )
     return undefined;
   return { executable: runtime.nativeHelperPath, sha256: runtime.nativeHelperSha256 };
 }

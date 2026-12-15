@@ -1,29 +1,60 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { assertMcpNativeStdioOwner } from "@oscharko-dev/keiko-mcp";
-import { discoverQualifiedPortableOpenCode } from "./coding-runtime/productionPortableCodingRuntime.js";
-import { discoverDevLaneOpenCode } from "./coding-runtime/devLanePortableCodingRuntime.js";
+import {
+  discoverPortableOpenCode,
+  portableInstallLayoutPresent,
+  type QualifiedPortableOpenCodeRuntime,
+} from "./coding-runtime/productionPortableCodingRuntime.js";
+import {
+  discoverDevLaneOpenCode,
+  discoverNpmLaneOpenCode,
+} from "./coding-runtime/devLanePortableCodingRuntime.js";
 import { emitServerDiagnostic } from "./diagnostics-log.js";
 import { discoverMcpNativeProcessOwner } from "./mcpNativeProcessOwner.js";
 
 vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
 vi.mock("@oscharko-dev/keiko-mcp", () => ({ assertMcpNativeStdioOwner: vi.fn() }));
 vi.mock("./coding-runtime/productionPortableCodingRuntime.js", () => ({
-  discoverQualifiedPortableOpenCode: vi.fn(),
+  discoverPortableOpenCode: vi.fn(),
+  portableInstallLayoutPresent: vi.fn(),
 }));
 vi.mock("./coding-runtime/devLanePortableCodingRuntime.js", () => ({
   discoverDevLaneOpenCode: vi.fn(),
+  discoverNpmLaneOpenCode: vi.fn(),
 }));
 vi.mock("./diagnostics-log.js", () => ({
   emitServerDiagnostic: vi.fn(),
   contentFreeErrorClass: (): string => "Error",
 }));
-const binding = { nativeHelperPath: "C:\\Keiko\\owner.exe", nativeHelperSha256: "a".repeat(64) };
+const binding = {
+  target: "windows-x64" as const,
+  nativeHelperPath: "C:\\Keiko\\owner.exe",
+  nativeHelperSha256: "a".repeat(64),
+};
+const npmRuntime = {
+  outcome: "activated",
+  runtime: { ...binding, lane: "npm-runtime-package" },
+} as ReturnType<typeof discoverNpmLaneOpenCode>;
+
+function portableRuntime(
+  runtime: Pick<
+    QualifiedPortableOpenCodeRuntime,
+    "target" | "nativeHelperPath" | "nativeHelperSha256"
+  > = binding,
+): void {
+  vi.mocked(discoverPortableOpenCode).mockReturnValue({
+    runtime: runtime as QualifiedPortableOpenCodeRuntime,
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(assertMcpNativeStdioOwner).mockReset();
-  vi.mocked(discoverQualifiedPortableOpenCode).mockReturnValue(undefined);
+  vi.mocked(discoverPortableOpenCode).mockReturnValue(undefined);
+  vi.mocked(portableInstallLayoutPresent).mockReturnValue(false);
   vi.mocked(discoverDevLaneOpenCode).mockReturnValue({ outcome: "inactive" });
+  vi.mocked(discoverNpmLaneOpenCode).mockReturnValue({ outcome: "inactive" });
   vi.mocked(spawnSync).mockReturnValue({
     status: 0,
     stdout: '{"schemaVersion":1,"ownedStdio":"windows-job"}',
@@ -41,9 +72,7 @@ it.each([
   [{ systemroot: "D:\\Windows" }, "D:\\Windows"],
   [{ SystemRoot: "D:\\Windows", SYSTEMROOT: undefined }, ""],
 ] as const)("projects only the selected Windows SystemRoot alias (#4408): %j", (env, expected) => {
-  vi.mocked(discoverQualifiedPortableOpenCode).mockReturnValue(
-    binding as ReturnType<typeof discoverQualifiedPortableOpenCode>,
-  );
+  portableRuntime();
   expect(discoverMcpNativeProcessOwner(env, "win32")).toBeDefined();
   expect(spawnSync).toHaveBeenCalledWith(
     binding.nativeHelperPath,
@@ -51,13 +80,11 @@ it.each([
     expect.objectContaining({ env: { SYSTEMROOT: expected } }),
   );
 });
-it.each(["portable", "development"])(
+it.each(["portable", "development", "npm"])(
   "admits only a verified %s owner with the current capability",
   (lane) => {
-    if (lane === "portable")
-      vi.mocked(discoverQualifiedPortableOpenCode).mockReturnValue(
-        binding as ReturnType<typeof discoverQualifiedPortableOpenCode>,
-      );
+    if (lane === "portable") portableRuntime();
+    else if (lane === "npm") vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
     else
       vi.mocked(discoverDevLaneOpenCode).mockReturnValue({
         outcome: "activated",
@@ -79,13 +106,74 @@ it.each(["portable", "development"])(
     );
   },
 );
+
+it.each(["portable", "development"])(
+  "keeps a refused %s runtime closed even with a valid npm candidate",
+  (lane) => {
+    vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
+    if (lane === "portable") vi.mocked(portableInstallLayoutPresent).mockReturnValue(true);
+    else
+      vi.mocked(discoverDevLaneOpenCode).mockReturnValue({
+        outcome: "refused",
+        reason: "payload-tampered",
+      });
+    expect(discoverMcpNativeProcessOwner({}, "win32")).toBeUndefined();
+    expect(discoverNpmLaneOpenCode).not.toHaveBeenCalled();
+    expect(spawnSync).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["invalid", "incompatible"])("keeps the %s npm candidate closed", (failure) => {
+  if (failure === "invalid") {
+    vi.mocked(discoverNpmLaneOpenCode).mockReturnValue({
+      outcome: "refused",
+      reason: "payload-tampered",
+    });
+  } else {
+    vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
+    vi.mocked(spawnSync).mockReturnValueOnce({ status: 1, stdout: "" } as ReturnType<
+      typeof spawnSync
+    >);
+  }
+  const diagnostics = { record: vi.fn() };
+  expect(discoverMcpNativeProcessOwner({}, "win32", diagnostics)).toBeUndefined();
+  if (failure === "invalid") {
+    expect(assertMcpNativeStdioOwner).not.toHaveBeenCalled();
+    expect(spawnSync).not.toHaveBeenCalled();
+  } else {
+    expect(emitServerDiagnostic).toHaveBeenCalledWith(
+      diagnostics,
+      expect.objectContaining({
+        source: "mcp.native-owner",
+        code: "stage=mcp-native-owner:reason=probe-failed",
+      }),
+    );
+  }
+});
+
+it("keeps an unreadable install layout from interrupting server startup", () => {
+  vi.mocked(portableInstallLayoutPresent).mockImplementationOnce(() => {
+    throw new Error("synthetic private manifest path");
+  });
+  const diagnostics = { record: vi.fn() };
+  expect(discoverMcpNativeProcessOwner({}, "win32", diagnostics)).toBeUndefined();
+  expect(discoverNpmLaneOpenCode).not.toHaveBeenCalled();
+  expect(spawnSync).not.toHaveBeenCalled();
+  expect(emitServerDiagnostic).toHaveBeenCalledWith(
+    diagnostics,
+    expect.objectContaining({ source: "mcp.native-owner", code: "stage=mcp-native-owner" }),
+  );
+  expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(
+    "synthetic private manifest path",
+  );
+});
+
 it.each(["stale", "mismatched-output", "tampered", "missing-digest"])(
   "refuses a %s owner",
   (failure) => {
-    vi.mocked(discoverQualifiedPortableOpenCode).mockReturnValue({
-      ...binding,
-      ...(failure === "missing-digest" ? { nativeHelperSha256: undefined } : {}),
-    } as ReturnType<typeof discoverQualifiedPortableOpenCode>);
+    if (failure === "missing-digest")
+      portableRuntime({ target: binding.target, nativeHelperPath: binding.nativeHelperPath });
+    else portableRuntime();
     if (failure === "stale")
       vi.mocked(spawnSync).mockReturnValue({ status: 1, stdout: "" } as ReturnType<
         typeof spawnSync
@@ -112,9 +200,7 @@ it.each(["stale", "mismatched-output", "tampered", "missing-digest"])(
 it.each(["failed", "mismatched", "throwing"])(
   "records a body-free %s probe refusal through the supplied diagnostic sink",
   (failure) => {
-    vi.mocked(discoverQualifiedPortableOpenCode).mockReturnValue(
-      binding as ReturnType<typeof discoverQualifiedPortableOpenCode>,
-    );
+    portableRuntime();
     if (failure === "throwing")
       vi.mocked(spawnSync).mockImplementationOnce(() => {
         throw new Error("synthetic private probe data");
