@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { useEffect, useState, type ReactNode } from "react";
+import { WindowContentZoomProvider } from "../windows/windowContentZoom";
 import { VIEWER_SCROLL_REGION, ViewerDialog, viewerActionClassName } from "./ViewerDialog";
 
 function renderViewer(onClose = vi.fn()): { readonly onClose: ReturnType<typeof vi.fn> } {
@@ -176,5 +177,23 @@ describe("ViewerDialog", () => {
     grow();
     await screen.findByText("row 1");
     expect(viewer).toHaveFocus();
+  });
+
+  // #4698 review: the viewer is portaled outside the window's scaled frame, so a person who enlarged
+  // a window's text read its file or diff at the base size.
+  it("shows its content at the reading scale of the window that opened it", () => {
+    const { unmount } = render(
+      <WindowContentZoomProvider value={1.5}>
+        <ViewerDialog title="guide.ts" closeLabel="Close preview" onClose={vi.fn()}>
+          <section aria-label="File preview: guide.ts">content</section>
+        </ViewerDialog>
+      </WindowContentZoomProvider>,
+    );
+    const scale = screen.getByTestId("viewer-reading-scale");
+    expect(scale.style.getPropertyValue("--viewer-reading-zoom")).toBe("1.5");
+    expect(within(scale).getByText("content")).toBeInTheDocument();
+    unmount();
+    renderViewer();
+    expect(screen.queryByTestId("viewer-reading-scale")).toBeNull();
   });
 });

@@ -89,6 +89,18 @@
   overflow: hidden;
 }
 
+/* The content at the opening window's reading scale, laid out at the unscaled size and scaled to
+   fill the body exactly, as a window scales its own content. */
+.cmpViewerReadingScale {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  inline-size: calc(100% / var(--viewer-reading-zoom));
+  block-size: calc(100% / var(--viewer-reading-zoom));
+  transform: scale(var(--viewer-reading-zoom));
+  transform-origin: 0 0;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .cmpViewer {
     animation: cmpViewerIn var(--dur-fast) ease-out;

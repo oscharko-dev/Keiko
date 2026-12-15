@@ -502,7 +502,9 @@
             diff — it opens in the <b>viewer</b>: one centred window above the whole workspace. The
             window it came from stays where it was; closing the viewer puts the person back exactly
             there. One component serves every such view: <span class="cls">ViewerDialog</span> in
-            <span class="cls">components/desktop/modals/</span>.
+            <span class="cls">components/desktop/modals/</span>. Its content keeps the reading scale
+            of the window that opened it: a person who enlarged that window's text reads the file or
+            diff at the same size, in a viewer that stays fitted to the screen.
           </p>
         </div>
         <div class="card" style="padding: 24px">

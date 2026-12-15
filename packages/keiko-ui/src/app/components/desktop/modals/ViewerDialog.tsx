@@ -1,9 +1,18 @@
 "use client";
-import { useEffect, useId, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { useDialogTabTrap } from "../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../hooks/useModalInteractionLock";
 import { Icons } from "../Icons";
+import { useWindowContentZoom } from "../windows/windowContentZoom";
 import shell from "./modalShell.module.css";
 import styles from "./viewerDialog.module.css";
 
@@ -169,11 +178,31 @@ export function ViewerDialog({
         data-testid={testId}
       >
         <ViewerHeader titleId={titleId} {...header} />
-        <div className={styles.cmpViewerBody}>{children}</div>
+        <ViewerBody>{children}</ViewerBody>
         {footer}
       </dialog>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * The viewer's content, at the reading scale of the window that opened it: a person who enlarged a
+ * window's text reads its file or diff at that size too, in a viewer still fitted to the screen.
+ */
+function ViewerBody({ children }: { readonly children: ReactNode }): ReactNode {
+  const zoom = useWindowContentZoom();
+  if (zoom === 1) return <div className={styles.cmpViewerBody}>{children}</div>;
+  return (
+    <div className={styles.cmpViewerBody}>
+      <div
+        className={styles.cmpViewerReadingScale}
+        data-testid="viewer-reading-scale"
+        style={{ "--viewer-reading-zoom": String(zoom) } as CSSProperties}
+      >
+        {children}
+      </div>
+    </div>
   );
 }
 
