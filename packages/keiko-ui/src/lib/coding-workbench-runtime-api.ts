@@ -36,6 +36,7 @@ import {
   validateCodingWorkbenchRuntimeQuestionsChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
+  CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
   parseCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
@@ -82,11 +83,7 @@ import {
 } from "./coding-app-session-client";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { reportCodingWorkbenchRequestTimeout } from "./coding-workbench-request-timeout";
-import {
-  runtimeIssueFailure,
-  runtimeModelRefusal,
-  runtimeWidenedSelectionField,
-} from "./coding-workbench-issue-errors";
+import { runtimeIssueFailure, runtimeModelRefusal } from "./coding-workbench-issue-errors";
 import { secureRandomId } from "./secure-random";
 
 const RUNTIME_ROOT = "/api/coding-workbench/runtime";
@@ -183,6 +180,16 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
+}
+
+/** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
+function runtimeWidenedSelectionField(
+  value: unknown,
+): CodingWorkbenchRetryWidenedField | undefined {
+  if (typeof value !== "object" || value === null || !("widenedSelectionField" in value))
+    return undefined;
+  const field = value.widenedSelectionField;
+  return CODING_WORKBENCH_RETRY_WIDENED_FIELDS.find((known) => known === field);
 }
 
 /** The closed refusal facts a refused runtime request may name; each crosses only when known. */
