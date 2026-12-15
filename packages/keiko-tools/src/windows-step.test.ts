@@ -760,6 +760,134 @@ describe("runCommand with the patched step Node.js (#4492)", () => {
 });
 
 describe("runCommand on the windows-appcontainer backend (#4496)", () => {
+  it("keeps a Windows step unspawned while custody waits and releases a late cancelled copy", async () => {
+    const h = harness();
+    const supervisor = h.deps.windowsStepSupervisor;
+    if (supervisor === undefined) throw new Error("missing supervisor fixture");
+    let discarded = 0;
+    let signal: AbortSignal | undefined;
+    const copy = {
+      acquire: supervisor.acquire,
+      discard: (): Promise<void> => {
+        discarded++;
+        return Promise.resolve();
+      },
+    };
+    let finish!: (value: typeof copy) => void;
+    const preparing = new Promise<typeof copy>((resolve) => {
+      finish = resolve;
+    });
+    const asynchronousSupervisor = {
+      ...supervisor,
+      prepare: (startupSignal: AbortSignal): typeof preparing => {
+        signal = startupSignal;
+        return preparing;
+      },
+    };
+    const abort = new AbortController();
+    const run = runCommand(input(abort.signal), {
+      ...h.deps,
+      windowsStepSupervisor: asynchronousSupervisor,
+    });
+    const refusal = run.catch((error: unknown) => error);
+    try {
+      await settled();
+      expect(h.spawned).toEqual([]);
+      expect(signal).toBe(abort.signal);
+    } finally {
+      abort.abort();
+      finish(copy);
+      if (h.spawned.length > 0) h.child.emit("close", 0, null);
+    }
+    expect(await refusal).toBeInstanceOf(CommandCancelledError);
+    expect(h.acquired).toEqual([]);
+    expect(h.spawned).toEqual([]);
+    expect(discarded).toBe(1);
+  });
+
+  it("resolves current toolchain grants after Windows custody completes", async () => {
+    let executable = String.raw`C:\initial\node.exe`;
+    const h = harness({ resolveExecutable: () => executable });
+    const supervisor = h.deps.windowsStepSupervisor;
+    if (supervisor === undefined) throw new Error("missing supervisor fixture");
+    let finish!: () => void;
+    const preparing = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const run = runCommand(input(new AbortController().signal), {
+      ...h.deps,
+      windowsStepSupervisor: {
+        ...supervisor,
+        prepare: async () => {
+          await preparing;
+          return { acquire: supervisor.acquire, discard: (): Promise<void> => Promise.resolve() };
+        },
+      },
+    });
+    executable = String.raw`C:\current\node.exe`;
+    finish();
+    await settled();
+    expect(h.acquired).toEqual([[realpathSync(h.deps.workspace.root), String.raw`C:\current`]]);
+    expect(h.spawned).toHaveLength(1);
+    answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
+    await settled();
+    h.child.emit("close", 0, null);
+    await expect(run).resolves.toMatchObject({ exitCode: 0 });
+    expect(h.released()).toBe(1);
+  });
+
+  it("releases a queued slot and both Windows copies when cancellation interrupts fresh custody", async () => {
+    const h = harness();
+    const supervisor = h.deps.windowsStepSupervisor;
+    if (supervisor === undefined) throw new Error("missing supervisor fixture");
+    let prepareCount = 0;
+    let discardCount = 0;
+    let releaseCount = 0;
+    let finish!: () => void;
+    const preparing = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const abort = new AbortController();
+    const run = runCommand(input(abort.signal), {
+      ...h.deps,
+      killWindowsTree: undefined,
+      windowsTerminationCapacity: {
+        reserve: () => undefined,
+        acquire: () =>
+          Promise.resolve({
+            kill: () => "succeeded",
+            release: (): void => {
+              releaseCount++;
+            },
+          }),
+      },
+      windowsStepSupervisor: {
+        ...supervisor,
+        prepare: async () => {
+          prepareCount++;
+          if (prepareCount === 2) await preparing;
+          return {
+            acquire: supervisor.acquire,
+            discard: (): Promise<void> => {
+              discardCount++;
+              return Promise.resolve();
+            },
+          };
+        },
+      },
+    });
+    const refusal = run.catch((error: unknown) => error);
+    await settled();
+    expect(prepareCount).toBe(2);
+    expect(h.released()).toBe(1);
+    abort.abort();
+    finish();
+    expect(await refusal).toBeInstanceOf(CommandCancelledError);
+    expect(h.spawned).toEqual([]);
+    expect(discardCount).toBe(1);
+    expect(releaseCount).toBe(1);
+  });
+
   it("frames the step to the supervisor and reports the exit code it reaped", async () => {
     const h = harness();
     const run = runCommand(input(new AbortController().signal), h.deps);

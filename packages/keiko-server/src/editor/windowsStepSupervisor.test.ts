@@ -103,17 +103,19 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       runtime: () => releasedRuntime(helperPath, sha256),
       driveHost: drives,
     });
-    expect(supervisor).toBeDefined();
+    if (supervisor?.prepare === undefined) throw new Error("missing live supervisor preparation");
+    const prepared = await supervisor.prepare(new AbortController().signal);
+    expect(defined.size).toBe(0);
     const work = String.raw`C:\Users\dev\keiko-step-1`;
-    const copy = supervisor?.acquire([work, String.raw`C:\Program Files\Java\jdk-21`]);
-    expect(copy?.path).not.toBe(helperPath);
-    expect(copy === undefined ? undefined : existsSync(copy.path)).toBe(true);
-    expect(copy?.drives).toEqual([
+    const copy = prepared.acquire([work, String.raw`C:\Program Files\Java\jdk-21`]);
+    expect(copy.path).not.toBe(helperPath);
+    expect(existsSync(copy.path)).toBe(true);
+    expect(copy.drives).toEqual([
       { root: work, drive: "Z:" },
       { root: String.raw`C:\Program Files\Java\jdk-21`, drive: "Y:" },
     ]);
-    expect(supervisor?.readRoots).toEqual([]);
-    expect(supervisor?.mavenRepository).toBeUndefined();
+    expect(supervisor.readRoots).toEqual([]);
+    expect(supervisor.mavenRepository).toBeUndefined();
     const outcomes = persistedOutcomes(stateRoot);
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]).toMatchObject({
@@ -128,11 +130,10 @@ describe("resolveWindowsStepSupervisor (#4496)", () => {
       mavenRepository: false,
       stepNodeMismatch: "none",
     });
-    copy?.release();
+    copy.release();
     expect(defined.size).toBe(0);
-    await vi.waitFor(() => {
-      expect(copy === undefined ? undefined : existsSync(copy.path)).toBe(false);
-    });
+    await prepared.discard();
+    expect(existsSync(copy.path)).toBe(false);
   });
 
   // #4492: a refused step names the supervisor's closed code, and whether the step had started.

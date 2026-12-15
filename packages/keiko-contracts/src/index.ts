@@ -2480,6 +2480,7 @@ export type {
   WindowsStepNodeDecision,
   WindowsStepSupervisor,
   WindowsStepSupervisorCopy,
+  PreparedWindowsStepSupervisorCopy,
   SandboxAttestation,
   CommandRule,
   CommandRunInput,

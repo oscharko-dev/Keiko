@@ -12,6 +12,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
+  PreparedWindowsStepSupervisorCopy,
   WindowsStepDrive,
   WindowsStepSupervisor,
   WindowsStepSupervisorCopy,
@@ -24,7 +25,9 @@ import {
 import { sha256FileAsync, sha256FileSync } from "../file-sha256.js";
 import {
   discardVerifiedHelperCopy,
+  prepareVerifiedHelperExecutionCopy,
   verifiedHelperExecutionCopy,
+  type VerifiedHelperExecutionCopy,
 } from "../coding-runtime/nativeRuntimeProcessBackend.js";
 import {
   windowsGatewayHelperPin,
@@ -509,32 +512,36 @@ function verifiedCopy(
   helperPath: string,
   pin: string,
   correlationId: string | undefined,
-): ReturnType<typeof verifiedHelperExecutionCopy> {
+): VerifiedHelperExecutionCopy {
   try {
-    return verifiedHelperExecutionCopy(helperPath, pin);
+    return verifiedHelperExecutionCopy(helperPath, pin, { correlationId });
   } catch (error) {
-    emitServerDiagnostic(
-      undefined,
-      serverDiagnosticFromError({
-        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
-        operation: "editor.verification.windows-step-supervisor.copy-refused",
-        source: "editor.verification.windows-step-supervisor",
-        error,
-        redact: () => "The Windows step supervisor could not be verified against its pin.",
-      }),
-    );
-    throw new CommandDeniedError(
-      `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}the Windows step supervisor could not be verified against its pin`,
-      "keiko-runtime-supervisor.exe",
-    );
+    return refuseVerifiedCopy(error, correlationId);
   }
 }
 
+function refuseVerifiedCopy(error: unknown, correlationId: string | undefined): never {
+  emitServerDiagnostic(
+    undefined,
+    serverDiagnosticFromError({
+      correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+      operation: "editor.verification.windows-step-supervisor.copy-refused",
+      source: "editor.verification.windows-step-supervisor",
+      error,
+      redact: () => "The Windows step supervisor could not be verified against its pin.",
+    }),
+  );
+  throw new CommandDeniedError(
+    `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}the Windows step supervisor could not be verified against its pin`,
+    "keiko-runtime-supervisor.exe",
+  );
+}
+
 function discardCopy(
-  copy: ReturnType<typeof verifiedHelperExecutionCopy>,
+  copy: VerifiedHelperExecutionCopy,
   correlationId: string | undefined,
-): void {
-  void discardVerifiedHelperCopy(copy, {
+): Promise<void> {
+  return discardVerifiedHelperCopy(copy, {
     operation: "editor.verification.windows-step-supervisor.cleanup",
     source: "editor.verification.windows-step-supervisor",
     correlationId,
@@ -545,37 +552,57 @@ function discardCopy(
  * Each step's private copy, written from the verified bytes, with a drive letter for each of the
  * step's granted directories; both are removed when the step ends.
  */
-function verifiedCopies(
+function bindVerifiedCopy(
+  copy: VerifiedHelperExecutionCopy,
+  grantedRoots: readonly string[],
+  drives: WindowsStepDriveScope,
+  discard: () => Promise<void>,
+): WindowsStepSupervisorCopy {
+  let mapped: readonly WindowsStepDrive[];
+  try {
+    mapped = mapWindowsStepDrives(grantedRoots, drives);
+  } catch (error) {
+    void discard();
+    throw error;
+  }
+  return {
+    path: copy.path,
+    drives: mapped,
+    release: (): void => {
+      unmapWindowsStepDrives(mapped, drives);
+      void discard();
+    },
+    refused: (code, launched): void => {
+      drives.activityLog.write(
+        activityLogEvent(
+          WINDOWS_STEP_REFUSED_OPERATION,
+          { correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID },
+          { phase: launched ? "after-launch" : "before-launch", refusalCode: code },
+        ),
+      );
+    },
+  };
+}
+
+async function prepareStepSupervisorCopy(
   helperPath: string,
   pin: string,
   drives: WindowsStepDriveScope,
-): WindowsStepSupervisor["acquire"] {
-  return (grantedRoots): WindowsStepSupervisorCopy => {
-    const copy = verifiedCopy(helperPath, pin, drives.correlationId);
-    let mapped: readonly WindowsStepDrive[];
-    try {
-      mapped = mapWindowsStepDrives(grantedRoots, drives);
-    } catch (error) {
-      discardCopy(copy, drives.correlationId);
-      throw error;
-    }
-    return {
-      path: copy.path,
-      drives: mapped,
-      release: (): void => {
-        unmapWindowsStepDrives(mapped, drives);
-        discardCopy(copy, drives.correlationId);
-      },
-      refused: (code, launched): void => {
-        drives.activityLog.write(
-          activityLogEvent(
-            WINDOWS_STEP_REFUSED_OPERATION,
-            { correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID },
-            { phase: launched ? "after-launch" : "before-launch", refusalCode: code },
-          ),
-        );
-      },
-    };
+  signal: AbortSignal,
+): Promise<PreparedWindowsStepSupervisorCopy> {
+  const { correlationId } = drives;
+  let copy: VerifiedHelperExecutionCopy;
+  try {
+    copy = await prepareVerifiedHelperExecutionCopy(helperPath, pin, { correlationId, signal });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return refuseVerifiedCopy(error, correlationId);
+  }
+  let removal: Promise<void> | undefined;
+  const discard = (): Promise<void> => (removal ??= discardCopy(copy, correlationId));
+  return {
+    acquire: (grantedRoots) => bindVerifiedCopy(copy, grantedRoots, drives, discard),
+    discard,
   };
 }
 
@@ -668,7 +695,13 @@ function finishResolution(
     correlationId: input.correlationId,
   };
   return {
-    acquire: verifiedCopies(binary.helperPath, binary.pin, drives),
+    acquire: (grantedRoots): WindowsStepSupervisorCopy => {
+      const copy = verifiedCopy(binary.helperPath, binary.pin, drives.correlationId);
+      return bindVerifiedCopy(copy, grantedRoots, drives, () =>
+        discardCopy(copy, drives.correlationId),
+      );
+    },
+    prepare: (signal) => prepareStepSupervisorCopy(binary.helperPath, binary.pin, drives, signal),
     readRoots,
     profile,
     admitReadRoot: (directory) => admitReadRoot(directory).root,

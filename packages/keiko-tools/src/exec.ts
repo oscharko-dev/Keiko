@@ -27,6 +27,7 @@ import type {
   WindowsStepDrive,
   SandboxBackend,
   WindowsStepSupervisor,
+  PreparedWindowsStepSupervisorCopy,
   WindowsTreeKillDisposition,
   WindowsTreeKillResult,
 } from "@oscharko-dev/keiko-contracts";
@@ -1279,7 +1280,7 @@ function resolveSpawnTarget(
   deps: RunCommandDeps,
   executable: HostExecutable,
   cwd: string,
-): SpawnTarget {
+): SpawnTarget | Promise<SpawnTarget> {
   switch (deps.policy.network) {
     case "inherit":
       if (deps.policy.filesystem === "execution-root") {
@@ -1328,7 +1329,7 @@ function resolveIsolatedSpawnTarget(
   deps: RunCommandDeps,
   executable: HostExecutable,
   cwd: string,
-): SpawnTarget {
+): SpawnTarget | Promise<SpawnTarget> {
   const platform = deps.platform ?? process.platform;
   const probed = deps.sandboxAvailability ?? probeBackends(deps.processEnv, platform);
   // The Windows backend is exactly the presence of the pinned supervisor (#4496).
@@ -1343,7 +1344,17 @@ function resolveIsolatedSpawnTarget(
       platform,
       executionHome,
     });
-    return executionHome === undefined ? target : { ...target, executionHome };
+    if (executionHome === undefined) return target;
+    if (target instanceof Promise) {
+      return target.then(
+        (prepared) => ({ ...prepared, executionHome }),
+        (error: unknown) => {
+          releaseExecutionHome(deps, cwd, executionHome);
+          throw error;
+        },
+      );
+    }
+    return { ...target, executionHome };
   } catch (error) {
     releaseExecutionHome(deps, cwd, executionHome);
     throw error;
@@ -1395,7 +1406,7 @@ function planIsolatedSpawnTarget(
     readonly platform: NodeJS.Platform;
     readonly executionHome: string | undefined;
   },
-): SpawnTarget {
+): SpawnTarget | Promise<SpawnTarget> {
   const { availability, executionHome, platform } = host;
   const decision = planIsolatedRun(
     {
@@ -1416,7 +1427,7 @@ function planIsolatedSpawnTarget(
     return { command: executable(), args: input.args, attestation: decision.attestation };
   }
   if (decision.attestation.backend === "windows-appcontainer") {
-    return windowsStepTarget(input, deps, executable, decision);
+    return windowsStepTarget(input, deps, executable, decision, cwd);
   }
   return {
     command: resolveWrapperExecutable(decision.command, deps),
@@ -1430,11 +1441,57 @@ function windowsStepTarget(
   deps: RunCommandDeps,
   executable: HostExecutable,
   decision: Extract<ReturnType<typeof planIsolatedRun>, { kind: "wrapped" }>,
-): SpawnTarget {
+  cwd: string,
+): SpawnTarget | Promise<SpawnTarget> {
   const supervisor = deps.windowsStepSupervisor;
   if (supervisor === undefined) {
     throw new CommandDeniedError("the Windows step supervisor is unavailable", input.command);
   }
+  if (supervisor.prepare === undefined) {
+    return bindWindowsStepTarget(input, deps, executable, decision, supervisor);
+  }
+  return prepareWindowsStepTarget(input, deps, cwd, supervisor.prepare, (prepared) =>
+    bindWindowsStepTarget(input, deps, hostExecutable(input, deps), decision, {
+      ...supervisor,
+      acquire: prepared.acquire,
+    }),
+  );
+}
+
+async function prepareWindowsStepTarget(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  cwd: string,
+  prepare: NonNullable<WindowsStepSupervisor["prepare"]>,
+  bind: (prepared: PreparedWindowsStepSupervisorCopy) => SpawnTarget,
+): Promise<SpawnTarget> {
+  let prepared: PreparedWindowsStepSupervisorCopy | undefined;
+  try {
+    prepared = await prepare(input.signal);
+    if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
+    // Custody waits on Windows subprocesses. No workspace or toolchain grant can cross that wait.
+    if (resolveCwd(deps, input.cwd) !== cwd) {
+      throw new CommandDeniedError(
+        "working directory changed during step preparation",
+        input.command,
+      );
+    }
+    validateRunCommandInput(input, deps);
+    return bind(prepared);
+  } catch (error) {
+    await prepared?.discard();
+    if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
+    throw error;
+  }
+}
+
+function bindWindowsStepTarget(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  executable: HostExecutable,
+  decision: Extract<ReturnType<typeof planIsolatedRun>, { kind: "wrapped" }>,
+  supervisor: WindowsStepSupervisor,
+): SpawnTarget {
   const resolved = executable();
   const executionRoot = windowsExecutionRoot(
     workspaceFsOf(deps),
@@ -1459,7 +1516,12 @@ function windowsStepTarget(
   );
   const copy = supervisor.acquire(launch.grants.map((grant) => grant.path));
   // Recorded once the step holds its supervisor copy, so a refused step logs no launch decision.
-  if (plan.kind !== "none") supervisor.stepNode?.record(plan.decision);
+  try {
+    if (plan.kind !== "none") supervisor.stepNode?.record(plan.decision);
+  } catch (error) {
+    copy.release();
+    throw error;
+  }
   return {
     command: copy.path,
     args: decision.args,
@@ -2440,33 +2502,48 @@ export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promis
     const executable = hostExecutable(input, deps);
     const cwd = resolveCwd(deps, input.cwd);
     const target = resolveSpawnTarget(input, deps, executable, cwd);
-    const capacity = queuedWindowsCapacity(deps);
-    let immediate: WindowsTerminationReservation | undefined;
-    try {
-      // A free slot admits synchronously, exactly as before; only a full capacity waits.
-      immediate = capacity?.reserve(deps.processEnv);
-    } catch (error) {
-      releaseSpawnTarget(deps, cwd, target);
-      throw error;
+    if (target instanceof Promise) {
+      return target
+        .then((prepared) => admitSpawnTarget(input, deps, prepared, cwd))
+        .catch((error: unknown) => {
+          throw asError(error, "command execution failed");
+        });
     }
-    if (capacity === undefined || immediate !== undefined) {
-      return startRun(input, deps, target, cwd, immediate);
-    }
-    return acquireWindowsSlot(input, deps, capacity)
-      .then(
-        (reservation) => startRunAfterWait(input, deps, target, cwd, reservation),
-        (error: unknown) => {
-          // No slot, no run: what the first target prepared is released, as on a refusal.
-          releaseSpawnTarget(deps, cwd, target);
-          throw error;
-        },
-      )
-      .catch((error: unknown) => {
-        throw asError(error, "command execution failed");
-      });
+    return admitSpawnTarget(input, deps, target, cwd);
   } catch (error) {
     return Promise.reject(asError(error, "command execution failed"));
   }
+}
+
+function admitSpawnTarget(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  target: SpawnTarget,
+  cwd: string,
+): Promise<CommandResult> {
+  const capacity = queuedWindowsCapacity(deps);
+  let immediate: WindowsTerminationReservation | undefined;
+  try {
+    if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
+    immediate = capacity?.reserve(deps.processEnv);
+  } catch (error) {
+    releaseSpawnTarget(deps, cwd, target);
+    throw error;
+  }
+  if (capacity === undefined || immediate !== undefined) {
+    return startRun(input, deps, target, cwd, immediate);
+  }
+  return acquireWindowsSlot(input, deps, capacity)
+    .then(
+      (reservation) => startRunAfterWait(input, deps, target, cwd, reservation),
+      (error: unknown) => {
+        releaseSpawnTarget(deps, cwd, target);
+        throw error;
+      },
+    )
+    .catch((error: unknown) => {
+      throw asError(error, "command execution failed");
+    });
 }
 
 // A queued run may wait up to the slot allowance, so the host executable, cwd and spawn target
@@ -2485,13 +2562,17 @@ function startRunAfterWait(
     if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
     const executable = hostExecutable(input, deps);
     const cwd = resolveCwd(deps, input.cwd);
-    return startRun(
-      input,
-      deps,
-      resolveSpawnTarget(input, deps, executable, cwd),
-      cwd,
-      reservation,
-    );
+    const target = resolveSpawnTarget(input, deps, executable, cwd);
+    if (target instanceof Promise) {
+      return target.then(
+        (prepared) => startRun(input, deps, prepared, cwd, reservation),
+        (error: unknown) => {
+          reservation.release();
+          throw error;
+        },
+      );
+    }
+    return startRun(input, deps, target, cwd, reservation);
   } catch (error) {
     reservation.release();
     throw error;
