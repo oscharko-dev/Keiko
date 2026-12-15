@@ -1,3 +1,7 @@
+import {
+  REQUIRED_COUNT_FIELD,
+  REQUIRED_OPAQUE_ID_FIELD,
+} from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
@@ -435,15 +439,15 @@ const CODING_RUNTIME_PROJECT_MEMORY_CONTEXT_OPERATION = defineActivityLogOperati
   owner: "keiko-server",
   emitter: "coding-runtime.codingRuntimeOrchestrator.recordRuntimeProjectMemoryContext",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
     outcome: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
       values: ["disabled", "empty", "failed", "included", "possibly-included", "unavailable"],
     },
-    includedMemoryCount: { type: "integer", dataClass: "count", required: true },
-    scopeKindCount: { type: "integer", dataClass: "count", required: true },
+    includedMemoryCount: REQUIRED_COUNT_FIELD,
+    scopeKindCount: REQUIRED_COUNT_FIELD,
   },
   causal: "correlation",
   lifecycle: "state",
@@ -461,9 +465,9 @@ const CODING_RUNTIME_APPROVAL_WAITING_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "coding-runtime.codingRuntimeOrchestrator.recordRuntimeApprovalWaiting",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
-    revision: { type: "integer", dataClass: "count", required: true },
-    requestId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
+    revision: REQUIRED_COUNT_FIELD,
+    requestId: REQUIRED_OPAQUE_ID_FIELD,
     permissionKind: {
       type: "string",
       dataClass: "closed-enum",

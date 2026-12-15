@@ -139,8 +139,15 @@ test("recognizes the real cached numeric presenter and rejects its fixed-locale 
   const file = "packages/keiko-ui/src/lib/format.ts";
   const source = await readFile(new URL(`../../${file}`, import.meta.url), "utf8");
   const baseline = await readFile(new URL(`../../${LITERAL_BASELINE}`, import.meta.url), "utf8");
-  const counterfactual = source.replace('locale ?? "en"', '"en"');
-  expect(counterfactual).not.toBe(source);
+  // Every Intl formatter of the file takes the selected locale (numbers and dates); the
+  // counterfactual fixes each of them, so no other selected-locale call can carry the file.
+  const fixedNumbers = source.replace('locale ?? "en"', '"en"');
+  const counterfactual = fixedNumbers.replace(
+    "new Intl.DateTimeFormat(locale,",
+    'new Intl.DateTimeFormat("en",',
+  );
+  expect(fixedNumbers).not.toBe(source);
+  expect(counterfactual).not.toBe(fixedNumbers);
   for (const [contents, accepted] of [
     [source, true],
     [counterfactual, false],

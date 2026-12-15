@@ -2419,27 +2419,25 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
 
 /** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
 function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
-  if (
-    value.startupMemoryWait !== undefined &&
-    !isOneOf(value.startupMemoryWait, CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)
-  ) {
-    errors.push("startupMemoryWait is invalid");
-  }
-  if (
-    value.freshSessionReason !== undefined &&
-    !isOneOf(value.freshSessionReason, CODING_WORKBENCH_FRESH_SESSION_REASONS)
-  ) {
-    errors.push("freshSessionReason is invalid");
-  }
-  if (
-    value.retryUnavailable !== undefined &&
-    !isOneOf(value.retryUnavailable, CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)
-  ) {
-    errors.push("retryUnavailable is invalid");
-  }
-  if (value.allowedMode !== undefined && !isOneOf(value.allowedMode, CODING_WORKBENCH_MODES)) {
-    errors.push("allowedMode is invalid");
-  }
+  validateOptionalEnum(
+    value.startupMemoryWait,
+    CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS,
+    "startupMemoryWait",
+    errors,
+  );
+  validateOptionalEnum(
+    value.freshSessionReason,
+    CODING_WORKBENCH_FRESH_SESSION_REASONS,
+    "freshSessionReason",
+    errors,
+  );
+  validateOptionalEnum(
+    value.retryUnavailable,
+    CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS,
+    "retryUnavailable",
+    errors,
+  );
+  validateOptionalEnum(value.allowedMode, CODING_WORKBENCH_MODES, "allowedMode", errors);
 }
 
 export function validateCodingWorkbenchRuntimeSnapshot(

@@ -76,7 +76,7 @@ import {
   type ScriptedOpenCodeHarness,
 } from "./opencodeFunctionalHarness/_support.js";
 import { devLaneEnvEnabled } from "./devLanePortableCodingRuntime.js";
-import { openCodeSelectableAgents } from "./opencodeAgents.js";
+import { openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import {
   createFunctionalRuntimeResolver,
@@ -1231,6 +1231,8 @@ async function assertLiveReadiness(baseUrl: string): Promise<void> {
     promptInputs: openCodePromptInputs(productionOpenCodeToolProfile()),
     // The dev lane runs on macOS only, where the run gets the runtime's own tools (#4068 W12).
     toolProfile: "native",
+    // Whether Pods are offered follows the resolver's own rule for Keiko's sidecar (#4698 review).
+    podTools: runtimeServesPods("keiko-sidecar", productionOpenCodeToolProfile()),
   });
 }
 

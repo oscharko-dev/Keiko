@@ -157,9 +157,7 @@ function startPromptInputs(options: CodingWorkbenchStartOptions): {
   const references = options.references ?? [];
   return {
     ...(references.length === 0 ? {} : { references }),
-    ...(options.command === undefined ? {} : { command: options.command }),
-    ...(options.mentions === undefined ? {} : { mentions: options.mentions }),
-    ...(options.fork === undefined ? {} : { fork: options.fork }),
+    ...definedFields(options, ["command", "mentions", "fork"] as const),
   };
 }
 
@@ -177,12 +175,29 @@ function runContextFields(
 > {
   return {
     projectMemory: { enabled: context.projectMemoryEnabled },
-    ...(context.jiraPodId === undefined ? {} : { jiraPodId: context.jiraPodId }),
-    ...(context.githubPodId === undefined ? {} : { githubPodId: context.githubPodId }),
-    ...(context.knowledgeScopes === undefined ? {} : { knowledgeScopes: context.knowledgeScopes }),
-    ...(context.connectorScopes === undefined ? {} : { connectorScopes: context.connectorScopes }),
-    ...(context.mcpServers === undefined ? {} : { mcpServers: context.mcpServers }),
+    ...definedFields(context, RUN_CONTEXT_OPTIONAL_KEYS),
   };
+}
+
+const RUN_CONTEXT_OPTIONAL_KEYS = [
+  "jiraPodId",
+  "githubPodId",
+  "knowledgeScopes",
+  "connectorScopes",
+  "mcpServers",
+] as const;
+
+/** The named fields of `source` that hold a value; an undefined field is left out, never sent. */
+function definedFields<T extends object, K extends keyof T>(
+  source: T,
+  keys: readonly K[],
+): { [P in K]?: Exclude<T[P], undefined> } {
+  const fields: { [P in K]?: Exclude<T[P], undefined> } = {};
+  for (const key of keys) {
+    const value = source[key];
+    if (value !== undefined) fields[key] = value as Exclude<T[K], undefined>;
+  }
+  return fields;
 }
 
 /**
