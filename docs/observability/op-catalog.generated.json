@@ -145661,7 +145661,7 @@
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:368",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:377",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
