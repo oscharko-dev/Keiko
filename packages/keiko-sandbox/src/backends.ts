@@ -429,7 +429,8 @@ function containerArgs(plan: IsolatedRunPlan, image: string): readonly string[] 
 
 /** The supervisor image a `windows-appcontainer` step is framed to, and its step mode (#4496). */
 export const WINDOWS_STEP_SUPERVISOR_COMMAND = "keiko-runtime-supervisor.exe";
-export const WINDOWS_STEP_SUPERVISOR_MODE = "--step-supervised";
+// Selects the PREPARED/START handshake. Earlier supervisors refuse this mode before creating a step.
+export const WINDOWS_STEP_SUPERVISOR_MODE = "--step-supervised-v2";
 
 function unsupportedBackend(backend: never): never {
   throw new Error(`Unsupported sandbox backend: ${String(backend)}`);

@@ -59,6 +59,9 @@ function refused(code: number): Buffer {
 }
 
 const LAUNCHED = response(1, Buffer.alloc(16));
+const PREPARED = response(4, Buffer.alloc(0));
+const START_FRAME = Buffer.from("4b5243310100010000000000", "hex");
+const TERMINATE_FRAME = Buffer.from("4b5243310100030000000000", "hex");
 
 const TRUSTED_WINDOWS = {
   env: { SystemRoot: String.raw`C:\Windows` },
@@ -481,11 +484,20 @@ describe("throughWindowsStepDrives", () => {
 });
 
 describe("WindowsStepResponses", () => {
+  it("rejects LAUNCHED before the host authorizes START", () => {
+    const responses = new WindowsStepResponses();
+    responses.feed(LAUNCHED);
+    expect(responses.answer()).toEqual({ kind: "malformed" });
+  });
+
   it("reads frames split across chunks; the last complete one decides", () => {
     const responses = new WindowsStepResponses();
+    responses.feed(PREPARED);
+    expect(responses.authorizeStart()).toEqual(START_FRAME);
+    expect(responses.authorizeStart()).toBeUndefined();
     const bytes = Buffer.concat([LAUNCHED, reaped(3, 0)]);
     responses.feed(bytes.subarray(0, 5));
-    expect(responses.answer()).toEqual({ kind: "pending" });
+    expect(responses.answer()).toEqual({ kind: "authorized" });
     responses.feed(bytes.subarray(5, 29));
     expect(responses.answer()).toEqual({ kind: "launched" });
     responses.feed(bytes.subarray(29));
@@ -509,13 +521,17 @@ describe("WindowsStepResponses", () => {
   it("rejects an empty-job claim without a valid lifetime and terminal boundary", () => {
     const wrongVersion = Buffer.from(LAUNCHED);
     wrongVersion.writeUInt16LE(2, 4);
-    for (const frames of [
-      [reaped(0)],
-      [wrongVersion, reaped(0)],
-      [LAUNCHED, reaped(0, 1)],
-      [LAUNCHED, reaped(0), Buffer.alloc(1)],
+    for (const { authorized, frames } of [
+      { authorized: false, frames: [reaped(0)] },
+      { authorized: true, frames: [wrongVersion, reaped(0)] },
+      { authorized: true, frames: [LAUNCHED, reaped(0, 1)] },
+      { authorized: true, frames: [LAUNCHED, reaped(0), Buffer.alloc(1)] },
     ]) {
       const responses = new WindowsStepResponses();
+      if (authorized) {
+        responses.feed(PREPARED);
+        expect(responses.authorizeStart()).toEqual(START_FRAME);
+      }
       frames.forEach((frame) => {
         responses.feed(frame);
       });
@@ -695,6 +711,116 @@ function launchText(h: Harness): string {
   return h.written().subarray(0, h.written().indexOf("KGG1")).toString("utf8");
 }
 
+function authorizeFixtureStep(h: Harness): void {
+  const launchBytes = h.written().length;
+  answers(h.child).write(PREPARED);
+  expect(h.written().subarray(launchBytes)).toEqual(START_FRAME);
+}
+
+describe("Windows step start admission", () => {
+  it("authorizes the suspended step once after a complete PREPARED frame", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    await settled();
+    const launchBytes = h.written().length;
+    try {
+      expect(launchBytes).toBeGreaterThan(0);
+      answers(h.child).write(PREPARED.subarray(0, 7));
+      expect(h.written()).toHaveLength(launchBytes);
+      answers(h.child).write(PREPARED.subarray(7));
+      expect(h.written().subarray(launchBytes)).toEqual(START_FRAME);
+      answers(h.child).write(Buffer.concat([LAUNCHED, reaped(3)]));
+      expect(h.written().subarray(launchBytes)).toEqual(START_FRAME);
+      h.child.emit("close", 0, null);
+      await expect(run).resolves.toMatchObject({ exitCode: 3 });
+    } finally {
+      h.child.emit("close", 1, null);
+      await run.catch(() => undefined);
+    }
+  });
+
+  it("honors cancellation while PREPARED is still fragmented", async () => {
+    const h = harness();
+    const abort = new AbortController();
+    const run = runCommand(input(abort.signal), h.deps);
+    await settled();
+    const launchBytes = h.written().length;
+    answers(h.child).write(PREPARED.subarray(0, 7));
+    abort.abort();
+    answers(h.child).write(PREPARED.subarray(7));
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.toBeInstanceOf(CommandCancelledError);
+    expect(h.written().subarray(launchBytes)).toEqual(TERMINATE_FRAME);
+  });
+
+  it.each([undefined, 100])(
+    "refuses START at the active execution deadline before its timer runs (custody %s)",
+    async (custodyMs) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let now = 0;
+      const clock = vi.spyOn(globalThis.performance, "now").mockImplementation(() => now);
+      const h = harness();
+      const provision = preparedSupervisor(h);
+      const run = runCommand(
+        { ...input(new AbortController().signal), timeoutMs: 40 },
+        {
+          ...h.deps,
+          windowsStepSupervisor: {
+            ...provision,
+            prepare: (signal) => {
+              now = 25;
+              return provision.prepare?.(signal) ?? Promise.reject(new Error("missing fixture"));
+            },
+          },
+          ...(custodyMs === undefined ? {} : { windowsStepPreparationTimeoutMs: custodyMs }),
+        },
+      );
+      try {
+        await settled();
+        expect(h.spawned).toHaveLength(1);
+        const launchBytes = h.written().length;
+        now = custodyMs === undefined ? 40 : 65;
+        answers(h.child).write(PREPARED);
+        h.child.emit("close", 1, null);
+        await expect(run).rejects.toBeInstanceOf(CommandTimeoutError);
+        expect(h.written().subarray(launchBytes)).toEqual(TERMINATE_FRAME);
+      } finally {
+        h.child.emit("close", 1, null);
+        await run.catch(() => undefined);
+        clock.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("refuses START when the control stream closed after launch framing", async () => {
+    const h = harness();
+    const run = runCommand(input(new AbortController().signal), h.deps);
+    await settled();
+    const launchBytes = h.written().length;
+    control(h.child).destroy();
+    answers(h.child).write(PREPARED);
+    answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
+    h.child.emit("close", 1, null);
+    await expect(run).rejects.toThrow();
+    expect(h.written()).toHaveLength(launchBytes);
+  });
+
+  it.each([LAUNCHED, LAUNCHED.subarray(0, 1), PREPARED])(
+    "rejects bytes sent after PREPARED and before authorization (%j)",
+    async (early) => {
+      const h = harness();
+      const run = runCommand(input(new AbortController().signal), h.deps);
+      await settled();
+      const launchBytes = h.written().length;
+      answers(h.child).write(Buffer.concat([PREPARED, early]));
+      h.child.emit("close", 1, null);
+      await expect(run).rejects.toThrow();
+      expect(h.written().subarray(launchBytes)).not.toEqual(START_FRAME);
+    },
+  );
+});
+
 describe("runCommand with the patched step Node.js (#4492)", () => {
   it("runs a command named node as the step Node.js, first on PATH through its drive", async () => {
     const { node, seen } = recordingStepNode();
@@ -715,6 +841,7 @@ describe("runCommand with the patched step Node.js (#4492)", () => {
         placement: "applied",
       },
     ]);
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -750,6 +877,7 @@ describe("runCommand with the patched step Node.js (#4492)", () => {
         placement: "applied",
       },
     ]);
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -763,6 +891,7 @@ describe("runCommand with the patched step Node.js (#4492)", () => {
     expect(launchText(h)).toContain(String.raw`L:\node.exe`);
     expect(launchText(h)).not.toContain("step-node");
     expect(h.acquired).toEqual([[realpathSync(h.deps.workspace.root), String.raw`C:\tools\node`]]);
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -809,6 +938,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
       ).catch((error: unknown) => error);
       try {
         await vi.advanceTimersByTimeAsync(30);
+        authorizeFixtureStep(h);
         answers(h.child).write(Buffer.concat([LAUNCHED, reaped(3)]));
         const written = h.written().length;
         await vi.advanceTimersByTimeAsync(15);
@@ -841,6 +971,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     );
     try {
       await vi.advanceTimersByTimeAsync(30);
+      authorizeFixtureStep(h);
       answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
       await vi.advanceTimersByTimeAsync(29_999);
       expect(onTerminated).not.toHaveBeenCalled();
@@ -879,6 +1010,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     ).catch((error: unknown) => error);
     try {
       await settled();
+      authorizeFixtureStep(h);
       now = 41;
       answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
       h.child.emit("close", 0, null);
@@ -924,6 +1056,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
       finish();
       await vi.advanceTimersByTimeAsync(14);
       expect(h.spawned).toHaveLength(1);
+      authorizeFixtureStep(h);
       answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
       await vi.advanceTimersByTimeAsync(20);
       h.child.emit("close", 0, null);
@@ -1063,6 +1196,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     await settled();
     expect(h.acquired).toEqual([[realpathSync(h.deps.workspace.root), String.raw`C:\current`]]);
     expect(h.spawned).toHaveLength(1);
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -1278,6 +1412,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     );
     try {
       await settled();
+      authorizeFixtureStep(h);
       answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
       now = 39;
       h.child.emit("close", 0, null);
@@ -1297,7 +1432,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     const run = runCommand(input(new AbortController().signal), h.deps);
     await settled();
     expect(h.spawned).toHaveLength(1);
-    expect(h.spawned[0]?.args).toEqual(["--step-supervised"]);
+    expect(h.spawned[0]?.args).toEqual(["--step-supervised-v2"]);
     expect(h.spawned[0]?.options.stdio).toEqual(["pipe", "pipe", "pipe", "pipe", "pipe"]);
     expect(h.written().subarray(0, 4).toString("ascii")).toBe("KRP1");
     expect(h.written().includes(Buffer.from("KGG1"))).toBe(true);
@@ -1305,6 +1440,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     const launch = h.written().subarray(0, h.written().indexOf("KGG1")).toString("utf8");
     expect(launch).toContain(String.raw`L:\node.exe`);
     expect(launch).not.toContain(String.raw`C:\tools\node`);
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(3)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -1335,6 +1471,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(h.acquired).toEqual([
       [realpathSync(h.deps.workspace.root), String.raw`C:\Program Files\nodejs`],
     ]);
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -1383,6 +1520,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     await settled();
     expect(admitted).toContain(jdk);
     expect(h.acquired.at(-1)).toContain(jdk);
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -1416,6 +1554,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     expect(launch).toContain("USERPROFILE");
     expect(launch).toContain("TEMP");
     expect(launch).toContain(".keiko-home-");
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -1440,6 +1579,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     const h = harness();
     const run = runCommand(input(new AbortController().signal), h.deps);
     await settled();
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, refused(10)]));
     await settled();
     h.child.emit("close", 1, null);
@@ -1462,6 +1602,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     const run = runCommand(input(new AbortController().signal), h.deps);
     await settled();
     answers(h.child).emit("error", Object.assign(new Error("read ENOTCONN"), { code: "ENOTCONN" }));
+    authorizeFixtureStep(h);
     answers(h.child).write(Buffer.concat([LAUNCHED, reaped(0)]));
     await settled();
     h.child.emit("close", 0, null);
@@ -1473,6 +1614,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     const deps: RunCommandDeps = { ...h.deps, policy: { ...h.deps.policy, maxOutputBytes: 8 } };
     const run = runCommand(input(new AbortController().signal), deps);
     await settled();
+    authorizeFixtureStep(h);
     answers(h.child).write(LAUNCHED);
     h.child.stdout.write("x".repeat(64));
     await settled();

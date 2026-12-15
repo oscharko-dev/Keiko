@@ -2026,18 +2026,19 @@ function disarmCommandTriggers(state: RunState, signal: AbortSignal): void {
 // previously each re-signalled the tree and re-armed the grace timer, overwriting the tracked
 // handle — cleanup() then cleared only the LAST timer and the orphaned earlier one fired
 // `taskkill /T /F` against a raw pid AFTER the run had settled and Node had released the handle
-// keeping that pid reserved. Returns true when this call became the terminal trigger.
+// keeping that pid reserved.
 function terminate(
   child: ChildProcess,
   deps: RunCommandDeps,
   state: RunState,
   input: RunCommandInput,
   reason: CommandTerminationReason,
-): boolean {
+): void {
   if (state.settled || state.terminalReason !== undefined) {
-    return false;
+    return;
   }
   state.terminalReason = reason;
+  state.timedOut = reason === "timeout";
   // Disarm the competing triggers now that the terminal cause is fixed: the timeout timer must not
   // later rewrite an abort into CommandTimeoutError, and the abort listener must not re-enter.
   disarmCommandTriggers(state, input.signal);
@@ -2079,7 +2080,6 @@ function terminate(
     ? "not-attempted"
     : firstTermination(child, state, killDeps);
   reportTermination(input, deps, reason, child.pid, disposition);
-  return true;
 }
 
 // A Windows step is ended through its supervisor, which terminates the whole job, reaps it and
@@ -2093,7 +2093,7 @@ function firstTermination(
   const control = state.windowsStep?.control;
   if (control === undefined || state.terminalReason === "supervisor-cleanup")
     return killGroup(child, "SIGTERM", killDeps);
-  if (!control.writableEnded) control.write(windowsStepTerminateFrame());
+  if (control.writable) control.write(windowsStepTerminateFrame());
   return "not-attempted";
 }
 
@@ -2285,11 +2285,7 @@ function armTimersAndAbort(ctx: ExecContext): void {
   if (ctx.state.windowsStep?.completion !== undefined) return;
   const remaining = ctx.deadline.remaining();
   const onTimeout = (): void => {
-    // timedOut is set only when timeout actually became the terminal trigger — a timer that lost
-    // the single-flight race must not turn an abort's rejection into CommandTimeoutError.
-    if (terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "timeout")) {
-      ctx.state.timedOut = true;
-    }
+    terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "timeout");
   };
   const onAbort = (): void => {
     terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "abort");
@@ -2578,14 +2574,18 @@ function observeWindowsStep(ctx: ExecContext): void {
   if (step === undefined) return;
   step.answers?.on("data", (chunk: Buffer) => {
     step.responses.feed(chunk);
-    acceptWindowsStepProof(ctx, step);
+    acceptWindowsStepResponse(ctx, step);
   });
 }
 
-function acceptWindowsStepProof(ctx: ExecContext, step: WindowsStepState): void {
+function acceptWindowsStepResponse(ctx: ExecContext, step: WindowsStepState): void {
   if (ctx.state.settled || ctx.state.terminalReason !== undefined || step.completion !== undefined)
     return;
   const answer = step.responses.answer();
+  if (answer.kind === "prepared" || answer.kind === "malformed") {
+    decideWindowsStepLaunch(ctx, step, answer.kind);
+    return;
+  }
   if (
     answer.kind !== "reaped" ||
     ctx.deadline.remaining() === undefined ||
@@ -2600,11 +2600,45 @@ function acceptWindowsStepProof(ctx: ExecContext, step: WindowsStepState): void 
   ctx.state.timer.unref();
 }
 
+function decideWindowsStepLaunch(
+  ctx: ExecContext,
+  step: WindowsStepState,
+  response: "prepared" | "malformed",
+): void {
+  const failure = ctx.deadline.failure();
+  if (failure !== undefined) {
+    terminate(
+      ctx.child,
+      ctx.deps,
+      ctx.state,
+      ctx.input,
+      failure instanceof CommandTimeoutError ? "timeout" : "abort",
+    );
+    return;
+  }
+  if (response === "malformed") {
+    failWindowsStepControl(ctx, "the Windows step supervisor sent an invalid response");
+    return;
+  }
+  if (childExited(ctx.child, ctx.state)) return;
+  const control = step.control;
+  if (control?.writable !== true) {
+    failWindowsStepControl(ctx, "the Windows step supervisor control stream is closed");
+    return;
+  }
+  const start = step.responses.authorizeStart();
+  if (start !== undefined) control.write(start);
+}
+
+function failWindowsStepControl(ctx: ExecContext, message: string): void {
+  ctx.state.childProcessError = new Error(message);
+  terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "child-process-error");
+}
+
 function runSpawnedChild(ctx: ExecContext): Promise<CommandResult> {
   return new Promise<CommandResult>((resolve, reject) => {
     wireStreams(ctx.child, ctx.buffers, ctx.deps, ctx.state, ctx.input);
     settleOnClose(ctx, resolve, reject);
-    observeWindowsStep(ctx);
     if (ctx.deadline.preventsStepLaunch()) {
       armTimersAndAbort(ctx);
       return;
@@ -2618,6 +2652,7 @@ function runSpawnedChild(ctx: ExecContext): Promise<CommandResult> {
     }
     armTimersAndAbort(ctx);
     writeBoundedInput(ctx);
+    observeWindowsStep(ctx);
   });
 }
 

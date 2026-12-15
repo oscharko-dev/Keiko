@@ -396,6 +396,8 @@ export function windowsStepTerminateFrame(): Buffer {
 /** The supervisor's answer, read from its response descriptor. */
 export type WindowsStepAnswer =
   | { readonly kind: "pending" }
+  | { readonly kind: "prepared" }
+  | { readonly kind: "authorized" }
   | { readonly kind: "launched" }
   | { readonly kind: "reaped"; readonly exitCode: number; readonly activeProcesses: number }
   | { readonly kind: "refused"; readonly code: number }
@@ -418,24 +420,38 @@ export class WindowsStepResponses {
         this.current = { kind: "malformed" };
         return;
       }
-      if (this.pending.length < RESPONSE_HEADER + length) return;
+      if (this.pending.length < RESPONSE_HEADER + length) break;
       this.current = decodeAnswer(
         this.pending.readUInt16LE(6),
         this.pending.subarray(RESPONSE_HEADER, RESPONSE_HEADER + length),
-        this.started,
+        this.current.kind,
       );
       if (this.current.kind === "launched") this.started = true;
       this.pending = this.pending.subarray(RESPONSE_HEADER + length);
     }
-    if (this.terminal() && this.pending.length > 0) this.current = { kind: "malformed" };
+    // The suspended supervisor must wait for START after PREPARED. A complete refusal may
+    // already be queued; a partial frame cannot authorize a launch.
+    if ((this.terminal() || this.current.kind === "prepared") && this.pending.length > 0)
+      this.current = { kind: "malformed" };
   }
 
   private terminal(): boolean {
-    return this.current.kind !== "pending" && this.current.kind !== "launched";
+    return (
+      this.current.kind === "reaped" ||
+      this.current.kind === "refused" ||
+      this.current.kind === "malformed"
+    );
   }
 
   public answer(): WindowsStepAnswer {
     return this.current;
+  }
+
+  /** Reserves the single START after the caller has checked its live execution deadline. */
+  public authorizeStart(): Buffer | undefined {
+    if (this.current.kind !== "prepared") return undefined;
+    this.current = { kind: "authorized" };
+    return encodeControlPacket(1);
   }
 
   /** Whether the supervisor reported the step launched, whatever it answered afterwards. */
@@ -452,17 +468,22 @@ function validResponseHeader(header: Buffer, length: number): boolean {
   );
 }
 
-function decodeAnswer(kind: number, payload: Buffer, launched: boolean): WindowsStepAnswer {
-  if (kind === 1 && payload.length === 16 && !launched) return { kind: "launched" };
-  if (kind === 2 && launched && payload.length === 8 && payload.readUInt32LE(4) === 0) {
-    return {
-      kind: "reaped",
-      exitCode: payload.readUInt32LE(0),
-      activeProcesses: payload.readUInt32LE(4),
-    };
-  }
+function decodeAnswer(
+  kind: number,
+  payload: Buffer,
+  previous: WindowsStepAnswer["kind"],
+): WindowsStepAnswer {
+  if (kind === 4 && payload.length === 0 && previous === "pending") return { kind: "prepared" };
+  if (kind === 1 && payload.length === 16 && previous === "authorized") return { kind: "launched" };
+  if (kind === 2) return decodeReapedStep(payload, previous);
   if (kind === 3 && payload.length === 2) return { kind: "refused", code: payload.readUInt16LE(0) };
   return { kind: "malformed" };
+}
+
+function decodeReapedStep(payload: Buffer, previous: WindowsStepAnswer["kind"]): WindowsStepAnswer {
+  if (previous !== "launched" || payload.length !== 8 || payload.readUInt32LE(4) !== 0)
+    return { kind: "malformed" };
+  return { kind: "reaped", exitCode: payload.readUInt32LE(0), activeProcesses: 0 };
 }
 
 const WINDOWS_STEP_REFUSALS: ReadonlyMap<number, string> = new Map([

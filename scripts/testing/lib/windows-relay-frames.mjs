@@ -56,3 +56,7 @@ export function openFrame(handle, gatewayPort) {
 export function terminateFrame() {
   return header("KRC1", 3, 0);
 }
+
+export function stepStartFrame() {
+  return header("KRC1", 1, 0);
+}

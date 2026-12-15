@@ -1364,11 +1364,18 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   (`scripts/testing/test-windows-relay-confinement.mjs`): the tree reaches the attested port
   through its pipe and is refused the host gateway port directly and the internet.
 - **Step mode (#4496, Gate G1 of #4493, owner approval of 2026-11-25).** The same supervisor runs
-  one governed verification step with `--step-supervised`. keiko-tools frames it a KRP1 launch and
+  one governed verification step with `--step-supervised-v2`. keiko-tools frames it a KRP1 launch and
   KGG1 grants on descriptor 3 and reads KRS1 answers on descriptor 4. The supervisor creates a
   per-run profile (`Keiko.Step.<owner>-<16 hex>`) without a network capability, so the step reaches neither
   the internet nor the host's loopback nor another process's pipe, and runs it as the root of a
   kill-on-close Job Object; a cancelled step is ended by KRC1, never by a separate tree kill.
+  The supervisor reports the prepared, suspended root on descriptor 4. The host can admit it with a
+  KRC1 start while the step's authority and deadline are live. The supervisor allows 15 seconds for
+  this response and checks for pending terminal control immediately before resuming the root. A
+  terminal control, a missing start, or an unusable channel refuses admission. The supervisor reaps
+  the suspended root and proceeds through its ordinary grant and profile cleanup. The step mode
+  argument identifies this admission protocol. A mismatched host and supervisor reject the mode
+  before creating a process.
   - **Approved differences (owner, 2026-11-27).** A Windows step differs from the container step
     of macOS and Linux in five rules, each described below: the toolchain is the person's own on
     the host, a toolchain folder one level below a drive is grantable, the step runs the shipped
