@@ -152,6 +152,28 @@ export function seedContinuation(
   context: SessionContinuationContext,
   location: ContinuedRunLocation,
 ): RunContinuation | undefined {
+  const continuation = seedOrFallBack(context, location);
+  if (continuation === undefined && context.service.outcome(location.runId)?.kind === "blocked")
+    throw new ScheduledWakeBlockedError();
+  return continuation;
+}
+
+/**
+ * A scheduled wake posts no prompt and needs its retained session's schedules: one whose session
+ * cannot be continued does not start fresh. Its run fails before the runtime launches, and the
+ * task's retained entry with its schedules stays for the person to decide (#4698 review).
+ */
+export class ScheduledWakeBlockedError extends Error {
+  public constructor() {
+    super("scheduled-wake-blocked");
+    this.name = "ScheduledWakeBlockedError";
+  }
+}
+
+function seedOrFallBack(
+  context: SessionContinuationContext,
+  location: ContinuedRunLocation,
+): RunContinuation | undefined {
   const intent = context.service.take(location.runId);
   if (intent === undefined) return undefined;
   // Retention switched off is the configuration's own choice and is named first; a model profile
@@ -279,8 +301,9 @@ function recordFallBack(
   reason: ContinuityReason,
   error?: unknown,
 ): void {
-  context.service.settle(location.runId, { kind: "fresh", reason });
-  const outcome = freshOutcome(reason);
+  const blocked = intent.kind === "resume" && intent.scheduled === true;
+  context.service.settle(location.runId, { kind: blocked ? "blocked" : "fresh", reason });
+  const outcome = blocked ? "blocked" : freshOutcome(reason);
   recordSessionContinuity(context.activityLog, {
     ...lineOf(context, location, intent),
     outcome,
@@ -612,14 +635,15 @@ export function retainSettledRun(
     action: "retain" as const,
     ...(taskId === undefined ? {} : { taskId }),
   };
-  const reason = skipReason(store, run, taskId, terminalStatus);
+  const reason = retainSkipReason(context, run, taskId, terminalStatus);
   if (reason === undefined && store !== undefined && taskId !== undefined) {
     attemptRetain(context, store, run, taskId, line);
     return;
   }
   // An entry always describes the latest settled state of its task: a run that leaves none removes
   // the previous one, unless retention is off and there is none to remove.
-  if (store !== undefined && taskId !== undefined) removeEntry(context, store, taskId, line);
+  if (store !== undefined && taskId !== undefined && reason !== "wake-blocked")
+    removeEntry(context, store, taskId, line);
   recordSessionContinuity(context.activityLog, {
     ...line,
     outcome: "skipped",
@@ -656,6 +680,17 @@ function removeEntry(
       error,
     });
   }
+}
+
+/** A blocked scheduled wake never touched the task's session: its entry and schedules stay. */
+function retainSkipReason(
+  context: SessionContinuationContext,
+  run: SettledContinuedRun,
+  taskId: string | undefined,
+  terminalStatus: string | undefined,
+): ContinuityReason | undefined {
+  if (context.service.outcome(run.runId)?.kind === "blocked") return "wake-blocked";
+  return skipReason(context.service.store, run, taskId, terminalStatus);
 }
 
 function skipReason(

@@ -1359,6 +1359,36 @@ describe("waking a task when its schedule is due", () => {
     expect(h.starts).toHaveLength(MAX_MISSES);
   });
 
+  // #4698 review: a session the wake cannot continue will not mend by retrying.
+  it("pauses a schedule at once for the person when its wake's session is blocked", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    h.state.next = { ok: false, refusal: "session-blocked", runId: "run-wake-1" };
+
+    await h.wakes.tick();
+
+    expect(wakeOutcomes(h)).toEqual(["refused", "auto-paused"]);
+    expect(lines(h, "coding-runtime.schedule.wake")[0]).toMatchObject({
+      refusal: "session-blocked",
+      correlationId: "run-wake-1",
+    });
+    expect(lines(h, "coding-runtime.schedule.control")).toEqual([
+      expect.objectContaining({
+        action: "pause",
+        outcome: "changed",
+        initiator: "blocked-wake",
+        status: "paused",
+      }),
+    ]);
+    expect(h.wakes.list(TASK, "corr-list-2")).toMatchObject({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "paused" }],
+    });
+    h.clock.value += 24 * 3_600_000;
+    await h.wakes.tick();
+    expect(h.starts).toHaveLength(1);
+  });
+
   it("backs off after a miss and waits the minimum interval between a task's wakes", async () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);

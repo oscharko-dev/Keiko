@@ -13799,6 +13799,41 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     }
   });
 
+  // #4698 review: a scheduled wake never starts fresh; its run fails before the runtime launches.
+  it("fails a scheduled wake's readiness before launch when its entry is refused, and keeps it", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const sessionCreateCalls: string[] = [];
+    const world = continuedWorld({
+      checkout: { ok: false, reason: "version-changed", removed: false },
+      serveSessions: false,
+      activityLog,
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, {
+      kind: "resume",
+      taskId: TASK,
+      scheduled: true,
+    });
+
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      activityLog,
+      sessionCreateCalls,
+      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+    });
+
+    expect(sessionCreateCalls).toEqual([]);
+    expect(world.calls.removed).toEqual([]);
+    expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({
+      kind: "blocked",
+      reason: "version-changed",
+    });
+    expect(continuityLines(activityLog)).toMatchObject([
+      { action: "resume", outcome: "blocked", reason: "version-changed", level: "warn" },
+    ]);
+    expect(fixture.runtime.manager.health().status).toBe("stopped");
+  });
+
   // #4698 lab audit: the notice is bookkeeping about a session that exists; it never fails the run.
   it("starts the fresh session even when its notice cannot be recorded, and records that once", async () => {
     const activityLog = createBufferedServerLogSink();

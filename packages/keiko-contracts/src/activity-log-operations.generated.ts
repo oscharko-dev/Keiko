@@ -18860,7 +18860,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["human", "missed-wakes"],
+        values: ["human", "missed-wakes", "blocked-wake"],
       },
       status: {
         type: "string",
@@ -19092,6 +19092,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "authority-resolution-failed",
           "invalid-intent",
           "start-failed",
+          "session-blocked",
         ],
       },
       missCount: {
@@ -19180,6 +19181,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "skipped",
           "refused",
           "failed",
+          "blocked",
         ],
       },
       reason: {
@@ -19217,6 +19219,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "move-failed",
           "memory-withdrawn",
           "memory-provenance-unknown",
+          "wake-blocked",
         ],
       },
       relocated: {
@@ -19319,7 +19322,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     diagnosticWhen: [
       {
         field: "outcome",
-        values: ["refused", "failed"],
+        values: ["refused", "failed", "blocked"],
       },
     ],
   },

@@ -5456,21 +5456,26 @@ export class CodingRuntimeOrchestrator {
           request.requestId,
           workspace,
         );
-        if (result.ok)
-          return {
-            ok: true,
-            runId: result.snapshot.runId ?? "",
-            mode: lastAllowedCodingRunMode(result.snapshot),
-          };
-        return {
-          ok: false,
-          refusal: scheduledWakeRefusal(result.failureCode),
-          ...(result.runId === undefined ? {} : { runId: result.runId }),
-        };
+        return this.scheduledWakeStarted(result);
       } finally {
         this.startOrigin = undefined;
       }
     });
+  }
+
+  /**
+   * A wake whose retained session could not be continued never launched its runtime: its run failed
+   * before that, and the wake reports the closed refusal so the schedule waits for the person
+   * instead of being retried (#4698 review).
+   */
+  private scheduledWakeStarted(result: CodingRuntimeStartResult): ScheduledWakeStart {
+    const runId = result.ok ? result.snapshot.runId : result.runId;
+    const runIdField = runId === undefined ? {} : { runId };
+    if (runId !== undefined && this.deps.sessionContinuity?.outcome(runId)?.kind === "blocked")
+      return { ok: false, refusal: "session-blocked", ...runIdField };
+    if (result.ok)
+      return { ok: true, runId: runId ?? "", mode: lastAllowedCodingRunMode(result.snapshot) };
+    return { ok: false, refusal: scheduledWakeRefusal(result.failureCode), ...runIdField };
   }
 
   /**
@@ -6007,7 +6012,11 @@ export class CodingRuntimeOrchestrator {
         boundary: forkBoundary,
       });
     } else if (request.conversationId !== undefined) {
-      continuity.declare(runId, { kind: "resume", taskId: request.conversationId });
+      continuity.declare(runId, {
+        kind: "resume",
+        taskId: request.conversationId,
+        ...(this.startOrigin === "schedule-wake" ? { scheduled: true as const } : {}),
+      });
     }
   }
 

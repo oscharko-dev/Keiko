@@ -37,6 +37,11 @@ schedule, recorded with `initiator=missed-wakes`. The usual causes are a task wh
 session is gone (expired, refused by the retention audit, or replaced by a run without the
 schedule) and a deployment ceiling or mode that refuses the start.
 
+A wake whose retained session cannot be continued pauses its schedule at once, recorded with
+`initiator=blocked-wake` after a wake line with `refusal=session-blocked`. A wake runs without
+Memory, so a session that holds memory text cannot be woken; the entry and its schedules are kept.
+Continue the task by hand (a new message) or delete the schedule.
+
 **Diagnostic Steps**
 
 Export and analyze the activity log, then look for the task's `coding-runtime.schedule.wake` lines:

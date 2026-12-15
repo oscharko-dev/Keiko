@@ -4441,6 +4441,7 @@
     "SafeActivityProjectionPurge",
     "SafeArtifactFileError",
     "SandboxMembershipUnavailableError",
+    "ScheduledWakeBlockedError",
     "SecretDisclosureError",
     "SecretSpellingOverflowError",
     "SecretVaultStoreError",

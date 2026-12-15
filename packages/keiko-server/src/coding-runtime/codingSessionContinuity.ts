@@ -51,7 +51,11 @@ export type ForkBoundary =
     };
 
 export type ContinuityIntent =
-  | { readonly kind: "resume"; readonly taskId: string }
+  /**
+   * `scheduled`: a scheduled wake, which posts no prompt and needs the retained session's schedules,
+   * so it never falls back to a fresh session (#4698 review).
+   */
+  | { readonly kind: "resume"; readonly taskId: string; readonly scheduled?: true }
   | { readonly kind: "fork"; readonly sourceTaskId: string; readonly boundary: ForkBoundary };
 
 /** The closed vocabulary of why a run did not continue a session, or why retention did not act. */
@@ -85,13 +89,20 @@ export type ContinuityReason =
   | "fork-failed"
   | "move-failed"
   | "memory-withdrawn"
-  | "memory-provenance-unknown";
+  | "memory-provenance-unknown"
+  /** Retention leaves the entry of a task whose scheduled wake was blocked as it was. */
+  | "wake-blocked";
 
 export type ContinuityOutcome =
   /** The run has a fresh session; the task's history context applies as before. */
   | { readonly kind: "fresh"; readonly reason: ContinuityReason }
   | { readonly kind: "resumed" }
-  | { readonly kind: "forked" };
+  | { readonly kind: "forked" }
+  /**
+   * A scheduled wake whose retained session cannot be continued: the run does not start, and the
+   * task's retained entry with its schedules stays for the person to decide (#4698 review).
+   */
+  | { readonly kind: "blocked"; readonly reason: ContinuityReason };
 
 export const NO_MEMORY_PROVENANCE: RetainedMemoryProvenance = Object.freeze({
   memories: [],
@@ -177,6 +188,7 @@ const FRESH_SESSION_NOTICES: Readonly<
   "move-failed": "previous-session-unusable",
   "memory-withdrawn": "memory-changed",
   "memory-provenance-unknown": "memory-changed",
+  "wake-blocked": null,
 };
 
 /** The notice of a run's continuity outcome, or `undefined` when there is nothing to tell. */
@@ -374,7 +386,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
   category: "process",
   owner: "keiko-server",
   emitter: "coding-runtime.codingSessionContinuity.recordSessionContinuity",
-  diagnosticWhen: [{ field: "outcome", values: ["refused", "failed"] }],
+  diagnosticWhen: [{ field: "outcome", values: ["refused", "failed", "blocked"] }],
   fields: {
     runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
     action: {
@@ -387,7 +399,17 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["retained", "resumed", "forked", "pruned", "fresh", "skipped", "refused", "failed"],
+      values: [
+        "retained",
+        "resumed",
+        "forked",
+        "pruned",
+        "fresh",
+        "skipped",
+        "refused",
+        "failed",
+        "blocked",
+      ],
     },
     reason: {
       type: "string",
@@ -426,6 +448,8 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         // cannot name it; the run continues with a fresh session.
         "memory-withdrawn",
         "memory-provenance-unknown",
+        // A scheduled wake was blocked; retention keeps the task's entry and its schedules.
+        "wake-blocked",
       ],
     },
     // A fork continued a task retained in the workspace its run's own one was provisioned from,
@@ -498,7 +522,15 @@ export interface SessionContinuityRecord {
   /** `notice`: recording a bound fresh session's notice with its run. */
   readonly action: "retain" | "resume" | "fork" | "prune" | "notice";
   readonly outcome:
-    "retained" | "resumed" | "forked" | "pruned" | "fresh" | "skipped" | "refused" | "failed";
+    | "retained"
+    | "resumed"
+    | "forked"
+    | "pruned"
+    | "fresh"
+    | "skipped"
+    | "refused"
+    | "failed"
+    | "blocked";
   readonly reason?: ContinuityReason;
   /** Hashed before it is written. */
   readonly taskId?: string;
@@ -528,7 +560,7 @@ export function recordSessionContinuity(
 ): void {
   const { runId, taskId, sourceTaskId, error, ...rest } = record;
   const failed = record.outcome === "failed";
-  const refused = record.outcome === "refused";
+  const refused = record.outcome === "refused" || record.outcome === "blocked";
   (activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       SESSION_CONTINUITY_OPERATION,

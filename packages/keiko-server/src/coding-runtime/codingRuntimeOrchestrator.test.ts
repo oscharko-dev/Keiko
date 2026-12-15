@@ -13694,7 +13694,11 @@ describe("native session continuity requested by a start", () => {
       // The latest run was Supervised workspace: the wider consent cannot widen it.
       expect(started).toEqual({ ok: true, runId: "run-2", mode: "supervised-coding" });
       expect(w.f.orchestrator.getSnapshot("run-2")?.requestedMode).toBe("supervised-coding");
-      expect(w.continuity.take("run-2")).toEqual({ kind: "resume", taskId: "task-prior" });
+      expect(w.continuity.take("run-2")).toEqual({
+        kind: "resume",
+        taskId: "task-prior",
+        scheduled: true,
+      });
       expect(w.spies.begin).toHaveBeenCalledWith(
         expect.objectContaining({
           taskIntent: "Check the build",
@@ -13977,6 +13981,31 @@ describe("native session continuity requested by a start", () => {
       expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: notice });
     },
   );
+
+  // #4698 review: a scheduled wake declares itself, and one whose session the runtime could not
+  // continue reports the closed refusal instead of a started run, so its schedule waits.
+  it("declares a scheduled wake and reports a blocked session as its refusal", async () => {
+    const w = world();
+    w.f.manager.start.mockImplementationOnce((request) => {
+      expect(w.continuity.take(request.runId)).toEqual({
+        kind: "resume",
+        taskId: "task-prior",
+        scheduled: true,
+      });
+      w.continuity.settle(request.runId, { kind: "blocked", reason: "memory-withdrawn" });
+      return Promise.resolve({ ok: false, retryable: false, failureCode: "spawn-failed" });
+    });
+
+    const result = await w.f.orchestrator.scheduledWakeHost().start({
+      taskId: "task-prior",
+      scheduleId: "aut_1",
+      intent: "Check the build",
+      consentMode: "supervised-coding",
+    });
+
+    expect(result).toEqual({ ok: false, refusal: "session-blocked", runId: "run-2" });
+    expect(w.f.orchestrator.snapshot().freshSessionReason).toBeUndefined();
+  });
 
   // #4698 review: the notice says a fresh session started, so it waits for that session to exist.
   it("says nothing while the fresh session the fallback asked for was never created", async () => {

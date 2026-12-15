@@ -24,6 +24,7 @@ import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   bindContinuedSession,
   retainSettledRun,
+  ScheduledWakeBlockedError,
   seedContinuation,
   SESSION_MOVE_ARRIVAL_TIMEOUT_MS,
   withoutBaseline,
@@ -431,6 +432,37 @@ function memoryFake(
 }
 
 /** A resume whose retained copy holds the given memory text, seeded into a real run root. */
+/** `memoryResume` for a seeding that throws: the harness and run root are assigned first. */
+function memoryResumeHarness(
+  provenance: RetainedMemoryProvenance | undefined,
+  fake: MemoryFake | undefined,
+  scopes: readonly MemoryScope[],
+  intent: ContinuityIntent,
+): { h: Harness; runRoot: string } {
+  const h = harness({
+    results: {
+      checkout: {
+        ok: true,
+        sessionId: SESSION,
+        databaseBytes: 2048,
+        messageCount: 9,
+        ageMs: 4000,
+        ...(provenance === undefined ? {} : { memoryProvenance: provenance }),
+      },
+    },
+  });
+  if (fake !== undefined) h.service.useMemory(fake.memory);
+  h.service.declare(RUN, intent);
+  const runRoot = tempRoot();
+  mkdirSync(join(runRoot, "state"), { recursive: true });
+  realisticDatabase(join(runRoot, "state", "opencode.db"));
+  blockedSeedings.push({ h, runRoot });
+  seedContinuation({ ...h.context, memoryScopes: scopes }, location(runRoot));
+  return { h, runRoot };
+}
+
+const blockedSeedings: { h: Harness; runRoot: string }[] = [];
+
 function memoryResume(
   provenance: RetainedMemoryProvenance | undefined,
   fake: MemoryFake | undefined,
@@ -491,7 +523,6 @@ describe("continuing a retained session only while its memory text still holds",
   it.each([
     ["a forgotten or changed memory", memoryFake(false), [WORKSPACE_SCOPE]],
     ["Memory switched off for this run", memoryFake(true), []],
-    ["a scheduled wake that runs without Memory", memoryFake(true), []],
     ["a server without a memory vault", undefined, [WORKSPACE_SCOPE]],
   ] as const)("starts fresh after %s and says so", (_case, fake, scopes) => {
     const { h, runRoot, result } = memoryResume(holding, fake, scopes);
@@ -517,6 +548,50 @@ describe("continuing a retained session only while its memory text still holds",
     expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
     expect(fake.asked).toEqual([]);
     expect(h.outcomes).toEqual([{ kind: "fresh", reason: "memory-provenance-unknown" }]);
+  });
+
+  // #4698 review: a wake posts no prompt and needs the session's schedules, so it never starts fresh.
+  it("blocks a scheduled wake whose session holds memory it may not have, and keeps the entry", () => {
+    const fake = memoryFake(true);
+    const wake: ContinuityIntent = { kind: "resume", taskId: TASK, scheduled: true };
+    expect(() => memoryResumeHarness(holding, fake, [], wake)).toThrow(ScheduledWakeBlockedError);
+    const seeded = blockedSeedings.at(-1);
+    if (seeded === undefined) throw new Error("expected the seeding");
+    const { h, runRoot } = seeded;
+
+    expect(existsSync(join(runRoot, "state", "opencode.db"))).toBe(false);
+    expect(fake.inherited).toEqual([]);
+    expect(h.outcomes).toEqual([{ kind: "blocked", reason: "memory-withdrawn" }]);
+    expect(lines(h)).toMatchObject([
+      { action: "resume", outcome: "blocked", reason: "memory-withdrawn", level: "warn" },
+    ]);
+    expect(h.calls.removed).toEqual([]);
+
+    // Should the run ever settle, its retention leaves the task's entry and schedules as they were.
+    retainSettledRun(
+      h.context,
+      { runId: RUN, runRoot, workspaceRoot: WORKSPACE, sessionId: undefined },
+      "failed",
+    );
+    expect(h.calls.removed).toEqual([]);
+    expect(h.calls.retains).toEqual([]);
+    expect(lines(h).at(-1)).toMatchObject({ outcome: "skipped", reason: "wake-blocked" });
+  });
+
+  it("blocks a scheduled wake for a refused entry too, and resumes one that may continue", () => {
+    const refused = harness({
+      results: { checkout: { ok: false, reason: "version-changed", removed: false } },
+    });
+    refused.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+    expect(() => seedContinuation(refused.context, location())).toThrow(ScheduledWakeBlockedError);
+    expect(refused.outcomes).toEqual([{ kind: "blocked", reason: "version-changed" }]);
+
+    const { result } = memoryResume({ memories: [], complete: true }, memoryFake(false), [], {
+      kind: "resume",
+      taskId: TASK,
+      scheduled: true,
+    });
+    expect(result).toMatchObject({ sessionId: SESSION });
   });
 
   it("retains the memory text Memory names for the run, inherited and received alike", () => {

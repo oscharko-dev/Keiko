@@ -3476,7 +3476,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       lease after the turn is armed, and holds it again as soon as a schedule's run count grows, so
       the runtime fires what was due and nothing after it. A schedule that has not fired within two
       minutes cancels the turn; the next attempt backs off (one minute, doubling, at most an hour)
-      and three misses in a row pause the schedule.
+      and three misses in a row pause the schedule. A wake never falls back to a fresh session: it
+      posts no prompt and needs its retained session's schedules. When that session cannot be
+      continued (its memory text no longer holds for a wake, which carries no Memory, or the entry
+      is refused), the run fails before the runtime launches, the task's entry and schedules stay
+      untouched, and the schedule is paused at once for the person (`session-blocked`).
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or
