@@ -399,12 +399,21 @@ export interface MemoryListContentProps {
   readonly memoryControl?: ReactNode;
 }
 
+// A row whose text is not vouched for shows neither its excerpt, its source quote nor its source
+// chat's title: all are the vault's words, so they are hidden and shown again together (#4698 review). The row and its
+// navigation stay.
+function withoutShownText(record: MemoryRecord, contentUnavailable: string): MemoryRecord {
+  const { evidenceSpan: _quote, ...provenance } = record.provenance;
+  const { sourceChatTitle: _title, ...rest } = record;
+  return { ...rest, body: contentUnavailable, provenance };
+}
+
 function hideAllContent(
   setMemories: Dispatch<SetStateAction<readonly MemoryRecord[]>>,
   setProfile: Dispatch<SetStateAction<ProfileEntries>>,
   contentUnavailable: string,
 ): void {
-  setMemories((current) => current.map((record) => ({ ...record, body: contentUnavailable })));
+  setMemories((current) => current.map((record) => withoutShownText(record, contentUnavailable)));
   setProfile((current) => current.map((entry) => ({ ...entry, text: contentUnavailable })));
 }
 
@@ -440,7 +449,9 @@ function useVaultViewSync(
           const contentUnavailable = t("memoria.journal.contentUnavailable");
           setMemories((current) =>
             current.map((record) =>
-              change.ids.includes(record.id) ? { ...record, body: contentUnavailable } : record,
+              change.ids.includes(record.id)
+                ? withoutShownText(record, contentUnavailable)
+                : record,
             ),
           );
         }
