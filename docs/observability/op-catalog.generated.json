@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9e984f571071dbc9ac155105c6a903e6f84ea9b17a8225213394fe289671e261",
+    "catalogDigest": "5be2403614f3f051622f8aba044982dc514ac8e30f47dbf38296ca3b54bd393f",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3847,7 +3847,7 @@
         "proofIds": ["chat.request.compatibility-retry.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:179",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2851"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2913"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4182,7 +4182,7 @@
         "proofIds": ["chat.response.streamed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:345",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2387"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2406"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29134,8 +29134,8 @@
         "failureClasses": ["activity-log-sink-failure"],
         "proofIds": ["gateway.log.sink-failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/observability.ts:151",
-        "emitterSites": ["packages/keiko-model-gateway/src/observability.ts:211"]
+        "registrationSite": "packages/keiko-model-gateway/src/observability.ts:152",
+        "emitterSites": ["packages/keiko-model-gateway/src/observability.ts:212"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29335,8 +29335,8 @@
         "failureClasses": ["gateway-context-admission"],
         "proofIds": ["gateway.prompt.admission-failed.budget"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:95",
-        "emitterSites": ["packages/keiko-model-gateway/src/gateway-prompt-admission.ts:263"]
+        "registrationSite": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:99",
+        "emitterSites": ["packages/keiko-model-gateway/src/gateway-prompt-admission.ts:270"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29385,8 +29385,8 @@
         "failureClasses": ["gateway-context-admission"],
         "proofIds": ["gateway.prompt.counter-cooldown.lifecycle"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:35",
-        "emitterSites": ["packages/keiko-model-gateway/src/gateway-prompt-admission.ts:160"]
+        "registrationSite": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:39",
+        "emitterSites": ["packages/keiko-model-gateway/src/gateway-prompt-admission.ts:167"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -29487,8 +29487,8 @@
           "gateway.prompt.usage-rejected.ambiguous-cache-layout"
         ],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:63",
-        "emitterSites": ["packages/keiko-model-gateway/src/gateway-prompt-admission.ts:306"]
+        "registrationSite": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:67",
+        "emitterSites": ["packages/keiko-model-gateway/src/gateway-prompt-admission.ts:313"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -31430,7 +31430,7 @@
         "proofIds": ["gateway.tool-arguments.redacted.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:425",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2365"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2384"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43712,7 +43712,7 @@
         "proofIds": ["http.gateway.egress.planned.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:110",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1838"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1846"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43755,7 +43755,7 @@
         "proofIds": ["http.gateway.fetch.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:161",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2034"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2059"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43804,7 +43804,7 @@
         "proofIds": ["http.gateway.fetch.failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:179",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2091"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2116"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43863,7 +43863,7 @@
         "proofIds": ["http.gateway.fetch.started.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:140",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1993"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2018"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43906,7 +43906,7 @@
         "proofIds": ["http.gateway.tls.ca-bundle-fallback.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:92",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1593"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1601"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -43954,7 +43954,7 @@
         "proofIds": ["http.gateway.tls.trust-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:69",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1574"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1582"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142176,7 +142176,7 @@
     {
       "op": "<dynamic>",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/openai-adapter.ts:2538",
+      "site": "packages/keiko-model-gateway/src/openai-adapter.ts:2580",
       "package": "keiko-model-gateway"
     },
     {
@@ -142374,7 +142374,7 @@
     {
       "op": "gateway.log.sink-failed",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/observability.ts:154",
+      "site": "packages/keiko-model-gateway/src/observability.ts:155",
       "package": "keiko-model-gateway"
     },
     {
@@ -142386,13 +142386,13 @@
     {
       "op": "gateway.prompt.admission-failed",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:98",
+      "site": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:102",
       "package": "keiko-model-gateway"
     },
     {
       "op": "gateway.prompt.counter-cooldown",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:38",
+      "site": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:42",
       "package": "keiko-model-gateway"
     },
     {
@@ -142404,7 +142404,7 @@
     {
       "op": "gateway.prompt.usage-rejected",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:66",
+      "site": "packages/keiko-model-gateway/src/gateway-prompt-admission.ts:70",
       "package": "keiko-model-gateway"
     },
     {

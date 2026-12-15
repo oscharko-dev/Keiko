@@ -218,6 +218,14 @@ export interface GatewayFetchOptions extends RequestInit {
   /** Trusted one-use secret JSON body factory, after final header/admission preparation.
    * Requires singleAttempt and no static body. Never a model/request-data option. */
   readonly prepareBody?: (() => string) | undefined;
+  /**
+   * Trusted body factory read again right before every physical request of this fetch: after DNS
+   * resolution and a proxy tunnel, and once more for a CA-bundle fallback. It lets a caller-held
+   * send policy (a paused run, context withdrawn while the call waited) decide at the last moment
+   * the body can still change (#4698). Requires `prepareHeaders` and neither a static body nor
+   * `prepareBody`. A throw fails that request before any byte of it is written.
+   */
+  readonly prepareAttemptBody?: (() => string) | undefined;
   /** Use configured native TLS trust initially and never perform an automatic fallback attempt. */
   readonly singleAttempt?: boolean | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
@@ -1878,6 +1886,22 @@ function gatewayRequestInit(
   };
 }
 
+// A body factory asked once per physical request; never combined with a one-use or static body.
+function attemptBody(
+  options: Omit<GatewayFetchOptions, "log" | "logContext">,
+): GatewayFetchOptions["prepareBody"] {
+  const prepare = options.prepareAttemptBody;
+  if (prepare === undefined) return undefined;
+  if (
+    typeof prepare !== "function" ||
+    typeof options.prepareHeaders !== "function" ||
+    options.prepareBody !== undefined ||
+    (options.body !== undefined && options.body !== null)
+  )
+    throw new TypeError("A per-request body needs request headers and no other body.");
+  return prepare;
+}
+
 function oneUseBody(
   options: Omit<GatewayFetchOptions, "log" | "logContext">,
 ): GatewayFetchOptions["prepareBody"] {
@@ -1912,6 +1936,7 @@ async function performGatewayFetch(
     singleAttempt = false,
     prepareHeaders,
     prepareBody,
+    prepareAttemptBody,
     egress,
     timeoutMs,
     maxResponseBytes,
@@ -1923,7 +1948,7 @@ async function performGatewayFetch(
     rest,
     timeoutMs,
     prepareHeaders,
-    oneUseBody({ ...options, prepareBody }),
+    attemptBody(options) ?? oneUseBody({ ...options, prepareBody }),
   );
   const plan = planGatewayProxy(url, fetchImpl, egress, log);
   refuseUndelegatedProxiedHostnameEgress(plan.target, plan.proxy, egress);

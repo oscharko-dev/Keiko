@@ -1,5 +1,5 @@
 import type { GatewayCallRequest } from "./gateway.js";
-import { physicalSendRequest } from "./gateway-physical-send.js";
+import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
   callerAdmittedRequest,
@@ -1701,6 +1701,25 @@ function streamedFailureStatus(chunk: unknown, error: Record<string, unknown>): 
   );
 }
 
+interface LateSendShape {
+  readonly config: ModelProviderConfig;
+  readonly url: string;
+  readonly stream: boolean;
+  readonly includeUsage: boolean;
+  readonly readBounds: ReturnType<typeof dispatchedReadBounds>;
+}
+
+interface LateSend {
+  readonly body: () => string;
+  /** Whether `error` is the caller's own refusal raised at the last preparation. */
+  readonly refused: (error: unknown) => boolean;
+  readonly reservation: () => ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
+  /** The send's reservation, taken now when the transport failed before the body was prepared. */
+  readonly reservedForFailure: () => ReturnType<
+    NonNullable<GatewayCallRequest["attemptAdmission"]>
+  >;
+}
+
 function apiKeyHeaders(config: ModelProviderConfig): Record<string, string> {
   const headerName = config.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME;
   return { [headerName]: apiKeyHeaderValue(headerName, config.apiKey) };
@@ -2454,9 +2473,11 @@ export class OpenAiAdapter implements ProviderAdapter {
     return new TransportError(`stream read failed for '${config.modelId}'`, secrets);
   }
 
-  // Every HTTP request this adapter sends is one physical send, a compatibility re-dispatch
-  // included: each passes the caller's gate and message refresh right before it goes out. A held
-  // gate ends the attempt before the send; the gateway waits and admits it again.
+  // Every HTTP request this adapter sends is one physical send, a compatibility re-dispatch and a
+  // CA-bundle fallback included: each passes the caller's gate and message refresh at the
+  // transport's last body preparation, after DNS and any proxy tunnel. A gate already held here
+  // ends the attempt before the transport is entered, and one that closes later ends it at that
+  // preparation, before any byte of it is written; the gateway waits and admits it again.
   private async dispatch(
     request: ProviderGatewayRequest,
     config: ModelProviderConfig,
@@ -2465,8 +2486,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     bounds?: StreamReadBounds,
     includeUsage = true,
   ): Promise<DispatchedResponse> {
-    const sent = physicalSendRequest(request);
-    return await this.sendHttp(sent, config, secrets, stream, bounds, includeUsage);
+    if (request.sendGate?.held() === true) throw new SendHeldError();
+    return await this.sendHttp(request, config, secrets, stream, bounds, includeUsage);
   }
 
   private async sendHttp(
@@ -2478,21 +2499,21 @@ export class OpenAiAdapter implements ProviderAdapter {
     includeUsage: boolean,
   ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
-    const reservation = this.transportReservation(request, config);
-    const { body, deadline } = this.prepareHttpDispatch(
-      this.withRememberedReasoningOmission(request, config, url),
+    const readBounds = dispatchedReadBounds(stream, bounds);
+    const late = this.lateSend(this.withRememberedReasoningOmission(request, config, url), {
       config,
-      reservation,
       url,
       stream,
-      bounds,
       includeUsage,
-    );
+      readBounds,
+    });
+    const deadline = requestDeadline(config.timeoutMs, readBounds, request.cancellationSignal);
     try {
       const response = await gatewayFetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json", ...apiKeyHeaders(config) },
-        body,
+        prepareHeaders: () =>
+          new Headers({ "content-type": "application/json", ...apiKeyHeaders(config) }),
+        prepareAttemptBody: late.body,
         signal: deadline.signal,
         fetchImpl: this.deps.fetchImpl,
         log: this.log,
@@ -2500,6 +2521,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         ...(config.egress !== undefined ? { egress: config.egress } : {}),
       });
       deadline.responseStarted();
+      const reservation = late.reservation();
       return {
         response,
         reservation,
@@ -2514,39 +2536,79 @@ export class OpenAiAdapter implements ProviderAdapter {
       };
     } catch (error) {
       deadline.dispose();
-      const failure = this.mapDispatchError(error, config, deadline.signal, secrets);
-      settleFailedCallerAttempt(reservation, failure, true);
-      throw failure;
+      throw this.failedSend(error, late, config, deadline.signal, secrets);
     }
   }
 
-  private prepareHttpDispatch(
-    request: ProviderGatewayRequest,
+  // A send the caller's policy stopped at its last preparation never left: it keeps its own error
+  // (a held gate reruns the attempt; a refused refresh or grant fails it) and nothing was sent.
+  private failedSend(
+    error: unknown,
+    late: LateSend,
     config: ModelProviderConfig,
-    reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>,
-    url: string,
-    stream: boolean,
-    bounds: StreamReadBounds | undefined,
-    includeUsage: boolean,
-  ): { readonly body: string; readonly deadline: RequestDeadline } {
-    try {
-      request = callerAdmittedRequest(request, reservation);
-      const body = JSON.stringify(
-        stream ? buildStreamBody(request, config, includeUsage) : buildBody(request, config),
-      );
-      const readBounds = dispatchedReadBounds(stream, bounds);
-      logChatDispatch(
-        this.log,
-        chatDispatchFields(url, request, config, body, stream, includeUsage, readBounds),
-      );
-      return {
-        body,
-        deadline: requestDeadline(config.timeoutMs, readBounds, request.cancellationSignal),
-      };
-    } catch (error_) {
-      settleCallerAttempt(reservation, undefined, false, "none");
-      throw error_;
+    signal: AbortSignal,
+    secrets: readonly string[],
+  ): unknown {
+    if (late.refused(error)) {
+      settleFailedCallerAttempt(late.reservation(), error, false);
+      return error;
     }
+    const failure = this.mapDispatchError(error, config, signal, secrets);
+    // A transport failure before the body's preparation (DNS, a proxy tunnel) still reached for
+    // the provider: it is reserved and settled as dispatched, so the breaker counts it as before.
+    settleFailedCallerAttempt(late.reservedForFailure(), failure, true);
+    return failure;
+  }
+
+  /**
+   * One physical send's body, decided at the transport's last preparation (after DNS and any proxy
+   * tunnel, again for a CA-bundle fallback): the caller's gate and message refresh, then the
+   * caller's attempt grant sized from the prompt as it is sent. A request the provider could never
+   * accept fails here first, before any connection or grant.
+   */
+  private lateSend(request: ProviderGatewayRequest, shape: LateSendShape): LateSend {
+    const bodyOf = (sent: GatewayCallRequest): string =>
+      JSON.stringify(
+        shape.stream
+          ? buildStreamBody(sent, shape.config, shape.includeUsage)
+          : buildBody(sent, shape.config),
+      );
+    const planned = bodyOf(request);
+    // The dispatch line stands before the transport is entered and records the planned body; the
+    // final preparation applies the caller's refresh (which only removes withdrawn context) and
+    // its output grant to what is actually sent.
+    logChatDispatch(
+      this.log,
+      chatDispatchFields(
+        shape.url,
+        request,
+        shape.config,
+        planned,
+        shape.stream,
+        shape.includeUsage,
+        shape.readBounds,
+      ),
+    );
+    let reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
+    const raised = new Set<unknown>();
+    const prepare = (): string => {
+      const sent = physicalSendRequest(request);
+      reservation ??= this.transportReservation(sent, shape.config);
+      return bodyOf(callerAdmittedRequest(sent, reservation));
+    };
+    return {
+      body: (): string => {
+        try {
+          return prepare();
+        } catch (error) {
+          raised.add(error);
+          throw error;
+        }
+      },
+      refused: (error) => raised.has(error),
+      reservation: () => reservation,
+      reservedForFailure: () => (reservation ??= this.transportReservation(request, shape.config)),
+    };
   }
 
   private transportReservation(

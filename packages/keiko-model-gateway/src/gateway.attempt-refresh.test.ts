@@ -155,9 +155,9 @@ describe("refreshing the messages of each provider attempt", () => {
       }),
     );
     expect(response.content).toBe("Answered.");
-    // The gate is read before each admission and again before each send's refresh: first with
-    // none asked yet, then with one.
-    expect(gated).toEqual([0, 0, 1, 1]);
+    // The gate is read before each admission, before each send's transport and again right before
+    // that send's refresh: first with none asked yet, then with one.
+    expect(gated).toEqual([0, 0, 0, 1, 1, 1]);
     expect(sent).toHaveLength(2);
   });
 
@@ -236,4 +236,49 @@ describe("counting the prompt of a call held to its caller's send policy", () =>
     });
     expect(urls).toEqual(["/v1/chat/completions"]);
   });
+});
+
+// #4698 review: the refresh decides the body at the transport's last preparation, after the
+// transport was entered (DNS, a proxy tunnel), not when the attempt was prepared.
+it("refreshes a send's messages after its transport was entered", async () => {
+  let entered = false;
+  const sent: string[] = [];
+  const fetchImpl = ((_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      readonly messages?: readonly { readonly content: string }[];
+    };
+    sent.push(...(body.messages ?? []).map((message) => message.content));
+    return Promise.resolve(bufferedAnswer());
+  }) as typeof fetch;
+  const gateway = new Gateway(
+    parseGatewayConfig({
+      providers: [
+        {
+          modelId: MODEL,
+          baseUrl: "https://attempt-refresh.example.invalid/v1",
+          apiKey: "synthetic-test-token",
+          timeoutMs: 30_000,
+          maxRetries: 0,
+          retryBaseDelayMs: 1,
+        },
+      ],
+      capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
+    }),
+    {
+      fetchImpl,
+      log: {
+        write: (event): void => {
+          if (event.op === "http.gateway.fetch.started") entered = true;
+        },
+      },
+    },
+  );
+  await gateway.chat({
+    modelId: MODEL,
+    maxOutputTokens: 256,
+    messages: [{ role: "user", content: "Question\n\nContext: withdrawn" }],
+    refreshAttemptMessages: (messages) =>
+      entered ? messages.map((message) => ({ ...message, content: "Question" })) : messages,
+  });
+  expect(sent).toEqual(["Question"]);
 });

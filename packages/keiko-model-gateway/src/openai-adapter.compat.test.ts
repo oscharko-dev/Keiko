@@ -999,7 +999,9 @@ describe("OpenAI-compatible chat compatibility", () => {
           ALIAS,
         ),
       ).resolves.toMatchObject({ content: "Synthetic answer." });
-      expect(order).toEqual(["gate", "refresh", "send", "gate", "refresh", "send"]);
+      // Each send reads the gate before its transport is entered and again at the transport's last
+      // body preparation, where the refresh runs right before the send.
+      expect(order).toEqual(["gate", "gate", "refresh", "send", "gate", "gate", "refresh", "send"]);
       expect(bodies.map((body) => JSON.stringify(body.messages))).toEqual([
         JSON.stringify([{ role: "user", content: "Context: stale" }]),
         JSON.stringify([{ role: "user", content: "Context: current" }]),

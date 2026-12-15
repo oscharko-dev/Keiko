@@ -87,7 +87,7 @@ export async function countProviderPromptTokens(
   }
 }
 
-function uncountedStatus(
+export function uncountedStatus(
   request: GatewayCallRequest,
   provider: ModelProviderConfig,
 ): ProviderTokenCount | undefined {
