@@ -624,6 +624,34 @@ describe("managed scoped document access", () => {
     expect(redact.mock.calls.some(([value]) => value === secondSource)).toBe(false);
   });
 
+  it("lets other work run between the documents a search reads", async () => {
+    const firstSource = "First source for the yield proof.";
+    const secondSource = "Second source for the yield proof.";
+    let otherWorkRan = false;
+    let ranBeforeSecond: boolean | undefined;
+    const redact = vi.fn((value: unknown): unknown => {
+      if (value === firstSource && ranBeforeSecond === undefined) {
+        setImmediate(() => {
+          otherWorkRan = true;
+        });
+      }
+      if (value === secondSource) ranBeforeSecond ??= otherWorkRan;
+      return value;
+    });
+    const f = await podFixture(
+      [
+        { capsuleId: "yield-a", text: firstSource },
+        { capsuleId: "yield-b", text: secondSource },
+      ],
+      { redactor: redact },
+    );
+    fixtures.push(f);
+    expect(await call(f, "knowledge.documents", { view: "search", query: "absent" })).toMatchObject(
+      { outcome: "succeeded" },
+    );
+    expect(ranBeforeSecond).toBe(true);
+  });
+
   it("keeps escaped search snippets within bytes without skipping literal matches", async () => {
     const f = await fixture("Initial source.");
     f.withStore((store) => {
