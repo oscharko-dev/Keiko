@@ -128,6 +128,7 @@ function bindManaged(
             ...(request.onResponseSettled === undefined
               ? {}
               : { onResponseSettled: request.onResponseSettled }),
+            ...(request.onBeforeSend === undefined ? {} : { onBeforeSend: request.onBeforeSend }),
           },
         );
       },

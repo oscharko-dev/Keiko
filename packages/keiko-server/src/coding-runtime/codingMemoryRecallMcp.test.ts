@@ -73,6 +73,7 @@ function ask(
   native: CodingJiraConnections,
   question: string,
   responseSent?: boolean,
+  sendChecks?: (() => boolean)[],
 ): Promise<RpcResult> {
   return invokeRunTool(
     native,
@@ -81,6 +82,7 @@ function ask(
     { name: CODING_MEMORY_RECALL_TOOL, arguments: { question } },
     RUN,
     responseSent,
+    sendChecks,
   );
 }
 
@@ -248,6 +250,45 @@ describe("MemoriaViva recall in a native Coding run", () => {
       expect(answer.structuredContent).toMatchObject({ outcome: "succeeded", memoryCount: 0 });
       expect(JSON.stringify(answer)).not.toContain("formats with Prettier");
       expect(port.sessionContinuity?.provenanceOf(RUN)).toEqual({ memories: [], complete: true });
+    } finally {
+      await recall.close();
+    }
+  });
+
+  // #4698 review: the answer still crosses the relay's response after the recall returned it; the
+  // transport asks the recall's own check again before each byte, so a memory forgotten or Memory
+  // switched off while the answer is on its way stops it there.
+  it("holds its answer to the memory decision up to the transport's final send", async () => {
+    let enabled = true;
+    const vault = vaultWithProjectFact("/repo");
+    const recall = recallFor(
+      createCodingRuntimeProjectMemoryPort({
+        vault,
+        evidenceStore: createInMemoryEvidenceStore(),
+        redactString: (value) => value,
+        isEnabled: () => enabled,
+      }),
+    );
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = recall.connections(undefined, binding, authority());
+    try {
+      const switched: (() => boolean)[] = [];
+      const first = await ask(relay, "Which formatter does this repository use?", true, switched);
+      expect(first.structuredContent).toMatchObject({ outcome: "succeeded", memoryCount: 1 });
+      expect(switched.map((check) => check())).toEqual([true]);
+      enabled = false;
+      expect(switched.map((check) => check())).toEqual([false]);
+      enabled = true;
+      const forgotten: (() => boolean)[] = [];
+      await ask(relay, "Which formatter does this repository use?", true, forgotten);
+      expect(forgotten.map((check) => check())).toEqual([true]);
+      vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, 1_700_000_000_001);
+      expect(forgotten.map((check) => check())).toEqual([false]);
+      // An answer that carries no memory has nothing to hold back.
+      const none: (() => boolean)[] = [];
+      await ask(relay, "Which formatter does this repository use?", true, none);
+      expect(none).toEqual([]);
     } finally {
       await recall.close();
     }

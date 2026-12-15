@@ -344,6 +344,7 @@ it("hands the response-sent signal of a relayed request to the managed call", as
   const relay = createMcpCredentialRelay();
   const generation = new AbortController();
   let seen: ((listener: (sent: boolean) => void) => void) | undefined;
+  let seenBeforeSend: ((check: () => boolean) => void) | undefined;
   const bindings = bindNativeMcpRelays({
     servers: [credentialed("synthetic", "KEIKO_MCP_SECRET_SYNTHETIC")],
     mode: "autonomous-delivery",
@@ -357,6 +358,7 @@ it("hands the response-sent signal of a relayed request to the managed call", as
         generation: () => generation.signal,
         serve: (_name, _request, context): Promise<Response> => {
           seen = context.onResponseSettled;
+          seenBeforeSend = context.onBeforeSend;
           return Promise.resolve(new Response("{}"));
         },
       },
@@ -370,6 +372,7 @@ it("hands the response-sent signal of a relayed request to the managed call", as
   const onResponseSettled = (listener: (sent: boolean) => void): void => {
     listener(true);
   };
+  const onBeforeSend = (): void => undefined;
   await bound?.target.upstream?.(bound.target.url, {
     method: "POST",
     headers: {},
@@ -377,8 +380,11 @@ it("hands the response-sent signal of a relayed request to the managed call", as
     signal: new AbortController().signal,
     correlationId: "settle-run",
     onResponseSettled,
+    onBeforeSend,
   });
   expect(seen).toBe(onResponseSettled);
+  // The final-send hold reaches the managed call too, so a recall can hold its answer to it.
+  expect(seenBeforeSend).toBe(onBeforeSend);
   seen?.((sent) => told.push(sent));
   expect(told).toEqual([true]);
 });
