@@ -350,10 +350,11 @@ function useJournalVaultChanges(
                 capture.memoryId === undefined || !change.ids.includes(capture.memoryId),
             ),
           }));
-        } else if (change.kind === "edited" || change.kind === "changed-elsewhere") {
-          // Another tab names nothing: every memory excerpt waits for the reload.
+        } else if (change.kind !== "updated") {
+          // Another tab, or a local invalidation such as the Memory switch, names nothing: the new
+          // vault view is unknown, so every memory excerpt waits for the reload (#4698 review).
           const touched = (memoryId: string): boolean =>
-            change.kind === "changed-elsewhere" || change.ids.includes(memoryId);
+            change.kind !== "edited" || change.ids.includes(memoryId);
           setState((current) => ({
             ...current,
             rows: current.rows.map((row) =>
