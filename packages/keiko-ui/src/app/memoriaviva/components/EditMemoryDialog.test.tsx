@@ -335,12 +335,12 @@ describe("EditMemoryDialog — interaction", () => {
     });
   });
 
-  it("closes an unchanged form without writing a new revision", async () => {
+  it("masks the opened text and saves nothing while it is not vouched for, keeping what was typed (#4698)", async () => {
     const record = makeRecord();
     const save = vi.fn().mockResolvedValue({ memory: record });
     const onSave = vi.fn();
     const user = userEvent.setup();
-    render(
+    const { rerender } = render(
       <EditMemoryDialog
         record={record}
         correctMemoryImpl={save}
@@ -348,9 +348,98 @@ describe("EditMemoryDialog — interaction", () => {
         onClose={vi.fn()}
       />,
     );
+    const field = screen.getByRole("textbox", { name: "What Keiko knows" });
+    expect(field).toHaveValue(record.body);
+    rerender(
+      <EditMemoryDialog
+        record={record}
+        textHidden
+        correctMemoryImpl={save}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("readonly");
+    expect(screen.queryByDisplayValue(record.body)).not.toBeInTheDocument();
+    const saveButton = screen.getByRole("button", { name: /^save$/i });
+    expect(saveButton).toBeDisabled();
+    await user.click(saveButton);
+    expect(save).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+    rerender(
+      <EditMemoryDialog
+        record={record}
+        correctMemoryImpl={save}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.clear(field);
+    await user.type(field, "My own new wording");
+    rerender(
+      <EditMemoryDialog
+        record={record}
+        textHidden
+        correctMemoryImpl={save}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+    // What the person typed is their own and stays.
+    expect(field).toHaveValue("My own new wording");
+    expect(saveButton).toBeDisabled();
+  });
+
+  it.each([
+    [true, "Loading memory..."],
+    [false, "Memory content is unavailable"],
+  ] as const)(
+    "masks the tags and says why the text is hidden (reading: %s) (#4698)",
+    async (reading, placeholder) => {
+      const record = makeRecord({ tags: ["private-project"] });
+      const user = userEvent.setup();
+      render(
+        <EditMemoryDialog
+          record={record}
+          textHidden
+          textReading={reading}
+          onSave={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole("textbox", { name: "What Keiko knows" })).toHaveAttribute(
+        "placeholder",
+        placeholder,
+      );
+      await user.click(screen.getByText("Tags and sensitivity"));
+      const tags = await screen.findByRole("textbox", { name: "Tags" });
+      expect(tags).toHaveValue("");
+      expect(tags).toHaveAttribute("readonly");
+      expect(screen.getByRole("combobox", { name: "Sensitivity" })).toBeDisabled();
+      expect(screen.queryByDisplayValue(/private-project/u)).not.toBeInTheDocument();
+    },
+  );
+
+  it("closes an unchanged form without writing a new revision", async () => {
+    const record = makeRecord();
+    const save = vi.fn().mockResolvedValue({ memory: record });
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <EditMemoryDialog
+        record={record}
+        correctMemoryImpl={save}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /^save$/i }));
     expect(save).not.toHaveBeenCalled();
-    expect(onSave).toHaveBeenCalledExactlyOnceWith(record);
+    // A true no-op publishes no record as newer than what the view holds (#4698 review).
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("retains the draft when the server detects a newer edit before a view notification arrives", async () => {

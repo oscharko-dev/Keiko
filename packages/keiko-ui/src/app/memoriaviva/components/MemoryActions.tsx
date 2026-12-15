@@ -34,7 +34,10 @@ interface MemoryActionsProps {
   readonly onRecordChange: (
     updated: MemoryRecord | null,
     liveCodingSessionKeeps?: LiveCodingSessionMemoryHold,
+    startedEpoch?: number,
   ) => void;
+  /** The view's invalidation count; a write hands back the count it started under (#4698 review). */
+  readonly viewEpoch?: () => number;
   readonly pinImpl?: typeof pinMemory;
   readonly unpinImpl?: typeof unpinMemory;
   readonly deleteImpl?: typeof deleteMemory;
@@ -72,6 +75,16 @@ function PinToggleButton({
       {t(pinned ? "memoria.actions.unpin" : "memoria.actions.pin")}
     </button>
   );
+}
+
+// A written record, with the invalidation count its write started under when the view counts them.
+function publishChange(
+  onRecordChange: MemoryActionsProps["onRecordChange"],
+  updated: MemoryRecord,
+  startedEpoch: number | undefined,
+): void {
+  if (startedEpoch === undefined) onRecordChange(updated);
+  else onRecordChange(updated, undefined, startedEpoch);
 }
 
 function useMemoryActionRunner(
@@ -112,6 +125,7 @@ export function MemoryActions({
   contentPending = false,
   textHidden = false,
   onRecordChange,
+  viewEpoch,
   pinImpl = pinMemory,
   unpinImpl = unpinMemory,
   deleteImpl = deleteMemory,
@@ -134,14 +148,16 @@ export function MemoryActions({
   }, [deleteImpl, id, onRecordChange, record.updatedAt, run]);
   const handlePin = useCallback((): void => {
     run("pin", async () => {
-      onRecordChange((await pinImpl(id)).memory);
+      const startedEpoch = viewEpoch?.();
+      publishChange(onRecordChange, (await pinImpl(id)).memory, startedEpoch);
     });
-  }, [id, onRecordChange, pinImpl, run]);
+  }, [id, onRecordChange, pinImpl, run, viewEpoch]);
   const handleUnpin = useCallback((): void => {
     run("unpin", async () => {
-      onRecordChange((await unpinImpl(id)).memory);
+      const startedEpoch = viewEpoch?.();
+      publishChange(onRecordChange, (await unpinImpl(id)).memory, startedEpoch);
     });
-  }, [id, onRecordChange, run, unpinImpl]);
+  }, [id, onRecordChange, run, unpinImpl, viewEpoch]);
 
   return (
     <fieldset
@@ -190,9 +206,12 @@ export function MemoryActions({
       {showCorrect ? (
         <EditMemoryDialog
           record={record}
-          onSave={(updated) => {
+          textHidden={textHidden}
+          textReading={contentPending}
+          viewEpoch={viewEpoch}
+          onSave={(updated, startedEpoch) => {
             setShowCorrect(false);
-            onRecordChange(updated);
+            publishChange(onRecordChange, updated, startedEpoch);
           }}
           onClose={() => {
             setShowCorrect(false);
