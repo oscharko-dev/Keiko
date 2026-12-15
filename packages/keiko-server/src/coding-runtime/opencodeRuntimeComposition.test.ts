@@ -28,6 +28,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { once } from "node:events";
+import { createServer } from "node:http";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
 import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
@@ -820,6 +822,7 @@ interface StartBridgeControl {
   readonly childSessions?: readonly Record<string, unknown>[];
   readonly workspaceRoot?: string;
   readonly gatewayUrl?: string;
+  readonly runtimeOrigin?: string;
   readonly signal?: AbortSignal;
   readonly sessionLocation?: {
     readonly created?: "wrong" | "missing";
@@ -836,6 +839,10 @@ interface StartBridgeControl {
   readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
   readonly onSpawn?: (() => void) | undefined;
   readonly onRuntime?: (runtime: OpenCodeRuntimeComposition) => void;
+  readonly observeRuntimeRequest?: (
+    url: URL | RequestInfo,
+    init: RequestInit | undefined,
+  ) => Promise<void>;
   /** Called when the runtime's process tree is first told to end. */
   readonly onTreeSignal?: (() => void) | undefined;
   readonly stdinLifetime?: {
@@ -1327,9 +1334,10 @@ function fixtureStartupLine(
   control: StartBridgeControl | undefined,
 ): string {
   control?.stdinLifetime?.launches.push(request);
+  const origin = control?.runtimeOrigin ?? "http://127.0.0.1:43123";
   return control?.stdinLifetime === undefined
-    ? "server listening on http://127.0.0.1:43123\n"
-    : '{"url":"http://127.0.0.1:43123"}\n';
+    ? `server listening on ${origin}\n`
+    : `${JSON.stringify({ url: origin })}\n`;
 }
 
 function fixtureShutdownTimeout(control: StartBridgeControl | undefined): number {
@@ -1549,6 +1557,96 @@ function expectedFixtureStart(
   runId: string,
 ): Readonly<Record<string, unknown>> {
   return control?.expectedStart ?? { ok: true, runId, status: "ready" };
+}
+
+function fixtureRuntimeFetch(
+  fetch: typeof globalThis.fetch,
+  control: StartBridgeControl | undefined,
+): typeof globalThis.fetch {
+  const observe = control?.observeRuntimeRequest;
+  if (observe === undefined) return fetch;
+  return async (url, init): Promise<Response> => {
+    await observe(url, init);
+    return fetch(url, init);
+  };
+}
+
+const STARTUP_SOCKET_PATHS = new Set([
+  "/api/info",
+  "/openapi.json",
+  "/api/plugin",
+  "/api/session",
+  "/api/event",
+  "/api/session/ses_tool/prompt",
+]);
+
+interface StartupSocketReceipt {
+  readonly method: string | undefined;
+  readonly path: string | undefined;
+  readonly socket: number;
+  readonly connection: string | undefined;
+  readonly authenticated: boolean;
+}
+
+async function observeStartupSockets(): Promise<{
+  readonly origin: string;
+  readonly requests: readonly StartupSocketReceipt[];
+  readonly observe: NonNullable<StartBridgeControl["observeRuntimeRequest"]>;
+  readonly close: () => Promise<void>;
+}> {
+  const requests: StartupSocketReceipt[] = [];
+  const sockets = new WeakMap<object, number>();
+  const server = createServer((request, response) => {
+    const socket = sockets.get(request.socket) ?? requests.length + 1;
+    sockets.set(request.socket, socket);
+    requests.push({
+      method: request.method,
+      path: request.url,
+      socket,
+      connection: request.headers.connection,
+      authenticated: request.headers.authorization !== undefined,
+    });
+    request.resume();
+    response.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("Missing fixture address");
+  return {
+    origin: `http://127.0.0.1:${String(address.port)}`,
+    requests,
+    async observe(url, init): Promise<void> {
+      if (!STARTUP_SOCKET_PATHS.has(requestPath(url))) return;
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.redirect).toBe("manual");
+      const response = await globalThis.fetch(url, init);
+      await response.arrayBuffer();
+    },
+    close(): Promise<void> {
+      server.closeAllConnections();
+      return new Promise((resolve) =>
+        server.close(() => {
+          resolve();
+        }),
+      );
+    },
+  };
+}
+
+function expectIndependentStartupSockets(requests: readonly StartupSocketReceipt[]): void {
+  expect(requests.map(({ method, path, authenticated }) => [method, path, authenticated])).toEqual([
+    ["GET", "/api/info", true],
+    ["GET", "/api/info", false],
+    ["GET", "/openapi.json", true],
+    ["GET", "/api/plugin", true],
+    ["POST", "/api/session", true],
+    ["GET", "/api/session?limit=100", true],
+    ["GET", "/api/event", true],
+    ["POST", "/api/session/ses_tool/prompt", true],
+  ]);
+  expect(new Set(requests.map(({ socket }) => socket)).size).toBe(requests.length);
+  expect(requests.every(({ connection }) => connection === "close")).toBe(true);
 }
 
 async function startBridgeFixture(
@@ -1870,7 +1968,7 @@ async function startBridgeFixture(
     ...optionalSpawnGuard(control),
     ...optionalSessionContinuity(control),
     gatewayReadiness: fixtureGatewayReadiness(control),
-    fetch,
+    fetch: fixtureRuntimeFetch(fetch, control),
     supervisor,
     ...fixtureRuntimeControls(control),
   });
@@ -3637,6 +3735,74 @@ describe("private OpenCode run control", () => {
     function mcpEntry(name: string, status: string): Readonly<Record<string, unknown>> {
       return { name, status: { status } };
     }
+
+    function mappedPluginEntries(launch: RuntimeSupervisorLaunchRequest | undefined): unknown[] {
+      return [
+        ...fixturePlugins(launch),
+        {
+          id: "keiko.governed-tools",
+          source: {
+            type: "local",
+            path: join(launch?.env.OPENCODE_CONFIG_DIR ?? "", "plugins", "keiko_governed_tools.ts"),
+          },
+          features: { server: true },
+          state: { status: "active" },
+        },
+      ];
+    }
+
+    it("uses separate HTTP connections through mapped MCP startup and creates one session", async () => {
+      const observed = await observeStartupSockets();
+      try {
+        const fixture = await startBridgeFixture(facade, undefined, {
+          readToolProfile: () => "direct",
+          mappedMcp: true,
+          bindMappedMcpTools: vi.fn(),
+          runtimeOrigin: observed.origin,
+          observeRuntimeRequest: observed.observe,
+          pluginEntries: mappedPluginEntries,
+          runControl: {
+            promptBodies: [],
+            abortSessions: [],
+            statusResponses: [{}, {}],
+            mcpStatus: () => [mcpEntry("docs", "connected")],
+          },
+          mcpServers: () => [DOCS_SERVER],
+          mcpRelay: {
+            relay: createMcpCredentialRelay(),
+            origin: "http://127.0.0.1:1984",
+            secrets: {},
+            managed: {
+              generation: () => new AbortController().signal,
+              serve: () => Promise.reject(new Error("synthetic transport offline")),
+            },
+          },
+        });
+        try {
+          expectIndependentStartupSockets(observed.requests);
+          const startupRequests = observed.requests.length;
+          await expect(
+            fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "check workspace"),
+          ).resolves.toBe(true);
+          expect(observed.requests.slice(startupRequests)).toContainEqual(
+            expect.objectContaining({
+              method: "POST",
+              path: "/api/session/ses_tool/prompt",
+              connection: "keep-alive",
+            }),
+          );
+          expect(
+            observed.requests.filter(
+              ({ method, path }) => method === "POST" && path === "/api/session",
+            ),
+          ).toHaveLength(1);
+        } finally {
+          await fixture.stop();
+        }
+      } finally {
+        await observed.close();
+      }
+    });
     function readinessLines(
       activityLog: ReturnType<typeof createBufferedServerLogSink>,
     ): readonly Readonly<Record<string, unknown>>[] {
@@ -3660,22 +3826,7 @@ describe("private OpenCode run control", () => {
         readToolProfile: () => "direct",
         mappedMcp: true,
         bindMappedMcpTools: names,
-        pluginEntries: (launch) => [
-          ...fixturePlugins(launch),
-          {
-            id: "keiko.governed-tools",
-            source: {
-              type: "local",
-              path: join(
-                launch?.env.OPENCODE_CONFIG_DIR ?? "",
-                "plugins",
-                "keiko_governed_tools.ts",
-              ),
-            },
-            features: { server: true },
-            state: { status: "active" },
-          },
-        ],
+        pluginEntries: mappedPluginEntries,
         runControl: {
           promptBodies: [],
           abortSessions: [],
@@ -3721,22 +3872,7 @@ describe("private OpenCode run control", () => {
         mappedMcp: true,
         challengeRegistry: readiness,
         onGatewayChallenge,
-        pluginEntries: (launch) => [
-          ...fixturePlugins(launch),
-          {
-            id: "keiko.governed-tools",
-            source: {
-              type: "local",
-              path: join(
-                launch?.env.OPENCODE_CONFIG_DIR ?? "",
-                "plugins",
-                "keiko_governed_tools.ts",
-              ),
-            },
-            features: { server: true },
-            state: { status: "active" },
-          },
-        ],
+        pluginEntries: mappedPluginEntries,
         runControl: {
           promptBodies: [],
           abortSessions: [],

@@ -3428,12 +3428,17 @@ function nativeExitEvidence(
   };
 }
 
+interface OpenCodeHandshakeTransport {
+  readonly endpoint: string;
+  readonly client: OpenCodeV2HttpClient;
+  readonly fetch: typeof globalThis.fetch;
+}
+
 function createHandshakeRuntimeAdapter(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
   run: PreparedRun,
-  client: OpenCodeV2HttpClient,
-  endpoint: string,
+  transport: OpenCodeHandshakeTransport,
   request: OpenCodeLifecycleHandshakeRequest,
 ): OpenCodeRuntimeAdapter {
   return createOpenCodeRuntimeAdapter({
@@ -3442,13 +3447,13 @@ function createHandshakeRuntimeAdapter(
     contextGeometry: input.contextGeometry,
     ...(input.activityLog === undefined ? {} : { activityLog: input.activityLog }),
     ...(input.diagnostics === undefined ? {} : { diagnostics: input.diagnostics }),
-    readiness: readinessV2Ports(input, bridge, run, client, endpoint, request),
+    readiness: readinessV2Ports(input, bridge, run, transport, request),
     governedSink: input.governedEventSink,
     ...adapterSafeActivitySink(input, run),
     control: {
       status: createNativeTreeStatusPort({
         runId: run.runId,
-        client,
+        client: transport.client,
         tree: (sessionId) => nativeSessionTree(run, sessionId),
         activityLog: input.activityLog,
         onActiveSubagents: subagentCountSink(input),
@@ -3521,6 +3526,23 @@ async function seedHandshakenMcpCredentials(
   );
 }
 
+/**
+ * Keeps Windows mapped readiness off idle private HTTP connections. Session creation stays
+ * single-shot.
+ */
+function mappedStartupFetch(
+  fetch: typeof globalThis.fetch,
+  run: PreparedRun,
+): typeof globalThis.fetch {
+  if (run.mappedMcp !== true) return fetch;
+  return (url, init): Promise<Response> => {
+    if (run.client !== undefined) return fetch(url, init);
+    const headers = new Headers(init?.headers);
+    headers.set("connection", "close");
+    return fetch(url, { ...init, headers });
+  };
+}
+
 async function handshake(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
@@ -3538,13 +3560,15 @@ async function handshake(
       await request.startupOutput.nextLine(request.signal),
     );
     if (endpoint === undefined) return { ok: false, reason: "endpoint-invalid" };
+    const startupFetch = mappedStartupFetch(input.fetch, run);
     const client = createOpenCodeV2HttpClient({
       endpoint,
       password: run.password,
-      fetch: input.fetch,
+      fetch: startupFetch,
       timeoutMs: request.timeoutMs,
     });
-    adapter = createHandshakeRuntimeAdapter(input, bridge, run, client, endpoint, request);
+    const transport = { endpoint, client, fetch: startupFetch };
+    adapter = createHandshakeRuntimeAdapter(input, bridge, run, transport, request);
     const result = await adapter.start();
     if (!result.ok) {
       await closeOnce(adapter, () => {
@@ -3617,10 +3641,10 @@ function readinessV2Ports(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
   run: PreparedRun,
-  client: OpenCodeV2HttpClient,
-  endpoint: string,
+  transport: OpenCodeHandshakeTransport,
   request: OpenCodeLifecycleHandshakeRequest,
 ): Parameters<typeof createOpenCodeRuntimeAdapter>[0]["readiness"] {
+  const { client, endpoint, fetch: startupFetch } = transport;
   let fixedSessionId: string | undefined;
   const reportTruncation = truncationReporter(input.diagnostics, run.runId);
   let sessionCreation: Promise<string> | undefined;
@@ -3665,7 +3689,7 @@ function readinessV2Ports(
     ): Promise<{ readonly status: number; readonly version?: string }> =>
       authorization === "basic"
         ? authenticatedV2Health(client)
-        : unauthenticatedV2Health(input.fetch, endpoint, request.signal),
+        : unauthenticatedV2Health(startupFetch, endpoint, request.signal),
     openApiDigest: async (): Promise<string> =>
       projectOpenCodeV2ProtocolSurface(await client.document()).digest,
     ...(input.toolProfile === "native" || run.mappedMcp === true
