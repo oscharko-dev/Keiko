@@ -5936,7 +5936,7 @@ export class CodingRuntimeOrchestrator {
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
     attachment: CodingRuntimeIssueAttachment | undefined,
     admission: PendingStartAdmission | undefined,
-  ): Promise<CodingRuntimeOrchestratorResult> {
+  ): Promise<CodingRuntimeStartResult> {
     // Shutdown began while the launch resolved: `shutdown` saw no run then, so this one releases
     // what its launch minted instead of starting a runtime nobody would stop.
     if (this.shutdownBegan()) return this.failMintedStart(runId);
@@ -6871,7 +6871,7 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
     signal: AbortSignal,
-  ): Promise<CodingRuntimeOrchestratorResult | undefined> {
+  ): Promise<CodingRuntimeStartResult | undefined> {
     const startupAuthority = this.startAuthority;
     if (startupAuthority?.isCurrent() === false)
       return this.failMintedStart(runId, "authority-resolution-failed");
@@ -6907,13 +6907,24 @@ export class CodingRuntimeOrchestrator {
   private settleManagerStartRefusal(
     runId: string,
     result: Extract<Awaited<ReturnType<CodingRuntimeManager["start"]>>, { ok: false }>,
-  ): CodingRuntimeOrchestratorResult {
+  ): CodingRuntimeStartResult {
     if (result.failureCode === "start-aborted" && result.callerCancelledBeforeNativeStart === true)
       return this.transitionActive("cancelled");
     recordRuntimeStartFailure(this.deps.diagnostics, runId, result.failureCode);
-    return result.failureCode === "runtime-reap-unproven"
-      ? this.transitionActive("recovery-required", "recovery-required")
-      : this.transitionActive("failed", classifyManagerStartFailure(result.failureCode));
+    if (result.failureCode === "runtime-reap-unproven")
+      return this.transitionActive("recovery-required", "recovery-required");
+    const settled = this.transitionActive(
+      "failed",
+      classifyManagerStartFailure(result.failureCode),
+    );
+    if (
+      result.failureCode === "mcp-server-unavailable" &&
+      settled.ok &&
+      settled.snapshot.state === "failed"
+    ) {
+      return { ok: false, failureCode: result.failureCode, runId };
+    }
+    return settled;
   }
 
   private async interruptedStartResult(

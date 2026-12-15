@@ -4369,6 +4369,33 @@ describe("CodingRuntimeOrchestrator", () => {
     },
   );
 
+  it("reports selected MCP startup failure and keeps its settled run", async () => {
+    const captured = captureDiagnostics();
+    const f = fixture(undefined, undefined, [], captured.diagnostics);
+    f.manager.start.mockResolvedValueOnce({
+      ok: false,
+      retryable: false,
+      failureCode: "mcp-server-unavailable",
+    });
+
+    await expect(f.orchestrator.start({ ...start, mcpServers: ["docs"] })).resolves.toEqual({
+      ok: false,
+      failureCode: "mcp-server-unavailable",
+      runId: "run-1",
+    });
+    expect(f.orchestrator.getSnapshot("run-1")).toMatchObject({
+      state: "failed",
+      failureCode: "runtime-failed",
+    });
+    expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+    expect(captured.records).toContainEqual(
+      expect.objectContaining({
+        operation: "coding-runtime.start",
+        code: "stage=start:reason=mcp-server-unavailable",
+      }),
+    );
+  });
+
   // #3565 Observation 17: a model the gateway does not admit reached the customer as
   // `authority-resolution-failed` (403) and the log named no cause. The start now answers with
   // `model-unavailable` and the diagnostic carries the sidecar's closed reason.

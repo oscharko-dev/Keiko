@@ -334,8 +334,8 @@ export type CodingRuntimeOrchestratorResult =
     };
 
 /**
- * What a start answers: a start refused before any run exists may also answer a start-only refusal
- * (#4068), which no other operation and no run snapshot ever carries.
+ * The Start response can carry a start-only refusal, including when a failed attempt keeps its
+ * terminal run row. Runtime snapshots and other operations use run failure codes.
  */
 export type CodingRuntimeStartResult =
   | Extract<CodingRuntimeOrchestratorResult, { readonly ok: true }>
