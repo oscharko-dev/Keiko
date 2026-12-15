@@ -12,6 +12,7 @@ import type {
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import { I18nProvider } from "@/lib/i18n";
 import type { WorkspaceManifestView } from "../../hooks/useWorkspaceManifest";
+import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { fetchProjects } from "../../../../../lib/api";
 import { MultiRootFilesWidget } from "./MultiRootFilesWidget";
 
@@ -46,7 +47,7 @@ vi.mock("./FilesWidget", () => ({
     onOpenFile,
   }: {
     readonly root: string;
-    readonly onOpenFile: (root: string, path: string) => void;
+    readonly onOpenFile: (root: string, path: string) => OpenEditorFileResult | void;
   }) => (
     <div role="tree" aria-label={`Files ${root}`}>
       {root === "/repo-a" ? null : (
@@ -54,7 +55,10 @@ vi.mock("./FilesWidget", () => ({
           type="button"
           role="treeitem"
           aria-selected="false"
-          onClick={() => onOpenFile(root, "src/app.ts")}
+          onClick={(event) => {
+            const result = onOpenFile(root, "src/app.ts");
+            event.currentTarget.dataset.opened = String(result?.ok);
+          }}
         >
           Open {root}
         </button>
@@ -116,7 +120,10 @@ describe("MultiRootFilesWidget", () => {
   it("renders every root, trust state, and root-management action", async () => {
     const current = manifest();
     const view = workspace(current);
-    const onOpenFile = vi.fn();
+    const onOpenFile = vi
+      .fn()
+      .mockReturnValueOnce({ ok: false, message: "workspace full" })
+      .mockReturnValueOnce({ ok: true, windowId: "editor-1" });
     const user = userEvent.setup();
     render(
       <I18nProvider>
@@ -143,8 +150,16 @@ describe("MultiRootFilesWidget", () => {
     expect(view.reorderRoots).toHaveBeenCalledWith("root-b", ["root-b", "root-a"]);
     await user.click(screen.getByRole("button", { name: "Remove root: Repo B" }));
     expect(view.removeRoot).toHaveBeenCalledWith("root-b", "root-b");
-    await user.click(screen.getByRole("treeitem", { name: "Open /repo-b" }));
+    vi.mocked(view.focusRoot).mockClear();
+    const openFile = screen.getByRole("treeitem", { name: "Open /repo-b" });
+    await user.click(openFile);
+    expect(openFile).toHaveAttribute("data-opened", "false");
+    expect(view.focusRoot).not.toHaveBeenCalled();
+
+    await user.click(openFile);
     expect(onOpenFile).toHaveBeenCalledWith("/repo-b", "src/app.ts");
+    expect(openFile).toHaveAttribute("data-opened", "true");
+    expect(view.focusRoot).toHaveBeenCalledExactlyOnceWith("root-b");
   });
 
   it("starts every root toggle's and action's accessible name with its visible text", async () => {

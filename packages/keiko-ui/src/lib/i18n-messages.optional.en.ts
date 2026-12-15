@@ -926,6 +926,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "filePreview.refreshStatus.reloaded": "Reloaded",
   "filePreview.refreshStatus.failed": "Refresh failed",
   "filePreview.openInEditor": "Open in editor",
+  "filePreview.editorOpenRefused": "The Editor could not open this file.",
   "filePreview.closePreview": "Close preview",
   "filePreview.loadingState": "Loading preview…",
   "filePreview.retry": "Retry",

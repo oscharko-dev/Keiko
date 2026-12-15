@@ -19,6 +19,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
+import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
 import { FileIcon } from "../shared/projectTree";
 import { highlightLines, langOf, type Token } from "./shared/syntaxHighlight";
@@ -42,7 +43,7 @@ interface FilePreviewProps {
   readonly revealLineEnd?: number | undefined;
   readonly revealRequestId?: string | undefined;
   readonly parentCorrelationId?: string | undefined;
-  readonly onOpenInEditor?: ((root: string, path: string) => void) | undefined;
+  readonly onOpenInEditor?: ((root: string, path: string) => OpenEditorFileResult) | undefined;
   /**
    * `panel` fills the surface it is placed in (the Editor's source preview); `viewer` opens the
    * standard centred viewer above the whole workspace (the Files window).
@@ -941,6 +942,7 @@ export function FilePreview({
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshStatus, setRefreshStatus] = useState<PreviewRefreshStatus>("idle");
   const [copyStatus, setCopyStatus] = useState<CopyStatusKind | null>(null);
+  const [editorOpenRefused, setEditorOpenRefused] = useState(false);
   const backRef = useRef<HTMLButtonElement | null>(null);
   const loadTargetRef = useRef<{ readonly root: string; readonly path: string } | null>(null);
 
@@ -972,6 +974,7 @@ export function FilePreview({
     setError(null);
     setRefreshStatus(isManualRefresh ? "refreshing" : "idle");
     if (!isManualRefresh) setPreview(null);
+    if (targetChanged) setEditorOpenRefused(false);
 
     const correlationId = newClientCorrelationId();
     const settle = startFilesNavigationEvidence(
@@ -1079,6 +1082,11 @@ export function FilePreview({
         </output>
       ) : null}
       <PreviewFailure error={error} onRetry={refreshPreview} t={t} />
+      {editorOpenRefused && activePreview !== null ? (
+        <p className="fpv-state fpv-error" role="alert">
+          {t("filePreview.editorOpenRefused")}
+        </p>
+      ) : null}
 
       <PreviewKindContent
         preview={activePreview}
@@ -1112,7 +1120,15 @@ export function FilePreview({
     onRefresh: refreshPreview,
     onOpenInEditor: canOpenInEditor
       ? (): void => {
-          onOpenInEditor?.(root, path);
+          const result = onOpenInEditor?.(root, path);
+          const refused = result?.ok === false;
+          setEditorOpenRefused(refused);
+          if (refused) {
+            reportClientDiagnostic("Files preview Editor handoff refused.", {
+              correlationId: newClientCorrelationId(),
+              errorKind: "unavailable",
+            });
+          }
         }
       : undefined,
     onClose,

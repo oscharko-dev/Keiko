@@ -1009,10 +1009,9 @@ describe("workspace widget renderer registry", () => {
     });
     expect(screen.queryByRole("button", { name: "Change root" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open file" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("editor", {
+    expect(ctx.openEditorFile).toHaveBeenCalledWith({
       root: "/repo",
-      file: "src/app.ts",
-      openFiles: ["src/app.ts"],
+      path: "src/app.ts",
     });
     fireEvent.click(screen.getByRole("button", { name: "Open Git" }));
     // #4103 F2: the Files hand-off is explicit, so the Git window connects a never-connected folder.

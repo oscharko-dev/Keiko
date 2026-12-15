@@ -40,6 +40,7 @@ import type {
 import { isExpandableDirectory } from "../../../../../lib/types";
 
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
+import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { FileIcon } from "../shared/projectTree";
@@ -83,14 +84,13 @@ const EditIcon = Icons.edit;
 const CopyIcon = Icons.copy;
 const TrashIcon = Icons.trash;
 
-interface FilesWidgetProps {
+interface FilesWidgetBaseProps {
   readonly presentation?: "directory" | "project";
   readonly openingRoot?: boolean;
   readonly root?: string;
   readonly resolvedRoot?: string | undefined;
   readonly activeFilePath?: string | undefined;
   readonly initialDirectoryPath?: string | undefined;
-  readonly openFilesDirectly?: boolean | undefined;
   readonly watchActive?: boolean | undefined;
   readonly onActiveFileChange?: (
     path: string | null,
@@ -101,7 +101,6 @@ interface FilesWidgetProps {
   // persists it into cfg.root so the new root survives reload (widgets/index.tsx). When omitted,
   // the root bar is hidden (the widget is then locked to its configured/fallback root).
   readonly onRootChange?: (root: string) => void;
-  readonly onOpenFile?: ((root: string, path: string) => void) | undefined;
   readonly onOpenGitDelivery?: ((root: string) => void) | undefined;
   // Notified after a successful create/rename/delete so the host can re-home open editor tabs (rename)
   // or close them (delete). Omitted in read-only contexts; its presence does not gate the affordances.
@@ -113,6 +112,18 @@ interface FilesWidgetProps {
   // owns buffers for this root, which reads as "nothing to veto".
   readonly onBeforeEntryMutation?: ((path: string) => Promise<boolean>) | undefined;
 }
+
+type FilesWidgetProps = FilesWidgetBaseProps &
+  (
+    | {
+        readonly openFilesDirectly: true;
+        readonly onOpenFile?: ((root: string, path: string) => void) | undefined;
+      }
+    | {
+        readonly openFilesDirectly?: false | undefined;
+        readonly onOpenFile?: ((root: string, path: string) => OpenEditorFileResult) | undefined;
+      }
+  );
 
 export interface FilesMutationEvent {
   readonly op: "create" | "rename" | "delete";
@@ -895,7 +906,7 @@ export function FilesWidget({
   openingRoot = false,
   activeFilePath,
   initialDirectoryPath,
-  openFilesDirectly = false,
+  openFilesDirectly,
   watchActive = true,
   onActiveFileChange,
   onRootChange,
@@ -2472,13 +2483,13 @@ export function FilesWidget({
         variant="viewer"
         root={effectiveRoot}
         path={selectedPath}
-        // The file moves on to the Editor: the viewer steps aside and the Editor reports the file.
         onOpenInEditor={
-          onOpenFile === undefined
+          openFilesDirectly === true || onOpenFile === undefined
             ? undefined
-            : (root, path): void => {
-                setSelectedPath(null);
-                onOpenFile(root, path);
+            : (root, path): OpenEditorFileResult => {
+                const result = onOpenFile(root, path);
+                if (result.ok) setSelectedPath(null);
+                return result;
               }
         }
         // The viewer hands the focus back to the file row that opened it.

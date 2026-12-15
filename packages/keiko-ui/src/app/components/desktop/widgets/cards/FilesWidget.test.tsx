@@ -1302,16 +1302,44 @@ describe("FilesWidget", () => {
       maxBytes: 1_000_000,
     });
 
-    const onOpenFile = vi.fn();
+    const onOpenFile = vi
+      .fn()
+      .mockReturnValueOnce({ ok: false, message: "private refusal details" })
+      .mockReturnValueOnce({ ok: true, windowId: "editor-1" });
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
     render(<FilesWidget root="/repo space" onOpenFile={onOpenFile} />);
 
     await userEvent.click(await screen.findByRole("treeitem", { name: /package\.json/i }));
-    await screen.findByText('"keiko"');
-    await userEvent.click(screen.getByRole("button", { name: "Open in editor" }));
+    try {
+      await screen.findByText('"keiko"');
+      const viewer = screen.getByRole("dialog", { name: "package.json" });
+      const openAction = within(viewer).getByRole("button", { name: "Open in editor" });
+      const region = within(viewer).getByRole("region", { name: "File preview: package.json" });
+      region.scrollTop = 90;
 
-    expect(onOpenFile).toHaveBeenCalledWith("/repo space", "package.json");
-    // The viewer steps aside for the Editor instead of covering it.
-    expect(screen.queryByRole("dialog", { name: "package.json" })).toBeNull();
+      await userEvent.click(openAction);
+
+      expect(onOpenFile).toHaveBeenCalledWith("/repo space", "package.json");
+      expect(viewer).toBeInTheDocument();
+      expect(openAction).toHaveFocus();
+      expect(region.scrollTop).toBe(90);
+      expect(within(viewer).getByRole("alert")).toHaveTextContent(
+        "The Editor could not open this file.",
+      );
+      expect(writer).toHaveBeenCalledWith(
+        "Files preview Editor handoff refused.",
+        expect.objectContaining({ correlationId: expect.any(String), errorKind: "unavailable" }),
+      );
+      expect(JSON.stringify(writer.mock.calls)).not.toContain("private refusal details");
+
+      await userEvent.click(openAction);
+
+      expect(onOpenFile).toHaveBeenCalledTimes(2);
+      expect(viewer).not.toBeInTheDocument();
+    } finally {
+      resetClientDiagnosticWriter();
+    }
   });
 
   it("opens a file directly when embedded in the editor workspace", async () => {

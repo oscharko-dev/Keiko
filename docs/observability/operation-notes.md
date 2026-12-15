@@ -645,6 +645,9 @@ A Files Git diff read uses the same correlation for its BFF request and any
 `request-superseded` scope decision. Closing the viewer, changing its folder, opening another
 file or diff, or unmounting revokes the read's ownership and aborts its request. Its settlement
 then records the supersession without paths, diff contents, or error text.
+When the workspace refuses a Files preview's Editor handoff, the preview stays open and reports
+an unavailable client diagnostic under its own correlation. The event carries the digest of
+`Files preview Editor handoff refused.` without a root, a path, or the workspace's refusal text.
 Explicitly forgetting a failed Files edge releases only its own failed admission hold;
 pending work and independent source holds remain protected.
 An unchanged privacy-elided Files edge may restore its local representation from the same

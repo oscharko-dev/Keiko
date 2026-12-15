@@ -2126,9 +2126,11 @@ export function FilesWindowSessionHost({
         : { activeDirectoryPath: activeDirectoryPath ?? undefined }),
     });
   };
-  const onOpenFile = (fileRoot: string, path: string): void => {
+  const onOpenFile = (
+    fileRoot: string,
+    path: string,
+  ): ReturnType<WindowRenderContext["openEditorFile"]> =>
     ctx.openEditorFile({ root: fileRoot, path });
-  };
   const onOpenGitDelivery = (projectRoot: string): void => {
     // An explicit hand-off: the Git window connects this folder if it was never connected (#4103).
     ctx.openWindow("governedGit", { projectPath: projectRoot, connectRepository: true });
@@ -2173,16 +2175,7 @@ export function FilesWindowSessionHost({
         {...(root === undefined || str(cfg, "rootBinding") === "coding-repository"
           ? { onRootChange }
           : {})}
-        onOpenFile={(fileRoot: string, path: string) =>
-          ctx.openWindow("editor", {
-            root: fileRoot,
-            file: path,
-            openFiles: [path],
-            ...(str(cfg, "rootBinding") === "coding-repository"
-              ? { rootBinding: "coding-repository" }
-              : {}),
-          })
-        }
+        onOpenFile={onOpenFile}
         onOpenGitDelivery={onOpenGitDelivery}
       />
     </>
