@@ -290,6 +290,52 @@ describe("a failed command's row", () => {
     expect(row(container, 0)).not.toHaveTextContent("no longer");
   });
 
+  // #4698 review: an earlier run's row of a continued task read its text under the shown run, and
+  // took that run's text when the call id recurred.
+  it("reads an earlier run's shed command under that run, even when the call id recurs", async () => {
+    detailRequest.mockImplementation(({ runId, callId }) =>
+      Promise.resolve({
+        schemaVersion: "1",
+        detail: {
+          schemaVersion: "1",
+          runId,
+          callId,
+          command: { text: `npm run ${runId}`, truncated: false },
+        },
+      }),
+    );
+    const omitted = shell("call-1", "succeeded", { exitCode: 0, detailOmitted: true });
+    const container = render(
+      <I18nProvider>
+        <Timeline
+          active={false}
+          events={[]}
+          activity={{
+            status: "ended",
+            feed: {
+              ...feedOf([{ ...omitted, occurredAt: "2026-07-19T12:05:00.000Z" }]),
+              runId: "run-2",
+            },
+            earlierFeeds: [feedOf([{ ...omitted, occurredAt: "2026-07-19T12:00:00.000Z" }])],
+            errorCode: null,
+            retry: vi.fn(),
+          }}
+          questions={IDLE_QUESTIONS}
+        />
+      </I18nProvider>,
+    ).container;
+    await waitFor(() => {
+      expect(row(container, 0).querySelector("summary")).toHaveTextContent("$ npm run run-1");
+    });
+    expect(row(container, 1).querySelector("summary")).toHaveTextContent("$ npm run run-2");
+    expect(detailRequest.mock.calls.map(([call]) => call)).toEqual(
+      expect.arrayContaining([
+        { runId: "run-1", callId: "call-1" },
+        { runId: "run-2", callId: "call-1" },
+      ]),
+    );
+  });
+
   it("says a shed command is gone, and offers a retry when reading it failed", async () => {
     detailRequest.mockResolvedValueOnce({ schemaVersion: "1", detail: null });
     detailRequest.mockRejectedValueOnce(new Error("offline"));

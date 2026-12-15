@@ -41,6 +41,7 @@ import type {
   CodingWorkbenchAnswers,
 } from "@/lib/useCodingWorkbenchAnswers";
 import {
+  toolDetailKey,
   useCodingWorkbenchToolDetails,
   type CodingWorkbenchToolDetails,
   type CodingWorkbenchToolDetailState,
@@ -187,8 +188,11 @@ type TimelineItem =
       readonly occurredAt: string;
       readonly order: number;
       readonly tool: CodingSafeActivityTool;
-      /** The run whose feed carried the call; a proposal reference is unique within one run only. */
-      readonly runId?: string;
+      /**
+       * The run whose feed carried the call; a call id and a proposal reference are unique within
+       * one run only.
+       */
+      readonly runId: string;
       readonly count: number;
       /**
        * A Git step the server answered as prepared and waiting for approval, after which the run
@@ -265,9 +269,10 @@ const HeldForTrustContext = createContext(false);
 
 // #4586: the texts of calls whose rows the feed shed, read per call when a row is shown.
 interface ToolDetailsView {
+  /** Keyed by `toolDetailKey(runId, callId)`: each row reads under the run that made its call. */
   readonly details: CodingWorkbenchToolDetails;
-  readonly read: (callId: string, version?: string) => void;
-  readonly retry: (callId: string) => void;
+  readonly read: (runId: string, callId: string, version?: string) => void;
+  readonly retry: (runId: string, callId: string) => void;
 }
 const NO_TOOL_DETAILS: ToolDetailsView = {
   details: new Map(),
@@ -307,14 +312,18 @@ interface ShownTool {
 
 // A row whose texts the feed shed asks for them once it is shown and then reads as if it carried
 // them, so a long run never loses the command it ran or what it printed.
-function useShownTool(feedTool: CodingSafeActivityTool): ShownTool {
+// A shed call's texts are read under the run that made the call: a continued task shows earlier
+// runs' rows, and a call id is unique within one run only (#4698 review).
+function useShownTool(feedTool: CodingSafeActivityTool, runId: string): ShownTool {
   const { details, read } = useContext(ToolDetailsContext);
   const omitted = feedTool.presentation?.detailOmitted === true;
   // A call shed while it ran holds other texts once it settled: its state is the read's version.
   useEffect(() => {
-    if (omitted) read(feedTool.callId, feedTool.state);
-  }, [omitted, read, feedTool.callId, feedTool.state]);
-  const state = omitted ? (details.get(feedTool.callId) ?? READING) : undefined;
+    if (omitted) read(runId, feedTool.callId, feedTool.state);
+  }, [omitted, read, runId, feedTool.callId, feedTool.state]);
+  const state = omitted
+    ? (details.get(toolDetailKey(runId, feedTool.callId)) ?? READING)
+    : undefined;
   return useMemo(
     () => ({
       tool: state?.status === "read" ? withToolDetail(feedTool, state.detail) : feedTool,
@@ -2150,7 +2159,7 @@ function useToolRowState({
   measure,
 }: ToolRowProps): ToolRowState {
   const rowRef = useRowMeasurement(item.id, measureRow, hasMeasured, measure && !grouped);
-  const shown = useShownTool(item.tool);
+  const shown = useShownTool(item.tool, item.runId);
   const shownState = useShownToolState(shown.tool, item.superseded === true);
   return { ...shown, rowRef, shownState, origin: toolFailureOrigin(shown.tool) };
 }
@@ -2255,7 +2264,14 @@ function CommandRow(props: ToolRowProps): ReactNode {
           <CommandMeta tool={tool} state={shownState} origin={origin} t={t} />
           <DisclosureChevron />
         </summary>
-        <CommandBody tool={tool} detail={detail} origin={origin} state={shownState} t={t} />
+        <CommandBody
+          tool={tool}
+          runId={props.item.runId}
+          detail={detail}
+          origin={origin}
+          state={shownState}
+          t={t}
+        />
       </details>
     </ToolRowItem>
   );
@@ -2382,12 +2398,14 @@ function CommandRunFacts({ tool, state, t }: CommandRunFactsProps): ReactNode {
 // and its output. A shed command that cannot be read says so and offers a retry.
 function CommandBody({
   tool,
+  runId,
   detail,
   origin,
   state,
   t,
 }: {
   readonly tool: CodingSafeActivityTool;
+  readonly runId: string;
   readonly detail: CodingWorkbenchToolDetailState | undefined;
   readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
   readonly state: ShownToolState;
@@ -2396,7 +2414,7 @@ function CommandBody({
   return (
     <div className={styles.cmpCmdBody}>
       <CommandWhy tool={tool} origin={origin} state={state} t={t} />
-      <CommandDetailStatus tool={tool} detail={detail} t={t} />
+      <CommandDetailStatus tool={tool} runId={runId} detail={detail} t={t} />
       {detail === undefined || detail.status === "read" ? (
         <>
           <CommandError text={tool.presentation?.errorText} t={t} />
@@ -2443,10 +2461,12 @@ function CommandWhy({ tool, origin, state, t }: CommandFactsProps): ReactNode {
 
 function CommandDetailStatus({
   tool,
+  runId,
   detail,
   t,
 }: {
   readonly tool: CodingSafeActivityTool;
+  readonly runId: string;
   readonly detail: CodingWorkbenchToolDetailState | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
@@ -2464,7 +2484,7 @@ function CommandDetailStatus({
         type="button"
         className={styles.cmpCmdRetry}
         onClick={() => {
-          retry(tool.callId);
+          retry(runId, tool.callId);
         }}
       >
         {t("codingWorkbench.activity.commandRow.retry")}
