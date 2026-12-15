@@ -19165,7 +19165,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["retain", "resume", "fork", "prune"],
+        values: ["retain", "resume", "fork", "prune", "notice"],
       },
       outcome: {
         type: "string",

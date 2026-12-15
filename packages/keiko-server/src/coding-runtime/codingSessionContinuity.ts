@@ -215,6 +215,8 @@ export interface CodingSessionContinuityInput {
   /** Where a bound fresh session's notice is kept: the run's own snapshot row. */
   readonly recordFreshSession?:
     ((runId: string, reason: CodingWorkbenchFreshSessionReason) => void) | undefined;
+  /** Where a notice that could not be recorded is reported. */
+  readonly activityLog?: ServerLogSink | undefined;
 }
 
 /** Only one run is live at a time; the bound keeps a run that never launched from accumulating. */
@@ -255,13 +257,34 @@ export function createCodingSessionContinuity(
     outcome: (runId): ContinuityOutcome | undefined => outcomes.get(runId),
     freshSessionBound: (runId): void => {
       const notice = freshSessionNotice(outcomes.get(runId));
-      if (notice !== undefined) input.recordFreshSession?.(runId, notice);
+      if (notice !== undefined) recordNotice(input, runId, notice);
     },
     forget: (runId): void => {
       intents.delete(runId);
       outcomes.delete(runId);
     },
   };
+}
+
+/**
+ * The notice is bookkeeping about a session that already exists: a record that cannot be written is
+ * one `failed` line, and the run continues without the notice instead of failing its readiness.
+ */
+function recordNotice(
+  input: CodingSessionContinuityInput,
+  runId: string,
+  notice: CodingWorkbenchFreshSessionReason,
+): void {
+  try {
+    input.recordFreshSession?.(runId, notice);
+  } catch (error) {
+    recordSessionContinuity(input.activityLog, {
+      runId,
+      action: "notice",
+      outcome: "failed",
+      error,
+    });
+  }
 }
 
 /**
@@ -313,6 +336,7 @@ export function createStateCodingSessionContinuity(
     store,
     taskOfRun: (runId) => input.history?.forRun(runId)?.id,
     recordFreshSession: input.recordFreshSession,
+    activityLog: input.activityLog,
   });
 }
 
@@ -357,7 +381,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["retain", "resume", "fork", "prune"],
+      values: ["retain", "resume", "fork", "prune", "notice"],
     },
     outcome: {
       type: "string",
@@ -471,7 +495,8 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
 
 export interface SessionContinuityRecord {
   readonly runId: string;
-  readonly action: "retain" | "resume" | "fork" | "prune";
+  /** `notice`: recording a bound fresh session's notice with its run. */
+  readonly action: "retain" | "resume" | "fork" | "prune" | "notice";
   readonly outcome:
     "retained" | "resumed" | "forked" | "pruned" | "fresh" | "skipped" | "refused" | "failed";
   readonly reason?: ContinuityReason;

@@ -138,6 +138,33 @@ describe("the notice of a fresh session", () => {
     expect(recorded).toEqual([["run-fresh", "runtime-changed"]]);
   });
 
+  // #4698 lab audit: the session exists, so a notice that cannot be written never fails the run.
+  it("reports a notice that cannot be recorded as one failed line and never throws", () => {
+    const activityLog = createBufferedServerLogSink();
+    const service = createCodingSessionContinuity({
+      taskOfRun: () => undefined,
+      recordFreshSession: () => {
+        throw new Error("SQLITE_BUSY: database is locked");
+      },
+      activityLog,
+    });
+    service.settle("run-fresh", { kind: "fresh", reason: "version-changed" });
+
+    expect(() => {
+      service.freshSessionBound("run-fresh");
+    }).not.toThrow();
+
+    expect(activityLog.events).toMatchObject([
+      {
+        op: "coding-runtime.session-continuity",
+        level: "warn",
+        errorKind: "internal",
+        extra: { runId: "run-fresh", action: "notice", outcome: "failed" },
+      },
+    ]);
+    expect(JSON.stringify(activityLog.events)).not.toContain("database is locked");
+  });
+
   it("says nothing when the configuration chose the fresh session", () => {
     expect(freshSessionNotice({ kind: "fresh", reason: "disabled" })).toBeUndefined();
     expect(freshSessionNotice({ kind: "fresh", reason: "not-native-profile" })).toBeUndefined();

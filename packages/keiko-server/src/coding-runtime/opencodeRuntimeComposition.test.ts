@@ -13557,6 +13557,9 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       /** False leaves every session route to the fixture's own, as for a run that continues nothing. */
       serveSessions?: boolean;
       listFails?: boolean;
+      /** The run's row cannot take the fresh-session notice (a locked or failing store). */
+      noticeFails?: boolean;
+      activityLog?: ReturnType<typeof createBufferedServerLogSink>;
     } = {},
   ): { readonly continuity: FixtureContinuity; readonly calls: StoreCalls } {
     const calls: StoreCalls = {
@@ -13606,7 +13609,11 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     const service = createCodingSessionContinuity({
       store,
       taskOfRun: (runId) => (runId === FIXTURE_RUN_ID ? TASK : undefined),
-      recordFreshSession: (runId, reason) => calls.freshRecorded.push([runId, reason]),
+      recordFreshSession: (runId, reason) => {
+        if (options.noticeFails === true) throw new Error("SQLITE_BUSY: database is locked");
+        calls.freshRecorded.push([runId, reason]);
+      },
+      activityLog: options.activityLog,
     });
     return {
       calls,
@@ -13786,6 +13793,36 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
           taskDigest: retainedSessionKey(TASK),
           sourceTaskDigest: retainedSessionKey("task-source"),
         },
+      ]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698 lab audit: the notice is bookkeeping about a session that exists; it never fails the run.
+  it("starts the fresh session even when its notice cannot be recorded, and records that once", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const sessionCreateCalls: string[] = [];
+    const world = continuedWorld({
+      checkout: { ok: false, reason: "version-changed", removed: true },
+      serveSessions: false,
+      noticeFails: true,
+      activityLog,
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      activityLog,
+      sessionCreateCalls,
+    });
+    try {
+      expect(sessionCreateCalls).toEqual(["ses_tool"]);
+      expect(world.calls.freshRecorded).toEqual([]);
+      expect(continuityLines(activityLog)).toMatchObject([
+        { action: "resume", outcome: "refused", reason: "version-changed" },
+        { action: "notice", outcome: "failed", level: "warn" },
       ]);
     } finally {
       await fixture.stop();
