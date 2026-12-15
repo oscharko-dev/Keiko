@@ -845,6 +845,49 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
   });
   // #4698 review: a parent may render the change frames later (it waits for its store); the
   // hand-off still happens on that render instead of a frame that came before it.
+  // #4698 review: a row switched off that stays leaves the hand-off pending; focus the person puts
+  // anywhere else, in another section or outside the menu, is never pulled back to it.
+  it.each(["another section", "outside the menu"] as const)(
+    "leaves focus the person moved to %s where it is after a row that stays",
+    async (where) => {
+      const user = userEvent.setup();
+      let selected = ["capsule:specs"];
+      const pods = [
+        { id: "capsule:specs", name: "Product specs", ready: true },
+        { id: "capsule:notes", name: "Notes", ready: true },
+      ];
+      const onToggle = vi.fn((key: string, on: boolean) => {
+        selected = on ? [...selected, key] : selected.filter((entry) => entry !== key);
+      });
+      const view = (): ReactNode => (
+        <>
+          <ConnectorsMenu {...props({ knowledge: knowledgeMenu({ pods, selected, onToggle }) })} />
+          <button type="button">Outside</button>
+        </>
+      );
+      const { rerender } = render(view());
+      const panel = await openMenu(user);
+      const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+      const specs = within(section).getByRole("switch", { name: /Product specs/ });
+      specs.focus();
+      await user.keyboard(" ");
+      expect(onToggle).toHaveBeenCalled();
+      const elsewhere =
+        where === "outside the menu"
+          ? screen.getByRole("button", { name: "Outside" })
+          : within(panel)
+              .getAllByRole("switch")
+              .find((control) => !section.contains(control));
+      if (elsewhere === undefined) throw new Error("expected a control outside the section");
+      elsewhere.focus();
+      rerender(view());
+      rerender(view());
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(elsewhere).toHaveFocus();
+      expect(within(section).getByRole("switch", { name: /Product specs/ })).not.toHaveFocus();
+    },
+  );
+
   it("hands focus on when the cleared row leaves several frames after the switch", async () => {
     const user = userEvent.setup();
     let held = ["capsule:gone-one", "capsule:gone-two"];

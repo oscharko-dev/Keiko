@@ -18,11 +18,15 @@ export function useFocusFallback(): {
     undefined,
   );
   useLayoutEffect(() => {
-    const root = ref.current;
     const leave = pending.current;
-    if (root === null || leave === undefined) return;
-    const settled = settleFocus(root, leave.from, leave.index);
-    if (settled) pending.current = undefined;
+    if (leave === undefined) return;
+    const root = ref.current;
+    // A list that is gone has nothing to hand focus on to.
+    if (root === null || !root.isConnected) {
+      pending.current = undefined;
+      return;
+    }
+    if (settleFocus(root, leave.from, leave.index)) pending.current = undefined;
   });
   return {
     ref,
@@ -40,15 +44,16 @@ export function useFocusFallback(): {
 
 /**
  * Whether the hand-off is over. While the row is still an enabled, focused control the change has
- * not rendered yet and the hand-off waits. Once focus is elsewhere in the list, the person moved it
- * and nothing is touched; once the row is gone or disabled, focus moves to the control in its place.
+ * not rendered yet and the hand-off waits. Focus moves only when the change took it away: it fell
+ * to the page (the row left), or it is still on the row that is now disabled. Focus anywhere else
+ * was put there by the person, inside this list or outside it, and ends the hand-off untouched.
  */
 function settleFocus(root: HTMLElement, from: HTMLElement, index: number): boolean {
   const controls = enabledControls(root);
   const active = document.activeElement;
   if (active === from && controls.includes(from)) return false;
-  if (active !== from && controls.includes(active as HTMLElement)) return true;
-  controls[Math.min(index, controls.length - 1)]?.focus();
+  const takenAway = active === null || active === document.body || active === from;
+  if (takenAway) controls[Math.min(index, controls.length - 1)]?.focus();
   return true;
 }
 
