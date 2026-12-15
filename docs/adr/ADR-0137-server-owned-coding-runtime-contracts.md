@@ -3095,7 +3095,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   reasoning continuation keeps the pass-through (its discarded attempt would leave continuation state
   behind). `coding-sidecar.gateway.outcome` records `textualToolCallRecovery` (`retried-native`,
   `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries` (counts and
-  closed words only, never the markup) on a turn that needed it.
+  closed words only, never the markup) on a turn that needed it. Every allowed attempt runs under
+  the same route, so the turn's route backstop and its tool catalog offer are sized once, by
+  `codingSidecarGatewayTurnDeadlineMs`, to a full per-attempt budget for each allowed attempt; a
+  first attempt that finishes near its own budget never leaves a correction without time.
 - **Native child sessions inherit the parent run.** A subagent's session is admitted only when its
   `parentID` chain, read from the runtime's own session list, reaches the run's session within
   eight steps inside the run's workspace (at most 64 cached children). Its asks take the parent's

@@ -1,4 +1,5 @@
 import { requiresReasoningContinuation } from "./coding-reasoning-continuation.js";
+import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import {
   foldDiscardedAttempt,
   LiveTextHold,
@@ -3815,6 +3816,22 @@ export function codingSidecarGatewayRequestDeadlineMs(
   );
 }
 
+/**
+ * The ONE budget of a sidecar model turn (#4698 review): textual recovery may ask again up to
+ * `TEXTUAL_TOOL_CALL_MAX_RETRIES` times under the same route, so the turn's backstop and its tool
+ * catalog offer cover every allowed attempt at its own full budget
+ * (`codingSidecarGatewayRequestDeadlineMs`), never one attempt shared by all. The run's own end
+ * still ends the turn at once, as a stop.
+ */
+export function codingSidecarGatewayTurnDeadlineMs(
+  config: GatewayConfig,
+  modelId: string,
+  maxOutputTokens?: number,
+): number {
+  const attemptMs = codingSidecarGatewayRequestDeadlineMs(config, modelId, maxOutputTokens);
+  return Math.min(MAX_TIMER_DELAY_MS, attemptMs * (1 + TEXTUAL_TOOL_CALL_MAX_RETRIES));
+}
+
 function gatewayRequestCancellation(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -3832,7 +3849,7 @@ function gatewayRequestCancellation(
   };
   ctx.req.once("aborted", abortClient);
   ctx.res.once("close", abortClient);
-  const deadlineMs = codingSidecarGatewayRequestDeadlineMs(config, modelId, maxOutputTokens);
+  const deadlineMs = codingSidecarGatewayTurnDeadlineMs(config, modelId, maxOutputTokens);
   const routeDeadline = pausableRouteDeadline(deadlineMs);
   const deadline = routeDeadline.signal;
   const transport = sidecarSseTransport(ctx, deps);
@@ -6934,7 +6951,7 @@ function executeBudgetedGatewayChat(
         ? undefined
         : resolveToolCatalogHandlerCoverage(deps, authentication.runId, ctx.correlationId),
     offerLifetimeMs: opencodeGatewayOfferLifetimeMs(
-      codingSidecarGatewayRequestDeadlineMs(
+      codingSidecarGatewayTurnDeadlineMs(
         binding.config,
         profile.modelAlias,
         profile.maxOutputTokens,

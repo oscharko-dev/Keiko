@@ -83,6 +83,7 @@ import {
   admitCodingRunModel,
   awaitCodingRunModelReadiness,
   codingSidecarGatewayRequestDeadlineMs,
+  codingSidecarGatewayTurnDeadlineMs,
   createOpenCodeGatewayReadinessRegistry,
   handleCodingSidecarGatewayChatCompletions,
   handleCodingSidecarGatewayProfile,
@@ -124,6 +125,7 @@ import { createInMemoryUiStore } from "./store/index.js";
 import { STREAMING, type RouteContext, type RouteResult } from "./routes.js";
 import { resetGatewayInstanceCacheForTests } from "./gateway-instance-cache.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
+import { TEXTUAL_TOOL_CALL_MAX_RETRIES } from "./coding-textual-tool-call.js";
 import {
   CODING_SIDECAR_IMAGE_REJECTION_MESSAGES,
   CODING_SIDECAR_MAX_IMAGE_PARTS,
@@ -850,9 +852,9 @@ describe("coding-sidecar gateway", () => {
       const projected = sink.events.find((event) => event.op === "gateway.tool-catalog.projected");
       expect(projected).toBeDefined();
       const remaining = projected?.extra?.offerRemainingMs;
-      // The offer must still be bindable past the route's own deadline for the model by the
+      // The offer must still be bindable past the route's own turn deadline for the model by the
       // settlement grace, minus the milliseconds between mint and projection.
-      const deadline = codingSidecarGatewayRequestDeadlineMs(
+      const deadline = codingSidecarGatewayTurnDeadlineMs(
         configValue(provider(), capability()),
         provider().modelId,
       );
@@ -3443,6 +3445,22 @@ describe("coding-sidecar gateway", () => {
     expect(providerRequestBudgetMs(vast)).toBe(MAX_TIMER_DELAY_MS);
   });
 
+  // #4698 review: textual recovery asks again under the same route, so the turn's backstop and its
+  // offer cover every allowed attempt at its own full budget, inside what a timer can hold.
+  it("gives a turn's backstop and offer a full budget for every allowed recovery attempt", () => {
+    for (const value of [provider(), provider({ timeoutMs: 30_000, maxRetries: 0 })]) {
+      const config = configValue(value, capability());
+      const attemptMs = codingSidecarGatewayRequestDeadlineMs(config, value.modelId, 32_768);
+      const turnMs = codingSidecarGatewayTurnDeadlineMs(config, value.modelId, 32_768);
+      expect(turnMs).toBe(attemptMs * (1 + TEXTUAL_TOOL_CALL_MAX_RETRIES));
+      expect(opencodeGatewayOfferLifetimeMs(turnMs)).toBeGreaterThan(turnMs);
+    }
+    const vast = provider({ maxRetries: 1_000_000 });
+    expect(codingSidecarGatewayTurnDeadlineMs(configValue(vast, capability()), vast.modelId)).toBe(
+      MAX_TIMER_DELAY_MS,
+    );
+  });
+
   it("bounds an unconfigured model before it can enter the Workbench provider path", () => {
     const unconfigured = configValue(provider(), capability());
     expect(codingSidecarGatewayRequestDeadlineMs(unconfigured, "unconfigured-model")).toBe(31_000);
@@ -3593,7 +3611,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineConfig = configValue(deadlineProvider, capability());
     // The route arms its deadline behind the streamed read's output allowance for the turn's
     // admitted output tokens (the capability's declared limit here), so the mock derives it alike.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,
@@ -3660,7 +3678,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineProvider = provider({ timeoutMs: 10, maxRetries: 0 });
     const deadlineConfig = configValue(deadlineProvider, capability());
     // Derived with the turn's admitted output tokens, exactly as the route arms its deadline.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,
@@ -4275,7 +4293,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineConfig = configValue(deadlineProvider, capability());
     // The route arms its deadline behind the streamed read's output allowance for the turn's
     // admitted output tokens (the capability's declared limit here), so the mock derives it alike.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,
@@ -4350,7 +4368,7 @@ describe("coding-sidecar gateway", () => {
     const deadlineProvider = provider({ timeoutMs: 10, maxRetries: 0 });
     const deadlineConfig = configValue(deadlineProvider, capability());
     // Derived with the turn's admitted output tokens, exactly as the route arms its deadline.
-    const routeDeadlineMs = codingSidecarGatewayRequestDeadlineMs(
+    const routeDeadlineMs = codingSidecarGatewayTurnDeadlineMs(
       deadlineConfig,
       deadlineProvider.modelId,
       capability().maxOutputTokens,
