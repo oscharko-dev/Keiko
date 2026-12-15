@@ -1,7 +1,4 @@
-import {
-  REQUIRED_COUNT_FIELD,
-  REQUIRED_OPAQUE_ID_FIELD,
-} from "../activity-log-field-shapes.js";
+import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
@@ -3416,12 +3413,18 @@ export class CodingRuntimeOrchestrator {
   ): Promise<CodingRuntimeOrchestratorResult> {
     const admitted = resumeAdmission(this.current(), runId, input);
     if (admitted === undefined) return this.fail("invalid-intent");
-    return this.resumeAdmitted(admitted);
+    // Keep parked calls held until the revalidated authority and run revision agree.
+    const keep = this.deps.manager.keepPauseHold?.(runId);
+    try {
+      return await this.resumeAdmitted(admitted);
+    } finally {
+      keep?.release();
+    }
   }
 
   // A follow-up sent to a paused run resumes it before the replacement task is dispatched (called
-  // by the operation coordinator inside the same serial section, so it never re-enters
-  // `serial`). The runtime admits tool calls only while running; a replacement dispatched into
+  // by the operation coordinator inside the same serial section with the pause hold already
+  // acquired). The runtime admits tool calls only while running; a replacement dispatched into
   // the pause failed its first call `state-not-admissible` and that failure ended the run (Coding
   // Workbench run 16, 2026-09-10). A pause held for an operator decision keeps its one exit — the
   // decision — exactly as `resumeAdmission` refuses the operator's Resume for it.
@@ -3446,18 +3449,32 @@ export class CodingRuntimeOrchestrator {
       this.dropActiveApproval(runId);
       return this.stopExpiredPausedRuntime(admitted.current);
     }
+    return this.resumeWhileHeld(admitted, approval);
+  }
+
+  private async resumeWhileHeld(
+    admitted: ResumeAdmission,
+    approval: ApprovalChallenge | undefined,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const { runId } = admitted.current;
     const effectiveMode = admitted.requestedMode;
+    const resumeFailure = this.resumeManager(runId, effectiveMode);
+    if (resumeFailure !== undefined) return this.stopAfterResumeFailure(resumeFailure);
     this.activeEffectiveMode = effectiveMode;
     const nextState = approval === undefined ? "running" : "awaiting-approval";
     // The mode the run is allowed from now on is durable in the same step that accepts the Resume,
     // so a Retry or scheduled wake after a restart never starts broader (#4698 lab audit).
-    const transitioned = this.transitionAllowing(admitted.current, nextState, effectiveMode);
+    let transitioned: CodingRuntimeOrchestratorResult;
+    try {
+      transitioned = this.transitionAllowing(admitted.current, nextState, effectiveMode);
+    } catch (error) {
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "resume-failed", error);
+      return this.stopAfterResumeFailure("runtime-failed");
+    }
     if (!transitioned.ok || transitioned.snapshot.state !== nextState) {
       await this.containPausedRuntime(runId);
       return transitioned;
     }
-    const resumeFailure = await this.resumeManagerAfterTransition(runId, effectiveMode);
-    if (resumeFailure !== undefined) return resumeFailure;
     this.activeEffectiveMode = effectiveModeAfterResume(transitioned, effectiveMode);
     if (approval !== undefined) {
       recordRuntimeApprovalWaiting(
@@ -3472,22 +3489,22 @@ export class CodingRuntimeOrchestrator {
     return transitioned;
   }
 
-  private async resumeManagerAfterTransition(
+  private resumeManager(
     runId: string,
     effectiveMode: CodingWorkbenchMode,
-  ): Promise<CodingRuntimeOrchestratorResult | undefined> {
+  ): CodingWorkbenchRuntimeFailureCode | undefined {
     let resumed: ReturnType<CodingRuntimeManager["resume"]>;
     try {
       resumed = this.deps.manager.resume(runId, effectiveMode);
     } catch (error) {
       recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "resume-failed", error);
-      return this.stopAfterResumeFailure(runtimePauseFailureCode("authority-resolution-failed"));
+      return "authority-resolution-failed";
     }
     if (!resumed.ok) {
-      return this.stopAfterResumeFailure(runtimePauseFailureCode(resumed.failureCode));
+      return runtimePauseFailureCode(resumed.failureCode);
     }
     if (resumed.effectiveMode !== undefined && resumed.effectiveMode !== effectiveMode) {
-      return this.stopAfterResumeFailure("authority-resolution-failed");
+      return "authority-resolution-failed";
     }
     return undefined;
   }

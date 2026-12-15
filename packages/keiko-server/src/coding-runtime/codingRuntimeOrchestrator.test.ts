@@ -7807,6 +7807,9 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
 
   it("propagates pause and resume to the manager admission gate", async () => {
     const f = await runningFixture();
+    const release = vi.fn();
+    const keepPauseHold = vi.fn(() => ({ release, endPredecessor: vi.fn() }));
+    Object.assign(f.manager, { keepPauseHold });
     const paused = await f.orchestrator.pause("run-1", { requestId: "run-1" });
     expect(successfulSnapshot(paused).state).toBe("paused");
     expect(f.manager.pause).toHaveBeenCalledWith("run-1");
@@ -7815,9 +7818,9 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
     expect(successfulSnapshot(resumed).state).toBe("running");
     expect(f.manager.resume).toHaveBeenCalledWith("run-1", "supervised-coding");
-    expect(f.eventHub.publish.mock.invocationCallOrder[0]).toBeLessThan(
-      f.manager.resume.mock.invocationCallOrder[0] ?? 0,
-    );
+    expect(keepPauseHold).toHaveBeenCalledBefore(f.manager.resume);
+    expect(f.manager.resume).toHaveBeenCalledBefore(f.eventHub.publish);
+    expect(f.eventHub.publish).toHaveBeenCalledBefore(release);
   });
 
   it("settles a turn that completes while the run is paused as succeeded, not recovery-required", async () => {
@@ -7888,33 +7891,48 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
 
   it("stops the paused manager when the durable resumed state cannot be published", async () => {
     const f = await runningFixture();
+    const release = vi.fn();
+    const keepPauseHold = vi.fn(() => ({ release, endPredecessor: vi.fn() }));
+    Object.assign(f.manager, { keepPauseHold });
     await f.orchestrator.pause("run-1", { requestId: "run-1" });
     f.eventHub.publish.mockReturnValueOnce({ ok: false });
 
     const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
 
     expect(successfulSnapshot(resumed).state).toBe("recovery-required");
-    expect(f.manager.resume).not.toHaveBeenCalled();
     expect(f.manager.stop).toHaveBeenCalledWith("run-1", "failed");
+    expect(keepPauseHold).toHaveBeenCalledBefore(f.manager.resume);
+    expect(f.manager.stop).toHaveBeenCalledBefore(release);
   });
 
-  it("stops and terminalizes when the manager rejects an already published resume", async () => {
-    const f = await runningFixture();
-    await f.orchestrator.pause("run-1", { requestId: "run-1" });
-    f.manager.resume.mockReturnValue({
-      ok: false,
-      failureCode: "authority-resolution-failed",
-      retryable: false,
-    });
+  it.each(["supervised-coding", "governed-assist"] as const)(
+    "settles an authority refusal before publishing a %s resume",
+    async (requestedMode) => {
+      const f = await runningFixture();
+      await f.orchestrator.pause("run-1", { requestId: "run-1" });
+      f.eventHub.publish.mockClear();
+      f.manager.resume.mockReturnValue({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+        retryable: false,
+      });
 
-    const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1" });
+      const resumed = await f.orchestrator.resume("run-1", { requestId: "run-1", requestedMode });
 
-    expect(successfulSnapshot(resumed)).toMatchObject({
-      state: "failed",
-      failureCode: "authority-resolution-failed",
-    });
-    expect(f.manager.stop).toHaveBeenCalledWith("run-1", "failed");
-  });
+      expect(successfulSnapshot(resumed)).toMatchObject({
+        state: "failed",
+        failureCode: "authority-resolution-failed",
+      });
+      expect(f.manager.stop).toHaveBeenCalledWith("run-1", "failed");
+      expect(f.rows.get("run-1")?.allowedMode).toBe("supervised-coding");
+      expect(f.eventHub.publish).not.toHaveBeenCalledWith(
+        expect.objectContaining({ state: "running" }),
+      );
+      expect(f.eventHub.publish).not.toHaveBeenCalledWith(
+        expect.objectContaining({ state: "awaiting-approval" }),
+      );
+    },
+  );
 
   it("persists a narrower resumed mode so a later mode-less resume cannot request widening", async () => {
     const f = await runningFixture();
@@ -7939,6 +7957,32 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
       requestedMode: "supervised-coding",
       effectiveMode: "governed-assist",
     });
+  });
+
+  it("does not dispatch a replacement when its paused predecessor cannot resume", async () => {
+    const f = await runningFixture();
+    const paused = successfulSnapshot(await f.orchestrator.pause("run-1", { requestId: "run-1" }));
+    f.eventHub.publish.mockClear();
+    f.taskDispatcher.replace.mockClear();
+    f.manager.resume.mockReturnValue({
+      ok: false,
+      failureCode: "authority-resolution-failed",
+      retryable: false,
+    });
+
+    await expect(
+      f.orchestrator.submitFollowUp("run-1", {
+        requestId: "follow-up-refused-resume",
+        expectedRevision: paused.revision,
+        taskIntent: "continue the task",
+      }),
+    ).resolves.toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
+
+    expect(f.taskDispatcher.replace).not.toHaveBeenCalled();
+    expect(f.eventHub.publish).not.toHaveBeenCalledWith(
+      expect.objectContaining({ state: "running" }),
+    );
+    expect(f.orchestrator.status()).toMatchObject({ state: "failed" });
   });
 
   // #4698 lab audit: the narrower mode a Resume allowed is durable, so after a restart a Retry

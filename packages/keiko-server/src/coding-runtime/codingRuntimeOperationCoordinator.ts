@@ -457,9 +457,14 @@ export class CodingRuntimeOperationCoordinator {
   ): Promise<CodingRuntimeOrchestratorResult | undefined> {
     if (operation.current.state !== "paused") return undefined;
     const resumed = await this.deps.resumePaused(operation.current);
-    if (resumed.ok) return undefined;
+    if (
+      resumed.ok &&
+      (resumed.snapshot.state === "running" || resumed.snapshot.state === "awaiting-approval")
+    ) {
+      return undefined;
+    }
     operation.reservation.release();
-    return resumed;
+    return resumed.ok ? failure(resumed.snapshot.failureCode ?? "runtime-failed") : resumed;
   }
 
   // The contract owns the body (its exact keys, bounds, delivery and references); the run state and
