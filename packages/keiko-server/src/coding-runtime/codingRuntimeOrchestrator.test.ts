@@ -7823,6 +7823,27 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     expect(f.eventHub.publish).toHaveBeenCalledBefore(release);
   });
 
+  it.each(["pause", "resume"] as const)(
+    "rejects a stale %s request when the Workbench now owns another run",
+    async (operation) => {
+      const f = await runningFixture();
+      if (operation === "resume") await f.orchestrator.pause("run-1", { requestId: "run-1" });
+      f.manager.pause.mockClear();
+      f.manager.resume.mockClear();
+      f.eventHub.publish.mockClear();
+      const before = f.orchestrator.status();
+
+      expect(await f.orchestrator[operation]("prior-run", { requestId: "prior-run" })).toEqual({
+        ok: false,
+        failureCode: "invalid-intent",
+      });
+      expect(f.orchestrator.status()).toEqual(before);
+      expect(f.manager.pause).not.toHaveBeenCalled();
+      expect(f.manager.resume).not.toHaveBeenCalled();
+      expect(f.eventHub.publish).not.toHaveBeenCalled();
+    },
+  );
+
   it("settles a turn that completes while the run is paused as succeeded, not recovery-required", async () => {
     const f = fixture();
     let finish: ((outcome: "succeeded") => void) | undefined;

@@ -3385,7 +3385,7 @@ export class CodingRuntimeOrchestrator {
     return this.serialValue(() => {
       const current = this.current();
       const parsed = parseCodingWorkbenchRuntimeStopRequest(input);
-      if (!parsed.ok || parsed.value.requestId !== runId || current?.state !== "running") {
+      if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "running")) {
         return this.fail("invalid-intent");
       }
       const paused = this.deps.manager.pause(runId);
@@ -3414,7 +3414,7 @@ export class CodingRuntimeOrchestrator {
     const admitted = resumeAdmission(this.current(), runId, input);
     if (admitted === undefined) return this.fail("invalid-intent");
     // Keep parked calls held until the revalidated authority and run revision agree.
-    const keep = this.deps.manager.keepPauseHold?.(runId);
+    const keep = this.deps.manager.keepPauseHold?.(admitted.current.runId);
     try {
       return await this.resumeAdmitted(admitted);
     } finally {
@@ -7792,13 +7792,23 @@ function effectiveModeAfterResume(
     : undefined;
 }
 
+function matchesPauseControl(
+  current: CodingRuntimeSnapshot | undefined,
+  routeRunId: string,
+  requestRunId: string,
+  state: "running" | "paused",
+): current is CodingRuntimeSnapshot {
+  // The slot can change owners while the request body is being read.
+  return current?.runId === routeRunId && requestRunId === routeRunId && current.state === state;
+}
+
 function resumeAdmission(
   current: CodingRuntimeSnapshot | undefined,
   runId: string,
   input: unknown,
 ): ResumeAdmission | undefined {
   const parsed = parseCodingWorkbenchRuntimeResumeRequest(input);
-  if (!parsed.ok || parsed.value.requestId !== runId || current?.state !== "paused") {
+  if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "paused")) {
     return undefined;
   }
   // A run paused for a human decision has a governed tool waiting in place for that decision, and
