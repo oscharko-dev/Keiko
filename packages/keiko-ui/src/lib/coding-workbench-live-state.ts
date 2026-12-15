@@ -645,6 +645,17 @@ export function offeredCodingWorkbenchPromptInputs(
 }
 
 /**
+ * Whether the browser may offer Pods right now (#4698 review). Only the managed gateway runs
+ * OpenCode, and its readiness says whether that runtime serves Pods; a Codex subscription run has
+ * no Pod tools, and the server refuses a Pod for it. Null until readiness said.
+ */
+export function offeredCodingWorkbenchPodTools(
+  state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "podTools">,
+): boolean | null {
+  return state.runtimePreference === "managed-gateway" ? state.podTools : false;
+}
+
+/**
  * Whether the browser may offer `agent` right now: a built-in the server lists, or a custom primary
  * agent (#3903 AC1) where the server's profile runs OpenCode's own agents, the one that offers
  * `plan`. Which custom agents exist is the run's own listing; the server confirms the one chosen.

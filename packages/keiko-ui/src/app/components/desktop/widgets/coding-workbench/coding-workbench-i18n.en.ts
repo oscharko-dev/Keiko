@@ -1851,7 +1851,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedGitHubPodUnavailable":
     "Nothing was started ({code}). The selected GitHub Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
   "codingWorkbench.alert.startRefusedPodRuntime":
-    "Nothing was started ({code}). This computer's coding runtime cannot use Pods. Switch the Pods off for this task, then start again.",
+    "Nothing was started ({code}). This coding runtime cannot use Pods. Switch the Pods off for this task, then start again.",
   "codingWorkbench.alert.startRefusedRetryWidened":
     "Nothing was started ({code}). This Retry asks for a broader access mode than the interrupted run was last allowed. Retry in that mode or a narrower one, or start a new task.",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":

@@ -3276,7 +3276,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The Jira Pod is not ready right now. The grant stays stored and applies again once the Pod is ready; you can switch it off here.",
   "chat.connectors.pods": "Pods",
   "chat.connectors.podsUnsupported":
-    "Pods need OpenCode's own tools, which the coding runtime on this computer does not run.",
+    "Pods need OpenCode's own tools, which this coding runtime does not run.",
   "chat.connectors.noPods": "No Jira Pods yet",
   "chat.connectors.attention": "Check",
   "chat.connectors.access": "Access",

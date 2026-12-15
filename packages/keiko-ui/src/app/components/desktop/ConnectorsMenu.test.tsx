@@ -895,7 +895,7 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     const panel = await openMenu(user);
     expect(
       within(panel).getByText(
-        "Pods need OpenCode's own tools, which the coding runtime on this computer does not run.",
+        "Pods need OpenCode's own tools, which this coding runtime does not run.",
       ),
     ).toBeInTheDocument();
     expect(within(panel).getByRole("region", { name: "Pods" })).toBeInTheDocument();

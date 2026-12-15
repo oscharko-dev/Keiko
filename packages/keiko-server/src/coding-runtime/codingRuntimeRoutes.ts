@@ -763,8 +763,9 @@ function composedProfileReadiness(
     promptInputs: openCodePromptInputs(profile),
     // A mapped profile is never labeled native (#4068 W12).
     toolProfile: profile === "native" ? "native" : "mapped",
-    // The same rule the resolver binds Pods by (`runtimeServesPods`), so the picker never offers a
-    // Pod the start would refuse (#4698 review).
+    // The same rule the resolver binds Pods by (`runtimeServesPods`), for Keiko's sidecar, the
+    // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
+    // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", profile),
   };
 }

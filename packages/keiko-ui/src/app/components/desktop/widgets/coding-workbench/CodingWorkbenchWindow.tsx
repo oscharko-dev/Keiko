@@ -126,6 +126,7 @@ import { useAutonomyModePolicy } from "../../hooks/useAutonomyModePolicy";
 import {
   codingWorkbenchVisibleIdentity,
   offeredCodingWorkbenchAgents,
+  offeredCodingWorkbenchPodTools,
   offeredCodingWorkbenchPromptInputs,
   type CodingWorkbenchClientError,
   type CodingWorkbenchMutationKind,
@@ -2306,7 +2307,10 @@ function WorkbenchColumns(
   const composerHandle = useRef<ComposerHandle | null>(null);
   const addLineReference = useAddLineReference(taskIntent, onTaskIntentChange, composerHandle);
   const draftSettlement = useDraftSettlement(state.mutation);
-  const connectors = withPodTools(useCodingWorkbenchConnectors(), state.podTools);
+  const connectors = withPodTools(
+    useCodingWorkbenchConnectors(),
+    offeredCodingWorkbenchPodTools(state),
+  );
   const issueIntake = useCodingWorkbenchIssueIntake(
     repositoryRoot ?? "",
     `${activeWorkspace.activeBinding?.workspaceId ?? ""}:${history.conversationId ?? ""}`,

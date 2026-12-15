@@ -5,6 +5,7 @@ import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
 
 import type { McpServerChoice } from "../../useMcpServerChoices";
+import { offeredCodingWorkbenchPodTools } from "@/lib/coding-workbench-live-state";
 import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 
 const mocks = vi.hoisted(() => ({
@@ -423,5 +424,24 @@ describe("the runtime's Pod capability", () => {
       });
       expect(masked.menu.servers).toBe(result.current.menu.servers);
     }
+  });
+
+  // #4698 lab audit: a Codex subscription run has no Pod tools whatever the sidecar's readiness said.
+  it("sends no Pod for a Codex subscription run and restores the pick on the managed gateway", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
+    const offered = (runtimePreference: "managed-gateway" | "codex-subscription"): boolean | null =>
+      offeredCodingWorkbenchPodTools({ runtimePreference, podTools: true });
+
+    const codex = withPodTools(result.current, offered("codex-subscription"));
+    expect(codex.jiraPodId).toBeUndefined();
+    expect(codex.menu.podsUnsupported).toBe(true);
+
+    const managed = withPodTools(result.current, offered("managed-gateway"));
+    expect(managed.jiraPodId).toBe(READY_POD);
+    expect(managed.menu.podsUnsupported).toBeUndefined();
   });
 });

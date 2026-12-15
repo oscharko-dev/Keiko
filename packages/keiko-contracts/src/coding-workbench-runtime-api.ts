@@ -771,8 +771,8 @@ export interface CodingWorkbenchRuntimeReadiness {
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
   /**
-   * Whether the composed runtime serves Jira, GitHub and Knowledge Pods to a run (#4698 review): only
-   * OpenCode's native tools carry them. Absent or false reads as no Pods: the browser offers none and
+   * Whether the composed Keiko sidecar runtime serves Jira, GitHub and Knowledge Pods to a run
+   * (#4698 review): only OpenCode's native tools carry them, and a Codex subscription run never does. Absent or false reads as no Pods: the browser offers none and
    * the server refuses a selected Pod as `pod-runtime-unsupported`.
    */
   readonly podTools?: boolean | undefined;
