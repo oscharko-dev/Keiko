@@ -11,6 +11,8 @@ import type { Clock } from "./types.js";
 export interface GatewaySendGate {
   /** Whether no provider send may go out now. Read synchronously, right before each send. */
   readonly held: () => boolean;
+  /** Wake an admission already waiting on the provider when the caller begins a hold. */
+  readonly subscribeHeld?: ((wake: () => void) => () => void) | undefined;
   /** Resolves once sends may go out again; a rejection (the run ended while held) ends the call. */
   readonly released: (signal: AbortSignal | undefined) => Promise<void>;
 }
@@ -86,6 +88,14 @@ export class CallPause {
       now: (): number => this.base.now() - this.#pausedMs,
       sleep: (ms, signal): Promise<void> => this.base.sleep(ms, signal),
     };
+  }
+
+  held(): boolean {
+    return this.gate?.held() === true;
+  }
+
+  subscribeHeld(wake: () => void): (() => void) | undefined {
+    return this.gate?.subscribeHeld?.(wake);
   }
 
   /**

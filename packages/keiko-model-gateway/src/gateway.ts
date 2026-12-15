@@ -3163,9 +3163,9 @@ export class Gateway {
     };
   }
 
-  // A held caller waits at its gate before it asks the breaker, so it never occupies an admission,
-  // a half-open probe included, while it is held; the wait is out of every budget (`CallPause`).
-  private async providerAdmission(
+  // The breaker observes the caller's gate before claiming an admission and while it waits for
+  // one. Its shared cooldown stays on the provider clock, while the caller's budget can pause.
+  private providerAdmission(
     provider: ModelProviderConfig,
     request: GatewayCallRequest,
     pause: CallPause,
@@ -3173,11 +3173,11 @@ export class Gateway {
     previousError?: Error,
     announcer?: RetryAnnouncer,
   ): ReturnType<CircuitBreaker["waitForAdmission"]> {
-    await pause.released(request.cancellationSignal);
     return this.breakerFor(provider).waitForAdmission({
       remainingMs: wait.remainingMs,
       previousError,
       signal: request.cancellationSignal,
+      pause,
       correlationId: wait.correlationId,
       jitterMs: (): number => Math.max(1, Math.round(provider.retryBaseDelayMs * this.random())),
       retryPolicy: this.retryPolicy(request),

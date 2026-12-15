@@ -21,7 +21,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { MAX_TIMER_DELAY_MS } from "./config.js";
 import { CallerAttemptAdmissionError } from "./gateway-attempt-admission.js";
-import { SendHeldError } from "./gateway-physical-send.js";
+import { SendHeldError, type CallPause } from "./gateway-physical-send.js";
 import {
   activityLogErrorKind,
   GATEWAY_FAILURE_EVIDENCE_FIELDS,
@@ -1338,6 +1338,8 @@ interface CircuitAdmissionWait {
   readonly previousError?: Error | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly correlationId?: string | undefined;
+  /** Only the caller's admission budget stops while its run is paused. */
+  readonly pause?: CallPause | undefined;
   readonly jitterMs: number | (() => number);
   // The waiting call's retry policy (#3873). `outage-window` waits for an open breaker's cooldown
   // and probe slot even without a provider-announced cooldown, instead of refusing at once; absent
@@ -1470,8 +1472,9 @@ export class CircuitBreaker {
     readonly remainingMs: number;
   }> {
     return new Promise((resolve, reject) => {
-      const start = this.clock.now();
-      const announced = this.providerCooldownUntil > start;
+      const callerClock = options.pause?.clock ?? this.clock;
+      const start = callerClock.now();
+      const announced = this.providerCooldownUntil > this.clock.now();
       const recovering =
         announced ||
         options.retryPolicy === "outage-window" ||
@@ -1479,7 +1482,12 @@ export class CircuitBreaker {
           providerErrorDetail(options.previousError).retryAfterMs !== undefined);
       const advance = async (): Promise<void> => {
         assertNotAborted(options.signal);
-        const remainingMs = Math.max(0, options.remainingMs - (this.clock.now() - start));
+        if (options.pause?.held() === true) {
+          await options.pause.released(options.signal);
+          void advance().catch(reject);
+          return;
+        }
+        const remainingMs = Math.max(0, options.remainingMs - (callerClock.now() - start));
         const blocked = this.blockedWait(recovering, options.jitterMs);
         if (remainingMs <= 0) throw this.waitBudgetError(options, blocked, remainingMs);
         if (blocked === undefined) {
@@ -1547,14 +1555,16 @@ export class CircuitBreaker {
       controller.abort();
     };
     options.signal?.addEventListener("abort", abort, { once: true });
-    let notify: (() => void) | undefined;
+    let notify!: () => void;
     const changed = new Promise<"changed">((resolve) => {
       notify = (): void => {
         resolve("changed");
       };
       this.waiters.add(notify);
     });
+    let unsubscribeHeld: (() => void) | undefined;
     try {
+      unsubscribeHeld = options.pause?.subscribeHeld(notify);
       this.beginWait(reason, delayMs, options);
       assertNotAborted(options.signal);
       const outcome = await Promise.race([
@@ -1574,7 +1584,8 @@ export class CircuitBreaker {
         throw new CancelledError("request cancelled while waiting for provider admission");
       throw error;
     } finally {
-      if (notify !== undefined) this.waiters.delete(notify);
+      unsubscribeHeld?.();
+      this.waiters.delete(notify);
       options.signal?.removeEventListener("abort", abort);
       controller.abort();
     }

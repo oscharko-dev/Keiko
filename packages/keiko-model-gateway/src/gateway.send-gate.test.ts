@@ -7,6 +7,7 @@ import { createDefaultChatCapability } from "./capabilities.js";
 import { parseGatewayConfig } from "./config.js";
 import { Gateway, type GatewayCallRequest } from "./gateway.js";
 import type { GatewaySendGate } from "./gateway-physical-send.js";
+import type { ModelGatewayLogSink } from "./observability.js";
 import type { GatewayStreamChunk } from "./types.js";
 
 const MODEL = "send-gate-model";
@@ -54,11 +55,16 @@ function outputFieldRejection(): Response {
   );
 }
 
-type Reply = (body: Record<string, unknown>, sent: number) => Response;
+type Reply = (body: Record<string, unknown>, sent: number) => Response | Promise<Response>;
 
 function gatewayAnswering(
   reply: Reply,
-  options: { readonly maxRetries?: number; readonly breaker?: boolean } = {},
+  options: {
+    readonly maxRetries?: number;
+    readonly breaker?: boolean;
+    readonly windowMs?: number;
+    readonly log?: ModelGatewayLogSink;
+  } = {},
 ): { readonly gateway: Gateway; readonly bodies: Record<string, unknown>[] } {
   const bodies: Record<string, unknown>[] = [];
   const fetchImpl = ((_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -82,11 +88,12 @@ function gatewayAnswering(
         },
       ],
       capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
+      ...(options.windowMs === undefined ? {} : { codingOutageWindowMs: options.windowMs }),
       ...(options.breaker === true
         ? { circuitBreaker: { failureThreshold: 1, cooldownMs: 1_000, halfOpenProbes: 1 } }
         : {}),
     }),
-    { fetchImpl },
+    { fetchImpl, log: options.log },
   );
   return { gateway, bodies };
 }
@@ -153,6 +160,111 @@ interface HoldScenario {
 }
 
 const answered = (stream: boolean): Response => (stream ? streamedAnswer() : bufferedAnswer());
+
+const ADMISSION_WINDOW_MS = 2_000;
+
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function observablePause(): {
+  readonly gate: GatewaySendGate;
+  readonly pause: () => void;
+  readonly resume: () => void;
+  readonly waiting: () => number;
+} {
+  let held = false;
+  const heldListeners = new Set<() => void>();
+  const resumed = deferred<undefined>();
+  const released = vi.fn(() => resumed.promise);
+  return {
+    gate: {
+      held: (): boolean => held,
+      released,
+      subscribeHeld: (listener: () => void): (() => void) => {
+        heldListeners.add(listener);
+        return (): void => {
+          heldListeners.delete(listener);
+        };
+      },
+    },
+    pause: (): void => {
+      held = true;
+      for (const listener of heldListeners) listener();
+    },
+    resume: (): void => {
+      held = false;
+      resumed.resolve(undefined);
+    },
+    waiting: (): number => released.mock.calls.length,
+  };
+}
+
+async function saturatedAdmission(stream: boolean): Promise<{
+  readonly pause: ReturnType<typeof observablePause>;
+  readonly bodies: readonly Record<string, unknown>[];
+  readonly waiter: Promise<string>;
+  readonly probe: Promise<string>;
+  readonly finishProbe: () => void;
+  readonly cancelWaiter: () => void;
+}> {
+  const probeStarted = deferred<undefined>();
+  const probeReply = deferred<Response>();
+  const waiting = deferred<undefined>();
+  const { gateway, bodies } = gatewayAnswering(
+    (_body, sent) => {
+      if (sent === 1) return overloaded();
+      if (sent === 2) {
+        probeStarted.resolve(undefined);
+        return probeReply.promise;
+      }
+      return answered(stream);
+    },
+    {
+      maxRetries: 0,
+      breaker: true,
+      windowMs: ADMISSION_WINDOW_MS,
+      log: {
+        write: (event): void => {
+          if (event.op === "gateway.circuit.wait" && event.extra?.reason === "probe-saturated")
+            waiting.resolve(undefined);
+        },
+      },
+    },
+  );
+  await expect(answer(gateway, stream)).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(1_000);
+  const probe = answer(gateway, stream);
+  await probeStarted.promise;
+  const pause = observablePause();
+  const cancellation = new AbortController();
+  const call: GatewayCallRequest = {
+    ...request(stream, pause.gate),
+    outagePolicy: "outage-window",
+    cancellationSignal: cancellation.signal,
+  };
+  const waiter = stream
+    ? readAll(gateway.chatStream(call))
+    : gateway.chat(call).then((response) => response.content);
+  waiter.catch(() => undefined);
+  await waiting.promise;
+  return {
+    pause,
+    bodies,
+    waiter,
+    probe,
+    finishProbe: (): void => {
+      probeReply.resolve(answered(stream));
+    },
+    cancelWaiter: (): void => {
+      cancellation.abort();
+    },
+  };
+}
 
 function holdScenarios(stream: boolean): [string, HoldScenario][] {
   return [
@@ -261,6 +373,74 @@ describe("a caller's send gate held for hours", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  it.each([false, true])(
+    "holds an already-saturated provider admission without dispatch until Resume, streamed=%s",
+    async (stream) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { pause, bodies, waiter, probe, finishProbe } = await saturatedAdmission(stream);
+      try {
+        await vi.advanceTimersByTimeAsync(500);
+        pause.pause();
+        await vi.advanceTimersByTimeAsync(ADMISSION_WINDOW_MS * 2);
+        expect(pause.waiting()).toBe(1);
+        finishProbe();
+        await expect(probe).resolves.toBe("Answered.");
+        expect(bodies).toHaveLength(2);
+        pause.resume();
+        await expect(waiter).resolves.toBe("Answered.");
+        expect(bodies).toHaveLength(3);
+      } finally {
+        finishProbe();
+        pause.resume();
+        await probe;
+      }
+    },
+  );
+
+  it("cancels a provider waiter while its run is paused without taking the probe", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { pause, bodies, waiter, probe, finishProbe, cancelWaiter } =
+      await saturatedAdmission(false);
+    try {
+      pause.pause();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pause.waiting()).toBe(1);
+      cancelWaiter();
+      await expect(waiter).rejects.toMatchObject({ code: "GATEWAY_CANCELLED" });
+      expect(bodies).toHaveLength(2);
+    } finally {
+      finishProbe();
+      pause.resume();
+      await probe;
+    }
+  });
+
+  it.each([false, true])(
+    "spends only the remaining active admission window after Resume, streamed=%s",
+    async (stream) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { pause, bodies, waiter, probe, finishProbe } = await saturatedAdmission(stream);
+      const settled = vi.fn();
+      void waiter.then(settled, settled);
+      try {
+        await vi.advanceTimersByTimeAsync(500);
+        pause.pause();
+        await vi.advanceTimersByTimeAsync(ADMISSION_WINDOW_MS * 2);
+        expect(settled).not.toHaveBeenCalled();
+        pause.resume();
+        await vi.advanceTimersByTimeAsync(ADMISSION_WINDOW_MS - 501);
+        expect(settled).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(waiter).rejects.toMatchObject({ code: "GATEWAY_CIRCUIT_OPEN" });
+        expect(bodies).toHaveLength(2);
+      } finally {
+        finishProbe();
+        pause.resume();
+        await probe;
+      }
+    },
+  );
 
   it.each([
     ["buffered", false],

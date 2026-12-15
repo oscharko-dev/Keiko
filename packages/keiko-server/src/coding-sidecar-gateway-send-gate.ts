@@ -103,6 +103,7 @@ export function runPauseSendGate(
 ): GatewaySendGate {
   return {
     held: (): boolean => pass.holdsNow(),
+    subscribeHeld: pass.subscribeSendHold,
     released: async (signal): Promise<void> => {
       const own = signal ?? new AbortController().signal;
       const resume = resources.hold();
