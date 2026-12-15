@@ -27,6 +27,7 @@ import type {
   EditorVerificationEvent,
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { codingWorkbenchRunStartSelection } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { WORKBENCH_SLOT_QUERY_PARAM } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
@@ -803,6 +804,14 @@ async function seedParallelRecovery(
   const active = await selectParallelLocalWorkspace(base, checkout);
   const runId = randomUUID();
   const at = new Date().toISOString();
+  const requestedMode = "autonomous-delivery";
+  const startSelection = codingWorkbenchRunStartSelection({
+    requestId: runId,
+    taskIntent: checkout.task,
+    requestedMode,
+    expectedWorkspace: { root: checkout.root },
+    mcpServers: [],
+  });
   const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
   snapshots.create({
     schemaVersion: "1",
@@ -810,7 +819,10 @@ async function seedParallelRecovery(
     state: "recovery-required",
     failureCode: "recovery-required",
     revision: 3,
-    requestedMode: "autonomous-delivery",
+    requestedMode,
+    allowedMode: requestedMode,
+    startSelection,
+    admittedIdentities: { mcpServers: {} },
     runtimeSource: "keiko-sidecar",
     modelSource: "keiko-model-gateway",
     createdAt: at,
@@ -880,6 +892,7 @@ async function verifyParallelRetryCanProceed(
   if (runId === undefined) throw new Error("Missing successor run");
   expect(spawns).toEqual([runId]);
   expect(snapshots.get(runId)?.predecessorRunId).toBe(predecessor);
+  expect(successor.startSelection).toEqual(snapshots.get(predecessor)?.startSelection);
   expect(snapshots.get(predecessor)?.terminalAt).toBeDefined();
   await vi.waitFor(() => parallelQuestion(base, runId), { timeout: 60_000 });
   await answerParallelQuestion(base, runId);
