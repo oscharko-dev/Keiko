@@ -33,7 +33,11 @@ import {
   type DevLaneOpenCodeDiscovery,
 } from "./devLanePortableCodingRuntime.js";
 import * as npmLane from "./devLanePortableCodingRuntime.js";
-import { createSharedOpenCodeRuntimeDiscovery } from "./productionOpenCodeActivation.js";
+import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
+import {
+  createSharedOpenCodeRuntimeDiscovery,
+  resolveProductionOpenCodeActivation,
+} from "./productionOpenCodeActivation.js";
 import type { NpmLaneRuntimeApproval } from "./npmLaneRuntimeApprovals.js";
 import {
   OPENCODE_RUNTIME_APPROVAL_FILE,
@@ -313,6 +317,55 @@ describe("owner-signed OpenCode runtime admission", () => {
       discoverNpm.mockRestore();
     }
   });
+
+  it.each([
+    { env: {}, reason: "loopback-unavailable", outcome: "refused" },
+    { env: { KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }, outcome: "activated" },
+  ] as const)(
+    "correlates the final Workbench verdict $outcome with the selected signed approval",
+    ({ env, outcome, ...expected }) => {
+      const signer = owner();
+      const target = install();
+      placeApproval(target, signed(signer.privateKeyPem));
+      const log = createBufferedServerLogSink();
+      const realDiscovery = npmLane.discoverNpmLaneOpenCode;
+      const discoverNpm = vi
+        .spyOn(npmLane, "discoverNpmLaneOpenCode")
+        .mockImplementation(withTestPins(realDiscovery, signer.key));
+      try {
+        const activation = resolveProductionOpenCodeActivation({
+          env: { ...target.env, ...env },
+          platform: "darwin",
+          arch: "arm64",
+          activityLog: log,
+          runtimeStateDir: join(dirname(target.runtimeRoot), "fixture-state"),
+          runtimeEvidence: { observe: vi.fn() },
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+          resolveWorkspaceRoot: (): undefined => undefined,
+        });
+        expect(activation.unavailableReason).toBe(
+          "reason" in expected ? expected.reason : undefined,
+        );
+        expect(activation.runtimeVersion?.opencode).toBe(
+          outcome === "activated" ? NEWER_VERSION : undefined,
+        );
+        const selected = log.events.find(
+          (event) => event.op === "coding-runtime.signed-runtime-admission",
+        );
+        expect(selected?.correlationId).toMatch(/^[a-f0-9-]{36}$/u);
+        const verdicts = log.events.filter(
+          (event) => event.op === "coding-runtime.workbench-activation",
+        );
+        expect(verdicts).toMatchObject([
+          { correlationId: selected?.correlationId, extra: { outcome, ...expected } },
+        ]);
+        if (outcome === "activated") expect(verdicts[0]?.extra).not.toHaveProperty("reason");
+        expect(JSON.stringify(log.events)).not.toContain(target.runtimeRoot);
+      } finally {
+        discoverNpm.mockRestore();
+      }
+    },
+  );
 
   it("judges a package without an approval exactly as before and logs nothing", () => {
     const log = createBufferedServerLogSink();

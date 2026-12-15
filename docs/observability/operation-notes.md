@@ -1469,6 +1469,10 @@ in the runtime package was `admitted` or `refused`, with one closed `reason` for
 `upstreamVersion`. For Workbench activation, the discovery correlation ID joins the signed verdicts
 to its `coding-runtime.dev-lane.activated` or `coding-runtime.dev-lane.refused` event. The admitted
 verdict identifies the selected approval and each other verdict identifies its own candidate.
+`coding-runtime.dev-lane.activated` records lane selection. For a selected runtime,
+`coding-runtime.workbench-activation` records the process-wide Workbench verdict as `activated` or
+`refused` under the same discovery correlation ID. A refusal names the failed prerequisite
+as `loopback-unavailable`, `secure-read-unavailable`, or `gateway-service-unqualified`.
 `package-superseded` is a copy ranked below the one that runs, never read; `package-unverified` was
 read and failed. A refused approval always falls back to the compiled pin. Approvals carry no
 expiry; withdrawing one means removing its key in a Keiko release.

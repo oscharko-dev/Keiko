@@ -133,6 +133,44 @@ const CODING_RUNTIME_DEV_LANE_ACTIVATED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const WORKBENCH_ACTIVATION_REFUSALS = [
+  "loopback-unavailable",
+  "secure-read-unavailable",
+  "gateway-service-unqualified",
+] as const satisfies readonly CodingWorkbenchRuntimeUnavailableReason[];
+
+const CODING_RUNTIME_WORKBENCH_ACTIVATION_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.workbench-activation",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.productionOpenCodeActivation.recordWorkbenchActivation",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["activated", "refused"],
+    },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...WORKBENCH_ACTIVATION_REFUSALS],
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-dev-lane"],
+  proofIds: ["coding-runtime.workbench-activation.emitted-line"],
+  releaseImpact: "minor",
+});
+
 const CODING_RUNTIME_DEV_LANE_REFUSED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -298,6 +336,11 @@ export type ProductionOpenCodeActivationResult =
       readonly runtimeVersion?: undefined;
       readonly unavailableReason: CodingWorkbenchRuntimeUnavailableReason;
     };
+
+type WorkbenchActivationRefusal = (typeof WORKBENCH_ACTIVATION_REFUSALS)[number];
+type SelectedRuntimeActivation =
+  | Extract<ProductionOpenCodeActivationResult, { readonly ports: ProductionOpenCodePorts }>
+  | { readonly unavailableReason: WorkbenchActivationRefusal };
 
 export interface ProductionOpenCodeLoopbackEndpoints {
   readonly gatewayUrl: string;
@@ -481,19 +524,51 @@ export function resolveProductionOpenCodeActivation(
   if (runtime.unavailableReason !== undefined) {
     return { unavailableReason: runtime.unavailableReason };
   }
+  const result = activateDiscoveredRuntime(input, runtime.portable);
+  recordWorkbenchActivation(
+    input.activityLog ?? processServerLogSink(),
+    runtime.discoveryCorrelationId ?? newCorrelationId(),
+    result.unavailableReason,
+  );
+  return result;
+}
+
+function activateDiscoveredRuntime(
+  input: ProductionOpenCodeActivationInput,
+  portable: ResolvedPortableOpenCodeRuntime,
+): SelectedRuntimeActivation {
   const endpoints = productionOpenCodeLoopbackEndpoints(input.env);
   if (endpoints === undefined) return { unavailableReason: "loopback-unavailable" };
-  const secureWorkspaceTextRead = resolveSecureRead(input, runtime.portable);
+  const secureWorkspaceTextRead = resolveSecureRead(input, portable);
   if (secureWorkspaceTextRead === undefined) {
     return { unavailableReason: "secure-read-unavailable" };
   }
-  const refusal = windowsRuntimeRefusal(runtime.portable);
+  const refusal = windowsRuntimeRefusal(portable);
   if (refusal !== undefined) return { unavailableReason: refusal };
   return {
-    evidenceClass: runtimeEvidenceClass(runtime.portable),
-    runtimeVersion: runtimeVersionFacts(runtime.portable),
-    ports: activatedPorts(input, runtime.portable, endpoints, secureWorkspaceTextRead),
+    evidenceClass: runtimeEvidenceClass(portable),
+    runtimeVersion: runtimeVersionFacts(portable),
+    ports: activatedPorts(input, portable, endpoints, secureWorkspaceTextRead),
   };
+}
+
+function recordWorkbenchActivation(
+  log: ServerLogSink,
+  correlationId: string,
+  reason: WorkbenchActivationRefusal | undefined,
+): void {
+  log.write(
+    activityLogEvent(
+      CODING_RUNTIME_WORKBENCH_ACTIVATION_OPERATION,
+      { correlationId, level: reason === undefined ? "info" : "warn" },
+      {
+        outcome: reason === undefined ? "activated" : "refused",
+        completeness: "complete",
+        loss: "none",
+        ...(reason === undefined ? {} : { reason }),
+      },
+    ),
+  );
 }
 
 /**
@@ -542,7 +617,11 @@ function runtimeEvidenceClass(
 }
 
 type ResolvedRuntime =
-  | { readonly portable: ResolvedPortableOpenCodeRuntime; readonly unavailableReason?: undefined }
+  | {
+      readonly portable: ResolvedPortableOpenCodeRuntime;
+      readonly unavailableReason?: undefined;
+      readonly discoveryCorrelationId?: string;
+    }
   | {
       readonly portable?: undefined;
       readonly unavailableReason: CodingWorkbenchRuntimeUnavailableReason;
@@ -585,14 +664,14 @@ function resolveRuntime(input: RuntimeDiscoveryHost): ResolvedRuntime {
     // A portable install whose folder the volume check refuses is still a portable install: it
     // reports that reason instead of falling through to the checkout and npm lanes.
     return "runtime" in found.discovery
-      ? { portable: found.discovery.runtime }
+      ? { portable: found.discovery.runtime, discoveryCorrelationId: correlationId }
       : { unavailableReason: found.discovery.unavailableReason };
   }
   if (found !== undefined && found.lane !== "packaged-refused") {
     // The trusted dev launcher's checkout selection (refusal included) outranks an optional npm
     // dependency left from a released installation; a normal npm install keeps its own outcome.
     recordDevLaneDiscovery(activityLog, found.discovery, found.lane, correlationId);
-    return devLaneRuntime(found.discovery);
+    return devLaneRuntime(found.discovery, correlationId);
   }
   const unavailableReason = unqualifiedInstallReason(host);
   recordUnqualifiedInstall(activityLog, unavailableReason);
@@ -675,8 +754,12 @@ function devLaneRefusalErrorKind(
   return "unavailable";
 }
 
-function devLaneRuntime(discovery: DevLaneOpenCodeDiscovery): ResolvedRuntime {
-  if (discovery.outcome === "activated") return { portable: discovery.runtime };
+function devLaneRuntime(
+  discovery: DevLaneOpenCodeDiscovery,
+  discoveryCorrelationId: string,
+): ResolvedRuntime {
+  if (discovery.outcome === "activated")
+    return { portable: discovery.runtime, discoveryCorrelationId };
   if (discovery.outcome === "inactive") return { unavailableReason: "platform-unqualified" };
   return { unavailableReason: devLaneRefusalReason(discovery.reason) };
 }

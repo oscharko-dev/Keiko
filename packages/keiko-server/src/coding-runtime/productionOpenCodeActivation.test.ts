@@ -574,8 +574,8 @@ describe("production OpenCode activation", () => {
     expect(result.unavailableReason).toBeUndefined();
     expect(result.ports?.backend).toBeDefined();
     expect(result.ports?.secureWorkspaceTextRead).toBeDefined();
-    expect(activity).toHaveLength(1);
-    const [event] = activity;
+    expect(activity).toHaveLength(2);
+    const [event, verdict] = activity;
     if (event === undefined) throw new Error("dev-lane-activation-log-missing");
     expect(event).toMatchObject({
       category: "process",
@@ -596,6 +596,12 @@ describe("production OpenCode activation", () => {
       target: "windows-x64",
       evidenceClass: "functional-not-platform-qualified",
     });
+    expect(
+      expectActivityLogProof(
+        "coding-runtime.workbench-activation.emitted-line",
+        formatActivityLogProofLine(verdict ?? {}),
+      ),
+    ).toMatchObject({ correlationId: event.correlationId, outcome: "activated" });
   });
 
   // #4068 (ADR-0043 D21): the verified supervisor confines a Windows run itself, as the signed-in

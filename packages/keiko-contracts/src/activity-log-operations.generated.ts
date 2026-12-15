@@ -20542,6 +20542,50 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "coding-runtime.workbench-activation",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "coding-runtime.productionOpenCodeActivation.recordWorkbenchActivation",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["activated", "refused"],
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["loopback-unavailable", "secure-read-unavailable", "gateway-service-unqualified"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "end",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-runtime-dev-lane"],
+    proofIds: ["coding-runtime.workbench-activation.emitted-line"],
+    releaseImpact: "minor",
+    diagnosticWhen: [
+      {
+        field: "outcome",
+        values: ["refused"],
+      },
+    ],
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "coding-runtime.workbench-checkout.refused",
     category: "process",
     owner: "keiko-server",

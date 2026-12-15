@@ -13764,11 +13764,11 @@
       "failureClass": "coding-runtime-dev-lane",
       "requirementContract": "coding-runtime-dev-lane",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["failure", "start"],
+      "lifecycleTransitions": ["end", "failure", "start"],
       "lifecycleOperations": {
         "start": ["coding-runtime.dev-lane.activated"],
         "state": [],
-        "end": [],
+        "end": ["coding-runtime.workbench-activation"],
         "failure": ["coding-runtime.dev-lane.refused", "coding-runtime.install.unqualified"],
         "loss": []
       },
@@ -13784,10 +13784,17 @@
         {
           "op": "coding-runtime.install.unqualified",
           "mode": "correlation"
+        },
+        {
+          "op": "coding-runtime.workbench-activation",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["coding-runtime.dev-lane.activated"],
+      "resourceSignals": [
+        "coding-runtime.dev-lane.activated",
+        "coding-runtime.workbench-activation"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -13902,6 +13909,36 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.install.unqualified.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.workbench-activation",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.workbench-activation.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

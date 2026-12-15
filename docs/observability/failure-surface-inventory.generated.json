@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "28ef46ce09c71516368edbe3896d44cf26254ddc79b386a5b722ad6c6b2f53cf"
+    "catalogDigest": "c476e675a6f870352bcc82523b74f1dbacb973efc1df28e47e48d563862b652e"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 834,
-    "proofCount": 860,
-    "resolvedProofCount": 860,
+    "operationCount": 835,
+    "proofCount": 861,
+    "resolvedProofCount": 861,
     "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -579,6 +579,7 @@
         "coding-runtime.verification",
         "coding-runtime.verification-summarized",
         "coding-runtime.websearch.performed",
+        "coding-runtime.workbench-activation",
         "coding-runtime.workspace-discovery",
         "coding-runtime.workspace-read",
         "coding-runtime.workspace-selection.refused",
@@ -2331,6 +2332,9 @@
     ],
     "coding-runtime.websearch.performed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/nativeWebSearch.test.ts"
+    ],
+    "coding-runtime.workbench-activation.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.test.ts"
     ],
     "coding-runtime.workbench-checkout.refused.line": [
       "packages/keiko-server/src/gitDelivery/localMutationRoutes.test.ts",
