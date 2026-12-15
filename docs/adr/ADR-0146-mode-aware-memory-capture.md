@@ -485,7 +485,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   stated change, and a statement that only adds ("auch", "also") never replaces. A claim of sameness that neither the lexical
   nor the semantic duplicate gate confirms stores nothing. A changed value is never a duplicate.
 - **Supersession** reuses the `supersedes` edge, the `superseded` status and the closed validity of
-  the human correction path, in one transaction with a precondition on the older fact. A superseded
+  the human correction path, in one transaction with a precondition on the older fact.
+  The Memory window binds wording and metadata edits to the accepted revision opened for editing.
+  While that revision is unverified, the whole draft stays hidden. A newer confirmed revision
+  requires an explicit reload before editing. A superseded
   record is history (#4223): the maintenance pass never forgets it, even though its closed window has
   ended, and only the person's own forget, or an operator's opt-in retention policy, deletes it. A
   fact and the earlier values it replaced are one fact to the person: forgetting a live record, by a
@@ -578,6 +581,12 @@ selection and enforces it: a run's start selection is frozen, a Retry restates i
 it, a scheduled wake resumes without memory, and every send boundary admits memory again under the
 global switch. A later private window mode can set that selection without a new server path. Git
 change description and the native Workflow route have no active memory input.
+
+The model gateway refreshes messages and admits the resulting body immediately before a connected
+transport queues each physical request. Direct TLS and proxy tunnels authenticate the configured
+provider first, including providers addressed by IP. A failed handshake queues no protected body.
+A CA fallback or a provider compatibility redispatch applies the same admission on its own
+connection. Caller and spend admission use the refreshed messages selected for that dispatch.
 
 **A running Coding task keeps what it already received (#4698).** Every new memory delivery to a
 Coding run (start context, a recall answer up to its last byte, a seeded continuation) is admitted

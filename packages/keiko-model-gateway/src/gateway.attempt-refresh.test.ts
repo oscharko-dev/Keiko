@@ -2,9 +2,11 @@
 // caller built it. The caller's `refreshAttemptMessages` is asked at each attempt's dispatch
 // boundary, so context that went stale while the call waited leaves the attempt that is sent.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { createDefaultChatCapability } from "./capabilities.js";
 import { parseGatewayConfig } from "./config.js";
-import { Gateway, type GatewayCallRequest } from "./gateway.js";
+import { Gateway, type GatewayCallRequest, type GatewaySpendReservation } from "./gateway.js";
+import { countGatewayPromptTokens } from "./prompt-token-accounting.js";
 import type { GatewayStreamChunk } from "./types.js";
 
 const MODEL = "attempt-refresh-model";
@@ -31,6 +33,68 @@ function bufferedAnswer(): Response {
     ],
     usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
   });
+}
+
+function unsupportedMaxTokens(): Response {
+  return Response.json(
+    {
+      error: {
+        message: "Unsupported parameter: 'max_tokens' is not supported with this model.",
+        param: "max_tokens",
+        code: "unsupported_parameter",
+      },
+    },
+    { status: 400 },
+  );
+}
+
+function compatibilityRedispatchFixture(): {
+  readonly gateway: Gateway;
+  readonly capability: ReturnType<typeof createDefaultChatCapability>;
+  readonly sent: GatewayCallRequest["messages"][];
+  readonly reserved: GatewayCallRequest["messages"][];
+} {
+  const capability = {
+    ...createDefaultChatCapability(MODEL),
+    maxOutputTokens: 1024,
+    tokenAccounting: {
+      source: "calibrated" as const,
+      counterId: "attempt-refresh-fixture",
+      scaleMilli: 1700,
+    },
+  };
+  const sent: GatewayCallRequest["messages"][] = [];
+  const reserved: GatewayCallRequest["messages"][] = [];
+  const gateway = new Gateway(
+    parseGatewayConfig({
+      providers: [
+        {
+          modelId: MODEL,
+          baseUrl: "https://attempt-refresh.example.invalid/v1",
+          apiKey: "synthetic-test-token",
+          timeoutMs: 30_000,
+          maxRetries: 0,
+        },
+      ],
+      capabilities: [capability],
+    }),
+    {
+      fetchImpl: (_url, init): Promise<Response> => {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+          readonly messages: GatewayCallRequest["messages"];
+        };
+        sent.push(body.messages);
+        return Promise.resolve(sent.length === 1 ? unsupportedMaxTokens() : bufferedAnswer());
+      },
+      spendBudget: {
+        reserve: (_capability, request): GatewaySpendReservation => {
+          reserved.push(request.messages);
+          return { settle: vi.fn() };
+        },
+      },
+    },
+  );
+  return { gateway, capability, sent, reserved };
 }
 
 // The first request meets an overloaded gateway; the second is answered. Records what each sent.
@@ -281,4 +345,33 @@ it("refreshes a send's messages after its transport was entered", async () => {
       entered ? messages.map((message) => ({ ...message, content: "Question" })) : messages,
   });
   expect(sent).toEqual(["Question"]);
+});
+
+it("reserves each compatible send from its own refreshed messages with the model's accounting", async () => {
+  const { gateway, capability, sent, reserved } = compatibilityRedispatchFixture();
+  const profile = deriveContextProfileFromCapability(capability);
+  const priorContext = "Synthetic context content. ".repeat(120);
+  const admitted: number[] = [];
+  await gateway.chat({
+    modelId: MODEL,
+    messages: [{ role: "user", content: `Question\n\n${priorContext}` }],
+    maxOutputTokens: 256,
+    refreshAttemptMessages: (messages) =>
+      sent.length === 0 ? messages : [{ role: "user", content: "Question" }],
+    attemptAdmission: ({ promptTokens }) => {
+      admitted.push(promptTokens);
+      return { settle: vi.fn() };
+    },
+  });
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual([{ role: "user", content: "Question" }]);
+  expect(reserved).toEqual(sent);
+  expect(admitted).toEqual(
+    sent.map((messages) =>
+      countGatewayPromptTokens({ messages }, profile.tokenAccounting, {
+        contextWindow: profile.maxInputTokens,
+      }),
+    ),
+  );
+  expect(admitted[1]).toBeLessThan(admitted[0] ?? 0);
 });

@@ -4,6 +4,9 @@ import {
   settleFailedCallerAttempt,
   onceCallerReservation,
   CallerAttemptAdmissionError,
+  transportAttemptAdmission,
+  type AttemptAdmissionInput,
+  type TransportAttemptRequest,
 } from "./gateway-attempt-admission.js";
 // Orchestrator: routes a request through the capability registry, then through the
 // circuit breaker, bounded retry, and the provider adapter. Usage metadata
@@ -3024,7 +3027,7 @@ export class Gateway {
     correlationId: string,
     attemptState: CorrectionAdmission,
   ): {
-    request: GatewayCallRequest;
+    request: TransportAttemptRequest;
     callerReservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
     reservation: GatewaySpendReservation | undefined;
     dispatchObserved?: () => boolean;
@@ -3068,28 +3071,32 @@ export class Gateway {
     let dispatched = false;
     const redispatch: AttemptAnnouncement =
       this.outageWindowMs(request) > 0 ? "retries-failed" : undefined;
+    const reserve = (
+      input: AttemptAdmissionInput,
+      messages = request.messages,
+    ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> => {
+      // The adapter asks only after its send's gate passed: this send is reserved now.
+      const announced = claimSendAnnouncement(attemptState, redispatch);
+      return this.reserveTransportAttempt(
+        {
+          ...request,
+          messages,
+          ...(input.maxOutputTokens <= 0 ? {} : { maxOutputTokens: input.maxOutputTokens }),
+        },
+        capability,
+        correlationId,
+        (observed): void => {
+          dispatched ||= observed;
+        },
+        announced,
+        input.promptTokens,
+      );
+    };
     return {
       request: {
         ...request,
-        attemptAdmission: (
-          input,
-        ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> => {
-          // The adapter asks only after its send's gate passed: this send is reserved now.
-          const announced = claimSendAnnouncement(attemptState, redispatch);
-          return this.reserveTransportAttempt(
-            {
-              ...request,
-              ...(input.maxOutputTokens <= 0 ? {} : { maxOutputTokens: input.maxOutputTokens }),
-            },
-            capability,
-            correlationId,
-            (observed): void => {
-              dispatched ||= observed;
-            },
-            announced,
-            input.promptTokens,
-          );
-        },
+        attemptAdmission: reserve,
+        [transportAttemptAdmission]: reserve,
       },
       callerReservation: undefined,
       reservation: undefined,

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
 import { request as httpRequest } from "node:http";
-import type { IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, connect as netConnect, isIP } from "node:net";
 import type { LookupFunction, Socket } from "node:net";
@@ -219,10 +219,10 @@ export interface GatewayFetchOptions extends RequestInit {
    * Requires singleAttempt and no static body. Never a model/request-data option. */
   readonly prepareBody?: (() => string) | undefined;
   /**
-   * Trusted body factory read again right before every physical request of this fetch: after DNS
-   * resolution and a proxy tunnel, and once more for a CA-bundle fallback. It lets a caller-held
-   * send policy (a paused run, context withdrawn while the call waited) decide at the last moment
-   * the body can still change (#4698). Requires `prepareHeaders` and neither a static body nor
+   * Trusted body factory read right before each connected transport queues this request. A TLS
+   * handshake must authenticate the peer, including through a proxy tunnel or CA fallback. A
+   * caller-held policy can still withhold the body when the run was paused or context was withdrawn
+   * while the request waited (#4698). Requires `prepareHeaders` and neither a static body nor
    * `prepareBody`. A throw fails that request before any byte of it is written.
    */
   readonly prepareAttemptBody?: (() => string) | undefined;
@@ -295,18 +295,76 @@ function nodeBodyHeaders(
   return headers;
 }
 
-async function preparedWire(init: PreparedRequestInit): Promise<{
+interface NodeRequestWire {
   readonly headers: Record<string, string>;
   readonly body: Awaited<ReturnType<typeof bodyToWire>>;
-}> {
-  // Preserve static-body validation before credential materialization for every existing caller.
-  if (init.prepareBody === undefined) {
-    const body = await bodyToWire(init.body);
-    return { body, headers: nodeBodyHeaders(init.method, dispatchHeaderRecord(init), body) };
-  }
+}
+
+type TransformWireHeaders = (headers: Record<string, string>) => void;
+
+async function prepareNodeWire(
+  init: PreparedRequestInit,
+  transformHeaders?: TransformWireHeaders,
+): Promise<NodeRequestWire> {
+  if (init.prepareBody !== undefined) return { headers: {}, body: undefined };
+  // Validate a static body before invoking any credential factory.
+  const body = await bodyToWire(init.body);
   const headers = dispatchHeaderRecord(init);
-  const body = await bodyToWire(preparedBody(init));
+  transformHeaders?.(headers);
   return { body, headers: nodeBodyHeaders(init.method, headers, body) };
+}
+
+function endConnectedRequest(
+  req: ClientRequest,
+  init: PreparedRequestInit,
+  reject: (error: unknown) => void,
+  transformHeaders: TransformWireHeaders | undefined,
+): void {
+  try {
+    const headers = dispatchHeaderRecord(init);
+    transformHeaders?.(headers);
+    const body = preparedBody(init);
+    for (const [name, value] of Object.entries(nodeBodyHeaders(init.method, headers, body))) {
+      req.setHeader(name, value);
+    }
+    req.end(body);
+  } catch (error) {
+    // Reject with the original policy error so the caller can distinguish a held/refused send.
+    reject(error);
+    req.destroy();
+  }
+}
+
+function socketReadyEvent(socket: Socket): "secureConnect" | "connect" | undefined {
+  if (socket instanceof tls.TLSSocket) return socket.authorized ? undefined : "secureConnect";
+  return socket.connecting ? "connect" : undefined;
+}
+
+/** Never queue a guarded body while the connection (and TLS peer authentication) is pending. */
+function endNodeRequest(
+  req: ClientRequest,
+  init: PreparedRequestInit,
+  wire: NodeRequestWire,
+  reject: (error: unknown) => void,
+  transformHeaders?: TransformWireHeaders,
+): void {
+  if (init.prepareBody === undefined) {
+    req.end(wire.body);
+    return;
+  }
+  req.once("socket", (socket: Socket) => {
+    const write = (): void => {
+      if (req.destroyed || socket.destroyed) return;
+      if (socket instanceof tls.TLSSocket && !socket.authorized) {
+        req.destroy(tlsCaFailureError());
+        return;
+      }
+      endConnectedRequest(req, init, reject, transformHeaders);
+    };
+    const readyEvent = socketReadyEvent(socket);
+    if (readyEvent === undefined) write();
+    else socket.once(readyEvent, write);
+  });
 }
 
 export type OutboundHttpEgressErrorCode =
@@ -673,56 +731,39 @@ function pinnedLookup(addresses: readonly LookupAddress[]): LookupFunction {
   };
 }
 
-async function fetchWithCaBundle(
+function fetchWithCaBundle(
   url: string,
   init: PreparedRequestInit,
   egress?: OutboundHttpEgressConfig,
   maxResponseBytes?: number,
   lookup?: LookupFunction,
 ): Promise<Response> {
-  const { body, headers } = await preparedWire(init);
-  const cap = maxResponseBytes ?? MAX_RESPONSE_BYTES;
-  return new Promise<Response>((resolve, reject) => {
-    const req = httpsRequest(
-      url,
-      {
-        method: init.method ?? "GET",
-        headers,
-        ca: [...gatewayTrustedCaCertificates(egress?.caBundlePath)],
-        signal: init.signal ?? undefined,
-        lookup,
-      },
-      (res) => {
-        resolveNodeResponse(res, resolve, reject, () => req.destroy(), cap);
-      },
-    );
-    req.on("error", reject);
-    req.end(body);
+  return fetchNodeDirect(url, init, maxResponseBytes, {
+    ca: [...gatewayTrustedCaCertificates(egress?.caBundlePath)],
+    lookup,
   });
 }
 
-// Primary direct-fetch transport used whenever `gatewayFetch` itself resolved the target's DNS
-// (no forward proxy, no test-injected `fetchImpl`): connects via the exact address set the
-// policy check already validated instead of letting a second, independent resolution decide
-// where the socket lands (AUDIT-SEC-001). Mirrors `fetchWithCaBundle`'s Node-request shape but
-// without an explicit `ca` override, matching the default trust store `doFetch`/global `fetch`
-// would otherwise have used.
-async function fetchDirectPinned(
+// Primary direct transport: connect only to addresses already vetted by gateway DNS admission.
+// The CA path shares the same writer and can override the standard trust store for the handshake.
+async function fetchNodeDirect(
   url: string,
   init: PreparedRequestInit,
-  addresses: readonly LookupAddress[],
-  maxResponseBytes?: number,
+  maxResponseBytes: number | undefined,
+  connection: { readonly ca?: string[]; readonly lookup: LookupFunction | undefined },
 ): Promise<Response> {
-  const { body, headers } = await preparedWire(init);
-  const request = usesHttps(url) ? httpsRequest : httpRequest;
+  const wire = await prepareNodeWire(init);
+  const https = usesHttps(url);
+  const request = https ? httpsRequest : httpRequest;
   const cap = maxResponseBytes ?? MAX_RESPONSE_BYTES;
   return new Promise<Response>((resolve, reject) => {
     const req = request(
       url,
       {
+        ...connection,
+        ...(https && init.prepareBody !== undefined ? { rejectUnauthorized: true } : {}),
         method: init.method ?? "GET",
-        headers,
-        lookup: pinnedLookup(addresses),
+        headers: wire.headers,
         signal: init.signal ?? undefined,
       },
       (res) => {
@@ -730,7 +771,7 @@ async function fetchDirectPinned(
       },
     );
     req.on("error", reject);
-    req.end(body);
+    endNodeRequest(req, init, wire, reject);
   });
 }
 
@@ -1071,7 +1112,7 @@ function openProxySocket(
   ca: readonly string[],
   signal: AbortSignal | undefined,
 ): Promise<Socket> {
-  const host = proxy.hostname;
+  const host = normalizeHost(proxy.hostname);
   const port = proxyPort(proxy);
   return new Promise<Socket>((resolve, reject) => {
     const settle = createSettle(() => cleanup);
@@ -1089,7 +1130,10 @@ function openProxySocket(
     };
     const socket =
       proxy.protocol === "https:"
-        ? tls.connect({ host, port, servername: tlsServerName(host), ca: [...ca] }, onConnect)
+        ? tls.connect(
+            { host, port, servername: tlsServerName(host), ca: [...ca], rejectUnauthorized: true },
+            onConnect,
+          )
         : netConnect({ host, port }, onConnect);
     socket.once("error", onError);
     if (signal !== undefined) {
@@ -1174,6 +1218,7 @@ function startTargetTls(
   ca: readonly string[],
   signal: AbortSignal | undefined,
 ): Promise<tls.TLSSocket> {
+  const host = normalizeHost(target.hostname);
   return new Promise<tls.TLSSocket>((resolve, reject) => {
     const settle = createSettle(() => cleanup);
     const onError = createProxyErrorHandler(settle, reject);
@@ -1188,7 +1233,9 @@ function startTargetTls(
       signal?.removeEventListener("abort", onAbort);
     };
     const tlsSocket = tls.connect(
-      { socket, servername: tlsServerName(target.hostname), ca: [...ca] },
+      // A preconnected socket belongs to the proxy hop. The configured target is the TLS peer
+      // identity, even for an IP literal where SNI must stay absent.
+      { socket, host, servername: tlsServerName(host), ca: [...ca], rejectUnauthorized: true },
       () => {
         settle(() => {
           resolve(tlsSocket);
@@ -1377,7 +1424,7 @@ function releaseIdleHttpsProxyTunnel(key: string, socket: tls.TLSSocket): void {
 }
 
 function responseFromClientRequest(
-  start: (resolve: (response: Response) => void, reject: (error: Error) => void) => void,
+  start: (resolve: (response: Response) => void, reject: (error: unknown) => void) => void,
 ): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
     start(resolve, reject);
@@ -1410,16 +1457,15 @@ async function fetchHttpViaProxy(
   maxResponseBytes: number | undefined,
   pinnedAddress: LookupAddress | undefined,
 ): Promise<Response> {
-  const { body, headers } = await preparedWire(init);
-  assertNoForwardedCredentialHeader(headers);
-  // Ensure Host header omits the default port (fixes SigV4 pre-signed S3 URLs). Read from the
-  // ORIGINAL target even when pinned, so the origin server's virtual-hosting still sees the real
-  // hostname — only the absolute-URI request line below changes.
-  if (!Object.hasOwn(headers, "host")) {
-    headers.host = hostHeader(target);
-  }
+  const prepare = (headers: Record<string, string>): void => {
+    assertNoForwardedCredentialHeader(headers);
+    // Keep the original target's Host spelling, including when a proxy receives a pinned IP.
+    if (!Object.hasOwn(headers, "host")) headers.host = hostHeader(target);
+  };
+  const wire = await prepareNodeWire(init, prepare);
+  const https = proxy.protocol === "https:";
   const requestTarget = proxyRequestTarget(target, pinnedAddress);
-  const request = proxy.protocol === "https:" ? httpsRequest : httpRequest;
+  const request = https ? httpsRequest : httpRequest;
   const cap = maxResponseBytes ?? MAX_RESPONSE_BYTES;
   return responseFromClientRequest((resolve, reject) => {
     const req = request(
@@ -1429,8 +1475,9 @@ async function fetchHttpViaProxy(
         port: proxyPort(proxy),
         method: init.method ?? "GET",
         path: requestTarget.href,
-        headers,
-        ca: proxy.protocol === "https:" ? [...ca] : undefined,
+        headers: wire.headers,
+        ca: https ? [...ca] : undefined,
+        ...(https && init.prepareBody !== undefined ? { rejectUnauthorized: true } : {}),
         signal: init.signal ?? undefined,
       },
       (res: IncomingMessage) => {
@@ -1440,7 +1487,7 @@ async function fetchHttpViaProxy(
     req.on("error", (error) => {
       reject(mapProxyError(error));
     });
-    req.end(body);
+    endNodeRequest(req, init, wire, reject, prepare);
   });
 }
 
@@ -1448,8 +1495,7 @@ function httpsTunnelResponse(
   target: URL,
   init: PreparedRequestInit,
   socket: tls.TLSSocket,
-  headers: Record<string, string>,
-  body: Awaited<ReturnType<typeof bodyToWire>>,
+  wire: NodeRequestWire,
   tunnelKey: string,
   cap: number,
 ): Promise<Response> {
@@ -1460,7 +1506,7 @@ function httpsTunnelResponse(
         hostname: target.hostname,
         port: Number(targetPort(target)),
         path: `${target.pathname}${target.search}`,
-        headers: nodeBodyHeaders(init.method, headers, body),
+        headers: wire.headers,
         signal: init.signal ?? undefined,
         createConnection: () => socket,
       },
@@ -1486,7 +1532,9 @@ function httpsTunnelResponse(
       socket.destroy();
       reject(mapProxyError(error));
     });
-    req.end(body);
+    endNodeRequest(req, init, wire, reject, (headers) => {
+      prepareTunnelHeaders(headers, target);
+    });
   });
 }
 
@@ -1495,6 +1543,18 @@ function prepareTunnelHeaders(headers: Record<string, string>, target: URL): voi
   // Match the direct transport's Host spelling, including pre-signed SigV4 URLs.
   if (!Object.hasOwn(headers, "host")) headers.host = hostHeader(target);
 }
+
+function staticTunnelWire(
+  init: PreparedRequestInit,
+  target: URL,
+  preparedHeaders: Record<string, string> | undefined,
+  body: NodeRequestWire["body"],
+): NodeRequestWire {
+  const headers = preparedHeaders ?? dispatchHeaderRecord(init);
+  prepareTunnelHeaders(headers, target);
+  return { headers: nodeBodyHeaders(init.method, headers, body), body };
+}
+
 async function fetchHttpsViaProxy(
   target: URL,
   init: PreparedRequestInit,
@@ -1516,12 +1576,13 @@ async function fetchHttpsViaProxy(
     (await createTlsTunnel(target, proxy, ca, init.signal ?? undefined, pinnedAddress));
   try {
     init.signal?.throwIfAborted();
-    const headers = originalHeaders ?? dispatchHeaderRecord(init);
-    const body = init.prepareBody === undefined ? staticBody : await bodyToWire(preparedBody(init));
-    prepareTunnelHeaders(headers, target);
+    const wire =
+      init.prepareBody === undefined
+        ? staticTunnelWire(init, target, originalHeaders, staticBody)
+        : { headers: {}, body: undefined };
     socket.setKeepAlive(true);
     const cap = maxResponseBytes ?? MAX_RESPONSE_BYTES;
-    return await httpsTunnelResponse(target, init, socket, headers, body, tunnelKey, cap);
+    return await httpsTunnelResponse(target, init, socket, wire, tunnelKey, cap);
   } catch (error) {
     socket.destroy();
     throw error;
@@ -1553,7 +1614,7 @@ function attemptPrimaryFetch(
   pinnedAddresses: readonly LookupAddress[] | undefined,
 ): Promise<Response> {
   return pinnedAddresses !== undefined
-    ? fetchDirectPinned(url, init, pinnedAddresses, maxResponseBytes)
+    ? fetchNodeDirect(url, init, maxResponseBytes, { lookup: pinnedLookup(pinnedAddresses) })
     : doFetch(url, preparedFetchInit(init));
 }
 
@@ -1826,7 +1887,7 @@ function planGatewayProxy(
 ): GatewayProxyPlan {
   const doFetch = fetchImpl ?? globalThis.fetch;
   const target = new URL(url);
-  const usesRealTransport = fetchImpl === undefined;
+  const usesRealTransport = fetchImpl === undefined || fetchImpl === NATIVE_FETCH;
   const proxyRaw = usesRealTransport ? proxyForTarget(target, egress) : undefined;
   // Validate the configured proxy before target DNS work so malformed/credentialed proxy settings
   // fail with their deterministic policy error rather than an unrelated target lookup failure.
@@ -1932,7 +1993,7 @@ async function performGatewayFetch(
 ): Promise<Response> {
   const {
     fetchImpl,
-    useCaFallback = fetchImpl === undefined,
+    useCaFallback,
     singleAttempt = false,
     prepareHeaders,
     prepareBody,
@@ -1967,7 +2028,7 @@ async function performGatewayFetch(
   }
   const response = await fetchDirectWithCaFallback(url, init, {
     doFetch: plan.doFetch,
-    useCaFallback,
+    useCaFallback: useCaFallback ?? plan.usesRealTransport,
     singleAttempt,
     egress,
     maxResponseBytes,

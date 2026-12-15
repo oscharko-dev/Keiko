@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as netConnect, type AddressInfo, type Socket } from "node:net";
-import { rootCertificates } from "node:tls";
+import { createSecureContext, rootCertificates } from "node:tls";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _resetRememberedCaBundleOriginsForTests,
@@ -178,6 +178,33 @@ function pipeBounded(
   from.once("error", () => {
     to.destroy?.();
   });
+}
+
+function trackSockets(server: HttpsServer): Set<Socket> {
+  const sockets = new Set<Socket>();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  return sockets;
+}
+
+function connectToFixture(originPort: number, target: string): HttpsServer {
+  const proxy = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
+  proxy.on("connect", (req, client, head) => {
+    if (req.url !== `${target}:${String(originPort)}`) {
+      client.destroy();
+      return;
+    }
+    const upstream = netConnect(originPort, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      pipeBounded(upstream, client);
+      pipeBounded(client, upstream);
+    });
+    upstream.on("error", () => client.destroy());
+  });
+  return proxy;
 }
 
 // ---------------------------------------------------------------------------
@@ -687,6 +714,56 @@ describe("gatewayFetch", () => {
     }
   });
 
+  it.each([
+    ["127.0.0.1", true],
+    ["127.0.0.2", false],
+  ] as const)(
+    "verifies the target IP identity through a configured HTTPS proxy (%s)",
+    async (target, matchesCertificate) => {
+      const dir = mkdtempSync(join(tmpdir(), "keiko-egress-"));
+      const caBundlePath = join(dir, "ca.pem");
+      writeFileSync(caBundlePath, TEST_TLS_CERT, "utf8");
+      const received = vi.fn();
+      const origin = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (req, res) => {
+        received(req.method);
+        res.writeHead(204, { connection: "close" });
+        res.end();
+      });
+      const sockets = trackSockets(origin);
+      const originPort = await listen(origin);
+      const proxy = connectToFixture(originPort, target);
+      const proxySockets = trackSockets(proxy);
+      const proxyPort = await listen(proxy);
+      const prepareAttemptBody = vi.fn(() => {
+        if (!matchesCertificate) throw new Error("Unexpected body preparation for fixture");
+        return "{}";
+      });
+      try {
+        const pending = unloggedGatewayFetch(`https://${target}:${String(originPort)}/secure`, {
+          method: "POST",
+          prepareHeaders: () => new Headers(),
+          prepareAttemptBody,
+          egress: { httpsProxy: `https://localhost:${String(proxyPort)}`, caBundlePath },
+        });
+        if (matchesCertificate) {
+          expect((await pending).status).toBe(204);
+          expect(received).toHaveBeenCalledExactlyOnceWith("POST");
+          expect(prepareAttemptBody).toHaveBeenCalledOnce();
+        } else {
+          await expect(pending).rejects.toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+          expect(received).not.toHaveBeenCalled();
+          expect(prepareAttemptBody).not.toHaveBeenCalled();
+        }
+      } finally {
+        for (const socket of proxySockets) socket.destroy();
+        for (const socket of sockets) socket.destroy();
+        await close(proxy);
+        await close(origin);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("classifies direct TLS trust failures as TLS_CA_FAILURE when no custom CA can verify the target", async () => {
     const originSockets = new Set<Socket>();
     const origin = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (_req, res) => {
@@ -740,10 +817,9 @@ describe("gatewayFetch", () => {
   });
 });
 
-// #4698 review: a caller-held send policy decides each physical request's body at the transport's
-// last preparation, so the CA-bundle fallback, a second physical request, reads it again.
+// A request only claims its protected body when the transport is ready to carry it.
 describe("gatewayFetch reads a per-request body for every physical request", () => {
-  it("prepares the body again for the CA-bundle fallback", async () => {
+  it("leaves body admission untouched when both TLS handshakes fail", async () => {
     const originSockets = new Set<Socket>();
     const origin = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (_req, res) => {
       res.writeHead(204, { connection: "close" });
@@ -768,10 +844,134 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
           },
         }),
       ).rejects.toMatchObject({ code: "TLS_CA_FAILURE" });
-      expect(prepared).toEqual(["body", "body"]);
+      expect(prepared).toEqual([]);
     } finally {
       for (const socket of originSockets) socket.destroy();
       await close(origin);
+    }
+  });
+
+  it.each([
+    "configured CA",
+    "CA fallback",
+    "explicit native fetch",
+    "HTTPS forward proxy",
+  ] as const)("prepares only on the connection ready to send using %s", async (transport) => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-attempt-body-"));
+    const caBundlePath = join(dir, "ca.pem");
+    writeFileSync(caBundlePath, TEST_TLS_CERT, "utf8");
+    const received: string[] = [];
+    const context = createSecureContext({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
+    let handshakes = 0;
+    const origin = createHttpsServer(
+      {
+        key: TEST_TLS_KEY,
+        cert: TEST_TLS_CERT,
+        SNICallback: (_servername, accept): void => {
+          handshakes += 1;
+          accept(null, context);
+        },
+      },
+      (req, res) => {
+        req.setEncoding("utf8");
+        req.on("data", (chunk: string) => received.push(chunk));
+        req.once("end", () => {
+          res.writeHead(204, { connection: "close" });
+          res.end();
+        });
+      },
+    );
+    try {
+      const port = await listen(origin);
+      const address = `https://localhost:${String(port)}`;
+      const proxy = transport === "HTTPS forward proxy";
+      const prepareAttemptBody = vi.fn(() => JSON.stringify({ handshakes }));
+      const response = await unloggedGatewayFetch(
+        proxy ? "http://127.0.0.1/attempt-body" : `${address}/attempt-body`,
+        {
+          method: "POST",
+          prepareHeaders: () => new Headers({ "content-type": "application/json" }),
+          prepareAttemptBody,
+          timeoutMs: 2_000,
+          egress: { caBundlePath, ...(proxy ? { httpProxy: address } : {}) },
+          singleAttempt: transport === "configured CA" || transport === "explicit native fetch",
+          ...(transport === "explicit native fetch" ? { fetchImpl: fetch } : {}),
+        },
+      );
+      expect(response.status).toBe(204);
+      expect(prepareAttemptBody).toHaveBeenCalledOnce();
+      expect(received.join("")).toBe(
+        JSON.stringify({ handshakes: transport === "CA fallback" ? 2 : 1 }),
+      );
+    } finally {
+      await close(origin);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels without claiming the protected body while a TLS handshake is held", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-attempt-body-abort-"));
+    const caBundlePath = join(dir, "ca.pem");
+    writeFileSync(caBundlePath, TEST_TLS_CERT, "utf8");
+    const context = createSecureContext({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
+    let holdHandshake = (_finish: () => void): void => {
+      throw new Error("Uninitialized handshake signal");
+    };
+    const handshake = new Promise<() => void>((resolve) => {
+      holdHandshake = resolve;
+    });
+    const reachedServer = vi.fn();
+    const origin = createHttpsServer(
+      {
+        key: TEST_TLS_KEY,
+        cert: TEST_TLS_CERT,
+        SNICallback: (_servername, accept): void => {
+          holdHandshake(() => {
+            accept(null, context);
+          });
+        },
+      },
+      reachedServer,
+    );
+    let finishHandshake: (() => void) | undefined;
+    try {
+      const port = await listen(origin);
+      const controller = new AbortController();
+      const prepareAttemptBody = vi.fn(() => "{}");
+      const log: ModelGatewayLogEvent[] = [];
+      const pending = unloggedGatewayFetch(`https://localhost:${String(port)}/attempt-body`, {
+        method: "POST",
+        egress: { caBundlePath },
+        singleAttempt: true,
+        signal: controller.signal,
+        timeoutMs: 2_000,
+        prepareHeaders: () => new Headers(),
+        prepareAttemptBody,
+        logContext: { correlationId: "late-body-test" },
+        log: {
+          write: (event): void => {
+            log.push(event);
+          },
+        },
+      });
+      finishHandshake = await Promise.race([
+        handshake,
+        pending.then(() => {
+          throw new Error("Transport answered before the TLS handshake finished");
+        }),
+      ]);
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(prepareAttemptBody).not.toHaveBeenCalled();
+      expect(reachedServer).not.toHaveBeenCalled();
+      expect(log.find((event) => event.op === "http.gateway.fetch.failed")).toMatchObject({
+        correlationId: "late-body-test",
+        errorKind: "cancelled",
+      });
+    } finally {
+      finishHandshake?.();
+      await close(origin);
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

@@ -7,6 +7,8 @@ import {
   settleCallerAttempt,
   settleFailedCallerAttempt,
   CallerAttemptAdmissionError,
+  transportAttemptAdmission,
+  type TransportAttemptRequest,
 } from "./gateway-attempt-admission.js";
 // Zero-dependency OpenAI-compatible HTTP adapter built on globalThis.fetch and
 // AbortSignal. fetch, clock, request-id, and cost class are injected so tests run
@@ -723,7 +725,7 @@ function chatCompletionsUrl(config: ModelProviderConfig): string {
 
 // Always returns the array shape: the plain-string case is handled at the call site so this
 // helper itself never mixes return types (sonarjs/function-return-type).
-type ProviderGatewayRequest = GatewayCallRequest & {
+type ProviderGatewayRequest = TransportAttemptRequest & {
   readonly tools?: readonly ToolDefinition[] | undefined;
 };
 
@@ -2554,17 +2556,16 @@ export class OpenAiAdapter implements ProviderAdapter {
       return error;
     }
     const failure = this.mapDispatchError(error, config, signal, secrets);
-    // A transport failure before the body's preparation (DNS, a proxy tunnel) still reached for
+    // A transport failure before the body's preparation still reached for
     // the provider: it is reserved and settled as dispatched, so the breaker counts it as before.
     settleFailedCallerAttempt(late.reservedForFailure(), failure, true);
     return failure;
   }
 
   /**
-   * One physical send's body, decided at the transport's last preparation (after DNS and any proxy
-   * tunnel, again for a CA-bundle fallback): the caller's gate and message refresh, then the
-   * caller's attempt grant sized from the prompt as it is sent. A request the provider could never
-   * accept fails here first, before any connection or grant.
+   * One physical send's body, decided on the connected transport: the caller's gate and message
+   * refresh, then its attempt grant sized from the prompt as it is sent. A failed TLS handshake
+   * never prepares the body.
    */
   private lateSend(request: ProviderGatewayRequest, shape: LateSendShape): LateSend {
     const bodyOf = (sent: GatewayCallRequest): string =>
@@ -2616,13 +2617,16 @@ export class OpenAiAdapter implements ProviderAdapter {
     config: ModelProviderConfig,
   ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> {
     const admit = request.attemptAdmission;
-    if (admit === undefined) return undefined;
-    const reservation = admit({
+    const transportAdmit = request[transportAttemptAdmission];
+    if (admit === undefined && transportAdmit === undefined) return undefined;
+    const input = {
       promptTokens: countGatewayPromptTokens(request, undefined, {
         reasoningHistoryField: config.reasoningHistoryField,
       }),
       maxOutputTokens: dispatchedMaxOutputTokens(request, config) ?? 0,
-    });
+    };
+    const reservation =
+      transportAdmit === undefined ? admit?.(input) : transportAdmit(input, request.messages);
     if (reservation === undefined)
       throw new CallerAttemptAdmissionError(
         "Caller synthesis attempt grant exhausted before HTTP dispatch",
