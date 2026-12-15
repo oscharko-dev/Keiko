@@ -91,7 +91,9 @@ export type ContinuityReason =
   | "memory-withdrawn"
   | "memory-provenance-unknown"
   /** Retention leaves the entry of a task whose scheduled wake was blocked as it was. */
-  | "wake-blocked";
+  | "wake-blocked"
+  /** The lease write could not prove whether the wake permitted the runtime to fire. */
+  | "wake-handoff-uncertain";
 
 export type ContinuityOutcome =
   /** The run has a fresh session; the task's history context applies as before. */
@@ -199,6 +201,7 @@ const FRESH_SESSION_NOTICES: Readonly<
   "memory-withdrawn": "memory-changed",
   "memory-provenance-unknown": "memory-changed",
   "wake-blocked": null,
+  "wake-handoff-uncertain": null,
 };
 
 /** The notice of a run's continuity outcome, or `undefined` when there is nothing to tell. */
@@ -458,8 +461,9 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         // cannot name it; the run continues with a fresh session.
         "memory-withdrawn",
         "memory-provenance-unknown",
-        // A scheduled wake was blocked; retention keeps the task's entry and its schedules.
+        // An unstarted wake keeps the task's entry; an uncertain handoff cannot safely keep it.
         "wake-blocked",
+        "wake-handoff-uncertain",
       ],
     },
     // A fork continued a task retained in the workspace its run's own one was provisioned from,

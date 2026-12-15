@@ -13680,6 +13680,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     readonly checkouts: Parameters<RetainedSessionStore["checkout"]>[0][];
     readonly retains: Parameters<RetainedSessionStore["retain"]>[0][];
     readonly removed: string[];
+    readonly wakePredecessor: ("fenced" | "restored")[];
     readonly seededDirectoryExisted: boolean[];
     readonly freshRecorded: [string, string][];
   }
@@ -13704,6 +13705,7 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       checkouts: [],
       retains: [],
       removed: [],
+      wakePredecessor: [],
       seededDirectoryExisted: [],
       freshRecorded: [],
     };
@@ -13719,6 +13721,19 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
             messageCount: 4,
             ageMs: 60_000,
             memoryProvenance: { memories: [], complete: true },
+            ...(input.purpose === "schedule-wake"
+              ? {
+                  fenceWakePredecessor: () => {
+                    calls.wakePredecessor.push("fenced");
+                    return {
+                      scheduleModes: { aut_wake: "governed-assist" },
+                      restore: (): void => {
+                        calls.wakePredecessor.push("restored");
+                      },
+                    };
+                  },
+                }
+              : {}),
           }
         );
       },
@@ -14001,6 +14016,164 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
         { action: "retain", outcome: "skipped", reason: "wake-blocked" },
       ]);
       expect(fixture.runtime.manager.health().status).toBe("stopped");
+    },
+  );
+
+  it.each(["refused", "cancelled"] as const)(
+    "leaves the retained entry untouched after a ready wake is %s before handing off",
+    async (outcome) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld({ retain: { ok: false, reason: "schema-unknown" } });
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+      const { runtime, stop } = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+      });
+      try {
+        expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({ kind: "resumed" });
+        const submitted = runtime.runPort.submitTask(
+          FIXTURE_RUN_ID,
+          "wake",
+          undefined,
+          undefined,
+          undefined,
+          "schedule-wake",
+        );
+        if (outcome === "cancelled") await runtime.runPort.abortTask(FIXTURE_RUN_ID);
+        await expect(submitted).resolves.toBe(false);
+        await expect(
+          runtime.manager.stop(FIXTURE_RUN_ID, outcome === "cancelled" ? "cancelled" : "failed"),
+        ).resolves.toMatchObject({ ok: true });
+
+        expect(world.calls.wakePredecessor).toEqual([]);
+        expect(world.calls.retains).toEqual([]);
+        expect(world.calls.removed).toEqual([]);
+        expect(continuityLines(activityLog).at(-1)).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          action: "retain",
+          outcome: "skipped",
+          reason: "wake-blocked",
+        });
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  function giveWakeSomethingToFire(
+    path: string,
+    release: "confirmed" | "still-held" | "unheld" | "uncertain",
+  ): void {
+    const database = new DatabaseSync(path);
+    try {
+      database
+        .prepare(
+          "INSERT INTO automation (id, session_id, status, trigger, action, run_count) VALUES (?, ?, 'active', ?, ?, 0)",
+        )
+        .run(
+          "aut_wake",
+          "ses_tool",
+          JSON.stringify({ type: "at", at: 1 }),
+          JSON.stringify({ type: "prompt", prompt: "check", to: { session: "ses_tool" } }),
+        );
+      if (release === "unheld") {
+        database.exec("DELETE FROM kv WHERE key = 'automation:leader'");
+      } else if (release !== "confirmed") {
+        const refusal = release === "still-held" ? "IGNORE" : "ABORT, 'lease-write-refused'";
+        database.exec(
+          `CREATE TRIGGER refuse_release BEFORE UPDATE ON kv BEGIN SELECT RAISE(${refusal}); END`,
+        );
+      }
+    } finally {
+      database.close();
+    }
+  }
+
+  it.each([
+    {
+      release: "confirmed",
+      steps: ["fenced"],
+      retained: 1,
+      outcome: "refused",
+      reason: "schema-unknown",
+    },
+    {
+      release: "still-held",
+      steps: ["fenced", "restored"],
+      retained: 0,
+      outcome: "skipped",
+      reason: "wake-blocked",
+    },
+    {
+      release: "unheld",
+      steps: ["fenced"],
+      retained: 0,
+      outcome: "refused",
+      reason: "wake-handoff-uncertain",
+    },
+    {
+      release: "uncertain",
+      steps: ["fenced"],
+      retained: 0,
+      outcome: "refused",
+      reason: "wake-handoff-uncertain",
+    },
+  ] as const)(
+    "restores the predecessor only if the lease write confirms it did not release ($release)",
+    async ({ release, steps, retained, outcome, reason }) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld({ retain: { ok: false, reason: "schema-unknown" } });
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+      const { runtime, stop } = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+      });
+      try {
+        const path = world.calls.checkouts[0]?.destinationDatabase;
+        if (path === undefined) throw new Error("scheduled test run did not check out its session");
+        giveWakeSomethingToFire(path, release);
+
+        await expect(
+          runtime.runPort.submitTask(
+            FIXTURE_RUN_ID,
+            "wake",
+            undefined,
+            undefined,
+            undefined,
+            "schedule-wake",
+          ),
+        ).resolves.toBe(release === "confirmed");
+        await expect(runtime.manager.stop(FIXTURE_RUN_ID, "failed")).resolves.toMatchObject({
+          ok: true,
+        });
+
+        expect(world.calls.wakePredecessor).toEqual(steps);
+        expect(world.calls.retains).toHaveLength(retained);
+        if (retained === 1) {
+          expect(world.calls.retains[0]).toMatchObject({
+            wakePredecessor: { scheduleModes: { aut_wake: "governed-assist" } },
+          });
+        }
+        expect(world.calls.removed).toEqual([]);
+        expect(continuityLines(activityLog).at(-1)).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          action: "retain",
+          outcome,
+          reason,
+        });
+      } finally {
+        await stop();
+      }
     },
   );
 

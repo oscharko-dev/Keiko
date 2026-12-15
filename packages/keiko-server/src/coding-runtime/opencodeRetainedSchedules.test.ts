@@ -24,6 +24,7 @@ import {
   createRetainedSessionStore,
   retainedSessionKey,
   type RetainedSessionStore,
+  type RetainedWakePredecessor,
 } from "./opencodeSessionRetention.js";
 
 /**
@@ -176,6 +177,7 @@ function retain(
   f: Fixture,
   sourceDatabase: string,
   scheduleConsentMode?: CodingWorkbenchMode,
+  wakePredecessor?: RetainedWakePredecessor,
 ): ReturnType<RetainedSessionStore["retain"]> {
   return f.store.retain({
     binding: {
@@ -188,7 +190,32 @@ function retain(
     directory: WORKSPACE,
     sourceDatabase,
     ...(scheduleConsentMode === undefined ? {} : { scheduleConsentMode }),
+    ...(wakePredecessor === undefined ? {} : { wakePredecessor }),
   });
+}
+
+function wakeCopy(
+  f: Fixture,
+  destination = "wake-copy.db",
+): {
+  readonly path: string;
+  readonly fence: () => RetainedWakePredecessor;
+} {
+  const path = join(f.root, destination);
+  const checkout = f.store.checkout({
+    binding: {
+      taskId: TASK,
+      workspaceKey: WORKSPACE_KEY,
+      runtimeVersion: VERSION,
+      maxInputTokens: 24_000,
+    },
+    directory: WORKSPACE,
+    destinationDatabase: path,
+    purpose: "schedule-wake",
+  });
+  if (!checkout.ok || checkout.fenceWakePredecessor === undefined)
+    throw new Error("scheduled checkout did not supply the predecessor guard");
+  return { path, fence: checkout.fenceWakePredecessor };
 }
 
 function manifest(f: Fixture): Record<string, unknown> {
@@ -210,6 +237,93 @@ function retainedRows(f: Fixture, sql: string): readonly Record<string, unknown>
     database.close();
   }
 }
+
+describe("fencing a scheduled wake's exact predecessor", () => {
+  it("makes an interrupted handoff ineligible after reopening and pruning", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const copy = wakeCopy(f);
+
+    copy.fence();
+
+    const reopened = createRetainedSessionStore({ root: join(f.root, "retained"), now: () => NOW });
+    expect(reopened.listTaskIds()).toEqual([]);
+    expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
+    expect(reopened.editEntry(TASK, () => undefined)).toEqual({
+      ok: false,
+      reason: "no-retained-state",
+    });
+    expect(() => wakeCopy({ ...f, store: reopened }, "after-interruption.db")).toThrow(
+      "scheduled checkout did not supply the predecessor guard",
+    );
+    expect(reopened.prune().entryCount).toBe(0);
+    expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
+  });
+
+  it("restores the original manifest and its schedule after a definitive refusal", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const original = manifest(f);
+    const predecessor = wakeCopy(f).fence();
+
+    predecessor.restore();
+
+    expect(manifest(f)).toEqual(original);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_a", status: "active", runCount: 0, consentMode: "supervised-coding" },
+    ]);
+  });
+
+  it("refuses to take or restore a predecessor across a newer entry", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const stale = wakeCopy(f).fence;
+    const copy = wakeCopy(f, "second-copy.db");
+    const pending = copy.fence();
+    expect(retain(f, f.source([schedule("aut_b")]), "governed-assist")).toMatchObject({ ok: true });
+
+    expect(stale).toThrow("retained-wake-predecessor-changed");
+    expect(pending.restore).toThrow("retained-wake-entry-occupied");
+    expect(() => retain(f, copy.path, "autonomous-delivery", pending)).toThrow(
+      "retained-wake-entry-occupied",
+    );
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_b", consentMode: "governed-assist" },
+    ]);
+  });
+
+  it("carries prior schedule consent into the audited successor", () => {
+    const f = fixture();
+    const source = f.source([schedule("aut_a"), schedule("aut_missing")]);
+    expect(retain(f, source, "supervised-coding")).toMatchObject({ ok: true });
+    writeFileSync(
+      join(f.root, "retained", retainedSessionKey(TASK), "manifest.json"),
+      JSON.stringify({ ...manifest(f), scheduleModes: { aut_a: "supervised-coding" } }),
+    );
+    const { path, fence } = wakeCopy(f);
+    const wakePredecessor = fence();
+    const database = new DatabaseSync(path);
+    try {
+      expect(
+        database.prepare("UPDATE automation SET run_count = 1 WHERE id = 'aut_a'").run().changes,
+      ).toBe(1);
+    } finally {
+      database.close();
+    }
+
+    expect(retain(f, path, "autonomous-delivery", wakePredecessor)).toMatchObject({ ok: true });
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_a", runCount: 1, consentMode: "supervised-coding" },
+      { id: "aut_missing", runCount: 0, consentMode: "governed-assist" },
+    ]);
+  });
+});
 
 describe("retaining a session's schedules", () => {
   it("admits the session's own schedules and records the run's mode in the ledger", () => {

@@ -118,7 +118,7 @@ describe("Keiko's scheduler hold", () => {
     expect(claimLeader(path, "runtime", now)).toBe(false);
     expect(claimLeader(path, "runtime", now + 365 * 24 * 3_600_000)).toBe(false);
 
-    expect(releaseSchedulerLease(path)).toBe(true);
+    expect(releaseSchedulerLease(path)).toBe("released");
     expect(claimLeader(path, "runtime", now)).toBe(true);
   });
 
@@ -137,16 +137,39 @@ describe("Keiko's scheduler hold", () => {
     const now = Date.now();
     claimLeader(path, "runtime", now);
 
-    releaseSchedulerLease(path);
+    expect(releaseSchedulerLease(path)).toBe("unheld");
 
     expect(lease(path)).toEqual({ owner: "runtime", until: now + 60_000 });
+  });
+
+  it("cannot hand off twice without a newly held lease", () => {
+    const path = database();
+    expect(releaseSchedulerLease(path)).toBe("unheld");
+    expect(holdSchedulerLease(path)).toBe(true);
+    expect(releaseSchedulerLease(path)).toBe("released");
+    expect(releaseSchedulerLease(path)).toBe("unheld");
+  });
+
+  it("confirms a zero-row release with Keiko's hold still in place", () => {
+    const path = database();
+    expect(holdSchedulerLease(path)).toBe(true);
+    const previous = lease(path);
+    const db = new DatabaseSync(path);
+    try {
+      db.exec("CREATE TRIGGER refuse_release BEFORE UPDATE ON kv BEGIN SELECT RAISE(IGNORE); END");
+    } finally {
+      db.close();
+    }
+
+    expect(releaseSchedulerLease(path)).toBe("still-held");
+    expect(lease(path)).toEqual(previous);
   });
 
   it("creates no database where there is none", () => {
     const path = join(database(), "..", "missing.db");
 
     expect(holdSchedulerLease(path)).toBe(false);
-    expect(releaseSchedulerLease(path)).toBe(false);
+    expect(releaseSchedulerLease(path)).toBe("unheld");
     expect(removeInheritedSchedules(path)).toBe(0);
     expect(existsSync(path)).toBe(false);
   });
@@ -155,7 +178,7 @@ describe("Keiko's scheduler hold", () => {
     const path = database({ scheduler: false });
 
     expect(holdSchedulerLease(path)).toBe(false);
-    expect(releaseSchedulerLease(path)).toBe(false);
+    expect(releaseSchedulerLease(path)).toBe("unheld");
     expect(removeInheritedSchedules(path)).toBe(0);
     expect(readScheduleFireState(path, SESSION)).toEqual({ runCount: 0, unadmitted: 0, active: 0 });
   });

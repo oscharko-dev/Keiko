@@ -9,11 +9,16 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
-import { SCHEDULER_HOLD_OWNER, SCHEDULER_LEASE_KEY } from "./opencodeScheduleLease.js";
+import {
+  holdSchedulerLease,
+  SCHEDULER_HOLD_OWNER,
+  SCHEDULER_LEASE_KEY,
+} from "./opencodeScheduleLease.js";
 import {
   holdRunScheduler,
   startScheduledWakeTurn,
   type ScheduledWakeRun,
+  type ScheduledWakeTurnOptions,
 } from "./opencodeScheduledWakeTurn.js";
 
 /**
@@ -97,6 +102,13 @@ function harness(options: { readonly scheduler?: boolean } = {}): Harness {
     sink: createBufferedServerLogSink(),
     cancelled,
     clock: { value: 0 },
+  };
+}
+
+function wakeOptions(h: Harness): ScheduledWakeTurnOptions {
+  return {
+    activityLog: h.sink,
+    fencePredecessor: () => ({ scheduleModes: undefined, restore: (): void => undefined }),
   };
 }
 
@@ -237,6 +249,16 @@ describe("holding a run's scheduler", () => {
 });
 
 describe("the wake run's turn", () => {
+  it("cancels the turn when no own hold was available for handoff", () => {
+    const h = harness();
+    exec(h.database, automation("aut_a", SESSION, "active", 0));
+    const driven = drivenSleep();
+
+    expect(startScheduledWakeTurn(h.run, { ...wakeOptions(h), sleep: driven.sleep })).toBe(false);
+    expect(lines(h)).toMatchObject([{ action: "release", outcome: "failed" }]);
+    expect(h.cancelled.count).toBe(1);
+  });
+
   it("releases the lease, and holds it again once the schedule fired", async () => {
     const h = harness();
     exec(h.database, automation("aut_a", SESSION, "active", 2));
@@ -245,7 +267,7 @@ describe("the wake run's turn", () => {
 
     expect(
       startScheduledWakeTurn(h.run, {
-        activityLog: h.sink,
+        ...wakeOptions(h),
         sleep: driven.sleep,
         now: () => h.clock.value,
       }),
@@ -275,10 +297,11 @@ describe("the wake run's turn", () => {
   it("holds the lease again and cancels the turn when nothing fired in time", async () => {
     const h = harness();
     exec(h.database, automation("aut_a", SESSION, "active", 0));
+    expect(holdSchedulerLease(h.database)).toBe(true);
     const driven = drivenSleep();
 
     startScheduledWakeTurn(h.run, {
-      activityLog: h.sink,
+      ...wakeOptions(h),
       sleep: driven.sleep,
       now: () => h.clock.value,
       fireWaitMs: 1_000,
@@ -301,10 +324,11 @@ describe("the wake run's turn", () => {
   it("holds the lease again, records the failure and cancels the turn when the schedules cannot be read", async () => {
     const h = harness();
     exec(h.database, automation("aut_a", SESSION, "active", 0));
+    expect(holdSchedulerLease(h.database)).toBe(true);
     const driven = drivenSleep();
 
     startScheduledWakeTurn(h.run, {
-      activityLog: h.sink,
+      ...wakeOptions(h),
       sleep: driven.sleep,
       now: () => h.clock.value,
     });
@@ -328,9 +352,10 @@ describe("the wake run's turn", () => {
   it("records a run that closed before its schedule fired, and touches nothing", async () => {
     const h = harness();
     exec(h.database, automation("aut_a", SESSION, "active", 0));
+    expect(holdSchedulerLease(h.database)).toBe(true);
     const driven = drivenSleep();
 
-    startScheduledWakeTurn(h.run, { activityLog: h.sink, sleep: driven.sleep });
+    startScheduledWakeTurn(h.run, { ...wakeOptions(h), sleep: driven.sleep });
     h.run.ready = false;
     await driven.next();
     await settled(h, 2);
@@ -381,7 +406,7 @@ describe("the wake run's turn", () => {
     holdRunScheduler(h.sink, h.run, "hold");
     exec(h.database, sql);
 
-    expect(startScheduledWakeTurn(h.run, { activityLog: h.sink })).toBe(false);
+    expect(startScheduledWakeTurn(h.run, wakeOptions(h))).toBe(false);
 
     expect(lines(h)[1]).toMatchObject({ action: "release", outcome: "refused", reason });
     expect(leaseOwner(h.database)).toMatchObject({ owner: SCHEDULER_HOLD_OWNER });

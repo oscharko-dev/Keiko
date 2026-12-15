@@ -1322,8 +1322,13 @@ database, `retained` otherwise. Controls for retained schedules remain available
 Workbenches are admitting or running other tasks. A due schedule waits with `run-active` when
 execution capacity is unavailable or its own task is held by admission, an unresolved retention,
 or a recovery that requires acknowledgement. The lease line records Keiko's hold on
-the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired. Lines
-of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
+the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired.
+When a wake stops before handoff or a zero-row write confirms Keiko still holds the lease, the
+retention line records `skipped` with `wake-blocked` and keeps the original entry. If the lease
+write cannot confirm Keiko's hold or a release, it records `refused` with
+`wake-handoff-uncertain`. The predecessor was retired before
+releasing the lease and stays ineligible, and the private copy is not retained.
+Lines of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
 
 `client.coding-workbench.interaction` records, at info and on the routine budget, what the human

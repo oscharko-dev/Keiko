@@ -235,6 +235,13 @@ export type RetainResult =
       readonly check?: RetentionAuditCheck | undefined;
     };
 
+/** The exact predecessor retired from the retained store before a scheduled handoff. */
+export interface RetainedWakePredecessor {
+  readonly scheduleModes: RetainedScheduleModes | undefined;
+  /** Only a definitive refusal to release the lease can make the original eligible again. */
+  readonly restore: () => void;
+}
+
 export type CheckoutResult =
   | {
       readonly ok: true;
@@ -244,6 +251,8 @@ export type CheckoutResult =
       readonly ageMs: number;
       /** Present when the session was retained at its fork source's location, not the asker's. */
       readonly sourceDirectory?: string;
+      /** A scheduled wake retires this exact predecessor before giving up the scheduler hold. */
+      readonly fenceWakePredecessor?: () => RetainedWakePredecessor;
       /** The memory text the session may hold; absent when the entry never recorded it. */
       readonly memoryProvenance?: RetainedMemoryProvenance;
     }
@@ -287,6 +296,8 @@ export interface RetainedSessionStore {
      * it, and a schedule it held keeps the narrower of the two. Absent records the narrowest mode.
      */
     readonly scheduleConsentMode?: CodingWorkbenchMode | undefined;
+    /** A released wake keeps the prior ledger and can publish only to its now-vacant entry. */
+    readonly wakePredecessor?: Pick<RetainedWakePredecessor, "scheduleModes">;
     /** The memory text the session may hold; absent records it as unknown. */
     readonly memoryProvenance?: RetainedMemoryProvenance | undefined;
   }): RetainResult;
@@ -299,7 +310,7 @@ export interface RetainedSessionStore {
     readonly directory: string;
     readonly destinationDatabase: string;
     /** A fork may refuse the asking run's binding without destroying its source task's entry. */
-    readonly purpose?: "fork";
+    readonly purpose?: "fork" | "schedule-wake";
     /**
      * A fork into a workspace provisioned from another one (#3903 AC4, #3902 AC3): the entry is
      * admitted when it is bound to exactly this source workspace, and its copy is audited at the
@@ -402,10 +413,12 @@ class Store {
     const staging = join(this.root, `.staging-${randomBytes(8).toString("hex")}`);
     try {
       this.ensureRoot();
-      const previous = this.readManifest(join(this.root, retainedSessionKey(input.binding.taskId)));
-      const staged = this.stage(input, staging, previous?.scheduleModes);
+      const taskId = input.binding.taskId;
+      const predecessor =
+        input.wakePredecessor ?? this.readManifest(join(this.root, retainedSessionKey(taskId)));
+      const staged = this.stage(input, staging, predecessor?.scheduleModes);
       if (!staged.ok) return staged;
-      this.publish(staging, input.binding.taskId);
+      this.publish(staging, taskId, input.wakePredecessor === undefined);
       const pruned = this.prune();
       return {
         ok: true,
@@ -612,16 +625,60 @@ class Store {
 
   // The previous entry moves aside before the new one is renamed in, so a reader sees one whole
   // entry or none; an interruption in between leaves no entry, and the leftover is pruned.
-  private publish(staging: string, taskId: string): void {
+  private publish(staging: string, taskId: string, replace = true): void {
     const entry = join(this.root, retainedSessionKey(taskId));
     let aside: string | undefined;
     if (existsSync(entry)) {
-      aside = join(this.root, `.replaced-${randomBytes(8).toString("hex")}`);
-      renameSync(entry, aside);
+      if (!replace) throw new Error("retained-wake-entry-occupied");
+      aside = this.moveAside(entry);
     }
     renameSync(staging, entry);
     // The new entry is published; a replaced one a process still holds is an interrupted leftover.
     if (aside !== undefined) removeUnlessHeld(aside);
+  }
+
+  private moveAside(entry: string): string {
+    const aside = join(this.root, `.replaced-${randomBytes(8).toString("hex")}`);
+    renameSync(entry, aside);
+    return aside;
+  }
+
+  private wakePredecessorGuard(
+    entry: string,
+    manifest: RetainedSessionManifest,
+    path: string,
+  ): () => RetainedWakePredecessor {
+    const { dev, ino } = lstatSync(entry);
+    const expected = JSON.stringify(manifest);
+    // An inherited schedule with no consent can only retain the narrowest mode. A schedule
+    // created in the successor instead gets the settled run's mode.
+    const scheduleModes = consentLedger(
+      path,
+      manifest.scheduleModes,
+      "governed-assist",
+      "autonomous-delivery",
+    );
+    return () => {
+      // Only a task's claimed wake can reach this synchronous move. No eligible directory is
+      // left if the process exits between moving it, releasing the lease and publishing a copy.
+      if (this.existingRoot() === undefined) throw new Error("retained-wake-predecessor-missing");
+      const current = lstatSync(entry);
+      if (
+        current.dev !== dev ||
+        current.ino !== ino ||
+        JSON.stringify(this.readManifest(entry)) !== expected
+      ) {
+        throw new Error("retained-wake-predecessor-changed");
+      }
+      const aside = this.moveAside(entry);
+      return {
+        scheduleModes,
+        restore: () => {
+          if (existsSync(entry)) throw new Error("retained-wake-entry-occupied");
+          renameSync(aside, entry);
+        },
+      };
+    };
   }
 
   private copyOut(
@@ -636,7 +693,7 @@ class Store {
     // Exclusive: a file that is already there is not Keiko's to overwrite, and not to delete either.
     copyFileSync(source, input.destinationDatabase, fsConstants.COPYFILE_EXCL);
     try {
-      return this.verifiedCopy(manifest, input);
+      return this.verifiedCopy(entry, manifest, input);
     } catch (error) {
       rmSync(input.destinationDatabase, { force: true });
       throw error;
@@ -645,6 +702,7 @@ class Store {
 
   // The copy is what the runtime will open, so the copy is what is verified and audited.
   private verifiedCopy(
+    entry: string,
     manifest: RetainedSessionManifest,
     input: Parameters<RetainedSessionStore["checkout"]>[0],
   ): CheckoutResult {
@@ -663,6 +721,15 @@ class Store {
       messageCount: verdict.messageCount,
       ageMs: Math.max(0, this.now() - manifest.retainedAtMs),
       ...(relocated === undefined ? {} : { sourceDirectory: relocated.directory }),
+      ...(input.purpose === "schedule-wake"
+        ? {
+            fenceWakePredecessor: this.wakePredecessorGuard(
+              entry,
+              manifest,
+              input.destinationDatabase,
+            ),
+          }
+        : {}),
       ...(manifest.memoryProvenance === undefined
         ? {}
         : { memoryProvenance: manifest.memoryProvenance }),

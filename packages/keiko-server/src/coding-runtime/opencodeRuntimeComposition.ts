@@ -108,7 +108,11 @@ import {
   type NativeWriteAdmission,
 } from "./nativeWriteGate.js";
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
-import { holdRunScheduler, startScheduledWakeTurn } from "./opencodeScheduledWakeTurn.js";
+import {
+  holdRunScheduler,
+  startScheduledWakeTurn,
+  type ScheduledWakeHandoff,
+} from "./opencodeScheduledWakeTurn.js";
 import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { CodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
 import {
@@ -1095,6 +1099,8 @@ interface PreparedRun {
   readonly commandPresentation: OpenCodeCommandPresentation;
   /** The retained session this run's database was seeded with (`opencodeSessionContinuation.ts`). */
   continuation?: RunContinuation | undefined;
+  /** Scheduler handoff evidence written by the wake turn. */
+  scheduledWakeHandoff?: ScheduledWakeHandoff | undefined;
   /** The undo staged in the runtime, when there is one (`opencodeRevert.ts`). */
   revert?: OpenCodeStagedRevert | undefined;
   /** The newest settled turn's files as it left them (`recordOpenCodeTurnImage`). */
@@ -1624,8 +1630,18 @@ async function armAndPostTurn(
   // A step that continues the turn makes the image the turn last settled on stale.
   if (origin !== undefined) reopenTurnIndex(run.turnIndex);
   // A scheduled wake posts nothing: the runtime fires the due schedule into the armed turn.
-  if (origin === "schedule-wake")
-    return startScheduledWakeTurn(run, { activityLog: sinks.activityLog }) && run.ready;
+  if (origin === "schedule-wake") {
+    return (
+      startScheduledWakeTurn(run, {
+        activityLog: sinks.activityLog,
+        fencePredecessor: () => {
+          const fence = run.continuation?.fenceWakePredecessor;
+          if (fence === undefined) throw new Error("scheduled-wake-predecessor-unavailable");
+          return fence();
+        },
+      }) && run.ready
+    );
+  }
   // A new turn: what an undo must find unchanged is recorded afresh from here on. Keiko's own
   // continuation of the human's request keeps that request's images: its undo reaches back to it.
   if (origin === undefined && !(await beginNewTurn(run))) return cancelStoppedTurn(run);
@@ -2494,6 +2510,7 @@ function retainOnDispose(
       workspaceRoot: run.workspaceRoot,
       sessionId: run.sessionId,
       continuationIntent: run.continuation?.intent,
+      scheduledWakeHandoff: run.scheduledWakeHandoff,
       mode: run.mode,
     },
     settlement?.terminalStatus,

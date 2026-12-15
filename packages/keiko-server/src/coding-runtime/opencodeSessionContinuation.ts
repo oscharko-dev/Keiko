@@ -21,11 +21,13 @@ import {
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
 import { NATIVE_SESSION_ANCESTRY_MAX_DEPTH } from "./opencodeNativeSessionTree.js";
 import { holdSchedulerLease, removeInheritedSchedules } from "./opencodeScheduleLease.js";
+import type { ScheduledWakeHandoff } from "./opencodeScheduledWakeTurn.js";
 import type {
   CheckoutResult,
   RetainedSessionBinding,
   RetainedSessionSource,
   RetainedSessionStore,
+  RetainedWakePredecessor,
 } from "./opencodeSessionRetention.js";
 import type { OpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
 import { codingRuntimeFactDigest } from "./runtimeAuthorityService.js";
@@ -84,6 +86,7 @@ export interface RunContinuation {
   baselineIds?: ReadonlySet<string> | undefined;
   /** The fork source's location, where the retained session still is until it is moved. */
   readonly sourceDirectory?: string | undefined;
+  readonly fenceWakePredecessor?: () => RetainedWakePredecessor;
 }
 
 const BENIGN_REASONS: ReadonlySet<ContinuityReason> = new Set([
@@ -207,7 +210,8 @@ function seedOrFallBack(
     return undefined;
   }
   if (!admitSeededCopy(context, location, intent, checkout.memoryProvenance)) return undefined;
-  const { sessionId, databaseBytes, messageCount, ageMs, sourceDirectory } = checkout;
+  const { sessionId, databaseBytes, messageCount, ageMs, sourceDirectory, fenceWakePredecessor } =
+    checkout;
   return {
     intent,
     taskId,
@@ -216,6 +220,7 @@ function seedOrFallBack(
     messageCount,
     ageMs,
     ...(sourceDirectory === undefined ? {} : { sourceDirectory }),
+    ...(fenceWakePredecessor === undefined ? {} : { fenceWakePredecessor }),
   };
 }
 
@@ -291,13 +296,21 @@ function checkoutInput(
   taskId: string,
 ): Parameters<RetainedSessionStore["checkout"]>[0] {
   const source = intent.kind === "fork" ? context.forkSource?.() : undefined;
+  const purpose = checkoutPurpose(intent);
   return {
     binding: bindingOf(context, location, taskId),
     directory: location.workspaceRoot,
     destinationDatabase: runtimeDatabasePath(location.runRoot),
-    ...(intent.kind === "fork" ? { purpose: "fork" as const } : {}),
+    ...(purpose === undefined ? {} : { purpose }),
     ...(source === undefined ? {} : { source }),
   };
+}
+
+function checkoutPurpose(
+  intent: ContinuityIntent,
+): Parameters<RetainedSessionStore["checkout"]>[0]["purpose"] {
+  if (intent.kind === "fork") return "fork";
+  return isScheduledWake(intent) ? "schedule-wake" : undefined;
 }
 
 function recordFallBack(
@@ -620,6 +633,7 @@ export interface SettledContinuedRun {
   readonly workspaceRoot: string;
   readonly sessionId: string | undefined;
   readonly continuationIntent?: ContinuityIntent | undefined;
+  readonly scheduledWakeHandoff?: ScheduledWakeHandoff | undefined;
   /** The run's effective mode when it settled: the consent its new schedules are recorded with. */
   readonly mode?: string | undefined;
 }
@@ -628,6 +642,7 @@ export interface SettledContinuedRun {
  * After the runtime is reaped, submits a terminal run's database to the existing strict audit.
  * Failed and cancelled turns may retain safe native history, without retaining authority or
  * pending effects. The previous entry stays until a continuation has successfully started.
+ * For a scheduled wake, the lease handoff determines whether its copy can supersede the entry.
  * Unsettled runs never retain. Never throws: a failure is one `failed` line with its cause.
  */
 export function retainSettledRun(
@@ -648,13 +663,13 @@ export function retainSettledRun(
     attemptRetain(context, store, run, taskId, line);
     return;
   }
-  // A continuation that never became ready only touched a private copy. The retained store
-  // decides whether the original is corrupt when it checks it out.
+  // An unstarted continuation only touched a private copy. A wake that reached handoff
+  // already moved the predecessor aside and must leave any later entry alone.
   if (store !== undefined && taskId !== undefined && !preservePriorEntry(run, reason, outcome))
     removeEntry(context, store, taskId, line);
   recordSessionContinuity(context.activityLog, {
     ...line,
-    outcome: "skipped",
+    outcome: reason === "wake-handoff-uncertain" ? "refused" : "skipped",
     reason: reason ?? "no-task",
   });
 }
@@ -666,6 +681,7 @@ function preservePriorEntry(
 ): boolean {
   return (
     reason === "wake-blocked" ||
+    run.scheduledWakeHandoff !== undefined ||
     (run.sessionId === undefined &&
       (run.continuationIntent !== undefined || outcome?.kind === "fresh"))
   );
@@ -702,7 +718,7 @@ function removeEntry(
   }
 }
 
-/** A wake that failed before readiness only touched a private copy of the task's session. */
+/** An unstarted wake kept the original. An uncertain handoff cannot safely retain either copy. */
 function retainSkipReason(
   store: CodingSessionContinuity["store"],
   run: SettledContinuedRun,
@@ -710,9 +726,10 @@ function retainSkipReason(
   terminalStatus: string | undefined,
   outcome: ContinuityOutcome | undefined,
 ): ContinuityReason | undefined {
+  if (run.scheduledWakeHandoff?.disposition === "uncertain") return "wake-handoff-uncertain";
   if (
     outcome?.kind === "blocked" ||
-    (run.sessionId === undefined && isScheduledWake(run.continuationIntent))
+    (isScheduledWake(run.continuationIntent) && run.scheduledWakeHandoff === undefined)
   ) {
     return "wake-blocked";
   }
@@ -743,6 +760,7 @@ function retainInput(
   run: SettledContinuedRun,
   taskId: string,
 ): Parameters<NonNullable<CodingSessionContinuity["store"]>["retain"]>[0] {
+  const wakePredecessor = run.scheduledWakeHandoff?.predecessor;
   return {
     binding: bindingOf(
       context,
@@ -753,6 +771,7 @@ function retainInput(
     directory: run.workspaceRoot,
     sourceDatabase: runtimeDatabasePath(run.runRoot),
     retainedByRunId: run.runId,
+    ...(wakePredecessor === undefined ? {} : { wakePredecessor }),
     ...(isCodingWorkbenchMode(run.mode) ? { scheduleConsentMode: run.mode } : {}),
     memoryProvenance: retainedMemoryProvenance(context, run),
   };
@@ -765,6 +784,7 @@ function attemptRetain(
   taskId: string,
   line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
 ): void {
+  const mayRemove = run.scheduledWakeHandoff === undefined;
   try {
     const result = store.retain(retainInput(context, run, taskId));
     if (result.ok) {
@@ -780,7 +800,7 @@ function attemptRetain(
       });
       return;
     }
-    removeEntry(context, store, taskId, line);
+    if (mayRemove) removeEntry(context, store, taskId, line);
     recordSessionContinuity(context.activityLog, {
       ...line,
       outcome: "refused",
@@ -788,9 +808,8 @@ function attemptRetain(
       ...(result.check === undefined ? {} : { auditCheck: result.check }),
     });
   } catch (error) {
-    // The copy or the audit failed on the filesystem or in the database: the previous entry no
-    // longer describes the task, so it goes, and the line carries the failure.
-    removeEntry(context, store, taskId, line);
+    // A wake's predecessor is already retired; another entry must not be deleted on failure.
+    if (mayRemove) removeEntry(context, store, taskId, line);
     recordSessionContinuity(context.activityLog, {
       ...line,
       outcome: "failed",

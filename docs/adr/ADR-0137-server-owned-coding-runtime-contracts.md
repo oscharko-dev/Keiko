@@ -3487,6 +3487,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       failed on a passing filesystem or database fault (a locked database, a full disk) is the one
       exception (`blockedWakeMayRetry`): the wake still starts nothing and keeps the entry, but it
       counts as a missed start (`start-failed`), so the backoff and the three-miss pause apply.
+      A wake that stops before attempting the lease handoff leaves the retained predecessor intact
+      even when its private copy reached readiness. The wake retires the exact predecessor before
+      releasing the lease. It restores the predecessor only if the write changed nothing and
+      confirmed that Keiko still held the lease.
+      After a confirmed release, only the audited successor can publish with the prior schedule
+      consent. An interrupted or unconfirmed handoff leaves the retired copy ineligible for another
+      wake because the scheduler may have started work.
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or
