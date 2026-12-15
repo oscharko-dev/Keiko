@@ -29,6 +29,11 @@ export interface LiveRuntimeFixtureOptions {
   readonly retryRefusalCode?: string | undefined;
   /** How many selected MCP servers the run's stream reports still starting, after its events. */
   readonly startingMcpServerCount?: number | undefined;
+  /**
+   * Whether readiness says the runtime serves Pods (#4698 review). Absent, it does not: the fixture
+   * runtime is a mapped profile, which carries no Pod tools.
+   */
+  readonly podTools?: boolean | undefined;
 }
 
 export interface LiveRuntimeFixture {

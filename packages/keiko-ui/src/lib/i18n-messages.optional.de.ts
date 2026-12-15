@@ -3456,6 +3456,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.mcpLoadFailed": "MCP-Server konnten nicht geladen werden.",
   "chat.connectors.jiraAdministrationWaiting":
     "Der Jira Pod ist gerade nicht bereit. Die Freigabe bleibt gespeichert und gilt wieder, sobald der Pod bereit ist; du kannst sie hier ausschalten.",
+  "chat.connectors.pods": "Pods",
+  "chat.connectors.podsUnsupported":
+    "Pods brauchen die eigenen Tools von OpenCode, die die Coding-Runtime auf diesem Computer nicht ausführt.",
   "chat.connectors.noPods": "Noch keine Jira Pods",
   "chat.connectors.attention": "Prüfen",
   "chat.connectors.access": "Zugriff",

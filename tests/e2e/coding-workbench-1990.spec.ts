@@ -48,7 +48,8 @@ test("live ready workbench has no serious axe violations at narrow width @smoke"
 // The connector menu lists the person's Knowledge Pods; only the ones switched on reach the start
 // request, and a Pod that is still indexing cannot be switched on.
 test("starts a Coding run with only the Knowledge Pods switched on @smoke", async ({ page }) => {
-  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  // Pods are offered only where readiness says the runtime serves them (#4698 review).
+  const fixture = await installLiveCodingWorkbenchRuntime(page, { podTools: true });
   await page.route("**/api/local-knowledge/capsules*", (route) =>
     route.fulfill({
       json: {

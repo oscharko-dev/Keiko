@@ -7,6 +7,8 @@ import {
   type CodingWorkbenchBuiltInAgent,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
+import type { CodingWorkbenchRuntimeSource } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 
 /**
@@ -23,6 +25,19 @@ export function openCodeSelectableAgents(
   profile: OpenCodeToolProfile,
 ): readonly CodingWorkbenchBuiltInAgent[] {
   return profile === "native" ? CODING_WORKBENCH_AGENTS : [DEFAULT_CODING_WORKBENCH_AGENT];
+}
+
+/**
+ * Whether a run's runtime serves Jira, GitHub and Knowledge Pods (#4698 review): only Keiko's
+ * sidecar running OpenCode's own tools carries the Pod MCP relays. The single rule; the launch
+ * resolver binds Pods by it and readiness reports it as `podTools`, so the Workbench never offers
+ * a Pod the start would refuse.
+ */
+export function runtimeServesPods(
+  runtimeSource: CodingWorkbenchRuntimeSource,
+  profile: OpenCodeToolProfile,
+): boolean {
+  return runtimeSource === "keiko-sidecar" && profile === "native";
 }
 
 /**

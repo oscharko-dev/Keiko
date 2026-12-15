@@ -98,7 +98,9 @@ describe("classifyLaunchRejection", () => {
     },
   );
 
-  it("names a refused GitHub Pod, and keeps an unsupported runtime a refused intent", () => {
+  // #4698 review: an unsupported runtime was a generic refused intent; it now names its own closed
+  // reason, never a contract error and never the Pod's availability.
+  it("names a refused GitHub Pod, and an unsupported runtime by its own closed reason", () => {
     const github = new CodingRuntimeGitHubPodRefusedError("unavailable");
     expect(refusedLaunch(github)).toEqual({ ok: false, failureCode: "github-pod-unavailable" });
     expect(launchRejectionDiagnosticReason(github)).toBe("github-pod:unavailable");
@@ -106,7 +108,11 @@ describe("classifyLaunchRejection", () => {
       new CodingRuntimeJiraPodRefusedError("unsupported-runtime"),
       new CodingRuntimeGitHubPodRefusedError("unsupported-runtime"),
     ]) {
-      expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
+      expect(refusedLaunch(rejection)).not.toEqual({ ok: false, failureCode: "invalid-intent" });
+      expect(refusedLaunch(rejection)).toEqual({
+        ok: false,
+        failureCode: "pod-runtime-unsupported",
+      });
     }
   });
 
@@ -117,9 +123,14 @@ describe("classifyLaunchRejection", () => {
       failureCode: "knowledge-pod-unavailable",
     });
     expect(launchRejectionDiagnosticReason(unavailable)).toBe("knowledge-pod:unavailable");
-    expect(refusedLaunch(new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime"))).toEqual(
-      { ok: false, failureCode: "knowledge-pod-runtime-unsupported" },
-    );
+    // #4698 review: a runtime that cannot serve Pods names one closed reason for every Pod kind.
+    for (const refused of [
+      new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime"),
+      new CodingRuntimeJiraPodRefusedError("unsupported-runtime"),
+      new CodingRuntimeGitHubPodRefusedError("unsupported-runtime"),
+    ]) {
+      expect(refusedLaunch(refused)).toEqual({ ok: false, failureCode: "pod-runtime-unsupported" });
+    }
     const reserved = new CodingRuntimeMcpServerNameReservedError();
     expect(refusedLaunch(reserved)).toEqual({ ok: false, failureCode: "mcp-server-name-reserved" });
     expect(launchRejectionDiagnosticReason(reserved)).toBe("mcp-server-name-reserved");

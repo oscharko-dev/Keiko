@@ -52,7 +52,11 @@ type RuntimeOptions = Required<
 > &
   Pick<
     LiveRuntimeFixtureOptions,
-    "executionLocations" | "startRefusalCode" | "retryRefusalCode" | "startingMcpServerCount"
+    | "executionLocations"
+    | "startRefusalCode"
+    | "retryRefusalCode"
+    | "startingMcpServerCount"
+    | "podTools"
   >;
 
 const FIXTURE_BRIDGE_DECISION_CAPABILITY = "A".repeat(
@@ -330,6 +334,7 @@ async function handleReadinessRoute(
     ...(options.executionLocations === undefined
       ? {}
       : { executionLocations: options.executionLocations }),
+    podTools: options.podTools ?? false,
   };
   expect(validateCodingWorkbenchRuntimeReadiness(readiness).ok).toBe(true);
   await fulfillJson(route, readiness);
@@ -516,6 +521,7 @@ export async function installRuntimeRoutes(
     startRefusalCode: options.startRefusalCode,
     retryRefusalCode: options.retryRefusalCode,
     startingMcpServerCount: options.startingMcpServerCount,
+    podTools: options.podTools,
   };
   const authStatus = options.authStatus ?? "connected";
   // #2386 fixed the product default at the supervised middle mode; the policy channel starts there

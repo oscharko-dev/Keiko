@@ -144,7 +144,38 @@ export type CodingWorkbenchConnectors = Pick<
   | "onServersChange"
   | "onPodChange"
   | "onOpen"
+  | "podsUnsupported"
 >;
+
+type WorkbenchConnectorSelection = ReturnType<typeof useCodingWorkbenchConnectors>;
+
+/**
+ * The one place the runtime's Pod capability meets the selection (#4698 review): only a runtime
+ * whose readiness said it serves Pods (`podTools`) sends a picked Pod with the start. One that said
+ * it does not shows a single line in place of the Pod lists; one not read yet offers and sends none.
+ */
+export function withPodTools(
+  selection: WorkbenchConnectorSelection,
+  podTools: boolean | null,
+): WorkbenchConnectorSelection {
+  if (podTools === true) return selection;
+  return {
+    ...selection,
+    menu: {
+      ...selection.menu,
+      pods: [],
+      boundPodId: undefined,
+      github: undefined,
+      knowledge: undefined,
+      jiraAdministrationEnabled: false,
+      podsUnsupported: podTools === false,
+    },
+    jiraPodId: undefined,
+    githubPodId: undefined,
+    knowledgeScopes: undefined,
+    connectorScopes: undefined,
+  };
+}
 
 /**
  * The connectors the human selects for the next run (owner decision 2026-11-02): the centrally

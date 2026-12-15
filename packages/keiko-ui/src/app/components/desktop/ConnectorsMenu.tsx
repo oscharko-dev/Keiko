@@ -98,6 +98,11 @@ export interface ConnectorsMenuProps {
   readonly onOpen?: () => void;
   readonly onManageServers?: (() => void) | undefined;
   readonly onManagePods?: (() => void) | undefined;
+  /**
+   * The runtime cannot serve Pods (#4698 review): no Pod list is offered, one line says why, and
+   * the MCP servers stay as they are.
+   */
+  readonly podsUnsupported?: boolean | undefined;
 }
 
 /**
@@ -680,7 +685,18 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
   return (
     <>
       <ServerSection {...props} />
-      <PodSection {...props} />
+      {props.podsUnsupported === true ? (
+        <section className={styles.cmpSection} aria-label={t("chat.connectors.pods")}>
+          <SectionHeader
+            title={t("chat.connectors.pods")}
+            manageLabel={t("chat.connectors.manage")}
+            onManage={undefined}
+          />
+          <p className={styles.cmpEmpty}>{t("chat.connectors.podsUnsupported")}</p>
+        </section>
+      ) : (
+        <PodSection {...props} />
+      )}
       {props.github === undefined ? null : (
         <GitHubPodSection menu={props.github} busy={props.busy} onManage={props.onManagePods} />
       )}

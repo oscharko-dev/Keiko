@@ -771,6 +771,12 @@ export interface CodingWorkbenchRuntimeReadiness {
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
   /**
+   * Whether the composed runtime serves Jira, GitHub and Knowledge Pods to a run (#4698 review): only
+   * OpenCode's native tools carry them. Absent or false reads as no Pods: the browser offers none and
+   * the server refuses a selected Pod as `pod-runtime-unsupported`.
+   */
+  readonly podTools?: boolean | undefined;
+  /**
    * The version facts of the activated runtime (#3904 AC4), only when it is available. Absent reads
    * as not reported, never as the pinned version: a server that cannot name the runtime it
    * verified must not let the browser claim one.
@@ -2753,6 +2759,7 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "selectableAgents",
   "promptInputs",
   "toolProfile",
+  "podTools",
   "runtimeVersion",
   "executionLocations",
 ] as const;
@@ -2778,6 +2785,9 @@ export function validateCodingWorkbenchRuntimeReadiness(
     "toolProfile",
     errors,
   );
+  if (value.podTools !== undefined && typeof value.podTools !== "boolean") {
+    errors.push("podTools is invalid");
+  }
   validateRuntimeVersion(value, errors);
   validateExecutionLocations(value.executionLocations, errors);
   validateReadinessEffectiveMode(value, errors);

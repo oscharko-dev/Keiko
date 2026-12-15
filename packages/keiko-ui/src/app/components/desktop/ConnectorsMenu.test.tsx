@@ -888,6 +888,21 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     },
   );
 
+  // #4698 review: a runtime without Pod tools shows one line in place of every Pod list.
+  it("says why no Pod is offered on a runtime that cannot serve Pods", async () => {
+    const user = userEvent.setup();
+    render(<ConnectorsMenu {...props({ podsUnsupported: true, pods: [] })} />);
+    const panel = await openMenu(user);
+    expect(
+      within(panel).getByText(
+        "Pods need OpenCode's own tools, which the coding runtime on this computer does not run.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(panel).getByRole("region", { name: "Pods" })).toBeInTheDocument();
+    expect(within(panel).queryByRole("region", { name: "Jira Pods" })).toBeNull();
+    expect(within(panel).queryByRole("region", { name: "Knowledge Pods" })).toBeNull();
+  });
+
   it("hands focus on when the cleared row leaves several frames after the switch", async () => {
     const user = userEvent.setup();
     let held = ["capsule:gone-one", "capsule:gone-two"];

@@ -251,19 +251,21 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
 
 /**
  * A selected Pod that blocked the start names its own cause, so the Workbench points at the Pod
- * (#4698): a Workbench keeps a chosen Pod chosen while its list cannot say otherwise. A runtime
- * that cannot offer Jira or GitHub tools at all stays a refused intent, because no Workbench offers
- * those Pods there.
+ * (#4698): a Workbench keeps a chosen Pod chosen while its list cannot say otherwise. A runtime that
+ * cannot serve Pods at all says so in one closed reason for every Pod kind; readiness (`podTools`)
+ * keeps the Workbench from offering them there (#4698 review).
  */
 function podRefusalCode(error: unknown): CodingWorkbenchRuntimeStartFailureCode | undefined {
-  if (error instanceof CodingRuntimeJiraPodRefusedError)
-    return error.reason === "unsupported-runtime" ? "invalid-intent" : "jira-pod-unavailable";
-  if (error instanceof CodingRuntimeGitHubPodRefusedError)
-    return error.reason === "unsupported-runtime" ? "invalid-intent" : "github-pod-unavailable";
-  if (error instanceof CodingRuntimeKnowledgePodRefusedError)
-    return error.reason === "unavailable"
-      ? "knowledge-pod-unavailable"
-      : "knowledge-pod-runtime-unsupported";
+  if (
+    error instanceof CodingRuntimeJiraPodRefusedError ||
+    error instanceof CodingRuntimeGitHubPodRefusedError ||
+    error instanceof CodingRuntimeKnowledgePodRefusedError
+  ) {
+    if (error.reason === "unsupported-runtime") return "pod-runtime-unsupported";
+  }
+  if (error instanceof CodingRuntimeJiraPodRefusedError) return "jira-pod-unavailable";
+  if (error instanceof CodingRuntimeGitHubPodRefusedError) return "github-pod-unavailable";
+  if (error instanceof CodingRuntimeKnowledgePodRefusedError) return "knowledge-pod-unavailable";
   return undefined;
 }
 

@@ -1725,6 +1725,8 @@ describe("coding runtime routes", () => {
         promptInputs: { delivery: false, references: false, commands: false, mentions: false },
         // ...and an unthreaded profile is never reported as native (#4068 W12).
         toolProfile: "mapped",
+        // ...and serves no Pods, so the Workbench offers none (#4698 review).
+        podTools: false,
       },
     });
     const serialized = JSON.stringify(result.body);
@@ -1762,6 +1764,25 @@ describe("coding runtime routes", () => {
     expect(
       await selectable({ codingRuntimeHostQualified: true, openCodeGatewayReadinessRegistry: {} }),
     ).toEqual(["build"]);
+  });
+
+  // #4698 review: the picker offers Pods only where the resolver would bind them.
+  it("reports Pod tools only for the native profile", async () => {
+    const podTools = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
+        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
+        runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+      );
+      return (result.body as { podTools?: unknown }).podTools;
+    };
+    const registry = (toolProfile: string): Record<string, unknown> => ({
+      codingRuntimeHostQualified: true,
+      openCodeGatewayReadinessRegistry: { toolProfile },
+    });
+    expect(await podTools(registry("native"))).toBe(true);
+    for (const profile of ["direct", "code-mode"])
+      expect(await podTools(registry(profile))).toBe(false);
+    expect(await podTools({ codingRuntimeHostQualified: true })).toBe(false);
   });
 
   it("reports the composed tool profile and never labels a mapped one native (#4068 W12)", async () => {

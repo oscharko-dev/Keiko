@@ -169,9 +169,11 @@ export type CodingWorkbenchRuntimeFailureCode =
  * `expected-workspace-missing` is the same kind: the start stated no repository at all (a window
  * whose bundle predates the field), so the guard above cannot run. The start stays refused, and the
  * window is told to reload rather than shown a contract error.
- * `knowledge-pod-unavailable` and `knowledge-pod-runtime-unsupported` name a selected Knowledge Pod
- * that blocked the start (it went away since the picker read it, or the runtime cannot serve Pods),
- * so the Workbench can ask the person to refresh or remove the Pod instead of checking their files.
+ * `knowledge-pod-unavailable` names a selected Knowledge Pod that went away since the picker read
+ * it, so the Workbench can ask the person to refresh or remove the Pod instead of checking their files.
+ * `pod-runtime-unsupported` names a selected Jira, GitHub or Knowledge Pod on a runtime that cannot
+ * serve Pods at all (it runs Keiko's mapped tools, not OpenCode's native ones); readiness reports
+ * `podTools` so the Workbench offers none there, and a direct caller gets this closed reason.
  * `jira-pod-unavailable` and `github-pod-unavailable` name a selected Jira or GitHub Pod that is
  * not ready, changed or gone at admission: a Workbench keeps a chosen Pod chosen while its list
  * cannot say otherwise, so the server's refusal is what names it (#4698).
@@ -195,7 +197,7 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "workspace-selection-mismatch"
   | "expected-workspace-missing"
   | "knowledge-pod-unavailable"
-  | "knowledge-pod-runtime-unsupported"
+  | "pod-runtime-unsupported"
   | "jira-pod-unavailable"
   | "github-pod-unavailable"
   | "mcp-server-name-reserved"

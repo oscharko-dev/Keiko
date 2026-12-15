@@ -275,7 +275,7 @@ import { useCodingWorkbenchIssueIntake } from "./useCodingWorkbenchIssueIntake";
 import { useTaskComposerActions } from "./useCodingWorkbenchTaskActions";
 import { useSelectionMismatchRecovery } from "./useSelectionMismatchRecovery";
 import { useRefreshOnWindowReturn } from "../cards/git-client/useRepositoryStatusRefresh";
-import { useCodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
+import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 import { CodingWorkbenchIssueIntake } from "./CodingWorkbenchIssueIntake";
 import { CodingWorkbenchJiraIssueHint } from "./CodingWorkbenchJiraIssueHint";
 import {
@@ -2306,7 +2306,7 @@ function WorkbenchColumns(
   const composerHandle = useRef<ComposerHandle | null>(null);
   const addLineReference = useAddLineReference(taskIntent, onTaskIntentChange, composerHandle);
   const draftSettlement = useDraftSettlement(state.mutation);
-  const connectors = useCodingWorkbenchConnectors();
+  const connectors = withPodTools(useCodingWorkbenchConnectors(), state.podTools);
   const issueIntake = useCodingWorkbenchIssueIntake(
     repositoryRoot ?? "",
     `${activeWorkspace.activeBinding?.workspaceId ?? ""}:${history.conversationId ?? ""}`,

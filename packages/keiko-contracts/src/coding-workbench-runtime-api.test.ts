@@ -805,6 +805,14 @@ describe("Coding Workbench runtime API contracts", () => {
     expect(
       validateCodingWorkbenchRuntimeReadiness({ ...readiness, toolProfile: "direct" }),
     ).toMatchObject({ ok: false });
+    for (const podTools of [true, false]) {
+      expect(validateCodingWorkbenchRuntimeReadiness({ ...readiness, podTools })).toMatchObject({
+        ok: true,
+      });
+    }
+    expect(
+      validateCodingWorkbenchRuntimeReadiness({ ...readiness, podTools: "yes" }),
+    ).toMatchObject({ ok: false });
   });
 
   it("projects a content-free runtime snapshot with no authority details", () => {

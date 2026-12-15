@@ -190,6 +190,11 @@ export interface CodingWorkbenchRuntimeState {
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];
   /** The tool profile the server's last readiness read reported; null until one did (#4068 W12). */
   readonly toolProfile: CodingWorkbenchRuntimeToolProfile | null;
+  /**
+   * Whether the server's last readiness read said its runtime serves Pods (#4698 review); null until
+   * one did. Only `true` offers Pods: the start would refuse them anywhere else.
+   */
+  readonly podTools: boolean | null;
   /** The run whose identity this window already adopted, so later snapshots cannot undo a choice. */
   readonly identityAdoptedRunId: string | null;
   /**
@@ -322,6 +327,7 @@ export function createInitialCodingWorkbenchRuntimeState(
     agent: DEFAULT_CODING_WORKBENCH_AGENT,
     selectableAgents: [DEFAULT_CODING_WORKBENCH_AGENT],
     toolProfile: null,
+    podTools: null,
     identityAdoptedRunId: null,
     promptInputs: NO_CODING_WORKBENCH_PROMPT_INPUTS,
     runtimePreference,
@@ -883,6 +889,7 @@ const runtimeActionHandlers = {
           runtime: ready(action.readiness),
           selectableAgents: action.readiness.selectableAgents,
           toolProfile: action.readiness.toolProfile ?? null,
+          podTools: action.readiness.podTools ?? false,
           promptInputs: action.readiness.promptInputs ?? NO_CODING_WORKBENCH_PROMPT_INPUTS,
         }),
       ),

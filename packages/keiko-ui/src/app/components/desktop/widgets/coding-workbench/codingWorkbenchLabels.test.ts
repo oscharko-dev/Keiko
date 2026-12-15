@@ -1005,7 +1005,7 @@ describe("visibleAlert for a Retry refused for its run's Pods or servers", () =>
   ];
   const NEW_TASK_ONLY = [
     "RETRY_BINDING_CHANGED",
-    "KNOWLEDGE_POD_RUNTIME_UNSUPPORTED",
+    "POD_RUNTIME_UNSUPPORTED",
     "MCP_SERVER_NAME_RESERVED",
   ];
 
@@ -1231,10 +1231,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "CODING_RUNTIME_KNOWLEDGE_POD_UNAVAILABLE",
       "codingWorkbench.alert.startRefusedKnowledgePodUnavailable",
     ],
-    [
-      "CODING_RUNTIME_KNOWLEDGE_POD_RUNTIME_UNSUPPORTED",
-      "codingWorkbench.alert.startRefusedKnowledgePodRuntime",
-    ],
+    ["CODING_RUNTIME_POD_RUNTIME_UNSUPPORTED", "codingWorkbench.alert.startRefusedPodRuntime"],
     ["CODING_RUNTIME_JIRA_POD_UNAVAILABLE", "codingWorkbench.alert.startRefusedJiraPodUnavailable"],
     [
       "CODING_RUNTIME_GITHUB_POD_UNAVAILABLE",

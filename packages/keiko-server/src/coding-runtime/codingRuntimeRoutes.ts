@@ -73,7 +73,7 @@ import type {
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
 import type { ScheduleControlReason } from "./codingScheduledWakes.js";
-import { openCodeSelectableAgents } from "./opencodeAgents.js";
+import { openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -137,7 +137,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
   "knowledge-pod-unavailable",
-  "knowledge-pod-runtime-unsupported",
+  "pod-runtime-unsupported",
   "jira-pod-unavailable",
   "github-pod-unavailable",
   "mcp-server-name-reserved",
@@ -216,7 +216,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "workspace-location-unsupported": "conflict",
   "workspace-volume-unsupported": "conflict",
   "knowledge-pod-unavailable": "unavailable",
-  "knowledge-pod-runtime-unsupported": "conflict",
+  "pod-runtime-unsupported": "conflict",
   "jira-pod-unavailable": "unavailable",
   "github-pod-unavailable": "unavailable",
   "mcp-server-name-reserved": "conflict",
@@ -362,7 +362,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
   "knowledge-pod-unavailable",
-  "knowledge-pod-runtime-unsupported",
+  "pod-runtime-unsupported",
   "jira-pod-unavailable",
   "github-pod-unavailable",
   "mcp-server-name-reserved",
@@ -753,13 +753,19 @@ async function readCodingRuntimeStatus(
  */
 function composedProfileReadiness(
   deps: UiHandlerDeps,
-): Pick<CodingWorkbenchRuntimeReadiness, "selectableAgents" | "promptInputs" | "toolProfile"> {
+): Pick<
+  CodingWorkbenchRuntimeReadiness,
+  "selectableAgents" | "promptInputs" | "toolProfile" | "podTools"
+> {
   const profile = deps.openCodeGatewayReadinessRegistry?.toolProfile ?? "direct";
   return {
     selectableAgents: openCodeSelectableAgents(profile),
     promptInputs: openCodePromptInputs(profile),
     // A mapped profile is never labeled native (#4068 W12).
     toolProfile: profile === "native" ? "native" : "mapped",
+    // The same rule the resolver binds Pods by (`runtimeServesPods`), so the picker never offers a
+    // Pod the start would refuse (#4698 review).
+    podTools: runtimeServesPods("keiko-sidecar", profile),
   };
 }
 

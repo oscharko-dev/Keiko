@@ -18,7 +18,7 @@ import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
-import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
+import { isAgentAdmitted, openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import { openCodeVisibleToolNames, type OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import {
@@ -951,10 +951,9 @@ function withBoundJiraPod(
   toolProfile: OpenCodeToolProfile,
 ): ProductionRuntimeBackendInput["request"] {
   if (request.jiraPodId === undefined) return request;
-  const live: CodingJiraPodResolution =
-    context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native"
-      ? { ok: false, reason: "unsupported-runtime" }
-      : (input.jiraPods?.resolve(request.jiraPodId) ?? { ok: false, reason: "unavailable" });
+  const live: CodingJiraPodResolution = !runtimeServesPods(context.runtimeSource, toolProfile)
+    ? { ok: false, reason: "unsupported-runtime" }
+    : (input.jiraPods?.resolve(request.jiraPodId) ?? { ok: false, reason: "unavailable" });
   const resolution = retryHeldJiraResolution(request, live);
   input.jiraPods?.recordBind(
     request.runId,
@@ -994,7 +993,7 @@ function withBoundGitHubPod(
   toolProfile: OpenCodeToolProfile,
 ): ProductionRuntimeBackendInput["request"] {
   if (request.githubPodId === undefined) return request;
-  if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") {
+  if (!runtimeServesPods(context.runtimeSource, toolProfile)) {
     input.githubPods?.recordBind(request.runId, "unsupported-runtime");
     throw new CodingRuntimeGitHubPodRefusedError("unsupported-runtime");
   }
@@ -1028,7 +1027,7 @@ function withMemoryRecall(
 ): ProductionRuntimeBackendInput["request"] {
   const scopes = request.memoryRecallScopes ?? [];
   if (scopes.length === 0) return request;
-  if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") return request;
+  if (!runtimeServesPods(context.runtimeSource, toolProfile)) return request;
   const binding = input.memoryRecall?.resolve(scopes);
   return binding === undefined ? request : { ...request, memoryRecall: binding };
 }
@@ -1041,7 +1040,7 @@ function withBoundKnowledgePod(
 ): ProductionRuntimeBackendInput["request"] {
   const scopes = request.knowledgeScopes ?? [];
   if (scopes.length === 0) return request;
-  if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") {
+  if (!runtimeServesPods(context.runtimeSource, toolProfile)) {
     input.knowledgePods?.recordBind(request.runId, "unsupported-runtime");
     throw new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime");
   }

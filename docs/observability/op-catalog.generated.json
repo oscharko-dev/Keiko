@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9e642c0c8c76d9d37151145ea4a46c70c220fb59f5e9188957e5ebaba823e1a1",
+    "catalogDigest": "43e96d97b8ae6af9d164ad7873910ec337e517f78b5ce7474a14ec7531489386",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -15682,7 +15682,7 @@
               "workspace-location-unsupported",
               "workspace-volume-unsupported",
               "knowledge-pod-unavailable",
-              "knowledge-pod-runtime-unsupported",
+              "pod-runtime-unsupported",
               "jira-pod-unavailable",
               "github-pod-unavailable",
               "mcp-server-name-reserved",
@@ -144459,7 +144459,7 @@
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1898",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1897",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144921,7 +144921,7 @@
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2191",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2190",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

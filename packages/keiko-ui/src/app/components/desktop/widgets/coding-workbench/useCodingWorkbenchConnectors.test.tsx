@@ -5,7 +5,7 @@ import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
 
 import type { McpServerChoice } from "../../useMcpServerChoices";
-import { useCodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
+import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 
 const mocks = vi.hoisted(() => ({
   servers: {
@@ -393,5 +393,35 @@ describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
     act(() => result.current.menu.github?.onChange(GITHUB_POD));
     expect(result.current.jiraPodId).toBeUndefined();
     expect(result.current.githubPodId).toBeUndefined();
+  });
+});
+
+// #4698 review: a runtime that cannot serve Pods never gets one sent, and the menu says why.
+describe("the runtime's Pod capability", () => {
+  it("sends a picked Pod only where readiness said the runtime serves Pods", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
+
+    expect(withPodTools(result.current, true)).toBe(result.current);
+    for (const podTools of [false, null] as const) {
+      const masked = withPodTools(result.current, podTools);
+      expect(masked).toMatchObject({
+        jiraPodId: undefined,
+        githubPodId: undefined,
+        knowledgeScopes: undefined,
+        connectorScopes: undefined,
+      });
+      expect(masked.menu).toMatchObject({
+        pods: [],
+        boundPodId: undefined,
+        github: undefined,
+        knowledge: undefined,
+        podsUnsupported: podTools === false,
+      });
+      expect(masked.menu.servers).toBe(result.current.menu.servers);
+    }
   });
 });

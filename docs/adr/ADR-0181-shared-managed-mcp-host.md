@@ -323,8 +323,11 @@ requests and selecting a Pod alone preserve that absence.
 
 The start resolves the Pod before the one-use start confirmation is consumed: it must be the
 caller's own (server principal) and ready, on a native `keiko-sidecar` run with the managed relay;
-otherwise the start is refused as `invalid-intent` with a closed reason (`pod-not-found`,
-`pod-not-ready`, `unsupported-runtime`, `unavailable`). The Pod, its credential generation and
+otherwise the start is refused with a closed reason (`pod-not-found`, `pod-not-ready`,
+`unsupported-runtime`, `unavailable`). A runtime that cannot serve Pods at all (one rule,
+`runtimeServesPods`, for Jira, GitHub and Knowledge Pods) answers `pod-runtime-unsupported` on the
+wire, and readiness reports it as `podTools: false`, so the Workbench offers no Pod there and says
+why (#4698 review); the other reasons answer as the Pod's own unavailability. The Pod, its credential generation and
 its verification revision join the confirmation claim, so the binding cannot be swapped, and they
 are the `credentialGeneration` of the run's synthetic server definition (`jira`, a placeholder
 remote URL naming the Pod), which therefore also enters the native mutation journal's

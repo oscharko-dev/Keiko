@@ -1028,7 +1028,7 @@ type StartRefusedAlert =
   | "SelectionMismatch"
   | "ExpectedWorkspaceMissing"
   | "KnowledgePodUnavailable"
-  | "KnowledgePodRuntime"
+  | "PodRuntime"
   | "JiraPodUnavailable"
   | "GitHubPodUnavailable"
   | "McpServerNameReserved"
@@ -1051,7 +1051,7 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   EXPECTED_WORKSPACE_MISSING: "ExpectedWorkspaceMissing",
   // #4698: the selection itself blocked the start, so the sentence points at the Pod or server.
   KNOWLEDGE_POD_UNAVAILABLE: "KnowledgePodUnavailable",
-  KNOWLEDGE_POD_RUNTIME_UNSUPPORTED: "KnowledgePodRuntime",
+  POD_RUNTIME_UNSUPPORTED: "PodRuntime",
   JIRA_POD_UNAVAILABLE: "JiraPodUnavailable",
   GITHUB_POD_UNAVAILABLE: "GitHubPodUnavailable",
   MCP_SERVER_NAME_RESERVED: "McpServerNameReserved",
@@ -1069,7 +1069,7 @@ const RETRY_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   JIRA_POD_UNAVAILABLE: "RetryBindingUnavailable",
   GITHUB_POD_UNAVAILABLE: "RetryBindingUnavailable",
   MCP_SERVER_UNAVAILABLE: "RetryBindingUnavailable",
-  KNOWLEDGE_POD_RUNTIME_UNSUPPORTED: "RetryBindingChanged",
+  POD_RUNTIME_UNSUPPORTED: "RetryBindingChanged",
   MCP_SERVER_NAME_RESERVED: "RetryBindingChanged",
 };
 

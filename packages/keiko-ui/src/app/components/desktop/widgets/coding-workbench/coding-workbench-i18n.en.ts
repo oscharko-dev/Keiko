@@ -1850,8 +1850,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Nothing was started ({code}). The selected Jira Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
   "codingWorkbench.alert.startRefusedGitHubPodUnavailable":
     "Nothing was started ({code}). The selected GitHub Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
-  "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
-    "Nothing was started ({code}). This coding runtime cannot read Knowledge Pods. Remove the Pods from this task or choose a runtime that supports them, then start again.",
+  "codingWorkbench.alert.startRefusedPodRuntime":
+    "Nothing was started ({code}). This computer's coding runtime cannot use Pods. Switch the Pods off for this task, then start again.",
   "codingWorkbench.alert.startRefusedRetryWidened":
     "Nothing was started ({code}). This Retry asks for a broader access mode than the interrupted run was last allowed. Retry in that mode or a narrower one, or start a new task.",
   "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
