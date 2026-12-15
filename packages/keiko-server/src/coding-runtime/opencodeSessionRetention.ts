@@ -1655,9 +1655,13 @@ export function dropProcessLifetimeRows(path: string, runtimeVersion: string): v
     if (hasTable(database, "kv")) {
       const exact = database.prepare("DELETE FROM kv WHERE key = ?");
       for (const key of rows.kvKeys) exact.run(key);
-      // substr, not LIKE: a prefix is matched literally, never as a pattern.
-      const prefixed = database.prepare("DELETE FROM kv WHERE substr(key, 1, ?) = ?");
-      for (const prefix of rows.kvKeyPrefixes) prefixed.run(prefix.length, prefix);
+      // Check for NUL explicitly: SQLite text length and GLOB stop there.
+      const hashed = database.prepare(`DELETE FROM kv
+        WHERE substr(key, 1, ?) = ? AND instr(key, char(0)) = 0
+          AND length(key) = ? AND substr(key, ?) NOT GLOB '*[^0-9a-f]*'`);
+      for (const prefix of rows.kvSha256KeyPrefixes) {
+        hashed.run(prefix.length, prefix, prefix.length + 64, prefix.length + 1);
+      }
     }
     if (hasTable(database, "space")) {
       const space = database.prepare("DELETE FROM space WHERE space = ? AND key = ?");

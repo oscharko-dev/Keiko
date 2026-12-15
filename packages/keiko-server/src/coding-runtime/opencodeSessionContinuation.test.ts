@@ -1602,6 +1602,42 @@ describe("retaining a settled run", () => {
     });
   });
 
+  it("logs the retention refusal for an undeclared MCP cache lookalike without its key or value", () => {
+    const root = tempRoot();
+    const runRoot = join(root, "run");
+    const store = createRetainedSessionStore({ root: join(root, "retained") });
+    const h = harness({ store });
+    const key = "mcp/tools/future-cache-format";
+    const value = "retention-fixture-value";
+    mkdirSync(join(runRoot, "state"), { recursive: true });
+    const path = runtimeDatabasePath(runRoot);
+    realisticDatabase(path);
+    const database = new DatabaseSync(path);
+    try {
+      database.prepare("INSERT INTO kv VALUES (?, ?, 1, 1)").run(key, value);
+    } finally {
+      database.close();
+    }
+
+    retainSettledRun(h.context, { ...location(runRoot), sessionId: SESSION }, "succeeded");
+
+    expect(store.listTaskIds()).toEqual([]);
+    expect(lines(h)).toMatchObject([
+      {
+        op: "coding-runtime.session-continuity",
+        correlationId: RUN,
+        errorKind: "validation-failed",
+        action: "retain",
+        outcome: "refused",
+        reason: "schema-unknown",
+        auditCheck: "kv-rows",
+      },
+    ]);
+    const log = JSON.stringify(h.log.events);
+    expect(log).not.toContain(key);
+    expect(log).not.toContain(value);
+  });
+
   it("records a store that throws as one failed line and never throws itself", () => {
     const h = harness({ results: { retain: new Error("EACCES: /secret/path") } });
 

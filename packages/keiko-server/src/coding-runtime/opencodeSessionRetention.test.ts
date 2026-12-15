@@ -522,7 +522,7 @@ describe("retaining a settled run's session state", () => {
   it("drops the declared MCP tool cache from the copy and refuses every undeclared kv row", () => {
     const kv = (key: string): string =>
       `INSERT INTO kv (key, value, time_created, time_updated) VALUES ('${key}', '{}', 1, 1);`;
-    const cache = `${kv(`mcp/tools/${"a".repeat(64)}`)} ${kv("mcp/tools/b")} ${kv("automation:leader")}`;
+    const cache = `${kv(`mcp/tools/${"a".repeat(64)}`)} ${kv("automation:leader")}`;
     const f = fixture({ alter: cache });
     expect(retain(f)).toMatchObject({ ok: true, messageCount: 3 });
     const copy = new DatabaseSync(join(entryDirectory(f), "opencode.db"), { readOnly: true });
@@ -531,14 +531,30 @@ describe("retaining a settled run's session state", () => {
     } finally {
       copy.close();
     }
-    // A prefix is literal: neither a look-alike nor a LIKE pattern passes.
-    for (const key of ["mcp/toolsX", "mcp_tools/a", "other/mcp/tools/a", "mcp/resources/a"]) {
+    for (const key of [
+      "mcp/toolsX",
+      "mcp_tools/a",
+      "other/mcp/tools/a",
+      "mcp/resources/a",
+      "mcp/tools/b",
+      `mcp/tools/${"0".repeat(65)}`,
+      `mcp/tools/${"A".repeat(64)}`,
+      `mcp/tools/${"g".repeat(64)}`,
+    ]) {
       expect(retain(fixture({ alter: `${cache} ${kv(key)}` }))).toMatchObject({
         ok: false,
         reason: "schema-unknown",
         check: "kv-rows",
       });
     }
+  });
+
+  it("refuses an MCP cache lookalike with a trailing NUL in the key", () => {
+    const f = fixture({
+      alter: `INSERT INTO kv (key, value, time_created, time_updated)
+        VALUES ('mcp/tools/${"1".repeat(64)}' || char(0), '{}', 1, 1);`,
+    });
+    expect(retain(f)).toMatchObject({ ok: false, reason: "schema-unknown", check: "kv-rows" });
   });
 
   // #4698 review: the dropped cache may carry connector instructions, tool descriptions and skills;
