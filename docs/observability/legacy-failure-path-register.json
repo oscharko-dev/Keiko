@@ -7323,12 +7323,6 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/format.ts",
-      "owner": "formatDate",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/lib/format.ts",
       "owner": "toDateString",
       "kind": "unregistered-catch",
       "count": 1
