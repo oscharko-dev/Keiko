@@ -10,6 +10,8 @@ interface MemoryVaultViewChange {
    */
   readonly kind: "updated" | "edited" | "removed" | "cleared" | "invalidated" | "changed-elsewhere";
   readonly ids: readonly string[];
+  /** Local to the originating view, which also handles its write result. Never broadcast. */
+  readonly origin?: symbol;
 }
 
 type Listener = (change: MemoryVaultViewChange) => void;

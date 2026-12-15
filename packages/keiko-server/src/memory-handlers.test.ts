@@ -1235,7 +1235,7 @@ describe("memory handlers", () => {
         writer.updateMemory(record.id, { tags: ["updated"] }, record.updatedAt);
       }
       finish({ ok: true, value: { modelId: EMBEDDING_MODEL, vector: vectorForText(body) } });
-      expect((await edit).status).toBe(200);
+      expect((await edit).status).toBe(change === "metadata" ? 409 : 200);
       expect(writer.getMemory(record.id)?.body).toBe(body);
       expect(writer.getMemory(record.id)?.tags).toEqual(change === "metadata" ? ["updated"] : []);
       expect(Array.from(writer.getEmbedding(record.id)?.vector ?? [])).toEqual(
@@ -1304,7 +1304,9 @@ describe("memory handlers", () => {
                 },
               },
         );
-        expect((await older).status).toBe(200);
+        const response = await older;
+        expect(response).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+        expect(JSON.stringify(response.body)).not.toContain(olderBody);
       } finally {
         resetServerLogger();
       }
@@ -1332,6 +1334,87 @@ describe("memory handlers", () => {
         body: newerBody,
         updatedAt: current?.updatedAt,
       });
+    },
+  );
+
+  it.each([
+    ["edit", "forgotten", handleEditMemory, 404],
+    ["correct", "forgotten", handleCorrectMemory, 404],
+    ["correct", "changed", handleCorrectMemory, 409],
+    ["correct", "unauthorized", handleCorrectMemory, 404],
+  ] as const)(
+    "withholds the saved %s response once its record is %s during embedding",
+    async (operation, duringEmbedding, handle, expectedStatus) => {
+      const [reader, writer] = makeConcurrentVaults();
+      const original = reader.insertMemory(
+        makeMemory("response-revision", "Original synthetic text"),
+      );
+      const submittedBody = "Submitted synthetic text";
+      let markStarted: () => void = () => undefined;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      let complete: (result: OpenAIEmbeddingOutcome) => void = () => undefined;
+      const pending = new Promise<OpenAIEmbeddingOutcome>((resolve) => {
+        complete = resolve;
+      });
+      const embed = vi.fn(() => {
+        markStarted();
+        return pending;
+      });
+      let authorized = true;
+      const deps = makeDeps({
+        memoryVault: reader,
+        config: embeddingConfig(),
+        configPresent: true,
+        localKnowledgeEmbeddingRequest: embed,
+        memoryAuthorization: {
+          reviewerId: reviewerId("mutation-operator"),
+          authorizedScopes: () => (authorized ? [original.scope] : []),
+        },
+      });
+      const mutationPath = operation === "correct" ? "/correct" : "";
+      const response = handle(
+        makeCtx(
+          `/api/memory/${original.id}${mutationPath}`,
+          {
+            body: submittedBody,
+            expectedUpdatedAt: original.updatedAt,
+            expectedStatus: "accepted",
+          },
+          { id: original.id },
+        ),
+        deps,
+      );
+      await started;
+      try {
+        const saved = writer
+          .listMemoriesByScope(original.scope)
+          .find(({ status }) => status === "accepted");
+        if (saved === undefined) throw new TypeError("Mutation did not save an accepted record");
+        expect(saved.body).toBe(submittedBody);
+        if (duringEmbedding === "forgotten") {
+          writer.deleteMemory(saved.id, {
+            tombstone: true,
+            forgetterSurface: "memoria",
+            nowMs: saved.updatedAt + 1,
+          });
+        } else if (duringEmbedding === "changed") {
+          writer.updateMemory(saved.id, { body: "Later synthetic text" }, saved.updatedAt + 1);
+        } else authorized = false;
+      } finally {
+        complete({
+          ok: true,
+          value: { modelId: EMBEDDING_MODEL, vector: vectorForText(submittedBody) },
+        });
+      }
+      const result = await response;
+      expect(result).toMatchObject({
+        status: expectedStatus,
+        body: { error: { code: expectedStatus === 409 ? "CONFLICT" : "NOT_FOUND" } },
+      });
+      expect(JSON.stringify(result.body)).not.toContain(submittedBody);
+      expect(embed).toHaveBeenCalledOnce();
     },
   );
 

@@ -38,6 +38,8 @@ interface MemoryActionsProps {
   ) => void;
   /** The view's invalidation count; a write hands back the count it started under (#4698 review). */
   readonly viewEpoch?: () => number;
+  readonly viewOrigin?: symbol | undefined;
+  readonly onRetryDraftRead?: (() => void) | undefined;
   readonly pinImpl?: typeof pinMemory;
   readonly unpinImpl?: typeof unpinMemory;
   readonly deleteImpl?: typeof deleteMemory;
@@ -87,6 +89,14 @@ function publishChange(
   else onRecordChange(updated, undefined, startedEpoch);
 }
 
+function changePinForView(
+  mutate: typeof pinMemory,
+  id: MemoryId,
+  origin: symbol | undefined,
+): ReturnType<typeof pinMemory> {
+  return origin === undefined ? mutate(id) : mutate(id, undefined, origin);
+}
+
 function useMemoryActionRunner(
   contentPending: boolean,
   recordId: string,
@@ -126,6 +136,8 @@ export function MemoryActions({
   textHidden = false,
   onRecordChange,
   viewEpoch,
+  viewOrigin,
+  onRetryDraftRead,
   pinImpl = pinMemory,
   unpinImpl = unpinMemory,
   deleteImpl = deleteMemory,
@@ -149,15 +161,23 @@ export function MemoryActions({
   const handlePin = useCallback((): void => {
     run("pin", async () => {
       const startedEpoch = viewEpoch?.();
-      publishChange(onRecordChange, (await pinImpl(id)).memory, startedEpoch);
+      publishChange(
+        onRecordChange,
+        (await changePinForView(pinImpl, id, viewOrigin)).memory,
+        startedEpoch,
+      );
     });
-  }, [id, onRecordChange, pinImpl, run, viewEpoch]);
+  }, [id, onRecordChange, pinImpl, run, viewEpoch, viewOrigin]);
   const handleUnpin = useCallback((): void => {
     run("unpin", async () => {
       const startedEpoch = viewEpoch?.();
-      publishChange(onRecordChange, (await unpinImpl(id)).memory, startedEpoch);
+      publishChange(
+        onRecordChange,
+        (await changePinForView(unpinImpl, id, viewOrigin)).memory,
+        startedEpoch,
+      );
     });
-  }, [id, onRecordChange, run, unpinImpl, viewEpoch]);
+  }, [id, onRecordChange, run, unpinImpl, viewEpoch, viewOrigin]);
 
   return (
     <fieldset
@@ -209,6 +229,8 @@ export function MemoryActions({
           textHidden={textHidden}
           textReading={contentPending}
           viewEpoch={viewEpoch}
+          viewOrigin={viewOrigin}
+          onRetryDraftRead={onRetryDraftRead}
           onSave={(updated, startedEpoch) => {
             setShowCorrect(false);
             publishChange(onRecordChange, updated, startedEpoch);

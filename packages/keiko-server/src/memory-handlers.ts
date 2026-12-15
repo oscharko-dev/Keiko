@@ -416,9 +416,44 @@ function memoryWithChatTitle(
   return title === undefined ? record : { ...record, sourceChatTitle: title };
 }
 
-function memoryWithinResponseGrant(deps: UiHandlerDeps, record: MemoryRecord): boolean {
-  const scopes = deps.memoryAuthorization?.authorizedScopes();
-  return scopes === undefined || scopeAuthorized(record.scope, scopes);
+function refusedMemoryMutationResponse(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  reason: "not-found" | "revision-changed",
+): RouteResult {
+  const missing = reason === "not-found";
+  const cause = missing
+    ? new MemoryStorageError("not-found", "Saved memory is unavailable.")
+    : new MemoryStoragePreconditionError("selection");
+  reportMemoryHandlerFailure(
+    deps,
+    handlerCorrelationId(ctx),
+    "memory.edit.response",
+    "memory-handlers.currentMemoryMutationResponse",
+    cause,
+  );
+  return missing
+    ? { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") }
+    : changedMemoryResult();
+}
+
+/** Async post-write work can outlive the revision or its grant. Read again before disclosure. */
+function currentMemoryMutationResponse(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  saved: MemoryRecord,
+): MemoryRecord | RouteResult {
+  const current = vault.getMemory(saved.id, deps.memoryAuthorization?.authorizedScopes());
+  if (current === undefined) return refusedMemoryMutationResponse(ctx, deps, "not-found");
+  if (
+    current.updatedAt !== saved.updatedAt ||
+    current.status !== saved.status ||
+    scopeKey(current.scope) !== scopeKey(saved.scope)
+  ) {
+    return refusedMemoryMutationResponse(ctx, deps, "revision-changed");
+  }
+  return current;
 }
 
 function redactMemories(deps: UiHandlerDeps, records: readonly MemoryRecord[]): unknown {
@@ -1251,10 +1286,9 @@ async function applyMemoryEdit(
   ) {
     await refreshMemoryEmbeddingAfterBodyEdit(deps, vault, updated.id, updated.body);
   }
-  if (!memoryWithinResponseGrant(deps, updated)) {
-    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-  }
-  return { status: 200, body: { memory: redactMemory(deps, updated) } };
+  const current = currentMemoryMutationResponse(ctx, deps, vault, updated);
+  if (isRouteResult(current)) return current;
+  return { status: 200, body: { memory: redactMemory(deps, current) } };
 }
 
 export async function handleEditMemory(
@@ -1364,12 +1398,11 @@ async function commitMemoryCorrection(
     },
   );
   await embedAndStoreMemory(deps, vault, record.id, record.body);
-  if (!memoryWithinResponseGrant(deps, record)) {
-    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-  }
+  const current = currentMemoryMutationResponse(ctx, deps, vault, record);
+  if (isRouteResult(current)) return current;
   return {
     status: 201,
-    body: { correction: redactMemory(deps, record), originalMemoryId: existing.id },
+    body: { correction: redactMemory(deps, current), originalMemoryId: existing.id },
   };
 }
 

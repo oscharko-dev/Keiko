@@ -1,7 +1,7 @@
 // Issues #211 and #4214 — tests for EditMemoryDialog: the one text field a person corrects a memory
 // with, save, cancel, validation, focus trap.
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -37,6 +37,71 @@ function makeRecord(overrides: Partial<MemoryRecord> = {}): MemoryRecord {
 }
 
 describe("EditMemoryDialog — rendering", () => {
+  it.each(["updated", "edited"] as const)(
+    "keeps a newer local %s notification ahead of an earlier pin response",
+    async (kind) => {
+      const record = makeRecord();
+      const latest = makeRecord({ body: "Confirmed latest text", updatedAt: record.updatedAt + 2 });
+      const stale = makeRecord({
+        body: "Stale saved text",
+        pinned: true,
+        updatedAt: record.updatedAt + 1,
+      });
+      const refresh = deferred<MemoryDetailResponse>();
+      const delayedPin = deferred<Response>();
+      const load = vi
+        .fn()
+        .mockResolvedValueOnce({ memory: record })
+        .mockReturnValue(refresh.promise);
+      const pinPath = `/api/memory/${record.id}/pin`;
+      const network = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((input) =>
+          input === pinPath ? delayedPin.promise : Promise.resolve(Response.json({})),
+        );
+      const user = userEvent.setup();
+      try {
+        render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+        await user.click(await screen.findByRole("button", { name: /^Pin /u }));
+        expect(network).toHaveBeenCalledWith(pinPath, expect.anything());
+        act(() => notifyMemoryVaultViewChange({ kind, ids: [record.id] }));
+        expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+        await act(async () => delayedPin.resolve(Response.json({ memory: stale })));
+        expect(screen.queryByText(stale.body)).not.toBeInTheDocument();
+        await act(async () => refresh.resolve({ memory: latest }));
+        expect(await screen.findByText(latest.body)).toBeInTheDocument();
+      } finally {
+        network.mockRestore();
+      }
+    },
+  );
+
+  it("retries a failed canonical read inside the open modal and restores the verified draft", async () => {
+    const record = makeRecord();
+    const verify = deferred<MemoryDetailResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "unavailable", 503))
+      .mockReturnValueOnce(verify.promise);
+    const user = userEvent.setup();
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+    await user.click(await screen.findByRole("button", { name: "Correct this memory" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const input = dialog.getByRole("textbox", { name: "What Keiko knows" });
+    await user.type(input, "!");
+    act(() => notifyMemoryVaultViewChange({ kind: "edited", ids: [record.id] }));
+    const retry = await dialog.findByRole("button", { name: "Retry" });
+    expect(input).toHaveValue("");
+    await user.click(retry);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("");
+    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await act(async () => verify.resolve({ memory: record }));
+    expect(input).toHaveValue(`${record.body}!`);
+    expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("reclassifies an existing memory and changes its tags without replacing its wording", async () => {
     const original = makeRecord();
     const updated = {

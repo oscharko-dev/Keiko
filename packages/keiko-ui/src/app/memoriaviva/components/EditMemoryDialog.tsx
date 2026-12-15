@@ -34,6 +34,8 @@ interface EditMemoryDialogProps {
   readonly textReading?: boolean;
   /** The view's invalidation count, read when a save starts, handed back with the saved record. */
   readonly viewEpoch?: (() => number) | undefined;
+  readonly viewOrigin?: symbol | undefined;
+  readonly onRetryDraftRead?: (() => void) | undefined;
   readonly onSave: (updated: MemoryRecord, startedEpoch?: number) => void;
   readonly onClose: () => void;
   readonly correctMemoryImpl?: typeof correctMemory;
@@ -247,14 +249,16 @@ async function saveMemoryDraft(
   body: string,
   draft: MetadataDraft,
   write: { readonly correct: typeof correctMemory; readonly edit: typeof editMemory },
+  origin: symbol | undefined,
 ): Promise<MemoryRecord | null> {
   const patch = metadataPatch(original, draft);
   const revision = { expectedUpdatedAt: original.updatedAt, expectedStatus: "accepted" } as const;
+  const view = origin === undefined ? ([] as const) : ([undefined, origin] as const);
   if (body !== original.body.trim())
-    return (await write.correct(original.id, { ...patch, ...revision, body })).memory;
+    return (await write.correct(original.id, { ...patch, ...revision, body }, ...view)).memory;
   // Nothing changed: no write, and no record to publish as newer than what the view holds.
   if (Object.keys(patch).length === 0) return null;
-  return (await write.edit(original.id, { ...patch, ...revision })).memory;
+  return (await write.edit(original.id, { ...patch, ...revision }, ...view)).memory;
 }
 
 function editBaseMustBeReadAgain(error: unknown): boolean {
@@ -264,11 +268,48 @@ function editBaseMustBeReadAgain(error: unknown): boolean {
   );
 }
 
+function DraftRecoveryButton({
+  canReload,
+  reload,
+  reloadLabel,
+  retryRead,
+  saving,
+  fieldRef,
+}: {
+  readonly canReload: boolean;
+  readonly reload: () => void;
+  readonly reloadLabel: string;
+  readonly retryRead: (() => void) | undefined;
+  readonly saving: boolean;
+  readonly fieldRef: RefObject<HTMLTextAreaElement | null>;
+}): ReactNode {
+  const t = useTranslate();
+  if (retryRead === undefined && !canReload) return null;
+  return (
+    <button
+      type="button"
+      className="lk-btn lk-btn-ghost"
+      onClick={() => {
+        if (retryRead === undefined) reload();
+        else {
+          fieldRef.current?.focus();
+          retryRead();
+        }
+      }}
+      disabled={saving}
+    >
+      {retryRead === undefined ? reloadLabel : t("memoria.retry")}
+    </button>
+  );
+}
+
 export function EditMemoryDialog({
   record,
   textHidden = false,
   textReading = false,
   viewEpoch,
+  viewOrigin,
+  onRetryDraftRead,
   onSave,
   onClose,
   correctMemoryImpl = correctMemory,
@@ -334,10 +375,13 @@ export function EditMemoryDialog({
     setError(null);
     const startedEpoch = viewEpoch?.();
     try {
-      const saved = await saveMemoryDraft(original, trimmedBody, draft, {
-        correct: correctMemoryImpl,
-        edit: editMemoryImpl,
-      });
+      const saved = await saveMemoryDraft(
+        original,
+        trimmedBody,
+        draft,
+        { correct: correctMemoryImpl, edit: editMemoryImpl },
+        viewOrigin,
+      );
       if (saved === null) onClose();
       else publishSaved(onSave, saved, startedEpoch);
     } catch (err) {
@@ -354,6 +398,7 @@ export function EditMemoryDialog({
     original,
     draft,
     viewEpoch,
+    viewOrigin,
     correctMemoryImpl,
     editMemoryImpl,
     onSave,
@@ -425,16 +470,14 @@ export function EditMemoryDialog({
           ) : null}
 
           <div className="mc-dialog-actions">
-            {canReload ? (
-              <button
-                type="button"
-                className="lk-btn lk-btn-ghost"
-                onClick={reloadConfirmedRecord}
-                disabled={saving}
-              >
-                {reloadMemoryDraftLabel(t, contentChanged, original, body, draft)}
-              </button>
-            ) : null}
+            <DraftRecoveryButton
+              canReload={canReload}
+              reload={reloadConfirmedRecord}
+              reloadLabel={reloadMemoryDraftLabel(t, contentChanged, original, body, draft)}
+              retryRead={onRetryDraftRead}
+              saving={saving}
+              fieldRef={firstRef}
+            />
             <button
               type="button"
               className="lk-btn lk-btn-ghost"

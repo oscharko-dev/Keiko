@@ -303,10 +303,11 @@ export function MemoryDetail({
   const [readingContent, setReadingContent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
-  // Counts invalidations from outside this view (another tab, a Memory setting, Delete all). A write
+  // Counts invalidations from outside this view, including writes from another local view. A write
   // that started under an older count is not the newest truth; the record is read again instead.
   const viewEpochRef = useRef(0);
   const viewEpoch = useCallback((): number => viewEpochRef.current, []);
+  const [viewOrigin] = useState(() => Symbol("memory-detail"));
   const shownRecordRef = useRef<MemoryRecord | null>(null);
   // The current reader, for a write result that a newer invalidation superseded.
   const loadRef = useRef<(change?: "updated" | "edited") => Promise<void>>(() => Promise.resolve());
@@ -350,8 +351,7 @@ export function MemoryDetail({
         if (updated.id === id) void loadRef.current("edited");
         else setSuccessor({ original: requestedId, id: updated.id });
       } else if (removedIdRef.current !== id) {
-        // The saved record is the newest truth: a read that started before it (correctMemory
-        // announces the edit of the old entry first) must not settle over it.
+        // The result of this view's own write is current. Cancel reads that began before it.
         requestSeqRef.current += 1;
         setLoading(false);
         if (updated.id !== id) {
@@ -442,11 +442,12 @@ export function MemoryDetail({
           else void load(shownRecordRef.current?.id === id ? "edited" : undefined);
           return;
         }
-        if (!change.ids.includes(id)) return;
+        if (!change.ids.includes(id) || change.origin === viewOrigin) return;
+        viewEpochRef.current += 1;
         if (change.kind === "removed") showRemovedRecord();
         else void load(change.kind);
       }),
-    [id, load, showRemovedRecord],
+    [id, load, showRemovedRecord, viewOrigin],
   );
 
   function articleLabelFor(current: MemoryRecord): string {
@@ -456,17 +457,13 @@ export function MemoryDetail({
       : t("memoria.articleLabel", { preview: current.body.slice(0, 60) });
   }
 
+  const retryLoad = (): void => {
+    if (record?.id === id) void load(textHidden ? "edited" : "updated");
+    else void load();
+  };
+  const draftReadRetry = textHidden && !readingContent && error !== null ? retryLoad : undefined;
   const loadError =
-    error === null ? null : (
-      <LoadErrorAlert
-        error={error}
-        onRetry={() => {
-          if (record?.id === id) void load(textHidden ? "edited" : "updated");
-          else void load();
-        }}
-        t={t}
-      />
-    );
+    error === null ? null : <LoadErrorAlert error={error} onRetry={retryLoad} t={t} />;
 
   function renderBody(): ReactNode {
     if (loading) {
@@ -504,6 +501,8 @@ export function MemoryDetail({
             record={record}
             onRecordChange={handleRecordChange}
             viewEpoch={viewEpoch}
+            viewOrigin={viewOrigin}
+            onRetryDraftRead={draftReadRetry}
             contentPending={readingContent}
             textHidden={textHidden}
           />
