@@ -120,6 +120,7 @@ describe("MemoriaViva browser-tier flows", () => {
       expect(correctMemoryImpl).toHaveBeenCalledExactlyOnceWith(record.id, {
         body: successor.body,
         expectedUpdatedAt: record.updatedAt,
+        expectedStatus: "accepted",
       });
       expect(onSave).toHaveBeenCalledWith(successor);
     });

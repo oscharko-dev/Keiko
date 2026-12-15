@@ -327,6 +327,7 @@ describe("MemoryActions", () => {
       expect(JSON.parse(String(init.body))).toEqual({
         body: corrected.body,
         expectedUpdatedAt: 1_700_000_000_000,
+        expectedStatus: "accepted",
       });
     } finally {
       network.mockRestore();

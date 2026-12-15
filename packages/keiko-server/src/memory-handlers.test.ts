@@ -1006,16 +1006,80 @@ describe("memory handlers", () => {
       handleEditMemory(
         makeCtx(
           "/api/memory/review-edit",
-          { body: "My draft", expectedUpdatedAt },
+          { body: "My draft", expectedUpdatedAt, expectedStatus: "accepted" },
           { id: initial.id },
         ),
         deps,
       );
-    expect((await edit(initial.updatedAt)).status).toBe(409);
+    expect(await edit(initial.updatedAt)).toMatchObject({
+      status: 409,
+      body: { error: { code: "CONFLICT" } },
+    });
     expect(vault.getMemory(initial.id)?.body).toBe(other.body);
     expect((await edit("unversioned")).status).toBe(400);
     expect((await edit(other.updatedAt)).status).toBe(200);
     expect(vault.getMemory(initial.id)?.body).toBe("My draft");
+  });
+
+  it("requires the accepted status even when a metadata editor has the current revision", async () => {
+    const vault = makeVault();
+    const original = vault.insertMemory(makeMemory("status-edit", "Original wording"));
+    const deps = makeDeps({ memoryVault: vault });
+    const correct = await handleCorrectMemory(
+      makeCtx(
+        `/api/memory/${original.id}/correct`,
+        { body: "Confirmed replacement" },
+        { id: original.id },
+      ),
+      deps,
+    );
+    expect(correct.status).toBe(201);
+    const superseded = vault.getMemory(original.id);
+    expect(superseded?.status).toBe("superseded");
+    if (superseded === undefined) throw new TypeError("Missing predecessor");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleEditMemory(
+        makeCtx(
+          `/api/memory/${original.id}`,
+          {
+            tags: ["replacement-tag"],
+            expectedUpdatedAt: superseded.updatedAt,
+            expectedStatus: "accepted",
+          },
+          { id: original.id },
+        ),
+        deps,
+      );
+      expect(result).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+    } finally {
+      resetServerLogger();
+    }
+    expect(vault.getMemory(original.id)).toEqual(superseded);
+    const settlements = sink.events.filter((event) => event.op === "memory.edit.settled");
+    expect(settlements).toHaveLength(1);
+    expect(settlements[0]?.extra).toMatchObject({ outcome: "conflict", attemptCount: 1 });
+  });
+
+  it("reports a stale correction even if the submitted wording matches the latest edit", async () => {
+    const vault = makeVault();
+    const original = vault.insertMemory(makeMemory("already-edited", "Original wording"));
+    const current = vault.updateMemory(
+      original.id,
+      { body: "Updated wording" },
+      original.updatedAt + 1,
+    );
+    const result = await handleCorrectMemory(
+      makeCtx(
+        `/api/memory/${original.id}/correct`,
+        { body: current.body, expectedUpdatedAt: original.updatedAt, expectedStatus: "accepted" },
+        { id: original.id },
+      ),
+      makeDeps({ memoryVault: vault }),
+    );
+    expect(result).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+    expect(vault.getMemory(original.id)).toEqual(current);
   });
 
   it.each([{ value: [17] }, { value: ["valid", 17] }, { value: "wrong" }, { value: null }])(

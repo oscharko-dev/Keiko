@@ -16,6 +16,7 @@ import {
   personMemoryTags,
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import { correctMemory, editMemory, type EditMemoryInput } from "@/lib/memory-api";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 
 import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
@@ -26,8 +27,7 @@ interface EditMemoryDialogProps {
   readonly record: MemoryRecord;
   /**
    * The record's text is not vouched for now (changed elsewhere, not read again yet): the dialog
-   * masks the text it was opened with and saves nothing until it is (#4698 review). What the person
-   * typed is their own and stays.
+   * masks the entire draft and saves nothing until the record is confirmed (#4698 review).
    */
   readonly textHidden?: boolean;
   /** The hidden text is being read again (rather than unavailable after a failed read). */
@@ -42,6 +42,8 @@ interface EditMemoryDialogProps {
 
 function editableFieldsChanged(original: MemoryRecord, current: MemoryRecord): boolean {
   return (
+    original.id !== current.id ||
+    original.status !== current.status ||
     original.body !== current.body ||
     original.provenance.sensitivity !== current.provenance.sensitivity ||
     JSON.stringify(personMemoryTags(original.tags)) !==
@@ -49,9 +51,39 @@ function editableFieldsChanged(original: MemoryRecord, current: MemoryRecord): b
   );
 }
 
+function editBaseView(
+  original: MemoryRecord,
+  current: MemoryRecord,
+  textHidden: boolean,
+  versionConflict: boolean,
+): {
+  readonly contentChanged: boolean;
+  readonly confirmedChange: boolean;
+  readonly canReload: boolean;
+  readonly masked: boolean;
+} {
+  const contentChanged = editableFieldsChanged(original, current);
+  const confirmedChange =
+    !textHidden && (contentChanged || original.updatedAt !== current.updatedAt);
+  const accepted = current.status === "accepted";
+  return {
+    contentChanged,
+    confirmedChange,
+    canReload: confirmedChange && accepted,
+    masked: textHidden || versionConflict || confirmedChange || !accepted,
+  };
+}
+
 interface MetadataDraft {
   readonly tags: string;
   readonly sensitivity: MemorySensitivity;
+}
+
+function metadataDraft(record: MemoryRecord): MetadataDraft {
+  return {
+    tags: personMemoryTags(record.tags).join(", "),
+    sensitivity: record.provenance.sensitivity,
+  };
 }
 
 function metadataPatch(
@@ -72,6 +104,17 @@ function metadataPatch(
       ? {}
       : { sensitivity: draft.sensitivity }),
   };
+}
+
+function reloadMemoryDraftLabel(
+  t: ReturnType<typeof useTranslate>,
+  contentChanged: boolean,
+  original: MemoryRecord,
+  body: string,
+  draft: MetadataDraft,
+): string {
+  const dirty = body !== original.body || Object.keys(metadataPatch(original, draft)).length !== 0;
+  return t(contentChanged && dirty ? "editor.ui.discardReload" : "editor.actions.reload");
 }
 
 interface EditMetadataProps {
@@ -107,7 +150,7 @@ function EditMetadata({ draft, masked, saving, onChange }: EditMetadataProps): R
             <span className="mc-dialog-label">{t("memoria.dialog.sensitivity")}</span>
             <select
               className="mc-dialog-textarea"
-              value={draft.sensitivity}
+              value={masked ? "" : draft.sensitivity}
               disabled={saving || masked}
               onChange={(event) => {
                 const value = event.currentTarget.value;
@@ -115,35 +158,21 @@ function EditMetadata({ draft, masked, saving, onChange }: EditMetadataProps): R
                 if (sensitivity !== undefined) onChange({ ...draft, sensitivity });
               }}
             >
-              {MEMORY_SENSITIVITIES.map((value) => (
-                <option key={value} value={value}>
-                  {t(`memoria.dialog.sensitivity.${value}`)}
-                </option>
-              ))}
+              {masked ? (
+                <option value="" />
+              ) : (
+                MEMORY_SENSITIVITIES.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`memoria.dialog.sensitivity.${value}`)}
+                  </option>
+                ))
+              )}
             </select>
           </label>
         </div>
       )}
     </details>
   );
-}
-
-// What the person typed, kept apart from the text the dialog was opened with, so the opened text can
-// be masked while it is not vouched for and nothing the person wrote is lost.
-function useBodyDraft(
-  original: MemoryRecord,
-  textHidden: boolean,
-): {
-  readonly body: string;
-  readonly seedMasked: boolean;
-  readonly setTyped: (value: string) => void;
-} {
-  const [typed, setTyped] = useState<string | undefined>(undefined);
-  return {
-    body: typed ?? original.body,
-    seedMasked: textHidden && typed === undefined,
-    setTyped,
-  };
 }
 
 function maskedPlaceholder(
@@ -158,7 +187,7 @@ function maskedPlaceholder(
 interface BodyFieldProps {
   readonly fieldRef: RefObject<HTMLTextAreaElement | null>;
   readonly body: string;
-  /** The opened text is not vouched for and the person typed nothing yet: show none of it. */
+  /** The draft's base is unverified or obsolete, so show none of it. */
   readonly seedMasked: boolean;
   readonly reading: boolean;
   readonly saving: boolean;
@@ -215,18 +244,24 @@ function publishSaved(
 
 async function saveMemoryDraft(
   original: MemoryRecord,
-  record: MemoryRecord,
   body: string,
   draft: MetadataDraft,
   write: { readonly correct: typeof correctMemory; readonly edit: typeof editMemory },
 ): Promise<MemoryRecord | null> {
   const patch = metadataPatch(original, draft);
-  const revision = { expectedUpdatedAt: record.updatedAt };
+  const revision = { expectedUpdatedAt: original.updatedAt, expectedStatus: "accepted" } as const;
   if (body !== original.body.trim())
-    return (await write.correct(record.id, { ...patch, ...revision, body })).memory;
+    return (await write.correct(original.id, { ...patch, ...revision, body })).memory;
   // Nothing changed: no write, and no record to publish as newer than what the view holds.
   if (Object.keys(patch).length === 0) return null;
-  return (await write.edit(record.id, { ...patch, ...revision })).memory;
+  return (await write.edit(original.id, { ...patch, ...revision })).memory;
+}
+
+function editBaseMustBeReadAgain(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 409 || error.status === 404 || error.status === 403)
+  );
 }
 
 export function EditMemoryDialog({
@@ -240,14 +275,17 @@ export function EditMemoryDialog({
   editMemoryImpl = editMemory,
 }: EditMemoryDialogProps): ReactNode {
   const t = useTranslate();
-  const [original] = useState(record);
+  const [original, setOriginal] = useState(record);
   const [versionConflict, setVersionConflict] = useState(false);
-  const contentChanged = versionConflict || editableFieldsChanged(original, record);
-  const { body, seedMasked, setTyped } = useBodyDraft(original, textHidden);
-  const [draft, setDraft] = useState<MetadataDraft>(() => ({
-    tags: personMemoryTags(record.tags).join(", "),
-    sensitivity: record.provenance.sensitivity,
-  }));
+  const { contentChanged, confirmedChange, canReload, masked } = editBaseView(
+    original,
+    record,
+    textHidden,
+    versionConflict,
+  );
+  const [typed, setTyped] = useState<string | undefined>();
+  const body = typed ?? original.body;
+  const [draft, setDraft] = useState<MetadataDraft>(() => metadataDraft(record));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // True while the body field itself failed validation — drives aria-invalid +
@@ -282,7 +320,7 @@ export function EditMemoryDialog({
   );
 
   const handleSave = useCallback(async (): Promise<void> => {
-    if (contentChanged || textHidden) return;
+    if (masked) return;
     const trimmedBody = body.trim();
     if (trimmedBody.length === 0) {
       setError(t("memoria.dialog.bodyRequired"));
@@ -296,24 +334,24 @@ export function EditMemoryDialog({
     setError(null);
     const startedEpoch = viewEpoch?.();
     try {
-      const saved = await saveMemoryDraft(original, record, trimmedBody, draft, {
+      const saved = await saveMemoryDraft(original, trimmedBody, draft, {
         correct: correctMemoryImpl,
         edit: editMemoryImpl,
       });
       if (saved === null) onClose();
       else publishSaved(onSave, saved, startedEpoch);
     } catch (err) {
-      if (err instanceof ApiError && err.code === "CONFLICT") setVersionConflict(true);
-      else setError(explainMemoryFailure(err, "edit", t));
+      if (editBaseMustBeReadAgain(err)) {
+        setVersionConflict(true);
+        notifyMemoryVaultViewChange({ kind: "edited", ids: [original.id] });
+      } else setError(explainMemoryFailure(err, "edit", t));
     } finally {
       setSaving(false);
     }
   }, [
-    contentChanged,
-    textHidden,
+    masked,
     body,
     original,
-    record,
     draft,
     viewEpoch,
     correctMemoryImpl,
@@ -323,8 +361,21 @@ export function EditMemoryDialog({
     t,
   ]);
 
+  function reloadConfirmedRecord(): void {
+    setOriginal(record);
+    setVersionConflict(false);
+    if (contentChanged) {
+      setTyped(undefined);
+      setDraft(metadataDraft(record));
+    }
+    setError(null);
+    setBodyInvalid(false);
+    firstRef.current?.focus();
+  }
   function saveErrorMessage(): string | null {
-    return contentChanged ? t("memoria.dialog.editConflict") : error;
+    if (confirmedChange) return t("memoria.error.changed");
+    if (versionConflict) return t("memoria.journal.contentUnavailable");
+    return error;
   }
   const errorMessage = saveErrorMessage();
 
@@ -350,7 +401,7 @@ export function EditMemoryDialog({
           <BodyField
             fieldRef={firstRef}
             body={body}
-            seedMasked={seedMasked}
+            seedMasked={masked}
             reading={textReading}
             saving={saving}
             invalid={bodyInvalid}
@@ -365,7 +416,7 @@ export function EditMemoryDialog({
             }}
           />
 
-          <EditMetadata draft={draft} masked={textHidden} saving={saving} onChange={setDraft} />
+          <EditMetadata draft={draft} masked={masked} saving={saving} onChange={setDraft} />
 
           {errorMessage !== null ? (
             <p id={errorId} role="alert" className="mc-dialog-error">
@@ -374,6 +425,16 @@ export function EditMemoryDialog({
           ) : null}
 
           <div className="mc-dialog-actions">
+            {canReload ? (
+              <button
+                type="button"
+                className="lk-btn lk-btn-ghost"
+                onClick={reloadConfirmedRecord}
+                disabled={saving}
+              >
+                {reloadMemoryDraftLabel(t, contentChanged, original, body, draft)}
+              </button>
+            ) : null}
             <button
               type="button"
               className="lk-btn lk-btn-ghost"
@@ -388,7 +449,7 @@ export function EditMemoryDialog({
               onClick={() => {
                 void handleSave();
               }}
-              disabled={saving || contentChanged || textHidden}
+              disabled={saving || masked}
               aria-busy={saving}
             >
               {saving ? t("memoria.dialog.saving") : t("memoria.dialog.save")}

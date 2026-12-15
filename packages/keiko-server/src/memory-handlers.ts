@@ -1038,6 +1038,7 @@ export function handleGetMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
 interface EditInput {
   readonly newBody: string | undefined;
   readonly expectedUpdatedAt: number | undefined;
+  readonly expectedStatus: "accepted" | undefined;
   readonly tags: readonly string[] | undefined;
   readonly sensitivity: unknown;
 }
@@ -1058,8 +1059,12 @@ function isOptionalEditTags(value: unknown): value is readonly string[] | undefi
   );
 }
 
+function isOptionalAcceptedStatus(value: unknown): value is "accepted" | undefined {
+  return value === undefined || value === "accepted";
+}
+
 function parseEditInput(raw: Record<string, unknown>): EditInput | RouteResult {
-  const { body: newBody, tags, sensitivity, expectedUpdatedAt } = raw;
+  const { body: newBody, tags, sensitivity, expectedUpdatedAt, expectedStatus } = raw;
 
   if (newBody === undefined && tags === undefined && sensitivity === undefined) {
     return {
@@ -1091,9 +1096,16 @@ function parseEditInput(raw: Record<string, unknown>): EditInput | RouteResult {
       body: errorBody("BAD_REQUEST", "expectedUpdatedAt must be a nonnegative safe integer."),
     };
   }
+  if (!isOptionalAcceptedStatus(expectedStatus)) {
+    return {
+      status: 400,
+      body: errorBody("BAD_REQUEST", "expectedStatus must be accepted."),
+    };
+  }
   return {
     newBody,
     expectedUpdatedAt,
+    expectedStatus,
     tags,
     sensitivity,
   };
@@ -1175,10 +1187,19 @@ function updateEditedMemory(
       patch: buildEditPatch(input, existing),
       nowMs: Date.now(),
       expectedUpdatedAt: input.expectedUpdatedAt ?? existing.updatedAt,
+      ...(input.expectedStatus === undefined ? {} : { expectedStatus: input.expectedStatus }),
     },
   ]);
   if (updated === undefined) throw new TypeError("Memory edit produced no record.");
   return updated;
+}
+
+function logMemoryEditRefusal(ctx: RouteContext, attempt: number, error: unknown): void {
+  if (error instanceof MemoryStoragePreconditionError) {
+    logMemoryEditSettlement(ctx, attempt, "conflict");
+  } else if (error instanceof MemoryStorageError && error.code === "not-found") {
+    logMemoryEditSettlement(ctx, attempt, "not-found");
+  }
 }
 
 function editCurrentMemoryVersion(
@@ -1189,7 +1210,7 @@ function editCurrentMemoryVersion(
   input: EditInput,
 ): MemoryRecord | undefined {
   const attempts = input.expectedUpdatedAt === undefined ? MAX_MEMORY_EDIT_ATTEMPTS : 1;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  for (let attempt = 1; ; attempt += 1) {
     const existing = vault.getMemory(id, deps.memoryAuthorization?.authorizedScopes());
     if (existing === undefined) {
       logMemoryEditSettlement(ctx, attempt, "not-found");
@@ -1200,16 +1221,17 @@ function editCurrentMemoryVersion(
       logMemoryEditSettlement(ctx, attempt, "updated");
       return updated;
     } catch (error) {
-      if (error instanceof MemoryStorageError && error.code === "not-found") {
-        logMemoryEditSettlement(ctx, attempt, "not-found");
+      if (
+        error instanceof MemoryStoragePreconditionError &&
+        error.field === "updatedAt" &&
+        attempt < attempts
+      ) {
+        continue;
       }
-      if (!(error instanceof MemoryStoragePreconditionError) || error.field !== "updatedAt") {
-        throw error;
-      }
+      logMemoryEditRefusal(ctx, attempt, error);
+      throw error;
     }
   }
-  logMemoryEditSettlement(ctx, attempts, "conflict");
-  throw new MemoryStoragePreconditionError("updatedAt", id);
 }
 
 async function applyMemoryEdit(
@@ -1250,6 +1272,9 @@ export async function handleEditMemory(
   try {
     return await applyMemoryEdit(ctx, deps, vault, id, input);
   } catch (err) {
+    if (err instanceof MemoryStoragePreconditionError && input.expectedStatus === "accepted") {
+      return changedMemoryResult();
+    }
     if (err instanceof MemoryStorageError) {
       reportMemoryHandlerFailure(
         deps,
@@ -1281,6 +1306,26 @@ function correctedRecord(existing: MemoryRecord, input: EditInput, nowMs: number
   return successor;
 }
 
+function memoryCorrectionRefusal(
+  ctx: RouteContext,
+  existing: MemoryRecord,
+  input: EditInput,
+  nowMs: number,
+): RouteResult | undefined {
+  if (
+    existing.status !== "accepted" ||
+    (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt) ||
+    (existing.validity.validUntil !== undefined && nowMs >= existing.validity.validUntil)
+  ) {
+    logMemoryEditSettlement(ctx, 1, "conflict");
+    return changedMemoryResult();
+  }
+  if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
+    return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
+  }
+  return undefined;
+}
+
 async function commitMemoryCorrection(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -1290,10 +1335,8 @@ async function commitMemoryCorrection(
 ): Promise<RouteResult> {
   const reason = "The person corrected this memory.";
   const nowMs = Math.max(Date.now(), existing.updatedAt + 1);
-  if (existing.validity.validUntil !== undefined && nowMs >= existing.validity.validUntil) {
-    logMemoryEditSettlement(ctx, 1, "conflict");
-    return changedMemoryResult();
-  }
+  const refusal = memoryCorrectionRefusal(ctx, existing, input, nowMs);
+  if (refusal !== undefined) return refusal;
   const candidate = correctedRecord(existing, input, nowMs);
   const { record } = supersedeMemoryFact(
     vault,
@@ -1344,9 +1387,6 @@ export async function handleCorrectMemory(
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   if (!scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))) {
     return forbiddenMemoryScopeResult();
-  }
-  if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
   }
   try {
     return await commitMemoryCorrection(ctx, deps, vault, existing, input);

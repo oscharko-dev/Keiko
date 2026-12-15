@@ -384,7 +384,7 @@ export function MemoryDetail({
       }
       const seq = (requestSeqRef.current += 1);
       if (change === undefined) setLoading(true);
-      if (change === "edited") {
+      else {
         setTextHidden(true);
         setReadingContent(true);
       }

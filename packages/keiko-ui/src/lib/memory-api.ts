@@ -180,6 +180,7 @@ export async function fetchMemory(
 
 export interface EditMemoryInput {
   readonly expectedUpdatedAt?: number;
+  readonly expectedStatus?: "accepted";
   readonly body?: string;
   readonly sensitivity?: MemorySensitivity;
   readonly tags?: readonly string[];

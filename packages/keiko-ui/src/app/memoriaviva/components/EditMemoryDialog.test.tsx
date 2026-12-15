@@ -70,6 +70,7 @@ describe("EditMemoryDialog — rendering", () => {
       sensitivity: "confidential",
       tags: ["workshop"],
       expectedUpdatedAt: original.updatedAt,
+      expectedStatus: "accepted",
     });
     expect(correct).not.toHaveBeenCalled();
     expect(saved).toHaveBeenCalledWith(updated);
@@ -114,7 +115,7 @@ describe("EditMemoryDialog — rendering", () => {
     }
   });
 
-  it("preserves the open form and draft when another view pins the memory", async () => {
+  it("hides the draft until a revision changed by pinning is explicitly reloaded", async () => {
     const proposed = makeRecord();
     const accepted = {
       ...proposed,
@@ -136,10 +137,13 @@ describe("EditMemoryDialog — rendering", () => {
       notifyMemoryVaultViewChange({ kind: "updated", ids: [proposed.id] });
     });
     expect(input).toBeInTheDocument();
-    expect(input).toHaveValue("My unsaved replacement");
+    expect(input).toHaveValue("");
     await act(async () => refresh.resolve({ memory: accepted }));
     expect(input).toHaveFocus();
+    expect(input).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Reload" }));
     expect(input).toHaveValue("My unsaved replacement");
+    expect(input).toHaveFocus();
   });
 
   // #4698 review: a change another tab announces names nothing, so it never unmounts the dialog.
@@ -154,8 +158,7 @@ describe("EditMemoryDialog — rendering", () => {
     render(<MemoryDetail id={record.id} fetchMemoryImpl={load} onBack={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: "Correct this memory" }));
     const input = screen.getByRole("textbox", { name: "What Keiko knows" });
-    await user.clear(input);
-    await user.type(input, "My unsaved replacement");
+    await user.type(input, "!");
     const otherTab = new BroadcastChannel("keiko-memory-vault-view");
     try {
       otherTab.postMessage("invalidated");
@@ -164,33 +167,115 @@ describe("EditMemoryDialog — rendering", () => {
       otherTab.close();
     }
     expect(input).toBeInTheDocument();
-    expect(input).toHaveValue("My unsaved replacement");
+    expect(input).toHaveValue("");
     await act(async () => refresh.resolve({ memory: record }));
     expect(input).toHaveFocus();
-    expect(input).toHaveValue("My unsaved replacement");
+    expect(input).toHaveValue(`${record.body}!`);
   });
 
-  it("keeps the draft and explains a conflicting content edit from another view", async () => {
-    const previous = makeRecord();
-    const edited = { ...previous, body: "Other window edit", updatedAt: previous.updatedAt + 1 };
-    const load = vi
-      .fn()
-      .mockResolvedValueOnce({ memory: previous })
-      .mockResolvedValueOnce({ memory: edited });
+  it.each([false, true])(
+    "hides the opened wording after a confirmed content change (typed: %s)",
+    async (typed) => {
+      const previous = makeRecord();
+      const edited = { ...previous, body: "Other window edit", updatedAt: previous.updatedAt + 1 };
+      const load = vi
+        .fn()
+        .mockResolvedValueOnce({ memory: previous })
+        .mockResolvedValueOnce({ memory: edited });
+      const user = userEvent.setup();
+      render(<MemoryDetail id={previous.id} fetchMemoryImpl={load} onBack={vi.fn()} />);
+      await user.click(await screen.findByRole("button", { name: "Correct this memory" }));
+      const input = screen.getByRole("textbox", { name: "What Keiko knows" });
+      if (typed) await user.type(input, "!");
+      await act(async () => {
+        await editMemory(previous.id, { body: edited.body }, async () => ({ memory: edited }));
+      });
+      expect(input).toBeInTheDocument();
+      expect(input).toHaveValue("");
+      expect(await screen.findByRole("alert")).toHaveTextContent(/changed/i);
+      expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+      await user.click(
+        screen.getByRole("button", { name: typed ? "Discard and reload" : "Reload" }),
+      );
+      expect(input).toHaveValue(edited.body);
+      expect(input).toHaveFocus();
+    },
+  );
+
+  it("binds the write to the newly accepted revision after an explicit reload", async () => {
+    const record = makeRecord();
+    const latest = makeRecord({ updatedAt: record.updatedAt + 1, pinned: true });
+    const saved = makeRecord({ updatedAt: latest.updatedAt + 1, body: "New wording" });
+    const correct = vi.fn().mockResolvedValue({ memory: saved });
+    const onClose = vi.fn();
+    const onSave = vi.fn();
     const user = userEvent.setup();
-    render(<MemoryDetail id={previous.id} fetchMemoryImpl={load} onBack={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: "Correct this memory" }));
-    const input = screen.getByRole("textbox", { name: "What Keiko knows" });
-    await user.clear(input);
-    await user.type(input, "My unsaved replacement");
-    await act(async () => {
-      await editMemory(previous.id, { body: edited.body }, async () => ({ memory: edited }));
+    const { rerender } = render(
+      <EditMemoryDialog
+        record={record}
+        correctMemoryImpl={correct}
+        onClose={onClose}
+        onSave={onSave}
+      />,
+    );
+    const field = screen.getByRole("textbox", { name: "What Keiko knows" });
+    await user.clear(field);
+    await user.type(field, saved.body);
+    rerender(
+      <EditMemoryDialog
+        record={latest}
+        correctMemoryImpl={correct}
+        onClose={onClose}
+        onSave={onSave}
+      />,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    expect(field).toHaveValue(saved.body);
+    await user.click(save);
+    expect(correct).toHaveBeenCalledExactlyOnceWith(latest.id, {
+      expectedUpdatedAt: latest.updatedAt,
+      expectedStatus: "accepted",
+      body: saved.body,
     });
-    expect(input).toBeInTheDocument();
-    expect(input).toHaveValue("My unsaved replacement");
-    expect(await screen.findByRole("alert")).toHaveTextContent(/changed/i);
-    expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+    expect(onSave).toHaveBeenCalledWith(saved);
   });
+
+  it.each([false, true])(
+    "hides stale vault text when a confirmed entry was superseded (typed: %s)",
+    async (typed) => {
+      const record = makeRecord();
+      const onClose = vi.fn();
+      const onSave = vi.fn();
+      const edit = vi.fn();
+      const user = userEvent.setup();
+      const { rerender } = render(
+        <EditMemoryDialog
+          record={record}
+          editMemoryImpl={edit}
+          onClose={onClose}
+          onSave={onSave}
+        />,
+      );
+      const field = screen.getByRole("textbox", { name: "What Keiko knows" });
+      if (typed) await user.type(field, "!");
+      const current = { ...record, status: "superseded" as const, updatedAt: record.updatedAt + 1 };
+      rerender(
+        <EditMemoryDialog
+          record={current}
+          editMemoryImpl={edit}
+          onClose={onClose}
+          onSave={onSave}
+        />,
+      );
+      expect(field).toHaveValue("");
+      const save = screen.getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      await user.click(save);
+      expect(edit).not.toHaveBeenCalled();
+    },
+  );
 
   it("puts the wording first and keeps metadata available under a disclosure", () => {
     render(
@@ -332,6 +417,7 @@ describe("EditMemoryDialog — interaction", () => {
     expect(editImpl).toHaveBeenCalledWith("mem-edit-1", {
       body: "Updated body",
       expectedUpdatedAt: updatedRecord.updatedAt,
+      expectedStatus: "accepted",
     });
   });
 
@@ -386,9 +472,17 @@ describe("EditMemoryDialog — interaction", () => {
         onClose={vi.fn()}
       />,
     );
-    // What the person typed is their own and stays.
-    expect(field).toHaveValue("My own new wording");
+    expect(field).toHaveValue("");
     expect(saveButton).toBeDisabled();
+    rerender(
+      <EditMemoryDialog
+        record={record}
+        correctMemoryImpl={save}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(field).toHaveValue("My own new wording");
   });
 
   it.each([
@@ -416,7 +510,9 @@ describe("EditMemoryDialog — interaction", () => {
       const tags = await screen.findByRole("textbox", { name: "Tags" });
       expect(tags).toHaveValue("");
       expect(tags).toHaveAttribute("readonly");
-      expect(screen.getByRole("combobox", { name: "Sensitivity" })).toBeDisabled();
+      const sensitivity = screen.getByRole("combobox", { name: "Sensitivity" });
+      expect(sensitivity).toBeDisabled();
+      expect(sensitivity).toHaveValue("");
       expect(screen.queryByDisplayValue(/private-project/u)).not.toBeInTheDocument();
     },
   );
@@ -465,10 +561,11 @@ describe("EditMemoryDialog — interaction", () => {
       expect.objectContaining({
         body: "My pending edit",
         expectedUpdatedAt: record.updatedAt,
+        expectedStatus: "accepted",
       }),
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent(/changed/i);
-    expect(input).toHaveValue("My pending edit");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Memory content is unavailable");
+    expect(input).toHaveValue("");
     expect(save).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
   });
