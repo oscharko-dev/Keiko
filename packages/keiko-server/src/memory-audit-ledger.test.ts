@@ -1,0 +1,300 @@
+// #4698 review 4908734460: the audit ledger's work per append stays bounded however long the day
+// gets, the chain holds across segments, concurrent appenders lose nothing, and a crash mid-append
+// leaves a ledger that still verifies and keeps accepting events.
+
+import { afterEach, describe, expect, it } from "vitest";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { MemoryAuditEvent, MemoryId, MemoryUserId } from "@oscharko-dev/keiko-contracts";
+import {
+  createInMemoryEvidenceStore,
+  createNodeEvidenceStore,
+  type EvidenceStore,
+} from "@oscharko-dev/keiko-evidence";
+import {
+  appendMemoryAuditEvents,
+  assertMemoryAuditDayWritable,
+  auditRunIdFor,
+  auditSegmentRunId,
+  MAX_SEGMENT_EVENTS,
+  memoryAuditDaySegments,
+  readVerifiedMemoryAuditDay,
+  verifyMemoryAuditHashChain,
+} from "./memory-audit-ledger.js";
+
+const NOW = Date.UTC(2026, 11, 15, 8);
+const DAY = auditRunIdFor(NOW);
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function recall(index: number): MemoryAuditEvent {
+  return {
+    schemaVersion: "1",
+    kind: "memory:retrieved",
+    eventId: `evt-${String(index)}`,
+    occurredAt: NOW,
+    initiatorSurface: "workflow",
+    summary: "retrieval returned 1 record",
+    scopes: [{ kind: "user", userId: "u-1" as MemoryUserId }],
+    matchedMemoryIds: [`mem-${String(index)}` as MemoryId],
+  };
+}
+
+function eventIds(store: EvidenceStore): readonly string[] {
+  return readVerifiedMemoryAuditDay(store, DAY).map((event) => event.eventId);
+}
+
+function nodeStore(): EvidenceStore {
+  const dir = mkdtempSync(join(tmpdir(), "keiko-audit-ledger-"));
+  dirs.push(dir);
+  return createNodeEvidenceStore(dir);
+}
+
+// A second process: its own object, so its own remembered position, over the same files.
+function sameFiles(store: EvidenceStore): EvidenceStore {
+  const location = store.location;
+  return {
+    put: (runId, json) => store.put(runId, json),
+    get: (runId) => store.get(runId),
+    list: () => store.list(),
+    ...(location === undefined ? {} : { location: (runId: string) => location(runId) }),
+    delete: (runId): void => {
+      store.delete(runId);
+    },
+    update: (runId, update): string => {
+      if (store.update === undefined) throw new Error("store without update");
+      return store.update(runId, update);
+    },
+  };
+}
+
+interface WriteLog {
+  readonly runId: string;
+  readonly events: number;
+}
+
+function recordingWrites(store: EvidenceStore, writes: WriteLog[]): EvidenceStore {
+  return {
+    ...sameFiles(store),
+    update: (runId, update): string => {
+      if (store.update === undefined) throw new Error("store without update");
+      return store.update(runId, (existing) => {
+        const next = update(existing);
+        writes.push({ runId, events: (JSON.parse(next) as unknown[]).length });
+        return next;
+      });
+    },
+  };
+}
+
+describe("memory audit ledger segments", () => {
+  it("rotates at the bound, so every append rewrites one bounded segment", () => {
+    const writes: WriteLog[] = [];
+    const store = recordingWrites(createInMemoryEvidenceStore(), writes);
+    const total = 2 * MAX_SEGMENT_EVENTS + 10;
+    for (let index = 0; index < total; index += 1) {
+      appendMemoryAuditEvents(store, DAY, [recall(index)]);
+    }
+    expect(memoryAuditDaySegments(store, DAY)).toEqual([
+      DAY,
+      auditSegmentRunId(DAY, 1),
+      auditSegmentRunId(DAY, 2),
+    ]);
+    // The largest write of the whole day is one full segment, not the day.
+    expect(Math.max(...writes.map((write) => write.events))).toBe(MAX_SEGMENT_EVENTS);
+    expect(writes.filter((write) => write.runId === DAY)).toHaveLength(MAX_SEGMENT_EVENTS);
+    expect(eventIds(store)).toEqual(
+      Array.from({ length: total }, (_, index) => `evt-${String(index)}`),
+    );
+    // Segment 0 still verifies on its own, as every earlier reader expects.
+    expect(verifyMemoryAuditHashChain(store.get(DAY) ?? "")).toEqual({ ok: true });
+  });
+
+  it("never rewrites an oversized day written before segments, and chains on from it", () => {
+    const writes: WriteLog[] = [];
+    const base = createInMemoryEvidenceStore();
+    const legacy = createInMemoryEvidenceStore();
+    for (let index = 0; index < MAX_SEGMENT_EVENTS + 40; index += 1) {
+      // One segment of an earlier writer: the same chain, past today's bound.
+      const json = legacy.get(DAY);
+      const events = json === undefined ? [] : (JSON.parse(json) as unknown[]);
+      legacy.put(DAY, JSON.stringify([...events, recall(index)]));
+    }
+    base.put(DAY, legacy.get(DAY) ?? "[]");
+    const store = recordingWrites(base, writes);
+    appendMemoryAuditEvents(store, DAY, [recall(9_000)]);
+    expect(writes.map((write) => write.runId)).toEqual([auditSegmentRunId(DAY, 1)]);
+    expect(eventIds(store).at(-1)).toBe("evt-9000");
+    expect(eventIds(store)).toHaveLength(MAX_SEGMENT_EVENTS + 41);
+  });
+
+  it("loses nothing when two processes append across a rotation", () => {
+    const files = nodeStore();
+    const first = sameFiles(files);
+    const second = sameFiles(files);
+    const total = MAX_SEGMENT_EVENTS + 64;
+    for (let index = 0; index < total; index += 2) {
+      appendMemoryAuditEvents(first, DAY, [recall(index)]);
+      appendMemoryAuditEvents(second, DAY, [recall(index + 1)]);
+    }
+    // The first process still remembers segment 0 after the second filled it.
+    appendMemoryAuditEvents(first, DAY, [recall(total)]);
+    const ids = eventIds(files);
+    expect(ids).toHaveLength(total + 1);
+    expect(new Set(ids).size).toBe(total + 1);
+    expect(memoryAuditDaySegments(files, DAY)).toHaveLength(2);
+  });
+
+  // Real processes on one folder, under the store's own file locks, appending at the same time.
+  it("keeps every recall of concurrent processes in one verified chain across a rotation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-audit-ledger-"));
+    dirs.push(dir);
+    // The child processes load the built module (package tests run after build:packages).
+    const ledger = new URL("../dist/memory-audit-ledger.js", import.meta.url).href;
+    const evidence = import.meta.resolve("@oscharko-dev/keiko-evidence");
+    const perProcess = 160;
+    const script = `
+      const { appendMemoryAuditEvents } = await import(${JSON.stringify(ledger)});
+      const { createNodeEvidenceStore } = await import(${JSON.stringify(evidence)});
+      const store = createNodeEvidenceStore(process.argv[1]);
+      const event = JSON.parse(process.argv[3]);
+      // Two events per append, as a recall with a use receipt writes them.
+      for (let index = 0; index < ${String(perProcess)}; index += 2) {
+        appendMemoryAuditEvents(store, process.argv[2], [
+          { ...event, eventId: "p" + process.argv[4] + "-" + index },
+          { ...event, eventId: "p" + process.argv[4] + "-" + (index + 1) },
+        ]);
+      }`;
+    const exits = await Promise.all(
+      [0, 1, 2, 3].map(
+        (worker) =>
+          new Promise<number | null>((resolve, reject) => {
+            const child = spawn(
+              process.execPath,
+              [
+                "--input-type=module",
+                "-e",
+                script,
+                dir,
+                DAY,
+                JSON.stringify(recall(0)),
+                String(worker),
+              ],
+              { stdio: ["ignore", "ignore", "inherit"] },
+            );
+            child.once("error", reject);
+            child.once("exit", resolve);
+          }),
+      ),
+    );
+    expect(exits).toEqual([0, 0, 0, 0]);
+    const store = createNodeEvidenceStore(dir);
+    const ids = eventIds(store);
+    expect(ids).toHaveLength(4 * perProcess);
+    expect(new Set(ids).size).toBe(4 * perProcess);
+    expect(memoryAuditDaySegments(store, DAY)).toHaveLength(2);
+  }, 60_000);
+
+  it("verifies and keeps accepting events after a crash mid-append", () => {
+    const files = createInMemoryEvidenceStore();
+    for (let index = 0; index < MAX_SEGMENT_EVENTS; index += 1) {
+      appendMemoryAuditEvents(files, DAY, [recall(index)]);
+    }
+    // The process dies after computing the new segment, before its atomic write lands.
+    const crashing: EvidenceStore = {
+      ...sameFiles(files),
+      update: (runId, update): string => {
+        update(files.get(runId));
+        throw new Error("process ended mid-append");
+      },
+    };
+    expect(() => {
+      appendMemoryAuditEvents(crashing, DAY, [recall(5_000)]);
+    }).toThrow("process ended mid-append");
+    expect(eventIds(files)).toHaveLength(MAX_SEGMENT_EVENTS);
+    appendMemoryAuditEvents(sameFiles(files), DAY, [recall(5_001)]);
+    expect(eventIds(files).at(-1)).toBe("evt-5001");
+    expect(memoryAuditDaySegments(files, DAY)).toHaveLength(2);
+  });
+
+  it("keeps the chain when a process ends right after its new segment was written", () => {
+    const files = createInMemoryEvidenceStore();
+    for (let index = 0; index < MAX_SEGMENT_EVENTS; index += 1) {
+      appendMemoryAuditEvents(files, DAY, [recall(index)]);
+    }
+    // The write of segment 1 lands, then the process dies before it remembers its position.
+    const crashing: EvidenceStore = {
+      ...sameFiles(files),
+      update: (runId, update): string => {
+        if (files.update === undefined) throw new Error("store without update");
+        files.update(runId, update);
+        throw new Error("process ended after the write");
+      },
+    };
+    expect(() => {
+      appendMemoryAuditEvents(crashing, DAY, [recall(6_000)]);
+    }).toThrow("process ended after the write");
+    appendMemoryAuditEvents(sameFiles(files), DAY, [recall(6_001)]);
+    expect(eventIds(files).slice(-2)).toEqual(["evt-6000", "evt-6001"]);
+    expect(memoryAuditDaySegments(files, DAY)).toHaveLength(2);
+  });
+
+  it("appends into an empty segment left by a writability check", () => {
+    const store = createInMemoryEvidenceStore();
+    for (let index = 0; index < MAX_SEGMENT_EVENTS; index += 1) {
+      appendMemoryAuditEvents(store, DAY, [recall(index)]);
+    }
+    assertMemoryAuditDayWritable(sameFiles(store), DAY);
+    expect(store.get(auditSegmentRunId(DAY, 1))).toBe("[]");
+    expect(eventIds(store)).toHaveLength(MAX_SEGMENT_EVENTS);
+    appendMemoryAuditEvents(sameFiles(store), DAY, [recall(7_000)]);
+    expect(eventIds(store).at(-1)).toBe("evt-7000");
+    expect(memoryAuditDaySegments(store, DAY)).toHaveLength(2);
+  });
+
+  it("refuses to read or extend a day with a deleted segment", () => {
+    const store = createInMemoryEvidenceStore();
+    for (let index = 0; index < 2 * MAX_SEGMENT_EVENTS + 1; index += 1) {
+      appendMemoryAuditEvents(store, DAY, [recall(index)]);
+    }
+    store.delete(auditSegmentRunId(DAY, 1));
+    expect(() => readVerifiedMemoryAuditDay(store, DAY)).toThrow(/missing a segment/u);
+    // A process that never saw this day would otherwise write into the gap and fork the chain.
+    expect(() => {
+      appendMemoryAuditEvents(sameFiles(store), DAY, [recall(8_000)]);
+    }).toThrow(/missing a segment/u);
+    expect(store.get(auditSegmentRunId(DAY, 1))).toBeUndefined();
+    store.delete(DAY);
+    expect(() => memoryAuditDaySegments(store, DAY)).toThrow(/missing a segment/u);
+  });
+
+  it("refuses a day whose middle segment was edited, instead of reading a forked chain", () => {
+    const store = createInMemoryEvidenceStore();
+    for (let index = 0; index < 2 * MAX_SEGMENT_EVENTS + 1; index += 1) {
+      appendMemoryAuditEvents(store, DAY, [recall(index)]);
+    }
+    const removed = store.get(auditSegmentRunId(DAY, 1)) ?? "";
+    store.put(
+      auditSegmentRunId(DAY, 1),
+      JSON.stringify((JSON.parse(removed) as unknown[]).slice(1)),
+    );
+    expect(() => readVerifiedMemoryAuditDay(store, DAY)).toThrow(/hash chain/u);
+  });
+
+  it("proves the open segment writable without adding an event", () => {
+    const store = createInMemoryEvidenceStore();
+    assertMemoryAuditDayWritable(store, DAY);
+    expect(store.get(DAY)).toBe("[]");
+    appendMemoryAuditEvents(store, DAY, [recall(1)]);
+    store.put(DAY, "{");
+    expect(() => {
+      assertMemoryAuditDayWritable(sameFiles(store), DAY);
+    }).toThrow(/corrupt/u);
+    expect(store.get(DAY)).toBe("{");
+  });
+});

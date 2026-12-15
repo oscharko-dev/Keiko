@@ -232,6 +232,11 @@ The records are body-free: counts, statuses, hashes and closed values, never a f
 - **The Journal** in the MemoriaViva window lists recent capture decisions. It is read from the
   memory audit ledger in the evidence store (`memory-capture-projection.ts`), which is body-free.
   For a memory that was kept, the server adds a redacted excerpt of the live record for display.
+- **The memory audit ledger** keeps one UTC day as a run of hash-chained segments of at most 512
+  events (`memory-audit-YYYY-MM-DD`, then `memory-audit-YYYY-MM-DD.s000001`, …;
+  `memory-audit-ledger.ts`). An append rewrites only the day's newest segment under its lock, so
+  the work per recall stays bounded however long the day gets; a full segment is never written
+  again. A reader verifies the chain across a day's segments and refuses a day it cannot trust.
 - **The Activity Log** carries these operations
   (`docs/observability/op-catalog.generated.json`): `memory.explicit.remember`,
   `memory.explicit.forget`, `memory.learn.pass.started`, `memory.learn.pass.settled`,

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "43e96d97b8ae6af9d164ad7873910ec337e517f78b5ce7474a14ec7531489386",
+    "catalogDigest": "6ae0079ab32e80bad554425202b7ea99b518312ee24d4b05411a7415fbf494df",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -20227,8 +20227,8 @@
         "failureClasses": ["coding-runtime-signed-admission"],
         "proofIds": ["coding-runtime.signed-runtime-admission.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:62",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:112"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:63",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:113"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -145241,14 +145241,14 @@
     {
       "op": "coding-runtime.signed-runtime-admission",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:358",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:367",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.signed-runtime-admission",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:65",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:66",
       "package": "keiko-server"
     },
     {
@@ -147567,7 +147567,7 @@
     {
       "op": "memory.audit.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-audit-handler.ts:117",
+      "site": "packages/keiko-server/src/memory-audit-handler.ts:120",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
