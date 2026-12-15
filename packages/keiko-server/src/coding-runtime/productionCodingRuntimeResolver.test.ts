@@ -991,6 +991,28 @@ describe("production coding runtime resolver", () => {
       },
     );
 
+    it.each([
+      [undefined, CodingRuntimeMcpServerUnavailableError],
+      [{ mcpServers: { docs: "a".repeat(64) } }, CodingRuntimeMcpServerUnavailableError],
+      ["unrecorded", CodingRuntimeRetryBindingChangedError],
+    ] as const)(
+      "refuses named MCP selection without a backend snapshot (predecessor %j)",
+      (predecessor, error) => {
+        const { host, createRun, request } = agentHost("direct");
+        expect(() =>
+          host.launchResolver.resolve({
+            ...request,
+            mcpServers: ["docs"],
+            retryPredecessorIdentities: predecessor,
+          }),
+        ).toThrow(error);
+        expect(createRun).not.toHaveBeenCalled();
+        // The corrected request does not need another one-use confirmation.
+        host.launchResolver.resolve(request);
+        expect(createRun).toHaveBeenCalledOnce();
+      },
+    );
+
     it("refuses a reserved MCP server name before the confirmation is consumed or a run exists", () => {
       const fixture = workspaceFixture();
       const confirmations = confirmationFixture();

@@ -74,6 +74,8 @@ import {
 import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
   refusedLaunch,
 } from "./launchFailure.js";
 import { CODING_MEMORY_SERVER_NAME, type CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
@@ -1194,6 +1196,36 @@ describe("production OpenCode backend composition", () => {
       rmSync(root, { force: true, recursive: true });
     }
   });
+
+  it.each([
+    [undefined, CodingRuntimeMcpServerUnavailableError],
+    [{ mcpServers: { docs: "a".repeat(64) } }, CodingRuntimeMcpServerUnavailableError],
+    ["unrecorded", CodingRuntimeRetryBindingChangedError],
+  ] as const)(
+    "refuses an explicit MCP selection on Windows Direct with predecessor %j",
+    (predecessor, error) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-direct-")));
+      try {
+        const input = runInput(root);
+        const registry = vi.fn((): readonly McpServerDefinition[] => []);
+        const backend = createProductionOpenCodeBackend({
+          ...backendInput(root, releaseQualifiedNativeRuntime(root)),
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
+          mcpServers: registry,
+        });
+        const request = {
+          ...input.request,
+          mcpServers: ["docs"],
+          retryPredecessorIdentities: predecessor,
+        };
+        expect(() => backend.admitMcpServers?.(request)).toThrow(error);
+        expect(() => backend.createRun({ ...input, request })).toThrow(error);
+        expect(registry).not.toHaveBeenCalled();
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("composes Jira selection with this run's observed context and live prompt budget", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-jira-model-budget-")));

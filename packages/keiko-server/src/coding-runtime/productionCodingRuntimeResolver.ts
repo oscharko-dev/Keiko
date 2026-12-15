@@ -9,7 +9,6 @@ import {
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
-  CodingRuntimeMcpServerUnavailableError,
   CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
@@ -181,10 +180,9 @@ import {
   admittedRunMcpServerIdentities,
   admittedRunMcpServers,
   codingJiraPodBindingSha256,
+  requireRunMcpServers,
   retryKeepsJiraAdministration,
-  unavailableRunMcpServers,
   type CodingJiraPodResolution,
-  type CodingRunRetryPredecessor,
 } from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
@@ -2465,38 +2463,20 @@ function validateBackendLaunch(launch: LaunchMaterial, context: CodingRuntimeTru
 /**
  * A configured server chosen by name that the run cannot admit as chosen refuses the start before
  * the one-use confirmation is consumed (#4698 review): a run never starts silently without it, and
- * a Retry never binds a server changed under the same name. A runtime with no MCP surface reads no
- * registry, so it admits no configured server and has nothing to refuse.
+ * a Retry never binds a server changed under the same name. A runtime with no MCP surface offers
+ * an empty set, which cannot satisfy a named selection.
  */
 function admittedMcpServerRequest(
   backend: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
   bound: ProductionRuntimeBackendInput["request"],
 ): ProductionRuntimeBackendInput["request"] {
   const request = backend.admitMcpServers?.(bound) ?? bound;
-  refuseUnavailableMcpServers(request);
-  return request;
-}
-
-function refuseUnavailableMcpServers(request: ProductionRuntimeBackendInput["request"]): void {
-  const definitions = request.mcpServerDefinitions;
-  if (definitions === undefined) return;
-  const { missing, changed } = unavailableRunMcpServers(
-    definitions,
+  requireRunMcpServers(
+    request.mcpServerDefinitions,
     request.mcpServers,
-    predecessorMcpServers(request.retryPredecessorIdentities),
+    request.retryPredecessorIdentities,
   );
-  // A changed server outranks a missing one: restoring the missing one would still not run.
-  if (changed.length > 0) throw new CodingRuntimeRetryBindingChangedError();
-  if (missing.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
-}
-
-/** The predecessor's admitted servers for the one MCP refusal rule; absent for a new start. */
-function predecessorMcpServers(
-  predecessor: CodingRunRetryPredecessor | undefined,
-): Readonly<Record<string, string>> | "unrecorded" | undefined {
-  return predecessor === undefined || predecessor === "unrecorded"
-    ? predecessor
-    : predecessor.mcpServers;
+  return request;
 }
 
 function launchRequest(

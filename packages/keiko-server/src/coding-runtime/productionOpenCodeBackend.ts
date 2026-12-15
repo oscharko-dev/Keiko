@@ -2,7 +2,11 @@ import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
 import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
-import { codingRunMcpServers, selectedRunMcpServers } from "./codingJiraPodBinding.js";
+import {
+  codingRunMcpServers,
+  requireRunMcpServers,
+  selectedRunMcpServers,
+} from "./codingJiraPodBinding.js";
 import {
   codingGitHubServerDefinition,
   type CodingGitHubPodBinding,
@@ -341,18 +345,14 @@ export function createProductionOpenCodeBackend(
       // A run the resolver admitted carries its snapshot; any other is read once here, never again.
       createOpenCodeRun(
         input,
-        { ...run, request: withMcpServerSnapshot(input, toolProfile, run.request) },
+        { ...run, request: admittedOpenCodeMcpRequest(input, toolProfile, run.request) },
         safeActivityProjection,
         toolProfile,
       ),
     admitMcpServers: (
       request: ProductionRuntimeBackendInput["request"],
-    ): ProductionRuntimeBackendInput["request"] => {
-      const admitted = withMcpServerSnapshot(input, toolProfile, request);
-      if (admitted === request) return request;
-      refuseReservedPodServerNames(admitted);
-      return admitted;
-    },
+    ): ProductionRuntimeBackendInput["request"] =>
+      admittedOpenCodeMcpRequest(input, toolProfile, request),
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
       sweepOrphanedOpenCodeRunState({
         stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
@@ -807,6 +807,19 @@ interface BoundMemory {
   readonly recall: CodingMemoryRecall;
   readonly authority: CodingJiraRunAuthority;
   readonly binding: CodingMemoryRecallBinding;
+}
+
+/** Admission and standalone launch use the same frozen configured-server selection. */
+function admittedOpenCodeMcpRequest(
+  input: Pick<ProductionOpenCodeBackendInput, "mcpServers">,
+  toolProfile: OpenCodeToolProfile,
+  request: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  const admitted = withMcpServerSnapshot(input, toolProfile, request);
+  const definitions = toolProfile === "native" ? admitted.mcpServerDefinitions : undefined;
+  requireRunMcpServers(definitions, admitted.mcpServers, admitted.retryPredecessorIdentities);
+  if (definitions !== undefined) refuseReservedPodServerNames(admitted);
+  return admitted;
 }
 
 /**

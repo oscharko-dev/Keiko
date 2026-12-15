@@ -4,6 +4,10 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
+  CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
+} from "./launchFailure.js";
+import {
   JIRA_MANAGED_READ_TOOLS,
   JIRA_MUTATION_OPERATIONS,
   jiraOperationInReleaseScope,
@@ -295,6 +299,18 @@ export function unavailableRunMcpServers(
     return predecessor[name] !== mcpServerDefinitionSha256(server);
   });
   return { missing: sortedNames(missing), changed: sortedNames(changed) };
+}
+
+/** Refuses a named selection the launch cannot keep; an absent snapshot represents no servers. */
+export function requireRunMcpServers(
+  definitions: readonly McpServerDefinition[] | undefined,
+  selection: readonly string[] | undefined,
+  predecessor: CodingRunRetryPredecessor | undefined,
+): void {
+  const identities = predecessor === "unrecorded" ? predecessor : predecessor?.mcpServers;
+  const { missing, changed } = unavailableRunMcpServers(definitions ?? [], selection, identities);
+  if (changed.length > 0) throw new CodingRuntimeRetryBindingChangedError();
+  if (missing.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
 }
 
 function sortedNames(names: readonly string[]): readonly string[] {
