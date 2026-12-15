@@ -1886,7 +1886,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Model Gateway, with `oauth: false` and two headers the runtime sends on every request,
   `X-Keiko-CSRF` (so the route keeps the ordinary CSRF guard, no exemption) and
   `X-Keiko-Mcp-Relay`, a capability minted for that run and that server (`mcpCredentialRelay.ts`,
-  stored as a hash, compared in constant time, at most 256 bindings). The relay refuses a browser
+  stored as a hash, compared in constant time, at most 256 bindings). A run's bindings are reserved
+  together (`bindAll`): a relay without room for every server the run is bound to refuses the
+  launch as retryable (`host-unavailable`, reason `mcp-relay-capacity`) before any tool
+  configuration is published, never a run with part of its tools. The relay refuses a browser
   origin or a wrong capability before any request leaves, adds the credential headers and forwards
   the MCP Streamable HTTP request (GET, POST, DELETE; only `accept`, `content-type`,
   `mcp-session-id`, `mcp-protocol-version` and `last-event-id` pass, 4 MiB request, 32 MiB

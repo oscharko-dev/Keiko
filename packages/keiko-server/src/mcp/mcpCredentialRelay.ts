@@ -90,6 +90,8 @@ export interface McpRelayAdmission {
 export interface McpCredentialRelay {
   /** A capability for one run and one server; `undefined` when the relay holds its maximum. */
   bind(target: McpRelayTarget): McpRelayBinding | undefined;
+  /** Capabilities for all of one run's servers together, or none when the relay lacks the room. */
+  bindAll(targets: readonly McpRelayTarget[]): readonly McpRelayBinding[] | undefined;
   authenticate(relayId: string, capability: string | undefined): McpRelayAdmission | undefined;
   /**
    * Whether this exact capability once belonged to a binding that was revoked. The proof of the
@@ -115,6 +117,10 @@ class InMemoryMcpCredentialRelay implements McpCredentialRelay {
 
   public bind(target: McpRelayTarget): McpRelayBinding | undefined {
     return this.store.bind(target);
+  }
+
+  public bindAll(targets: readonly McpRelayTarget[]): readonly McpRelayBinding[] | undefined {
+    return this.store.bindAll(targets);
   }
 
   public authenticate(

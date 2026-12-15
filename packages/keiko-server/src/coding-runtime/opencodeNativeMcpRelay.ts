@@ -18,7 +18,9 @@ import {
   recordMcpRelay,
   resolveMcpSecretHeaders,
   type McpCredentialRelay,
+  type McpRelayTarget,
 } from "../mcp/mcpCredentialRelay.js";
+import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 import {
   mcpServersNeedingRelay,
   type OpenCodeNativeMcpRelayEndpoint,
@@ -41,25 +43,30 @@ export interface OpenCodeMcpRelayInput {
 type BindRefusal =
   "secret-unavailable" | "secret-invalid" | "secret-too-short" | "relay-unavailable";
 
-function bindOne(
+// One server's relay target, prepared before anything is bound; `bound` runs once it is bound.
+interface PreparedRelay {
+  readonly name: string;
+  readonly target: McpRelayTarget;
+  readonly bound?: () => void;
+}
+
+function remoteTarget(
   relay: OpenCodeMcpRelayInput,
   runId: string,
   server: McpServerDefinition,
-): OpenCodeNativeMcpRelayEndpoint | BindRefusal {
+): PreparedRelay | BindRefusal {
   if (server.transport.kind !== "remote" || server.transport.headers === undefined)
     return "relay-unavailable";
   const resolved = resolveMcpSecretHeaders(server.transport.headers, relay.secrets);
   if (!resolved.ok) return resolved.reason;
-  const binding = relay.relay.bind({
-    runId,
-    url: server.transport.url,
-    headers: resolved.headers,
-    secrets: resolved.secrets,
-  });
-  if (binding === undefined) return "relay-unavailable";
   return {
-    url: `${relay.origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`,
-    capability: binding.capability,
+    name: server.name,
+    target: {
+      runId,
+      url: server.transport.url,
+      headers: resolved.headers,
+      secrets: resolved.secrets,
+    },
   };
 }
 
@@ -92,19 +99,21 @@ function managedInvocationContext(
   };
 }
 
-function bindManaged(
+function managedTarget(
   input: OpenCodeMcpRelayInput,
   runId: string,
   server: McpServerDefinition,
   log: ServerLogSink | undefined,
   onUncertainMutation: (() => Promise<void>) | undefined,
   mutation: NativeMutationAdmission,
-): OpenCodeNativeMcpRelayEndpoint | BindRefusal {
+): PreparedRelay | BindRefusal {
   const manager = input.managed;
   if (manager === undefined) return "relay-unavailable";
   try {
     const generation = manager.generation(server, runId);
-    const binding = input.relay.bind({
+    // A layer that refuses the run (its authority no longer current) leaves only this server out.
+    if (generation.aborted) return "relay-unavailable";
+    const target: McpRelayTarget = {
       runId,
       url: "https://managed-mcp.invalid/mcp",
       headers: {},
@@ -128,12 +137,13 @@ function bindManaged(
           },
         );
       },
-    });
-    if (binding === undefined) return "relay-unavailable";
-    prewarmManaged(manager, server, runId, log);
+    };
     return {
-      url: `${input.origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`,
-      capability: binding.capability,
+      name: server.name,
+      target,
+      bound: (): void => {
+        prewarmManaged(manager, server, runId, log);
+      },
     };
   } catch {
     recordMcpRelay(log, runId, MANAGED_BIND_REFUSAL);
@@ -206,20 +216,15 @@ export function bindNativeMcpRelays(input: {
   const endpoints = new Map<string, OpenCodeNativeMcpRelayEndpoint>();
   if (servers.length === 0) return endpoints;
   const refusals: BindRefusal[] = [];
+  const prepared: PreparedRelay[] = [];
   const onUncertainMutation = recoverOnce(input);
   for (const server of servers) {
-    let bound: OpenCodeNativeMcpRelayEndpoint | BindRefusal = "relay-unavailable";
-    if (input.relay !== undefined)
-      bound =
-        input.relay.managed === undefined
-          ? bindOne(input.relay, input.runId, server)
-          : bindManaged(input.relay, input.runId, server, input.activityLog, onUncertainMutation, {
-              journal: input.mutations,
-              readmit: input.readmitMutation,
-            });
-    if (typeof bound === "string") refusals.push(bound);
-    else endpoints.set(server.name, bound);
+    const target = preparedRelay(input, server, onUncertainMutation);
+    if (typeof target === "string") refusals.push(target);
+    else prepared.push(target);
   }
+  if (input.relay !== undefined)
+    reserveRelays(input, input.relay, prepared, refusals.length, endpoints);
   const [reason] = refusals;
   recordMcpRelay(input.activityLog, input.runId, {
     action: "bind",
@@ -229,6 +234,56 @@ export function bindNativeMcpRelays(input: {
     ...(reason === undefined ? {} : { reason }),
   });
   return endpoints;
+}
+
+type BindInput = Parameters<typeof bindNativeMcpRelays>[0];
+
+function preparedRelay(
+  input: BindInput,
+  server: McpServerDefinition,
+  onUncertainMutation: (() => Promise<void>) | undefined,
+): PreparedRelay | BindRefusal {
+  if (input.relay === undefined) return "relay-unavailable";
+  if (input.relay.managed === undefined) return remoteTarget(input.relay, input.runId, server);
+  return managedTarget(input.relay, input.runId, server, input.activityLog, onUncertainMutation, {
+    journal: input.mutations,
+    readmit: input.readmitMutation,
+  });
+}
+
+/**
+ * Reserves the run's relays as one (#4698 review): every prepared server is bound, or the launch is
+ * refused as retryable before any tool configuration is published, so a full relay never starts a
+ * run with a silent part of its tools. The run's stop and failed-start paths release them all.
+ */
+function reserveRelays(
+  input: BindInput,
+  relay: OpenCodeMcpRelayInput,
+  prepared: readonly PreparedRelay[],
+  refusedServerCount: number,
+  endpoints: Map<string, OpenCodeNativeMcpRelayEndpoint>,
+): void {
+  if (prepared.length === 0) return;
+  const bindings = relay.relay.bindAll(prepared.map(({ target }) => target));
+  if (bindings === undefined) {
+    recordMcpRelay(input.activityLog, input.runId, {
+      action: "bind",
+      outcome: "refused",
+      relayedServerCount: 0,
+      refusedServerCount: refusedServerCount + prepared.length,
+      reason: "relay-unavailable",
+    });
+    throw new CodingRuntimeLaunchRejectedError("host-unavailable", true, "mcp-relay-capacity");
+  }
+  prepared.forEach((server, index) => {
+    const binding = bindings[index];
+    if (binding === undefined) return;
+    endpoints.set(server.name, {
+      url: `${relay.origin}${MCP_RELAY_PATH_PREFIX}${binding.relayId}`,
+      capability: binding.capability,
+    });
+    server.bound?.();
+  });
 }
 
 async function recoverUncertainMutation(input: {

@@ -36,6 +36,35 @@ function bound(
 }
 
 describe("RelayCapabilityStore", () => {
+  // #4698 review: a run's bindings are reserved together or not at all.
+  it("binds a set of targets together or none of them", () => {
+    const relay = store(undefined, 3);
+    bound(relay, "run-1", "a");
+    expect(
+      relay.bindAll([
+        { runId: "run-2", label: "b" },
+        { runId: "run-2", label: "c" },
+        { runId: "run-2", label: "d" },
+      ]),
+    ).toBeUndefined();
+    const aborted = AbortSignal.abort();
+    expect(
+      relay.bindAll([
+        { runId: "run-2", label: "b" },
+        { runId: "run-2", label: "c", signal: aborted },
+      ]),
+    ).toBeUndefined();
+    const pair = relay.bindAll([
+      { runId: "run-2", label: "b" },
+      { runId: "run-2", label: "c" },
+    ]);
+    expect(pair).toHaveLength(2);
+    const [first] = pair ?? [];
+    if (first === undefined) throw new Error("fixture-bind-failed");
+    expect(relay.authenticate(first.relayId, first.capability)?.target.label).toBe("b");
+    expect(relay.bind({ runId: "run-3", label: "e" })).toBeUndefined();
+  });
+
   it("scopes a capability to its own binding", () => {
     const relay = store();
     const first = bound(relay, "run-1", "a");
