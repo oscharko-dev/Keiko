@@ -22,7 +22,7 @@ export function useFocusFallback(): {
     if (leave === undefined) return;
     const root = ref.current;
     // A list that is gone has nothing to hand focus on to.
-    if (root === null || !root.isConnected) {
+    if (!root?.isConnected) {
       pending.current = undefined;
       return;
     }
