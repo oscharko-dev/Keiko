@@ -1501,6 +1501,67 @@ describe("coding-sidecar gateway", () => {
     expect(sent).toEqual(["holds the slot", "paused call"]);
   });
 
+  // #4698 lab audit: a queued call's receive deadline stays held from its wait for a gate place
+  // through its wait for a gateway slot, until its body is read.
+  it("holds a queued call's receive deadline through its wait for a gateway slot", async () => {
+    vi.stubEnv(MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV, "1");
+    const paused = controllablePauseGate();
+    const running = controllablePauseGate();
+    running.resume();
+    let freeSlot: () => void = () => undefined;
+    const slotHeld = new Promise<void>((resolve) => {
+      freeSlot = resolve;
+    });
+    const chat = vi.fn(async (request: GatewayRequest) => {
+      if (request.messages.at(-1)?.content === "holds the slot") await slotHeld;
+      return assistantResponse(request.modelId);
+    });
+    const base = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: "run-gated-0001", modelProfileId: "coding" } }),
+      () => chat,
+    );
+    const enterPause = vi.fn(paused.enterPause);
+    const deps = {
+      ...base,
+      runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+    } as unknown as UiHandlerDeps;
+    const ask = (content: string): RouteContext =>
+      authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content }],
+        tools: modelVisibleTools(),
+      });
+    const places = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS }, () =>
+      paused.enterPause("capability", { kind: "model", correlationId: "corr-filler" }),
+    );
+    const queued = handleCodingSidecarGatewayChatCompletions(ask("queued call"), deps);
+    await vi.waitFor(() => {
+      expect(paused.gate.receiveHolds).toBe(1);
+    });
+    enterPause.mockImplementation(running.enterPause);
+    const occupying = handleCodingSidecarGatewayChatCompletions(ask("holds the slot"), deps);
+    await vi.waitFor(() => {
+      expect(chat).toHaveBeenCalledOnce();
+    });
+    paused.resume();
+    await vi.waitFor(() => {
+      expect(paused.gate.held).toBe(0);
+    });
+    // Let the resumed call reach its wait for the gateway slot before reading the hold.
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+    // Placed at the gate, now waiting for the gateway slot: the hold still stands.
+    expect(paused.gate.receiveHolds).toBe(1);
+    freeSlot();
+    await expect(occupying).resolves.toMatchObject({ status: 200 });
+    await expect(queued).resolves.toMatchObject({ status: 200 });
+    expect(paused.gate.receiveHolds).toBe(0);
+    for (const place of places) place?.release();
+  });
+
   // #4698 review: the wait for a gateway slot is bound to the run, not only to the connection: a run
   // that ends while its resumed call waits for a slot ends that call at once.
   it("ends a call's wait for a gateway slot when its run ends", async () => {
@@ -1541,7 +1602,8 @@ describe("coding-sidecar gateway", () => {
         messages: [{ role: "user", content }],
         tools: modelVisibleTools(),
       });
-    const held = handleCodingSidecarGatewayChatCompletions(ask("paused call"), deps);
+    const pausedCtx = ask("paused call");
+    const held = handleCodingSidecarGatewayChatCompletions(pausedCtx, deps);
     await vi.waitFor(() => {
       expect(paused.gate.held).toBe(1);
     });
@@ -1554,7 +1616,16 @@ describe("coding-sidecar gateway", () => {
     await vi.waitFor(() => {
       expect(paused.gate.held).toBe(0);
     });
+    let answered = false;
+    void held.then(() => {
+      answered = true;
+    });
     runEnded.abort();
+    // The run ended (Stop): its call ends as an interruption, so it is answered only once its
+    // caller left, never before (#4698 lab audit).
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(answered).toBe(false);
+    pausedCtx.res.emit("close");
     await expect(held).resolves.toMatchObject({
       status: 403,
       body: { error: { code: "CODING_RUN_PAUSE_ENDED" } },

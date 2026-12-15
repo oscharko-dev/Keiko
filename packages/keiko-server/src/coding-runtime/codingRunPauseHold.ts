@@ -122,6 +122,12 @@ export interface CodingRunPausePass {
   /** Whether the call still waits for its place, so `ready` would hold it. */
   readonly queued: () => boolean;
   /**
+   * Runs `waits`, every wait of the call before its body is read (its place, then its route's own
+   * slot), with `request`'s receive deadline held throughout, within the run's bound
+   * (`CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS`). Pass no `request` to `ready` inside it.
+   */
+  readonly whileUnread: <T>(request: IncomingMessage, waits: () => Promise<T>) => Promise<T>;
+  /**
    * Waits while the run is paused. `resumed`: the run runs again, and the call goes through its
    * ordinary admission. `ended`: the pause ended any other way, or the caller left. A call that met
    * no pause answers `not-held`. Each call waits at most once and releases its place either way.
@@ -276,16 +282,13 @@ export class CodingRunPauseGate {
       generation,
       release,
       queued: () => !main.held && !lane.held && !main.released,
+      whileUnread: (request, waits) => this.whileReceiveHeld(request, waits),
       ready: async (signal, probe, request): Promise<boolean> => {
         if (main.released) return false;
         if (main.held || lane.held) return true;
         held.observed = true;
-        const placed = await this.placeFor(
-          state,
-          signal,
-          { main, lane, superseded, request },
-          probe,
-        );
+        const ticket = { main, lane, superseded, request };
+        const placed = await this.placeFor(state, signal, ticket, probe);
         held.queuedMs = Math.max(0, state.now() - enteredMs);
         this.record(runId, call, "queued", held.queuedMs);
         return placed;
@@ -348,13 +351,13 @@ export class CodingRunPauseGate {
 
   // Only a wait for a place holds the receive deadline; reading a lane message's small body never
   // does, so no body read outlives the deadline or the run (#4698 review).
-  private async whileReceiveHeld(
+  private async whileReceiveHeld<T>(
     request: IncomingMessage | undefined,
-    wait: () => Promise<void>,
-  ): Promise<void> {
+    wait: () => Promise<T>,
+  ): Promise<T> {
     const endHold = this.holdReceive(request);
     try {
-      await wait();
+      return await wait();
     } finally {
       endHold();
     }

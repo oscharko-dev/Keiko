@@ -6182,6 +6182,8 @@ interface GatewayIntake extends GatewayRouteAdmission {
   readonly waited: boolean;
   /** The caller's disconnect, joined by the run's end once the run is known (#4698 review). */
   readonly signal: AbortSignal;
+  /** The caller's disconnect alone: what a pause that ended without Resume waits for. */
+  readonly disconnect: AbortSignal;
   readonly liveness: CodingRunLiveness | undefined;
 }
 
@@ -6235,7 +6237,11 @@ async function intakeGatewayRequest(
   const bound = runBoundSignal(deps, authentication, signal);
   let handedOver = false;
   try {
-    const placed = await placedAtGate(ctx, entered, slot, bound.signal, authentication.runId);
+    const placed = await placedAtGate(ctx, entered, slot, {
+      signal: bound.signal,
+      disconnect: signal,
+      runId: authentication.runId,
+    });
     if (isRouteResult(placed)) return placed;
     const body = await readJsonObject(ctx.req, runProfile.result.runMetadata.maxRequestBytes);
     handedOver = true;
@@ -6245,6 +6251,7 @@ async function intakeGatewayRequest(
       body,
       pass: entered,
       waited: placed === "waited",
+      disconnect: signal,
       ...bound,
     };
   } finally {
@@ -6262,13 +6269,25 @@ async function placedAtGate(
   ctx: RouteContext,
   pass: CodingRunPausePass | undefined,
   slot: GatewaySlot,
-  signal: AbortSignal,
-  runId: string,
+  waits: {
+    readonly signal: AbortSignal;
+    readonly disconnect: AbortSignal;
+    readonly runId: string;
+  },
 ): Promise<RouteResult | "placed" | "waited"> {
   if (pass?.queued() !== true) return "placed";
   leaveGatewaySlot(slot);
-  if (!(await pass.ready(signal, undefined, ctx.req))) return pauseRefusal(ctx, runId);
-  return (await retakeGatewaySlot(slot, signal)) ? "waited" : pauseRefusal(ctx, runId);
+  // One hold of the receive deadline spans every wait before the body is read: the place, then the
+  // gateway slot (#4698 lab audit).
+  const placed = await pass.whileUnread(
+    ctx.req,
+    async () => (await pass.ready(waits.signal)) && retakeGatewaySlot(slot, waits.signal),
+  );
+  if (placed) return "waited";
+  // A run that ended (Stop) is answered only once its caller left or the settle bound passed, so
+  // the runtime's own abort ends the call as an interruption (#4698 lab audit).
+  await pauseEndedSettled(waits.disconnect);
+  return pauseRefusal(ctx, waits.runId);
 }
 
 /**
@@ -6293,7 +6312,7 @@ async function passGatewayPause(
     const outcome = await wait(signal);
     wait = pass.waitSend;
     if (outcome === "ended" || !(await retakeGatewaySlot(slot, signal))) {
-      await pauseEndedSettled(signal);
+      await pauseEndedSettled(intake.disconnect);
       return pauseRefusal(ctx, intake.authentication.runId);
     }
   } while (pass.holdsNow());

@@ -522,8 +522,11 @@ for a V2 governed tool and its ask, while the invocation is still open. Keiko's 
 of its arrival or answered 408 and closed, and headers keep Node's 10 s. While a call waits for its
 gate place with its body unread, the gate holds that deadline (`holdRequestReceiveDeadline`) for at
 most `CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS` (32) calls per run; a call beyond that waits under the
-ordinary deadline, never refused. The hold ends with the wait (Resume, Stop, the run gone, its
-deadline or the caller leaving), and the request then gets a fresh 30 s to be received. A call a
+ordinary deadline, never refused. For a gateway call one hold spans every wait before its body
+is read, its gate place and its gateway slot alike. The hold ends with those waits (Resume, Stop,
+the run gone, its deadline or the caller leaving), and the request then gets a fresh 30 s to be
+received. A call whose run ends while it waits is answered only once its caller leaves, so a Stop
+interrupts it rather than failing it. A call a
 replacement retired ends without a place and reads no body. A gateway call that waited for its place
 met the pause and passes the whole admission again; a pause that begins again while it retakes its
 gateway slot holds it again; and its waits end when its run ends. Because a retry is the same
