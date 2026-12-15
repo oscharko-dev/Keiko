@@ -638,6 +638,8 @@ export interface SettledContinuedRun {
   readonly mode?: string | undefined;
 }
 
+type SessionRetentionLogContext = Pick<SessionContinuityRecord, "runId" | "action" | "taskId">;
+
 /**
  * After the runtime is reaped, submits a terminal run's database to the existing strict audit.
  * Failed and cancelled turns may retain safe native history, without retaining authority or
@@ -704,7 +706,7 @@ function retainedMemoryProvenance(
 function discardWakePredecessor(
   context: SessionContinuationContext,
   handoff: ScheduledWakeHandoff | undefined,
-  line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
+  line: SessionRetentionLogContext,
 ): void {
   try {
     handoff?.predecessor.discard();
@@ -723,7 +725,7 @@ function removeEntry(
   context: SessionContinuationContext,
   store: NonNullable<CodingSessionContinuity["store"]>,
   taskId: string,
-  line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
+  line: SessionRetentionLogContext,
 ): void {
   try {
     store.remove(taskId);
@@ -801,7 +803,7 @@ function attemptRetain(
   store: NonNullable<CodingSessionContinuity["store"]>,
   run: SettledContinuedRun,
   taskId: string,
-  line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
+  line: SessionRetentionLogContext,
 ): void {
   const mayRemove = run.scheduledWakeHandoff === undefined;
   try {

@@ -245,7 +245,7 @@ function validNativeTools(value: unknown): boolean {
 export function isGatewayMappedMcpToolName(name: string): boolean {
   return (
     name.length <= GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxToolNameChars &&
-    /^(?!keiko_)[a-z][a-z0-9_-]*_[A-Za-z0-9_-]+$/u.test(name)
+    /^(?!keiko_)[a-z][a-z0-9-]*_[A-Za-z0-9_-]+$/u.test(name)
   );
 }
 
