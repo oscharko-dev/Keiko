@@ -168,13 +168,7 @@ function prewarmManaged(
   const connect = manager.connect;
   if (connect === undefined) return;
   // A port that throws at once fails like one that rejects: on the log, never past the binding.
-  let warming: Promise<unknown>;
-  try {
-    warming = connect(server.name, runId);
-  } catch (error) {
-    warming = Promise.reject(error instanceof Error ? error : new Error("prewarm-failed"));
-  }
-  warming.then(
+  warmed(connect, server.name, runId).then(
     () => undefined,
     (error: unknown) => {
       recordMcpRelay(log, runId, {
@@ -185,6 +179,15 @@ function prewarmManaged(
       });
     },
   );
+}
+
+// Calls the port at once; an async function turns a synchronous throw into a rejection.
+async function warmed(
+  connect: (name: string, correlationId: string) => Promise<unknown>,
+  name: string,
+  runId: string,
+): Promise<void> {
+  await connect(name, runId);
 }
 
 const MANAGED_BIND_REFUSAL = {

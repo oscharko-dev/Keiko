@@ -453,13 +453,14 @@ function bindToLiveRun(state: ExchangeState, liveness: CodingRunLiveness): void 
   state.signal = AbortSignal.any([state.signal ?? liveness.signal, liveness.signal]);
 }
 
-// A body that is not JSON starts no tool call here; the server refuses it on its own.
+// A body that is not JSON is read as one that may start a tool call (fail closed): it passes the
+// run's pause and authority like one, and the server still refuses it on its own.
 function startsToolCall(body: Uint8Array<ArrayBuffer>): boolean {
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(body));
   } catch {
-    return false;
+    return true;
   }
   const messages: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
   return messages.some(
