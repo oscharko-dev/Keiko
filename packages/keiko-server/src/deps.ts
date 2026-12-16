@@ -5062,27 +5062,20 @@ function composeUiPersistence(
 // services) spread onto the handler deps only when they were composed (production) — absent ones leave
 // the corresponding routes to degrade to 503, exactly as before.
 function optionalPersistenceServices(bundle: PersistenceBundle): Partial<UiHandlerDeps> {
+  const available = {
+    relationship: bundle.relationship,
+    workspaceProvisioning: bundle.workspaceProvisioning,
+    managedTaskWorkspaceRoot: bundle.managedTaskWorkspaceRoot,
+    workspaceLifecycle: bundle.workspaceLifecycle,
+    workspaceReconciliation: bundle.workspaceReconciliation,
+    workspaceRepair: bundle.workspaceRepair,
+    workspaceHealth: bundle.workspaceHealth,
+    workspaceCleanup: bundle.workspaceCleanup,
+    codingRuntimeSnapshotStore: bundle.codingRuntimeSnapshotStore,
+  } satisfies { readonly [Key in keyof UiHandlerDeps]?: UiHandlerDeps[Key] | undefined };
   return {
     workspaceRootAccessResolver: createWorkspaceRootAccessResolver(bundle),
-    ...(bundle.relationship === undefined ? {} : { relationship: bundle.relationship }),
-    ...(bundle.workspaceProvisioning === undefined
-      ? {}
-      : { workspaceProvisioning: bundle.workspaceProvisioning }),
-    ...(bundle.managedTaskWorkspaceRoot === undefined
-      ? {}
-      : { managedTaskWorkspaceRoot: bundle.managedTaskWorkspaceRoot }),
-    ...(bundle.workspaceLifecycle === undefined
-      ? {}
-      : { workspaceLifecycle: bundle.workspaceLifecycle }),
-    ...(bundle.workspaceReconciliation === undefined
-      ? {}
-      : { workspaceReconciliation: bundle.workspaceReconciliation }),
-    ...(bundle.workspaceRepair === undefined ? {} : { workspaceRepair: bundle.workspaceRepair }),
-    ...(bundle.workspaceHealth === undefined ? {} : { workspaceHealth: bundle.workspaceHealth }),
-    ...(bundle.workspaceCleanup === undefined ? {} : { workspaceCleanup: bundle.workspaceCleanup }),
-    ...(bundle.codingRuntimeSnapshotStore === undefined
-      ? {}
-      : { codingRuntimeSnapshotStore: bundle.codingRuntimeSnapshotStore }),
+    ...Object.fromEntries(Object.entries(available).filter(([, service]) => service !== undefined)),
   };
 }
 

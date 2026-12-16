@@ -16,6 +16,11 @@ import {
 import { redactContent } from "@oscharko-dev/keiko-security";
 import { currentRedactionSecrets } from "./deps.js";
 import { ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS } from "./activity-line-fields.js";
+import {
+  OPTIONAL_COUNT_FIELD,
+  REQUIRED_COUNT_FIELD,
+  REQUIRED_OPAQUE_ID_FIELD,
+} from "./activity-log-field-shapes.js";
 import { gatewaySpendRejectionReason } from "./gateway-spend-budget.js";
 import { CodingRuntimeLaunchRejectedError } from "./coding-runtime/launchFailure.js";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
@@ -909,9 +914,9 @@ const CODING_SIDECAR_GATEWAY_USAGE_SETTLED_OPERATION = defineActivityLogOperatio
   owner: "keiko-server",
   emitter: "coding-sidecar-gateway.logGatewayCompletionUsage",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
-    completionTokens: { type: "integer", dataClass: "count", required: true },
-    promptTokens: { type: "integer", dataClass: "count", required: true },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
+    completionTokens: REQUIRED_COUNT_FIELD,
+    promptTokens: REQUIRED_COUNT_FIELD,
     // `released-unspent`: the provider call never ran, the whole reservation went back (#3602).
     promptSource: {
       type: "string",
@@ -925,7 +930,7 @@ const CODING_SIDECAR_GATEWAY_USAGE_SETTLED_OPERATION = defineActivityLogOperatio
       required: true,
       values: ["settled", "retained-after-refusal", "unverified", "not-wired"],
     },
-    outputBytes: { type: "integer", dataClass: "count", required: true },
+    outputBytes: REQUIRED_COUNT_FIELD,
     source: {
       type: "string",
       dataClass: "closed-enum",
@@ -937,20 +942,18 @@ const CODING_SIDECAR_GATEWAY_USAGE_SETTLED_OPERATION = defineActivityLogOperatio
     // of the reasoning the provider returned (also when it was not forwarded), and the provider's
     // own reasoning-token count when it reports one, never an estimate. Never the text itself.
     // `required: false`: lines written before these fields existed lack them.
-    contentBytes: { type: "integer", dataClass: "count", required: false },
-    reasoningBytes: { type: "integer", dataClass: "count", required: false },
-    reasoningTokens: { type: "integer", dataClass: "count", required: false },
+    contentBytes: OPTIONAL_COUNT_FIELD,
+    reasoningBytes: OPTIONAL_COUNT_FIELD,
+    reasoningTokens: OPTIONAL_COUNT_FIELD,
     // #3873 review: the attempts of this turn the gateway discarded on its way to the answer (a
     // steered repair's first answer, a catalog-rejected tool call, a stream that failed after its
     // usage arrived), with their provider-reported tokens. `promptTokens` above already includes
     // the known discarded prompt tokens. Ambiguous cache layout is counted separately because it
     // provides no measured full prompt size. Absent when no attempt was discarded with usage.
-    discardedAttemptCount: { type: "integer", dataClass: "count", required: false },
-    discardedPromptTokens: { type: "integer", dataClass: "count", required: false },
-    discardedCompletionTokens: { type: "integer", dataClass: "count", required: false },
-    discardedUnknownPromptCount: { type: "integer", dataClass: "count", required: false },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    discardedAttemptCount: OPTIONAL_COUNT_FIELD,
+    discardedPromptTokens: OPTIONAL_COUNT_FIELD,
+    discardedCompletionTokens: OPTIONAL_COUNT_FIELD,
+    discardedUnknownPromptCount: OPTIONAL_COUNT_FIELD,
   },
   causal: "correlation",
   lifecycle: "end",
@@ -968,28 +971,28 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "coding-sidecar-gateway.recordGatewayOutcome",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
     outcome: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
       values: ["accepted", "cancelled", "failed", "output-limit"],
     },
-    completionTokens: { type: "integer", dataClass: "count", required: true },
-    outputBytes: { type: "integer", dataClass: "count", required: true },
+    completionTokens: REQUIRED_COUNT_FIELD,
+    outputBytes: REQUIRED_COUNT_FIELD,
     // O-11: `false` when `completionTokens` is the default of a turn that measured nothing (no
     // answer byte reached the gateway), not a count the provider or the byte estimate produced; the
     // provider's own count, when it sent one, is `providerCompletionTokens`. `required: false`: lines written before this field lack it.
     completionTokensMeasured: { type: "boolean", dataClass: "closed-enum", required: false },
     // O-11: the completion tokens the provider itself reported for the attempt that failed, absent
     // (never 0) when it sent no usage; only on a `failed` outcome. A count only.
-    providerCompletionTokens: { type: "integer", dataClass: "count", required: false },
+    providerCompletionTokens: OPTIONAL_COUNT_FIELD,
     // #3878: the frames (or the one buffered answer) that carried model reasoning to the coding
     // runtime; 0 when the answer had none or the reasoning display is off. A count only.
-    reasoningFrames: { type: "integer", dataClass: "count", required: false },
+    reasoningFrames: OPTIONAL_COUNT_FIELD,
     // #3873 review: the UTF-8 bytes of model reasoning the runtime actually received, beside the
     // frames that carried them. `required: false`: lines written before this field existed lack it.
-    forwardedReasoningBytes: { type: "integer", dataClass: "count", required: false },
+    forwardedReasoningBytes: OPTIONAL_COUNT_FIELD,
     // #3873 review: on an `output-limit` turn, which byte bound ended it — the answer's or the
     // forwarded reasoning's — so a support analysis can tell the two cuts apart.
     limit: {
@@ -1024,7 +1027,7 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["retried-native", "retry-exhausted", "retry-skipped", "retry-interrupted"],
     },
-    textualToolCallRetries: { type: "integer", dataClass: "count", required: false },
+    textualToolCallRetries: OPTIONAL_COUNT_FIELD,
     // Legacy field name (#3907 AC3): an accepted answer updates same-generation serving evidence
     // while preserving the readiness check timestamp. It extends no TTL and starts no probe;
     // `not-renewable` means no eligible positive observation or a replaced configuration.
@@ -1034,8 +1037,6 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["renewed", "not-renewable"],
     },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
   },
   diagnosticWhen: [{ field: "outcome", values: ["cancelled", "failed", "output-limit"] }],
   causal: "correlation",
