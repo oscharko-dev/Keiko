@@ -85,9 +85,10 @@ test("active Workbench composer actions fit beside its context controls @smoke",
   await page.setViewportSize({ width: 1280, height: 860 });
   const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
   await fixture.open();
-  const stop = fixture.workbench.getByRole("button", { name: "Stop run" });
+  const composer = fixture.workbench.locator(".cmp-bar");
+  const stop = composer.getByRole("button", { name: "Stop run" });
   await expect(stop).toBeVisible();
-  await expectComposerControlsToFit(fixture.workbench.locator(".cmp-bar").filter({ has: stop }));
+  await expectComposerControlsToFit(composer);
   await stop.click({ trial: true });
   fixture.assertValidRequests();
 });
