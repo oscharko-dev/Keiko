@@ -84,7 +84,7 @@ const SHORT_CODING_TERMS: ReadonlySet<string> = new Set(
 );
 const CODING_WORD = /[\p{L}\p{M}\p{N}_]+/gu;
 const CODING_CONTEXT_BOUNDARY =
-  /[.!?;](?=\s|$)|[\r\n]|(?<=\s)(?:when|while|if|wenn|während|sobald)(?=\s)/iu;
+  /[.!?;](?=\s|$)|[\r\n]|(?<=\s)(?:when|while|if|wenn|während|sobald)(?=\s)/giu;
 const LABEL_WORDS = tokenize(
   "button buttons caption captions icon icons indicator label labels option screen toggle toolbar " +
     "beschreibung beschriftung knopf schaltfläche schaltflächen symbol umschaltung werkzeugleiste",
@@ -92,7 +92,7 @@ const LABEL_WORDS = tokenize(
 const TECHNICAL_TOPIC_WORDS = new Set(
   tokenize(
     "compiler infrastructure language module modules programming runtime socket sockets " +
-      "toolchain laufzeit modul module programmiersprache",
+      "toolchain tooling laufzeit modul module programmiersprache",
   ),
 );
 const PROJECT_WORDS = new Set(
@@ -115,15 +115,22 @@ const INTERFACE_ACTIONS = new Set(
     "click tap press klicke klickt klicken anklicken tippe tippt tippen antippen drücke drückt drücken",
   ),
 );
-const DESCRIPTION_LINKS: ReadonlySet<string> = new Set(
-  "is has supports uses ist hat nutzt as als".split(" "),
-);
+const TOPIC_ROLES: ReadonlySet<string> = new Set(["as", "als"]);
+const DESCRIPTION_LINKS: ReadonlySet<string> = new Set([
+  ...TOPIC_ROLES,
+  ..."is has supports uses ist hat nutzt".split(" "),
+]);
 const DESCRIPTION_MODIFIERS: ReadonlySet<string> = new Set(
   "a an the our its ein eine einen unser unsere widely used statically typed dedicated isolated main".split(
     " ",
   ),
 );
 const PROJECT_LINKS: ReadonlySet<string> = new Set("in within for im fur".split(" "));
+const TECHNICAL_PHRASE_END_WORDS: ReadonlySet<string> = new Set([
+  ...DESCRIPTION_LINKS,
+  ...PROJECT_LINKS,
+  ..."at from of on to with an bei mit nach von zu manage manages".split(" "),
+]);
 const PROJECT_DETERMINERS: ReadonlySet<string> = new Set(
   "this the our dieses dem diesem unser".split(" "),
 );
@@ -159,7 +166,7 @@ function codingQuotations(text: string): CodingQuotation[] {
       }
     } else if (
       mark === opening.closing &&
-      (mark !== "'" || !/^[\p{L}\p{M}\p{N}_]/u.test(text.slice(start + 1, start + 3)))
+      (!/['’]/u.test(mark) || !/^[\p{L}\p{M}\p{N}_]/u.test(text.slice(start + 1, start + 3)))
     ) {
       quotations.push({
         start: opening.start,
@@ -173,6 +180,35 @@ function codingQuotations(text: string): CodingQuotation[] {
     quotations.push({ start: opening.start, end: text.length, content: undefined });
   }
   return quotations;
+}
+
+interface CodingContext {
+  readonly text: string;
+  readonly offset: number;
+  readonly quotations: readonly CodingQuotation[];
+}
+
+function* codingContexts(text: string): Iterable<CodingContext> {
+  const quotations = codingQuotations(text);
+  let offset = 0;
+  let firstQuote = 0;
+  let quoteIndex = 0;
+  for (const boundary of text.matchAll(CODING_CONTEXT_BOUNDARY)) {
+    let quote = quotations[quoteIndex];
+    while (quote !== undefined && quote.end <= boundary.index) {
+      quoteIndex += 1;
+      quote = quotations[quoteIndex];
+    }
+    if (quote !== undefined && quote.start <= boundary.index) continue;
+    yield {
+      text: text.slice(offset, boundary.index),
+      offset,
+      quotations: quotations.slice(firstQuote, quoteIndex),
+    };
+    offset = boundary.index + boundary[0].length;
+    firstQuote = quoteIndex;
+  }
+  yield { text: text.slice(offset), offset, quotations: quotations.slice(firstQuote) };
 }
 
 function hasVocabulary(vocabulary: ReadonlySet<string>, words: Iterable<string>): boolean {
@@ -268,9 +304,12 @@ function adjacentProjectNoun(mention: CodingMention): number | undefined {
   return matchesCodingWord(words, noun, PROJECT_WORDS) ? noun : undefined;
 }
 
-function hasProjectUse(mention: CodingMention, direct: boolean): boolean {
+function hasProjectUse(
+  mention: CodingMention,
+  direct: boolean,
+  project: number | undefined,
+): boolean {
   const { sentence, words, index, start } = mention;
-  const project = adjacentProjectNoun(mention);
   if (project !== undefined) {
     // The local use verb can precede the alias or follow its project phrase.
     return (
@@ -312,6 +351,23 @@ function hasProjectPossessive(
   );
 }
 
+function hasCompleteTechnicalPhrase(sentence: string, words: CodingWords, head: number): boolean {
+  let index = head;
+  let word = words[index];
+  while (word !== undefined && matchesCodingWord(words, index, TECHNICAL_TOPIC_WORDS)) {
+    const next = words[index + 1];
+    if (next === undefined) return true;
+    const gap = sentence.slice(endOfWord(word), next.index);
+    if (/^[\t\p{Zs}]*[,:][\t\p{Zs}]*$/u.test(gap)) return true;
+    const spaced = hasHorizontalGap(sentence, endOfWord(word), next.index);
+    if (spaced && TECHNICAL_PHRASE_END_WORDS.has(codingWord(words, index + 1))) return true;
+    if (!spaced && !/^[-‐‑]$/u.test(gap)) return false;
+    index += 1;
+    word = next;
+  }
+  return false;
+}
+
 function hasTechnicalTopic(mention: CodingMention, direct: boolean): boolean {
   const { sentence, words, next, end } = mention;
   const word = words[next];
@@ -334,8 +390,31 @@ function hasTechnicalTopic(mention: CodingMention, direct: boolean): boolean {
   ) {
     head = skipDescriptionModifiers(sentence, words, head + 2);
   }
-  // Evidence is the first concrete word of this mention's description.
-  return matchesCodingWord(words, head, TECHNICAL_TOPIC_WORDS);
+  // An ordinary continuation can make an apparent technical noun a modifier of another topic.
+  return hasCompleteTechnicalPhrase(sentence, words, head);
+}
+
+function attachedRoleDescription(
+  mention: CodingMention,
+  project: number | undefined,
+): CodingMention | undefined {
+  const { sentence, words } = mention;
+  const projectWord = project === undefined ? undefined : words[project];
+  let next = project === undefined ? mention.next : project + 1;
+  let end = projectWord === undefined ? mention.end : endOfWord(projectWord);
+  const cue = words[next];
+  if (
+    cue !== undefined &&
+    matchesCodingWord(words, next, USE_WORDS) &&
+    hasHorizontalGap(sentence, end, cue.index)
+  ) {
+    next += 1;
+    end = endOfWord(cue);
+  }
+  const role = words[next];
+  if (role === undefined || !TOPIC_ROLES.has(codingWord(words, next))) return undefined;
+  if (!/^[\t\p{Zs}]*,?[\t\p{Zs}]+$/u.test(sentence.slice(end, role.index))) return undefined;
+  return { ...mention, next, end };
 }
 
 function hasExplicitShortTopic(
@@ -343,18 +422,21 @@ function hasExplicitShortTopic(
   spelling: string,
   quote: CodingQuotation | undefined,
   direct: boolean,
+  project: number | undefined,
+  hasTechnicalRole: boolean,
 ): boolean {
   const abbreviation = spelling === spelling.toUpperCase();
   if (quote !== undefined) {
     if (quote.content === undefined) return false;
     if (quote.content !== spelling) {
       // A longer quoted acronym needs its own project-scoped request outside the quote.
-      return abbreviation && direct && adjacentProjectNoun(mention) !== undefined;
+      return abbreviation && direct && project !== undefined;
     }
   }
   return (
+    hasTechnicalRole ||
     (direct && mention.sentence.slice(mention.end).trim() === "") ||
-    hasProjectUse(mention, direct) ||
+    hasProjectUse(mention, direct, project) ||
     hasTechnicalTopic(mention, direct)
   );
 }
@@ -384,18 +466,31 @@ function isTechnicalAlias(
 ): boolean {
   const cue = precedingTopicCue(mention);
   if (cue !== undefined && isInterfaceOperand(mention, cue)) return false;
+  const project = adjacentProjectNoun(mention);
+  const role = attachedRoleDescription(mention, project);
+  if (role !== undefined && !hasTechnicalTopic(role, true)) return false;
   if (!hasInterfaceAction && quote === undefined && spelling === spelling.toUpperCase())
     return true;
-  return hasExplicitShortTopic(mention, spelling, quote, hasDirectTopicRequest(mention, cue));
+  return hasExplicitShortTopic(
+    mention,
+    spelling,
+    quote,
+    hasDirectTopicRequest(mention, cue),
+    project,
+    role !== undefined,
+  );
 }
 
 function collectSentenceTopics(
   terms: Set<string>,
-  sentence: string,
+  context: CodingContext,
   words: CodingWords,
   hasInterfaceAction: boolean,
 ): void {
-  const quotations = codingQuotations(sentence).reverse();
+  const { text: sentence, offset } = context;
+  const quotations = context.quotations
+    .map(({ start, end, content }) => ({ start: start - offset, end: end - offset, content }))
+    .reverse();
   let quote = quotations.pop();
   for (const [index, word] of words.entries()) {
     const [spelling] = word;
@@ -410,15 +505,15 @@ function collectSentenceTopics(
 
 function shortCodingTerms(text: string): ReadonlySet<string> {
   const terms = new Set<string>();
-  for (const sentence of text.split(CODING_CONTEXT_BOUNDARY)) {
-    const words = [...sentence.matchAll(CODING_WORD)];
+  for (const context of codingContexts(text)) {
+    const words = [...context.text.matchAll(CODING_WORD)];
     if (!words.some(([word]) => SHORT_CODING_TERMS.has(word))) continue;
-    const vocabulary = new Set(tokenize(sentence));
+    const vocabulary = new Set(tokenize(context.text));
     // Naming a UI control supplies no short technical overlap, even in upper case. A separate
     // statement or condition can still supply an independent topical use of the same term.
     if (!hasVocabulary(vocabulary, LABEL_WORDS)) {
       // In an interface action, even a bare abbreviation needs its own topic evidence.
-      collectSentenceTopics(terms, sentence, words, hasVocabulary(vocabulary, INTERFACE_ACTIONS));
+      collectSentenceTopics(terms, context, words, hasVocabulary(vocabulary, INTERFACE_ACTIONS));
     }
   }
   return terms;

@@ -3755,9 +3755,12 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   or label vocabulary withholds short technical terms in its own statement. An explicit interface
   action such as click or press withholds the alias it addresses, whether bare or quoted. In the
   same segment every other alias needs independent technical or request evidence. A new line,
-  separate sentence, or explicit condition bounds that context. An ambiguous alias such as `Go`
-  needs a direct technical description, a standalone use, explanation or definition request, or
-  an explicit project-use phrase. The use verb can immediately precede
+  separate sentence, or explicit condition bounds that context outside a quotation. An unmatched
+  opening quote withholds the short aliases it contains through the end of the text. An ambiguous
+  alias such as `Go` needs a complete, attached technical description, a standalone use,
+  explanation or definition request, or an explicit project-use phrase. Technical modifiers alone
+  do not qualify a nontechnical description. An attached `as` or `als` description must independently
+  be technical before any other evidence can qualify an alias. The use verb can immediately precede
   the alias or follow its project phrase. A later technical word about something else supplies no
   evidence. A quoted alias also needs an explicit reference outside the quotation. A quoted
   multiword acronym phrase needs a direct project-scoped request. The rule applies to the question

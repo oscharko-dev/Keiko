@@ -91,6 +91,7 @@ describe("the strict Coding topic floor", () => {
 
   it.each([
     "Explain CI.",
+    "Explain CI as infrastructure.",
     'Explain "CI".',
     'Inspect the "CI runner" in our project.',
     "Click Go and explain CI.",
@@ -102,6 +103,7 @@ describe("the strict Coding topic floor", () => {
 
   it.each([
     "Click CI.",
+    "Explain CI as a board game.",
     "Tap the CI.",
     "Klicke auf CI.",
     'Click "CI" for the build.',
@@ -115,12 +117,19 @@ describe("the strict Coding topic floor", () => {
     expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(0);
   });
 
-  it.each(['This caption is "CI".', "Press Go and CI.", "The CICD panel is current."])(
-    "withholds a stored use of CI that does not establish a technical topic: %s",
-    (fact) => {
-      expect(sharedCodingInformativeWordCountInText("Explain CI.", fact)).toBe(0);
-    },
-  );
+  it.each([
+    'This caption is "CI".',
+    "Press Go and CI.",
+    "The CICD panel is current.",
+    "Press “Done when CI”.",
+    "Press “Continue; CI”.",
+    "Press “Done\nCI”.",
+    "Press “Done when CI.",
+    "CI as a board game.",
+    "Press ‘It’s ready; CI’.",
+  ])("withholds a stored use of CI that does not establish a technical topic: %s", (fact) => {
+    expect(sharedCodingInformativeWordCountInText("Explain CI.", fact)).toBe(0);
+  });
 
   it.each([
     "Was ist Go?",
@@ -132,6 +141,8 @@ describe("the strict Coding topic floor", () => {
     "We use Go as the project's programming language.",
     "Explain Go — a statically typed programming language.",
     "Go is a widely used statically typed programming language.",
+    "Go compiler-toolchain?",
+    "Explain Go in our project as a programming language.",
     'Compare the "CI runner" output. Go compiler tooling?',
   ])("recognizes an attached technical reference to Go in %s", (query) => {
     expect(sharedCodingInformativeWordCountInText(query, go)).toBe(1);
@@ -140,6 +151,12 @@ describe("the strict Coding topic floor", () => {
   it.each([
     "Go check the compiler.",
     "Go is a board game, and this compiler visualizes matches.",
+    "Explain Go as a language-independent board game.",
+    "Explain Go as a language-learning game.",
+    "Explain Go as a language learning game.",
+    "Explain Go in our project as a language-learning game.",
+    "Our project uses Go as a language-learning game.",
+    "Erkläre, wie wir Go im Projekt nutzen als Brettspiel.",
     "Use Go for the launch button.",
     "Read the file at use/Go.",
     "Go in this workspace—use Prettier.",
@@ -149,6 +166,15 @@ describe("the strict Coding topic floor", () => {
     "Explain Go,\nthe UI toggle.",
   ])("withholds an ambiguous Go mention without its own technical evidence in %s", (query) => {
     expect(sharedCodingInformativeWordCountInText(query, go)).toBe(0);
+  });
+
+  it("keeps a complete technical head in a description and a stored technical fact", () => {
+    expect(
+      sharedCodingInformativeWordCountInText(
+        "Explain Go as a programming language.",
+        "Go modules manage dependencies.",
+      ),
+    ).toBe(1);
   });
 
   it("counts a substantive overlap even if the request has no short technical term", () => {
