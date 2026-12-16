@@ -537,7 +537,11 @@ describe("dev quality workflows", () => {
       const checkout = steps[checkoutAt];
       const candidateCheck = steps[candidateCheckAt];
 
-      expect(job["timeout-minutes"], `${jobName} must have a bounded timeout`).toBeGreaterThan(0);
+      if (jobName === "cross-platform-smoke") {
+        expect(job["timeout-minutes"]).toBe("${{ startsWith(matrix.os, 'windows') && 105 || 75 }}");
+      } else {
+        expect(job["timeout-minutes"], `${jobName} must have a bounded timeout`).toBeGreaterThan(0);
+      }
       expect(checkout, `${jobName} checkout must exist`).toBeDefined();
       expect(checkout.with.ref, `${jobName} must pin the run revision`).toBe(
         devDispatchCoverageJobs.has(jobName)
@@ -1226,6 +1230,35 @@ describe("dev quality workflows", () => {
       "node scripts/run-npm-audit-with-retry.mjs --audit-level=moderate --omit=dev --workspace=@oscharko-dev/keiko-ui",
     );
     expect(ci).not.toMatch(/^\s*run: npm audit\b/mu);
+  });
+
+  it.each([
+    ["portable-secure-read", "Compile and functionally qualify the real secure-read helper"],
+    ["cross-platform-smoke", "Verify productive native sources on Windows"],
+  ])(
+    "installs the pinned Windows runtime toolchain before %s builds a shipping helper",
+    (jobId, proof) => {
+      const job = ciWorkflow.jobs[jobId];
+      expect(job.permissions).toEqual({ contents: "read" });
+      const proofAt = job.steps.findIndex((step) => step.name === proof);
+      const installAt = job.steps.findIndex(
+        (step) => step.name === "Install the pinned Windows runtime toolchain",
+      );
+      expect(installAt).toBeGreaterThan(-1);
+      expect(proofAt).toBeGreaterThan(installAt);
+      expect(job.steps[installAt]).toEqual({
+        name: "Install the pinned Windows runtime toolchain",
+        if: "runner.os == 'Windows'",
+        "timeout-minutes": 30,
+        run: "pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1",
+      });
+    },
+  );
+
+  it("keeps the portable secure-read deadline unchanged outside Windows", () => {
+    expect(ciWorkflow.jobs["portable-secure-read"]["timeout-minutes"]).toBe(
+      "${{ matrix.platform_target == 'windows-x64' && 40 || 10 }}",
+    );
   });
 
   it("runs native compensation on its owning platforms and aggregates it fail closed", () => {

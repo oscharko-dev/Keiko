@@ -1328,7 +1328,8 @@ jobs:
           - platform_target: macos-x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    # A cold install of the pinned Windows toolchain gets its own 30 minutes.
+    timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 40 || 10 }}
     permissions:
       contents: read
     steps:
@@ -1350,6 +1351,10 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
         run: npm ci --ignore-scripts
+      - name: Install the pinned Windows runtime toolchain
+        if: runner.os == 'Windows'
+        timeout-minutes: 30
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Compile and functionally qualify the real secure-read helper
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
 
@@ -1636,8 +1641,8 @@ jobs:
         os: ${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}
     runs-on: ${{ matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
-    # about 1.7x longer, so 45 min ended healthy work; 75 min still stops a hung leg.
-    timeout-minutes: 75
+    # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
+    timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 105 || 75 }}
     permissions:
       contents: read
     steps:
@@ -1778,6 +1783,10 @@ jobs:
         # an adversarial argument matrix on genuine Windows.
         timeout-minutes: 10
         run: node scripts/__tests__/windows-cmd-spawn-smoke.mjs
+      - name: Install the pinned Windows runtime toolchain
+        if: runner.os == 'Windows'
+        timeout-minutes: 30
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Configure MSVC for native quality analysis
         if: runner.os == 'Windows'
         shell: pwsh
