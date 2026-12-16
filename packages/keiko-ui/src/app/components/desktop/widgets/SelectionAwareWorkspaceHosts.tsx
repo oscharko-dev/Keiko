@@ -1664,8 +1664,8 @@ export function ChatWindowSessionHost({
 function useStartCodingTask(ctx: WindowRenderContext): StartCodingTask {
   const { openWindow } = ctx;
   return useCallback(
-    (text: string): void => {
-      openWindow("coding", codingTaskHandoffCfg(text, `seed:${String(Date.now())}`));
+    (text, source): void => {
+      openWindow("coding", codingTaskHandoffCfg(text, newClientCorrelationId(), source));
     },
     [openWindow],
   );

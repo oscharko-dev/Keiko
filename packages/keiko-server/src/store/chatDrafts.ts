@@ -5,6 +5,7 @@ import {
   type ChatDraft,
   type ChatDraftUpdate,
   isCodingWorkbenchDraftWindowId,
+  isCodingWorkbenchHandoffDraftId,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
 import { withImmediateTransaction } from "./transaction.js";
@@ -78,7 +79,9 @@ export function updateChatDraft(
 }
 
 function assertCodingWorkbenchWindowId(windowId: string): void {
-  if (!isCodingWorkbenchDraftWindowId(windowId)) throw notFound("Coding Workbench draft");
+  if (!isCodingWorkbenchDraftWindowId(windowId) && !isCodingWorkbenchHandoffDraftId(windowId)) {
+    throw notFound("Coding Workbench draft");
+  }
 }
 
 /**

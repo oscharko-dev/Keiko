@@ -536,6 +536,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedText": "Text aus dem Chat zum Hinzufügen",
   "codingWorkbench.composer.taskSeedSpace": "Platz in deinem Aufgabenentwurf: {count} Zeichen.",
   "codingWorkbench.composer.taskSeedAdd": "Zum Entwurf hinzufügen",
+  "codingWorkbench.composer.taskSeedSourceLoading": "Chat-Übergabe wird wiederhergestellt …",
+  "codingWorkbench.composer.taskSeedSourceUnavailable":
+    "Keiko konnte diese Chat-Übergabe nicht wiederherstellen.",
+  "codingWorkbench.composer.taskSeedSourceRetry": "Chat-Übergabe erneut laden",
   "codingWorkbench.composer.taskSeedDismiss": "Chat-Übergabe verwerfen",
   "codingWorkbench.composer.activeRunElsewhere":
     "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",

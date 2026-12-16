@@ -615,7 +615,11 @@ describe("CodingWorkbenchWindowHost", () => {
     const props = windowRendered.mock.calls.at(-1)?.[0];
     expect(props?.taskSeed).toEqual({ id: "seed:1", text: "Rename the helper" });
     props?.onTaskSeedHandled?.();
-    expect(context.updateCfg).toHaveBeenCalledWith({ taskSeed: undefined, taskSeedId: undefined });
+    expect(context.updateCfg).toHaveBeenCalledWith({
+      taskSeed: undefined,
+      taskSeedId: undefined,
+      taskSeedReference: undefined,
+    });
   });
 
   it("passes no task seed for a missing, empty or unidentified seed", () => {

@@ -508,6 +508,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedSpace":
     "Space available in your task draft: {count} characters.",
   "codingWorkbench.composer.taskSeedAdd": "Add to draft",
+  "codingWorkbench.composer.taskSeedSourceLoading": "Restoring the Chat handoff…",
+  "codingWorkbench.composer.taskSeedSourceUnavailable":
+    "Keiko could not restore this Chat handoff.",
+  "codingWorkbench.composer.taskSeedSourceRetry": "Retry Chat handoff",
   "codingWorkbench.composer.taskSeedDismiss": "Dismiss Chat handoff",
   "codingWorkbench.composer.activeRunElsewhere":
     "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",

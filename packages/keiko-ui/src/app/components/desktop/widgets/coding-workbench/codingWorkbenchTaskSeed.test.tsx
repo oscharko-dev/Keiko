@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { AppWindow } from "../../windows/types";
+import { allocatedCodingWindow, codingTaskHandoffCfg } from "../../hooks/codingWorkbenchSlots";
+import {
+  parsePersistedWindows,
+  sanitizePersistedWorkspace,
+} from "../../hooks/workspace-persistence";
 import {
   seededDraft,
   taskSeedGate,
   useCodingWorkbenchTaskSeed,
+  useWindowTaskSeed,
   type CodingWorkbenchTaskSeed,
   type CodingWorkbenchTaskSeedGate,
   type CodingWorkbenchTaskSeedNotice,
@@ -13,6 +21,20 @@ import {
 
 const reported = vi.hoisted(() => vi.fn());
 const diagnostic = vi.hoisted(() => vi.fn());
+const custody = vi.hoisted(() => ({
+  read: vi.fn(),
+  write: vi.fn(),
+  readSource: vi.fn(),
+}));
+vi.mock("@/lib/api", async (actual) => ({
+  ...(await actual<typeof import("@/lib/api")>()),
+  fetchChatHandoffMessage: custody.readSource,
+}));
+vi.mock("@/lib/chat-draft-api", async (actual) => ({
+  ...(await actual<typeof import("@/lib/chat-draft-api")>()),
+  readCodingWorkbenchDraft: custody.read,
+  writeCodingWorkbenchDraft: custody.write,
+}));
 vi.mock("@/lib/client-diagnostics", () => ({
   reportClientDiagnostic: diagnostic,
 }));
@@ -24,6 +46,9 @@ afterEach(() => {
   cleanup();
   reported.mockReset();
   diagnostic.mockReset();
+  custody.read.mockReset();
+  custody.write.mockReset();
+  custody.readSource.mockReset();
 });
 
 describe("seededDraft", () => {
@@ -63,7 +88,8 @@ function pendingHandoff(
   waiting: () => CodingWorkbenchTaskSeedNotice,
 ): CodingWorkbenchTaskSeedOverflow {
   const notice = waiting();
-  if (typeof notice !== "object" || notice === null) throw new Error("Chat handoff is not pending");
+  if (typeof notice !== "object" || notice?.kind !== "overflow")
+    throw new Error("Chat handoff is not pending");
   return notice;
 }
 
@@ -248,5 +274,191 @@ describe("taskSeedGate", () => {
     expect(taskSeedGate("empty", "fresh", true)).toBe("wait");
     expect(taskSeedGate("ready", "fresh", true)).toBe("wait");
     expect(taskSeedGate("ready", "task", true)).toBe("wait");
+  });
+});
+
+const REFERENCE = {
+  chatId: "chat-source",
+  messageId: "assistant-source",
+  projectPath: "/repos/source-chat",
+  version: 1,
+};
+
+function reviewDraft(text: string, messageId = REFERENCE.messageId): string {
+  const source = { id: "handoff-restore", ...REFERENCE, messageId };
+  return `${JSON.stringify(source)}\n${text}`;
+}
+
+function realHandoffWindow(original: string): AppWindow {
+  return {
+    ...allocatedCodingWindow(1, codingTaskHandoffCfg(original, "handoff-restore", REFERENCE)),
+    type: "coding",
+    x: 10,
+    y: 20,
+    w: 400,
+    h: 300,
+    z: 1,
+    max: false,
+    zoom: 1,
+  };
+}
+
+function persistedHandoffWindow(window: AppWindow): AppWindow {
+  const layout = sanitizePersistedWorkspace([window], []);
+  const serialized = JSON.stringify(layout.wins);
+  expect(serialized).not.toContain(window.cfg["taskSeed"]);
+  const restored = parsePersistedWindows(serialized)?.[0];
+  if (restored === undefined) throw new Error("Expected a restored Workbench slot");
+  return restored;
+}
+
+function historicalAssistant(original: string): ChatMessage {
+  return {
+    chatId: REFERENCE.chatId,
+    id: REFERENCE.messageId,
+    role: "assistant",
+    timestamp: 2,
+    content: "Later regenerated answer",
+    responseVersion: 2,
+    responseVersions: [
+      { version: 1, content: original, timestamp: 1 },
+      { version: 2, content: "Later regenerated answer", timestamp: 2, supersedesVersion: 1 },
+    ],
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+  };
+}
+
+interface WindowSeedTest {
+  readonly result: { readonly current: CodingWorkbenchTaskSeedNotice };
+  readonly unmount: () => void;
+  readonly applied: ReturnType<typeof vi.fn<(text: string) => void>>;
+  readonly updateCfg: ReturnType<typeof vi.fn>;
+}
+
+function renderWindowSeed(window: AppWindow): WindowSeedTest {
+  const applied = vi.fn<(text: string) => void>();
+  const updateCfg = vi.fn();
+  const view = renderHook(() => {
+    const handoff = useWindowTaskSeed(window.cfg, { windowId: window.id, updateCfg });
+    return useCodingWorkbenchTaskSeed(
+      handoff.seed,
+      "My existing draft",
+      applied,
+      handoff.handled,
+      "apply",
+    );
+  });
+  return { ...view, applied, updateCfg };
+}
+
+async function readyReview(
+  view: ReturnType<typeof renderWindowSeed>,
+): Promise<CodingWorkbenchTaskSeedOverflow> {
+  await waitFor(() => expect(view.result.current).toMatchObject({ kind: "overflow" }));
+  return pendingHandoff(() => view.result.current);
+}
+
+describe("private Chat handoff through Workbench layout reload", () => {
+  it("round-trips the edited excerpt and requires an explicit Add in the original slot", async () => {
+    const original = "A".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1);
+    const window = realHandoffWindow(original);
+    let saved = { text: "", revision: 0 };
+    custody.read.mockImplementation(() => Promise.resolve(saved));
+    custody.write.mockImplementation(
+      (_key: string, update: { readonly text: string; readonly expectedRevision: number }) => {
+        expect(update.expectedRevision).toBe(saved.revision);
+        saved = { text: update.text, revision: saved.revision + 1 };
+        return Promise.resolve(saved);
+      },
+    );
+    custody.readSource.mockResolvedValue({ messages: [historicalAssistant(original)] });
+    const initial = renderWindowSeed(window);
+    const pending = await readyReview(initial);
+    expect(pending.text).toBe(original);
+    act(() => pending.edit("My shortened excerpt"));
+    await act(async () => {
+      await (await readyReview(initial)).persistence?.prepareClose();
+    });
+    expect(custody.write).toHaveBeenCalledWith("coding-handoff-slot-1", {
+      text: reviewDraft("My shortened excerpt"),
+      expectedRevision: 0,
+    });
+    initial.unmount();
+
+    const restored = renderWindowSeed(persistedHandoffWindow(window));
+    const restoredReview = await readyReview(restored);
+    expect(custody.readSource).toHaveBeenCalledWith(
+      expect.objectContaining(REFERENCE),
+      expect.any(AbortSignal),
+    );
+    expect(restoredReview.text).toBe("My shortened excerpt");
+    expect(restoredReview.canAdd).toBe(true);
+    expect(restored.applied).not.toHaveBeenCalled();
+    expect(restored.updateCfg).not.toHaveBeenCalled();
+    act(() => {
+      expect(restoredReview.add()).toBe(true);
+    });
+    expect(restored.applied).toHaveBeenCalledExactlyOnceWith(
+      "My existing draft\n\nMy shortened excerpt",
+    );
+    expect(restored.updateCfg).toHaveBeenCalledExactlyOnceWith({
+      taskSeed: undefined,
+      taskSeedId: undefined,
+      taskSeedReference: undefined,
+    });
+  });
+
+  it("restores the selected historical reply, and allows dismissal without applying it", async () => {
+    custody.read.mockResolvedValue({
+      text: reviewDraft("Foreign excerpt", "different-message"),
+      revision: 40,
+    });
+    custody.readSource.mockResolvedValue({
+      messages: [historicalAssistant("Selected historical version")],
+    });
+    const restored = renderWindowSeed(
+      persistedHandoffWindow(realHandoffWindow("Selected historical version")),
+    );
+    const review = await readyReview(restored);
+    expect(review.text).toBe("Selected historical version");
+    expect(restored.applied).not.toHaveBeenCalled();
+    act(() => {
+      expect(review.dismiss()).toBe(true);
+    });
+    expect(restored.applied).not.toHaveBeenCalled();
+    expect(custody.write).not.toHaveBeenCalled();
+    expect(restored.updateCfg).toHaveBeenCalledWith(
+      expect.objectContaining({ taskSeedReference: undefined }),
+    );
+  });
+
+  it("fails closed if the exact version is withheld, then rechecks the same reference on Retry", async () => {
+    custody.read.mockResolvedValue({
+      text: reviewDraft("An older private excerpt"),
+      revision: 1,
+    });
+    const { responseVersions: _versions, ...current } = historicalAssistant("Unavailable version");
+    custody.readSource
+      .mockResolvedValueOnce({ messages: [current] })
+      .mockResolvedValueOnce({ messages: [historicalAssistant("Recovered version")] });
+    const restored = renderWindowSeed(
+      persistedHandoffWindow(realHandoffWindow("Unavailable version")),
+    );
+    await waitFor(() =>
+      expect(restored.result.current).toMatchObject({ kind: "source-unavailable" }),
+    );
+    const unread = restored.result.current;
+    if (typeof unread !== "object" || unread?.kind !== "source-unavailable")
+      throw new Error("Expected an unavailable Chat handoff");
+    expect(restored.applied).not.toHaveBeenCalled();
+    act(() => unread.retry());
+    const review = await readyReview(restored);
+    expect(review.text).toBe("An older private excerpt");
+    expect(custody.readSource).toHaveBeenCalledTimes(2);
+    expect(restored.applied).not.toHaveBeenCalled();
   });
 });

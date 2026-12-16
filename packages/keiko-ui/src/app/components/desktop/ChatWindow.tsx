@@ -79,7 +79,6 @@ import {
   findCitationMarkerGroups,
   type CitationMarkerGroup,
 } from "@oscharko-dev/keiko-contracts/runtime/citation-markers";
-import { ownAssessmentPlainText } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
 import type {
   ClientDiagnosticAnswerCopy,
   ClientDiagnosticAnswerSpeech,
@@ -113,7 +112,15 @@ import {
 } from "./model-speed/ModelSpeedIndicator";
 import { useChatModelProgress } from "./model-speed/useChatModelProgress";
 import { AnswerCopyButton } from "./AnswerCopyButton";
-import { StartCodingTaskButton } from "./codingTaskHandoff";
+import {
+  answerReadingText,
+  answerWithClaimNotice,
+  carriesOwnAssessment,
+  messageForSelectedResponseVersion,
+  StartCodingTaskButton,
+} from "./codingTaskHandoff";
+import type { ChatHandoffMessageSource } from "./hooks/codingWorkbenchSlots";
+export { messageForSelectedResponseVersion } from "./codingTaskHandoff";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
 import {
@@ -583,28 +590,6 @@ export function speakableAnswerText(message: ChatMessage): string {
   );
 }
 
-// A grounded answer stores Keiko's own assessment as a tagged block after its source-backed part
-// (ADR-0144, the server writes the canonical lowercase tag); every other message is shown exactly
-// as written, a literal tag included.
-function carriesOwnAssessment(message: ChatMessage): boolean {
-  return message.groundedAnswer !== undefined && message.content.includes("<assessment>");
-}
-
-/**
- * The answer as it leaves the Chat, by Copy or into a coding task (#4698 review): Keiko's note
- * about a claim the answer makes always travels with it, so the next reader and the next run see
- * the same correction the person saw.
- */
-function answerWithClaimNotice(message: ChatMessage, claimNoticeText: string | undefined): string {
-  const text = answerReadingText(message);
-  return claimNoticeText === undefined ? text : `${text}\n\n${claimNoticeText}`;
-}
-
-/** The answer as reading text for copying and speech: a grounded answer's assessment tags go. */
-function answerReadingText(message: ChatMessage): string {
-  return carriesOwnAssessment(message) ? ownAssessmentPlainText(message.content) : message.content;
-}
-
 // Only an answer with Keiko's own assessment needs the split renderer and its labelled note; they
 // load in their own chunk so the initial desktop paint stays under initialPageChunkGzipBytesCeiling.
 const AssessedAnswerBody = dynamic(
@@ -654,16 +639,19 @@ function turnClosingProps(
   closing: boolean,
 ): {
   readonly claimNotice?: ChatClaimNotice;
+  readonly turnUserMessageId?: string;
   readonly turnEnd?: ChatToolTurnEnd;
   readonly contextElision?: ChatToolContextElision;
 } {
-  const transcript = closing ? userMessage?.toolTranscript : undefined;
+  if (!closing || userMessage === null || userMessage === undefined) return {};
+  const transcript = userMessage.toolTranscript;
+  if (transcript === undefined) return {};
+  const { claimNotice, turnEnd, contextElision } = transcript;
   return {
-    ...(transcript?.claimNotice === undefined ? {} : { claimNotice: transcript.claimNotice }),
-    ...(transcript?.turnEnd === undefined ? {} : { turnEnd: transcript.turnEnd }),
-    ...(transcript?.contextElision === undefined
-      ? {}
-      : { contextElision: transcript.contextElision }),
+    turnUserMessageId: userMessage.id,
+    ...(claimNotice === undefined ? {} : { claimNotice }),
+    ...(turnEnd === undefined ? {} : { turnEnd }),
+    ...(contextElision === undefined ? {} : { contextElision }),
   };
 }
 
@@ -986,36 +974,6 @@ function ChatBubbleContentArea({
   );
 }
 
-/**
- * Builds the visible projection for one selected assistant-response version. Historical versions
- * intentionally omit the current answer's grounding metadata: citations and context summaries are
- * response-body-bound and must never be displayed against a superseded body.
- */
-export function messageForSelectedResponseVersion(
-  message: ChatMessage,
-  selectedVersion: number | undefined,
-): ChatMessage {
-  const versions = message.responseVersions;
-  const currentVersion = message.responseVersion ?? versions?.at(-1)?.version;
-  if (
-    versions === undefined ||
-    selectedVersion === undefined ||
-    selectedVersion === currentVersion
-  ) {
-    return message;
-  }
-  const selected = versions.find((version) => version.version === selectedVersion);
-  if (selected === undefined) return message;
-  return {
-    ...message,
-    content: selected.content,
-    timestamp: selected.timestamp,
-    responseVersion: selected.version,
-    supersedesResponseVersion: selected.supersedesVersion,
-    groundedAnswer: undefined,
-  };
-}
-
 function ResponseVersionSelector({
   message,
   selectedVersion,
@@ -1077,11 +1035,13 @@ function ChatBubbleFooterActions({
   onToggleCollapsed,
   contentId,
   claimNoticeText,
+  handoffSource,
 }: {
   readonly isUser: boolean;
   readonly message: ChatMessage;
   /** Keiko's note about the answer; a copy carries it, so the claim never travels without it. */
   readonly claimNoticeText: string | undefined;
+  readonly handoffSource: ChatHandoffMessageSource | undefined;
   readonly showRegenerate: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: ((assistantMessageId: string) => Promise<void>) | undefined;
@@ -1108,10 +1068,13 @@ function ChatBubbleFooterActions({
         citationCeiling={groundedCitationCeiling(message.groundedAnswer)}
         grounded={message.groundedAnswer !== undefined}
       />
-      <StartCodingTaskButton
-        text={answerWithClaimNotice(message, claimNoticeText)}
-        label={t("chat.answer.startCodingTask")}
-      />
+      {handoffSource === undefined ? null : (
+        <StartCodingTaskButton
+          text={answerWithClaimNotice(message, claimNoticeText)}
+          label={t("chat.answer.startCodingTask")}
+          source={handoffSource}
+        />
+      )}
       {canCollapse ? (
         <button
           type="button"
@@ -1162,6 +1125,22 @@ function ChatBubbleGroundedSection({
   );
 }
 
+function chatHandoffSource(
+  chat: Chat | undefined,
+  message: ChatMessage,
+  streaming: boolean,
+  turnUserMessageId: string | undefined,
+): ChatHandoffMessageSource | undefined {
+  if (streaming || chat?.id !== message.chatId || message.role !== "assistant") return undefined;
+  return {
+    chatId: chat.id,
+    messageId: message.id,
+    projectPath: chat.projectPath,
+    version: message.responseVersion ?? 1,
+    ...(turnUserMessageId === undefined ? {} : { turnUserMessageId }),
+  };
+}
+
 function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | undefined {
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
@@ -1203,12 +1182,14 @@ function ChatBubbleImpl({
   waitingForDecision = false,
   layout = "stack",
   claimNotice,
+  turnUserMessageId,
   turnEnd,
   contextElision,
 }: {
   readonly message: ChatMessage;
   /** The stored turn's marker; only the first answer of the turn carries it, never a regeneration. */
   readonly claimNotice?: ChatClaimNotice | undefined;
+  readonly turnUserMessageId?: string | undefined;
   /** Older tool results the turn sent the model only as a summary; first answer only, as above. */
   readonly contextElision?: ChatToolContextElision | undefined;
   /** The stored ending of a turn that ended early; the answer is then worded from it (#4355). */
@@ -1343,6 +1324,12 @@ function ChatBubbleImpl({
             isUser={isUser}
             message={displayedMessage}
             claimNoticeText={claimNoticeText}
+            handoffSource={chatHandoffSource(
+              activeChat,
+              displayedMessage,
+              streaming,
+              firstAnswer ? turnUserMessageId : undefined,
+            )}
             showRegenerate={
               showRegenerate &&
               message.groundedAnswer === undefined &&

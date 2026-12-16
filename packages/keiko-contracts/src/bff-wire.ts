@@ -1145,6 +1145,7 @@ export interface PurgeChatRequest {
 
 export interface MessagesResponse {
   readonly messages: readonly ChatMessage[];
+  readonly handoffTurn?: Pick<ChatToolTranscript, "claimNotice" | "turnEnd">;
 }
 
 export interface MessageResponse {
@@ -1827,6 +1828,17 @@ const FURTHER_WORKBENCH_WINDOW_ID = /^coding-slot-(?:[1-9]|1[0-5])$/u;
 
 export function isCodingWorkbenchDraftWindowId(value: string): boolean {
   return value === CODING_WORKBENCH_DRAFT_WINDOW_ID || FURTHER_WORKBENCH_WINDOW_ID.test(value);
+}
+
+const WORKBENCH_HANDOFF_DRAFT_SLOT = /^coding-handoff-slot-(?:[0-9]|1[0-5])$/u;
+
+export function isCodingWorkbenchHandoffDraftId(value: string): boolean {
+  return WORKBENCH_HANDOFF_DRAFT_SLOT.test(value);
+}
+
+/** A separate private draft for the pending Chat excerpt in one existing Workbench slot. */
+export function codingWorkbenchHandoffDraftId(slot: number): string {
+  return `coding-handoff-slot-${String(slot)}`;
 }
 export const MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS = 256;
 export const GROUNDING_SCOPE_IDENTITY_PATTERN = /^gsi-v1:[0-9a-f]{64}$/u;

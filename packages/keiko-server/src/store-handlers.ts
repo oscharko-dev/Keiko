@@ -26,7 +26,10 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  chatConnectedScopeIdentity,
+  type MessagesResponse,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   ChatContextStatusWire,
   ProjectWithAvailability,
@@ -2095,10 +2098,66 @@ function projectMessagesWithCurrentLocalKnowledgeLifecycle(
   };
 }
 
+function readHandoffTurn(
+  deps: UiHandlerDeps,
+  message: ChatMessage,
+  userMessageId: string,
+): NonNullable<MessagesResponse["handoffTurn"]> | undefined {
+  const user = deps.store.findMessageById(userMessageId);
+  if (user?.role !== "user" || user.chatId !== message.chatId) return undefined;
+  if (user.canonicalTurnRef !== message.canonicalTurnRef) return undefined;
+  if (user.timestamp > (message.responseVersions?.[0]?.timestamp ?? message.timestamp))
+    return undefined;
+  const { claimNotice, turnEnd } = user.toolTranscript ?? {};
+  return { claimNotice, turnEnd };
+}
+
+/** A paired reader may recover one exact assistant, through the same scoped browser projection. */
+function readChatHandoffMessage(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  chatId: string,
+  projectPath: string,
+  messageId: string,
+): RouteResult {
+  if (
+    resolveAppSessionReadAuthority(deps, ctx.req) === undefined ||
+    !chatBelongsToProject(deps, projectPath, chatId)
+  ) {
+    return notFoundResult("Chat message not found.");
+  }
+  const message = deps.store.findMessageById(messageId);
+  if (
+    message?.role !== "assistant" ||
+    message.chatId !== chatId ||
+    isLegacyEmptyAssistantPlaceholder(message)
+  ) {
+    return notFoundResult("Chat message not found.");
+  }
+  const userMessageId = ctx.url.searchParams.get("turnUserMessageId");
+  let handoffTurn: MessagesResponse["handoffTurn"];
+  if (userMessageId !== null) {
+    handoffTurn = readHandoffTurn(deps, message, userMessageId);
+    if (handoffTurn === undefined) return notFoundResult("Chat message not found.");
+  }
+  const projection = projectMessagesWithCurrentLocalKnowledgeLifecycle(deps, [message]);
+  return {
+    status: 200,
+    headers: { "Cache-Control": "no-store" },
+    body: {
+      messages: browserChatMessages(projection.messages, ctx.correlationId, projection.refresh),
+      ...(handoffTurn === undefined ? {} : { handoffTurn }),
+    } satisfies MessagesResponse,
+  };
+}
+
 export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const chatId = requireQuery(ctx, "chatId");
     const projectPath = requireProjectPathQuery(ctx);
+    const messageId = ctx.url.searchParams.get("messageId");
+    if (messageId !== null)
+      return readChatHandoffMessage(ctx, deps, chatId, projectPath, messageId);
     const limit = optionalBoundedQueryInteger(
       ctx,
       "limit",

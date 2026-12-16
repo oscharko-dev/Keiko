@@ -2124,6 +2124,7 @@ function TaskSeedOverflowNotice({
         <p id={id + "-space"}>
           {t("codingWorkbench.composer.taskSeedSpace", { count: notice.remaining })}
         </p>
+        <ChatDraftStatus persistence={notice.persistence} />
         <TaskSeedReviewActions notice={notice} onResolved={onResolved} locked={locked} />
       </details>
     </div>
@@ -2176,8 +2177,25 @@ function TaskSeedWaitingNotice({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (notice === null) return null;
-  if (typeof notice === "object")
+  if (typeof notice === "object") {
+    if (notice.kind === "source-unavailable") {
+      return (
+        <TaskSeedUnavailableNotice
+          retry={notice.retry}
+          dismiss={notice.dismiss}
+          onResolved={onResolved}
+        />
+      );
+    }
     return <TaskSeedOverflowNotice notice={notice} onResolved={onResolved} locked={locked} />;
+  }
+  if (notice === "source-loading") {
+    return (
+      <output className={styles.cmpStreamNotice}>
+        {t("codingWorkbench.composer.taskSeedSourceLoading")}
+      </output>
+    );
+  }
   return (
     <output className={styles.alert}>
       <span aria-hidden="true">!</span>{" "}
@@ -2187,6 +2205,37 @@ function TaskSeedWaitingNotice({
           : "codingWorkbench.composer.taskSeedUnread",
       )}
     </output>
+  );
+}
+
+function TaskSeedUnavailableNotice({
+  retry,
+  dismiss,
+  onResolved,
+}: {
+  readonly retry: () => void;
+  readonly dismiss: () => boolean;
+  readonly onResolved: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={styles.cmpStreamNotice}>
+      <output>{t("codingWorkbench.composer.taskSeedSourceUnavailable")}</output>
+      <div className={styles.cmpTaskSeedActions}>
+        <button type="button" className={styles.button} onClick={retry}>
+          {t("codingWorkbench.composer.taskSeedSourceRetry")}
+        </button>
+        <button
+          type="button"
+          className={styles.button}
+          onClick={() => {
+            if (dismiss()) onResolved();
+          }}
+        >
+          {t("codingWorkbench.composer.taskSeedDismiss")}
+        </button>
+      </div>
+    </div>
   );
 }
 

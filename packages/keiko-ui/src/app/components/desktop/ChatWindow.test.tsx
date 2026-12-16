@@ -7295,7 +7295,18 @@ describe("Keiko's note travels with an answer handed to a coding task", () => {
     await screen.findByText(note);
     const label = catalog["chat.answer.startCodingTask"] ?? "";
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(start.mock.calls).toEqual([[`${claim}\n\n${note}`]]);
+    expect(start.mock.calls).toEqual([
+      [
+        `${claim}\n\n${note}`,
+        {
+          chatId: makeChat().id,
+          projectPath: makeChat().projectPath,
+          messageId: "a-claim",
+          version: 1,
+          turnUserMessageId: "u-claim",
+        },
+      ],
+    ]);
   });
 });
 

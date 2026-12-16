@@ -4907,6 +4907,57 @@ describe("DELETE /api/chats", () => {
 
 // ─── Route 21: GET /api/chats/messages ───────────────────────────────────────
 describe("GET /api/chats/messages", () => {
+  it("restores an exact assistant outside the history page only through the paired project and Chat scope", async () => {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "With a handoff", "m");
+    const anotherChat = store.createChat(projDir, "Other Chat", "m");
+    const message = (
+      chatId: string,
+      role: "assistant" | "user",
+      content: string,
+      timestamp: number,
+    ): ReturnType<UiStore["createMessage"]> =>
+      store.createMessage({
+        chatId,
+        role,
+        content,
+        timestamp,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+    const user = message(chat.id, "user", "Unrelated user content stays in Chat", 1);
+    const source = message(chat.id, "assistant", "A".repeat(65_537), 2);
+    const newer = message(chat.id, "assistant", "Newer reply", 3);
+    const foreign = message(anotherChat.id, "assistant", "Different Chat", 4);
+    const exact = (messageId: string, projectPath = projDir): string => {
+      const query = new URLSearchParams({ chatId: chat.id, projectPath, messageId, limit: "1" });
+      return url(`/api/chats/messages?${query.toString()}`);
+    };
+    const full = new URL(exact(source.id));
+    full.searchParams.delete("messageId");
+    const listed = await browser.fetch(full);
+    expect(await listed.json()).toMatchObject({ messages: [{ id: newer.id }] });
+    const requested = new URL(exact(source.id));
+    requested.searchParams.set("turnUserMessageId", user.id);
+    const recovered = await browser.fetch(requested);
+    expect(recovered.status).toBe(200);
+    expect(recovered.headers.get("Cache-Control")).toBe("no-store");
+    const response: unknown = await recovered.json();
+    expect(response).toMatchObject({
+      messages: [{ id: source.id, content: source.content }],
+      handoffTurn: {},
+    });
+    expect(JSON.stringify(response)).not.toContain(user.content);
+
+    expect((await browser.fetch(exact(foreign.id))).status).toBe(404);
+    expect((await browser.fetch(exact(user.id))).status).toBe(404);
+    expect((await browser.fetch(exact(source.id, join(projDir, "different")))).status).toBe(404);
+    expect((await fetch(exact(source.id))).status).toBe(401);
+  });
+
   it("lists messages for a chat", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");

@@ -175,6 +175,33 @@ describe("private chat draft routes", () => {
 describe("private Coding Workbench draft routes", () => {
   const WINDOW_ID = "coding";
 
+  it("keeps handoff edits separate from the composer and other slots", async () => {
+    const { deps, cookie } = fixture();
+    const reviewKey = "coding-handoff-slot-1";
+    expect(
+      (
+        await handleSaveCodingWorkbenchDraft(
+          context(cookie, reviewKey, { text: TEXT, expectedRevision: 0 }),
+          deps,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (await handleReadCodingWorkbenchDraft(context(cookie, reviewKey), deps)).body,
+    ).toMatchObject({ text: TEXT, revision: 1 });
+    for (const otherKey of ["coding-slot-1", "coding-handoff-slot-2"]) {
+      expect((await handleReadCodingWorkbenchDraft(context(cookie, otherKey), deps)).body).toEqual({
+        text: "",
+        revision: 0,
+      });
+    }
+    expect(
+      (await handleReadCodingWorkbenchDraft(context(cookie, "coding-handoff-slot-16"), deps))
+        .status,
+    ).toBe(404);
+    expect((await handleReadCodingWorkbenchDraft(context("", reviewKey), deps)).status).toBe(404);
+  });
+
   it("mounts authenticated reads and writes and restores the composer text after a reload", async () => {
     const { deps, cookie } = fixture();
     expect(API_ROUTES.some((route) => route.handler === handleReadCodingWorkbenchDraft)).toBe(true);
