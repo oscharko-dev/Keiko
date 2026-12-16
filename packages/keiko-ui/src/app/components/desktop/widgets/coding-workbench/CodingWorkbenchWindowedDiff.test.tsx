@@ -942,10 +942,14 @@ describe("referring to a changed line in the next message", () => {
     const user = userEvent.setup();
     const add = vi.fn<(reference: string) => void>();
     renderWith(add);
-    await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a.ts" }));
-    await user.click(
-      screen.getByRole("button", { name: "Comment on removed line 11 of src/a.ts" }),
-    );
+    const added = screen.getByRole("button", { name: "Comment on line 11 of src/a.ts" });
+    const removed = screen.getByRole("button", { name: "Comment on removed line 11 of src/a.ts" });
+    expect(added).toHaveClass("rv-num", "rv-num-new");
+    expect(removed).toHaveClass("rv-num", "rv-num-old");
+    expect(added.parentElement).toHaveClass("rv-line", "rv-add");
+    expect(removed.parentElement).toHaveClass("rv-line", "rv-del");
+    await user.click(added);
+    await user.click(removed);
     expect(add.mock.calls).toEqual([["`src/a.ts:11`"], ["`src/a.ts` (removed line 11)"]]);
   });
 

@@ -71,6 +71,9 @@
 }
 
 .cmpDiffSwitch button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   block-size: 26px;
   padding: 0 var(--space-2);
   border: 0;
@@ -78,6 +81,12 @@
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-caption);
+}
+
+.cmpDiffSwitchMark {
+  display: grid;
+  place-items: center;
+  inline-size: 1em;
 }
 
 .cmpDiffSwitch button:hover {
@@ -94,10 +103,15 @@
   outline-offset: 1px;
 }
 
+.cmpDiffReadingWidth,
 .cmpDiffColumns {
   display: flex;
   flex: 1;
   min-block-size: 0;
+}
+
+.cmpDiffReadingWidth {
+  container: diff-reading-width / inline-size;
 }
 
 .cmpDiffColumns > .cmpDiffBody {
@@ -193,10 +207,56 @@
   white-space: nowrap;
 }
 
-/* In a narrow window the diff keeps the room; the files are still reached by scrolling. */
-@media (max-width: 900px) {
+.cmpDiffFileJump {
+  display: none;
+  visibility: hidden;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: end;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--border-subtle);
+  font-size: var(--text-body-sm);
+}
+
+.cmpDiffFileJump label {
+  display: grid;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.cmpDiffFileJump select,
+.cmpDiffFileJump button {
+  min-inline-size: 0;
+  min-block-size: var(--control-height-sm);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.cmpDiffFileJump select:focus-visible,
+.cmpDiffFileJump button:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--space-1);
+}
+
+/* The reading width takes the viewport and the opening window's zoom into account. Inherited
+   visibility also removes the hidden control's children from the dialog's Tab trap. */
+@container diff-reading-width (max-width: 900px) {
+  .cmpDiffColumns {
+    flex-direction: column;
+  }
+
   .cmpDiffFiles {
     display: none;
+    visibility: hidden;
+  }
+
+  .cmpDiffFileJump {
+    display: grid;
+    visibility: visible;
   }
 }
 

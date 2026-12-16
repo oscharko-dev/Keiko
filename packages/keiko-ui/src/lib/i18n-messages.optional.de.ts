@@ -3393,6 +3393,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffLayoutUnified": "Untereinander",
   "githubResults.diffLayoutSplit": "Nebeneinander",
   "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffJumpToFile": "Zur Datei",
   "githubResults.diffChanges": "Änderungen",
   "githubResults.diffRawText": "Diff-Text",
   "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",

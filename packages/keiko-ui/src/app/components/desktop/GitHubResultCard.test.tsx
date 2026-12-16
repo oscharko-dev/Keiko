@@ -2103,7 +2103,15 @@ describe("GitHub tool receipts in Chat history", () => {
     await user.click(screen.getByRole("button", { name: "Show diff" }));
     const window = screen.getByRole("dialog");
     const dialog = within(window);
-    await user.click(dialog.getByRole("button", { name: "Side by side" }));
+    const unified = dialog.getByRole("button", { name: "One column" });
+    const split = dialog.getByRole("button", { name: "Side by side" });
+    expect(unified).toHaveAttribute("aria-pressed", "true");
+    expect(unified.querySelector('[aria-hidden="true"] svg')).toBeInTheDocument();
+    expect(split.querySelector("svg")).toBeNull();
+    await user.click(split);
+    expect(split).toHaveAttribute("aria-pressed", "true");
+    expect(split.querySelector('[aria-hidden="true"] svg')).toBeInTheDocument();
+    expect(unified.querySelector("svg")).toBeNull();
     const [kept] = [...window.querySelectorAll(".rv-split-row")].filter((row) =>
       row.textContent.includes("kept line"),
     );
@@ -2116,6 +2124,43 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(dialog.getByRole("region", { name: /b\.txt/u })).toHaveFocus();
     await user.click(files.getByTitle("a.txt"));
     expect(dialog.getByRole("region", { name: /a\.txt/u })).toHaveFocus();
+  });
+
+  it("chooses an exact file and jumps there from the compact file selector", async () => {
+    const user = userEvent.setup();
+    const patch = ["src/task.txt", "tools/task.txt"]
+      .map((path) =>
+        [
+          `diff --git a/${path} b/${path}`,
+          `--- a/${path}`,
+          `+++ b/${path}`,
+          "@@ -1 +1 @@",
+          "-old line",
+          "+new line",
+        ].join("\n"),
+      )
+      .join("\n");
+    renderTranscript(
+      readExchange({
+        operation: "github.pull-request-diff",
+        repository: "synthetic/review",
+        items: [{ patch }],
+      }),
+      POD_ID,
+    );
+    await user.click(screen.getByRole("button", { name: "Show diff" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await waitFor(() => expect(dialog.getByRole("region", { name: "Changes" })).toHaveFocus());
+    const picker = dialog.getByRole("combobox", { name: "Files in this diff" });
+    picker.focus();
+    await user.selectOptions(picker, dialog.getByRole("option", { name: "tools/task.txt" }));
+    expect(picker).toHaveFocus();
+    expect(dialog.getByRole("region", { name: /tools\/task\.txt/u })).not.toHaveFocus();
+    const jump = dialog.getByRole("button", { name: "Go to file" });
+    await user.tab();
+    expect(jump).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(dialog.getByRole("region", { name: /tools\/task\.txt/u })).toHaveFocus();
   });
 
   it("shows a patch the diff parser cannot read as the text GitHub sent", async () => {

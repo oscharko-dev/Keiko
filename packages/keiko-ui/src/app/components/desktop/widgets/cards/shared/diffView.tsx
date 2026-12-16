@@ -218,20 +218,18 @@ function LineNumber({
   const path = side === "new" ? scope.path : scope.oldPath;
   const label = scope.target.label(path, side, number);
   return (
-    <span className={className}>
-      <button
-        type="button"
-        className={lineCommentStyles["cmp-diff-line-comment"]}
-        data-diff-line-comment=""
-        tabIndex={-1}
-        aria-keyshortcuts={DIFF_LINE_KEY_SHORTCUTS}
-        aria-label={label}
-        title={label}
-        onClick={() => scope.target.comment(path, side, number)}
-      >
-        {number}
-      </button>
-    </span>
+    <button
+      type="button"
+      className={`${className} ${lineCommentStyles["cmp-diff-line-comment"] ?? ""}`}
+      data-diff-line-comment=""
+      tabIndex={-1}
+      aria-keyshortcuts={DIFF_LINE_KEY_SHORTCUTS}
+      aria-label={label}
+      title={label}
+      onClick={() => scope.target.comment(path, side, number)}
+    >
+      {number}
+    </button>
   );
 }
 

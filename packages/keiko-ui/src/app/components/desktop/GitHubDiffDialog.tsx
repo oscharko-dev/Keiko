@@ -9,6 +9,7 @@ import { parseUnifiedDiff } from "./widgets/cards/shared/diffParser";
 import { DiffFileSection } from "./widgets/cards/shared/diffView";
 import styles from "./GitHubResults.module.css";
 
+const CheckIcon = Icons.check;
 const CopyIcon = Icons.copy;
 const DiffIcon = Icons.diff;
 
@@ -175,6 +176,9 @@ function LayoutSwitch({
             onChoose(value);
           }}
         >
+          <span className={styles.cmpDiffSwitchMark} aria-hidden="true">
+            {layout === value && <CheckIcon size={12} />}
+          </span>
           {t(label)}
         </button>
       ))}
@@ -212,14 +216,12 @@ function FileEntry({
   );
 }
 
-// More than one file gets a list to jump from: a combined diff is read file by file.
-function FileList({
-  files,
-  onJump,
-}: {
+interface FileJumpProps {
   readonly files: readonly DiffFile[];
   readonly onJump: (index: number) => void;
-}): ReactNode {
+}
+
+function FileList({ files, onJump }: FileJumpProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <nav className={styles.cmpDiffFiles} aria-label={t("githubResults.diffFiles")}>
@@ -238,6 +240,41 @@ function FileList({
         ))}
       </ul>
     </nav>
+  );
+}
+
+// Choose before jumping so moving through native select options does not move focus into the diff.
+function CompactFileJump({ files, onJump }: FileJumpProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const choice = useRef<HTMLSelectElement>(null);
+  return (
+    <form
+      className={styles.cmpDiffFileJump}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (choice.current !== null) onJump(choice.current.selectedIndex);
+      }}
+    >
+      <label>
+        <span>{t("githubResults.diffFiles")}</span>
+        <select ref={choice}>
+          {files.map((file, index) => (
+            <option key={`${file.path}:${String(index)}`}>{file.path}</option>
+          ))}
+        </select>
+      </label>
+      <button type="submit">{t("githubResults.diffJumpToFile")}</button>
+    </form>
+  );
+}
+
+function DiffFileNavigation(props: FileJumpProps): ReactNode {
+  if (props.files.length <= 1) return null;
+  return (
+    <>
+      <FileList {...props} />
+      <CompactFileJump {...props} />
+    </>
   );
 }
 
@@ -334,26 +371,28 @@ function DiffBody({
   // The window's title already names a single file; its heading inside stays for screen readers.
   const titled = soleFile(subject, diff) === undefined ? "" : ` ${styles.cmpDiffTitled ?? ""}`;
   return (
-    <div className={styles.cmpDiffColumns}>
-      {diff.files.length > 1 ? <FileList files={diff.files} onJump={jump} /> : null}
-      <DiffScrollPane titled={titled}>
-        {diff.files.map((file, index) => (
-          <Fragment key={`${file.path}:${String(index)}`}>
-            <DiffFileSection
-              file={file}
-              index={index}
-              sectionRef={(element) => {
-                if (element === null) sections.current.delete(index);
-                else sections.current.set(index, element);
-              }}
-              translate={t}
-              idPrefix="github-diff-file"
-              presentation={presentation}
-            />
-            <FileModeNote path={file.path} mode={diff.modes.get(file.path)} />
-          </Fragment>
-        ))}
-      </DiffScrollPane>
+    <div className={styles.cmpDiffReadingWidth}>
+      <div className={styles.cmpDiffColumns}>
+        <DiffFileNavigation files={diff.files} onJump={jump} />
+        <DiffScrollPane titled={titled}>
+          {diff.files.map((file, index) => (
+            <Fragment key={`${file.path}:${String(index)}`}>
+              <DiffFileSection
+                file={file}
+                index={index}
+                sectionRef={(element) => {
+                  if (element === null) sections.current.delete(index);
+                  else sections.current.set(index, element);
+                }}
+                translate={t}
+                idPrefix="github-diff-file"
+                presentation={presentation}
+              />
+              <FileModeNote path={file.path} mode={diff.modes.get(file.path)} />
+            </Fragment>
+          ))}
+        </DiffScrollPane>
+      </div>
     </div>
   );
 }
