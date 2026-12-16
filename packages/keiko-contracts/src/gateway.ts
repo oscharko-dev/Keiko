@@ -1011,6 +1011,8 @@ export interface NormalizedResponse {
         readonly attemptCount: number;
         readonly promptTokens: number;
         readonly completionTokens: number;
+        /** Discarded prompts whose usage could not establish the full cache-inclusive size. */
+        readonly unknownPromptCount?: number;
       }
     | undefined;
 }

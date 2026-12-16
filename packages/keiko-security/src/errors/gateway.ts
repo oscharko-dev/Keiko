@@ -5,6 +5,7 @@
 import type {
   GatewayEmptyAnswerEvidence,
   GatewayOutputRepairOutcome,
+  UsageMetadata,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { RedactingError } from "./base.js";
 
@@ -42,12 +43,12 @@ export type GatewayEgressErrorCode =
   | typeof ERROR_CODES.PROXY_BLOCKED_BY_POLICY
   | typeof ERROR_CODES.TLS_CA_FAILURE;
 
-// Token usage a streaming call had already accumulated when it failed mid-stream.
-// Counts only — never content — so it can ride on redacted operator diagnostics
-// and keep cost accounting from silently losing the interrupted turn.
-export interface PartialStreamUsage {
-  readonly promptTokens: number;
-  readonly completionTokens: number;
+// Token usage observed before a provider attempt failed or its answer was rejected.
+// Numeric counts and the closed cache-layout marker keep partial usage body-free.
+export interface PartialStreamUsage extends Pick<
+  UsageMetadata,
+  "promptTokens" | "completionTokens" | "totalPromptTokens" | "promptCacheLayoutAmbiguous"
+> {
   readonly streamedChars: number;
 }
 
@@ -67,9 +68,7 @@ export abstract class GatewayError extends RedactingError {
   // gateway's record and to the server/UI correlation id. Optional so no constructor changes and no
   // existing GatewayError construction/test is affected.
   requestId?: string;
-  // Usage accumulated before a MID-STREAM failure (same attach-at-throw-site pattern
-  // as requestId above): optional so no constructor changes and no existing
-  // GatewayError construction/test is affected. Counts only, never content.
+  // Observed usage for a failed or rejected provider attempt, attached at the throw site.
   partialUsage?: PartialStreamUsage;
   // O-11: the usage record the provider itself sent for the failed call, when it sent one (the final
   // `include_usage` chunk of a stream). Same attach-at-throw-site pattern as partialUsage, but absent

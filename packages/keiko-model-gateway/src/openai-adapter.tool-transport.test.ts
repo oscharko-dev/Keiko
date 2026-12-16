@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { OpenAiAdapter } from "./openai-adapter.js";
 import { GatewayToolCatalogError } from "./toolCatalogBridge.js";
+import { assumedChatCapability } from "./capabilities.js";
 import { Gateway } from "./gateway.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import type { GatewayRequest, GatewayStreamChunk, ModelProviderConfig } from "./types.js";
@@ -64,6 +65,43 @@ function streamResponse(content: string): Response {
     data.map((part) => `data: ${JSON.stringify(part)}\n\n`).join("") +
       'data: {"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":7}}\n\n' +
       "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+function catalogAttempt(
+  streamed: boolean,
+  usage: Readonly<Record<string, number>>,
+  maxResults: number | string,
+): Response {
+  const message = {
+    content: "",
+    tool_calls: [
+      {
+        index: 0,
+        id: "native-fixture",
+        type: "function",
+        function: {
+          name: "keiko_workspace_discover",
+          arguments: JSON.stringify({
+            mode: "keywords",
+            directory: "",
+            query: "fixture",
+            maxResults,
+          }),
+        },
+      },
+    ],
+  };
+  if (!streamed) {
+    return Response.json({ choices: [{ message, finish_reason: "tool_calls" }], usage });
+  }
+  const chunks = [
+    { choices: [{ delta: message, finish_reason: "tool_calls" }] },
+    { choices: [], usage },
+  ];
+  return new Response(
+    chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
     { headers: { "content-type": "text/event-stream" } },
   );
 }
@@ -186,4 +224,63 @@ describe("native tool-call transport", () => {
     expect(chunks.at(-1)).toMatchObject({ type: "done", response: { content: "corrected" } });
     expect(events.some((event) => event.op === "gateway.tool-catalog.repair")).toBe(true);
   });
+});
+
+describe.each([
+  ["buffered", false],
+  ["streamed", true],
+] as const)("discarded %s catalog repair usage", (_path, streamed) => {
+  it.each([
+    ["cache-exclusive", 100, 900, { promptTokens: 1_000 }],
+    ["ambiguous", 200, 60, { promptTokens: 0, unknownPromptCount: 1 }],
+  ] as const)(
+    "keeps %s provider prompt evidence on a real rejection",
+    async (_layout, prompt, cached, expected) => {
+      const bodies: string[] = [];
+      const gateway = new Gateway(
+        {
+          providers: [PROVIDER],
+          capabilities: [{ ...assumedChatCapability(PROVIDER.modelId), streaming: streamed }],
+          circuitBreaker: { failureThreshold: 5, cooldownMs: 1_000, halfOpenProbes: 1 },
+        },
+        {
+          clock: { now: (): number => NOW, sleep: (): Promise<void> => Promise.resolve() },
+          random: (): number => 0,
+          fetchImpl: (_url, init): Promise<Response> => {
+            if (typeof init?.body !== "string")
+              throw new TypeError("Expected a JSON request body.");
+            bodies.push(init.body);
+            const answer =
+              bodies.length === 1
+                ? catalogAttempt(
+                    streamed,
+                    {
+                      prompt_tokens: prompt,
+                      completion_tokens: 7,
+                      cache_read_input_tokens: cached,
+                    },
+                    "many",
+                  )
+                : catalogAttempt(streamed, { prompt_tokens: 160, completion_tokens: 12 }, 10);
+            return Promise.resolve(answer);
+          },
+        },
+      );
+
+      const result = streamed
+        ? (await drain(gateway.chatStream(REQUEST))).find((chunk) => chunk.type === "done")
+            ?.response
+        : await gateway.chat(REQUEST);
+
+      expect(bodies.map((body) => body.includes('"stream":true'))).toEqual([streamed, streamed]);
+      expect(bodies[1]).toContain("Retry tool call native-fixture");
+      expect(result?.toolCalls).toMatchObject([{ id: "native-fixture" }]);
+      expect(result?.usage).toMatchObject({ promptTokens: 160, completionTokens: 12 });
+      expect(result?.discardedAttemptUsage).toEqual({
+        attemptCount: 1,
+        completionTokens: 7,
+        ...expected,
+      });
+    },
+  );
 });

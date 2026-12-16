@@ -7,6 +7,7 @@ import {
   MalformedToolCallError,
   ModelRefusalError,
   ProviderOutputExhaustedError,
+  type PartialStreamUsage,
 } from "@oscharko-dev/keiko-security/errors/gateway";
 import type {
   CostClass,
@@ -85,18 +86,37 @@ function reportedPromptLayout(usage: Record<string, unknown>): PromptLayout {
   return openAiCached === 0 && anthropicCached > 0 ? { ambiguous: true } : {};
 }
 
-function buildUsage(payload: Record<string, unknown>, seed: UsageSeed): UsageMetadata {
-  const usage = isRecord(payload.usage) ? payload.usage : {};
-  const reasoningTokens = reportedReasoningTokens(usage);
+type TokenUsage = Omit<PartialStreamUsage, "streamedChars">;
+
+export function normalizedTokenUsage(usage: Record<string, unknown> = {}): TokenUsage {
   const layout = reportedPromptLayout(usage);
   return {
-    requestId: seed.requestId,
     promptTokens: asCount(usage.prompt_tokens),
+    completionTokens: asCount(usage.completion_tokens),
     ...(layout.totalPromptTokens === undefined
       ? {}
       : { totalPromptTokens: layout.totalPromptTokens }),
-    ...(layout.ambiguous === true ? { promptCacheLayoutAmbiguous: true as const } : {}),
-    completionTokens: asCount(usage.completion_tokens),
+    ...(layout.ambiguous === true ? { promptCacheLayoutAmbiguous: true } : {}),
+  };
+}
+
+export function partialUsageFromAnswer(usage: UsageMetadata): PartialStreamUsage {
+  const { promptTokens, completionTokens, totalPromptTokens, promptCacheLayoutAmbiguous } = usage;
+  return {
+    promptTokens,
+    completionTokens,
+    streamedChars: 0,
+    ...(totalPromptTokens === undefined ? {} : { totalPromptTokens }),
+    ...(promptCacheLayoutAmbiguous === undefined ? {} : { promptCacheLayoutAmbiguous }),
+  };
+}
+
+function buildUsage(payload: Record<string, unknown>, seed: UsageSeed): UsageMetadata {
+  const usage = isRecord(payload.usage) ? payload.usage : {};
+  const reasoningTokens = reportedReasoningTokens(usage);
+  return {
+    requestId: seed.requestId,
+    ...normalizedTokenUsage(usage),
     latencyMs: seed.latencyMs,
     costClass: seed.costClass,
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
@@ -204,11 +224,7 @@ function parseToolCallsOrExhaustion(
   } catch (error) {
     if (finishReason !== "length" || !(error instanceof MalformedToolCallError)) throw error;
     const exhausted = new ProviderOutputExhaustedError(modelId, secrets);
-    exhausted.partialUsage = {
-      promptTokens: usage.promptTokens,
-      completionTokens: usage.completionTokens,
-      streamedChars: 0,
-    };
+    exhausted.partialUsage = partialUsageFromAnswer(usage);
     throw exhausted;
   }
 }

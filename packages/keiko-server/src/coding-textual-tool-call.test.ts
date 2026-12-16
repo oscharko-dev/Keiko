@@ -318,9 +318,19 @@ describe("a discarded response that already carries discarded attempts", () => {
     const tally = { attemptCount: 0, promptTokens: 0, completionTokens: 0 };
     foldDiscardedAttempt(tally, {
       usage,
-      discardedAttemptUsage: { attemptCount: 2, promptTokens: 7, completionTokens: 3 },
+      discardedAttemptUsage: {
+        attemptCount: 2,
+        promptTokens: 7,
+        completionTokens: 3,
+        unknownPromptCount: 1,
+      },
     });
-    expect(tally).toEqual({ attemptCount: 3, promptTokens: 17, completionTokens: 5 });
+    expect(tally).toEqual({
+      attemptCount: 3,
+      promptTokens: 17,
+      completionTokens: 5,
+      unknownPromptCount: 1,
+    });
   });
 });
 

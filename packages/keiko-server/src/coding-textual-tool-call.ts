@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   NormalizedResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
+import { discardedPromptTokenCount } from "@oscharko-dev/keiko-model-gateway/internal/prompt-calibration";
 
 /**
  * Recovery of a model turn that wrote a tool call as TEXT instead of calling the tool natively
@@ -786,17 +787,32 @@ export interface DiscardedAttempts {
   attemptCount: number;
   promptTokens: number;
   completionTokens: number;
+  unknownPromptCount?: number;
+}
+
+function addDiscardedUsage(
+  tally: DiscardedAttempts,
+  usage: NormalizedResponse["discardedAttemptUsage"],
+): void {
+  if (usage === undefined) return;
+  tally.attemptCount += usage.attemptCount;
+  tally.promptTokens += usage.promptTokens;
+  tally.completionTokens += usage.completionTokens;
+  if (usage.unknownPromptCount !== undefined)
+    tally.unknownPromptCount = (tally.unknownPromptCount ?? 0) + usage.unknownPromptCount;
 }
 
 export function foldDiscardedAttempt(
   tally: DiscardedAttempts,
   response: Pick<NormalizedResponse, "usage" | "discardedAttemptUsage">,
 ): void {
-  // A discarded response may itself carry the attempts a shared-gateway repair already discarded.
-  const nested = response.discardedAttemptUsage;
-  tally.attemptCount += 1 + (nested?.attemptCount ?? 0);
-  tally.promptTokens += response.usage.promptTokens + (nested?.promptTokens ?? 0);
-  tally.completionTokens += response.usage.completionTokens + (nested?.completionTokens ?? 0);
+  const promptTokens = discardedPromptTokenCount(response.usage);
+  tally.attemptCount += 1;
+  tally.promptTokens += promptTokens ?? 0;
+  tally.completionTokens += response.usage.completionTokens;
+  if (promptTokens === undefined) tally.unknownPromptCount = (tally.unknownPromptCount ?? 0) + 1;
+  // The shared gateway can also discard attempts while repairing this answer.
+  addDiscardedUsage(tally, response.discardedAttemptUsage);
 }
 
 /** The answer with the usage of the attempts the recovery discarded counted beside its own. */
@@ -805,15 +821,9 @@ export function withDiscardedAttempts(
   tally: DiscardedAttempts,
 ): NormalizedResponse {
   if (tally.attemptCount === 0) return response;
-  const earlier = response.discardedAttemptUsage;
-  return {
-    ...response,
-    discardedAttemptUsage: {
-      attemptCount: tally.attemptCount + (earlier?.attemptCount ?? 0),
-      promptTokens: tally.promptTokens + (earlier?.promptTokens ?? 0),
-      completionTokens: tally.completionTokens + (earlier?.completionTokens ?? 0),
-    },
-  };
+  const usage = { ...tally };
+  addDiscardedUsage(usage, response.discardedAttemptUsage);
+  return { ...response, discardedAttemptUsage: usage };
 }
 
 // The first line of an answer is held up to this long, unforwarded, to see whether a tool call follows it.

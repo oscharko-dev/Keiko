@@ -49,7 +49,7 @@ import type {
   ToolDefinition,
   UsageMetadata,
 } from "./types.js";
-import { isUsableToolCallId } from "./normalize.js";
+import { isUsableToolCallId, partialUsageFromAnswer } from "./normalize.js";
 import { logCorrelationId, resolveLogSink, type ModelGatewayLogSink } from "./observability.js";
 
 const TOOL_CATALOG_REJECTED_OPERATION = defineActivityLogOperation({
@@ -314,11 +314,7 @@ function isExactContentTool(
 /** Retains counts the provider reported before its semantically invalid tool call was rejected. */
 export function retainMeasuredCatalogFailureUsage(error: unknown, usage: UsageMetadata): void {
   if (!(error instanceof GatewayToolCatalogError) || error.partialUsage !== undefined) return;
-  error.partialUsage = {
-    promptTokens: usage.promptTokens,
-    completionTokens: usage.completionTokens,
-    streamedChars: 0,
-  };
+  error.partialUsage = partialUsageFromAnswer(usage);
 }
 function requireBridge(value: boolean, reason: ToolResultReason<"invalid">): asserts value {
   if (!value) throw new GatewayToolCatalogError(reason);

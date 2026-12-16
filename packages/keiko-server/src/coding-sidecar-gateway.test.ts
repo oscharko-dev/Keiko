@@ -13886,6 +13886,32 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
   ];
 
   it.each([
+    ["buffered", buffered],
+    ["live", live],
+  ] as const)(
+    "accounts for known and ambiguous cache usage in discarded %s attempts",
+    async (_path, run) => {
+      const exclusive = measuredMarkup(100, 11);
+      const ambiguous = measuredMarkup(200, 22);
+      const final = nativeCall();
+      const { sink } = await run([
+        { ...exclusive, usage: { ...exclusive.usage, totalPromptTokens: 1_000 } },
+        { ...ambiguous, usage: { ...ambiguous.usage, promptCacheLayoutAmbiguous: true } },
+        { ...final, usage: { ...final.usage, promptTokens: 140, totalPromptTokens: 1_040 } },
+      ]);
+
+      expect(lineOf(sink.events, "coding-sidecar.gateway.usage-settled")?.extra).toMatchObject({
+        promptTokens: 2_040,
+        promptSource: "provider-reported",
+        discardedAttemptCount: 2,
+        discardedPromptTokens: 1_000,
+        discardedCompletionTokens: 33,
+        discardedUnknownPromptCount: 1,
+      });
+    },
+  );
+
+  it.each([
     [
       "buffered",
       (): Promise<{ readonly sink: BufferedServerLogSink }> => buffered(exhaustedAttempts()),

@@ -45,7 +45,7 @@ import type {
   GatewayOutputRepairOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { GatewayPromptAdmission, ProviderPromptCounter } from "./gateway-prompt-admission.js";
-import { PromptCalibrationLedger } from "./prompt-calibration.js";
+import { discardedPromptTokenCount, PromptCalibrationLedger } from "./prompt-calibration.js";
 import { findConfiguredCapability } from "./model-selection.js";
 import { carriedReasoning, SYNTHESIZED_TOOL_CALL_ID_PREFIX } from "./normalize.js";
 import { GatewayReasoningHistory } from "./reasoning-history.js";
@@ -995,6 +995,7 @@ interface DiscardedUsageTally {
   attemptCount: number;
   promptTokens: number;
   completionTokens: number;
+  unknownPromptCount?: number;
 }
 
 function emptyDiscardedUsage(): DiscardedUsageTally {
@@ -1005,11 +1006,14 @@ function emptyDiscardedUsage(): DiscardedUsageTally {
 // usage arrived (a refused connection, a silent attempt) adds nothing. Counts only, never content.
 function tallyDiscardedAttempt(tally: DiscardedUsageTally, failure: Error | undefined): void {
   if (!(failure instanceof GatewayError) || failure.partialUsage === undefined) return;
-  const { promptTokens, completionTokens } = failure.partialUsage;
-  if (!isTokenCount(promptTokens) || !isTokenCount(completionTokens)) return;
+  const usage = failure.partialUsage;
+  const promptTokens = discardedPromptTokenCount(usage);
+  const { completionTokens } = usage;
+  if (!isTokenCount(promptTokens ?? usage.promptTokens) || !isTokenCount(completionTokens)) return;
   if (promptTokens === 0 && completionTokens === 0) return;
   tally.attemptCount += 1;
-  tally.promptTokens += promptTokens;
+  if (promptTokens === undefined) tally.unknownPromptCount = (tally.unknownPromptCount ?? 0) + 1;
+  else tally.promptTokens += promptTokens;
   tally.completionTokens += completionTokens;
 }
 

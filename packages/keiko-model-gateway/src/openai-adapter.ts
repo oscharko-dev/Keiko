@@ -66,6 +66,8 @@ import {
   carriedReasoning,
   normalizeChatResponse,
   normalizedFinishReason,
+  normalizedTokenUsage,
+  partialUsageFromAnswer,
   reasoningOfChatPayload,
   reasoningText,
   textFromContent,
@@ -889,21 +891,6 @@ function finishReasonFromChunk(chunk: unknown): FinishReason | undefined {
   return normalizedFinishReason(raw);
 }
 
-function nonNegativeCount(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-
-// Extracts prompt/completion token counts from the include_usage final chunk.
-function usageFromChunk(chunk: unknown): { prompt: number; completion: number } | undefined {
-  if (!isRecord(chunk) || !isRecord(chunk.usage)) {
-    return undefined;
-  }
-  return {
-    prompt: nonNegativeCount(chunk.usage.prompt_tokens),
-    completion: nonNegativeCount(chunk.usage.completion_tokens),
-  };
-}
-
 function reportedCount(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
@@ -1362,11 +1349,7 @@ function assertUsableAssistantResponse(
 // partial usage, so a call that discards this answer for a steered repair can still count what the
 // provider processed (#3873 review). Counts only.
 function withAnswerUsage<E extends GatewayError>(error: E, response: NormalizedResponse): E {
-  error.partialUsage = {
-    promptTokens: response.usage.promptTokens,
-    completionTokens: response.usage.completionTokens,
-    streamedChars: 0,
-  };
+  error.partialUsage = partialUsageFromAnswer(response.usage);
   return error;
 }
 
@@ -1814,8 +1797,6 @@ interface StreamAccumulator {
   refusal: string;
   finishReason: FinishReason;
   sawFinishReason: boolean;
-  prompt: number;
-  completion: number;
   // The provider's own usage record, kept as it came, so the streamed answer is normalized exactly
   // like a whole one.
   usage: Record<string, unknown> | undefined;
@@ -1830,8 +1811,6 @@ function newStreamAccumulator(): StreamAccumulator {
     refusal: "",
     finishReason: "stop",
     sawFinishReason: false,
-    prompt: 0,
-    completion: 0,
     usage: undefined,
     toolCalls: new ToolCallAccumulator(),
   };
@@ -2039,12 +2018,7 @@ function applyChunkMetadata(
     acc.finishReason = finish;
     acc.sawFinishReason = true;
   }
-  const usage = usageFromChunk(chunk);
-  if (usage !== undefined && isRecord(chunk) && isRecord(chunk.usage)) {
-    acc.prompt = usage.prompt;
-    acc.completion = usage.completion;
-    acc.usage = chunk.usage;
-  }
+  if (isRecord(chunk) && isRecord(chunk.usage)) acc.usage = chunk.usage;
   acc.refusal += refusalFromChunk(chunk);
   applyToolCallDelta(acc.toolCalls, chunk, counters);
 }
@@ -2429,12 +2403,11 @@ export class OpenAiAdapter implements ProviderAdapter {
   // content) so a mid-stream failure does not silently discard cost data.
   private withPartialUsage(
     mapped: Error,
-    acc: { content: string; prompt: number; completion: number },
+    acc: Pick<StreamAccumulator, "content" | "usage">,
   ): Error {
     if (mapped instanceof GatewayError && mapped.partialUsage === undefined) {
       mapped.partialUsage = {
-        promptTokens: acc.prompt,
-        completionTokens: acc.completion,
+        ...normalizedTokenUsage(acc.usage),
         streamedChars: acc.content.length,
       };
     }

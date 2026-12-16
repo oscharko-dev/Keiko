@@ -2019,8 +2019,11 @@ naming how the repaired attempt ended) — a line written before the gateway cal
 a cancellation) omits both, because it cannot know; a repaired turn that failed the same way again
 is final for the coding runtime (`runtimeRetry=refused`). The provider usage of the attempts a call
 discarded (a repair's first answer, a rejected tool call) remains in the run's cumulative usage
-roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it (`discardedAttemptCount`,
-`discardedPromptTokens`, `discardedCompletionTokens`). A turn whose model wrote its tool call as text
+roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it
+(`discardedAttemptCount`, `discardedPromptTokens`, `discardedCompletionTokens`). Discarded attempts
+use the normalized cache-inclusive total where available. Ambiguous prompt
+reports contribute to `discardedUnknownPromptCount` and leave the known prompt subtotal intact.
+`promptSource` describes how the final attempt was counted. A turn whose model wrote its tool call as text
 (finish `stop`, no native call, markup naming an advertised tool) is re-requested by the gateway at
 most twice with one fixed hint (ADR-0137, live defect M-1). A live correction can preserve an
 already-sent leading code sample when the textual call remains held after its closing line. The

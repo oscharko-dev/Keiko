@@ -941,11 +941,12 @@ const CODING_SIDECAR_GATEWAY_USAGE_SETTLED_OPERATION = defineActivityLogOperatio
     // #3873 review: the attempts of this turn the gateway discarded on its way to the answer (a
     // steered repair's first answer, a catalog-rejected tool call, a stream that failed after its
     // usage arrived), with their provider-reported tokens. `promptTokens` above already includes
-    // the discarded prompt tokens, because the run's allowance counts every prompt the provider
-    // processed. Absent when no attempt was discarded with reported usage.
+    // the known discarded prompt tokens. Ambiguous cache layout is counted separately because it
+    // provides no measured full prompt size. Absent when no attempt was discarded with usage.
     discardedAttemptCount: { type: "integer", dataClass: "count", required: false },
     discardedPromptTokens: { type: "integer", dataClass: "count", required: false },
     discardedCompletionTokens: { type: "integer", dataClass: "count", required: false },
+    discardedUnknownPromptCount: { type: "integer", dataClass: "count", required: false },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -4113,9 +4114,7 @@ function settleReservationAfterFailure(
       outputBytes: 0,
       contentBytes: 0,
       reasoningBytes: 0,
-      discardedAttemptCount: discarded.attemptCount,
-      discardedPromptTokens: discarded.promptTokens,
-      discardedCompletionTokens: discarded.completionTokens,
+      discarded,
     },
     "output-byte-estimate",
     settlement,
@@ -5371,25 +5370,16 @@ interface AnswerShares {
   readonly contentBytes: number;
   readonly reasoningBytes: number;
   readonly reasoningTokens?: number;
-  readonly discardedAttemptCount?: number;
-  readonly discardedPromptTokens?: number;
-  readonly discardedCompletionTokens?: number;
+  readonly discarded?: NormalizedResponse["discardedAttemptUsage"];
 }
 
 function answerShares(response: NormalizedResponse): AnswerShares {
   const { reasoningBytes, reasoningTokens } = response.usage;
-  const discarded = response.discardedAttemptUsage;
   return {
     contentBytes: Buffer.byteLength(response.content, "utf8"),
     reasoningBytes: reasoningBytes ?? 0,
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
-    ...(discarded === undefined
-      ? {}
-      : {
-          discardedAttemptCount: discarded.attemptCount,
-          discardedPromptTokens: discarded.promptTokens,
-          discardedCompletionTokens: discarded.completionTokens,
-        }),
+    discarded: response.discardedAttemptUsage,
   };
 }
 
@@ -5401,20 +5391,22 @@ function exceedsReasoningBudget(response: NormalizedResponse, maxOutputTokens: n
   );
 }
 
-function discardedAttemptFields(shares: AnswerShares): {
+function discardedAttemptFields(discarded: AnswerShares["discarded"]): {
   readonly discardedAttemptCount?: number;
   readonly discardedPromptTokens?: number;
   readonly discardedCompletionTokens?: number;
+  readonly discardedUnknownPromptCount?: number;
 } {
-  const { discardedAttemptCount, discardedPromptTokens, discardedCompletionTokens } = shares;
-  if (
-    discardedAttemptCount === undefined ||
-    discardedPromptTokens === undefined ||
-    discardedCompletionTokens === undefined
-  ) {
-    return {};
-  }
-  return { discardedAttemptCount, discardedPromptTokens, discardedCompletionTokens };
+  if (discarded === undefined) return {};
+  const { attemptCount, promptTokens, completionTokens, unknownPromptCount } = discarded;
+  return {
+    discardedAttemptCount: attemptCount,
+    discardedPromptTokens: promptTokens,
+    discardedCompletionTokens: completionTokens,
+    ...(unknownPromptCount === undefined
+      ? {}
+      : { discardedUnknownPromptCount: unknownPromptCount }),
+  };
 }
 
 function logGatewayCompletionUsage(
@@ -5441,7 +5433,7 @@ function logGatewayCompletionUsage(
         ...(metrics.reasoningTokens === undefined
           ? {}
           : { reasoningTokens: metrics.reasoningTokens }),
-        ...discardedAttemptFields(metrics),
+        ...discardedAttemptFields(metrics.discarded),
         completeness: "complete",
         loss: "none",
       },

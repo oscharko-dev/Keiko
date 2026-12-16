@@ -80,14 +80,24 @@ export function promptCalibrationKey(
   );
 }
 
+type PromptUsage = Pick<
+  UsageMetadata,
+  "promptTokens" | "totalPromptTokens" | "promptCacheLayoutAmbiguous"
+>;
+
 /** The prompt size to calibrate from: the reported count including cache tokens it leaves out. */
-export function calibrationPromptTokens(usage: UsageMetadata): number {
+export function calibrationPromptTokens(usage: PromptUsage): number {
   return usage.totalPromptTokens ?? usage.promptTokens;
 }
 
 /** Whether the usage's cache layout allows the figure above to be trusted as the prompt's size. */
-export function calibrationLayout(usage: UsageMetadata): "known" | "ambiguous" {
+export function calibrationLayout(usage: PromptUsage): "known" | "ambiguous" {
   return usage.promptCacheLayoutAmbiguous === true ? "ambiguous" : "known";
+}
+
+/** The measured size of a discarded prompt, absent when the provider's cache layout is ambiguous. */
+export function discardedPromptTokenCount(usage: PromptUsage): number | undefined {
+  return calibrationLayout(usage) === "known" ? calibrationPromptTokens(usage) : undefined;
 }
 
 export type PromptCalibrationInput = Pick<GatewayPromptTokenInput, "messages" | "tools">;
