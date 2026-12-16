@@ -210,14 +210,13 @@ afterEach(async () => {
 });
 
 describe("production OpenCode backend functional pipeline", () => {
-  it.skipIf(
-    process.platform !== "win32" ||
-      process.arch !== "x64" ||
-      windowsQualificationInput === undefined,
-  )(
-    "completes the exact Windows candidate turn through the shipping supervisor",
-    async () => {
-      if (windowsQualificationInput === undefined) throw new Error("Windows proof input missing");
+  // The qualification runner supplies the input and requires this exact assertion to pass.
+  // A generic functional run has no candidate to qualify.
+  if (windowsQualificationInput !== undefined) {
+    it("completes the exact Windows candidate turn through the shipping supervisor", async () => {
+      if (process.platform !== "win32" || process.arch !== "x64") {
+        throw new Error("Windows candidate qualification requires a Windows x64 host");
+      }
       const input = JSON.parse(
         readFileSync(windowsQualificationInput, "utf8"),
       ) as WindowsCandidateInput;
@@ -239,9 +238,8 @@ describe("production OpenCode backend functional pipeline", () => {
         }),
         { flag: "wx" },
       );
-    },
-    150_000,
-  );
+    }, 150_000);
+  }
 
   it("leaves no available feed when backend construction fails", async () => {
     const fixture = await setupWorkspace();
