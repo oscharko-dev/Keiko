@@ -921,9 +921,16 @@ function makeShStub(binDir, logFile) {
 
 function makeStub(binDir, name, body, logFile, stateFile) {
   const path = join(binDir, name);
-  const registryIntegrity =
+  const registryFacts =
     name === "npm"
       ? [
+          'if (argv[0] === "view" && argv[2] === "dist-tags.latest" && argv.includes("--prefer-online")) {',
+          '  log("npm");',
+          "  const facts = state();",
+          '  if (facts.publicationObservedLatest === null) { process.stderr.write("registry HTTP 503"); process.exit(1); }',
+          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged ? VERSION : ""));',
+          "  process.exit(0);",
+          "}",
           'if (argv[0] === "view" && argv[2] === "dist.integrity") {',
           '  log("npm");',
           "  process.stdout.write(JSON.stringify(state().publishedIntegrity ?? process.env.KEIKO_TEST_NPM_PRODUCT_INTEGRITY));",
@@ -934,7 +941,7 @@ function makeStub(binDir, name, body, logFile, stateFile) {
       : "";
   writeFileSync(
     path,
-    `#!/usr/bin/env node\n${stubPrologue(logFile, stateFile)}${registryIntegrity}${body}\n`,
+    `#!/usr/bin/env node\n${stubPrologue(logFile, stateFile)}${registryFacts}${body}\n`,
     "utf8",
   );
   chmodSync(path, 0o755);

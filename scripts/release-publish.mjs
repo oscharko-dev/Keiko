@@ -119,6 +119,7 @@ import {
   selectedCodingRuntimeFailures,
 } from "./lib/coding-runtime-releases.mjs";
 import { currentCompiledPinIdentities } from "./lib/coding-runtime-compiled-pins.mjs";
+import { compareStableVersions, parseStableVersion } from "./lib/stable-version.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const packageRegistryScope = scope.slice(0, -1);
@@ -1805,10 +1806,17 @@ function npmViewVersionResult(pkg, registry) {
   return observation;
 }
 
-function npmViewDistTagResult(pkg, npmEnv, registry, tag) {
+function npmViewDistTagResult(pkg, npmEnv, registry, tag, preferOnline = false) {
   const result = commandResult(
     "npm",
-    ["view", pkg.name, `dist-tags.${tag}`, "--registry", registry],
+    [
+      "view",
+      pkg.name,
+      `dist-tags.${tag}`,
+      "--registry",
+      registry,
+      ...(preferOnline ? ["--prefer-online"] : []),
+    ],
     {
       env: npmEnv,
       killSignal: "SIGKILL",
@@ -1816,6 +1824,33 @@ function npmViewDistTagResult(pkg, npmEnv, registry, tag) {
     },
   );
   return classifyDistTagResult(result);
+}
+
+function stableRegistryVersion(value) {
+  const parsed = parseStableVersion(value);
+  return parsed?.every(Number.isSafeInteger) && parsed.join(".") === value ? parsed : undefined;
+}
+
+/** A verified older tagged source cannot replace the shared stable channel. */
+function assertLatestCanAdvance(pkg, npmEnv, registry) {
+  const { observation } = resolveVersionExistence({
+    attempts: prePublishProbeAttempts,
+    read: () => npmViewDistTagResult(pkg, npmEnv, registry, "latest", true),
+    onPending: (state, attempt) =>
+      console.log(
+        `release-publish: PREPUBLISH npm latest pending (attempt ${String(attempt)}: ${state.reason}).`,
+      ),
+    wait: waitForRegistryPropagation,
+  });
+  if (observation.kind === "missing") return;
+  const candidate = stableRegistryVersion(pkg.version);
+  const latest =
+    observation.kind === "available" ? stableRegistryVersion(observation.version) : undefined;
+  if (candidate === undefined || latest === undefined)
+    fail("npm latest could not be ordered against the stable release version.");
+  if (compareStableVersions(latest, candidate) > 0) {
+    fail(`npm latest already points to a newer stable release (${observation.version}).`);
+  }
 }
 
 function versionExistsBeforePublish(pkg, registry) {
@@ -2266,6 +2301,12 @@ function publishPackageDryRun(pkg, npmEnv, options) {
   );
 }
 
+/** Retain the shared reservation until the registry positively proves the requested state. */
+function runRegistryMutation(pkg, args, options) {
+  if (pkg.qualifiedRoot !== undefined) pkg.qualifiedRoot.registryWritePending = true;
+  run("npm", args, options);
+}
+
 function publishPackageToRegistry(pkg, npmEnv, options) {
   const { qualifiedRoot } = pkg;
   if (qualifiedRoot !== undefined)
@@ -2273,8 +2314,8 @@ function publishPackageToRegistry(pkg, npmEnv, options) {
   console.log(
     `release-publish: PUBLISH ${pkg.spec} from ${qualifiedRoot === undefined ? pkg.packageDir : "the qualified root tarball"}.`,
   );
-  run(
-    "npm",
+  runRegistryMutation(
+    pkg,
     [
       "publish",
       qualifiedRoot?.tarballPath ?? ".",
@@ -2314,10 +2355,14 @@ function ensurePackageDistTag(pkg, npmEnv, options, hasToken) {
   // same total read budget verifyPackage() uses is exhausted do we treat it as actionable.
   if (action.kind === "failed") failVerification(pkg, action.state, options.registry, options.tag);
   console.log(`release-publish: DIST-TAG ${pkg.name}@${options.tag} -> ${pkg.version}.`);
-  run("npm", ["dist-tag", "add", pkg.spec, options.tag, "--registry", options.registry], {
-    env: npmEnv,
-    stdio: "inherit",
-  });
+  runRegistryMutation(
+    pkg,
+    ["dist-tag", "add", pkg.spec, options.tag, "--registry", options.registry],
+    {
+      env: npmEnv,
+      stdio: "inherit",
+    },
+  );
 }
 
 function readVerificationState(pkg, npmEnv, registry, tag) {
@@ -2355,6 +2400,7 @@ function verifyPackage(pkg, npmEnv, registry, tag) {
   const state = waitForVerifiedPackageState(pkg, npmEnv, registry, tag, "VERIFY");
   if (!verificationSucceeded(pkg, state)) failVerification(pkg, state, registry, tag);
   assertPublishedNpmRootIntegrity(pkg, npmEnv, registry);
+  if (pkg.qualifiedRoot !== undefined) pkg.qualifiedRoot.registryWritePending = false;
 }
 
 function waitForRegistryPropagation() {
@@ -2495,6 +2541,7 @@ try {
     reservation = reserveVerifiedNpmPublication(rootPackage.qualifiedRoot);
     console.log(`release-publish: holding npm publication reservation ${reservation.holder}.`);
     verifyNpmPublisherBeforeMutation(rootPackage.qualifiedRoot.artifacts);
+    assertLatestCanAdvance(rootPackage, npmEnv, options.registry);
   }
   // Stable latest already passed prepack in the credential-free stage and is published as the
   // exact tarball the native consumers installed. Local previews and prereleases use the same
@@ -2551,7 +2598,13 @@ try {
     rootPackage.qualifiedRoot?.cleanup();
     cleanup();
   } finally {
-    reservation?.release();
+    if (reservation !== undefined && rootPackage.qualifiedRoot?.registryWritePending === true) {
+      console.error(
+        `release-publish: retaining npm publication reservation ${reservation.holder} until the registry write is reconciled.`,
+      );
+    } else {
+      reservation?.release();
+    }
   }
 }
 console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);

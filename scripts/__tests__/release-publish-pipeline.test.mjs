@@ -250,6 +250,86 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       },
     );
 
+    it("retains the reservation after an accepted npm publish remains unresolved and refuses a later publisher", () => {
+      lastRun = runPublish({
+        npmBody: npmStub('if (argv.includes("dist-tags.latest")) process.exit(0);'),
+        initState: { published: false, versionVisibleAfterAttempts: 100 },
+        npmQualificationOptions: { run: { status: "in_progress", conclusion: null }, oidc: {} },
+        qualificationEnv: { ...NO_REGISTRY_TOKEN_ENV, ...ACTIVE_NPM_PUBLISHER_OIDC_ENV },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.state.published).toBe(true);
+      expect(lastRun.stderr).toContain("retaining npm publication reservation");
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired"]);
+      expect(Object.keys(lastRun.state.npmPublicationRefs)).toHaveLength(3);
+
+      const laterRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: lastRun.state,
+      });
+      expect(laterRun.status).toBe(1);
+      expect(laterRun.stderr).toContain("npm publication is already reserved");
+      expectNoPublicationSideEffect(laterRun.calls);
+      expect(laterRun.state.npmPublicationRefs).toEqual(lastRun.state.npmPublicationRefs);
+    });
+
+    it("retains the reservation after a dist-tag write cannot be verified", () => {
+      lastRun = runPublish({
+        npmBody: npmStub('if (argv.includes("dist-tags.latest")) process.exit(0);', {
+          failOnPublish: true,
+        }),
+        initState: { published: true, tagged: false },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.state.tagged).toBe(true);
+      expect(lastRun.stderr).toContain("retaining npm publication reservation");
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired"]);
+      expect(Object.keys(lastRun.state.npmPublicationRefs)).toHaveLength(3);
+    });
+
+    it("releases a verified idempotent recovery at the existing latest version", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { published: true, tagged: true },
+      });
+      expect(lastRun.status, lastRun.stderr).toBe(0);
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["dist-tag","add"'))).toBe(false);
+    });
+
+    it("refuses a completed older recovery before moving latest backwards", () => {
+      const newer = `${Number(RELEASE_VERSION.split(".")[0]) + 1}.0.0`;
+      lastRun = runPublish({
+        npmBody: npmStub(
+          `if (argv.includes("dist-tags.latest")) { process.stdout.write(${JSON.stringify(newer)}); process.exit(0); }`,
+          { failOnPublish: true },
+        ),
+        initState: { published: true, tagged: true, publicationObservedLatest: newer },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("npm latest already points to a newer stable release");
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it.each([null, "2.0.0-beta.1"])(
+      "refuses an indeterminate latest order (%s) before any publication",
+      (publicationObservedLatest) => {
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+          initState: { published: true, tagged: true, publicationObservedLatest },
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain("npm latest could not be ordered");
+        expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+        expect(lastRun.state.npmPublicationRefs).toEqual({});
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
     it("refuses a native receipt for different root bytes before any publication", () => {
       lastRun = runPublish({
         npmBody: npmStub("", { failOnPublish: true }),
