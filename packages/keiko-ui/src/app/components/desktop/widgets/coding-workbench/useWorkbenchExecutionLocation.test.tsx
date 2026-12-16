@@ -420,6 +420,11 @@ describe("workspace selection during a Coding hold", () => {
     expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
     expect(result.current.ready).toBe(true);
     expect(result.current.error).toBe(false);
+
+    act(() => rerender({ ...target, workspaceHold: "retained-undo" }));
+    expect(result.current.ready).toBe(false);
+    expect(result.current.error).toBe(false);
+    expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
   });
 });
 

@@ -6785,7 +6785,7 @@
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useActiveWorkspaceState.ts",
       "owner": "useActiveWorkspaceState",
       "kind": "unregistered-catch",
-      "count": 2
+      "count": 1
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useAssistantSpeech.ts",

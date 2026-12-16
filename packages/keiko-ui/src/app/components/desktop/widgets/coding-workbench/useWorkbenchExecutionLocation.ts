@@ -516,7 +516,7 @@ function finishBindingAttempt(
 
 type BindingPhase = "lookup" | "write" | "refresh";
 
-function settleBindingFailure(
+function reportBindingAttemptFailure(
   attempt: BindingAttempt,
   phase: BindingPhase,
   error: unknown,
@@ -571,7 +571,7 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
     if (!(await input.refresh())) throw new Error("WORKSPACE_REFRESH_UNAVAILABLE");
     failure = null;
   } catch (error) {
-    failure = settleBindingFailure(attempt, phase, error, correlationId);
+    failure = reportBindingAttemptFailure(attempt, phase, error, correlationId);
   } finally {
     finishBindingAttempt(attempt, failure);
   }
@@ -633,6 +633,8 @@ function useRunBindingAttempt(
   useEffect(() => {
     if (ready) {
       previouslyReady.current = owner;
+      if (attempt.owner === owner && attempt.failure !== null)
+        setAttempt((current) => (current === attempt ? { ...current, failure: null } : current));
       return;
     }
     if (inFlight.current || input.root === null) return;
