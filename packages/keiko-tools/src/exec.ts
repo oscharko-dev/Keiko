@@ -1812,6 +1812,7 @@ interface WindowsStepState {
   control: Writable | undefined;
   answers: Readable | undefined;
   completion: WindowsStepCompletion | undefined;
+  cleaningAfterStop?: true;
 }
 
 interface WindowsStepCompletion {
@@ -1952,12 +1953,7 @@ function retainedCounts(
 
 function cleanup(state: RunState, signal: AbortSignal): void {
   disarmCommandTriggers(state, signal);
-  if (state.graceTimer !== undefined) {
-    clearTimeout(state.graceTimer);
-  }
-  if (state.graceImmediate !== undefined) {
-    clearImmediate(state.graceImmediate);
-  }
+  disarmTerminationEscalation(state);
   state.windowsTerminationReservation?.release();
   state.windowsStep?.release();
   // Remove the ephemeral HOME exactly once, on whichever settle path fires first (C5).
@@ -2045,31 +2041,7 @@ function terminate(
   // Disarm the competing triggers now that the terminal cause is fixed: the timeout timer must not
   // later rewrite an abort into CommandTimeoutError, and the abort listener must not re-enter.
   disarmCommandTriggers(state, input.signal);
-  const killDeps: KillGroupDeps = {
-    platform: deps.platform ?? process.platform,
-    processEnv: deps.processEnv,
-    killWindowsTree:
-      deps.killWindowsTree ?? state.windowsTerminationReservation?.kill ?? nodeWindowsTreeKill,
-  };
-  state.graceTimer = setTimeout(() => {
-    // taskkill is synchronous. If it occupied the event loop past this deadline, Windows may have
-    // completed the child and queued libuv's exit notification while the timer was also overdue.
-    // A direct timer callback would run before the poll phase can update exitCode/signalCode, then
-    // taskkill the now-unowned raw pid a second time. Handoff to the check phase so that queued
-    // process-exit work is observed first; the identity guard is re-evaluated only there.
-    state.graceImmediate = setImmediate(() => {
-      state.graceImmediate = undefined;
-      if (childExited(child, state)) {
-        return;
-      }
-      // Report the escalation's OWN verified disposition. Dropping it left the one step that only
-      // runs when the child ignored SIGTERM with no evidence at all.
-      const escalated = killGroup(child, "SIGKILL", killDeps);
-      reportTermination(input, deps, reason, child.pid, escalated, escalated);
-    });
-    state.graceImmediate.unref();
-  }, deps.policy.terminationGraceMs);
-  state.graceTimer.unref();
+  armTerminationEscalation(child, deps, state, input, reason, deps.policy.terminationGraceMs);
   // The SAME guard the SIGKILL escalation below carries, and for the same reason — it was missing
   // here. `state.settled` is set at 'close', but Node releases the child handle at 'exit', and
   // 'data' events keep arriving in the window between the two. An output-cap trigger firing in that
@@ -2081,8 +2053,47 @@ function terminate(
   // deliberately did not signal, which is a different fact from a tree-kill that failed.
   const disposition = childExited(child, state)
     ? "not-attempted"
-    : firstTermination(child, state, killDeps);
+    : firstTermination(child, state, terminationKillDeps(deps, state));
   reportTermination(input, deps, reason, child.pid, disposition);
+}
+
+function terminationKillDeps(deps: RunCommandDeps, state: RunState): KillGroupDeps {
+  return {
+    platform: deps.platform ?? process.platform,
+    processEnv: deps.processEnv,
+    killWindowsTree:
+      deps.killWindowsTree ?? state.windowsTerminationReservation?.kill ?? nodeWindowsTreeKill,
+  };
+}
+
+function disarmTerminationEscalation(state: RunState): void {
+  clearTimeout(state.graceTimer);
+  clearImmediate(state.graceImmediate);
+  state.graceTimer = undefined;
+  state.graceImmediate = undefined;
+}
+
+function armTerminationEscalation(
+  child: ChildProcess,
+  deps: RunCommandDeps,
+  state: RunState,
+  input: RunCommandInput,
+  reason: CommandTerminationReason,
+  graceMs: number,
+): void {
+  state.graceTimer = setTimeout(() => {
+    state.graceTimer = undefined;
+    // A synchronous taskkill may have queued exit while the timer was overdue. Wait for the
+    // check phase to revalidate the handle before any escalation can act on its PID.
+    state.graceImmediate = setImmediate(() => {
+      state.graceImmediate = undefined;
+      if (childExited(child, state)) return;
+      const escalated = killGroup(child, "SIGKILL", terminationKillDeps(deps, state));
+      reportTermination(input, deps, reason, child.pid, escalated, escalated);
+    });
+    state.graceImmediate.unref();
+  }, graceMs);
+  state.graceTimer.unref();
 }
 
 // A Windows step is ended through its supervisor, which terminates the whole job, reaps it and
@@ -2582,25 +2593,48 @@ function observeWindowsStep(ctx: ExecContext): void {
 }
 
 function acceptWindowsStepResponse(ctx: ExecContext, step: WindowsStepState): void {
-  if (ctx.state.settled || ctx.state.terminalReason !== undefined || step.completion !== undefined)
-    return;
+  if (ctx.state.settled || step.completion !== undefined || step.cleaningAfterStop === true) return;
   const answer = step.responses.answer();
-  if (answer.kind === "prepared" || answer.kind === "malformed") {
+  if (answer.kind === "reaped") {
+    acceptWindowsStepReaped(ctx, step, answer.exitCode);
+  } else if (
+    ctx.state.terminalReason === undefined &&
+    (answer.kind === "prepared" || answer.kind === "malformed")
+  ) {
     decideWindowsStepLaunch(ctx, step, answer.kind);
+  }
+}
+
+function acceptWindowsStepReaped(ctx: ExecContext, step: WindowsStepState, exitCode: number): void {
+  const { child, deadline, deps, input, state } = ctx;
+  if (deadline.remaining() === undefined) return;
+  if (state.terminalReason === undefined) {
+    const failure = deadline.failure();
+    if (failure !== undefined) terminate(child, deps, state, input, windowsStepStopReason(failure));
+  }
+  const reason = state.terminalReason;
+  if (reason === "abort" || reason === "timeout") {
+    // The pinned supervisor proved the job is empty. Preserve the original outcome and give its
+    // grant cleanup the same bounded window as a normal completion, if escalation is still pending.
+    if (state.graceTimer === undefined && state.graceImmediate === undefined) return;
+    step.cleaningAfterStop = true;
+    disarmTerminationEscalation(state);
+    armTerminationEscalation(child, deps, state, input, reason, WINDOWS_STEP_SUPERVISOR_CLEANUP_MS);
     return;
   }
-  if (
-    answer.kind !== "reaped" ||
-    ctx.deadline.remaining() === undefined ||
-    ctx.deadline.failure() !== undefined
-  )
-    return;
-  step.completion = { exitCode: answer.exitCode, finishedAt: ctx.deps.now() };
-  disarmCommandTriggers(ctx.state, ctx.input.signal);
-  ctx.state.timer = setTimeout(() => {
-    terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "supervisor-cleanup");
+  if (reason !== undefined) return;
+  step.completion = { exitCode, finishedAt: deps.now() };
+  disarmCommandTriggers(state, input.signal);
+  state.timer = setTimeout(() => {
+    terminate(child, deps, state, input, "supervisor-cleanup");
   }, WINDOWS_STEP_SUPERVISOR_CLEANUP_MS);
-  ctx.state.timer.unref();
+  state.timer.unref();
+}
+
+function windowsStepStopReason(
+  failure: CommandCancelledError | CommandTimeoutError,
+): "abort" | "timeout" {
+  return failure instanceof CommandTimeoutError ? "timeout" : "abort";
 }
 
 function decideWindowsStepLaunch(
@@ -2610,13 +2644,7 @@ function decideWindowsStepLaunch(
 ): void {
   const failure = ctx.deadline.failure();
   if (failure !== undefined) {
-    terminate(
-      ctx.child,
-      ctx.deps,
-      ctx.state,
-      ctx.input,
-      failure instanceof CommandTimeoutError ? "timeout" : "abort",
-    );
+    terminate(ctx.child, ctx.deps, ctx.state, ctx.input, windowsStepStopReason(failure));
     return;
   }
   if (response === "malformed") {
