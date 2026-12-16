@@ -3,36 +3,35 @@
 // breaker slot, and takes the held time out of every budget of the call, so the call resumes with
 // the retries and re-dispatches it had when it was held.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createDefaultChatCapability } from "./capabilities.js";
 import { parseGatewayConfig } from "./config.js";
 import { Gateway, type GatewayCallRequest } from "./gateway.js";
 import type { GatewaySendGate } from "./gateway-physical-send.js";
 import type { ModelGatewayLogSink } from "./observability.js";
-import type { GatewayStreamChunk } from "./types.js";
+import type { GatewayStreamChunk, NormalizedResponse } from "./types.js";
 
 const MODEL = "send-gate-model";
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 const frame = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`;
 
-function streamedAnswer(): Response {
+function streamedAnswer(content = "Answered."): Response {
   const text =
-    frame({ choices: [{ index: 0, delta: { content: "Answered." } }] }) +
+    frame({ choices: [{ index: 0, delta: { content } }] }) +
     frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
     frame({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 1 } }) +
     "data: [DONE]\n\n";
   return new Response(encoder.encode(text), { headers: { "content-type": "text/event-stream" } });
 }
 
-function bufferedAnswer(): Response {
+function bufferedAnswer(content = "Answered."): Response {
   return Response.json({
     id: "cmpl-send-gate",
     object: "chat.completion",
     created: 1,
     model: MODEL,
-    choices: [
-      { index: 0, message: { role: "assistant", content: "Answered." }, finish_reason: "stop" },
-    ],
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
   });
 }
@@ -160,6 +159,59 @@ interface HoldScenario {
 }
 
 const answered = (stream: boolean): Response => (stream ? streamedAnswer() : bufferedAnswer());
+
+const OFFER_LIFETIME_MS = 30_000;
+const TEXTUAL_CALL = '<read path="README.md" />';
+
+function nativeOffer(): NonNullable<GatewayCallRequest["toolCatalog"]> {
+  const tools = [{ name: "read", description: "Read a file.", parameters: { type: "object" } }];
+  return {
+    kind: "native",
+    runtime: { id: "opencode", version: "2.5.1" },
+    tools,
+    toolSetDigest: sha256Hex(JSON.stringify(tools)),
+    offered: {
+      offerId: "native-read-offer",
+      expiresAt: new Date(Date.now() + OFFER_LIFETIME_MS).toISOString(),
+    },
+  };
+}
+
+function nativeToolAnswer(stream: boolean): Response {
+  const call = {
+    index: 0,
+    id: "read-1",
+    type: "function",
+    function: { name: "read", arguments: '{"path":"README.md"}' },
+  };
+  if (!stream) {
+    return Response.json({
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: null, tool_calls: [call] },
+          finish_reason: "tool_calls",
+        },
+      ],
+    });
+  }
+  const text =
+    frame({ choices: [{ index: 0, delta: { tool_calls: [call] } }] }) +
+    frame({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }) +
+    "data: [DONE]\n\n";
+  return new Response(encoder.encode(text), { headers: { "content-type": "text/event-stream" } });
+}
+
+async function finalAnswer(
+  gateway: Gateway,
+  input: GatewayCallRequest,
+): Promise<NormalizedResponse> {
+  if (input.stream !== true) return gateway.chat(input);
+  for await (const chunk of gateway.chatStream(input)) {
+    if (chunk.type === "done") return chunk.response;
+  }
+  throw new Error("Expected a complete stream.");
+}
 
 const ADMISSION_WINDOW_MS = 2_000;
 
@@ -372,6 +424,105 @@ async function runHeldAt(
 describe("a caller's send gate held for hours", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([false, true])(
+    "retains an outer request's native offer across a textual correction, streamed=%s",
+    async (stream) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { gateway, bodies } = gatewayAnswering((_body, sent) =>
+        sent === 1
+          ? stream
+            ? streamedAnswer(TEXTUAL_CALL)
+            : bufferedAnswer(TEXTUAL_CALL)
+          : nativeToolAnswer(stream),
+      );
+      const { gate } = heldGate(TWO_HOURS_MS);
+      const toolCatalog = nativeOffer();
+      const first = { ...request(stream, gate), toolCatalog };
+      await expect(
+        settleWhileTimePasses(finalAnswer(gateway, first), TWO_HOURS_MS),
+      ).resolves.toMatchObject({
+        content: TEXTUAL_CALL,
+      });
+      await vi.advanceTimersByTimeAsync(OFFER_LIFETIME_MS / 2);
+      // The sidecar's correction copies the request and changes only the messages.
+      const corrected = {
+        ...first,
+        messages: [{ role: "user", content: "Return a native read call." }],
+      } as const;
+      await expect(finalAnswer(gateway, corrected)).resolves.toMatchObject({
+        finishReason: "tool_calls",
+        toolCalls: [{ id: "read-1", name: "read", arguments: { path: "README.md" } }],
+      });
+      expect(bodies).toHaveLength(2);
+      // Neither a distinct gate using these tool definitions nor a distinct offer inherits the hold.
+      await expect(
+        finalAnswer(gateway, { ...corrected, sendGate: observablePause().gate }),
+      ).rejects.toMatchObject({
+        cause: { reason: "expired-compatibility" },
+      });
+      await expect(
+        finalAnswer(gateway, { ...corrected, toolCatalog: { ...toolCatalog } }),
+      ).rejects.toMatchObject({
+        cause: { reason: "expired-compatibility" },
+      });
+    },
+  );
+
+  it("counts overlapping holds once for the same offer and still expires during active time", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { gateway, bodies } = gatewayAnswering((_body, sent) =>
+      sent <= 2 ? bufferedAnswer(TEXTUAL_CALL) : nativeToolAnswer(false),
+    );
+    const { gate, release } = heldGate();
+    const input = { ...request(false, gate), toolCatalog: nativeOffer() };
+    const overlapping = Promise.all([finalAnswer(gateway, input), finalAnswer(gateway, input)]);
+    void overlapping.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(TWO_HOURS_MS);
+    expect(bodies).toHaveLength(0);
+    release();
+    await expect(overlapping).resolves.toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(OFFER_LIFETIME_MS - 1);
+    await expect(finalAnswer(gateway, input)).resolves.toMatchObject({
+      finishReason: "tool_calls",
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(finalAnswer(gateway, input)).rejects.toMatchObject({
+      cause: { reason: "expired-compatibility" },
+    });
+  });
+
+  it("reprobes provider compatibility on wall time while the same native offer is held", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { gateway, bodies } = gatewayAnswering((body, sent) => {
+      if ("stream_options" in body)
+        return Response.json({ error: { code: "unsupported_parameter" } }, { status: 400 });
+      return sent === 2 ? streamedAnswer(TEXTUAL_CALL) : nativeToolAnswer(true);
+    });
+    const pause = observablePause();
+    const original = { ...request(true, pause.gate), toolCatalog: nativeOffer() };
+    await expect(finalAnswer(gateway, original)).resolves.toMatchObject({ content: TEXTUAL_CALL });
+    expect(bodies[0]).toHaveProperty("stream_options.include_usage", true);
+    expect(bodies[1]).not.toHaveProperty("stream_options");
+
+    pause.pause();
+    const corrected = finalAnswer(gateway, {
+      ...original,
+      messages: [{ role: "user", content: "Return a native read call." }],
+    });
+    void corrected.catch(() => undefined);
+    try {
+      await vi.advanceTimersByTimeAsync(TWO_HOURS_MS);
+      expect(bodies).toHaveLength(2);
+      pause.resume();
+      await expect(corrected).resolves.toMatchObject({ finishReason: "tool_calls" });
+      expect(bodies).toHaveLength(4);
+      expect(bodies[2]).toHaveProperty("stream_options.include_usage", true);
+      expect(bodies[3]).not.toHaveProperty("stream_options");
+    } finally {
+      pause.resume();
+    }
   });
 
   it.each([false, true])(

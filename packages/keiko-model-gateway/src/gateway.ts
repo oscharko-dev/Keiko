@@ -1605,6 +1605,7 @@ export class Gateway {
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly providers: ReadonlyMap<string, ModelProviderConfig>;
   private readonly reasoningHistory: GatewayReasoningHistory;
+  private readonly offerPauses = new WeakMap<GatewaySendGate, WeakMap<object, CallPause>>();
   // Rejections a reasoning retry was granted for (#4351); read as the retried attempt prepares.
   private readonly reasoningGrants = new WeakMap<Error, ReasoningRepairKind>();
   private readonly breakers = new Map<string, CircuitBreaker>();
@@ -1818,6 +1819,26 @@ export class Gateway {
     return { ...this.retryLabels(route, ids), announcer };
   }
 
+  // The sidecar's outer request keeps the same send gate and exact tool offer when it
+  // starts a corrective call. Neither a different gate nor a different offer inherits that hold.
+  private pauseFor(request: GatewayCallRequest): CallPause {
+    const { sendGate } = request;
+    const offer: unknown = request.toolCatalog;
+    if (sendGate === undefined || typeof offer !== "object" || offer === null)
+      return new CallPause(this.clock, sendGate);
+    let offers = this.offerPauses.get(sendGate);
+    if (offers === undefined) {
+      offers = new WeakMap<object, CallPause>();
+      this.offerPauses.set(sendGate, offers);
+    }
+    let pause = offers.get(offer);
+    if (pause === undefined) {
+      pause = new CallPause(this.clock, sendGate);
+      offers.set(offer, pause);
+    }
+    return pause;
+  }
+
   // A buffered call's attempt state, on the call's own clock (`CallPause`), which every budget and
   // tool offer of the call reads.
   private bufferedAttempt(
@@ -1826,7 +1847,7 @@ export class Gateway {
     ids: CallIds,
     requestId: string,
   ): BufferedChatAttempt {
-    const pause = new CallPause(this.clock, request.sendGate);
+    const pause = this.pauseFor(request);
     return {
       route,
       adapter: this.adapterFor(requestId, route, ids.correlationId, pause.clock),
@@ -2214,7 +2235,7 @@ export class Gateway {
     const prepared = this.prepareRequest(request, route.capability);
     const ids = callIds(randomUUID(), prepared);
     bindParentCorrelation(this.parentCorrelations, ids);
-    const pause = new CallPause(this.clock, prepared.sendGate);
+    const pause = this.pauseFor(prepared);
     const start = pause.clock.now();
     const elapsed = logTimer();
     const adapter = this.adapterFor(ids.requestId, route, ids.correlationId, pause.clock);
