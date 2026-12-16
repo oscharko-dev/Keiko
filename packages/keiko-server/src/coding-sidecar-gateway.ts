@@ -4731,19 +4731,14 @@ async function pumpGatewayStreamWithCancellation(
   }
 }
 
-// A short first line held while the attempt could still turn out to be a tool call is prose the
-// attempt had already produced: when the attempt fails, it reaches the runtime before the failure
-// frame, exactly as if it had streamed, so the retry semantics do not depend on the hold. Held
-// tool-call markup is never forwarded. False when the response could no longer take the text: that
-// write has recorded the turn's one outcome (cancelled), so the failure must not settle it again.
-async function flushPrefaceBeforeFailure(session: GatewayStreamSession): Promise<boolean> {
-  const { hold } = session.recovery;
-  if (hold.isHolding || session.cancellation.signal.aborted) return true;
-  const text = hold.release();
-  if (text.length === 0) return true;
-  const wrote = await forwardStreamText(session, { content: text }, undefined);
-  if (wrote && text.trim().length > 0) session.recovery.proseForwarded = true;
-  return wrote;
+// The first attempt's short prose can still reach the runtime before a failure frame. A correction's
+// held text waits for the terminal payload to pass its combined limit. A failed write or output cut
+// already settled the turn and returns false to keep the failure path from settling it again.
+function flushPrefaceBeforeFailure(session: GatewayStreamSession): Promise<boolean> {
+  const { hold, state } = session.recovery;
+  if (state.retries > 0 || hold.isHolding || session.cancellation.signal.aborted)
+    return Promise.resolve(true);
+  return releaseInitialHeldText(session);
 }
 
 interface GatewayStreamSession {
@@ -4771,7 +4766,8 @@ interface GatewayStreamSession {
     // O-11: set when the stream failed and the provider had reported its completion tokens.
     providerCompletionTokens?: number;
     previousDeltaEndedWithHighSurrogate: boolean;
-    forwardedLeadingWhitespaceBytes: number;
+    /** All assistant text already forwarded, across attempts and including whitespace. */
+    forwardedText: ReturnType<typeof incrementalUtf8ByteCount>;
     // #3878: the model reasoning forwarded so far, bounded apart from the answer's output budget.
     reasoningFrames: number;
     forwardedReasoningBytes: number;
@@ -4836,7 +4832,7 @@ function createGatewayStreamSession(
       promptTokens: 0,
       outputBytes: 0,
       previousDeltaEndedWithHighSurrogate: false,
-      forwardedLeadingWhitespaceBytes: 0,
+      forwardedText: { bytes: 0, endsWithHighSurrogate: false },
       reasoningFrames: 0,
       forwardedReasoningBytes: 0,
       previousReasoningEndedWithHighSurrogate: false,
@@ -4889,7 +4885,7 @@ function recordSessionOutcome(
     outcome,
     {
       completionTokens: metrics.completionTokens,
-      outputBytes: metrics.outputBytes,
+      outputBytes: Math.max(metrics.outputBytes, metrics.forwardedText.bytes),
       ...(metrics.providerCompletionTokens === undefined
         ? {}
         : { providerCompletionTokens: metrics.providerCompletionTokens }),
@@ -4984,18 +4980,27 @@ async function settleTextualRecovery(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<"retry" | "deliver" | "stop"> {
-  const { state, hold, visibleSamplePrefix } = session.recovery;
+  const { state } = session.recovery;
   if (textualToolCallForm(response, state.tools) !== undefined) {
     await settleTextualAnswer(session, response);
     return "retry";
   }
-  if (state.retries > 0) state.outcome = "retried-native";
-  // A correction stays unseen until the terminal tool payload can share its delivery bound.
-  if (visibleSamplePrefix !== undefined) return "deliver";
-  const held = hold.release();
-  return held.length === 0 || (await forwardStreamText(session, { content: held }, undefined))
-    ? "deliver"
-    : "stop";
+  if (state.retries > 0) {
+    state.outcome = "retried-native";
+    // The correction's remaining held text and terminal tool payload share its delivery bound.
+    return "deliver";
+  }
+  return (await releaseInitialHeldText(session)) ? "deliver" : "stop";
+}
+
+function releaseInitialHeldText(session: GatewayStreamSession): Promise<boolean> {
+  const text = session.recovery.hold.release();
+  if (text.length === 0) return Promise.resolve(true);
+  // The held suffix completes the first attempt's text, which was already measured per delta.
+  return forwardAnswerText(session, text, {
+    bytes: session.metrics.outputBytes,
+    endsWithHighSurrogate: session.metrics.previousDeltaEndedWithHighSurrogate,
+  });
 }
 
 // An answer that wrote its tool call as text: it is asked for again, or fails. A call that cannot be
@@ -5027,8 +5032,8 @@ function continuationAfterSample(prefix: string, content: string): string {
   return afterWhitespace.trimEnd() === sample.trimEnd() ? "" : content;
 }
 
-// Discards the unseen call and asks again with the fixed hint. Discarded provider output counts
-// beside the final answer's usage, and an already-visible sample stays in its delivery byte bound.
+// Discards the unseen call and asks again with the fixed hint. The final answer's usage includes
+// discarded provider work, and its delivery bound still counts all text the runtime already saw.
 async function startTextualToolCallRetry(
   session: GatewayStreamSession,
   response: NormalizedResponse,
@@ -5063,7 +5068,8 @@ function streamGatewayText(
 /** Returns true when the stream may continue with the next chunk. */
 async function streamGatewayDelta(session: GatewayStreamSession, token: string): Promise<boolean> {
   const { request, metrics } = session;
-  const deltaMetrics = incrementalUtf8ByteCount(token, metrics.previousDeltaEndedWithHighSurrogate);
+  const previousProviderEnd = metrics.previousDeltaEndedWithHighSurrogate;
+  const deltaMetrics = incrementalUtf8ByteCount(token, previousProviderEnd);
   metrics.outputBytes += deltaMetrics.bytes;
   metrics.previousDeltaEndedWithHighSurrogate = deltaMetrics.endsWithHighSurrogate;
   metrics.completionTokens = Math.ceil(metrics.outputBytes / OUTPUT_BYTES_PER_TOKEN_LIMIT);
@@ -5078,13 +5084,42 @@ async function streamGatewayDelta(session: GatewayStreamSession, token: string):
   }
   const forwarded = session.recovery.hold.push(token);
   if (forwarded.length === 0) return true;
-  const sent = await forwardStreamText(session, { content: forwarded }, undefined);
-  if (sent && !session.recovery.proseForwarded) {
-    session.recovery.proseForwarded = forwarded.trim().length > 0;
-    if (!session.recovery.proseForwarded)
-      metrics.forwardedLeadingWhitespaceBytes += Buffer.byteLength(forwarded);
-  }
+  const sent = await forwardAnswerText(
+    session,
+    forwarded,
+    forwarded === token && metrics.forwardedText.endsWithHighSurrogate === previousProviderEnd
+      ? { ...deltaMetrics, bytes: metrics.forwardedText.bytes + deltaMetrics.bytes }
+      : undefined,
+  );
+  if (sent) session.recovery.proseForwarded ||= forwarded.trim().length > 0;
   return sent;
+}
+
+function forwardedTextWith(
+  session: GatewayStreamSession,
+  text: string,
+): ReturnType<typeof incrementalUtf8ByteCount> {
+  const previous = session.metrics.forwardedText;
+  const delta = incrementalUtf8ByteCount(text, previous.endsWithHighSurrogate);
+  return {
+    bytes: previous.bytes + delta.bytes,
+    endsWithHighSurrogate: delta.endsWithHighSurrogate,
+  };
+}
+
+async function forwardAnswerText(
+  session: GatewayStreamSession,
+  text: string,
+  projected = forwardedTextWith(session, text),
+): Promise<boolean> {
+  const { metrics, request } = session;
+  if (projected.bytes > outputByteBackstop(request.maxOutputTokens ?? 1)) {
+    metrics.outputBytes = Math.max(metrics.outputBytes, projected.bytes);
+    return forwardStreamText(session, {}, "answer");
+  }
+  const wrote = await forwardStreamText(session, { content: text }, undefined);
+  if (wrote) metrics.forwardedText = projected;
+  return wrote;
 }
 
 // The reasoning passages one turn may carry: the first attempt that forwards reasoning and the
@@ -5177,7 +5212,9 @@ type PreparedStreamOutput =
       readonly allowed: true;
       readonly bytes: number;
       readonly toolCalls: ReturnType<typeof openAiToolCalls>;
-      readonly continuation: string | undefined;
+      readonly continuation:
+        | { readonly text: string; readonly projected: ReturnType<typeof incrementalUtf8ByteCount> }
+        | undefined;
     };
 
 /** Check provider output first, then the combined payload the runtime can receive after recovery. */
@@ -5198,22 +5235,21 @@ function prepareStreamOutput(
     return { allowed: false, bytes: providerBytes };
 
   const toolCalls = openAiToolCalls(response.toolCalls);
-  const { visibleSamplePrefix, continuationText } = session.recovery;
-  if (visibleSamplePrefix === undefined)
+  const { state, hold, visibleSamplePrefix, continuationText } = session.recovery;
+  if (state.retries === 0)
     return { allowed: true, bytes: providerBytes, toolCalls, continuation: undefined };
 
-  const continuation = continuationAfterSample(visibleSamplePrefix, continuationText);
+  const text =
+    visibleSamplePrefix === undefined
+      ? hold.release()
+      : continuationAfterSample(visibleSamplePrefix, continuationText);
   const toolBytes = toolCalls.length === 0 ? 0 : Buffer.byteLength(JSON.stringify(toolCalls));
-  // Leading whitespace was delivered outside the sample. The sample ends at its closing newline.
-  const deliveredBytes =
-    session.metrics.forwardedLeadingWhitespaceBytes +
-    Buffer.byteLength(visibleSamplePrefix) +
-    Buffer.byteLength(continuation) +
-    toolBytes;
+  const projected = forwardedTextWith(session, text);
+  const deliveredBytes = projected.bytes + toolBytes;
   const bytes = Math.max(providerBytes, deliveredBytes);
   return deliveredBytes > outputByteBackstop(maxOutputTokens)
     ? { allowed: false, bytes }
-    : { allowed: true, bytes, toolCalls, continuation };
+    : { allowed: true, bytes, toolCalls, continuation: { text, projected } };
 }
 
 async function streamGatewayResponse(
@@ -5240,7 +5276,10 @@ async function streamGatewayResponse(
     return;
   }
   const { continuation, toolCalls } = output;
-  if (continuation && !(await forwardStreamText(session, { content: continuation }, undefined)))
+  if (
+    continuation?.text &&
+    !(await forwardAnswerText(session, continuation.text, continuation.projected))
+  )
     return;
   if (!(await writeStreamedToolCalls(session, response, toolCalls))) return;
   writeSessionTerminal(session, response.finishReason);

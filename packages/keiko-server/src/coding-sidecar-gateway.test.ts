@@ -13679,11 +13679,11 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     ...assistantResponse("azure-coding-model"),
     content,
   });
-  const nativeCall = (): NormalizedResponse => ({
+  const nativeCall = (command = "git commit -am fix"): NormalizedResponse => ({
     ...assistantResponse("azure-coding-model"),
     content: "",
     finishReason: "tool_calls",
-    toolCalls: [{ id: "call-1", name: "shell", arguments: { command: "git commit -am fix" } }],
+    toolCalls: [{ id: "call-1", name: "shell", arguments: { command } }],
   });
 
   const settlements = vi.fn(() => ({ ok: true }));
@@ -13795,6 +13795,12 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     frameDeltas(body)
       .map((delta) => (typeof delta.content === "string" ? delta.content : ""))
       .join("");
+
+  function emittedNativeToolBytes(body: string): number {
+    const toolPayload = frameDeltas(body).find((delta) => "tool_calls" in delta)?.tool_calls;
+    if (!Array.isArray(toolPayload)) throw new Error("Missing native tool frame in control");
+    return Buffer.byteLength(JSON.stringify(toolPayload));
+  }
 
   it.each([
     ["Gemma-style element markup", GEMMA_MARKUP],
@@ -14193,13 +14199,8 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
 
   it("counts the emitted native tool payload with the sample and held continuation", async () => {
     const control = await live([nativeCall()]);
-    const toolPayload = frameDeltas(control.body).find(
-      (delta) => "tool_calls" in delta,
-    )?.tool_calls;
-    if (!Array.isArray(toolPayload)) throw new Error("Missing native tool frame in control");
-
     const { result, sink, seq, body, beforeRetry, sample } = await mixedSampleRecovery({
-      terminalToolBytes: Buffer.byteLength(JSON.stringify(toolPayload)),
+      terminalToolBytes: emittedNativeToolBytes(control.body),
     });
     expect(result).toBe(STREAMING);
     expect(seq.requests).toHaveLength(2);
@@ -14210,6 +14211,56 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
       outcome: "output-limit",
       limit: "answer",
+    });
+  });
+
+  it.each([
+    [0, "accepted", "tool_calls"],
+    [1, "output-limit", "length"],
+  ] as const)(
+    "admits held text and projected native tools as one recovered payload without a sample (%i excess bytes)",
+    async (overflow, outcome, finishReason) => {
+      const leading = "  ";
+      const held = "Checking now.";
+      // The control measures the actual nested JSON escaping of arguments from the emitted frame.
+      const quoted = '"'.repeat(64);
+      const control = await live([nativeCall(quoted)]);
+      const bound = outputByteBackstop(control.seq.requests[0]?.maxOutputTokens ?? 1);
+      const fill = bound - emittedNativeToolBytes(control.body) - Buffer.byteLength(leading + held);
+      const correction = { ...nativeCall(quoted + "x".repeat(fill + overflow)), content: held };
+      expect(
+        Buffer.byteLength(held) + Buffer.byteLength(JSON.stringify(correction.toolCalls)),
+      ).toBeLessThan(bound);
+      const { body, seq, sink } = await live([textual(leading + GEMMA_MARKUP), correction]);
+
+      expect(seq.requests).toHaveLength(2);
+      expect(liveText(body)).toBe(overflow === 0 ? leading + held : leading);
+      expect(body.includes('"tool_calls":')).toBe(overflow === 0);
+      expect(body).toContain(`"finish_reason":"${finishReason}"`);
+      expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+        outcome,
+        outputBytes: bound + overflow,
+        textualToolCallRecovery: "retried-native",
+      });
+    },
+  );
+
+  it("counts a corrective prose delta against the whitespace already delivered without a sample", async () => {
+    const control = await live([textual("Done.")]);
+    const bound = outputByteBackstop(control.seq.requests[0]?.maxOutputTokens ?? 1);
+    const leading = " ";
+    const { body, seq, sink } = await live([
+      textual(leading + GEMMA_MARKUP),
+      textual("x".repeat(bound)),
+    ]);
+
+    expect(seq.requests).toHaveLength(2);
+    expect(Buffer.byteLength(liveText(body))).toBe(Buffer.byteLength(leading));
+    expect(body).toContain('"finish_reason":"length"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
+      limit: "answer",
+      outputBytes: bound + 1,
     });
   });
 
