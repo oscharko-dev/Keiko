@@ -68,6 +68,7 @@ import { createNativeWebSearch } from "./nativeWebSearch.js";
 import * as nativeBackend from "./devLaneRuntimeProcessBackend.js";
 import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { VerificationRunnerManager } from "../editor/verificationRunner.js";
+import { canonicalManagedRootPath } from "../task-workspace/managed-root.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
@@ -1370,6 +1371,8 @@ async function bootWindowsCandidate(
     sessionPairingPort: createFakeSessionPairingPort(),
   });
   expect(deps.codingRuntimeHostQualified, deps.codingRuntimeUnavailableReason).toBe(true);
+  // The Start authority contains the fixture's worktree in the root this composition derives.
+  expect(fixture.managedRoot).toBe(deps.managedTaskWorkspaceRoot);
   expect(deps.codingRuntimeVersion).toEqual({
     opencode: portable.sidecar.summary.upstreamVersion,
     pinned: OPENCODE_PINNED_VERSION,
@@ -2318,11 +2321,13 @@ function assertResponseMetadata(response: Response): void {
 async function setupWorkspace(
   managedRootSegments: readonly string[] = ["managed"],
 ): Promise<FunctionalWorkspaceFixture> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-opencode-functional-")));
+  // Production composes and persists only the native canonical spelling. On Windows the temporary
+  // directory can be an 8.3 short path, which the JavaScript `realpathSync` leaves as it is.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-opencode-functional-")));
   roots.push(root);
   const repository = join(root, "repository");
   startRepository = repository;
-  const managedRoot = join(root, ...managedRootSegments);
+  const managedRoot = canonicalManagedRootPath(join(root, ...managedRootSegments));
   mkdirSync(repository, { recursive: true });
   git(repository, ["init", "-q", "-b", "main"]);
   git(repository, ["config", "user.email", "functional@keiko.example"]);
