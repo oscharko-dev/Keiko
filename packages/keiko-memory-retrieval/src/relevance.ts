@@ -395,27 +395,27 @@ const EXECUTION_COMPOUNDS = new Set(
 );
 // "This is not", "isn't about", "we do not mean": the denial belongs to the meaning itself.
 // "The problem is not the continuous integration" speaks about the thing and denies no name.
-const DENIAL_BEFORE = new RegExp(
-  "(?:^| )(?:" +
-    "(?:(?:is|was|are|s) not|(?:isn|wasn|aren) t|(?:ist|war|sind) (?:nicht|keine?))(?: (?:an?|eine?))?|" +
-    "(?:(?:not|t|never|nicht) (?:mean|meant|about|talking about|stand for)|" +
-    "no (?:link|relation|connection) to|(?:meinen|meine) (?:wir |ich )?nicht)" +
-    "(?: (?:an?|the|our|die|eine))?)$",
-  "u",
-);
+const DENIALS_BEFORE: readonly RegExp[] = [
+  /(?:^| )(?:is|was|are|s) not(?: an?)?$/u,
+  /(?:^| )(?:isn|wasn|aren) t(?: an?)?$/u,
+  /(?:^| )(?:ist|war|sind) (?:nicht|keine?)(?: eine?)?$/u,
+  /(?:^| )(?:not|t|never) (?:mean|meant|about|talking about|stand for)(?: (?:an?|the|our))?$/u,
+  /(?:^| )no (?:link|relation|connection) to(?: (?:an?|the|our))?$/u,
+  /(?:^| )(?:meinen|meine) (?:wir |ich )?nicht(?: (?:die|eine))?$/u,
+];
 const DENIAL_AFTER = /^(?:is|was|ist|war) (?:not|nicht) (?:meant|gemeint)(?: |$)/u;
 const DENIAL_WORDS = 6;
 // "Go test ./...", "Go vet" and "Go build ./cmd/server is slow" are invocations of the tool.
 const TOOL_OUTCOMES =
   "(?:is|was|must|should|can|has|fails?|failed|crashes|crashed|passes|passed|works|takes|took|hangs|breaks|runs)";
 const TOOL_INVOCATION = new RegExp(
-  "^\\s+(?:" +
+  String.raw`^\s+(?:` +
     [
-      "mod (?:download|edit|graph|init|tidy|vendor|verify|why)(?!\\p{L})",
-      "(?:fmt|vet)\\s+[.-]",
-      "(?:build|clean|generate|test|tool|work) (?:\\S*/\\.\\.|-\\p{L}|\\S+\\.go(?!\\S))",
-      "(?:get|install|list|run) (?:\\S*/\\.\\.|\\S+\\.go(?!\\S))",
-      `(?:build|clean|fmt|generate|get|install|list|mod|run|test|tool|vet|work) (?:(?:\\./\\S+|\\S+/\\.\\.\\.) )?${TOOL_OUTCOMES}(?![^\\s.,!?])`,
+      String.raw`mod (?:download|edit|graph|init|tidy|vendor|verify|why)(?!\p{L})`,
+      String.raw`(?:fmt|vet)\s+[.-]`,
+      String.raw`(?:build|clean|generate|test|tool|work) (?:\S*/\.\.|-\p{L}|\S+\.go(?!\S))`,
+      String.raw`(?:get|install|list|run) (?:\S*/\.\.|\S+\.go(?!\S))`,
+      String.raw`(?:build|clean|fmt|generate|get|install|list|mod|run|test|tool|vet|work) (?:(?:\./\S+|\S+/\.\.\.) )?${TOOL_OUTCOMES}(?![^\s.,!?])`,
     ].join("|") +
     ")",
   "u",
@@ -2114,7 +2114,8 @@ function isDeniedAt(
     .slice(first, start)
     .filter(({ index }) => index > (words[first]?.index ?? 0) + sentence)
     .map(([word]) => normalizeMemoryText(word));
-  return DENIAL_BEFORE.test(own.join(" "));
+  const spokenBefore = own.join(" ");
+  return DENIALS_BEFORE.some((denial) => denial.test(spokenBefore));
 }
 
 /** Where the prompt first and last spells out what each abbreviation stands for. */
