@@ -35,16 +35,16 @@ const DEFINITIONS = [
   "X is the acronym of {meaning}.",
   "X refers to {meaning}.",
   "X stands here for {meaning}.",
-  "X is our {meaning}.",
   "I use X to mean {meaning}.",
   "We use X to refer to {meaning}.",
   "We use X as an abbreviation for {meaning}.",
   "We use X as short for {meaning}.",
   "We call our {meaning} X.",
   "Our {meaning}, or X, is old.",
+  "Our {meaning} (or X) is old.",
+  "Our {meaning}, aka X, is old.",
   "Our {meaning} is abbreviated as X.",
   "Wir nutzen X als Abkürzung für {meaning}.",
-  "X is the {meaning}.",
   "X, short for {meaning}, is old.",
   "X (short for {meaning}) is old.",
   "By X we mean {meaning}.",
@@ -148,6 +148,39 @@ describe("a technical use after another meaning", () => {
   });
 });
 
+describe("an ordinary word proves no technical use", () => {
+  it.each([
+    "Who runs X?",
+    "What action follows X?",
+    "Is X her job?",
+    "Who merges the notes on X?",
+    "Wer macht den Job für X?",
+  ])("after another meaning: %s", (question) => {
+    for (const name of NAMES) {
+      const meaning = `${name} means ${OTHER_EXPANSION[name]}.`;
+      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(false);
+      expect(recalls(`${question.replaceAll("X", name)} ${meaning}`, name)).toBe(false);
+    }
+  });
+
+  it.each([
+    ["When we run CI builds, CI means customer interview.", "CI"],
+    ["Go is a board game here. Do we run Go tournaments?", "Go"],
+  ] as const)("nor does the defining sentence or the game: %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
+  });
+});
+
+describe("a description with the same initials", () => {
+  it.each([
+    ["CI is our critical infrastructure. What did we decide?", "CI"],
+    ["DB is the default backend. What did we decide?", "DB"],
+    ["Do we check code, images, or CI? What is our rule?", "CI"],
+  ] as const)("defines nothing in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(true);
+  });
+});
+
 describe("a denied meaning explains nothing", () => {
   it.each([
     'This is not continuous integration. CI means "the green light".',
@@ -158,8 +191,13 @@ describe("a denied meaning explains nothing", () => {
     expect(recalls(query, "CI")).toBe(false);
   });
 
-  it("while an affirmed one does", () => {
-    expect(recalls('This is continuous integration. CI means "the green light".', "CI")).toBe(true);
+  it.each([
+    'This is continuous integration. CI means "the green light".',
+    'Never skip continuous integration. CI means "our checks".',
+    'Is it red or not? Continuous integration is slow. CI means "our checks".',
+    'This is not only continuous integration. CI means "our checks".',
+  ])("while an affirmed one does in %s", (query) => {
+    expect(recalls(query, "CI")).toBe(true);
   });
 });
 
@@ -171,16 +209,23 @@ describe("a Go tool invocation", () => {
     "Go vet is required.",
     "Go mod tidy runs first.",
     "Then Go test ./... must pass.",
+    "Go build fails. Why?",
+    "Go run ./cmd/server crashes. Why?",
   ])("names the tool in %s", (query) => {
     expect(recalls(query, "Go")).toBe(true);
   });
 
-  it.each(["Go run ./build.sh now.", "Go test the parser.", "Go vet it."])(
-    "is a request in %s",
-    (query) => {
-      expect(recalls(query, "Go")).toBe(false);
-    },
-  );
+  it.each([
+    "Go run ./build.sh now.",
+    "Go test the parser.",
+    "Go vet it.",
+    "Go vet my patch.",
+    "Go vet our dependencies.",
+    "Go fix main.go now.",
+    "Go install -g prettier.",
+  ])("is a request in %s", (query) => {
+    expect(recalls(query, "Go")).toBe(false);
+  });
 });
 
 describe("words that do not belong to the name", () => {
@@ -305,6 +350,18 @@ describe("Go where a verb can stand", () => {
     "Ready to Go?",
     "Let it Go.",
     "Status: Go.",
+    "Go: run prettier.",
+    "@bot Go press.",
+    "@bot Go check the docs.",
+    "The build passed, Go merge.",
+    "All good, Go deploy.",
+    "As soon as Prettier passes, Go deploy.",
+    "After that, Go merge.",
+    "Sounds good, Go with option B.",
+    "Alles klar, Go!",
+    "Ready, set, Go!",
+    "Gib mir das Go.",
+    "Haben wir das Go vom Kunden?",
     "Go what next?",
     "Branch feature/Go-123",
     "Launch decision: Go.",
@@ -350,6 +407,15 @@ describe("Go where a verb can stand", () => {
     "Can Go call C?",
     "Should Go be pinned?",
     "Is it Go?",
+    "Which is faster, Go or Rust?",
+    "Was ist schneller, Go oder Rust?",
+    "Rust is our default, Go our fallback.",
+    "We use python for scripts, Go for services.",
+    "Review the rust and Go code.",
+    "Install docker and Go on my laptop.",
+    "When we upgrade, Go code breaks.",
+    "Go — what did we decide?",
+    "No Go here?",
     "We migrated to Go.",
     "Why did you and Go fans disagree?",
     "We use Rust, Go.",
@@ -410,6 +476,7 @@ describe("the board game", () => {
     "Das Go-Spiel ist alt.",
     "Go ist hier ein Brettspiel.",
     "I play chess and Go.",
+    "I play chess, Go and poker.",
     "Go refers to the board game.",
     "Go was a board game first.",
     "Go is a very old game.",

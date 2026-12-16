@@ -3772,7 +3772,8 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   spells the established expansion out, or the quotation shares a word with it or is written in
   another script. A stated other meaning holds for every mention in the text, before and after it,
   except for a mention with its own technical proof: a technical description, the
-  established expansion, or a sentence about building, testing or running software. Examples are
+  established expansion, or a sentence that is clearly about building, testing or running software. One ordinary word
+  such as "run" or "job" is no proof. Examples are
   "How do we configure CI in GitHub Actions?", "CI as infrastructure" or
   "continuous integration (CI)", and unless the text corrects it ("we mean continuous integration").
   Where one form has two readings, the rule refuses the topic: "CI (cached images)" looks like
