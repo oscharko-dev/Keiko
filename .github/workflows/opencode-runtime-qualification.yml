@@ -90,6 +90,11 @@ jobs:
             npm run provision:ripgrep
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Restore the stock container access of the hosted Windows image
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Qualify the exact candidate on the native host
         shell: pwsh
         env:

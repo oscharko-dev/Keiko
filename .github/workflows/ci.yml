@@ -1848,6 +1848,11 @@ jobs:
         # existing-install revalidation, launch failure, tamper rejection, and adversarial arguments.
         timeout-minutes: 20
         run: node scripts/__tests__/windows-setup-bootstrap-smoke.mjs
+      - name: Restore the stock container access of the hosted Windows image
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Qualify the selected Windows OpenCode through the shipping supervisor
         if: runner.os == 'Windows'
         shell: pwsh

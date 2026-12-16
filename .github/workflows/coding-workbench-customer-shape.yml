@@ -317,6 +317,11 @@ jobs:
           artifact-ids: ${{ inputs.staged_root_artifact_id }}
           path: ${{ runner.temp }}/keiko-npm-product
           merge-multiple: true
+      - name: Restore the stock container access of the hosted Windows image
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Install and admit the npm runtime from the reviewed registry artifact
         id: native-admission
         shell: pwsh

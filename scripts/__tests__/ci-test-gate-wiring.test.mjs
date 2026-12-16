@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -131,6 +131,45 @@ it("runs the selected Windows OpenCode proof without release authority", () => {
     run: 'node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"',
   });
   expect(job.permissions).toEqual({ contents: "read" });
+});
+
+// Each hosted entry that starts OpenCode inside the Windows AppContainer needs the stock client
+// entry on the mount manager, which GitHub's server images lack. A new entry must restore it too.
+it("restores the stock container access before every hosted Windows OpenCode qualification", () => {
+  const entries =
+    /qualify-opencode-windows-candidate|--npm-runtime-(?:release|target)|opencode-runtime-approval\.mjs qualify/u;
+  const qualified = [];
+  const workflows = resolve(repoRoot, ".github/workflows");
+  for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/u.test(name))) {
+    const { jobs } = parse(readFileSync(resolve(workflows, file), "utf8"));
+    for (const [name, { steps = [] }] of Object.entries(jobs)) {
+      const proof = steps.findIndex((step) => entries.test(step.run ?? ""));
+      if (proof === -1) continue;
+      qualified.push(`${file}:${name}`);
+      expect(steps[proof - 1], `${file}:${name}`).toEqual({
+        name: "Restore the stock container access of the hosted Windows image",
+        if: "runner.os == 'Windows'",
+        shell: "pwsh",
+        "timeout-minutes": 5,
+        run: "./scripts/restore-hosted-windows-container-access.ps1",
+      });
+    }
+  }
+  expect(qualified.toSorted()).toEqual([
+    "ci.yml:cross-platform-smoke",
+    "coding-workbench-customer-shape.yml:qualify-npm-runtime",
+    "opencode-runtime-qualification.yml:qualify",
+  ]);
+});
+
+it("never changes device access outside a disposable hosted runner", () => {
+  const script = readFileSync(
+    resolve(repoRoot, "scripts/restore-hosted-windows-container-access.ps1"),
+    "utf8",
+  );
+  const guard = script.indexOf('$env:RUNNER_ENVIRONMENT -cne "github-hosted"');
+  expect(guard).toBeGreaterThan(-1);
+  expect(guard).toBeLessThan(script.indexOf("Add-Type"));
 });
 
 // GEN-TEST-E2E-005: the editor/git/LK browser suites were wired into no workflow and could silently

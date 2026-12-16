@@ -465,6 +465,32 @@ is handed back to that inherited DACL, so it stays private and the tree's grant 
 
 ---
 
+## Every run on one Windows machine fails `runtime-failed` before it is ready, with `EPERM` on `realpath`
+
+**Symptom**
+
+Runs are accepted and then end within seconds, before any model request. Every repository and every
+model is affected, on this machine only.
+
+**Root Cause**
+
+OpenCode resolves its temporary directory at startup. Windows answers that lookup through its mount
+manager, and stock Windows 11 lets application containers query it. On some machines that
+permission is missing, so the lookup is refused inside the run's AppContainer (ADR-0043, "Mount
+manager access"). Rebinding the repository, restarting or changing the model cannot help.
+
+**Diagnostic Steps**
+
+1. Read the run's timeline with `keiko support analyze`. Its `coding-runtime.exit` line carries
+   `runtimeStartupFailure: filesystem-access-denied`, `runtimeStartupErrno: EPERM` and
+   `runtimeStartupFsOperation: realpath`.
+2. A different operation or errno is a different problem.
+
+**Resolution**
+
+There is no setting in Keiko that repairs this yet. The fix is tracked in
+[#4774](https://github.com/oscharko-dev/Keiko/issues/4774). Do not turn off Keiko's confinement.
+
 ## A run fails `runtime-failed` right after a long model turn, with `GATEWAY_MALFORMED_TOOL_CALL`
 
 | Field             | Value                                                                                                          |

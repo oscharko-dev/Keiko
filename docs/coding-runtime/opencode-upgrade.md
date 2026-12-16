@@ -98,6 +98,11 @@ The owner's steps:
    | Intel macOS, x64 Node.js           | The same real-binary and Seatbelt coverage, using the Intel target's ripgrep.                                                                                                                                                                                                                           |
    | Windows x64, x64 Node.js           | Real service inventory and retained sessions, both cross-root and resumed. The exact candidate must reach readiness and complete a synthetic model turn through the shipping Workbench BFF, supervisor, and AppContainer pipe relay. A separate confinement probe exercises the same pinned supervisor. |
 
+   On the Windows runner, the workflow first restores the mount manager entry that stock Windows 11
+   gives application containers and GitHub's server images lack (ADR-0043, "Mount manager access").
+   The receipt therefore covers hosts with that entry; the others are tracked in
+   [#4774](https://github.com/oscharko-dev/Keiko/issues/4774).
+
    The tool verifies the processor and Node.js architecture. Each required Vitest file must
    report passing assertions. The previous binary and opt-in credential canaries can be skipped.
    The real-binary suites receive the package's executable and candidate identity with fixture
