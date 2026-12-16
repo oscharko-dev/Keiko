@@ -639,7 +639,7 @@ const NPM_DIAGNOSTIC_FALLBACKS = {
 };
 
 function npmDiagnosticField(line, schema, name) {
-  const value = line.extra?.[name] ?? line[name];
+  const value = line[name];
   if (typeof value !== "string") return [];
   const definition = schema?.fields[name];
   const known =
@@ -1013,27 +1013,25 @@ export function npmRuntimeInstalledPath({ lockfile, product, productIntegrity, r
   return path;
 }
 
-/** Prove installed-lane activation and a successful, terminal run in the same fresh server. */
+/** Prove installed-lane activation and settlement from the same server's persisted log. */
 export function assertNpmRuntimeAdmission(lines, target, runId) {
   const activated = lines.find(
     (line) =>
       line.op === "coding-runtime.dev-lane.activated" &&
-      line.extra?.lane === "npm-runtime-package" &&
-      line.extra?.target === target &&
-      line.extra?.evidenceClass === "functional-not-platform-qualified",
+      line.lane === "npm-runtime-package" &&
+      line.target === target &&
+      line.evidenceClass === "functional-not-platform-qualified",
   );
-  const settled = lines.some((line) => {
-    const fields = line.extra ?? {};
-    return (
+  const settled = lines.some(
+    (line) =>
       line.op === "coding-runtime.run.settled" &&
       line.instanceId === activated?.instanceId &&
       line.correlationId === runId &&
-      fields.runtimeSource === "keiko-sidecar" &&
-      fields.modelSource === "keiko-model-gateway" &&
-      fields.state === "succeeded" &&
-      fields.terminal === true
-    );
-  });
+      line.runtimeSource === "keiko-sidecar" &&
+      line.modelSource === "keiko-model-gateway" &&
+      line.state === "succeeded" &&
+      line.terminal === true,
+  );
   if (activated === undefined || typeof activated.instanceId !== "string" || !settled) {
     throw new Error("the installed npm runtime did not produce native activation and run evidence");
   }

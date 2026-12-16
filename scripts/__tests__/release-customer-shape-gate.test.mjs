@@ -3,8 +3,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
+import {
+  fixtureLine,
+  fixtureProcess,
+  segmentIdentity,
+  writeFixtureSegment,
+} from "../../tests/support/activity-log-segments.ts";
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 import {
+  activityLogLines,
   assertNpmReleaseReceipts,
   assertNpmRuntimeAdmission,
   assertNpmRuntimeReadiness,
@@ -136,6 +143,40 @@ function nativeArtifactFixture() {
   return { run, jobs, stage, receipts };
 }
 
+const ADMISSION_TIMESTAMP = Date.parse("2026-12-16T03:05:31Z");
+const ADMISSION_RUN_ID = "run-qualification-fixture";
+const ADMISSION_TARGET = "macos-arm64";
+
+function writeNativeAdmissionLog(stateDir) {
+  const process = fixtureProcess(4242, "aabbccdd");
+  const activation = fixtureLine(process, ADMISSION_TIMESTAMP, {
+    op: "coding-runtime.dev-lane.activated",
+    correlationId: "discovery-qualification-fixture",
+    fields: {
+      lane: "npm-runtime-package",
+      target: ADMISSION_TARGET,
+      evidenceClass: "functional-not-platform-qualified",
+    },
+  });
+  const settlement = fixtureLine(process, ADMISSION_TIMESTAMP + 1, {
+    op: "coding-runtime.run.settled",
+    correlationId: ADMISSION_RUN_ID,
+    fields: {
+      runId: ADMISSION_RUN_ID,
+      state: "succeeded",
+      revision: 5,
+      requestedMode: "supervised-coding",
+      terminal: true,
+      runtimeSource: "keiko-sidecar",
+      modelSource: "keiko-model-gateway",
+    },
+  });
+  writeFixtureSegment(stateDir, segmentIdentity(process, ADMISSION_TIMESTAMP, 1), [
+    activation,
+    settlement,
+  ]);
+}
+
 function failureOutputFixture() {
   const root = mkdtempSync(join(tmpdir(), "keiko-npm-runtime-failure-test-"));
   const stateDir = join(root, "transient-state");
@@ -172,18 +213,28 @@ describe("npm runtime admission failure evidence", () => {
         { op: "coding-runtime.run.settled", state: "failed", failureCode: "runtime-failed" },
         { op: "runtime.confinement.failed", launchPhase: "[redacted]" },
       ];
-      const lines = expected.map(({ op, ...extra }) => ({
-        op,
-        correlationId: runId,
-        instanceId: privateText,
-        message: privateText,
-        extra: {
-          ...extra,
-          launchPhase: extra.launchPhase === undefined ? undefined : privateText,
+      const process = fixtureProcess(8259, "1ecb712c");
+      const [readiness, ...otherEvents] = expected;
+      const readinessRecord = JSON.parse(
+        fixtureLine(process, ADMISSION_TIMESTAMP, {
+          op: readiness.op,
+          correlationId: runId,
+          fields: { phase: readiness.phase, transportCode: readiness.transportCode },
+        }),
+      );
+      const lines = [
+        { ...readinessRecord, extra: { phase: "endpoint", transportCode: privateText } },
+        ...otherEvents.map(({ op, ...fields }) => ({
+          ...fields,
+          op,
+          correlationId: runId,
+          instanceId: privateText,
+          message: privateText,
+          launchPhase: fields.launchPhase === undefined ? undefined : privateText,
           path: privateText,
-        },
-      }));
-      lines.push({ op: privateText, reason: privateText });
+        })),
+        { op: privateText, reason: privateText },
+      ];
       writeFileSync(f.log, lines.map((line) => JSON.stringify(line)).join("\n"));
       await expect(
         withNpmRuntimeFailureEvidence(f, (progress) => {
@@ -516,41 +567,46 @@ describe("native npm runtime qualification", () => {
     );
   });
 
-  it("refuses readiness without the selected native npm lane and same-instance terminal run", () => {
-    const target = "macos-arm64";
-    const runId = "run-qualification-fixture";
-    const activation = {
-      op: "coding-runtime.dev-lane.activated",
-      instanceId: "first-instance",
-      extra: {
-        lane: "npm-runtime-package",
-        target,
-        evidenceClass: "functional-not-platform-qualified",
-      },
-    };
-    const settlement = {
-      op: "coding-runtime.run.settled",
-      instanceId: "first-instance",
-      correlationId: runId,
-      extra: {
-        state: "succeeded",
-        terminal: true,
-        runtimeSource: "keiko-sidecar",
-        modelSource: "keiko-model-gateway",
-      },
-    };
-    expect(() => assertNpmRuntimeAdmission([activation, settlement], target, runId)).not.toThrow();
-    expect(() => assertNpmRuntimeAdmission([activation], target, runId)).toThrow();
-    expect(() =>
-      assertNpmRuntimeAdmission([activation, settlement], "windows-x64", runId),
-    ).toThrow();
-    expect(() =>
-      assertNpmRuntimeAdmission(
-        [activation, { ...settlement, instanceId: "second-instance" }],
-        target,
-        runId,
-      ),
-    ).toThrow();
+  it("accepts only matching activation and terminal evidence from serialized Activity Log records", () => {
+    const f = failureOutputFixture();
+    try {
+      writeNativeAdmissionLog(f.stateDir);
+      const [activation, settlement] = activityLogLines(f.stateDir);
+      expect(activation.extra).toBeUndefined();
+      expect(settlement.extra).toBeUndefined();
+      expect(() =>
+        assertNpmRuntimeAdmission([activation, settlement], ADMISSION_TARGET, ADMISSION_RUN_ID),
+      ).not.toThrow();
+      const differentActivation = [
+        { lane: "dev-checkout" },
+        { target: "windows-x64" },
+        { evidenceClass: "release-qualified" },
+        { instanceId: undefined },
+        { lane: undefined, extra: { lane: "npm-runtime-package" } },
+      ];
+      const differentSettlement = [
+        { instanceId: "aabbccee" },
+        { correlationId: "run-other-qualification-fixture" },
+        { runtimeSource: "codex-cli-adapter" },
+        { modelSource: "openai-api-key-through-gateway" },
+        { state: "failed" },
+        { terminal: false },
+        { state: undefined, extra: { state: "succeeded" } },
+      ];
+      const invalid = [
+        [activation],
+        [settlement],
+        ...differentActivation.map((fields) => [{ ...activation, ...fields }, settlement]),
+        ...differentSettlement.map((fields) => [activation, { ...settlement, ...fields }]),
+      ];
+      for (const lines of invalid) {
+        expect(() => assertNpmRuntimeAdmission(lines, ADMISSION_TARGET, ADMISSION_RUN_ID)).toThrow(
+          "the installed npm runtime did not produce native activation and run evidence",
+        );
+      }
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
   });
 
   it("requires readiness from the npm runtime under the candidate's approved OpenCode version", () => {
