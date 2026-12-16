@@ -42,12 +42,12 @@ function requireCommitSha(value, label) {
   return value;
 }
 
-function updatePublicationRefs(runGh, repositoryId, refs, beforeOid, afterOid) {
+function updateReleaseRefs(runGh, repositoryId, refUpdates) {
   const clientMutationId = randomUUID();
   const input = {
     repositoryId,
     clientMutationId,
-    refUpdates: refs.map((name) => ({ name, beforeOid, afterOid, force: false })),
+    refUpdates,
   };
   const response = runGh(["api", "graphql", "--input", "-"], {
     input: JSON.stringify({ query: UPDATE_PUBLICATION_REFS, variables: { input } }),
@@ -61,6 +61,18 @@ function updatePublicationRefs(runGh, repositoryId, refs, beforeOid, afterOid) {
   } catch {
     return false;
   }
+}
+
+function releaseRefUpdate(name, beforeOid, afterOid, force = false) {
+  return { name, beforeOid, afterOid, force };
+}
+
+function updatePublicationRefs(runGh, repositoryId, refs, beforeOid, afterOid) {
+  return updateReleaseRefs(
+    runGh,
+    repositoryId,
+    refs.map((name) => releaseRefUpdate(name, beforeOid, afterOid)),
+  );
 }
 
 function publicationRefCommit(runGh, repository, name) {
@@ -101,7 +113,8 @@ export function reserveStableNpmPublication({ runGh, repository, tag, commit, up
   const repositoryId = repo?.node_id;
   if (typeof repositoryId !== "string" || repo.full_name !== repository)
     fail("the npm publication repository identity could not be verified.");
-  const gateRefs = [`${PUBLICATION_REFS}/tags/${tag}`];
+  const tagGate = `${PUBLICATION_REFS}/tags/${tag}`;
+  const gateRefs = [tagGate];
   if (updatesLatest) gateRefs.push(`${PUBLICATION_REFS}/latest`);
   const holder = `${PUBLICATION_REFS}/owners/${randomUUID()}`;
   const refs = [...gateRefs, holder];
@@ -109,6 +122,17 @@ export function reserveStableNpmPublication({ runGh, repository, tag, commit, up
     confirmPublicationClaim(github, repository, gateRefs, holder, commit);
   return {
     holder,
+    writeTag: (expectedOid) =>
+      updateReleaseRefs(github, repositoryId, [
+        releaseRefUpdate(holder, commit, commit),
+        releaseRefUpdate(tagGate, commit, commit),
+        releaseRefUpdate(
+          `refs/tags/${tag}`,
+          expectedOid ?? ABSENT_REF,
+          commit,
+          expectedOid !== undefined,
+        ),
+      ]),
     release: () => {
       if (updatePublicationRefs(github, repositoryId, refs, commit, ABSENT_REF)) return;
       if (publicationRefCommit(github, repository, holder) === undefined) return;
@@ -231,12 +255,18 @@ function peeledTagCommit(runGh, repository, tag, target) {
   return requireCommitSha(annotated.object.sha, `the ${tag} tag`);
 }
 
-/** The commit `tag` points at, peeling an annotated tag, or undefined when the tag does not exist. */
-export function remoteTagCommit(runGh, repository, tag) {
+function remoteTagState(runGh, repository, tag) {
   const ref = readGithub(runGh, `repos/${repository}/git/ref/tags/${tag}`);
   if (ref.kind === "missing") return undefined;
   if (ref.kind === "error") fail(`the ${tag} ref could not be read (${ref.reason}).`);
-  return peeledTagCommit(runGh, repository, tag, ref.value?.object);
+  const object = ref.value?.object;
+  const commit = peeledTagCommit(runGh, repository, tag, object);
+  return { commit, oid: requireCommitSha(object.sha, `the ${tag} ref object`) };
+}
+
+/** The commit `tag` points at, peeling an annotated tag, or undefined when the tag does not exist. */
+export function remoteTagCommit(runGh, repository, tag) {
+  return remoteTagState(runGh, repository, tag)?.commit;
 }
 
 export function releaseExists(runGh, repository, tag) {
@@ -343,7 +373,7 @@ function ownerRequestHolds(runs, owners, remoteTagSha) {
  * @param runGh   (args) => {status, stdout, stderr, error}; reads with the workflow token
  * @param runNpm  (args) => {status, stdout, stderr, error}
  */
-export function planReleaseCandidate({
+function planReleaseCandidateWithTag({
   candidateSha,
   owners,
   repository,
@@ -363,11 +393,14 @@ export function planReleaseCandidate({
     readiness,
     remoteTagSha: undefined,
   };
+  let tagRefOid;
   if (readiness.ready) {
     facts.published =
       npmHasVersion(runNpm, rootPackage.name, rootPackage.version) ||
       releaseExists(runGh, repository, tag);
-    facts.remoteTagSha = remoteTagCommit(runGh, repository, tag);
+    const tagState = remoteTagState(runGh, repository, tag);
+    facts.remoteTagSha = tagState?.commit;
+    tagRefOid = tagState?.oid;
     const runs = readReleaseDispatchRuns(runGh, repository);
     facts.publishRunActive = runs.some(
       (run) => run?.head_branch === tag && OPEN_RUN_STATUSES.has(run?.status),
@@ -378,47 +411,15 @@ export function planReleaseCandidate({
       facts.remoteTagSha !== undefined &&
       ownerRequestHolds(runs, owners, facts.remoteTagSha);
   }
-  return releaseCandidatePlan(facts);
+  return { plan: releaseCandidatePlan(facts), tagRefOid };
+}
+
+export function planReleaseCandidate(input) {
+  return planReleaseCandidateWithTag(input).plan;
 }
 
 function readDevHead(runGh, repository) {
   return readFound(runGh, `repos/${repository}/git/ref/heads/dev`, "the dev head")?.object?.sha;
-}
-
-function writeArgs(repository, plan, candidateSha) {
-  if (plan.action === "create") {
-    return [
-      "api",
-      "--method",
-      "POST",
-      `repos/${repository}/git/refs`,
-      "-f",
-      `ref=refs/tags/${plan.tag}`,
-      "-f",
-      `sha=${candidateSha}`,
-    ];
-  }
-  return [
-    "api",
-    "--method",
-    "PATCH",
-    `repos/${repository}/git/refs/tags/${plan.tag}`,
-    "-f",
-    `sha=${candidateSha}`,
-    "-F",
-    "force=true",
-  ];
-}
-
-/**
- * The commit a ref-write response body says the tag now points at, or undefined when the body is
- * not a lightweight ref pointing at a commit. GitHub's git-refs POST/PATCH returns the ref just
- * written with `object.type === "commit"` and `object.sha` set to the commit passed in, so the
- * response body is authoritative and — unlike a subsequent GET — is atomic with the write.
- */
-function writtenCommitSha(body) {
-  if (body?.object?.type !== "commit") return undefined;
-  return typeof body.object.sha === "string" ? body.object.sha : undefined;
 }
 
 /**
@@ -445,40 +446,24 @@ function refusedWriteOutcome({ candidateSha, plan, repository, runGhWithTagToken
 }
 
 /**
- * Writes the tag for a create or move plan with the tag token and proves the result from the
- * write's own response body. Any other plan writes nothing.
- *
- * GitHub's git-refs API is eventually consistent for read-after-write: a POST that returns 201
- * (or a PATCH that returns 200) can be invisible to the next GET for a short window, so proving
- * the write by re-reading the ref races that window and turns a successful tag write into a
- * failed job. The write's own response body carries the ref just written — `object.sha` is the
- * commit the ref now points at, atomic with the write and immune to that race — so verify from
- * the body instead. This is not a retry; it is the correct authority for the write's result.
- * A refused write is read back once (refusedWriteOutcome): the refusal carries no ref, and only
- * the tag's current commit can say whether a concurrent writer already reached the same goal.
- *
- * @param runGhWithTagToken  (args, options) => {status, stdout, stderr, error}; the GitHub App token
- * @returns {false | "written" | "already-current"}  false when the plan writes nothing
+ * A tag write checks its exact previous ref and the current reservation in the same GitHub
+ * transaction. If a delayed request reaches GitHub after release, its old holder cannot authorize
+ * it, even when the previous tag value and the candidate commit happen to match again.
  */
-export function applyReleaseCandidatePlan({ candidateSha, plan, repository, runGhWithTagToken }) {
+export function applyReleaseCandidatePlan({
+  candidateSha,
+  plan,
+  repository,
+  runGhWithTagToken,
+  reservation,
+  tagRefOid,
+}) {
   if (!WRITING_ACTIONS.has(plan.action)) return false;
-  const result = runGhWithTagToken(writeArgs(repository, plan, candidateSha));
-  if (result?.error !== undefined || result?.status !== 0) {
-    return refusedWriteOutcome({ candidateSha, plan, repository, runGhWithTagToken });
+  if ((plan.action === "move") !== (tagRefOid !== undefined)) {
+    fail(`the ${plan.tag} write is missing its exact previous ref state.`);
   }
-  let body;
-  try {
-    body = JSON.parse(String(result.stdout ?? ""));
-  } catch {
-    fail(`the ${plan.tag} write response (${plan.action}) could not be parsed as JSON.`);
-  }
-  const writtenSha = writtenCommitSha(body);
-  if (writtenSha !== candidateSha) {
-    fail(
-      `${plan.tag} points at ${writtenSha ?? "?"} after the write (${plan.action}), not ${candidateSha}.`,
-    );
-  }
-  return "written";
+  if (reservation.writeTag(tagRefOid)) return "written";
+  return refusedWriteOutcome({ candidateSha, plan, repository, runGhWithTagToken });
 }
 
 const RUN_MODES = new Set(["--plan", "--apply", "--request"]);
@@ -487,6 +472,31 @@ const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 function requireTagToken(env) {
   if (typeof env.KEIKO_RELEASE_TAG_TOKEN !== "string" || env.KEIKO_RELEASE_TAG_TOKEN === "") {
     fail("the release tag token is missing.");
+  }
+}
+
+function refreshAndWriteReleaseCandidate(planInputs, tag, runGhWithTagToken) {
+  const { candidateSha, repository } = planInputs;
+  const reservation = reserveStableNpmPublication({
+    runGh: runGhWithTagToken,
+    repository,
+    tag,
+    commit: candidateSha,
+    updatesLatest: false,
+  });
+  try {
+    const { plan, tagRefOid } = planReleaseCandidateWithTag(planInputs);
+    const outcome = applyReleaseCandidatePlan({
+      candidateSha,
+      plan,
+      repository,
+      runGhWithTagToken,
+      reservation,
+      tagRefOid,
+    });
+    return { plan, outcome };
+  } finally {
+    reservation.release();
   }
 }
 
@@ -528,24 +538,12 @@ export function runReleaseCandidate({
     runGh,
     runNpm,
   };
-  let plan = planReleaseCandidate(planInputs);
-  let outcome = false;
-  if (mode !== "--plan" && WRITING_ACTIONS.has(plan.action)) {
+  let result = { plan: planReleaseCandidate(planInputs), outcome: false };
+  if (mode !== "--plan" && WRITING_ACTIONS.has(result.plan.action)) {
     requireTagToken(env);
-    const reservation = reserveStableNpmPublication({
-      runGh: runGhWithTagToken,
-      repository,
-      tag: plan.tag,
-      commit: candidateSha,
-      updatesLatest: false,
-    });
-    try {
-      plan = planReleaseCandidate(planInputs);
-      outcome = applyReleaseCandidatePlan({ candidateSha, plan, repository, runGhWithTagToken });
-    } finally {
-      reservation.release();
-    }
+    result = refreshAndWriteReleaseCandidate(planInputs, result.plan.tag, runGhWithTagToken);
   }
+  const { plan, outcome } = result;
   if (request && plan.action === "skip") {
     fail(`${plan.tag} cannot be released from ${candidateSha}: ${plan.reason}.`);
   }

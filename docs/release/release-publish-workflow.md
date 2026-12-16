@@ -1071,8 +1071,10 @@ Run local stable recovery on **Linux** from the exact release tag once every tag
 run for that tag has completed. The protected workflow proves its own active `npm-publish` job with
 GitHub OIDC. Both entry points reserve the stable publication and its exact tag on GitHub before
 checking the current run again and making any release changes. Release tag writes use that same
-tag reservation and reread the plan while holding it. The protections cover GitHub Release assets,
-registry publishing, and deployment verification.
+tag reservation and reread the plan while holding it. The tag transaction compares both that reservation
+and the previous tag object. The publisher reads the current registry `latest`
+while holding the reservation and refuses an older release or an unverifiable version order before
+changing GitHub Release assets, the registry, or deployments.
 
 Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
 `KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
@@ -1099,8 +1101,10 @@ image, not a release image, so a publish from it needs three things added in the
   there. A checkout mounted from a git worktree carries a `.git` _file_ pointing at a main
   repository that is not mounted, and every git-reading gate fails on it.
 
-If a publisher is terminated and leaves a reservation, the repository owner must first establish
-that its job or local process has stopped and determine the outcome of any pending registry write.
+A publisher retains its reservation if it starts a registry write and cannot verify the exact version,
+tarball integrity, and `latest` tag. To recover that reservation or one left by a terminated publisher,
+the repository owner must establish that its job or local process has stopped and determine the
+outcome of any pending registry write.
 The publisher logs its unique holder under `refs/heads/keiko-release/npm-publication/owners/`.
 Clear that holder and its matching `tags/v<version>` and `latest` refs atomically with GitHub's
 [`updateRefs` mutation](https://docs.github.com/en/graphql/reference/git#updaterefs), comparing the
