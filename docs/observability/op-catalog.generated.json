@@ -147952,7 +147952,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-learning.ts:831",
+      "site": "packages/keiko-server/src/memory-learning.ts:851",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
