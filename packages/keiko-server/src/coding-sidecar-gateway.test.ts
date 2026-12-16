@@ -4185,10 +4185,11 @@ describe("coding-sidecar gateway", () => {
 
   it("counts a UTF-8 surrogate pair split across stream deltas as one scalar", async () => {
     const record = vi.fn();
+    const scalar = "😀";
     const stream = async function* (): AsyncGenerator<GatewayStreamChunk> {
       await Promise.resolve();
-      yield { type: "delta", token: "\ud83d" };
-      yield { type: "delta", token: "\ude00" };
+      yield { type: "delta", token: scalar.slice(0, 1) };
+      yield { type: "delta", token: scalar.slice(1) };
     };
     const response = mockResponse({ captureBody: true });
     const context: RouteContext = {
