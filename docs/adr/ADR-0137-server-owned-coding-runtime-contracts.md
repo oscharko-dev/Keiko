@@ -3727,6 +3727,9 @@ relay entry and reader identity; nothing is shared between runs or Workbench slo
 run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
 "Memories used" list whichever Workbench serves it.
 
+- A Coding run advertises `knowledge.documents` for its selected Knowledge Pods. Its tool description
+  names that run and explains inventory, search, and source windows. Chat also offers its dedicated
+  requirements and review tools.
 - A configured server the run selected under a Pod's managed name refuses the start
   (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
   repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it

@@ -119,6 +119,18 @@ function itemText(page: CatalogJsonObject): string {
   if (typeof text !== "string") throw new Error("Expected source text.");
   return text;
 }
+it("advertises the available requirement analysis tools in a Chat", async () => {
+  const f = await fixture();
+  const tools = createKnowledgeRequirementsProvider(f.deps).tools();
+  const names = tools.map(({ name }) => name);
+  expect(names).toContain("knowledge.requirements");
+  expect(names).toContain("knowledge.review");
+  const documents = tools.find(({ name }) => name === "knowledge.documents");
+  expect(documents?.descriptor.description).toMatch(
+    /this Chat.*knowledge\.requirements.*knowledge\.review/u,
+  );
+});
+
 async function documentArgs(f: PodFixture): Promise<CatalogJsonObject> {
   const page = await call(f, "knowledge.documents", { view: "inventory" });
   const document = items(page)[0];

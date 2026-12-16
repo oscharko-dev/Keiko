@@ -124,6 +124,11 @@ describe("Knowledge Pods in a native Coding run", () => {
     try {
       const listed = await invoke(relay, "tools/list", {});
       expect(listed.tools?.map(({ name }) => name)).toEqual(["knowledge.documents"]);
+      const tool = listed.tools?.[0];
+      const description =
+        tool !== undefined && "description" in tool ? tool.description : undefined;
+      expect(description).toContain("this Coding run");
+      expect(description).not.toMatch(/\bChat\b|knowledge\.(?:requirements|review)/u);
       const inventory = await invoke(relay, "tools/call", {
         name: "knowledge.documents",
         arguments: { view: "inventory" },

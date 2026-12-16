@@ -39,7 +39,7 @@ export interface KnowledgeToolRead {
 }
 
 const STALE_SOURCE_NEXT_STEP =
-  "Restart knowledge.documents inventory in this Chat's current selected Pods. Use its current documentScope and revisionDigest, then read or review from the first window without the refused cursor. Follow only newly returned nextCursor values and state any remaining coverage limits.";
+  "Restart the knowledge.documents inventory for the currently selected Pods. Use the current documentScope and revisionDigest and start from the first window without the refused cursor. Follow only newly returned nextCursor values and state any remaining coverage limits.";
 
 export function knowledgeToolFailure(reason: string): KnowledgeToolRead {
   return {
