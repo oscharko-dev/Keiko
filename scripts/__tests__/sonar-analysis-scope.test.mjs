@@ -509,6 +509,19 @@ describe("Sonar analysis scope", () => {
     expect(optionValue([], "--base")).toBeUndefined();
   });
 
+  it("keeps every PowerShell test out of the scanner's duplication findings", () => {
+    const failuresFor = (files, properties = repositorySonarProperties) =>
+      analysisScopeFailures({ files, nativeEntries: [], properties });
+    expect(
+      failuresFor(["scripts/__tests__/new-fixture.ps1", "scripts/testing/nested/new-setup.ps1"]),
+    ).toEqual([]);
+    expect(failuresFor(["tests/support/new-host.ps1"])).toEqual([
+      "sonar.cpd.exclusions does not cover the PowerShell test tests/support/new-host.ps1",
+    ]);
+    // Product scripts stay in the duplication measurement.
+    expect(failuresFor(["scripts/install-windows-runtime-toolchain.ps1"])).toEqual([]);
+  });
+
   it("keeps the repository free of scanner properties the pinned scanner reports as deprecated", () => {
     // Scanner 8.1 logs a WARN for sonar.ws.timeout, and the dev full-analysis log check fails on
     // every scanner warning, so dev turned red on a clean analysis (2026-11-29).
