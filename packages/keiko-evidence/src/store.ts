@@ -53,9 +53,17 @@ const MANIFEST_RECLAIM_GUARD = ".manifest-reclaim.sqlite";
 const RECLAIM_UNAVAILABLE = "evidence update lock recovery is unavailable";
 const SQLITE_LOCK_CONTENTION = new Set([5, 6]);
 
-// Only a generation whose critical section has ended can be retried by this process. Other
-// processes still see a live PID and must wait for the owner, or recover it after its death.
-const pendingManifestLockReleases = new Map<string, string>();
+interface PendingManifestLockRelease {
+  readonly stamp: string;
+  readonly retryUntil: number;
+}
+
+// Only completed critical sections can enter either collection. The queue bounds background
+// retries; the exact stamp stays available for local recovery after that window expires.
+const pendingManifestLockReleases = new Map<string, PendingManifestLockRelease>();
+const queuedManifestLockReleases = new Set<string>();
+const MANIFEST_RELEASES_PER_TICK = 8;
+let manifestReleaseTimer: NodeJS.Timeout | undefined;
 
 // POSIX limits filenames to 255 bytes. Exceeding this causes an ENAMETOOLONG error whose message
 // includes the absolute path. Guard before any fs call so no path ever leaks (CWE-209).
@@ -392,28 +400,68 @@ function releaseManifestLock(lockPath: string, stamp: string): void {
 }
 
 /**
- * Cleanup follows a settled update. A transient fault gets another exact-owner check immediately;
- * an outstanding cleanup cannot turn a committed update or its original failure into a different
- * result. The next local acquisition can retry it even through a newly constructed store.
+ * Cleanup follows a settled update and cannot alter its result. An inline retry handles a
+ * transient fault immediately. If it still fails, the live owner retries while idle so another
+ * process can obtain the lock without waiting for a later operation from this process.
  */
 function finishManifestLock(lockPath: string, stamp: string): void {
   try {
     releaseManifestLock(lockPath, stamp);
   } catch {
-    pendingManifestLockReleases.set(lockPath, stamp);
+    pendingManifestLockReleases.set(lockPath, {
+      stamp,
+      retryUntil: performance.now() + MANIFEST_LOCK_TIMEOUT_MS,
+    });
     try {
       retryOwnedManifestLockRelease(lockPath);
     } catch {
+      queuedManifestLockReleases.add(lockPath);
+      armManifestReleaseTimer();
       warnPendingManifestLockRelease();
     }
   }
 }
 
 function retryOwnedManifestLockRelease(lockPath: string): void {
-  const stamp = pendingManifestLockReleases.get(lockPath);
-  if (stamp === undefined) return;
-  releaseManifestLock(lockPath, stamp);
+  const pending = pendingManifestLockReleases.get(lockPath);
+  if (pending === undefined) return;
+  releaseManifestLock(lockPath, pending.stamp);
   pendingManifestLockReleases.delete(lockPath);
+  queuedManifestLockReleases.delete(lockPath);
+  if (queuedManifestLockReleases.size === 0 && manifestReleaseTimer !== undefined) {
+    clearTimeout(manifestReleaseTimer);
+    manifestReleaseTimer = undefined;
+  }
+}
+
+function armManifestReleaseTimer(): void {
+  if (manifestReleaseTimer !== undefined || queuedManifestLockReleases.size === 0) return;
+  manifestReleaseTimer = setTimeout(drainManifestReleaseQueue, MANIFEST_LOCK_POLL_MS);
+  manifestReleaseTimer.unref();
+}
+
+function drainManifestReleaseQueue(): void {
+  manifestReleaseTimer = undefined;
+  const count = Math.min(queuedManifestLockReleases.size, MANIFEST_RELEASES_PER_TICK);
+  for (let index = 0; index < count; index += 1) {
+    const lockPath = queuedManifestLockReleases.values().next().value;
+    if (lockPath === undefined) break;
+    queuedManifestLockReleases.delete(lockPath);
+    retryQueuedManifestLockRelease(lockPath);
+  }
+  armManifestReleaseTimer();
+}
+
+function retryQueuedManifestLockRelease(lockPath: string): void {
+  const pending = pendingManifestLockReleases.get(lockPath);
+  if (pending === undefined) return;
+  try {
+    // Stamp verification and unlink stay in one synchronous turn, also against local acquisitions.
+    retryOwnedManifestLockRelease(lockPath);
+  } catch {
+    // An expired retry remains recoverable on demand without keeping the owner busy.
+    if (performance.now() < pending.retryUntil) queuedManifestLockReleases.add(lockPath);
+  }
 }
 
 function warnPendingManifestLockRelease(): void {

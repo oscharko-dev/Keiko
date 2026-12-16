@@ -81,25 +81,56 @@ const REAPER_FIXTURE = String.raw`
   });
 `;
 
-function startReaper(
-  dir: string,
-  inspectReaders = false,
-): {
+// Keep the first writer alive but idle after its update. Clearing the fault is only an IPC action,
+// and deliberately performs no other evidence operation in that process.
+const IDLE_RELEASE_FIXTURE = String.raw`
+  import fs from "node:fs";
+  import { syncBuiltinESMExports } from "node:module";
+  import { join } from "node:path";
+  const [module, dir, mode] = process.argv.slice(1);
+  const { createNodeEvidenceStore } = await import(module);
+  const lock = join(fs.realpathSync(dir), "run-1.lock");
+  const rm = fs.rmSync;
+  let unavailable = true;
+  fs.rmSync = (path, ...args) => {
+    if (path === lock && unavailable) throw Object.assign(new Error("synthetic EIO"), { code: "EIO" });
+    return rm(path, ...args);
+  };
+  syncBuiltinESMExports();
+  const store = createNodeEvidenceStore(dir);
+  store.update("run-1", (existing) => existing + "a");
+  fs.writeSync(1, "committed\n");
+  if (mode === "exit") {
+    const keepsTimer = process.getActiveResourcesInfo().includes("Timeout");
+    fs.writeSync(1, keepsTimer ? "referenced-timer\n" : "no-referenced-timer\n");
+  } else {
+    process.stdin.once("data", () => {
+      unavailable = false;
+      fs.writeSync(1, "readable\n");
+    });
+    process.stdin.resume();
+  }
+`;
+
+interface RunningLockFixture {
   readonly reach: (phase: string) => Promise<void>;
   readonly advance: () => void;
+  readonly running: () => boolean;
   readonly exited: Promise<readonly [number | null, NodeJS.Signals | null]>;
   readonly stop: () => Promise<void>;
-} {
+}
+
+function startLockFixture(program: string, dir: string, option?: string): RunningLockFixture {
   const moduleUrl = new URL("../dist/store.js", import.meta.url).href;
   const child = spawn(
     process.execPath,
     [
       "--input-type=module",
       "-e",
-      REAPER_FIXTURE,
+      program,
       moduleUrl,
       dir,
-      ...(inspectReaders ? ["inspect-readers"] : []),
+      ...(option === undefined ? [] : [option]),
     ],
     {
       stdio: ["pipe", "pipe", "inherit"],
@@ -119,6 +150,7 @@ function startReaper(
     advance: (): void => {
       child.stdin.write("x");
     },
+    running: (): boolean => child.exitCode === null && child.signalCode === null,
     exited,
     stop: async (): Promise<void> => {
       child.kill("SIGKILL");
@@ -126,6 +158,10 @@ function startReaper(
       await phases.return?.();
     },
   };
+}
+
+function startReaper(dir: string, inspectReaders = false): RunningLockFixture {
+  return startLockFixture(REAPER_FIXTURE, dir, inspectReaders ? "inspect-readers" : undefined);
 }
 
 function pastLockDeadline<T>(action: () => T): T {
@@ -144,14 +180,17 @@ async function faultedRelease(dir: string): Promise<{
   readonly store: ReturnType<typeof createNodeEvidenceStore>;
   readonly reopen: () => ReturnType<typeof createNodeEvidenceStore>;
   readonly fail: (kind: ReleaseFault, times: number) => void;
+  readonly attempted: () => number;
 }> {
   const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
   const lockPath = join(actualFs.realpathSync(dir), "run-1.lock");
   let fault: ReleaseFault | undefined;
   let remaining = 0;
+  let attempts = 0;
   const deny = (kind: ReleaseFault, path: unknown): void => {
     if (path !== lockPath || fault !== kind || remaining <= 0) return;
     remaining -= 1;
+    attempts += 1;
     throw Object.assign(new Error(`synthetic EIO at ${lockPath}`), { code: "EIO" });
   };
   vi.resetModules();
@@ -177,6 +216,7 @@ async function faultedRelease(dir: string): Promise<{
     lockPath,
     store,
     reopen,
+    attempted: (): number => attempts,
     fail: (kind, times): void => {
       fault = kind;
       remaining = times;
@@ -290,6 +330,7 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
   it("never removes a different live generation when retrying a completed release", async () => {
     const fixture = await faultedRelease(freshDir());
     const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       expect(
         fixture.store.update?.("run-1", () => {
@@ -301,6 +342,9 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
       rmSync(fixture.lockPath);
       writeFileSync(fixture.lockPath, replacement, { mode: 0o600 });
       fixture.fail("stamp", 0);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(readFileSync(fixture.lockPath, "utf8")).toBe(replacement);
+      vi.useRealTimers();
       const update = vi.fn(() => "[3]");
       expect(() => pastLockDeadline(() => fixture.reopen().update?.("run-1", update))).toThrow(
         /^evidence update lock is busy$/u,
@@ -309,6 +353,75 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
       expect(readFileSync(fixture.lockPath, "utf8")).toBe(replacement);
       expect(fixture.store.get("run-1")).toBe("[2]");
     } finally {
+      vi.useRealTimers();
+      warn.mockRestore();
+    }
+  });
+
+  it("releases the completed lock for a separate process while its owner stays idle", async () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    store.put("run-1", "[1]");
+    const lockPath = join(dir, "run-1.lock");
+    const owner = startLockFixture(IDLE_RELEASE_FIXTURE, dir);
+    try {
+      await owner.reach("committed");
+      expect(store.get("run-1")).toBe("[1]a");
+      expect(existsSync(lockPath)).toBe(true);
+      owner.advance();
+      await owner.reach("readable");
+
+      expect(store.update?.("run-1", (existing) => `${existing ?? "[]"}b`)).toMatch(
+        /run-1\.json$/u,
+      );
+      expect(store.get("run-1")).toBe("[1]ab");
+      expect(owner.running()).toBe(true);
+      expect(existsSync(lockPath)).toBe(false);
+    } finally {
+      await owner.stop();
+    }
+  }, 12_000);
+
+  it("does not keep the process alive for a pending release", async () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    store.put("run-1", "[1]");
+    const owner = startLockFixture(IDLE_RELEASE_FIXTURE, dir, "exit");
+    try {
+      await owner.reach("committed");
+      await owner.reach("no-referenced-timer");
+      expect(await owner.exited).toEqual([0, null]);
+      expect(store.get("run-1")).toBe("[1]a");
+    } finally {
+      await owner.stop();
+    }
+  });
+
+  it("bounds its idle retries and preserves exact local recovery through a persistent outage", async () => {
+    const fixture = await faultedRelease(freshDir());
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      fixture.store.update?.("run-1", () => {
+        fixture.fail("unlink", Number.POSITIVE_INFINITY);
+        return "[2]";
+      });
+      const inlineAttempts = fixture.attempted();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fixture.attempted()).toBeGreaterThan(inlineAttempts);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(fixture.store.get("run-1")).toBe("[2]");
+      expect(existsSync(fixture.lockPath)).toBe(true);
+
+      fixture.fail("unlink", 0);
+      fixture.reopen().update?.("run-1", (existing) => {
+        expect(existing).toBe("[2]");
+        return "[3]";
+      });
+      expect(existsSync(fixture.lockPath)).toBe(false);
+    } finally {
+      vi.useRealTimers();
       warn.mockRestore();
     }
   });
