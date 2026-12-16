@@ -1373,7 +1373,7 @@ describe("Windows candidate journey failure evidence", () => {
       const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
       await expect(
         probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
-          vitestEntry: join(import.meta.dirname, "fixtures", "silent-journey-worker.mjs"),
+          vitestEntry: fileURLToPath(import.meta.resolve("./fixtures/silent-journey-worker.mjs")),
           report: () => undefined,
         }),
       ).rejects.toThrow("Windows candidate journey failed");

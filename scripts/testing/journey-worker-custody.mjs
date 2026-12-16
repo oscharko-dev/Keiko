@@ -5,9 +5,11 @@
 // The runner therefore never signals a process number. The worker's side closes when the process is
 // terminated, or in an orderly exit once its last JavaScript has run. Either way it can no longer
 // write evidence.
+import { Buffer } from "node:buffer";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer } from "node:net";
+import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -91,7 +93,7 @@ export async function openJourneyWorkerCustody({ exitMs = 5_000, registrationMs 
   server.listen(0, HOST);
   await once(server, "listening");
   const closed = once(server, "close").then(() => true);
-  const closes = () => Promise.race([closed, delay(exitMs, false, { ref: true })]);
+  const closes = () => Promise.race([closed, delay(exitMs, false)]);
   return {
     environment: { [CUSTODY_ENV]: JSON.stringify({ port: server.address().port, token }) },
     settle: async () => {

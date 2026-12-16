@@ -1,14 +1,14 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { openJourneyWorkerCustody } from "../testing/journey-worker-custody.mjs";
 
 const PRELOAD = import.meta.resolve("../testing/journey-worker-custody.mjs");
-const PROGRAM = join(import.meta.dirname, "fixtures", "journey-worker-program.mjs");
+const PROGRAM = fileURLToPath(import.meta.resolve("./fixtures/journey-worker-program.mjs"));
 const children = [];
 const sockets = [];
 

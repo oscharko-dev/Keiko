@@ -1,7 +1,9 @@
 // The fixed worker program of the custody tests. It reports that its own code runs, which custody
 // permits only after the runner holds the worker, and then follows one closed mode.
+import { setInterval } from "node:timers";
+
 const MODES = {
-  idle: () => setInterval(() => {}, 1_000),
+  idle: () => setInterval(() => undefined, 1_000),
   busy: () => {
     for (;;);
   },

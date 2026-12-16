@@ -901,6 +901,21 @@ function npmWorkspaceSelectionEvidence({ stage, workspaceSelection }) {
   return { failure, requestId: observedRequestId(requestId) };
 }
 
+/** The request a failed stage stopped at, with the closed receipt field that describes it. */
+function npmFailedRequest(progress) {
+  const start = npmRunStartEvidence(progress);
+  if (start !== undefined) {
+    const { failure, requestId } = start;
+    return { fields: failure === undefined ? {} : { runStartFailure: failure }, requestId };
+  }
+  const selection = npmWorkspaceSelectionEvidence(progress);
+  if (selection === undefined) return undefined;
+  return {
+    fields: { workspaceSelectionFailure: selection.failure },
+    requestId: selection.requestId,
+  };
+}
+
 function npmRunStartEvidence(progress) {
   if (progress.stage !== "run-start" || progress.runId !== undefined) return undefined;
   const failure = npmRunStartFailure(progress.runStartFailure);
@@ -913,8 +928,7 @@ function npmRunStartEvidence(progress) {
 
 function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
   const { stage, runId, snapshot } = progress;
-  const start = npmRunStartEvidence(progress);
-  const selection = npmWorkspaceSelectionEvidence(progress);
+  const request = npmFailedRequest(progress);
   const evidence = {
     schemaVersion: 1,
     kind: "keiko-npm-runtime-failure",
@@ -922,11 +936,10 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
     status: "failed",
     stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
     ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
-    ...(start?.failure === undefined ? {} : { runStartFailure: start.failure }),
-    ...(selection === undefined ? {} : { workspaceSelectionFailure: selection.failure }),
+    ...request?.fields,
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
-    ...readNpmRuntimeFailureActivity(stateDir, runId, start ?? selection),
+    ...readNpmRuntimeFailureActivity(stateDir, runId, request),
   };
   report(`npm runtime qualification failure: ${JSON.stringify(evidence)}`);
   try {
