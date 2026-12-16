@@ -21,8 +21,8 @@ import {
   isMemoryAuditDayId,
   MEMORY_AUDIT_NAMESPACE,
   MEMORY_AUDIT_RUN_ID,
-  type MemoryAuditEvent,
-} from "@oscharko-dev/keiko-contracts";
+} from "@oscharko-dev/keiko-contracts/runtime/evidence";
+import type { MemoryAuditEvent } from "@oscharko-dev/keiko-contracts";
 import type { EvidenceStore, NodeEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
 export const RUNID_PREFIX = `${MEMORY_AUDIT_NAMESPACE}-`;

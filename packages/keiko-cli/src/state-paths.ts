@@ -18,7 +18,7 @@ import {
   isMemoryAuditDayId,
   isMemoryAuditScopeFile,
   MEMORY_AUDIT_NAMESPACE,
-} from "@oscharko-dev/keiko-contracts";
+} from "@oscharko-dev/keiko-contracts/runtime/evidence";
 import {
   isOperatorCapabilityFileName,
   operatorCapabilityStagingFileNameIn,

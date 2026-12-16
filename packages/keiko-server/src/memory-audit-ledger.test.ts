@@ -7,12 +7,8 @@ import fs, { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  MEMORY_AUDIT_NAMESPACE,
-  type MemoryAuditEvent,
-  type MemoryId,
-  type MemoryUserId,
-} from "@oscharko-dev/keiko-contracts";
+import { MEMORY_AUDIT_NAMESPACE } from "@oscharko-dev/keiko-contracts/runtime/evidence";
+import type { MemoryAuditEvent, MemoryId, MemoryUserId } from "@oscharko-dev/keiko-contracts";
 import {
   createInMemoryEvidenceStore,
   createNodeEvidenceStore,
