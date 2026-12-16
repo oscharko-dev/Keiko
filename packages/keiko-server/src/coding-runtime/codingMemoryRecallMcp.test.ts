@@ -27,6 +27,7 @@ import type {
 } from "./codingRuntimeOrchestratorTypes.js";
 import type { CodingRunToolAuthority, CodingRunToolRelayDeps } from "./codingRunToolRelay.js";
 import {
+  addProjectFact,
   closeMemoryFixtures,
   PROJECT_FACT_BODY,
   PROJECT_FACT_ID,
@@ -140,6 +141,45 @@ describe("MemoriaViva recall in a native Coding run", () => {
       await recall.close();
     }
   });
+
+  it.each([
+    ["Go check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Please review logs. Go check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Go use the Prettier formatter.", PROJECT_FACT_BODY],
+    ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_BODY],
+    ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Explain Go.", "Go uses isolated sockets."],
+    ["Use Go.", "Go uses isolated sockets."],
+    ["Erkläre Go.", "Go uses isolated sockets."],
+    ["Explain `Go`.", "Go uses isolated sockets."],
+    ["Go runtime?", "Go uses isolated sockets."],
+    ["Go is a programming language?", "Go uses isolated sockets."],
+  ])(
+    "delivers only the explicit topic for an ambiguous short term in %s",
+    async (question, body) => {
+      const vault = vaultWithProjectFact("/repo");
+      addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
+      addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
+      const port = createCodingRuntimeProjectMemoryPort({
+        vault,
+        evidenceStore: createInMemoryEvidenceStore(),
+        redactString: (value) => value,
+      });
+      const recall = recallFor(port);
+      const binding = recall.resolve(SCOPES);
+      if (binding === undefined) throw new Error("Expected a binding.");
+      try {
+        const answer = await ask(recall.connections(undefined, binding, authority()), question);
+        expect(answer.structuredContent).toMatchObject({
+          outcome: "succeeded",
+          memoryCount: 1,
+        });
+        expect(answer.structuredContent?.text).toContain(body);
+      } finally {
+        await recall.close();
+      }
+    },
+  );
 
   it("joins native recall selection and delivery by the originating run and invocation", async () => {
     const evidenceStore = createInMemoryEvidenceStore();

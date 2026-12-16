@@ -76,17 +76,95 @@ const CODING_FUNCTION_WORDS: ReadonlySet<string> = new Set([
 ]);
 const MIN_INFORMATIVE_CHARS = 3;
 
-// Exact casing distinguishes the Go language and common technical abbreviations from ordinary
-// words. Require a whole token so CI does not match CICD or a longer identifier.
+// Exact casing identifies the uppercase abbreviations. A title-cased word can also be the
+// ordinary first word of a sentence, so it needs a nearby reference to the technical topic.
+// Whole tokens keep CI distinct from CICD or a longer identifier.
 const SHORT_CODING_TERMS: ReadonlySet<string> = new Set(
   "AI CD CI DB GC Go IO IP JS OS PR QA TS UI UX VM".split(" "),
 );
 const CODING_WORD = /[\p{L}\p{M}\p{N}_]+/gu;
+const SHORT_TOPIC_OBJECT_CUES: ReadonlySet<string> = new Set(
+  "about define describe explain in is use used uses using beschreibe erkläre ist mit über verwendet".split(
+    " ",
+  ),
+);
+// Keep inflections verbatim so an instruction such as "Go use" cannot start a subject phrase.
+const SHORT_TOPIC_PREDICATES: ReadonlySet<string> = new Set(
+  "has is supports uses hat ist nutzt".split(" "),
+);
+const SHORT_TOPIC_TECHNICAL_CUES: ReadonlySet<string> = new Set(
+  (
+    "compiler infrastructure language module modules programming runtime socket sockets " +
+    "toolchain laufzeit modul module programmiersprache"
+  ).split(" "),
+);
+const SHORT_TOPIC_QUOTES: ReadonlyMap<string, string> = new Map([
+  ["`", "`"],
+  ["'", "'"],
+  ['"', '"'],
+  ["“", "”"],
+  ["„", "“"],
+]);
+
+function horizontalGap(text: string, leftEnd: number, rightStart: number): boolean {
+  return /^[\t\p{Zs}]+$/u.test(text.slice(leftEnd, rightStart));
+}
+
+function hasShortTopicSubject(
+  text: string,
+  topicEnd: number,
+  following: readonly RegExpExecArray[],
+): boolean {
+  const [next, ...complement] = following;
+  if (next === undefined || !horizontalGap(text, topicEnd, next.index)) return false;
+  const word = next[0].toLowerCase();
+  if (SHORT_TOPIC_TECHNICAL_CUES.has(word)) return true;
+  if (!SHORT_TOPIC_PREDICATES.has(word)) return false;
+  // A finite verb identifies a subject. Its immediate complement must identify the domain.
+  let end = next.index + next[0].length;
+  for (const token of complement) {
+    if (!horizontalGap(text, end, token.index)) return false;
+    if (SHORT_TOPIC_TECHNICAL_CUES.has(token[0].toLowerCase())) return true;
+    end = token.index + token[0].length;
+  }
+  return false;
+}
+
+function hasExplicitShortTopic(
+  text: string,
+  occurrence: RegExpExecArray,
+  before: RegExpExecArray | undefined,
+  following: readonly RegExpExecArray[],
+): boolean {
+  const wordStart = occurrence.index;
+  const wordEnd = wordStart + occurrence[0].length;
+  const quote = SHORT_TOPIC_QUOTES.get(text[wordStart - 1] ?? "");
+  const quoteWidth = quote !== undefined && text[wordEnd] === quote ? 1 : 0;
+  const topicStart = wordStart - quoteWidth;
+  const topicEnd = wordEnd + quoteWidth;
+  const after = following[0];
+  const endsClause = after === undefined || /[.!?;:]/u.test(text.slice(topicEnd, after.index));
+  const object =
+    endsClause &&
+    before !== undefined &&
+    SHORT_TOPIC_OBJECT_CUES.has(before[0].toLowerCase()) &&
+    horizontalGap(text, before.index + before[0].length, topicStart);
+  return object || hasShortTopicSubject(text, topicEnd, following);
+}
 
 function shortCodingTerms(text: string): ReadonlySet<string> {
   const terms = new Set<string>();
-  for (const [word] of text.matchAll(CODING_WORD)) {
-    if (SHORT_CODING_TERMS.has(word)) terms.add(word);
+  const words = [...text.matchAll(CODING_WORD)];
+  for (const [index, occurrence] of words.entries()) {
+    const [word] = occurrence;
+    if (!SHORT_CODING_TERMS.has(word)) continue;
+    if (
+      word === word.toUpperCase() ||
+      // Check the next three words of the same phrase for a technical cue.
+      hasExplicitShortTopic(text, occurrence, words[index - 1], words.slice(index + 1, index + 4))
+    ) {
+      terms.add(word);
+    }
   }
   return terms;
 }

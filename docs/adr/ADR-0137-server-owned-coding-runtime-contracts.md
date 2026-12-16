@@ -3751,7 +3751,9 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Coding recall also matches exact, case-sensitive short technical terms such as
-  `CI`, `DB` and `Go` in the substantive text, including a decision's stored reason. Retrieval
+  `CI` and `DB` in the substantive text, including a decision's stored reason. An ambiguous term
+  such as `Go` counts when an adjacent cue identifies the technical topic in both the question and
+  the substantive text. The cue can sit beside a quoted term. Retrieval
   decides validity before its bounded read (one window of records valid at its clock, one of expired
   records read only to omit them), and semantic recall reads only the
   valid window. "Valid at" is one vault condition, started and not ended, so a memory that starts

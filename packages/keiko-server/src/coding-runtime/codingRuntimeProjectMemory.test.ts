@@ -227,6 +227,30 @@ describe("memories a Coding run used", () => {
     for (const fact of unrelated) expect(recalled?.text).not.toContain(fact.body);
   });
 
+  it.each([
+    ["Go check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Please review logs. Go check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go use the Prettier formatter.", PROJECT_FACT_ID],
+    ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_ID],
+    ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Explain Go.", "mem-go-topic"],
+    ["Use Go.", "mem-go-topic"],
+    ["Erkläre Go.", "mem-go-topic"],
+    ["Explain `Go`.", "mem-go-topic"],
+    ["Go runtime?", "mem-go-topic"],
+    ["Go is a programming language?", "mem-go-topic"],
+  ])("requires an explicit topic for an ambiguous short term in %s", async (question, expected) => {
+    const vault = vaultWithProjectFact("/repo");
+    addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
+    addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
+    const recalled = await portFor(vault, () => true).recallForRun?.({
+      runId: "run-short-topic-precision",
+      taskIntent: question,
+      scopes,
+    });
+    expect(recalled?.includedMemoryIds).toEqual([expected]);
+  });
+
   it("uses a decision's delivered reason to match a short coding term", async () => {
     const vault = vaultWithProjectFact("/repo");
     const sample = vault.getMemory(PROJECT_FACT_ID);
