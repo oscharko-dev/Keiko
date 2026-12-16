@@ -584,7 +584,15 @@ export function activityLogLines(
 }
 
 const NPM_FAILURE_TARGETS = new Set(Object.keys(platformRuntimePackages));
+const NPM_CLEANUP_STAGES = new Set([
+  "server-stop",
+  "twin-close",
+  "artifact-cleanup",
+  "scratch-cleanup",
+]);
 const NPM_FAILURE_STAGES = new Set([
+  ...NPM_CLEANUP_STAGES,
+  "package-install",
   "server-start",
   "app-session",
   "runtime-readiness",
@@ -694,19 +702,47 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
   }
 }
 
-/** Preserves closed failure evidence while the fresh server state is still present. */
+async function finishNpmRuntimeQualification(context, progress, cleanups, failure) {
+  let primary = failure;
+  for (const { stage, cleanup } of cleanups) {
+    try {
+      await cleanup();
+    } catch {
+      const closedStage = NPM_CLEANUP_STAGES.has(stage) ? stage : "[redacted]";
+      if (primary === undefined) {
+        reportNpmRuntimeFailure(context, { ...progress, stage: closedStage });
+        primary = new Error("the installed npm runtime cleanup failed");
+      } else {
+        context.report(`npm runtime qualification cleanup failed: ${closedStage}`);
+      }
+    }
+  }
+  if (primary !== undefined) throw primary;
+}
+
+/** Preserves the first closed failure and cleans up in reverse acquisition order. */
 export async function withNpmRuntimeFailureEvidence(
   { report = (line) => process.stderr.write(`${line}\n`), ...context },
   operation,
 ) {
   const progress = { stage: "server-start" };
+  const cleanups = [];
+  const deferCleanup = (stage, cleanup) => {
+    cleanups.unshift({ stage, cleanup });
+  };
+  const evidenceContext = { ...context, report };
+  let failure;
+  let result;
   try {
-    return await operation(progress);
+    result = await operation(progress, deferCleanup);
   } catch {
-    reportNpmRuntimeFailure({ ...context, report }, progress);
     // The failed transport or bundled CLI may include a body in its exception.
-    throw new Error("the installed npm runtime did not qualify");
+    failure = new Error("the installed npm runtime did not qualify");
+    reportNpmRuntimeFailure(evidenceContext, progress);
+  } finally {
+    await finishNpmRuntimeQualification(evidenceContext, progress, cleanups, failure);
   }
+  return result;
 }
 
 const NPM_REGISTRY = "https://registry.npmjs.org";

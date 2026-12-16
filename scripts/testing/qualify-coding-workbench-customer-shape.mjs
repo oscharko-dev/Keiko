@@ -908,39 +908,37 @@ async function admitNpmRuntime(port, pairingSecret, repository, runtime, progres
   return runId;
 }
 
-async function qualifyNpmInstall(project, stateDir, target, runtime, receiptPath) {
+async function qualifyNpmInstall(project, stateDir, target, runtime, progress, deferCleanup) {
+  progress.stage = "server-start";
   const config = join(project, "gateway.json");
   const port = await reservePort();
   const pairingSecret = randomBytes(32).toString("hex");
   const cli = lifecycle(project, stateDir, port, config, pairingSecret, { npmRuntime: true });
   const twin = await startCustomerShapeLiteLlmTwin();
-  let started = false;
-  try {
-    await withNpmRuntimeFailureEvidence({ stateDir, target, receiptPath }, async (progress) => {
-      writeCustomerShapeGatewayConfig(config, twin.baseUrl);
-      const repository = join(project, "synthetic-repository");
-      createRepository(repository, "https://code.example.invalid/team/synthetic.git");
-      cli("start");
-      started = true;
-      const runId = await admitNpmRuntime(
-        port,
-        pairingSecret,
-        realpathSync(repository),
-        runtime,
-        progress,
-      );
-      progress.stage = "admission-evidence";
-      cli("stop");
-      started = false;
-      assertNpmRuntimeAdmission(activityLogLines(stateDir), target, runId);
-    });
-  } finally {
-    try {
-      if (started) cli("stop");
-    } finally {
-      await twin.close();
-    }
-  }
+  deferCleanup("twin-close", () => twin.close());
+
+  writeCustomerShapeGatewayConfig(config, twin.baseUrl);
+  const repository = join(project, "synthetic-repository");
+  createRepository(repository, "https://code.example.invalid/team/synthetic.git");
+  let needsStop = true;
+  deferCleanup("server-stop", () => {
+    if (needsStop) cli("stop");
+  });
+  cli("start");
+
+  const runId = await admitNpmRuntime(
+    port,
+    pairingSecret,
+    realpathSync(repository),
+    runtime,
+    progress,
+  );
+  // Stop the installed server so the success check can read its flushed Activity Log.
+  progress.stage = "server-stop";
+  cli("stop");
+  needsStop = false;
+  progress.stage = "admission-evidence";
+  assertNpmRuntimeAdmission(activityLogLines(stateDir), target, runId);
 }
 
 function npmQualificationArtifact(release, manifest) {
@@ -966,40 +964,48 @@ async function qualifyNpmRuntime(target, receiptPath, release) {
   });
   const commit = run("git", ["rev-parse", "HEAD"]).trim();
   const scratch = realpathSync(mkdtempSync(join(homedir(), ".keiko-npm-runtime-")));
-  let artifact;
-  try {
-    const project = join(scratch, "consumer");
-    mkdirSync(project);
-    writeFileSync(
-      join(project, "package.json"),
-      '{"name":"keiko-npm-qualification","private":true}',
-    );
-    artifact = npmQualificationArtifact(release, manifest);
-    const productSha256 = installCandidateWithNpm(project, artifact, runtime);
-    if (release !== undefined && productSha256 !== release.sha256) {
-      throw new Error("npm did not install the staged release tarball");
-    }
-    await qualifyNpmInstall(project, join(scratch, "state"), target, runtime, receiptPath);
-    const receipt = {
-      schemaVersion: 1,
-      kind: "keiko-npm-runtime-qualification",
-      commit,
-      target,
-      platform: process.platform,
-      architecture: process.arch,
-      nodeVersion: process.versions.node,
-      manifestSha256: sha256(readFileSync("package.json")),
-      lockfileSha256: sha256(readFileSync("package-lock.json")),
-      productSha256,
-      productOrigin: release === undefined ? "temporary-candidate" : "staged-release",
-      runtime,
-      admission: "succeeded",
-    };
-    writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
-  } finally {
-    artifact?.cleanup?.();
-    rmSync(scratch, { recursive: true, force: true });
-  }
+  const stateDir = join(scratch, "state");
+  const productSha256 = await withNpmRuntimeFailureEvidence(
+    { stateDir, target, receiptPath },
+    async (progress, deferCleanup) => {
+      deferCleanup("scratch-cleanup", () => rmSync(scratch, { recursive: true, force: true }));
+      progress.stage = "package-install";
+      const project = join(scratch, "consumer");
+      mkdirSync(project);
+      writeFileSync(
+        join(project, "package.json"),
+        '{"name":"keiko-npm-qualification","private":true}',
+      );
+      const artifact = npmQualificationArtifact(release, manifest);
+      deferCleanup("artifact-cleanup", () => artifact.cleanup?.());
+      const installedProductSha256 = installCandidateWithNpm(project, artifact, runtime);
+      if (release !== undefined && installedProductSha256 !== release.sha256) {
+        throw new Error("npm did not install the staged release tarball");
+      }
+      await qualifyNpmInstall(project, stateDir, target, runtime, progress, deferCleanup);
+      return installedProductSha256;
+    },
+  );
+  writeNpmRuntimeReceipt(receiptPath, { commit, target, productSha256, release, runtime });
+}
+
+function writeNpmRuntimeReceipt(receiptPath, { commit, target, productSha256, release, runtime }) {
+  const receipt = {
+    schemaVersion: 1,
+    kind: "keiko-npm-runtime-qualification",
+    commit,
+    target,
+    platform: process.platform,
+    architecture: process.arch,
+    nodeVersion: process.versions.node,
+    manifestSha256: sha256(readFileSync("package.json")),
+    lockfileSha256: sha256(readFileSync("package-lock.json")),
+    productSha256,
+    productOrigin: release === undefined ? "temporary-candidate" : "staged-release",
+    runtime,
+    admission: "succeeded",
+  };
+  writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
 }
 
 const [mode, target, receiptPath, tarballPath, productSha256] = process.argv.slice(2);

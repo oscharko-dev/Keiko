@@ -238,6 +238,77 @@ describe("npm runtime admission failure evidence", () => {
     }
   });
 
+  it("keeps the captured run failure when server stop and twin close also fail", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-cleanup-details";
+    const snapshot = { state: "failed", failureCode: "runtime-failed" };
+    let evidenceBeforeScratchRemoval;
+    const stop = vi.fn(() => {
+      throw new Error(privateText + "-stop");
+    });
+    const close = vi.fn(() => Promise.reject(new Error(privateText + "-twin")));
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress, deferCleanup) => {
+          deferCleanup("scratch-cleanup", () => {
+            evidenceBeforeScratchRemoval = readFileSync(f.diagnosticPath, "utf8");
+            rmSync(f.stateDir, { recursive: true, force: true });
+          });
+          deferCleanup("twin-close", close);
+          deferCleanup("server-stop", stop);
+          progress.stage = "run-observation";
+          progress.snapshot = snapshot;
+          return Promise.reject(new Error(privateText + "-run"));
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(existsSync(f.stateDir)).toBe(false);
+      const evidence = readFileSync(f.diagnosticPath, "utf8");
+      expect(evidence).toBe(evidenceBeforeScratchRemoval);
+      expect(JSON.parse(evidence)).toMatchObject({
+        stage: "run-observation",
+        runState: "failed",
+        failureCode: "runtime-failed",
+      });
+      expect(f.report.mock.calls.slice(1).flat()).toEqual([
+        "npm runtime qualification cleanup failed: server-stop",
+        "npm runtime qualification cleanup failed: twin-close",
+      ]);
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a cleanup-only error with closed evidence and no success receipt", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-close-details";
+    const removeScratch = vi.fn();
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress, deferCleanup) => {
+          progress.stage = "admission-evidence";
+          progress.snapshot = { state: "succeeded" };
+          deferCleanup("scratch-cleanup", removeScratch);
+          deferCleanup("twin-close", () => Promise.reject(new Error(privateText)));
+          return "run-admitted";
+        }),
+      ).rejects.toThrow(/^the installed npm runtime cleanup failed$/u);
+      expect(removeScratch).toHaveBeenCalledOnce();
+      expect(JSON.parse(readFileSync(f.diagnosticPath, "utf8"))).toMatchObject({
+        status: "failed",
+        stage: "twin-close",
+        runState: "succeeded",
+      });
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
   it("does not publish a failure artifact when native admission succeeds", async () => {
     const f = failureOutputFixture();
     try {
