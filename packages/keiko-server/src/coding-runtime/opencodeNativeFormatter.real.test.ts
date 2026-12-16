@@ -26,12 +26,12 @@ import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeL
 import { readProjectConfigDocuments } from "./opencodeConfigDocuments.js";
 import { openCodeNativeEgress } from "./opencodeNativeEgress.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof for the built-in formatter governance (#3897, parity row C07). The pinned
@@ -551,7 +551,7 @@ async function withRun(options: LaunchOptions, body: (run: Run) => Promise<void>
       endpoint: await childEndpoint(launched.child),
       password: launched.password,
     });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     await body({

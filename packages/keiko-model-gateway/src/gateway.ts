@@ -4,12 +4,21 @@ import {
   settleFailedCallerAttempt,
   onceCallerReservation,
   CallerAttemptAdmissionError,
+  transportAttemptAdmission,
+  type AttemptAdmissionInput,
+  type TransportAttemptRequest,
 } from "./gateway-attempt-admission.js";
 // Orchestrator: routes a request through the capability registry, then through the
 // circuit breaker, bounded retry, and the provider adapter. Usage metadata
 // (request id, latency, cost class) is owned by the gateway, not the provider, so
 // the audit ledger (issue #10) has a reliable typed target on every response.
 
+import {
+  CallPause,
+  physicalSendRequest,
+  SendHeldError,
+  type GatewaySendGate,
+} from "./gateway-physical-send.js";
 import { randomUUID } from "node:crypto";
 import {
   activityLogEvent,
@@ -233,6 +242,23 @@ export interface GatewayCallRequest extends GatewayRequest {
           }
         | undefined)
     | undefined;
+  /**
+   * Caller-owned hold on every physical provider send (a paused run, #4698 review). The gateway
+   * waits at it before each provider admission, takes the wait out of every budget of the call, and
+   * reads it again right before each send: the first attempt, each retry and correction, and a
+   * compatibility re-dispatch inside one attempt (`physicalSendRequest`). A send held after
+   * admission releases that admission and waits again. Local; never serialized.
+   */
+  readonly sendGate?: GatewaySendGate | undefined;
+  /**
+   * Caller-owned refresh of the messages one physical provider send carries, asked right before
+   * that send and after its gate: after any admission, retry or pause wait, for every
+   * HTTP request alike. It lets caller-placed context that went stale while the call waited leave
+   * the send instead of being resent (#4698). Local; never serialized. A throw fails the send
+   * before dispatch.
+   */
+  readonly refreshAttemptMessages?:
+    ((messages: GatewayRequest["messages"]) => GatewayRequest["messages"]) | undefined;
   readonly logContext?: ModelGatewayLogContext | undefined;
   /**
    * A closed local profile; never serialized into a provider request body. It selects only the
@@ -932,6 +958,8 @@ interface PreparedStream {
   readonly adapter: ProviderAdapter;
   readonly admission: CircuitBreakerAdmission;
   readonly promptAdmission: GatewayPromptAdmission;
+  // The time the call spent held at its caller's gate; `start` and every budget use its clock.
+  readonly pause: CallPause;
   // The outage window this call retries for, measured from `start` (#3873); 0 for every call
   // that keeps the provider's attempt count.
   readonly outageWindowMs: number;
@@ -1102,16 +1130,47 @@ interface SteeredRepair {
 
 // Whether the attempt about to dispatch corrects an unusable one (a steered repair or a schema
 // correction) or retries one that failed retryably before content. Set when the retry loop prepares
-// that attempt; the first admission claims it, so a compatibility re-dispatch of the same attempt
-// is not announced twice.
+// that attempt.
 type AttemptAnnouncement = "corrects-unusable" | "retries-failed" | undefined;
 
+// Everything one logical attempt must keep across its sends (#4698 review). A send its caller holds
+// ends the attempt's dispatch, and the gateway admits and dispatches the SAME attempt again: what
+// the attempt already announced, reserved or logged lives here, on the attempt's own state, never
+// in a closure of one dispatch, so the rebuilt dispatch continues it. The retry loop resets it when
+// it prepares the next attempt.
 interface CorrectionAdmission {
   correctionPending?: boolean;
   retryPending?: boolean;
+  /** A send of this attempt was reserved: every later send of it is a re-dispatch. */
+  sendReserved?: boolean;
+  /** The attempt's schema correction was logged as scheduled. */
+  repairScheduled?: boolean;
 }
 
-function claimCorrectionAdmission(state: CorrectionAdmission): AttemptAnnouncement {
+function startAttemptSends(state: CorrectionAdmission): void {
+  state.correctionPending = false;
+  state.retryPending = false;
+  state.sendReserved = false;
+  state.repairScheduled = false;
+}
+
+// True the first time the attempt's dispatch is prepared: its correction is logged as scheduled once,
+// however often a held send makes the gateway dispatch the same attempt again.
+function scheduleRepairOnce(state: CorrectionAdmission): boolean {
+  if (state.repairScheduled === true) return false;
+  state.repairScheduled = true;
+  return true;
+}
+
+// The announcement of the send being reserved now: the attempt's own on its first reserved send,
+// `redispatch` on every later one. Claimed only when a send is actually reserved, so a send held
+// before its reservation leaves it to the same attempt dispatched again.
+function claimSendAnnouncement(
+  state: CorrectionAdmission,
+  redispatch: AttemptAnnouncement,
+): AttemptAnnouncement {
+  if (state.sendReserved === true) return redispatch;
+  state.sendReserved = true;
   if (state.correctionPending === true) {
     state.correctionPending = false;
     return "corrects-unusable";
@@ -1164,6 +1223,8 @@ interface BufferedChatAttempt {
   readonly originalRequest: GatewayCallRequest;
   readonly promptAdmission: GatewayPromptAdmission;
   readonly correlationId: string;
+  // The time the call spent held at its caller's gate; the retry loop measures on its clock.
+  readonly pause: CallPause;
   // The call's conversation with its observer (#3873 review), shared by every attempt's admission
   // and by the retry loop; absent for a call that set no `retryObserver`.
   readonly announcer: RetryAnnouncer | undefined;
@@ -1686,12 +1747,18 @@ export class Gateway {
     this.reasoningHistory.join(source.reasoningHistory);
   }
 
-  private promptAdmission(route: RoutedCall, ids: CallIds): GatewayPromptAdmission {
+  // The call's clock (`callClock`) leaves out the time a caller held the call's sends, so a tool
+  // offer advertised to the call keeps the lifetime it had when the call was held (#4698 review).
+  private promptAdmission(
+    route: RoutedCall,
+    ids: CallIds,
+    callClock: Clock,
+  ): GatewayPromptAdmission {
     return new GatewayPromptAdmission({
       ...route,
       correlationId: ids.correlationId,
       log: this.log,
-      now: () => this.clock.now(),
+      now: () => callClock.now(),
       counter: this.promptCounter,
       calibration: this.promptCalibration,
       fetchImpl: this.fetchImpl,
@@ -1751,6 +1818,27 @@ export class Gateway {
     return { ...this.retryLabels(route, ids), announcer };
   }
 
+  // A buffered call's attempt state, on the call's own clock (`CallPause`), which every budget and
+  // tool offer of the call reads.
+  private bufferedAttempt(
+    route: RoutedCall,
+    request: GatewayCallRequest,
+    ids: CallIds,
+    requestId: string,
+  ): BufferedChatAttempt {
+    const pause = new CallPause(this.clock, request.sendGate);
+    return {
+      route,
+      adapter: this.adapterFor(requestId, route, ids.correlationId, pause.clock),
+      originalRequest: request,
+      promptAdmission: this.promptAdmission(route, ids, pause.clock),
+      correlationId: ids.correlationId,
+      pause,
+      announcer: callAnnouncer(request, this.retryLabels(route, ids)),
+      state: { request, attemptNumber: 0, discarded: emptyDiscardedUsage() },
+    };
+  }
+
   async chat(request: GatewayCallRequest): Promise<NormalizedResponse> {
     const route = this.routeForCall(request);
     request = this.prepareRequest(request, route.capability);
@@ -1759,17 +1847,8 @@ export class Gateway {
     bindParentCorrelation(this.parentCorrelations, ids);
     const start = this.clock.now();
     const elapsed = logTimer();
-    const adapter = this.adapterFor(requestId, route, ids.correlationId);
-    const attempt: BufferedChatAttempt = {
-      route,
-      adapter,
-      originalRequest: request,
-      promptAdmission: this.promptAdmission(route, ids),
-      correlationId: ids.correlationId,
-      announcer: callAnnouncer(request, this.retryLabels(route, ids)),
-      state: { request, attemptNumber: 0, discarded: emptyDiscardedUsage() },
-    };
-    this.logCallStarted(ids, route, false, request, readsOverStream(route, adapter));
+    const attempt = this.bufferedAttempt(route, request, ids, requestId);
+    this.logCallStarted(ids, route, false, request, readsOverStream(route, attempt.adapter));
     let result;
     try {
       result = await executeWithRetry(
@@ -1781,7 +1860,7 @@ export class Gateway {
           request.answerRepair,
           this.reasoningRepair(request, route.provider),
         ),
-        this.clock,
+        attempt.pause.clock,
         request.cancellationSignal,
         this.random,
         this.retryLogContext(route, ids, attempt.announcer),
@@ -1852,8 +1931,7 @@ export class Gateway {
   // runs after a rejection carries the correction for THAT rejection.
   private prepareBufferedAttempt(attempt: BufferedChatAttempt, previousError?: Error): void {
     attempt.state.repair = undefined;
-    attempt.state.correctionPending = false;
-    attempt.state.retryPending = false;
+    startAttemptSends(attempt.state);
     this.prepareBufferedRequest(attempt, previousError);
     attempt.state.retryPending =
       this.outageWindowMs(attempt.originalRequest) > 0 &&
@@ -1901,8 +1979,7 @@ export class Gateway {
     const { attempts } = state;
     attempts.count += 1;
     attempts.schemaRepair = undefined;
-    attempts.correctionPending = false;
-    attempts.retryPending = false;
+    startAttemptSends(attempts);
     tallyDiscardedAttempt(attempts.discarded, previousError);
     const granted = grantedRepair(state.prepared, previousError);
     const reasoningKind =
@@ -1960,6 +2037,7 @@ export class Gateway {
       attempt.state.repair,
       attempt.state.request,
       state,
+      attempt.pause.clock,
     );
   }
 
@@ -1973,13 +2051,14 @@ export class Gateway {
     repair: GatewayToolCatalogError["repair"],
     request: GatewayCallRequest,
     state: RepairLogState,
+    callClock: Clock,
   ): void {
     if (repair === undefined) return;
     const profile = deriveContextProfileFromCapability(capability);
     const maxOutputTokens = request.maxOutputTokens ?? profile.reservedOutputTokens;
     const tools = createGatewayToolCatalogBridge(
       request,
-      (): number => this.clock.now(),
+      (): number => callClock.now(),
       withCorrelationId(this.log, correlationId),
       false,
     ).tools;
@@ -2135,9 +2214,10 @@ export class Gateway {
     const prepared = this.prepareRequest(request, route.capability);
     const ids = callIds(randomUUID(), prepared);
     bindParentCorrelation(this.parentCorrelations, ids);
-    const start = this.clock.now();
+    const pause = new CallPause(this.clock, prepared.sendGate);
+    const start = pause.clock.now();
     const elapsed = logTimer();
-    const adapter = this.adapterFor(ids.requestId, route, ids.correlationId);
+    const adapter = this.adapterFor(ids.requestId, route, ids.correlationId, pause.clock);
     const outageWindowMs = this.outageWindowMs(prepared);
     const announcer = callAnnouncer(prepared, this.retryLabels(route, ids));
     this.logCallStarted(ids, route, true, prepared, adapter.callStream !== undefined);
@@ -2147,13 +2227,12 @@ export class Gateway {
     const admissionBudgetMs = admissionBudgetFor(
       callRetryConfig(route.provider, outageWindowMs),
       streamedCallBudgetMs(route.provider, outageWindowMs, prepared.maxOutputTokens),
-      (): number => this.clock.now() - start,
+      (): number => pause.clock.now() - start,
     );
     const { admission } = await this.initialStreamAdmission(
       route,
       prepared,
-      ids,
-      elapsed,
+      { ids, elapsed, pause },
       admissionBudgetMs,
       announcer,
     );
@@ -2165,7 +2244,8 @@ export class Gateway {
       elapsed,
       adapter,
       admission,
-      promptAdmission: this.promptAdmission(route, ids),
+      pause,
+      promptAdmission: this.promptAdmission(route, ids, pause.clock),
       outageWindowMs,
       outputRepair: {},
       attempts: {
@@ -2184,17 +2264,17 @@ export class Gateway {
   private async initialStreamAdmission(
     route: RoutedCall,
     request: GatewayCallRequest,
-    ids: CallIds,
-    elapsed: () => number,
+    call: { readonly ids: CallIds; readonly elapsed: () => number; readonly pause: CallPause },
     admissionBudgetMs: number,
     announcer: RetryAnnouncer | undefined,
   ): ReturnType<CircuitBreaker["waitForAdmission"]> {
+    const { ids, elapsed } = call;
     try {
       return await this.providerAdmission(
         route.provider,
         request,
-        ids.correlationId,
-        admissionBudgetMs,
+        call.pause,
+        { correlationId: ids.correlationId, remainingMs: admissionBudgetMs },
         undefined,
         announcer,
       );
@@ -2452,43 +2532,74 @@ export class Gateway {
     state: PreparedStream,
     failedAttempt?: Error,
   ): Promise<OpenedStream> {
-    const { prepared: request, route, ids, admission: initialAdmission } = state;
-    const budget = streamStartupBudget(state, this.clock.now());
-    let admission = initialAdmission;
+    const { prepared: request, route, ids } = state;
+    const budget = streamStartupBudget(state, state.pause.clock.now());
+    const admission = { current: state.admission };
     const resume = streamResume(state, failedAttempt);
     // Under a resumed loop every attempt follows the failed one, so each needs its own admission.
     let attempt = resume === undefined ? 0 : 1;
     return executeWithRetry(
-      async (_attemptMs, remainingMs, previousError, admissionBudgetMs) => {
-        const current = this.prepareStreamAttempt(state, previousError);
-        if (attempt++ > 0) {
-          const allowed = await this.admitAttempt(
-            route.provider,
-            current,
-            ids.correlationId,
-            remainingMs ?? budget.remainingMs,
-            previousError,
-            admissionBudgetMs,
-            state.announcer,
-          );
-          admission = allowed.admission;
-          remainingMs = allowed.remainingMs;
-        }
-        return this.openStreamAttempt(state, current, remainingMs, admission);
-      },
+      async (_attemptMs, remainingMs, previousError, admissionBudgetMs) =>
+        this.openAdmittedStreamAttempt(
+          state,
+          this.prepareStreamAttempt(state, previousError),
+          { admission, admitted: attempt++ === 0, previousError },
+          { budgetMs: remainingMs ?? budget.remainingMs, admissionBudgetMs },
+        ),
       // A catalog rejection is retried only with its schema correction, never replayed as it was.
       streamStartupRetryConfig(
         state,
-        () => admission,
+        () => admission.current,
         budget,
         this.reasoningRepair(state.prepared, state.route.provider),
       ),
-      this.clock,
+      state.pause.clock,
       request.cancellationSignal,
       this.random,
       this.retryLogContext(route, ids, state.announcer),
       resume,
     );
+  }
+
+  // One streamed attempt under its admission: the call's first admission for its first attempt,
+  // its own for every other. A send held after admission releases that admission (the attempt's
+  // reservations settle it as no provider fault), and the same attempt waits at the gate and is
+  // admitted again, its budgets measured on the call's clock, which excludes the pause.
+  private async openAdmittedStreamAttempt(
+    state: PreparedStream,
+    request: GatewayCallRequest,
+    attempt: {
+      readonly admission: { current: CircuitBreakerAdmission };
+      admitted: boolean;
+      readonly previousError: Error | undefined;
+    },
+    budgets: { readonly budgetMs: number; readonly admissionBudgetMs: number | undefined },
+  ): Promise<OpenedStream> {
+    const since = state.pause.clock.now();
+    let remainingMs = budgets.budgetMs;
+    if (!attempt.admitted) {
+      const allowed = await this.admitAttempt(
+        state.route.provider,
+        request,
+        { correlationId: state.ids.correlationId, pause: state.pause },
+        budgets,
+        attempt.previousError,
+        state.announcer,
+      );
+      attempt.admission.current = allowed.admission;
+      remainingMs = allowed.remainingMs;
+    }
+    try {
+      return await this.openStreamAttempt(state, request, remainingMs, attempt.admission.current);
+    } catch (error) {
+      if (!(error instanceof SendHeldError)) throw error;
+      attempt.admitted = false;
+      await state.pause.released(request.cancellationSignal);
+      return this.openAdmittedStreamAttempt(state, request, attempt, {
+        budgetMs: state.pause.remaining(budgets.budgetMs, since) ?? budgets.budgetMs,
+        admissionBudgetMs: state.pause.remaining(budgets.admissionBudgetMs, since),
+      });
+    }
   }
 
   // A delivered answer delta or `done` commits the stream: nothing may be replayed after it, so a
@@ -2619,7 +2730,8 @@ export class Gateway {
       request,
       streamAttemptBudgetMs(state.adapter, state.route, bounds),
     );
-    this.streamRepairLogger(state, request)("scheduled");
+    request = adapterSendRequest(state.adapter, request);
+    if (scheduleRepairOnce(state.attempts)) this.streamRepairLogger(state, request)("scheduled");
     return {
       bounds: { budgetMs: remaining, silenceMs: Math.min(bounds.silenceMs, remaining) },
       ...this.reserveAdapterAttempt(
@@ -2627,7 +2739,7 @@ export class Gateway {
         request,
         state.route.capability,
         state.ids.correlationId,
-        claimCorrectionAdmission(state.attempts),
+        state.attempts,
       ),
     };
   }
@@ -2643,6 +2755,7 @@ export class Gateway {
         state.attempts.schemaRepair,
         request,
         repairState,
+        state.pause.clock,
       );
     };
   }
@@ -2729,6 +2842,9 @@ export class Gateway {
     );
   }
 
+  // One buffered attempt. A send held after admission releases that admission (the attempt's
+  // reservations settle it as no provider fault), and the same attempt waits at the gate and is
+  // admitted again, its budgets measured on the call's clock, which excludes the pause.
   private async invoke(
     attempt: BufferedChatAttempt,
     provider: ModelProviderConfig,
@@ -2737,17 +2853,46 @@ export class Gateway {
     previousError?: Error,
     admissionBudgetMs?: number,
   ): Promise<NormalizedResponse> {
+    const { pause } = attempt;
+    const since = pause.clock.now();
+    try {
+      return await this.invokeAdmitted(attempt, provider, bounds, previousError, {
+        budgetMs: remainingBudgetMs,
+        admissionBudgetMs,
+      });
+    } catch (error) {
+      if (!(error instanceof SendHeldError)) throw error;
+      await pause.released(attempt.originalRequest.cancellationSignal);
+      return this.invoke(
+        attempt,
+        provider,
+        bounds,
+        pause.remaining(remainingBudgetMs, since),
+        previousError,
+        pause.remaining(admissionBudgetMs, since),
+      );
+    }
+  }
+
+  private async invokeAdmitted(
+    attempt: BufferedChatAttempt,
+    provider: ModelProviderConfig,
+    bounds: StreamReadBounds | undefined,
+    previousError: Error | undefined,
+    budgets: {
+      readonly budgetMs: number | undefined;
+      readonly admissionBudgetMs: number | undefined;
+    },
+  ): Promise<NormalizedResponse> {
     const { adapter, correlationId } = attempt;
     const { capability } = attempt.route;
-    let request = attempt.state.request;
-    const { admission, remainingMs } = await this.admitAttempt(
+    let request: GatewayCallRequest;
+    const { admission, remainingMs } = await this.admitBufferedAttempt(
+      attempt,
       provider,
-      request,
-      correlationId,
-      admissionBudget(provider, bounds, remainingBudgetMs),
+      bounds,
       previousError,
-      admissionBudgetMs,
-      attempt.announcer,
+      budgets,
     );
     provider = { ...provider, timeoutMs: Math.min(provider.timeoutMs, remainingMs) };
     bounds = clippedStreamBounds(bounds, remainingMs);
@@ -2779,6 +2924,29 @@ export class Gateway {
     }
   }
 
+  private admitBufferedAttempt(
+    attempt: BufferedChatAttempt,
+    provider: ModelProviderConfig,
+    bounds: StreamReadBounds | undefined,
+    previousError: Error | undefined,
+    budgets: {
+      readonly budgetMs: number | undefined;
+      readonly admissionBudgetMs: number | undefined;
+    },
+  ): ReturnType<Gateway["admitAttempt"]> {
+    return this.admitAttempt(
+      provider,
+      attempt.state.request,
+      { correlationId: attempt.correlationId, pause: attempt.pause },
+      {
+        budgetMs: admissionBudget(provider, bounds, budgets.budgetMs),
+        admissionBudgetMs: budgets.admissionBudgetMs,
+      },
+      previousError,
+      attempt.announcer,
+    );
+  }
+
   private async prepareBufferedDispatch(
     attempt: BufferedChatAttempt,
     provider: ModelProviderConfig,
@@ -2790,15 +2958,16 @@ export class Gateway {
     }
   > {
     const admitted = await this.admitBufferedPrompt(attempt, provider, bounds);
-    this.logAttemptRepair(attempt, "scheduled");
+    const request = adapterSendRequest(attempt.adapter, attempt.state.request);
+    if (scheduleRepairOnce(attempt.state)) this.logAttemptRepair(attempt, "scheduled");
     return {
       ...admitted,
       ...this.reserveAdapterAttempt(
         attempt.adapter,
-        attempt.state.request,
+        request,
         attempt.route.capability,
         attempt.correlationId,
-        claimCorrectionAdmission(attempt.state),
+        attempt.state,
       ),
     };
   }
@@ -2856,16 +3025,21 @@ export class Gateway {
     request: GatewayCallRequest,
     capability: ModelCapability,
     correlationId: string,
-    announcement?: AttemptAnnouncement,
+    attemptState: CorrectionAdmission,
   ): {
-    request: GatewayCallRequest;
+    request: TransportAttemptRequest;
     callerReservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
     reservation: GatewaySpendReservation | undefined;
     dispatchObserved?: () => boolean;
   } {
     if (adapter.attemptAdmissionBoundary === "transport")
-      return this.transportBoundaryAttempt(request, capability, correlationId, announcement);
-    const callerReservation = this.callerAttemptReservation(request, capability, announcement);
+      return this.transportBoundaryAttempt(request, capability, correlationId, attemptState);
+    // The send's gate was already passed (`adapterSendRequest`): this reservation is the send's.
+    const callerReservation = this.callerAttemptReservation(
+      request,
+      capability,
+      claimSendAnnouncement(attemptState, undefined),
+    );
     try {
       request = callerAdmittedRequest(request, callerReservation);
       return {
@@ -2892,36 +3066,37 @@ export class Gateway {
     request: GatewayCallRequest,
     capability: ModelCapability,
     correlationId: string,
-    announcement: AttemptAnnouncement,
+    attemptState: CorrectionAdmission,
   ): ReturnType<Gateway["reserveAdapterAttempt"]> {
     let dispatched = false;
-    let pending = announcement;
-    let redispatch: AttemptAnnouncement;
-    const redispatchAnnouncement: AttemptAnnouncement =
+    const redispatch: AttemptAnnouncement =
       this.outageWindowMs(request) > 0 ? "retries-failed" : undefined;
+    const reserve = (
+      input: AttemptAdmissionInput,
+      messages = request.messages,
+    ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> => {
+      // The adapter asks only after its send's gate passed: this send is reserved now.
+      const announced = claimSendAnnouncement(attemptState, redispatch);
+      return this.reserveTransportAttempt(
+        {
+          ...request,
+          messages,
+          ...(input.maxOutputTokens <= 0 ? {} : { maxOutputTokens: input.maxOutputTokens }),
+        },
+        capability,
+        correlationId,
+        (observed): void => {
+          dispatched ||= observed;
+        },
+        announced,
+        input.promptTokens,
+      );
+    };
     return {
       request: {
         ...request,
-        attemptAdmission: (
-          input,
-        ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> => {
-          const announced = pending ?? redispatch;
-          pending = undefined;
-          redispatch = redispatchAnnouncement;
-          return this.reserveTransportAttempt(
-            {
-              ...request,
-              ...(input.maxOutputTokens <= 0 ? {} : { maxOutputTokens: input.maxOutputTokens }),
-            },
-            capability,
-            correlationId,
-            (observed): void => {
-              dispatched ||= observed;
-            },
-            announced,
-            input.promptTokens,
-          );
-        },
+        attemptAdmission: reserve,
+        [transportAttemptAdmission]: reserve,
       },
       callerReservation: undefined,
       reservation: undefined,
@@ -2967,18 +3142,18 @@ export class Gateway {
   private async admitAttempt(
     provider: ModelProviderConfig,
     request: GatewayCallRequest,
-    correlationId: string,
-    budgetMs: number,
+    call: { readonly correlationId: string; readonly pause: CallPause },
+    budgets: { readonly budgetMs: number; readonly admissionBudgetMs: number | undefined },
     previousError: Error | undefined,
-    admissionBudgetMs: number | undefined,
     announcer: RetryAnnouncer | undefined,
   ): Promise<{ readonly admission: CircuitBreakerAdmission; readonly remainingMs: number }> {
+    const { budgetMs, admissionBudgetMs } = budgets;
     const waitBudgetMs = Math.min(budgetMs, admissionBudgetMs ?? budgetMs);
     const admitted = await this.providerAdmission(
       provider,
       request,
-      correlationId,
-      waitBudgetMs,
+      call.pause,
+      { correlationId: call.correlationId, remainingMs: waitBudgetMs },
       previousError,
       announcer,
     );
@@ -2988,19 +3163,22 @@ export class Gateway {
     };
   }
 
-  private providerAdmission(
+  // A held caller waits at its gate before it asks the breaker, so it never occupies an admission,
+  // a half-open probe included, while it is held; the wait is out of every budget (`CallPause`).
+  private async providerAdmission(
     provider: ModelProviderConfig,
     request: GatewayCallRequest,
-    correlationId: string,
-    remainingMs: number,
+    pause: CallPause,
+    wait: { readonly correlationId: string; readonly remainingMs: number },
     previousError?: Error,
     announcer?: RetryAnnouncer,
   ): ReturnType<CircuitBreaker["waitForAdmission"]> {
+    await pause.released(request.cancellationSignal);
     return this.breakerFor(provider).waitForAdmission({
-      remainingMs,
+      remainingMs: wait.remainingMs,
       previousError,
       signal: request.cancellationSignal,
-      correlationId,
+      correlationId: wait.correlationId,
       jitterMs: (): number => Math.max(1, Math.round(provider.retryBaseDelayMs * this.random())),
       retryPolicy: this.retryPolicy(request),
       announcer,
@@ -3094,7 +3272,12 @@ export class Gateway {
     return breaker;
   }
 
-  private adapterFor(requestId: string, route: RoutedCall, correlationId: string): ProviderAdapter {
+  private adapterFor(
+    requestId: string,
+    route: RoutedCall,
+    correlationId: string,
+    callClock: Clock,
+  ): ProviderAdapter {
     return (
       this.adapter ??
       new OpenAiAdapter({
@@ -3103,10 +3286,21 @@ export class Gateway {
         compatibilityMemoScope: route.compatibilityMemoScope,
         compatibilityCallScope: {},
         now: this.clock.now,
+        catalogNow: (): number => callClock.now(),
         fetchImpl: this.fetchImpl,
         log: this.log,
         logContext: { correlationId },
       })
     );
   }
+}
+
+// An adapter that owns its HTTP boundary passes every physical send through `physicalSendRequest`
+// itself (a compatibility re-dispatch is a second send inside one attempt); for any other adapter
+// one attempt is one send, so the attempt's dispatch is that boundary.
+function adapterSendRequest(
+  adapter: ProviderAdapter,
+  request: GatewayCallRequest,
+): GatewayCallRequest {
+  return adapter.attemptAdmissionBoundary === "transport" ? request : physicalSendRequest(request);
 }

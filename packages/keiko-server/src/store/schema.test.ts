@@ -219,6 +219,10 @@ it("upgrades an existing v40 run and admits only the closed verification settlem
     verification_gap_detail: null,
     workbench_slot: 0,
     workspace_id: null,
+    start_selection: null,
+    allowed_mode: null,
+    admitted_identities: null,
+    fresh_session_reason: null,
   });
   settle("verification-not-evidenced");
   expect(
@@ -315,6 +319,10 @@ describe("v40 migration — edit refusal causes (F5, #3873)", () => {
       // V95: a row written before parallel Workbenches belongs to slot 0.
       workbench_slot: 0,
       workspace_id: null,
+      start_selection: null,
+      allowed_mode: null,
+      admitted_identities: null,
+      fresh_session_reason: null,
     });
     const indexes = db
       .prepare(
@@ -672,6 +680,10 @@ describe("v40 migration — terminal run causes (F9, #3873)", () => {
       // V95: a row written before parallel Workbenches belongs to slot 0.
       workbench_slot: 0,
       workspace_id: null,
+      start_selection: null,
+      allowed_mode: null,
+      admitted_identities: null,
+      fresh_session_reason: null,
     });
     const indexes = db
       .prepare(

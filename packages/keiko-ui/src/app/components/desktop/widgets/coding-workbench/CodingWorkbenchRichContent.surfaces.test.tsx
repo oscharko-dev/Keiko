@@ -165,6 +165,7 @@ describe("Coding Workbench transcript rich content", () => {
       visibleRun: false,
       pending: false,
       error: false,
+      handoff: "task",
       newTask: vi.fn(() => Promise.resolve(undefined)),
       finish: vi.fn(() => Promise.resolve(undefined)),
       retry: vi.fn(),

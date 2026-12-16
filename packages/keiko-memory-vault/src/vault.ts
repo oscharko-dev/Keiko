@@ -49,6 +49,7 @@ import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import {
   deleteMemoryRow,
   getMemoryRow,
+  getAcceptedMemoryRowsByIds,
   getMemoryRowsByIds,
   backfillMemoryBodyHashes,
   insertMemoryRow,
@@ -694,6 +695,7 @@ type MemoryMutators = Pick<
   | "deleteMemory"
   | "deleteMemories"
   | "getMemory"
+  | "getAcceptedMemoriesByIds"
   | "listMemoryScopes"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
@@ -901,8 +903,10 @@ function assertGraphPrecondition(
   precondition: MemoryGraphPrecondition,
   cipher: MemoryContentCipher,
 ): void {
-  const existing = existingMemoryOrThrow(db, precondition.id, cipher);
-  if (existing.status !== precondition.expectedStatus) {
+  // A row the caller saw and expects unchanged is gone: that is the precondition failing, the same
+  // as a changed status, never a general storage failure of the whole write.
+  const existing = getMemoryRow(db, precondition.id, cipher);
+  if (existing?.status !== precondition.expectedStatus) {
     throw new MemoryStoragePreconditionError("status", precondition.id);
   }
   if (existing.updatedAt !== precondition.expectedUpdatedAt) {
@@ -992,6 +996,7 @@ type MemoryWriteOps = Pick<
 type MemoryReadOps = Pick<
   MemoryMutators,
   | "getMemory"
+  | "getAcceptedMemoriesByIds"
   | "listMemoryScopes"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
@@ -1192,6 +1197,10 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
     getMemory: (id, scopes): MemoryRecord | undefined => {
       for (const scope of scopes ?? []) gateMemoryScope(scope);
       return getMemoryRow(db, id, opts.cipher, scopes);
+    },
+    getAcceptedMemoriesByIds: (ids, scopes): readonly MemoryRecord[] => {
+      for (const scope of scopes) gateMemoryScope(scope);
+      return getAcceptedMemoryRowsByIds(db, ids, scopes, opts.cipher);
     },
     listMemoryScopes: (): readonly MemoryScope[] => listMemoryScopeRows(db),
     listMemoryCenterPage: (options): MemoryCenterPage => readMemoryCenterPage(db, opts, options),

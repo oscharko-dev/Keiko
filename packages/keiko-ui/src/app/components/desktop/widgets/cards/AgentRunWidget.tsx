@@ -1,5 +1,7 @@
 "use client";
 
+import { formatClockTime } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
@@ -232,14 +234,10 @@ function eventLabel(event: HarnessEvent, t: OptionalWidgetTranslate): string {
   }
 }
 
-function eventTime(event: HarnessEvent): string {
+function eventTime(event: HarnessEvent, locale: string): string {
   const ts = typeof event.ts === "number" ? event.ts : Date.parse(event.ts);
   if (!Number.isFinite(ts)) return "";
-  return new Date(ts).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  return formatClockTime(ts, locale, true);
 }
 
 function reportStatus(report: RunReport | null, evidence: EvidenceManifest | null): string {
@@ -603,6 +601,7 @@ function AgentRunLog({
   readonly busy: boolean;
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
+  const locale = useLocale();
   const emptyLogRow =
     sse.status === "error" ? null : (
       <div className="arun-log-row">
@@ -640,7 +639,7 @@ function AgentRunLog({
                 <SparkIcon size={12} />
               </span>
               <span className="arun-log-text">{eventLabel(event, t)}</span>
-              <span className="arun-log-t mono">{eventTime(event)}</span>
+              <span className="arun-log-t mono">{eventTime(event, locale)}</span>
             </div>
           ))}
     </div>

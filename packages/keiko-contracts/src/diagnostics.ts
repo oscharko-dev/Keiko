@@ -2621,6 +2621,18 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // A diff above the window threshold switched to the windowed view: one file and one page of its
   // lines at a time. Counts and the closed surface only, never a path or diff text (#4108).
   "diff-windowed",
+  // A person opened a file of a Workbench diff in the Editor from its header. The closed surface
+  // and whether the Editor took it only, never the path.
+  "file-opened-in-editor",
+  // Another window (a Chat answer) handed the Workbench a draft for a new task; the composer took
+  // it alone or after the person's own words. Whether it appended only, never the text.
+  "task-seeded",
+  // The person took the Jira Pod the composer offered for an issue the task names. Whether a link
+  // named the Pod's site or a bare key matched the only ready Pod; never the key or the site.
+  "jira-issue-pod-chosen",
+  // A changed line's number in a Workbench diff added a reference to the composer's draft. The
+  // surface and the line's side only; never the path, the line or the text.
+  "diff-line-referenced",
   // An unpaired window held one of its secondary notices: the run status sentence names the
   // missing pairing once instead of every surface reporting its own failure. Closed notice only
   // (#3880).
@@ -2700,6 +2712,7 @@ export const CLIENT_CODING_WORKBENCH_DIFF_SURFACES = [
   "changeset-review",
   "run-changes",
   "answer-diff",
+  "tool-diff",
 ] as const;
 export type ClientCodingWorkbenchDiffSurface =
   (typeof CLIENT_CODING_WORKBENCH_DIFF_SURFACES)[number];
@@ -2898,6 +2911,18 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly totalLineCount: number;
       readonly totalByteCount: number;
     }
+  | {
+      readonly interaction: "file-opened-in-editor";
+      readonly surface: ClientCodingWorkbenchDiffSurface;
+      readonly opened: boolean;
+    }
+  | { readonly interaction: "task-seeded"; readonly appended: boolean }
+  | { readonly interaction: "jira-issue-pod-chosen" }
+  | {
+      readonly interaction: "diff-line-referenced";
+      readonly surface: ClientCodingWorkbenchDiffSurface;
+      readonly side: "new" | "old";
+    }
   | { readonly interaction: "notice-held"; readonly notice: ClientCodingWorkbenchHeldNotice }
   | {
       readonly interaction: "run-identity-observed";
@@ -3015,6 +3040,16 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_DIFF_LINE_COUNT_MAX),
     totalByteCount: (value) =>
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_DIFF_BYTE_COUNT_MAX),
+  },
+  "file-opened-in-editor": {
+    surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
+    opened: (value) => typeof value === "boolean",
+  },
+  "task-seeded": { appended: (value) => typeof value === "boolean" },
+  "jira-issue-pod-chosen": {},
+  "diff-line-referenced": {
+    surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
+    side: (value) => value === "new" || value === "old",
   },
   "notice-held": { notice: (value) => isSetMember(value, CODING_WORKBENCH_HELD_NOTICE_SET) },
   "run-identity-observed": {

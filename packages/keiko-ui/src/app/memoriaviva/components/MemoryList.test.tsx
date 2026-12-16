@@ -284,6 +284,68 @@ describe("MemoryListContent — loading state", () => {
     }
   });
 
+  // #4698 review: a change another tab announces names nothing, so rows, focus and scroll stay.
+  it("keeps a focused row when another tab announces a change, hiding its text until the reload", async () => {
+    const record = makeRecord({ body: "Private preference" });
+    const reload = deferred<MemoryListResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(makeListResponse([record]))
+      .mockReturnValueOnce(reload.promise);
+    renderDefaultList(load);
+    const row = await screen.findByRole("link", { name: /Private preference/u });
+    row.focus();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(row).toBeInTheDocument();
+    expect(row).toHaveFocus();
+    await act(async () => reload.resolve(makeListResponse([record])));
+    expect(row).toHaveTextContent(record.body);
+    expect(document.activeElement).toBe(row);
+  });
+
+  it.each([["proposed"], ["superseded"]] as const)(
+    "withholds an expanded source quote of a %s row while another tab's change is checked (#4698)",
+    async (status) => {
+      const base = makeRecord({ body: "Held private preference", status });
+      const record = {
+        ...base,
+        sourceChatTitle: "Synthetic private chat",
+        provenance: { ...base.provenance, evidenceSpan: "Synthetic private quote" },
+      };
+      const reload = deferred<MemoryListResponse>();
+      const load = vi
+        .fn()
+        .mockResolvedValueOnce(makeListResponse([record]))
+        .mockReturnValueOnce(reload.promise);
+      const user = userEvent.setup();
+      renderDefaultList(load);
+      await user.click(await screen.findByRole("button", { name: /show what you said/iu }));
+      expect(screen.getByText("Synthetic private quote")).toBeVisible();
+      const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+      try {
+        otherTab.postMessage("invalidated");
+        await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+      } finally {
+        otherTab.close();
+      }
+      expect(screen.queryByText("Synthetic private quote")).not.toBeInTheDocument();
+      expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Synthetic private chat/u)).not.toBeInTheDocument();
+      // The row and its controls stay.
+      expect(screen.getAllByRole("button", { name: /delete/iu }).length).toBeGreaterThan(0);
+      await act(async () => reload.resolve(makeListResponse([record])));
+      expect(await screen.findByText(record.body)).toBeInTheDocument();
+      expect(screen.getByText("Synthetic private quote")).toBeInTheDocument();
+    },
+  );
+
   it("reloads the open list after forgetting in another surface and discards its older response", async () => {
     const forgotten = makeRecord({ body: "Forgotten from a different surface" });
     const retained = makeRecord({ id: makeMemoryId(2), body: "Still in the vault" });
@@ -704,6 +766,36 @@ describe("MemoryListContent — direct delete", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  // #4698: the test browser speaks English; the date follows the language chosen in Keiko.
+  it("writes when an entry was learned in German, not in the browser's language", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const record = makeRecord({
+      body: "Datiert",
+      provenance: {
+        sourceKind: "explicit-user-instruction",
+        // Local noon is 3 March in every time zone.
+        capturedAt: new Date(2026, 2, 3, 12).getTime(),
+        confidence: 0.9,
+        sensitivity: "public",
+      },
+    });
+    try {
+      render(
+        <I18nProvider>
+          <MemoryListContent
+            query=""
+            onQueryChange={vi.fn()}
+            fetchMemoriesImpl={fetchWith([record])}
+          />
+        </I18nProvider>,
+      );
+      expect(await screen.findByText(/^Gelernt am 3\. März 2026/u)).toBeInTheDocument();
+      expect(screen.queryByText(/\bMar\b/u)).toBeNull();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("explains a failed delete in German without a code", async () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     const user = userEvent.setup();
@@ -922,7 +1014,9 @@ describe("MemoryListContent — more than one page", () => {
       expect(screen.getByRole("link", { name: /^Entry 51/ })).toHaveFocus();
     });
     expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("51 memories found");
+    expect(
+      screen.getAllByRole("status").filter((node) => node.textContent === "51 memories found"),
+    ).toHaveLength(1);
   });
 
   it("offers no Show more for a single page", async () => {

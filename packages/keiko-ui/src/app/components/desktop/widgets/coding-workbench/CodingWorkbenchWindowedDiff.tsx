@@ -7,7 +7,14 @@ import type { GitEditorDiffFile } from "@oscharko-dev/keiko-contracts";
 import { reportCodingWorkbenchDiffWindowed } from "@/lib/coding-workbench-interaction";
 import { formatBytes } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
-import { DiffFileSection, type DiffViewLabels } from "../cards/shared/diffView";
+import {
+  DiffFileSection,
+  type DiffLineComment,
+  type DiffOpenFile,
+  type DiffViewLabels,
+} from "../cards/shared/diffView";
+import { useCodingWorkbenchLineComment } from "./codingWorkbenchLineComment";
+import { useCodingWorkbenchOpenFile } from "./codingWorkbenchOpenFile";
 import {
   DIFF_WINDOW_PAGE_ROWS,
   diffFileMetrics,
@@ -33,21 +40,50 @@ function ignoreSectionRef(): void {
   // The windowed view shows one file at a time, so there is no file list to scroll to.
 }
 
+interface DiffTargets {
+  readonly openFile: DiffOpenFile | undefined;
+  readonly commentLine: DiffLineComment | undefined;
+}
+
+const NO_DIFF_TARGETS: DiffTargets = { openFile: undefined, commentLine: undefined };
+
+// A file whose name the diff never gave carries only a display label, never a repository path, so it
+// gets no file-bound action: opening or annotating it would hand that label on as a path.
+function targetsFor(
+  file: GitEditorDiffFile,
+  targets: DiffTargets,
+  unnamed: ReadonlySet<GitEditorDiffFile> | undefined,
+): DiffTargets {
+  return unnamed?.has(file) === true ? NO_DIFF_TARGETS : targets;
+}
+
 export function CodingWorkbenchDiffFiles({
   surface,
   files,
   idPrefix,
   labels,
+  unnamed,
 }: {
   /** Which Workbench surface shows the diff, for the one-time windowing report. */
   readonly surface: ClientCodingWorkbenchDiffSurface;
   readonly files: readonly GitEditorDiffFile[];
   readonly idPrefix: string;
   readonly labels: DiffViewLabels;
+  /** Files shown under a display label because the diff named no path. */
+  readonly unnamed?: ReadonlySet<GitEditorDiffFile>;
 }): ReactNode {
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
+  const targets = useDiffTargets(surface);
   if (windowed) {
-    return <WindowedDiff surface={surface} files={files} idPrefix={idPrefix} labels={labels} />;
+    return (
+      <WindowedDiff
+        surface={surface}
+        files={files}
+        idPrefix={idPrefix}
+        labels={labels}
+        unnamed={unnamed}
+      />
+    );
   }
   return (
     <>
@@ -59,6 +95,7 @@ export function CodingWorkbenchDiffFiles({
           idPrefix={idPrefix}
           sectionRef={ignoreSectionRef}
           labels={labels}
+          {...targetsFor(file, targets, unnamed)}
         />
       ))}
     </>
@@ -123,18 +160,25 @@ function useReportWindowed(
   }, [surface, files]);
 }
 
-function WindowedDiff({
-  surface,
-  files,
-  idPrefix,
-  labels,
-}: {
+/** Where a diff's file headers and changed line numbers lead on this surface. */
+function useDiffTargets(surface: ClientCodingWorkbenchDiffSurface): DiffTargets {
+  return {
+    openFile: useCodingWorkbenchOpenFile(surface),
+    commentLine: useCodingWorkbenchLineComment(surface),
+  };
+}
+
+interface WindowedDiffProps {
   readonly surface: ClientCodingWorkbenchDiffSurface;
   readonly files: readonly GitEditorDiffFile[];
   readonly idPrefix: string;
   readonly labels: DiffViewLabels;
-}): ReactNode {
+  readonly unnamed: ReadonlySet<GitEditorDiffFile> | undefined;
+}
+
+function WindowedDiff({ surface, files, idPrefix, labels, unnamed }: WindowedDiffProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const targets = useDiffTargets(surface);
   const formatNumber = useNumberFormat();
   const { fileIndex, file, view, selectFile, selectPage } = useDiffWindowState(surface, files);
   if (file === undefined || view === null) return null;
@@ -166,6 +210,7 @@ function WindowedDiff({
         view={view}
         idPrefix={idPrefix}
         labels={labels}
+        {...targetsFor(file, targets, unnamed)}
       />
       {pages}
     </>
@@ -178,12 +223,16 @@ function WindowedFileSection({
   view,
   idPrefix,
   labels,
+  openFile,
+  commentLine,
 }: {
   readonly file: GitEditorDiffFile;
   readonly fileIndex: number;
   readonly view: DiffPage;
   readonly idPrefix: string;
   readonly labels: DiffViewLabels;
+  readonly openFile: DiffOpenFile | undefined;
+  readonly commentLine: DiffLineComment | undefined;
 }): ReactNode {
   return (
     <DiffFileSection
@@ -195,6 +244,8 @@ function WindowedFileSection({
       labels={labels}
       windowHunks={view.hunks}
       showFileTruncated={view.page === view.pageCount - 1}
+      openFile={openFile}
+      commentLine={commentLine}
     />
   );
 }

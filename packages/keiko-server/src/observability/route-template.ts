@@ -77,7 +77,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "git-delivery grounded handoff health help history hot-exit human-inputs image " +
     "impact import inbox index initialize inline-completion instrumentation issue " +
     "jira-drafts jira-reports jira-templates jobs journey json language local local-branch " +
-    "local-history local-knowledge local-session lsp maintenance manual-citation manual-pods mark-ready mcp " +
+    "local-history local-knowledge local-session lsp maintenance manual-citation manual-pods mark-ready mcp memories " +
     "servers chat-write-approval memory merge messages model-policy model-status models " +
     "native-file-dialog navigate open open-browser operations options order orphans packs pair pairing-failure " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +

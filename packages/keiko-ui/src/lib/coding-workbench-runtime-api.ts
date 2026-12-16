@@ -7,6 +7,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchRuntimeApprovalDecisionRequest,
   CodingWorkbenchRuntimeApprovalReviewChannelPayload,
   CodingWorkbenchRuntimeFollowUpRequest,
@@ -35,6 +36,9 @@ import {
   validateCodingWorkbenchRuntimeQuestionsChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
+  CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
+  parseCodingWorkbenchRunMemoriesChannelPayload,
+  unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
@@ -44,6 +48,7 @@ import {
   validateCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeSnapshot,
   validateCodingWorkbenchRuntimeSseEvent,
+  type CodingWorkbenchRunMemoriesChannelPayload,
   type CodingWorkbenchRuntimeCommandsChannelPayload,
   type CodingWorkbenchRuntimeInboxChannelPayload,
   type CodingWorkbenchRuntimeInboxRequest,
@@ -174,20 +179,45 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly correlationId?: string;
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
+}
+
+/** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
+function runtimeWidenedSelectionField(
+  value: unknown,
+): CodingWorkbenchRetryWidenedField | undefined {
+  if (typeof value !== "object" || value === null || !("widenedSelectionField" in value))
+    return undefined;
+  const field = value.widenedSelectionField;
+  return CODING_WORKBENCH_RETRY_WIDENED_FIELDS.find((known) => known === field);
+}
+
+/** The closed refusal facts a refused runtime request may name; each crosses only when known. */
+function runtimeRefusalFacts(
+  error: ApiError,
+): Pick<
+  CodingWorkbenchRuntimeApiError,
+  "issueBindingFailure" | "modelRefusalReason" | "widenedSelectionField"
+> {
+  const issueBindingFailure = runtimeIssueFailure(error);
+  const modelRefusalReason = runtimeModelRefusal(error);
+  const widenedSelectionField = runtimeWidenedSelectionField(error);
+  return {
+    ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
+    ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+    ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+  };
 }
 
 export function codingWorkbenchRuntimeApiError(error: unknown): CodingWorkbenchRuntimeApiError {
   if (error instanceof ApiError) {
-    const issueBindingFailure = runtimeIssueFailure(error);
-    const modelRefusalReason = runtimeModelRefusal(error);
     return {
       code: error.code,
       message: error.message,
       retryable:
         error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500,
       ...(error.correlationId === undefined ? {} : { correlationId: error.correlationId }),
-      ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
-      ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+      ...runtimeRefusalFacts(error),
     };
   }
   if (isDeadlineError(error)) {
@@ -350,6 +380,8 @@ function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
   if (failure !== undefined) Object.assign(error, { issueBindingFailure: failure });
   const modelRefusalReason = runtimeModelRefusal(envelope);
   if (modelRefusalReason !== undefined) Object.assign(error, { modelRefusalReason });
+  const widenedSelectionField = runtimeWidenedSelectionField(envelope);
+  if (widenedSelectionField !== undefined) Object.assign(error, { widenedSelectionField });
   if (
     typeof envelope === "object" &&
     envelope !== null &&
@@ -658,6 +690,26 @@ export function fetchCodingWorkbenchRuntimeMcp(
       validator: (path, value) =>
         parsedOrRefused(path, parseCodingWorkbenchRuntimeMcpChannelPayload(value)),
       unpairedProjection: () => unpairedObserved(unpairedCodingWorkbenchRuntimeMcpChannelPayload()),
+    },
+  );
+}
+
+/**
+ * The memories a run used, start context and mid-run recalls, over the authenticated app-session
+ * channel (MemoriaViva in the Workbench). An unpaired window receives `{ session: "unpaired" }`.
+ */
+export function fetchCodingWorkbenchRunMemories(
+  runId: string,
+  init?: { readonly signal?: AbortSignal | undefined },
+): Promise<CodingWorkbenchRunMemoriesChannelPayload> {
+  return bffFetchJson(
+    runPath(runId, "/memories"),
+    { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
+    {
+      validator: (path, value) =>
+        parsedOrRefused(path, parseCodingWorkbenchRunMemoriesChannelPayload(value)),
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRunMemoriesChannelPayload()),
     },
   );
 }

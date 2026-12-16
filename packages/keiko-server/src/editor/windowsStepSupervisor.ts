@@ -5,13 +5,14 @@
 // runtime's patched Node.js (#4492) is verified here too; without a verified one the steps run as
 // they did before and the log names it, so a project that needs no Node.js is unaffected.
 
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { win32 } from "node:path";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
+  PreparedWindowsStepSupervisorCopy,
   WindowsStepDrive,
   WindowsStepSupervisor,
   WindowsStepSupervisorCopy,
@@ -24,7 +25,9 @@ import {
 import { sha256FileAsync, sha256FileSync } from "../file-sha256.js";
 import {
   discardVerifiedHelperCopy,
+  prepareVerifiedHelperExecutionCopy,
   verifiedHelperExecutionCopy,
+  type VerifiedHelperExecutionCopy,
 } from "../coding-runtime/nativeRuntimeProcessBackend.js";
 import {
   windowsGatewayHelperPin,
@@ -45,11 +48,14 @@ import {
   type WindowsStepDriveScope,
 } from "./windowsStepDrives.js";
 import {
+  isRealDirectory,
   resolveStepNode,
   resolveStepNodeAsync,
   windowsStepNodeFor,
   windowsStepNodePin,
 } from "./windowsStepNode.js";
+
+export { isRealDirectory } from "./windowsStepNode.js";
 
 const WINDOWS_STEP_SUPERVISOR_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -347,16 +353,6 @@ export function windowsStepReadRoots(
 }
 
 /**
- * Whether a path is a real directory: not a file, not a link or junction, and reached through no
- * linked parent, so the grant names the folder it reads.
- */
-export function isRealDirectory(path: string): boolean {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (entry === undefined || !entry.isDirectory() || entry.isSymbolicLink()) return false;
-  return realpathSync.native(path).toLowerCase() === path.toLowerCase();
-}
-
-/**
  * The person's Maven repository (`%USERPROFILE%\.m2\repository`), which a Maven step reads
  * read-only and offline (#4492, ADR-0184); `.m2` itself, with its settings and their credentials,
  * is never granted.
@@ -516,32 +512,39 @@ function verifiedCopy(
   helperPath: string,
   pin: string,
   correlationId: string | undefined,
-): ReturnType<typeof verifiedHelperExecutionCopy> {
+): VerifiedHelperExecutionCopy {
   try {
-    return verifiedHelperExecutionCopy(helperPath, pin);
+    return verifiedHelperExecutionCopy(helperPath, pin, { correlationId });
   } catch (error) {
-    emitServerDiagnostic(
-      undefined,
-      serverDiagnosticFromError({
-        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
-        operation: "editor.verification.windows-step-supervisor.copy-refused",
-        source: "editor.verification.windows-step-supervisor",
-        error,
-        redact: () => "The Windows step supervisor could not be verified against its pin.",
-      }),
-    );
-    throw new CommandDeniedError(
-      `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}the Windows step supervisor could not be verified against its pin`,
-      "keiko-runtime-supervisor.exe",
-    );
+    throw verifiedCopyRefusal(error, correlationId);
   }
 }
 
-function discardCopy(
-  copy: ReturnType<typeof verifiedHelperExecutionCopy>,
+function verifiedCopyRefusal(
+  error: unknown,
   correlationId: string | undefined,
-): void {
-  void discardVerifiedHelperCopy(copy, {
+): CommandDeniedError {
+  emitServerDiagnostic(
+    undefined,
+    serverDiagnosticFromError({
+      correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+      operation: "editor.verification.windows-step-supervisor.copy-refused",
+      source: "editor.verification.windows-step-supervisor",
+      error,
+      redact: () => "The Windows step supervisor could not be verified against its pin.",
+    }),
+  );
+  return new CommandDeniedError(
+    `${ISOLATION_UNAVAILABLE_DENIAL_PREFIX}the Windows step supervisor could not be verified against its pin`,
+    "keiko-runtime-supervisor.exe",
+  );
+}
+
+function discardCopy(
+  copy: VerifiedHelperExecutionCopy,
+  correlationId: string | undefined,
+): Promise<void> {
+  return discardVerifiedHelperCopy(copy, {
     operation: "editor.verification.windows-step-supervisor.cleanup",
     source: "editor.verification.windows-step-supervisor",
     correlationId,
@@ -552,37 +555,57 @@ function discardCopy(
  * Each step's private copy, written from the verified bytes, with a drive letter for each of the
  * step's granted directories; both are removed when the step ends.
  */
-function verifiedCopies(
+function bindVerifiedCopy(
+  copy: VerifiedHelperExecutionCopy,
+  grantedRoots: readonly string[],
+  drives: WindowsStepDriveScope,
+  discard: () => Promise<void>,
+): WindowsStepSupervisorCopy {
+  let mapped: readonly WindowsStepDrive[];
+  try {
+    mapped = mapWindowsStepDrives(grantedRoots, drives);
+  } catch (error) {
+    void discard();
+    throw error;
+  }
+  return {
+    path: copy.path,
+    drives: mapped,
+    release: (): void => {
+      unmapWindowsStepDrives(mapped, drives);
+      void discard();
+    },
+    refused: (code, launched): void => {
+      drives.activityLog.write(
+        activityLogEvent(
+          WINDOWS_STEP_REFUSED_OPERATION,
+          { correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID },
+          { phase: launched ? "after-launch" : "before-launch", refusalCode: code },
+        ),
+      );
+    },
+  };
+}
+
+async function prepareStepSupervisorCopy(
   helperPath: string,
   pin: string,
   drives: WindowsStepDriveScope,
-): WindowsStepSupervisor["acquire"] {
-  return (grantedRoots): WindowsStepSupervisorCopy => {
-    const copy = verifiedCopy(helperPath, pin, drives.correlationId);
-    let mapped: readonly WindowsStepDrive[];
-    try {
-      mapped = mapWindowsStepDrives(grantedRoots, drives);
-    } catch (error) {
-      discardCopy(copy, drives.correlationId);
-      throw error;
-    }
-    return {
-      path: copy.path,
-      drives: mapped,
-      release: (): void => {
-        unmapWindowsStepDrives(mapped, drives);
-        discardCopy(copy, drives.correlationId);
-      },
-      refused: (code, launched): void => {
-        drives.activityLog.write(
-          activityLogEvent(
-            WINDOWS_STEP_REFUSED_OPERATION,
-            { correlationId: drives.correlationId ?? UNKNOWN_CORRELATION_ID },
-            { phase: launched ? "after-launch" : "before-launch", refusalCode: code },
-          ),
-        );
-      },
-    };
+  signal: AbortSignal,
+): Promise<PreparedWindowsStepSupervisorCopy> {
+  const { correlationId } = drives;
+  let copy: VerifiedHelperExecutionCopy;
+  try {
+    copy = await prepareVerifiedHelperExecutionCopy(helperPath, pin, { correlationId, signal });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw verifiedCopyRefusal(error, correlationId);
+  }
+  let removal: Promise<void> | undefined;
+  const discard = (): Promise<void> => (removal ??= discardCopy(copy, correlationId));
+  return {
+    acquire: (grantedRoots) => bindVerifiedCopy(copy, grantedRoots, drives, discard),
+    discard,
   };
 }
 
@@ -675,7 +698,13 @@ function finishResolution(
     correlationId: input.correlationId,
   };
   return {
-    acquire: verifiedCopies(binary.helperPath, binary.pin, drives),
+    acquire: (grantedRoots): WindowsStepSupervisorCopy => {
+      const copy = verifiedCopy(binary.helperPath, binary.pin, drives.correlationId);
+      return bindVerifiedCopy(copy, grantedRoots, drives, () =>
+        discardCopy(copy, drives.correlationId),
+      );
+    },
+    prepare: (signal) => prepareStepSupervisorCopy(binary.helperPath, binary.pin, drives, signal),
     readRoots,
     profile,
     admitReadRoot: (directory) => admitReadRoot(directory).root,

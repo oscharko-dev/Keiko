@@ -91,6 +91,51 @@ describe("MemoryJournal loading and ordering", () => {
     expect(document.activeElement).toBe(keep);
   });
 
+  // #4698 review: a change another tab announces names nothing, so every excerpt waits.
+  it("hides every excerpt when another tab announces a change, keeping rows until the reload", async () => {
+    const id = memoryId("elsewhere");
+    const capture = makeCapture(id, 100, { bodyExcerpt: "Journal excerpt" });
+    const reload = deferred<MemoryRecentCapturesResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(response([capture]))
+      .mockReturnValueOnce(reload.promise);
+    renderJournal([], { fetchRecentCapturesImpl: load });
+    expect(await screen.findByText("Journal excerpt")).toBeInTheDocument();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      expect(await screen.findByText("Memory content is unavailable")).toBeInTheDocument();
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText("Journal excerpt")).not.toBeInTheDocument();
+    await act(async () => reload.resolve(response([capture])));
+    expect(screen.getByText("Journal excerpt")).toBeInTheDocument();
+  });
+
+  // #4698 review: a local id-less invalidation (the Memory switch, Delete all) leaves the new vault
+  // view unknown, so the Journal checks it without excerpts, as for another tab's change.
+  it("hides every excerpt on a local invalidation that names nothing until the reload", async () => {
+    const id = memoryId("invalidated");
+    const capture = makeCapture(id, 100, { bodyExcerpt: "Journal excerpt" });
+    const reload = deferred<MemoryRecentCapturesResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(response([capture]))
+      .mockReturnValueOnce(reload.promise);
+    renderJournal([], { fetchRecentCapturesImpl: load });
+    expect(await screen.findByText("Journal excerpt")).toBeInTheDocument();
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    expect(screen.getByText("Memory content is unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Journal excerpt")).not.toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => reload.resolve(response([capture])));
+    expect(screen.getByText("Journal excerpt")).toBeInTheDocument();
+  });
+
   it("removes a forgotten excerpt while loading the body-free decision from the vault", async () => {
     const user = userEvent.setup();
     const capture = makeCapture("removed-from-detail", 100);
@@ -301,6 +346,32 @@ describe("MemoryJournal loading and ordering", () => {
       expect(within(decision!).queryByText(source)).not.toBeInTheDocument();
     },
   );
+});
+
+// #4698: the test browser speaks English; the time follows the language chosen in Keiko.
+describe("MemoryJournal capture time", () => {
+  it("writes the capture time in the UI language and keeps an ISO value for machines", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      // Local noon is 3 March in every time zone.
+      const occurredAt = new Date(2026, 2, 3, 12).getTime();
+      expect(new Date(occurredAt).toLocaleDateString(undefined, { month: "long" })).toBe("March");
+      render(
+        <I18nProvider>
+          <MemoryJournal
+            onBack={vi.fn()}
+            fetchRecentCapturesImpl={fetchWith([makeCapture("dated", occurredAt)])}
+          />
+        </I18nProvider>,
+      );
+      const time = (await screen.findByText(/^Erfasst /u)).closest("time");
+      expect(time).toHaveAttribute("dateTime", new Date(occurredAt).toISOString());
+      expect(time?.textContent).toMatch(/^Erfasst 3\. März 2026/u);
+      expect(time?.textContent).not.toContain(new Date(occurredAt).toISOString());
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
 });
 
 // #4214: nobody approves a memory. The Journal offers no Keep; a capture Keiko does not use is

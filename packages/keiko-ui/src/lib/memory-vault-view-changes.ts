@@ -4,14 +4,42 @@ import { newClientCorrelationId } from "./bff-correlation";
 import { reportClientDiagnostic } from "./client-diagnostics";
 
 interface MemoryVaultViewChange {
-  readonly kind: "updated" | "edited" | "removed" | "cleared" | "invalidated";
+  /**
+   * `changed-elsewhere`: another tab changed memory; nothing is known gone, so a view hides content
+   * it can no longer vouch for, keeps its rows, focus and open dialogs, and reads again.
+   */
+  readonly kind: "updated" | "edited" | "removed" | "cleared" | "invalidated" | "changed-elsewhere";
   readonly ids: readonly string[];
+  /** Local to the originating view, which also handles its write result. Never broadcast. */
+  readonly origin?: symbol;
 }
 
 type Listener = (change: MemoryVaultViewChange) => void;
 const listeners = new Set<Listener>();
 
+/**
+ * Other tabs of this origin learn that the memory view changed, never what changed: the message is
+ * a constant, so no id or text crosses the channel, and each receiving tab reads again from the
+ * server (#4698 review).
+ */
+const CROSS_TAB_CHANNEL = "keiko-memory-vault-view";
+const CROSS_TAB_INVALIDATED = "invalidated";
+let crossTab: BroadcastChannel | undefined;
+
+function crossTabChannel(): BroadcastChannel | undefined {
+  if (crossTab !== undefined || typeof BroadcastChannel === "undefined") return crossTab;
+  crossTab = new BroadcastChannel(CROSS_TAB_CHANNEL);
+  // Node's channel (tests, server rendering) would otherwise hold its process open.
+  (crossTab as BroadcastChannel & { readonly unref?: () => void }).unref?.();
+  crossTab.onmessage = (event: MessageEvent<unknown>): void => {
+    if (event.data !== CROSS_TAB_INVALIDATED) return;
+    deliverMemoryVaultViewChange({ kind: "changed-elsewhere", ids: [] });
+  };
+  return crossTab;
+}
+
 export function subscribeMemoryVaultViewChanges(listener: Listener): () => void {
+  crossTabChannel();
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -37,8 +65,16 @@ export function notifyCompletedChatMemoryChanges(
 }
 
 export function notifyMemoryVaultViewChange(change: MemoryVaultViewChange): void {
-  const wholeView = change.kind === "cleared" || change.kind === "invalidated";
-  if (listeners.size === 0 || (change.ids.length === 0 && !wholeView)) return;
+  const wholeView =
+    change.kind !== "updated" && change.kind !== "edited" && change.kind !== "removed";
+  if (change.ids.length === 0 && !wholeView) return;
+  crossTabChannel()?.postMessage(CROSS_TAB_INVALIDATED);
+  deliverMemoryVaultViewChange(change);
+}
+
+/** Tells this tab's listeners; a change another tab announced is delivered here only. */
+function deliverMemoryVaultViewChange(change: MemoryVaultViewChange): void {
+  if (listeners.size === 0) return;
   const correlationId = newClientCorrelationId();
   const stage = "memory vault view change";
   reportClientDiagnostic("Memory vault view change started.", {

@@ -1,4 +1,7 @@
-import type { CodingWorkbenchStartOptions } from "./coding-workbench-runtime-actions";
+import type {
+  CodingWorkbenchRunContextSelection,
+  CodingWorkbenchStartOptions,
+} from "./coding-workbench-runtime-actions";
 import type {
   CodingWorkbenchAgent,
   CodingWorkbenchBuiltInAgent,
@@ -21,6 +24,7 @@ import {
   type CodingWorkbenchRuntimeRevertAction,
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
   CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES,
+  lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   acknowledgeCodingWorkbenchRuntimeRecovery,
@@ -153,10 +157,60 @@ function startPromptInputs(options: CodingWorkbenchStartOptions): {
   const references = options.references ?? [];
   return {
     ...(references.length === 0 ? {} : { references }),
-    ...(options.command === undefined ? {} : { command: options.command }),
-    ...(options.mentions === undefined ? {} : { mentions: options.mentions }),
-    ...(options.fork === undefined ? {} : { fork: options.fork }),
+    ...definedFields(options, ["command", "mentions", "fork"] as const),
   };
+}
+
+/** The selected run context as a start request's fields; a Retry states none of them. */
+function runContextFields(
+  context: CodingWorkbenchRunContextSelection,
+): Pick<
+  CodingWorkbenchRuntimeStartRequest,
+  | "projectMemory"
+  | "jiraPodId"
+  | "githubPodId"
+  | "knowledgeScopes"
+  | "connectorScopes"
+  | "mcpServers"
+> {
+  return {
+    projectMemory: { enabled: context.projectMemoryEnabled },
+    ...definedFields(context, RUN_CONTEXT_OPTIONAL_KEYS),
+  };
+}
+
+const RUN_CONTEXT_OPTIONAL_KEYS = [
+  "jiraPodId",
+  "githubPodId",
+  "knowledgeScopes",
+  "connectorScopes",
+  "mcpServers",
+] as const;
+
+/** The named fields of `source` that hold a value; an undefined field is left out, never sent. */
+function definedFields<T extends object, K extends keyof T>(
+  source: T,
+  keys: readonly K[],
+): { [P in K]?: Exclude<T[P], undefined> } {
+  const fields: { [P in K]?: Exclude<T[P], undefined> } = {};
+  for (const key of keys) {
+    const value = source[key];
+    if (value !== undefined) fields[key] = value as Exclude<T[K], undefined>;
+  }
+  return fields;
+}
+
+/**
+ * A Retry's mode: the shown mode, never broader than the mode its run was last allowed (#4698
+ * review): the server's `allowedMode` as `lastAllowedCodingRunMode` reads it (a Resume may have
+ * narrowed it; a run recorded before it reads as the narrowest mode). A
+ * broader mode chosen for another task is that task's decision, not this run's.
+ */
+function retryModeOf(
+  shown: CodingWorkbenchMode,
+  started: CodingWorkbenchMode | undefined,
+): CodingWorkbenchMode {
+  return started !== undefined && isCodingWorkbenchModeWidening(started, shown) ? started : shown;
 }
 
 /**
@@ -189,14 +243,10 @@ function startRequest(
       options.expectedWorkspaceBranch,
     ),
     runtimePreference: current.runtimePreference,
-    projectMemory: { enabled: options.projectMemoryEnabled },
+    ...runContextFields(options),
     ...managedGatewayModelSelection(current),
     ...startAgentSelection(current),
     ...startPromptInputs(options),
-    ...(options.jiraPodId === undefined ? {} : { jiraPodId: options.jiraPodId }),
-    ...(options.githubPodId === undefined ? {} : { githubPodId: options.githubPodId }),
-    ...(options.connectorScopes === undefined ? {} : { connectorScopes: options.connectorScopes }),
-    ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
   };
   if (options.issue === undefined) return request;
   return {
@@ -508,18 +558,37 @@ export function createInboxMutation(
   };
 }
 
+/**
+ * What a Retry is bound to when the person clicks it (#4698 review): the run the window showed,
+ * the repository and branch it showed that run on, and the draft's `@` files and added files.
+ */
+export interface CodingWorkbenchRetryTarget {
+  readonly runId: string;
+  readonly expectedWorkspaceRoot: string;
+  readonly expectedWorkspaceBranch?: string | null | undefined;
+  readonly references?: readonly CodingWorkbenchPromptReference[] | undefined;
+}
+
+/**
+ * A Retry of the run the person clicked it on (#4698 review). It states no selection, so the server
+ * inherits the retried run's whole frozen selection as that run was admitted: its Pods, scopes, MCP
+ * servers and Project Memory choice. The composer's connector menu belongs to an ordinary Start and
+ * never reaches a Retry. A queued Retry whose run is no longer the one shown is refused, never sent
+ * for another run.
+ */
 export function createRetryMutation(
   taskIntent: string,
   current: CodingWorkbenchRuntimeState,
-  expectedWorkspaceRoot: string,
-  references: readonly CodingWorkbenchPromptReference[] = [],
-  expectedWorkspaceBranch?: string | null,
+  target: CodingWorkbenchRetryTarget,
 ): CodingWorkbenchMutationCommand {
   const snapshot = current.run.value;
   const runId = snapshot?.runId;
   if (!runId || snapshot === null || !current.canRetry)
     throw codingWorkbenchRuntimeActionError("Recovery must be acknowledged before retry.");
+  if (runId !== target.runId)
+    throw codingWorkbenchRuntimeActionError("The run shown changed before the retry was sent.");
   const id = newCodingWorkbenchRuntimeRequestId();
+  const references = target.references ?? [];
   return {
     requestId: id,
     expected: { runId, revision: snapshot.revision },
@@ -530,8 +599,11 @@ export function createRetryMutation(
         {
           requestId: id,
           taskIntent,
-          requestedMode: current.requestedMode,
-          expectedWorkspace: expectedWorkspaceOf(expectedWorkspaceRoot, expectedWorkspaceBranch),
+          requestedMode: retryModeOf(current.requestedMode, lastAllowedCodingRunMode(snapshot)),
+          expectedWorkspace: expectedWorkspaceOf(
+            target.expectedWorkspaceRoot,
+            target.expectedWorkspaceBranch,
+          ),
           runtimePreference: current.runtimePreference,
           ...managedGatewayModelSelection(current),
           ...startAgentSelection(current),

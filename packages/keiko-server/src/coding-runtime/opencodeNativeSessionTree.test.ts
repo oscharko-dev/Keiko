@@ -17,6 +17,7 @@ import {
   interruptNativeTree,
   nativeSessionDescendsFromRun,
   nativeTreeActivity,
+  nativeTreeInactive,
   silentNativeChildren,
   type NativeSessionTreeClient,
   type NativeSessionTreeRun,
@@ -304,6 +305,28 @@ describe("the run's background shell jobs", () => {
     });
   });
 
+  // #4698: the admission cache is an optimization, never the authority for a job's owner. A job of
+  // a descendant the full cache does not hold kept the tree terminal after that session went idle.
+  it("holds the run for a job of an idle descendant the full cache does not hold", async () => {
+    const proven = Array.from({ length: NATIVE_CHILD_SESSION_MAX }, (_, i) => `ses_c${String(i)}`);
+    const runtime = fakeRuntime(
+      [...proven, "ses_late"].map((id) => session(id, PRIMARY)).concat(session("ses_other")),
+      [],
+    );
+    runtime.shells = [
+      { id: "sh_late", sessionId: "ses_late" },
+      { id: "sh_other", sessionId: "ses_other" },
+    ];
+    const run = tree(proven);
+
+    const activity = await nativeTreeActivity(runtime.client, run, undefined);
+
+    expect(activity.activeShells).toEqual([{ id: "sh_late", directory: WORKSPACE }]);
+    expect(nativeTreeInactive(activity)).toBe(false);
+    // One ancestry read serves the active sessions and the jobs together.
+    expect(runtime.sessionReads).toBe(1);
+  });
+
   it("stops the run's jobs when the turn is interrupted, once each, and records them", async () => {
     const runtime = fakeRuntime([], []);
     runtime.shells = [{ id: "sh_one", sessionId: PRIMARY }, { id: "sh_two" }];
@@ -508,8 +531,47 @@ describe("interrupting the run's native session tree", () => {
     runtime.onInterrupt = (id): void => {
       if (id === "ses_a") stop.abort();
     };
-    const outcome = await interruptNativeTree(runtime.client, tree(), options(stop.signal));
+    const settings = options(stop.signal);
+    const outcome = await interruptNativeTree(runtime.client, tree(), settings);
     expect(outcome).toEqual({ interruptedChildren: 1, stoppedShells: 0, settled: false });
+    const line = settings.activityLog.events.find((event) => event.extra?.phase === "unsettled");
+    expect(line).toMatchObject({
+      level: "warn",
+      errorKind: "timeout",
+      correlationId: "run-tree",
+      extra: { primaryActive: false, activeChildCount: 1, ownedChildCount: 1 },
+    });
+    expectActivityLogProof(
+      "coding-runtime.native-session-tree.observed.emitted-line",
+      formatActivityLogProofLine(line ?? {}),
+    );
+  });
+
+  it("reports an unsettled tree when the signal ends inside a request", async () => {
+    const runtime = fakeRuntime([], []);
+    const stop = new AbortController();
+    runtime.onInterrupt = (): void => {
+      stop.abort();
+      stop.signal.throwIfAborted();
+    };
+    const settings = options(stop.signal);
+    const outcome = await interruptNativeTree(runtime.client, tree(), settings);
+    expect(outcome).toEqual({ interruptedChildren: 0, stoppedShells: 0, settled: false });
+    expect(settings.activityLog.events.map((event) => event.extra)).toEqual([
+      expect.objectContaining({ phase: "unsettled", activeChildCount: 0, ownedChildCount: 0 }),
+    ]);
+  });
+
+  it("keeps a failed answer a failure when the signal ended meanwhile", async () => {
+    const runtime = fakeRuntime([], []);
+    const stop = new AbortController();
+    runtime.onInterrupt = (): void => {
+      stop.abort();
+      throw new Error("interrupt-refused");
+    };
+    await expect(interruptNativeTree(runtime.client, tree(), options(stop.signal))).rejects.toThrow(
+      "interrupt-refused",
+    );
   });
 
   it("fails when an interrupt request fails", async () => {

@@ -133,6 +133,7 @@ function renderChanges(
   return render(
     <ChangesPanel
       root={ROOT}
+      runRoot={ROOT}
       runId="run-2482"
       changeSignal={null}
       bindingPending={false}
@@ -317,6 +318,7 @@ describe("CodingWorkbenchChanges", () => {
     view.rerender(
       <ChangesPanel
         root="/managed/other/workspace"
+        runRoot={ROOT}
         runId="run-2482"
         changeSignal="cursor-other-root"
         bindingPending={false}
@@ -409,6 +411,7 @@ describe("CodingWorkbenchChanges", () => {
       view.rerender(
         <ChangesPanel
           root={ROOT}
+          runRoot={ROOT}
           runId="run-2482"
           changeSignal={changeSignal}
           bindingPending={false}

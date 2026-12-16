@@ -98,6 +98,7 @@ import {
   CODING_RUNTIME_RELEASES_FILE,
   selectedCodingRuntimeFailures,
 } from "./lib/coding-runtime-releases.mjs";
+import { currentCompiledPinIdentities } from "./lib/coding-runtime-compiled-pins.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const packageRegistryScope = scope.slice(0, -1);
@@ -505,7 +506,7 @@ function approvedOpenCodeVersion() {
   )?.upstream?.version;
 }
 
-function validateReleaseManifests(rootManifest, workspaces) {
+function validateReleaseManifests(rootManifest, workspaces, compiledPins) {
   const failures = [];
   const expectedVersion = rootManifest.version;
   const workspaceByName = new Map(
@@ -518,6 +519,7 @@ function validateReleaseManifests(rootManifest, workspaces) {
       rootManifest,
       readCodingRuntimeReleases(),
       approvedOpenCodeVersion(),
+      compiledPins,
     ),
   );
   const context = { expectedVersion, workspaceByName };
@@ -2014,7 +2016,7 @@ function recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv) {
 const options = parseArgs(process.argv.slice(2));
 const rootManifest = readJson("package.json");
 const workspaces = collectWorkspaceManifests();
-validateReleaseManifests(rootManifest, workspaces);
+validateReleaseManifests(rootManifest, workspaces, await currentCompiledPinIdentities());
 const workspacePackages = [];
 const rootPackage = packageRecord(rootManifest, ".");
 const publishPlan = [...workspacePackages, rootPackage];

@@ -309,7 +309,7 @@ const UPDATE_PULL_REQUEST = defineActivityLogOperation({
   proofIds: ["github.update-pull-request.body-free"],
 });
 
-type Sink = GatewayFetchOptions["log"];
+type Sink = GatewayFetchOptions["log"] | undefined;
 type Reason = (typeof REASONS)[number];
 type Outcome = "completed" | "refused" | "uncertain";
 interface Facts {

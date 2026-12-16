@@ -2,6 +2,7 @@ import {
   GATEWAY_NATIVE_ADVERTISEMENT_CAPTURE_BYTES,
   GATEWAY_NATIVE_EXACT_CONTENT_TOOLS,
   isGatewayNativeToolAdvertisement,
+  isGatewayMappedMcpToolName,
   toolArgumentLimitsByToolName,
   type GatewayNativeToolAdvertisement,
   type GatewayToolAdvertisement,
@@ -322,7 +323,8 @@ export function retainMeasuredCatalogFailureUsage(error: unknown, usage: UsageMe
 function requireBridge(value: boolean, reason: ToolResultReason<"invalid">): asserts value {
   if (!value) throw new GatewayToolCatalogError(reason);
 }
-function dataField(source: object, key: string): unknown {
+function dataField(source: unknown, key: string): unknown {
+  if (typeof source !== "object" || source === null) return undefined;
   const descriptor = Object.getOwnPropertyDescriptor(source, key);
   if (descriptor === undefined) return undefined;
   requireBridge("value" in descriptor && descriptor.enumerable === true, "projection-mismatch");
@@ -370,7 +372,29 @@ function captureAdvertisementValue(input: unknown): unknown {
   return kind === "bound" ? captureCatalogBinding(input) : captureCatalogEnvelope(input);
 }
 
+function capturedMcpAdvertisement(input: object): GatewayToolCatalogAdvertisement | undefined {
+  if (!Object.hasOwn(input, "runtimeMcpTools")) return undefined;
+  requireBridge(
+    Reflect.ownKeys(input).length === BOUND_ADVERTISEMENT_KEYS.length + 1 &&
+      BOUND_ADVERTISEMENT_KEYS.every((key) => Object.hasOwn(input, key)),
+    "projection-mismatch",
+  );
+  const mapped = capturedAdvertisement(
+    Object.fromEntries(BOUND_ADVERTISEMENT_KEYS.map((key) => [key, dataField(input, key)])),
+  );
+  const mcp = captureAdvertisementValue(dataField(input, "runtimeMcpTools"));
+  requireBridge(
+    mapped.kind === "bound" && isGatewayNativeToolAdvertisement(mcp),
+    "projection-mismatch",
+  );
+  return Object.freeze({ ...mapped, runtimeMcpTools: mcp });
+}
+
 function capturedAdvertisement(input: unknown): GatewayToolAdvertisement {
+  if (typeof input === "object" && input !== null) {
+    const extended = capturedMcpAdvertisement(input);
+    if (extended !== undefined) return extended;
+  }
   const frozen = frozenBoundAdvertisement(input);
   if (frozen !== undefined) return frozen;
   const value = captureAdvertisementValue(input);
@@ -835,6 +859,25 @@ function requireGenuineCallArray(calls: readonly NormalizedToolCall[]): void {
     );
   }
 }
+function captureCallBatch(
+  normalizer: ToolInvocationNormalizer | undefined,
+  calls: readonly NormalizedToolCall[],
+  log: ModelGatewayLogSink,
+  native?: GatewayNativeToolAdvertisement,
+): readonly NormalizedToolCall[] {
+  try {
+    requireGenuineCallArray(calls);
+    const entries = calls.map((call) => captureCall(call, normalizer, native));
+    requireBridge(
+      new Set(entries.map((call) => call.id)).size === entries.length,
+      "invalid-arguments",
+    );
+    return entries;
+  } catch (cause) {
+    return recordAndReject(log, "response", cause);
+  }
+}
+
 function bindCalls(
   normalizer: ToolInvocationNormalizer | undefined,
   calls: readonly NormalizedToolCall[],
@@ -842,17 +885,7 @@ function bindCalls(
   log: ModelGatewayLogSink,
   native?: GatewayNativeToolAdvertisement,
 ): readonly NormalizedToolCall[] {
-  let entries: readonly NormalizedToolCall[];
-  try {
-    requireGenuineCallArray(calls);
-    entries = calls.map((call) => captureCall(call, normalizer, native));
-    requireBridge(
-      new Set(entries.map((call) => call.id)).size === entries.length,
-      "invalid-arguments",
-    );
-  } catch (cause) {
-    return recordAndReject(log, "response", cause);
-  }
+  const entries = captureCallBatch(normalizer, calls, log, native);
   return Object.freeze(entries.map((call) => bindCall(normalizer, call, now, log, native)));
 }
 
@@ -919,6 +952,68 @@ function bridge(
   });
 }
 
+function mappedMcpBridge(
+  normalizer: ToolInvocationNormalizer,
+  mapped: GatewayToolCatalogBridge,
+  mcp: GatewayNativeToolAdvertisement,
+  now: () => number,
+  log: ModelGatewayLogSink,
+): GatewayToolCatalogBridge {
+  const { projection } = normalizer.binding;
+  const reserved = new Set([
+    ...projection.tools.map(({ alias }) => alias.toLowerCase()),
+    ...projection.nativeExtensions.map(({ alias }) => alias.toLowerCase()),
+  ]);
+  const names = new Set(mcp.tools.map(({ name }) => name));
+  requireBridge(
+    projection.profile.id === "opencode" &&
+      mcp.tools.every(
+        ({ name }) => isGatewayMappedMcpToolName(name) && !reserved.has(name.toLowerCase()),
+      ),
+    "projection-mismatch",
+  );
+  const transport = nativeBridge(mcp, now, log);
+  const tools = Object.freeze([...mapped.tools, ...transport.tools]);
+  const bind = (call: NormalizedToolCall): NormalizedToolCall => {
+    const name = dataField(call, "name");
+    return typeof name === "string" && names.has(name) ? transport.bind(call) : mapped.bind(call);
+  };
+  return Object.freeze({
+    tools,
+    assertNativeTransport: (response: NormalizedResponse): void => {
+      assertNativeTransport(response, tools, log);
+    },
+    bind,
+    bindCalls: (calls: readonly NormalizedToolCall[]): readonly NormalizedToolCall[] =>
+      Object.freeze(captureCallBatch(normalizer, calls, log).map(bind)),
+    isExactContentTool: mapped.isExactContentTool,
+  });
+}
+
+function recordBoundOffer(
+  log: ModelGatewayLogSink,
+  advertisement: GatewayToolCatalogAdvertisement,
+  normalizer: ToolInvocationNormalizer,
+  toolCount: number,
+  now: number,
+): void {
+  const { runtimeMcpTools: mcp, offered } = advertisement;
+  const digest = normalizer.binding.projection.projectionDigest;
+  const mappedExpiresAt = Date.parse(offered.expiresAt);
+  const expiresAt =
+    mcp === undefined
+      ? mappedExpiresAt
+      : Math.min(mappedExpiresAt, Date.parse(mcp.offered.expiresAt));
+  log.write(
+    activityLogEvent(TOOL_CATALOG_PROJECTED_OPERATION, toolCatalogEnvelope(log, "info"), {
+      projectionDigest: mcp === undefined ? digest : sha256Hex(digest + mcp.toolSetDigest),
+      toolCount,
+      compatibility: advertisement.kind,
+      offerRemainingMs: Math.max(0, expiresAt - now),
+    }),
+  );
+}
+
 function prepare(
   request: GatewayRequest,
   now: () => number,
@@ -947,19 +1042,12 @@ function prepare(
   }
   const normalizer = normalizerFor(advertisement);
   const tools = definitions(normalizer, now());
+  const mapped = bridge(normalizer, tools, now, log);
+  const mcp = advertisement.runtimeMcpTools;
+  const combined = mcp === undefined ? mapped : mappedMcpBridge(normalizer, mapped, mcp, now, log);
   if (recordProjection)
-    log.write(
-      activityLogEvent(TOOL_CATALOG_PROJECTED_OPERATION, toolCatalogEnvelope(log, "info"), {
-        projectionDigest: normalizer.binding.projection.projectionDigest,
-        toolCount: tools.length,
-        compatibility: advertisement.kind,
-        // How long the advertised offer stays bindable from this point. Read next to the fetch's own
-        // `durationMs` it reconstructs an `expired-compatibility` rejection from the log alone: a
-        // response that took longer than this window was bound against an offer that had run out.
-        offerRemainingMs: Math.max(0, Date.parse(advertisement.offered.expiresAt) - now()),
-      }),
-    );
-  return bridge(normalizer, tools, now, log);
+    recordBoundOffer(log, advertisement, normalizer, combined.tools.length, now());
+  return combined;
 }
 /**
  * Runs before transport; captures the exact advertisement used again after asynchronous provider

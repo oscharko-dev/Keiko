@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "@/lib/i18n";
 import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
 
 import {
@@ -136,6 +137,7 @@ function UnusedRow({
   registerRow,
   t,
 }: DeletableMemoryRowProps): ReactNode {
+  const locale = useLocale();
   return (
     <li className="mc-row-item mc-row-unused" data-status={record.status}>
       <div className="mc-row mc-row-static">
@@ -144,7 +146,7 @@ function UnusedRow({
           metadata={
             <>
               <span className="mc-row-learned">
-                {learnedLabel(record.provenance, t, record.sourceChatTitle)}
+                {learnedLabel(record.provenance, t, locale, record.sourceChatTitle)}
               </span>
               {record.status === "proposed" ? (
                 <span>{t(`memoria.scope.${record.scope.kind}`)}</span>
@@ -168,6 +170,7 @@ function UnusedRow({
 
 function MemoryRow(props: MemoryRowProps): ReactNode {
   const { record, busyId, onOpenDetail, onDelete, registerRow, t } = props;
+  const locale = useLocale();
   if (record.status !== "accepted") return <UnusedRow {...props} />;
   const row = (
     <MemoryRowScaffold
@@ -175,7 +178,7 @@ function MemoryRow(props: MemoryRowProps): ReactNode {
       metadata={
         <>
           <span className="mc-row-learned">
-            {learnedLabel(record.provenance, t, record.sourceChatTitle)}
+            {learnedLabel(record.provenance, t, locale, record.sourceChatTitle)}
           </span>
           <span className="mc-row-source">{sourceKindLabel(record.provenance.sourceKind, t)}</span>
           {record.pinned ? (
@@ -399,6 +402,24 @@ export interface MemoryListContentProps {
   readonly memoryControl?: ReactNode;
 }
 
+// A row whose text is not vouched for shows neither its excerpt, its source quote nor its source
+// chat's title: all are the vault's words, so they are hidden and shown again together (#4698 review). The row and its
+// navigation stay.
+function withoutShownText(record: MemoryRecord, contentUnavailable: string): MemoryRecord {
+  const { evidenceSpan: _quote, ...provenance } = record.provenance;
+  const { sourceChatTitle: _title, ...rest } = record;
+  return { ...rest, body: contentUnavailable, provenance };
+}
+
+function hideAllContent(
+  setMemories: Dispatch<SetStateAction<readonly MemoryRecord[]>>,
+  setProfile: Dispatch<SetStateAction<ProfileEntries>>,
+  contentUnavailable: string,
+): void {
+  setMemories((current) => current.map((record) => withoutShownText(record, contentUnavailable)));
+  setProfile((current) => current.map((entry) => ({ ...entry, text: contentUnavailable })));
+}
+
 // What the vault says changed elsewhere (another window, a chat) shows here without a click: a
 // removed entry leaves at once, an edited one hides its stale text, then the list reloads.
 function useVaultViewSync(
@@ -416,6 +437,12 @@ function useVaultViewSync(
           reload();
           return;
         }
+        if (change.kind === "changed-elsewhere") {
+          // Nothing is known gone: rows, focus and scroll stay, their text waits for the reload.
+          hideAllContent(setMemories, setProfile, t("memoria.journal.contentUnavailable"));
+          reload();
+          return;
+        }
         if (change.kind !== "updated") {
           setProfile((current) => current.filter((entry) => !change.ids.includes(entry.memoryId)));
         }
@@ -425,7 +452,9 @@ function useVaultViewSync(
           const contentUnavailable = t("memoria.journal.contentUnavailable");
           setMemories((current) =>
             current.map((record) =>
-              change.ids.includes(record.id) ? { ...record, body: contentUnavailable } : record,
+              change.ids.includes(record.id)
+                ? withoutShownText(record, contentUnavailable)
+                : record,
             ),
           );
         }

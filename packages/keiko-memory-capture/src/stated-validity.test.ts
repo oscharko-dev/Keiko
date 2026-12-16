@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { statedDateDots, statedReason, statedValidUntil } from "./stated-validity.js";
+import { statedDateDots, statedValidUntil } from "./stated-validity.js";
 
 const NOW = Date.UTC(2026, 10, 5);
 // A stated day ends where the person lives: Keiko runs on their own machine.
@@ -84,17 +84,4 @@ describe("statedValidUntil in the person's time zone (#4206)", () => {
       expect([month.getMonth(), month.getDate(), month.getHours()]).toEqual([2, 31, 23]);
     },
   );
-});
-
-describe("statedReason", () => {
-  it.each([
-    ["Ich nehme X, weil es offline läuft.", "es offline läuft"],
-    ["I chose X because it runs offline.", "it runs offline"],
-  ])("reads %s", (sentence, reason) => {
-    expect(statedReason(sentence)).toBe(reason);
-  });
-
-  it("reads no reason where none is stated", () => {
-    expect(statedReason("Ich nehme X.")).toBeNull();
-  });
 });

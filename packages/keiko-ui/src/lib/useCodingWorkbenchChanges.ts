@@ -68,9 +68,9 @@ export interface UseCodingWorkbenchChangesInput {
   readonly runId: string | undefined;
   readonly changeSignal: string | null;
   readonly bindingPending: boolean;
-  /** See {@link RunBoundRootInput.submittedRoot}: the run's submission-time root, so a delayed
-   * Start response cannot caption another workspace's changes as this run's. */
-  readonly submittedRoot?: string | null | undefined;
+  /** See {@link RunBoundRootInput.runRoot}: the run's own verified root, so another workspace's
+   * changes are never captioned as this run's. */
+  readonly runRoot: string | null;
   readonly client?: CodingWorkbenchChangesClient | undefined;
 }
 
@@ -304,51 +304,29 @@ function useSelectedDiff(input: {
 export interface RunBoundRootInput {
   readonly runId: string | undefined;
   readonly root: string | null;
-  readonly bindingPending: boolean;
   /**
-   * The root the run was SUBMITTED against, captured when Start was issued rather than when its
-   * response landed (`useCodingWorkbenchRunWorkspace`). The server binds a new run to the active
-   * pointer synchronously and only then awaits runtime startup, so by the time the response
-   * carries a `runId` the operator may already have moved that pointer: locking onto the live root
-   * at that moment captures the WRONG workspace for the run's whole lifetime (#3381 review).
-   * Optional — a caller with no submission capture keeps the previous behaviour and locks onto the
-   * live root at the first render that carries the run id.
+   * The run's own root, verified against the workspace the server bound the run to
+   * (`useCodingWorkbenchRunWorkspace`): captured when Start was submitted, or adopted only from a
+   * binding under the run's own workspace id. Null while that is unresolved, and the run-owned
+   * surface stays unavailable then: the live root names whatever the person selected since, so it
+   * is never armed from (#3381, #4698 review).
    */
-  readonly submittedRoot?: string | null | undefined;
+  readonly runRoot: string | null;
 }
 
 /**
- * Locks a workspace root to the run that is using it, for that run's entire lifetime (workbench
- * audit, 2026-09-03 finding 2), and keeps reporting it even after the shell's active
- * workspace/repository moves elsewhere — an ordinary, reachable UI action nothing warns the
- * operator not to take. The run's authority is server-side and bound to the root it started in, so
- * the lock follows the RUN, never the singleton pointer: it never re-binds to the new root while
- * the same `runId` is current, and a new `runId` re-arms it from scratch.
+ * The root of the run that is using it, for that run's entire lifetime (workbench audit,
+ * 2026-09-03 finding 2), even after the shell's active workspace moves elsewhere: the run's
+ * authority is server-side and bound to the root it started in, so this follows the RUN, never the
+ * singleton pointer. The run's own lock (`useCodingWorkbenchRunWorkspace`) owns that root; this
+ * only scopes it to a current run.
  *
  * Use this where the run's own root is the correct target (the headless editor bridge serving the
  * run's `applyChangeset` calls). Where the answer must instead be "the live pointer no longer
  * names this run's workspace", use {@link useRunBoundRoot}, which adds that divergence check.
  */
 export function useRunLockedRoot(input: RunBoundRootInput): string | null {
-  const bound = useRef<{ readonly runId: string; readonly root: string | null } | null>(null);
-  if (input.runId === undefined) {
-    bound.current = null;
-    return null;
-  }
-  if (bound.current?.runId !== input.runId) {
-    bound.current = { runId: input.runId, root: armedRoot(input) };
-  } else if (bound.current.root === null && !input.bindingPending && input.root !== null) {
-    bound.current = { runId: input.runId, root: input.root };
-  }
-  return bound.current.root;
-}
-
-/** The root the lock arms with for a newly seen run: its submission-time root when the caller
- * captured one, else the live root once the binding has settled. */
-function armedRoot(input: RunBoundRootInput): string | null {
-  const submitted = input.submittedRoot ?? null;
-  if (submitted !== null) return submitted;
-  return input.bindingPending ? null : input.root;
+  return input.runId === undefined ? null : input.runRoot;
 }
 
 /**

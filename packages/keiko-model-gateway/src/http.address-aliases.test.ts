@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { gatewayFetch } from "./http.js";
+import { unloggedGatewayFetch } from "./__fixtures__/unloggedGatewayFetch.js";
 
 const servers = new Set<Server>();
 async function listen(server: Server, host = "127.0.0.1"): Promise<number> {
@@ -35,7 +35,7 @@ describe("real outbound sockets use the normalized address policy", () => {
       const port = await listen(origin);
       const prepareHeaders = vi.fn(() => new Headers({ authorization: "Bearer synthetic-only" }));
       await expect(
-        gatewayFetch(`http://${host}:${String(port)}/probe`, {
+        unloggedGatewayFetch(`http://${host}:${String(port)}/probe`, {
           timeoutMs: 1000,
           prepareHeaders,
           egress: { allowPrivateNetwork: true, denyLoopback: true, deniedLoopbackPorts: [port] },
@@ -57,7 +57,7 @@ describe("real outbound sockets use the normalized address policy", () => {
       });
       const port = await listen(origin, "::");
       const prepareHeaders = vi.fn(() => new Headers({ authorization: "Bearer synthetic-only" }));
-      const response = await gatewayFetch(`http://${host}:${String(port)}/probe`, {
+      const response = await unloggedGatewayFetch(`http://${host}:${String(port)}/probe`, {
         timeoutMs: 1000,
         prepareHeaders,
         egress: { requiredTargetClass: "loopback" },
@@ -76,7 +76,7 @@ describe("real outbound sockets use the normalized address policy", () => {
       res.end("synthetic-proxy");
     });
     const port = await listen(proxy);
-    const response = await gatewayFetch("http://[::1]:18443/probe", {
+    const response = await unloggedGatewayFetch("http://[::1]:18443/probe", {
       timeoutMs: 1000,
       egress: {
         httpProxy: `http://127.0.0.1:${String(port)}`,

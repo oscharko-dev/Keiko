@@ -90,6 +90,11 @@ interface RuntimeOperationCoordinatorDeps {
   ) => Promise<CodingRuntimeOrchestratorResult>;
   readonly settleTask: (runId: string, outcome: CodingRuntimeTaskOutcome) => void;
   /**
+   * Returns a run a refused replacement resumed to its pause (#4698 review), so the paused task's
+   * held calls stay held. A run that is no longer running is left as it is.
+   */
+  readonly repauseAfterRefusedReplacement?: ((runId: string) => void) | undefined;
+  /**
    * The settled run whose runtime is held for the post-completion undo window (#3904 AC3). Only
    * undo and restore, and the counts behind them, are admitted for it.
    */
@@ -333,6 +338,14 @@ const FOLLOW_UP_STATES: ReadonlySet<CodingRuntimeSnapshot["state"]> = new Set([
   "running",
   "paused",
 ]);
+const ENDED_STATES: ReadonlySet<CodingRuntimeSnapshot["state"]> = new Set([
+  "stopping",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken-over",
+  "recovery-required",
+]);
 const HELD_STATES: ReadonlySet<CodingRuntimeSnapshot["state"]> = new Set(
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
 );
@@ -367,36 +380,73 @@ export class CodingRuntimeOperationCoordinator {
       if (admitted.delivery !== undefined) {
         return this.deliverFollowUp(runId, operation, admitted, correlationId);
       }
-      const refusedResume = await this.resumeForFollowUp(operation);
-      if (refusedResume !== undefined) return refusedResume;
-      const live = this.deps.current() ?? operation.current;
-      const dispatched = await this.dispatchFollowUp(
+      if (operation.current.state !== "paused")
+        return this.submitTask(runId, operation, admitted, correlationId);
+      return this.replacePausedTask(runId, operation, admitted, correlationId);
+    });
+  }
+
+  /**
+   * A follow-up into a pause replaces the paused task (#4698 review): the predecessor's calls stay
+   * held at the run's pause gate while the replacement is validated and the predecessor is
+   * interrupted, so no held call of the old task runs once the run resumes. A refused replacement
+   * returns the run to its pause, leaving the predecessor held as the person left it.
+   */
+  private async replacePausedTask(
+    runId: string,
+    operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
+    admitted: AdmittedFollowUp,
+    correlationId: string | undefined,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const keep = this.deps.manager.keepPauseHold?.(runId);
+    try {
+      const result = await this.submitTask(
         runId,
         operation,
-        live,
         admitted,
         correlationId,
+        keep?.endPredecessor,
       );
-      if (!dispatched.result.ok) {
-        settleGenerationReservation(dispatched.generation, false);
-        operation.reservation.release();
-        return failure(followUpDispatchRefusal(dispatched.result));
-      }
-      settleGenerationReservation(dispatched.generation, true);
-      const acceptedAgent = operation.value.agent;
-      if (isCodingWorkbenchAgent(acceptedAgent)) this.deps.recordRunAgent?.(runId, acceptedAgent);
-      // Committed at the revision the replacement was dispatched against, not the one it was
-      // admitted at: a resume moved the run N -> N+1 before this advance to N+2, and a record kept at
-      // N would already be evicted by the next admission, dispatching the same requestId twice
-      // (CodeRabbit review, PR #3452).
-      operation.reservation.commit(live.revision);
-      this.observeTaskCompletion(
-        runId,
-        dispatched.result.completion,
-        reservedGeneration(dispatched.generation),
-      );
-      return this.deps.advanceRevision(live, "task-submitted");
+      if (!result.ok) this.deps.repauseAfterRefusedReplacement?.(runId);
+      return result;
+    } finally {
+      keep?.release();
+    }
+  }
+
+  private async submitTask(
+    runId: string,
+    operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
+    admitted: AdmittedFollowUp,
+    correlationId: string | undefined,
+    predecessorSettled?: () => void,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const refusedResume = await this.resumeForFollowUp(operation);
+    if (refusedResume !== undefined) return refusedResume;
+    const live = this.deps.current() ?? operation.current;
+    const dispatched = await this.dispatchFollowUp(runId, operation, live, admitted, {
+      correlationId,
+      predecessorSettled,
     });
+    if (!dispatched.result.ok) {
+      settleGenerationReservation(dispatched.generation, false);
+      operation.reservation.release();
+      return failure(followUpDispatchRefusal(dispatched.result));
+    }
+    settleGenerationReservation(dispatched.generation, true);
+    const acceptedAgent = operation.value.agent;
+    if (isCodingWorkbenchAgent(acceptedAgent)) this.deps.recordRunAgent?.(runId, acceptedAgent);
+    // Committed at the revision the replacement was dispatched against, not the one it was
+    // admitted at: a resume moved the run N -> N+1 before this advance to N+2, and a record kept at
+    // N would already be evicted by the next admission, dispatching the same requestId twice
+    // (CodeRabbit review, PR #3452).
+    operation.reservation.commit(live.revision);
+    this.observeTaskCompletion(
+      runId,
+      dispatched.result.completion,
+      reservedGeneration(dispatched.generation),
+    );
+    return this.deps.advanceRevision(live, "task-submitted");
   }
 
   // A follow-up into a pause is the operator's own "continue with this": the run resumes first, and
@@ -407,9 +457,14 @@ export class CodingRuntimeOperationCoordinator {
   ): Promise<CodingRuntimeOrchestratorResult | undefined> {
     if (operation.current.state !== "paused") return undefined;
     const resumed = await this.deps.resumePaused(operation.current);
-    if (resumed.ok) return undefined;
+    if (
+      resumed.ok &&
+      (resumed.snapshot.state === "running" || resumed.snapshot.state === "awaiting-approval")
+    ) {
+      return undefined;
+    }
     operation.reservation.release();
-    return resumed;
+    return resumed.ok ? failure(resumed.snapshot.failureCode ?? "runtime-failed") : resumed;
   }
 
   // The contract owns the body (its exact keys, bounds, delivery and references); the run state and
@@ -496,7 +551,13 @@ export class CodingRuntimeOperationCoordinator {
     operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
     live: CodingRuntimeSnapshot,
     admitted: AdmittedFollowUp,
-    correlationId?: string,
+    {
+      correlationId,
+      predecessorSettled,
+    }: {
+      readonly correlationId: string | undefined;
+      readonly predecessorSettled: (() => void) | undefined;
+    },
   ): Promise<FollowUpDispatchOutcome> {
     const replacing = operation.current.state === "paused";
     const generation = replacing ? this.reserveTaskGeneration(runId) : undefined;
@@ -505,17 +566,9 @@ export class CodingRuntimeOperationCoordinator {
       : this.deps.taskDispatcher.dispatch;
     if (dispatch === undefined) return { result: { ok: false }, generation };
     try {
-      const agent = operation.value.agent;
       const result = await dispatch({
-        runId,
-        requestId: operation.value.requestId,
-        expectedRevision: live.revision,
-        taskIntent: admitted.taskIntent,
-        ...(correlationId === undefined ? {} : { correlationId }),
-        ...(isCodingWorkbenchAgent(agent) ? { agent } : {}),
-        ...(admitted.references === undefined ? {} : { references: admitted.references }),
-        ...(admitted.command === undefined ? {} : { command: admitted.command }),
-        ...(admitted.mentions === undefined ? {} : { mentions: admitted.mentions }),
+        ...followUpDispatchRequest(runId, operation, live, admitted, correlationId),
+        ...(replacing && predecessorSettled !== undefined ? { predecessorSettled } : {}),
       });
       return { result, generation };
     } catch (error) {
@@ -768,7 +821,20 @@ export class CodingRuntimeOperationCoordinator {
   /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
   public revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
     if (this.revertTarget(runId) === undefined) return Promise.resolve(undefined);
-    return this.deps.taskDispatcher.revertState?.(runId) ?? Promise.resolve(undefined);
+    return (
+      this.deps.taskDispatcher.revertState?.(runId, () => this.runEnded(runId)) ??
+      Promise.resolve(undefined)
+    );
+  }
+
+  /**
+   * Whether the run is stopping, has ended without being held for undo, or was replaced. A run that
+   * waits for an approval takes no undo either, but it is alive: its failures stay failures.
+   */
+  private runEnded(runId: string): boolean {
+    if (this.deps.held?.()?.runId === runId) return false;
+    const current = this.deps.current();
+    return current?.runId !== runId || ENDED_STATES.has(current.state);
   }
 
   /** The live run, or the settled run held for undo, an undo or restore acts on. */
@@ -1513,4 +1579,25 @@ function validTaskIntent(value: unknown, commandNamed = false): value is string 
 
 function validQuestionId(value: unknown): value is string {
   return typeof value === "string" && /^que_[A-Za-z0-9_-]{1,251}$/u.test(value);
+}
+
+function followUpDispatchRequest(
+  runId: string,
+  operation: Extract<PreparedRuntimeOperation, { readonly ok: true }>,
+  live: CodingRuntimeSnapshot,
+  admitted: AdmittedFollowUp,
+  correlationId: string | undefined,
+): CodingRuntimeTaskDispatchRequest {
+  const agent = operation.value.agent;
+  return {
+    runId,
+    requestId: operation.value.requestId,
+    expectedRevision: live.revision,
+    taskIntent: admitted.taskIntent,
+    ...(correlationId === undefined ? {} : { correlationId }),
+    ...(isCodingWorkbenchAgent(agent) ? { agent } : {}),
+    ...(admitted.references === undefined ? {} : { references: admitted.references }),
+    ...(admitted.command === undefined ? {} : { command: admitted.command }),
+    ...(admitted.mentions === undefined ? {} : { mentions: admitted.mentions }),
+  };
 }

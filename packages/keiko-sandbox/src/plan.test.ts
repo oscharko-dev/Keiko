@@ -116,7 +116,7 @@ describe("planIsolatedRun", () => {
     expect(decision).toEqual({
       kind: "wrapped",
       command: "keiko-runtime-supervisor.exe",
-      args: ["--step-supervised"],
+      args: ["--step-supervised-v2"],
       attestation: {
         backend: "windows-appcontainer",
         networkEnforced: true,

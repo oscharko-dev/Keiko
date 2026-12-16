@@ -38,7 +38,7 @@ import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
 import { admitProposedFact } from "./fact-admission.js";
-import { factReplacedByStatement, statesChangedFact, statesSameFact } from "./fact-relation.js";
+import { factReplacedByStatement, statesSameFact } from "./fact-relation.js";
 import {
   explicitStatementKind,
   isExplicitMemoryStatement,
@@ -363,7 +363,7 @@ function countRelationReach(reach: Map<RelationReach, number>, { outcomes }: Lea
   };
   for (const outcome of outcomes) {
     if (outcome.kind === "confirmation") add("confirmation");
-    else if (outcome.relation.kind !== "supersede") continue;
+    else if (outcome.kind !== "candidate" || outcome.relation.kind !== "supersede") continue;
     else add(outcome.relationLabel === "new" ? "deterministic-supersede" : "labelled-supersede");
   }
 }
@@ -514,7 +514,6 @@ const TEXT_RULES: readonly (readonly [string, (text: string) => unknown])[] = [
     (text): unknown => extractCandidatesFromUserText(text, context()),
   ],
   ["statesSameFact", (text): unknown => statesSameFact(text, `${text} nicht`)],
-  ["statesChangedFact", (text): unknown => statesChangedFact("Ich nutze Excel.", text)],
   [
     "factReplacedByStatement",
     (text): unknown => factReplacedByStatement(text, knownFacts(["Ich nutze Excel.", text])),

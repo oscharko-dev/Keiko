@@ -929,7 +929,15 @@ events. Refused prompts retain measured bounds, and generated/reused drafts shar
 `invalid`. The latter disables memory and carries warn level. `memory.switch.person.changed`
 records the previous and current personal settings after a successful write. Both operations carry
 only closed values. `memory.recall.withdrawn` records the deciding switch and whether the server
-removed memory during prompt assembly or refused a provider attempt carrying prepared memory.
+removed memory during prompt assembly or left it out of a provider attempt that went on without it.
+`memory.recall.left-out` records a Chat provider attempt (first send, outage retry, correction or
+tool round) whose memories no longer all hold as the turn read them: `outcome: "left-out"` with the
+count it left out of the memory and profile blocks before sending, or `outcome: "refused"` with a
+closed `reason` (`ambiguous-fence`, `unknown-fence`) when Keiko's own block did not read exactly once
+where Keiko composes it (the system messages and the turn's latest user message) and it sent
+nothing. Each recalled entry and each standing-profile line is decided on its own; a profile line
+also needs its record to stand in the profile now. The person's words and documents are composed with
+the fence markers escaped and are never rewritten.
 
 `memory.capture.decision` records the resulting capture or policy refusal without the wording. The
 closed refusal reasons include `operator-restriction`, `mode-restriction` and `unattested-recap`.
@@ -1297,20 +1305,37 @@ user-level files are read.
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
 record scheduled continuations (#4271, ADR-0137). The scheduler inspects retained tasks across all
 Workbenches and re-proves the task's workspace from its prior run. Controls resolve the task's
-owning run, and pending wake observations use the exact run that started the wake. The wake line
-records `started`, `waiting` (closed `wait`:
+owning run, and pending wake observations use the exact run whose first dispatch was accepted.
+A refused dispatch records `refused` with `start-failed`, counts as a missed start and leaves no
+pending retention wait.
+The wake line records `started`, `waiting` (closed `wait`:
 `run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
 slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
 counts and the due lag; the control line records a human's pause, resume, delete or list, or the
-pause after three missed wakes (`initiator` `missed-wakes`), and a listing names its closed
+pause after three missed wakes (`initiator` `missed-wakes`) or at once after a wake whose retained
+session cannot be continued (`refusal` `session-blocked`, `initiator` `blocked-wake`; the session
+continuity line then records `outcome` `blocked` and its closed reason; a copy that failed on a
+filesystem or database fault records `outcome` `failed` with `copy-failed` and the wake counts as a
+missed `start-failed` instead; either way the run's retention
+records `skipped` with `wake-blocked` and keeps the entry), and a listing names its closed
 `scheduleSource`: `live` when the task's run held its session and the rows came from that run's
 database, `retained` otherwise. Controls for retained schedules remain available while all open
 Workbenches are admitting or running other tasks. A due schedule waits with `run-active` when
 execution capacity is unavailable or its own task is held by admission, an unresolved retention,
 or a recovery that requires acknowledgement. The lease line records Keiko's hold on
-the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired. Lines
-of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
+the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired.
+When a wake stops before handoff or a zero-row write confirms Keiko still holds the lease, the
+retention line records `skipped` with `wake-blocked` and keeps the original entry. If the lease
+write cannot confirm Keiko's hold or a release, it records `refused` with
+`wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
+keeps it ineligible after an interruption. After a confirmed release or an unconfirmed handoff,
+the fenced copy stays through settlement and successor publication. The store removes it once a
+durably published successor verifies and identifies that exact fence through its confirmed handoff,
+or the usual retention rules remove it. If successor retention fails, its existing closed refusal
+or failure outcome describes that attempt. A failed durability check counts the pending deletion as
+blocked while the store continues to prune other entries.
+Lines of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
 
 `client.coding-workbench.interaction` records, at info and on the routine budget, what the human
@@ -1328,8 +1353,8 @@ task-workspace state answered (`repository-seeded` from the shell's project or
 bridge registration
 (`bridge-registration-refused` with the closed `refusal` `root-boundary` or `lease`, under the
 refused request's correlation and the run as parent; #4117) and a diff that switched to the
-windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes` or
-`answer-diff`, and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
+windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes`,
+`answer-diff` or `tool-diff` (a file-change tool call's diff in the run timeline), and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
 never a path or diff text; #4108). An unpaired window names the missing pairing once, in the
 run status sentence, and holds its secondary notices until it is paired; each hold is recorded as
 `notice-held` with the closed `notice` (`task-session`, `skills`, `mcp`, `activity`, `questions`,
@@ -1398,6 +1423,41 @@ A stage refused as `unsupported-transformation` carries `stageCause` on its `git
 line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`,
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
+
+## Knowledge Pods, memory recall and signed runtime admission in a Coding run
+
+`coding-runtime.knowledge-pod` records one Knowledge Pod binding of a native run: `action` is `bind`
+or `unbind`, a refused bind names one closed `reason` (`unsupported-runtime`, `pod-unavailable`,
+`confirmation-unconfirmed`), and `count` is how many Pods the run was bound to, never their ids,
+names or documents.
+
+`coding-runtime.memory-recall` records the run's MemoriaViva recall server: `bind`, each answered
+`recall` with the `count` of memories it returned (never their ids or text), and `unbind`. A refused
+recall names `disabled`, `unavailable` or `invalid-question`; `name-taken` means a configured server
+the run selected already holds `keiko-memory`, so recall stepped aside for that run and the person's
+server stayed. Knowledge and GitHub Pods refuse the start instead (`mcp-server-name-reserved`), before
+the one-use start confirmation is consumed. The recall answer reaches the model fenced as
+`<untrusted-memory>` text, fitted at whole entries under the serialized MCP result bound, so `count`
+names exactly the memories the answer carries; a refused recall is an MCP error (`isError`). The
+memories count as used only once the relay delivered the answer, and a delivery receipt that throws
+is reported as a diagnostic under the server's own operation without changing the delivered result.
+The start context counts as used (`coding-runtime.project-memory.context` `included`) only once the
+native adapter reports that the runtime accepted the prompt that carried it, also when a deferred
+first turn builds that prompt later. The run's "Memories used" list lives in one ledger shared by
+every Workbench and keeps only the digest of each body the run received: a memory edited since is
+not listed. It settles when the run reaches a terminal state and is dropped when the run leaves the
+run ledger.
+
+`coding-runtime.signed-runtime-admission` records whether a signed OpenCode runtime approval shipped
+in the runtime package was `admitted` or `refused`, with one closed `reason` for a refusal
+(`unreadable`, `document-malformed`, `key-untrusted`, `signature-invalid`, `approval-malformed`,
+`target-mismatch`, `qualification-mismatch`, `not-newer`, `package-unverified`,
+`package-superseded`). A settled verdict for an approval whose signature held also carries `keyId`
+(the signing key's id) and `approvalSha256` (the approval document's digest), so the log names the
+approval behind the runtime that runs and the one each other installed copy carried.
+`package-superseded` is a copy ranked below the one that runs, never read; `package-unverified` was
+read and failed. A refused approval always falls back to the compiled pin. Approvals carry no
+expiry; withdrawing one means removing its key in a Keiko release.
 
 ## Parallel Chats and Coding Workbenches (2026-12-12)
 
@@ -1846,21 +1906,30 @@ the usual heartbeat so the browser's 60 s header watchdog never drops it. `state
 frame for a failure before the turn's own stream started. The browser keeps the buffered fallback
 for a `STREAMING_UNSUPPORTED` frame that arrives before any output.
 
-`coding-runtime.mcp-readiness` records how a native Workbench run's first prompt waited for the
-MCP servers its binding admitted, read through the runtime's public `GET /api/mcp` status. The
-turn is accepted at once and its prompt is posted after the wait, so no request is held meanwhile;
-the wait is bounded only by the runtime's own MCP start plus listing bounds (`mcp.timeout`), and
-each status read by the time left. `outcome` is `ready` (no admitted server pending), `timed-out`
-(the runtime's own bounds passed and the prompt went on; a server still starting joins a later
-prompt), `cancelled` (Stop ended the wait; the prompt is never posted and the next turn waits
-again) or `unavailable` (the runtime answered that it has no such status, refused it or answered it
-malformed, with `frames` and `causeChain`; the prompt went on). A status read that failed for a
-moment (no loopback connection, a 5xx, 408 or 429 answer) is read again after the usual pause within
-the same bound and keeps the last known pending count; `failedReadCount` counts those reads and is
-present only when one happened. `serverCount` and `pendingCount` are counts and `waitedMs` the wait;
-no server name, URL or status text. While servers start, the run's event stream carries
+`coding-runtime.mcp-readiness` records how an OpenCode Workbench run waited for the MCP servers
+its binding admitted, read through the runtime's public `GET /api/mcp` status. The wait uses the
+runtime's MCP start and listing bounds (`mcp.timeout`), and each status read uses the time left.
+`outcome` is `ready` (no admitted server pending), `timed-out` (the runtime's bounds passed),
+`cancelled` (the wait was stopped) or `unavailable` (the runtime has no such status, refused it or
+answered it malformed, or a selected Windows mapped server reported that it could not connect).
+An unavailable status read carries `frames` and `causeChain`.
+
+The native profile accepts the first turn at once and defers the prompt without holding the
+request. The prompt goes on after `timed-out` or `unavailable`, and a server still starting can
+join a later prompt. Stop ends the wait without posting the prompt, so the next turn waits again.
+A missing, disabled or unsupported named server refuses Start with `mcp-server-unavailable`
+during admission. The Windows mapped profile admits configured servers only from an explicit
+selection. Start requires every selected server to connect and the authenticated gateway readiness
+request to offer at least one declared tool per server. A timed-out or unavailable wait or a
+missing tool offer refuses Start with `mcp-server-unavailable` before the task prompt is posted.
+
+A status read that failed for a moment (no loopback connection, a 5xx, 408 or 429 answer) is read
+again after the usual pause within the same bound and keeps the last known pending count.
+`failedReadCount` counts those reads and is present only when one happened. `serverCount` and
+`pendingCount` are counts and `waitedMs` the wait. The line carries no server name, URL or status
+text. While servers start for a native run's first turn, its event stream carries
 `native-mcp-starting-changed` with `startingMcpServerCount` (a count only), and 0 once the wait
-ended; a server set that was ready at once is never announced.
+ended. A server set that was ready at once is never announced.
 
 ## Reasoning, tool arguments and answer repair
 
@@ -1928,7 +1997,10 @@ discarded (a repair's first answer, a rejected tool call) remains in the run's c
 roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it (`discardedAttemptCount`,
 `discardedPromptTokens`, `discardedCompletionTokens`). A turn whose model wrote its tool call as text
 (finish `stop`, no native call, markup naming an advertised tool) is re-requested by the gateway at
-most twice with one fixed hint (ADR-0137, live defect M-1); `coding-sidecar.gateway.outcome` then
+most twice with one fixed hint (ADR-0137, live defect M-1); when both retries still write text, or a
+live turn's prose already reached the runtime so a retry would duplicate it, the call fails as
+`invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome `failed`) and markup still held is
+never forwarded. `coding-sidecar.gateway.outcome` then
 carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries`,
 never the markup. The correction the model receives is one fixed
 sentence, and the failed answer's reasoning is never recorded. For default and shared-history profiles, runtime reasoning fields are

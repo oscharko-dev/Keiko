@@ -157,6 +157,44 @@ describe("detectTextualToolCall", () => {
   });
 });
 
+// Lab run 2026-12-12 (Gemma, five parallel Workbenches): two runs ended "succeeded" on answers
+// that only wrote a Code Mode call as text, one with Gemma's own turn token after it and once with
+// an invented result element. The element named after a one-parameter tool carries the argument
+// as its body; the model's turn tokens beside a call are markup too.
+describe("a call written as the body of a one-parameter tool's element", () => {
+  const LAB_ANSWERS = [
+    '<execute> await tools["lab-4"].lab_marker() </execute><tool_call|>',
+    '<execute>\nawait tools["lab-2"].lab_marker();\n</execute>\n<|tool_call>',
+    '<execute>return await tools["lab-1"].lab_marker()</execute>',
+  ];
+
+  it.each(LAB_ANSWERS)("is a textual tool call: %s", (answer) => {
+    expect(detectTextualToolCall(answer, TOOLS)).toBe("named-element");
+  });
+
+  it("stays prose when the element is only mentioned, empty or a tool has several parameters", () => {
+    expect(
+      detectTextualToolCall(
+        "I will now run the marker tool with <execute>, then report what it returned to you in detail.",
+        TOOLS,
+      ),
+    ).toBeUndefined();
+    expect(detectTextualToolCall("<execute></execute>", TOOLS)).toBeUndefined();
+    expect(detectTextualToolCall("<shell>npm test</shell>", TOOLS)).toBeUndefined();
+    expect(detectTextualToolCall("<tool_call|>", TOOLS)).toBeUndefined();
+  });
+
+  it.each([
+    "<execute>Run it (see docs)</execute>",
+    "<execute>Call foo(bar) and then report</execute>",
+    "<execute>some prose here</execute>",
+    '<execute id="x">await tools["lab-4"].lab_marker()</execute>',
+    "Use <|im_end|> as a stop token and <tool_call|> as the call marker in the template.",
+  ])("stays prose for %s", (answer) => {
+    expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+  });
+});
+
 describe("textualToolCallForm", () => {
   const markup = `<shell command="ls" />`;
   const base = { content: markup, finishReason: "stop" as const, toolCalls: [] };
@@ -273,6 +311,179 @@ describe("a discarded response that already carries discarded attempts", () => {
   });
 });
 
+describe("tool-shaped markup the answer quotes as code", () => {
+  it.each([
+    ["an inline code span", 'Write `<shell command="ls" />` to list files.'],
+    ["an inline code span that is the whole answer", '`<shell command="ls" />`'],
+    ["an inline code span around an element body", "`<edit><path>a.ts</path></edit>`"],
+    ["a double-backtick code span", 'Use ``<shell command="ls" />`` here.'],
+    ["a tilde fence", '~~~\n<shell command="ls" />\n~~~'],
+    [
+      "a tilde fence around a long element",
+      '~~~\n<shell command="npm run test --workspace @oscharko-dev/keiko-server" />\n~~~',
+    ],
+    ["an unclosed tilde fence", '~~~xml\n<shell command="ls" />'],
+    [
+      "an indented tilde fence",
+      '   ~~~~\n<shell command="npm run test --workspace @oscharko-dev/keiko-server" />\n   ~~~~',
+    ],
+    ["a JSON example in a tilde fence", '~~~\n{"name":"shell","arguments":{}}\n~~~'],
+  ])("is never a call inside %s", (_label, text) => {
+    expect(detectTextualToolCall(text, TOOLS)).toBeUndefined();
+  });
+
+  // #4698 review (4908304505): CommonMark code spans may cross a line break inside their
+  // paragraph and pair runs of equal length, so a multi-line inline example stays literal.
+  it("keeps a multi-line inline code example literal, by CommonMark's span rules", () => {
+    for (const answer of [
+      '`\n<shell command="npm test --workspace keiko" />\n`',
+      'Write it as `<shell\ncommand="npm test --workspace keiko" />` in the prompt.',
+      'Use ``<shell command="a`b" />`` with a backtick inside.',
+      'Run:\n```bash\n~~~\n```\nand `<shell\ncommand="ls" />` is the shape.',
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+  });
+
+  // #4698 review (4909550843): an element's closing tag was paired with the last one of its name
+  // anywhere, so two separate examples made one match that no code range held, and the answer was
+  // read as a call.
+  it("keeps repeated examples in separate code ranges literal", () => {
+    for (const answer of [
+      "```xml\n<edit><path>a.ts</path></edit>\n```\n```xml\n<edit><path>b.ts</path></edit>\n```",
+      "`<edit><path>a.ts</path></edit>`\n`<edit><path>b.ts</path></edit>`",
+      "~~~\n<shell><command>ls</command></shell>\n~~~\n~~~\n<shell><command>pwd</command></shell>\n~~~",
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+  });
+
+  // #4698 review (4909550855): the answer was trimmed before its layout was read, so an indented
+  // CommonMark code block lost its indentation and its example was read as a call.
+  it("keeps a tag named in prose apart from the closed example that follows it", () => {
+    for (const answer of [
+      "Use <edit> like this:\n\n```xml\n<edit><path>a.ts</path></edit>\n```\nthen run the tests.",
+      "Use <edit> like `<edit><path>a.ts</path></edit>` and then run the tests again.",
+      // A closed example that ends the answer is still an example.
+      "<edit> takes a path: `<edit><path>a.ts</path></edit>`",
+      "<edit> takes a path:\n\n```xml\n<edit><path>a.ts</path></edit>\n```",
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+  });
+
+  it("keeps an indented code block literal", () => {
+    for (const answer of [
+      '    <shell command="npm test --workspace keiko-server" />',
+      "\t<edit><path>a.ts</path></edit>",
+      'Example:\n\n    <shell command="npm test --workspace keiko-server" />\n',
+      '    {"name":"shell","arguments":{"command":"ls"}}',
+    ]) {
+      expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+    }
+    // A paragraph's indented continuation line is no code block, and a call indented up to three
+    // spaces is still a call.
+    expect(detectTextualToolCall('   <shell command="npm test --workspace keiko" />', TOOLS)).toBe(
+      "named-element",
+    );
+    expect(
+      detectTextualToolCall('\n\n```\n{"name":"edit","arguments":{"path":"a.ts"}}\n```\n', TOOLS),
+    ).toBe("json-call");
+  });
+
+  // #4698 lab audit of 271831523: a call opened outside code was closed at the start of the first
+  // code range inside its own argument, so every call whose argument held a backtick, a fence or an
+  // indented line lost its closing tag and its markup became the final answer again (M-1).
+  const markdownWithFence = "# Notes\n\n```ts\nconst a = 1;\n```\n\nDone.";
+  const pythonWithIndent = "def main():\n    pass\n\n    print('x')\n";
+  it.each([
+    ["named-element", "<subagent><prompt>Read `src/a.ts` and fix it</prompt></subagent>"],
+    [
+      "wrapper-element",
+      '<tool_call>{"name":"shell","arguments":{"command":"echo `date` > out.txt"}}</tool_call>',
+    ],
+    [
+      "function-tag",
+      "<function=shell><parameter=command>echo `date` > out.txt</parameter></function>",
+    ],
+    [
+      "named-element",
+      `<write><path>NOTES.md</path><content>${markdownWithFence}</content></write>`,
+    ],
+    ["named-element", `<write><path>main.py</path><content>${pythonWithIndent}</content></write>`],
+    ["named-element", "<execute>await tools.shell({ command: `npm test` })</execute>"],
+    // Adversarial variants of the same class: several code ranges, an unclosed backtick, a tilde
+    // fence, code right before the closing tag, and a call after a quoted example.
+    ["named-element", "<shell><command>git log `a` `b` ``c``</command></shell>"],
+    ["named-element", "<write><path>a.md</path><content>~~~\nx\n~~~</content></write>"],
+    ["named-element", "<write><path>a.md</path><content>tick ` only</content></write>"],
+    // A fence the argument leaves open ends at the call's own closing tag: the model's turn token,
+    // a second call or a plan element after it is still markup.
+    [
+      "named-element",
+      "<write><path>a.md</path><content>```\nconst a = 1;\n```</content></write><tool_call|>",
+    ],
+    [
+      "named-element",
+      "<write><path>a.md</path><content>~~~\nx\n~~~</content></write>\n<|tool_call>",
+    ],
+    [
+      "named-element",
+      '<write><path>a.md</path><content>```\nx\n```</content></write>\n<shell command="npm test --workspace keiko-server" />',
+    ],
+    [
+      "named-element",
+      "<write><path>a.py</path><content>x = 1\n\n    y = 2</content></write><tool_call|>",
+    ],
+    ["named-element", "<write><path>a.py</path><content>x = 1\n\n    y = 2</content></write>"],
+    [
+      "named-element",
+      "<write><path>a.md</path><content>```\n<edit>x</edit>\n```</content></write>",
+    ],
+    [
+      "function-tag",
+      "<function=write><parameter=path>a.py</parameter><parameter=content>x = 1\n\n    y = 2\n</parameter></function>",
+    ],
+    [
+      "named-element",
+      "`ls`\n<shell><command>echo `date` && npm test --workspace keiko-server</command></shell>",
+    ],
+  ])("still detects a %s call whose argument holds code: %s", (form, answer) => {
+    expect(detectTextualToolCall(answer, TOOLS)).toBe(form);
+  });
+
+  it("still detects a bare call and a triple-backtick tool fence beside quoted code", () => {
+    expect(detectTextualToolCall('<shell command="ls" />', TOOLS)).toBe("named-element");
+    expect(
+      detectTextualToolCall('`ls`\n<shell command="npm test --workspace keiko" />', TOOLS),
+    ).toBe("named-element");
+    // Backticks in other paragraphs pair with nothing across the blank lines.
+    expect(
+      detectTextualToolCall('`\n\n<shell command="npm test --workspace keiko" />\n\n`', TOOLS),
+    ).toBe("named-element");
+    // A backtick fence's tilde line opens nothing, so the call after the fence still counts.
+    expect(
+      detectTextualToolCall(
+        '```\n~~~\n```\n<shell command="npm test --workspace keiko-server --run all" />',
+        TOOLS,
+      ),
+    ).toBe("named-element");
+    // A backtick run without a partner of its length is literal and quotes nothing.
+    expect(
+      detectTextualToolCall('``\n<shell command="npm test --workspace keiko-server" />\n`', TOOLS),
+    ).toBe("named-element");
+    expect(
+      detectTextualToolCall(
+        '~~~\nls\n~~~\n<shell command="npm test --workspace keiko-server" />',
+        TOOLS,
+      ),
+    ).toBe("named-element");
+    expect(
+      detectTextualToolCall('```\n{"name":"edit","arguments":{"path":"a.ts"}}\n```', TOOLS),
+    ).toBe("json-call");
+  });
+});
+
 describe("LiveTextHold", () => {
   it("holds an answer that begins with a tag naming an advertised tool", () => {
     const hold = new LiveTextHold(true, TOOLS);
@@ -281,6 +492,23 @@ describe("LiveTextHold", () => {
     expect(hold.isHolding).toBe(true);
     expect(hold.release()).toBe('<shell command="x" />');
     expect(hold.push("later")).toBe("later");
+  });
+
+  it("holds a chat template's turn token written on the same line as the call", () => {
+    for (const token of ["<tool_call|>", "<|tool_call>"]) {
+      const hold = new LiveTextHold(true, TOOLS);
+      expect(hold.push(`${token}<shell command="ls" />`)).toBe("");
+      expect(hold.isHolding).toBe(true);
+    }
+    const split = new LiveTextHold(true, TOOLS);
+    expect(split.push("<tool_")).toBe("");
+    expect(split.push('call|><shell command="ls" />')).toBe("");
+    expect(split.isHolding).toBe(true);
+    const pipeFirst = new LiveTextHold(true, TOOLS);
+    expect(pipeFirst.push("<|")).toBe("");
+    expect(pipeFirst.isHolding).toBe(false);
+    expect(pipeFirst.push('tool_call><shell command="ls" />')).toBe("");
+    expect(pipeFirst.isHolding).toBe(true);
   });
 
   it("holds the observed plan-then-call answer and a wrapper tag from the first character", () => {

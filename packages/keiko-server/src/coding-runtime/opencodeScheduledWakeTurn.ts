@@ -14,6 +14,7 @@ import {
   releaseSchedulerLease,
 } from "./opencodeScheduleLease.js";
 import { runtimeDatabasePath } from "./opencodeSessionContinuation.js";
+import type { RetainedWakePredecessor } from "./opencodeSessionRetention.js";
 
 /**
  * The wake run's one turn (#4271, ADR-0137 D10): Keiko posts no prompt. The turn is armed, the
@@ -28,6 +29,12 @@ import { runtimeDatabasePath } from "./opencodeSessionContinuation.js";
 export const SCHEDULED_WAKE_FIRE_WAIT_MS = 120_000;
 const FIRE_POLL_MS = 500;
 
+/** An unfinished handoff stays uncertain until the lease write can prove its outcome. */
+export interface ScheduledWakeHandoff {
+  readonly disposition: "uncertain" | "released";
+  readonly predecessor: RetainedWakePredecessor;
+}
+
 /** The part of a ready native run the wake turn uses. */
 export interface ScheduledWakeRun {
   readonly runId: string;
@@ -35,6 +42,8 @@ export interface ScheduledWakeRun {
   readonly sessionId: string;
   readonly ready: boolean;
   readonly runtimeAdapter: { readonly cancelTurn: () => void };
+  /** Absent while the predecessor is still eligible and the wake never handed off. */
+  scheduledWakeHandoff?: ScheduledWakeHandoff | undefined;
 }
 
 export type ScheduleLeaseAction = "hold" | "release" | "rehold";
@@ -188,6 +197,8 @@ export function holdRunScheduler(
 
 export interface ScheduledWakeTurnOptions {
   readonly activityLog: ServerLogSink | undefined;
+  /** Retires the exact predecessor before this wake can release the scheduler lease. */
+  readonly fencePredecessor: () => RetainedWakePredecessor;
   readonly fireWaitMs?: number | undefined;
   readonly pollMs?: number | undefined;
   readonly now?: (() => number) | undefined;
@@ -201,8 +212,8 @@ const defaultSleep = (ms: number): Promise<void> =>
 
 /**
  * Starts the wake run's armed turn. `true` when the lease was released and the runtime may fire;
- * `false` (the turn cancelled) when the live database holds a schedule Keiko never admits or no
- * active schedule at all. The watch that takes the lease back runs on; its outcome is recorded.
+ * `false` (the turn cancelled) when the live database refuses the handoff or the lease cannot
+ * be confirmed. The watch that takes the lease back runs on; its outcome is recorded.
  */
 export function startScheduledWakeTurn(
   run: ScheduledWakeRun,
@@ -225,7 +236,7 @@ export function startScheduledWakeTurn(
       run.runtimeAdapter.cancelTurn();
       return false;
     }
-    releaseSchedulerLease(database);
+    releaseWakeHold(run, database, options.fencePredecessor);
   } catch (error) {
     recordScheduleLease(activityLog, {
       runId: run.runId,
@@ -244,6 +255,36 @@ export function startScheduledWakeTurn(
   });
   void watchScheduledFire(run, database, before.runCount, options);
   return true;
+}
+
+function releaseWakeHold(
+  run: ScheduledWakeRun,
+  database: string,
+  fence: ScheduledWakeTurnOptions["fencePredecessor"],
+): void {
+  if (run.scheduledWakeHandoff !== undefined) throw new Error("scheduled-wake-already-handed-off");
+  const attempt: { predecessor?: RetainedWakePredecessor } = {};
+  const retire = (): RetainedWakePredecessor => {
+    const predecessor = fence();
+    attempt.predecessor = predecessor;
+    // The fence must survive an attempted write whose outcome cannot be proved.
+    run.scheduledWakeHandoff = { disposition: "uncertain", predecessor };
+    return predecessor;
+  };
+  const release = releaseSchedulerLease(database, retire);
+  if (release === "unheld") {
+    // A missing database or scheduler cannot prove that the private copy was still held.
+    if (attempt.predecessor === undefined) retire();
+    throw new Error("scheduled-wake-hold-unconfirmed");
+  }
+  const predecessor = attempt.predecessor;
+  if (predecessor === undefined) throw new Error("scheduled-wake-release-without-fence");
+  if (release === "still-held") {
+    predecessor.restore();
+    run.scheduledWakeHandoff = undefined;
+    throw new Error("scheduled-wake-hold-not-released");
+  }
+  run.scheduledWakeHandoff = { disposition: "released", predecessor };
 }
 
 function handoffRefusal(

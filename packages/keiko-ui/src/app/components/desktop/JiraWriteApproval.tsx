@@ -29,7 +29,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatCount } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
@@ -44,6 +44,7 @@ import { jiraDraftExcluded, jiraDraftTree } from "./jiraDraftTree";
 import { JiraNamesContext, withApprovalProjects, type JiraNames } from "./jiraNames";
 import { jiraNamesBinding } from "./jiraFieldChoices";
 import { useJiraDecision } from "./useJiraDecision";
+import { jiraFailureKey } from "./jiraFailureText";
 import { useStagedJiraDraft, type StagedJiraDraft } from "./useStagedJiraDraft";
 import styles from "./JiraChatTools.module.css";
 
@@ -109,7 +110,9 @@ function WriteApprovalActions({
   const labels = writeDecisionLabels(state.view);
   return (
     <>
-      {state.failed ? <p role="alert">{t("chat.jira.writeApproval.failed")}</p> : null}
+      {state.failed ? (
+        <p role="alert">{t(jiraFailureKey(state.failureCode, "chat.jira.writeApproval.failed"))}</p>
+      ) : null}
       {pending ? (
         <JiraDecisionActions
           disabled={!state.verified || state.busy || state.uncertain}
@@ -167,10 +170,11 @@ function ActionDetails({
 const LONG_SERVER_QUESTION = 1_000;
 function ServerQuestion({ message }: { readonly message: string }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const label = t("chat.mcp.serverQuestion.label");
   const length =
     message.length > LONG_SERVER_QUESTION
-      ? ` · ${t("markdownEditor.characters", { count: message.length.toLocaleString() })}`
+      ? ` · ${t("markdownEditor.characters", { count: formatCount(message.length, locale) })}`
       : "";
   return (
     <div className={styles.cmpServerQuestion}>
@@ -303,13 +307,19 @@ function useRevealWhileDecidable(decidable: boolean): RefObject<HTMLElement | nu
 }
 
 /** A staged draft that is not shown cannot be approved: the human would not see what it covers. */
-function StagedDraftNote({ status }: { readonly status: "loading" | "unavailable" }): ReactNode {
+function StagedDraftNote({
+  status,
+  code,
+}: {
+  readonly status: "loading" | "unavailable";
+  readonly code?: string | undefined;
+}): ReactNode {
   const t = useTranslate();
   if (status === "loading")
     return <output className={styles.cmpDraftNote}>{t("chat.jira.draft.loading")}</output>;
   return (
     <p role="alert" className={styles.cmpDraftNote}>
-      {t("chat.jira.draft.unavailable")}
+      {t(jiraFailureKey(code, "chat.jira.draft.unavailable"))}
     </p>
   );
 }
@@ -623,7 +633,12 @@ function ApprovalContent({
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.
   if (staged.status === "unavailable" && !decidable) return null;
   if (staged.status === "loading" || staged.status === "unavailable")
-    return <StagedDraftNote status={staged.status} />;
+    return (
+      <StagedDraftNote
+        status={staged.status}
+        code={staged.status === "unavailable" ? staged.code : undefined}
+      />
+    );
   if (draft.tree !== undefined)
     return (
       <JiraDraftPreview

@@ -1446,6 +1446,76 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // #4698 review: a slow gateway resends the turn's prompt on every outage retry. A memory the
+  // person forgets while the answer waits leaves the next attempt, and the turn still answers.
+  it.each([
+    ["buffered", "forgotten"],
+    ["streamed", "forgotten"],
+    ["buffered", "switched-off"],
+    ["streamed", "switched-off"],
+  ] as const)(
+    "leaves memory out of a %s turn's next attempt once it is %s while the turn waits",
+    async (mode, change) => {
+      const memoryDir = join(tmp, `attempt-refresh-${mode}`);
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      const fact = "I prefer fuchsia trestle tables.";
+      const original = insertAcceptedMemory(memoryVault, fact);
+      memoryVault.updateMemory(original.id, { pinned: true }, Date.now());
+      const sent: string[] = [];
+      // Stands in for the gateway: two attempts of one call, the person forgets in between.
+      const attempts = (request: GatewayCallRequest): void => {
+        const refresh =
+          request.refreshAttemptMessages ??
+          ((messages): GatewayCallRequest["messages"] => messages);
+        sent.push(JSON.stringify(refresh(request.messages)));
+        if (change === "forgotten")
+          memoryVault.updateMemory(original.id, { status: "forgotten" }, Date.now());
+        else store.writeMemoryPersonSetting(false);
+        sent.push(JSON.stringify(refresh(request.messages)));
+      };
+      const model: ModelPort = {
+        call(request): Promise<NormalizedResponse> {
+          attempts(request);
+          return Promise.resolve(normalizedResponse("Answer after the wait."));
+        },
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          attempts(request);
+          yield await Promise.resolve({
+            type: "done",
+            response: normalizedResponse("Answer after the wait."),
+          });
+        },
+      };
+      try {
+        const handler = mode === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+        const request = makeReq({
+          chatId: seedChat(),
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: "Which tables do I like?",
+          memory: { enabled: true, context: {} },
+        });
+        const captured = captureResWithEvents();
+        const settled = await handler(
+          routeContext(request, captured.res),
+          deps(model, { memoryVault }),
+        );
+        expect(sent).toHaveLength(2);
+        expect(sent[0]).toContain(fact);
+        expect(sent[1]).not.toContain(fact);
+        const answer = mode === "buffered" ? JSON.stringify(settled) : captured.writes.join("");
+        expect(answer).toContain("Answer after the wait.");
+        // The answer's disclosure follows what the later attempt could still send.
+        expect(answer).not.toContain(fact);
+        if (change === "switched-off") expect(answer).toContain('"enabled":false');
+      } finally {
+        store.writeMemoryPersonSetting(true);
+        memoryVault.close();
+      }
+    },
+  );
+
   it.each(["buffered", "streamed"] as const)(
     "settles a legacy %s turn rejected during prompt preparation",
     async (mode) => {
@@ -1495,7 +1565,71 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
-  it("withdraws the provider attempt grant when memory is switched off before a retry", async () => {
+  // #4698 review: only what the attempts sent decides the answer's memory note and disclosure.
+  // Memory switched off after the last attempt went out with memory changes nothing about what
+  // this answer received.
+  it.each(["buffered", "streamed"] as const)(
+    "keeps a %s answer's memory disclosure when Memory is switched off after its last attempt",
+    async (mode) => {
+      const memoryDir = join(tmp, `attempt-sent-${mode}`);
+      mkdirSync(memoryDir);
+      const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+      const fact = "I prefer fuchsia trestle tables.";
+      const original = insertAcceptedMemory(memoryVault, fact);
+      memoryVault.updateMemory(original.id, { pinned: true }, Date.now());
+      const sent: string[] = [];
+      const attempt = (request: GatewayCallRequest): void => {
+        const refresh =
+          request.refreshAttemptMessages ??
+          ((messages): GatewayCallRequest["messages"] => messages);
+        sent.push(JSON.stringify(refresh(request.messages)));
+        // Between dispatch and the end of the answer.
+        store.writeMemoryPersonSetting(false);
+      };
+      const model: ModelPort = {
+        call(request): Promise<NormalizedResponse> {
+          attempt(request);
+          return Promise.resolve(normalizedResponse("Answer with memory."));
+        },
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          attempt(request);
+          yield await Promise.resolve({
+            type: "done",
+            response: normalizedResponse("Answer with memory."),
+          });
+        },
+      };
+      try {
+        const handler = mode === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+        const captured = captureResWithEvents();
+        const settled = await handler(
+          routeContext(
+            makeReq({
+              chatId: seedChat(),
+              projectPath: projectDir,
+              modelId: CHAT_MODEL,
+              content: "Which tables do I like?",
+              memory: { enabled: true, context: {} },
+            }),
+            captured.res,
+          ),
+          deps(model, { memoryVault }),
+        );
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toContain(fact);
+        const answer = mode === "buffered" ? JSON.stringify(settled) : captured.writes.join("");
+        expect(answer).toContain(fact);
+        expect(answer).not.toContain('"enabled":false');
+      } finally {
+        store.writeMemoryPersonSetting(true);
+        memoryVault.close();
+      }
+    },
+  );
+
+  // #4698 review: a retry after Memory was switched off goes out without the memory (relocated from
+  // a refused attempt grant: the invariant is that no memory text reaches that retry).
+  it("sends a retry without memory once memory is switched off before it", async () => {
     const memoryDir = join(tmp, "retry-memory-switch");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -1517,16 +1651,15 @@ describe("desktop chat SSE streaming handler", () => {
         ),
         deps(model, { memoryVault }),
       );
-      expect(JSON.stringify(recorded.request?.messages)).toContain(fact);
-      const admit = recorded.request?.attemptAdmission;
-      if (admit === undefined)
-        throw new Error("expected an admission check on the provider request");
-      const attempt = { promptTokens: 25, maxOutputTokens: 10 };
-      const first = admit(attempt);
-      expect(first).toBeDefined();
+      const sent = recorded.request;
+      const refresh = sent?.refreshAttemptMessages;
+      if (sent === undefined || refresh === undefined)
+        throw new Error("expected a per-attempt refresh on the provider request");
+      expect(JSON.stringify(refresh(sent.messages))).toContain(fact);
       store.writeMemoryPersonSetting(false);
-      expect(() => admit(attempt)).toThrow("Memory was switched off.");
+      expect(JSON.stringify(refresh(sent.messages))).not.toContain(fact);
     } finally {
+      store.writeMemoryPersonSetting(true);
       memoryVault.close();
     }
   });

@@ -11,7 +11,7 @@ import {
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
 import {
-  gatewayFetch,
+  dispatchGatewayPost,
   OutboundHttpEgressError,
   readJsonCapped,
   type OutboundHttpEgressErrorCode,
@@ -736,25 +736,13 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
-async function dispatch(
+function dispatch(
   built: BuiltRequest,
   fetchImpl: typeof fetch | undefined,
   egress: OutboundHttpEgressConfig | undefined,
   log: ModelGatewayLogSink,
 ): Promise<Response | OpenAIEmbeddingErrorKind> {
-  try {
-    return await gatewayFetch(built.url, {
-      method: "POST",
-      headers: built.headers,
-      body: built.body,
-      signal: built.signal,
-      log,
-      ...(fetchImpl !== undefined ? { fetchImpl } : {}),
-      ...(egress !== undefined ? { egress } : {}),
-    });
-  } catch (error) {
-    return classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
-  }
+  return dispatchGatewayPost(built, { fetchImpl, egress, log }, classifyDispatchError);
 }
 
 async function decodeSuccess(
@@ -823,8 +811,9 @@ async function handleScalarErrorResponse(
   if (isStrictGatewayRejection(dispatched.status) && !strictShapeEndpoints.has(request.endpoint)) {
     log.write(
       activityLogEvent(
+        // A step of the compatibility ladder, not a failure: the rung that ends it reports its own outcome.
         EMBEDDING_REQUEST_MINIMAL_RETRY_OPERATION,
-        embeddingEnvelope(log, "warn", dispatched.status),
+        embeddingEnvelope(log, "info", dispatched.status),
         { endpointDigest, reason: "strict-gateway-rejection" },
       ),
     );
@@ -1296,8 +1285,9 @@ async function handleBatchErrorResponse(
   if (strictRejection && !strictShapeEndpoints.has(request.endpoint)) {
     log.write(
       activityLogEvent(
+        // A step of the compatibility ladder, not a failure: the rung that ends it reports its own outcome.
         EMBEDDING_BATCH_MINIMAL_RETRY_OPERATION,
-        embeddingEnvelope(log, "warn", dispatched.status),
+        embeddingEnvelope(log, "info", dispatched.status),
         { endpointDigest, inputCount, reason: "strict-gateway-rejection" },
       ),
     );
@@ -1560,7 +1550,7 @@ async function requestScalarWithinInputLimit(
     if (outcome.ok || !isInputSizeRejection(outcome, text.length)) break;
     if (deadlineAt - Date.now() <= 0) break;
     text = truncateInput(text, Math.max(MIN_TRUNCATED_INPUT_CHARS, Math.floor(text.length / 2)));
-    outcome = await send(text);
+    outcome = await send(text); // NOSONAR typescript:S9382 -- each attempt shortens the text the previous one was refused for
   }
   if (!outcome.ok || text.length === full.length) return { outcome, sentChars: text.length };
   return await confirmInputSizeLimit(request, { full, shortened: text, outcome }, send, deadlineAt);

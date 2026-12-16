@@ -15,7 +15,7 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildRuntimeGatewaySeatbeltCommand as buildRuntimeGatewaySeatbeltCommandCore,
   createRuntimeGatewayConfinement,
@@ -1586,7 +1586,7 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
   // second name in the workspace, and a launchd job runs outside every sandbox.
   it.skipIf(!canProveOnThisHost).each(["loopback-only", "inherited"] as const)(
     "native profile (%s): refuses links and clones of outside files and launchd jobs",
-    (egress) => {
+    async (egress) => {
       const tree = createNativeProofTree();
       const label = `dev.keiko.proof.${String(process.pid)}.${egress}`;
       try {
@@ -1623,8 +1623,16 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
           cloneOutside: true,
           launchSubmit: true,
         });
-        expect(spawnSync("/bin/launchctl", ["remove", label]).status).toBe(0);
-        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
+        // launchd keeps a submitted job alive and respawns it, so `remove` can meet the job between
+        // two runs and answer before launchd has unloaded it. The proof is that the label is gone,
+        // which is polled (bounded) instead of reading `remove`'s exit status once.
+        await vi.waitFor(
+          () => {
+            spawnSync("/bin/launchctl", ["remove", label]);
+            expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
+          },
+          { timeout: 10_000, interval: 100 },
+        );
         rmSync(join(ws, "linked.txt"), { force: true });
         rmSync(join(ws, "cloned.txt"), { force: true });
         const confined = runNative(tree, nativeConfinement(tree, egress), factScript(facts));

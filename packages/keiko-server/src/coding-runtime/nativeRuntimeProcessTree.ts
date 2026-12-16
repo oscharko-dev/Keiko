@@ -59,6 +59,8 @@ const WINDOWS_REFUSALS: RefusalWords = {
   // for a relayed tree's root. 16 and 17 are unused (#4496).
   18: "supervisor-no-desktop",
   19: "supervisor-image-path",
+  // The verification step's root was suspended inside its job when the host stopped it.
+  20: "supervisor-step-stopped",
 };
 
 const MACOS_REFUSALS: RefusalWords = {

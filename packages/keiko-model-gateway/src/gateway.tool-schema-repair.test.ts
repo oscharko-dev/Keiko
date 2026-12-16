@@ -12,6 +12,11 @@ import { describe, expect, it, vi } from "vitest";
 import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { schemaMismatchGuidance } from "./toolSchemaCorrection.js";
 import { Gateway, type GatewayCallRequest, type GatewaySpendReservation } from "./gateway.js";
+import {
+  transportAttemptAdmission,
+  type TransportAttemptRequest,
+} from "./gateway-attempt-admission.js";
+import type { GatewaySendGate } from "./gateway-physical-send.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import { countGatewayPromptTokens } from "./prompt-token-accounting.js";
 import { createGatewayToolCatalogBridge, GatewayToolCatalogError } from "./toolCatalogBridge.js";
@@ -134,17 +139,16 @@ function adapterWithTransportCount(promptTokens: number, fetchImpl: typeof fetch
   });
   return {
     attemptAdmissionBoundary: "transport",
-    call: (input: GatewayCallRequest, provider): Promise<NormalizedResponse> =>
-      adapter.call(
-        {
-          ...input,
-          attemptAdmission: (
-            admission,
-          ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> =>
-            input.attemptAdmission?.({ ...admission, promptTokens }),
-        },
-        provider,
-      ),
+    call: (input: TransportAttemptRequest, provider): Promise<NormalizedResponse> => {
+      const admit = input[transportAttemptAdmission];
+      if (admit === undefined) throw new Error("Missing message-aware transport admission");
+      const intercepted: TransportAttemptRequest = {
+        ...input,
+        [transportAttemptAdmission]: (admission, messages): ReturnType<typeof admit> =>
+          admit({ ...admission, promptTokens }, messages),
+      };
+      return adapter.call(intercepted, provider);
+    },
   };
 }
 
@@ -989,3 +993,176 @@ it.each([false, true])(
     }
   },
 );
+
+// #4698 review: a schema correction announced, reserved and logged as scheduled lives on the
+// attempt, so a caller's send gate held at ANY read (before an admission or before a send) leaves the
+// correction announced on the corrected attempt's send only and logged as scheduled once.
+describe("Gateway tool-schema repair under a held send gate (#4698 review)", () => {
+  const invalidStreamedCall = (): Response =>
+    streamedToolCall("call-stream-held", "keiko_changeset_edit", {
+      changeset: {
+        edits: [],
+        deletions: [],
+        renames: [],
+        files: INVALID_ARGUMENT_SECRET,
+        selectedFiles: [],
+      },
+    });
+
+  async function correctedHeldAt(
+    stream: boolean,
+    holdAt: number | undefined,
+  ): Promise<{
+    readonly announced: (true | undefined)[];
+    readonly states: unknown[];
+    readonly sent: number;
+    readonly reads: number;
+  }> {
+    const events: ModelGatewayLogEvent[] = [];
+    let sent = 0;
+    let reads = 0;
+    let held = false;
+    const gate: GatewaySendGate = {
+      held: (): boolean => {
+        reads += 1;
+        if (reads === holdAt) held = true;
+        return held;
+      },
+      released: (): Promise<void> => {
+        held = false;
+        return Promise.resolve();
+      },
+    };
+    const fetchImpl: typeof fetch = () => {
+      sent += 1;
+      if (sent > 1)
+        return Promise.resolve(
+          stream ? streamedFrame({ content: "corrected" }, "stop") : successfulResponse(),
+        );
+      return Promise.resolve(stream ? invalidStreamedCall() : invalidArguments("call-held-1"));
+    };
+    const gateway = new Gateway(config(), {
+      fetchImpl,
+      clock: clock(),
+      random: (): number => 1,
+      log: { write: (event): void => void events.push(event) },
+    });
+    const announced: (true | undefined)[] = [];
+    const call: GatewayCallRequest = {
+      ...request(),
+      sendGate: gate,
+      attemptAdmission: (input) => {
+        announced.push(input.correctsUnusableAttempt);
+        return { settle: (): void => undefined };
+      },
+    };
+    if (stream) {
+      let content = "";
+      for await (const chunk of gateway.chatStream({ ...call, stream: true })) {
+        if (chunk.type === "done") content = chunk.response.content;
+      }
+      expect(content).toBe("corrected");
+    } else {
+      await expect(gateway.chat(call)).resolves.toMatchObject({ content: "corrected" });
+    }
+    const states = events
+      .filter((event) => event.op === "gateway.tool-catalog.repair")
+      .map((event) => event.extra?.state);
+    return { announced, states, sent, reads };
+  }
+
+  it.each([
+    ["buffered", false],
+    ["streamed", true],
+  ])("announces and logs a %s correction once wherever the gate holds", async (_case, stream) => {
+    const unheld = await correctedHeldAt(stream, undefined);
+    expect(unheld.announced).toEqual([undefined, true]);
+    expect(unheld.states.filter((state) => state === "scheduled")).toHaveLength(1);
+    expect(unheld.sent).toBe(2);
+    for (let read = 1; read <= unheld.reads; read += 1) {
+      const held = await correctedHeldAt(stream, read);
+      expect(held.reads, `hold at read ${String(read)}`).toBeGreaterThan(unheld.reads);
+      expect(held.announced, `hold at read ${String(read)}`).toEqual([undefined, true]);
+      expect(held.states, `hold at read ${String(read)}`).toEqual(unheld.states);
+      expect(held.sent, `hold at read ${String(read)}`).toBe(2);
+    }
+  });
+});
+
+// #4698 review: a tool offer lives on the call's own clock, which leaves out the time a caller held
+// the call's sends, so a call held far past its offer's lifetime binds its tool calls after Resume.
+describe("tool offers of a call held past their lifetime (#4698 review)", () => {
+  const validSearch = {
+    mode: "literal",
+    query: "formatter",
+    maxResults: 5,
+    caseSensitive: false,
+    excludeGlobs: [],
+    includeGlobs: [],
+  };
+
+  async function heldPastOffer(
+    stream: boolean,
+    holdAt: number,
+  ): Promise<{ readonly calls: number; readonly rejected: number }> {
+    let current = NOW;
+    const advancing: Clock = {
+      now: (): number => current,
+      sleep: (ms): Promise<void> => {
+        current += ms;
+        return Promise.resolve();
+      },
+    };
+    let reads = 0;
+    let held = false;
+    const gate: GatewaySendGate = {
+      held: (): boolean => {
+        reads += 1;
+        if (reads === holdAt) held = true;
+        return held;
+      },
+      released: (): Promise<void> => {
+        current += 2 * 60 * 60 * 1000;
+        held = false;
+        return Promise.resolve();
+      },
+    };
+    const events: ModelGatewayLogEvent[] = [];
+    const gateway = new Gateway(config(), {
+      clock: advancing,
+      random: (): number => 1,
+      fetchImpl: (): Promise<Response> =>
+        Promise.resolve(
+          stream
+            ? streamedToolCall("call-held-search", "keiko_repository_search", validSearch)
+            : providerResponse("call-held-search", "keiko_repository_search", validSearch),
+        ),
+      log: { write: (event): void => void events.push(event) },
+    });
+    const call: GatewayCallRequest = { ...request(), sendGate: gate };
+    let response: NormalizedResponse | undefined;
+    if (stream) {
+      for await (const chunk of gateway.chatStream({ ...call, stream: true }))
+        if (chunk.type === "done") response = chunk.response;
+    } else {
+      response = await gateway.chat(call);
+    }
+    expect(reads).toBeGreaterThan(holdAt);
+    return {
+      calls: response?.toolCalls.length ?? 0,
+      rejected: events.filter((event) => event.op === "gateway.tool-catalog.rejected").length,
+    };
+  }
+
+  it.each([
+    ["buffered", 1, false],
+    ["buffered", 2, false],
+    ["streamed", 1, true],
+    ["streamed", 2, true],
+  ] as const)(
+    "binds a %s call's tool call after a two-hour hold at gate read %i",
+    async (_case, holdAt, stream) => {
+      await expect(heldPastOffer(stream, holdAt)).resolves.toEqual({ calls: 1, rejected: 0 });
+    },
+  );
+});

@@ -11,6 +11,7 @@ import { correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/http";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
+import { CodingTaskHandoffProvider, type StartCodingTask } from "../codingTaskHandoff";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import type { Chat, ChatMessage, ProjectWithAvailability } from "@/lib/types";
 import {
@@ -33,6 +34,7 @@ import {
   type ChatSessionApi,
 } from "../hooks/useChatSession";
 import { useWorkspaceManifest } from "../hooks/useWorkspaceManifest";
+import { codingTaskHandoffCfg } from "../hooks/codingWorkbenchSlots";
 import {
   CHAT_ID_FINGERPRINT_CFG_KEY,
   persistedReferenceEvidence,
@@ -1636,18 +1638,35 @@ export function ChatWindowSessionHost({
   const redacted = useRedactedChatChoice(cfg, session, ctx);
   const restoration = rebind.restored ?? redacted.restored;
   const decision = useChatChoiceDecision(cfg, { restoration, missing: rebind.missing }, ctx);
+  const startCodingTask = useStartCodingTask(ctx);
   if (!validModelChoice) return <ChatHostAlert messageKey="chat.creation.openFailed" />;
   if (rebind.pending) return <ChatBindPending />;
   return (
-    <BoundChatWindowSessionHost
-      cfg={cfg}
-      choice={redacted.choice}
-      ctx={ctx}
-      decision={decision}
-      restoration={restoration}
-      missing={rebind.missing}
-      session={session}
-    />
+    <CodingTaskHandoffProvider value={startCodingTask}>
+      <BoundChatWindowSessionHost
+        cfg={cfg}
+        choice={redacted.choice}
+        ctx={ctx}
+        decision={decision}
+        restoration={restoration}
+        missing={rebind.missing}
+        session={session}
+      />
+    </CodingTaskHandoffProvider>
+  );
+}
+
+/**
+ * Opens a further Coding Workbench with a chat answer as the draft of a new task (never starts it),
+ * so the answer never lands in the composer of a Workbench that is busy with another run.
+ */
+function useStartCodingTask(ctx: WindowRenderContext): StartCodingTask {
+  const { openWindow } = ctx;
+  return useCallback(
+    (text: string): void => {
+      openWindow("coding", codingTaskHandoffCfg(text, `seed:${String(Date.now())}`));
+    },
+    [openWindow],
   );
 }
 

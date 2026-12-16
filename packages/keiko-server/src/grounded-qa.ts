@@ -276,6 +276,7 @@ import {
 } from "./memory-conversation-context.js";
 import {
   CONVERSATION_REMEMBER_REFUSED_NOTICE,
+  escapeConversationMemoryFenceMarkers,
   renderConversationMemoryContextBlock,
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
@@ -3399,7 +3400,9 @@ function groundedAnswerContent(
   const notice = rememberNotice === undefined ? [] : [rememberNotice];
   const blocks = [...profile, ...notice, ...recalled];
   if (blocks.length === 0) return content;
-  return ["User question:", content, "", blocks.join("\n\n")].join("\n");
+  // The person's question never opens Keiko's memory or profile fences (#4698 review).
+  const question = escapeConversationMemoryFenceMarkers(content);
+  return ["User question:", question, "", blocks.join("\n\n")].join("\n");
 }
 
 function groundedMemoryPreparationFailure(

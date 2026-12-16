@@ -37,6 +37,8 @@ import { portableTargetByName } from "../portable-runtime.mjs";
 import { stageRipgrepTool } from "../stage-portable-runtime.mjs";
 import { hashHelperSourceTree } from "../stage-dev-coding-runtime.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { compiledPinIdentity } from "../lib/coding-runtime-releases.mjs";
+import { approvalCompiledPinIdentity } from "../lib/coding-runtime-compiled-pins.mjs";
 import {
   receiptAssetName,
   verifyCodingRuntimePackages,
@@ -298,6 +300,11 @@ describe("coding runtime npm package", () => {
     expect(receipt.helper.sourceCommit).toBe(fixture.approval.helperSourceCommit);
     expect(receipt.helper.sourceTreeSha256).toBe(fixture.approval.helperSourceTreeSha256);
     expect(receipt.tarball.integrity).toMatch(/^sha512-/u);
+    // #4698 review: the pack output names the identity of the pins the receipt was built against,
+    // the same one the release gate derives from the build's approval.
+    const printed = JSON.parse(lines.join("\n"));
+    expect(printed.compiledPinSha256).toBe(compiledPinIdentity(receipt));
+    expect(printed.compiledPinSha256).toBe(approvalCompiledPinIdentity(fixture.approval));
     expect(existsSync(join(fixture.artifactDir, receipt.tarball.filename))).toBe(true);
     expect(JSON.parse(lines[0]).receipt).toStrictEqual(receipt);
     expect(fixture.calls).toContain(fixture.approval.helperSourceCommit);
@@ -376,6 +383,103 @@ describe("coding runtime npm package", () => {
       }),
     ).rejects.toThrow("source commit does not match");
     expect(existsSync(fixture.artifactDir)).toBe(false);
+  });
+
+  // #4698 review: a package signed for a newer OpenCode release must reach npm through this
+  // governed path, so --pack and --verify carry its approval and judge it with the shipping
+  // build's own admission.
+  describe("a signed candidate", () => {
+    const NEWER_EXECUTABLE = "newer-approved-executable";
+
+    function signedFixture(fixture, judgement) {
+      const layout = builder.runtimePackageLayout(fixture.target);
+      write(join(fixture.packageDir, layout.executablePath), NEWER_EXECUTABLE);
+      chmodSync(join(fixture.packageDir, layout.executablePath), 0o755);
+      write(join(fixture.packageDir, builder.SIGNED_APPROVAL_PATH), '{"signed":true}\n');
+      const seen = [];
+      const runtime = {
+        judgeNpmLaneRuntimePackage: (input) => {
+          seen.push(input);
+          return judgement(layout);
+        },
+      };
+      return { deps: { ...fixture.deps, runtime }, seen };
+    }
+
+    function admitted(layout) {
+      return {
+        signedPin: { version: "9.9.9", commit: "f".repeat(40) },
+        signedKeyId: "owner-key",
+        discovery: {
+          outcome: "activated",
+          runtime: {
+            sidecar: {
+              executableTreeSha256: computePortableSidecarPayloadTreeDigest([
+                { relativePath: layout.executableRelativePath, sha256: sha256Of(NEWER_EXECUTABLE) },
+              ]),
+              licenseEvidenceSha256: sha256Of("MIT"),
+              sbomEvidenceSha256: sha256Of("{}"),
+            },
+          },
+        },
+      };
+    }
+
+    it("packs the approval with the signed release and its key in the receipt, and verifies it", async () => {
+      const fixture = await releaseFixture();
+      const { deps, seen } = signedFixture(fixture, admitted);
+      const { receipt } = await packCodingRuntimeNpmCandidate(releaseInput(fixture), deps);
+      expect(seen[0]).toMatchObject({
+        runtimeRoot: join(fixture.packageDir, "runtime"),
+        target: fixture.target,
+        compiled: fixture.approval,
+      });
+      expect(receipt.opencode).toMatchObject({ version: "9.9.9", sourceCommit: "f".repeat(40) });
+      expect(receipt.signedApproval).toEqual({ keyId: "owner-key" });
+      expect(receipt.files.map((file) => file.path)).toContain(builder.SIGNED_APPROVAL_PATH);
+      // The helper pins stay the compiled ones.
+      expect(receipt.helper.sha256).toBe(fixture.approval.helperSha256);
+      await expect(
+        verifyCodingRuntimeNpmCandidate(releaseInput(fixture), deps),
+      ).resolves.toMatchObject({ receipt });
+    });
+
+    it("refuses a candidate whose approval does not hold or whose payload does not verify", async () => {
+      const refusedApproval = await releaseFixture();
+      await expect(
+        packCodingRuntimeNpmCandidate(
+          releaseInput(refusedApproval),
+          signedFixture(refusedApproval, () => ({
+            signedPin: undefined,
+            approvalRefusal: "key-untrusted",
+            discovery: { outcome: "activated" },
+          })).deps,
+        ),
+      ).rejects.toThrow("runtime candidate approval refused: key-untrusted");
+      const unverified = await releaseFixture();
+      await expect(
+        packCodingRuntimeNpmCandidate(
+          releaseInput(unverified),
+          signedFixture(unverified, (layout) => ({
+            ...admitted(layout),
+            discovery: { outcome: "refused", reason: "payload-tampered" },
+          })).deps,
+        ),
+      ).rejects.toThrow("runtime candidate signed release refused: payload-tampered");
+      expect(existsSync(join(unverified.artifactDir, "receipt.json"))).toBe(false);
+    });
+
+    it("refuses a payload that is not the one the signed approval admitted", async () => {
+      const fixture = await releaseFixture();
+      const { deps } = signedFixture(fixture, (layout) => {
+        const judged = admitted(layout);
+        judged.discovery.runtime.sidecar.executableTreeSha256 = "0".repeat(64);
+        return judged;
+      });
+      await expect(packCodingRuntimeNpmCandidate(releaseInput(fixture), deps)).rejects.toThrow(
+        "runtime candidate OpenCode digest mismatch",
+      );
+    });
   });
 
   it("requires the actual packed tarball and checks npm's returned integrity", async () => {
@@ -1173,6 +1277,8 @@ describe("windows-x64 package reproducibility", () => {
               "windows-x64": {
                 name,
                 opencodeVersion: catalogUpstreamVersion(),
+                provenance: "compiled",
+                compiledPinSha256: compiledPinIdentity(prepared.receipt),
                 tarball,
                 sizeBytes: bytes.length,
                 sha256: sha256Of(bytes),

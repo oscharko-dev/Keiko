@@ -13,6 +13,8 @@ import type {
 import { codingSafeActivityStateFailureOrigin } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { completeDiffText } from "./codingWorkbenchToolSubject";
+import { DiffBlockView } from "./CodingWorkbenchRichContent";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 // A tool row says what happened and who caused it: the command it ran, where a failure came from
@@ -204,7 +206,7 @@ export function ToolTextDetail({
         />
       )}
       {facts.output === undefined ? null : (
-        <ToolOutputBlock output={facts.output} report={tool.tool === "subagent"} t={t} />
+        <ToolOutputBlock tool={tool} output={facts.output} t={t} />
       )}
       {facts.outputShortened === undefined ? null : (
         <ToolOutputShortenedHint shortened={facts.outputShortened} t={t} />
@@ -240,8 +242,32 @@ function ToolTextBlock({
   );
 }
 
-// A subagent's output is the report its child sent back, so it is labelled as that report.
+// A subagent's output is the report its child sent back, so it is labelled as that report. A file
+// change whose whole diff the feed carries shows it as the Changes panel's diff view; anything it
+// cannot lay out stays the plain text below.
 function ToolOutputBlock({
+  tool,
+  output,
+  t,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly output: CodingSafeActivityToolOutput;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const plain = <ToolOutputText output={output} report={tool.tool === "subagent"} t={t} />;
+  const diff = completeDiffText(tool);
+  if (diff === undefined) return plain;
+  return (
+    <DiffBlockView
+      text={diff}
+      standard={plain}
+      surface="tool-diff"
+      regionLabel={t("codingWorkbench.activity.diffRegion")}
+    />
+  );
+}
+
+function ToolOutputText({
   output,
   report,
   t,

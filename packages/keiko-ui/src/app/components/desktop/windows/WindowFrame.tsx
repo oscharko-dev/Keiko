@@ -61,6 +61,7 @@ import type { AppWindow, ConnState, View } from "./types";
 import type { WorkspaceApi, WorkspaceLinkedGitChangeComparison } from "../hooks/useWorkspace.types";
 import selectionStyles from "../WorkspaceSelection.module.css";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
+import { WindowContentZoomProvider } from "./windowContentZoom";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ZoomOutIcon = Icons.zoomOut;
@@ -1605,156 +1606,158 @@ function WindowFrameImpl({
     >
       <div className="win-frame-clip">
         <div className="win-content-zoom" style={contentZoomStyle}>
-          {/* Header is a drag surface; keyboard equivalent is ⌘+Arrows handled by useKeyboardCtrls. */}
-          {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
-          <header
-            ref={headerFocus.headerRef}
-            className="win-head"
-            data-window-header
-            onFocus={headerFocus.onHeaderFocus}
-            onBlur={headerFocus.onHeaderBlur}
-            data-zoomed={zoom === 1 ? undefined : "true"}
-            onPointerDown={onHeaderPointerDown}
-            onDoubleClick={(e) => {
-              if (!layoutLocked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);
-            }}
-          >
-            <span
-              className="win-ico"
-              style={{ color: def.accent === true ? "var(--accent)" : "var(--fg-muted)" }}
+          <WindowContentZoomProvider value={zoom}>
+            {/* Header is a drag surface; keyboard equivalent is ⌘+Arrows handled by useKeyboardCtrls. */}
+            {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+            <header
+              ref={headerFocus.headerRef}
+              className="win-head"
+              data-window-header
+              onFocus={headerFocus.onHeaderFocus}
+              onBlur={headerFocus.onHeaderBlur}
+              data-zoomed={zoom === 1 ? undefined : "true"}
+              onPointerDown={onHeaderPointerDown}
+              onDoubleClick={(e) => {
+                if (!layoutLocked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);
+              }}
             >
-              <Icon size={14} />
-            </span>
-            <span className="win-title">{windowTitle}</span>
-            {/* Audit C159 — the badge ellipsizes at 150px; title= keeps the full
-              path/URL reachable for mouse users. */}
-            {sub !== null ? (
-              <span className="win-sub mono" title={sub}>
-                <span className="win-sub-text">{sub}</span>
+              <span
+                className="win-ico"
+                style={{ color: def.accent === true ? "var(--accent)" : "var(--fg-muted)" }}
+              >
+                <Icon size={14} />
               </span>
-            ) : null}
-            <span className="spacer" />
-            {/* Audit C297 — every window carried word-identical control labels; with
+              <span className="win-title">{windowTitle}</span>
+              {/* Audit C159 — the badge ellipsizes at 150px; title= keeps the full
+              path/URL reachable for mouse users. */}
+              {sub !== null ? (
+                <span className="win-sub mono" title={sub}>
+                  <span className="win-sub-text">{sub}</span>
+                </span>
+              ) : null}
+              <span className="spacer" />
+              {/* Audit C297 — every window carried word-identical control labels; with
               several windows open, screen-reader and voice-control users could not
               tell WHICH window a Close/Zoom/Connect control acts on (WCAG 2.4.6).
               the localized window title scopes each label; the visible chrome is unchanged. */}
-            {showHeaderZoom ? (
-              <div className="win-zoom">
+              {showHeaderZoom ? (
+                <div className="win-zoom">
+                  <button
+                    type="button"
+                    className="win-zbtn ui-tip"
+                    data-tip="Zoom content out"
+                    aria-label={t("window.zoomOut", { label: windowTitle })}
+                    disabled={zoom <= CONTENT_MIN_ZOOM}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={() => setZoom(zoom - 0.1)}
+                  >
+                    <ZoomOutIcon size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="win-zpct ui-tip"
+                    data-tip="Reset content zoom to 100%"
+                    aria-label={t("window.zoomReset", {
+                      percent: Math.round(zoom * 100),
+                      label: windowTitle,
+                    })}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={() => api.update(win.id, { zoom: 1 })}
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="win-zbtn ui-tip"
+                    data-tip="Zoom content in"
+                    aria-label={t("window.zoomIn", { label: windowTitle })}
+                    disabled={zoom >= CONTENT_MAX_ZOOM}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={() => setZoom(zoom + 0.1)}
+                  >
+                    <ZoomInIcon size={13} />
+                  </button>
+                </div>
+              ) : null}
+              <fieldset
+                className="win-traffic"
+                style={WINDOW_TRAFFIC_GROUP_STYLE}
+                aria-label={t("window.controls", { label: windowTitle })}
+              >
                 <button
                   type="button"
-                  className="win-zbtn ui-tip"
-                  data-tip="Zoom content out"
-                  aria-label={t("window.zoomOut", { label: windowTitle })}
-                  disabled={zoom <= CONTENT_MIN_ZOOM}
+                  className="win-traffic-btn win-traffic-minimize ui-tip"
+                  data-tip="Minimize"
+                  aria-label={t("window.minimize", { label: windowTitle })}
                   onPointerDown={(e) => e.stopPropagation()}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                   }}
-                  onClick={() => setZoom(zoom - 0.1)}
+                  onClick={minimizeWithFocusRestore}
                 >
-                  <ZoomOutIcon size={13} />
+                  <MinimizeIcon size={17} />
                 </button>
                 <button
                   type="button"
-                  className="win-zpct ui-tip"
-                  data-tip="Reset content zoom to 100%"
-                  aria-label={t("window.zoomReset", {
-                    percent: Math.round(zoom * 100),
-                    label: windowTitle,
-                  })}
+                  className="win-traffic-btn win-traffic-maximize ui-tip"
+                  disabled={layoutLocked}
+                  data-tip={win.max ? "Restore" : "Full screen"}
+                  aria-label={
+                    win.max
+                      ? t("window.restore", { label: windowTitle })
+                      : t("window.fullscreen", { label: windowTitle })
+                  }
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    // This traffic-button press bypasses activateWindowForTarget via
+                    // stopPropagation(), so invalidate stale delayed raises at PRESS time. Click
+                    // time is too late: a press-and-hold across the 180ms delay would let a pending
+                    // text-entry raise fire mid-hold, covering this window and even retargeting the
+                    // release. The click still owns the intentional activation + maximize/restore.
+                    if (isPrimaryActivationPointer(e)) noteWindowInteraction();
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                  }}
+                  onClick={maximizeWithActivation}
+                >
+                  {win.max ? <RestoreIcon size={17} /> : <MaximizeIcon size={17} />}
+                </button>
+                <button
+                  type="button"
+                  className="win-traffic-btn win-traffic-close ui-tip"
+                  data-tip="Close"
+                  aria-label={t("window.close", { label: windowTitle })}
                   onPointerDown={(e) => e.stopPropagation()}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                   }}
-                  onClick={() => api.update(win.id, { zoom: 1 })}
+                  onClick={closeWithFocusRestore}
                 >
-                  {Math.round(zoom * 100)}%
+                  <CloseIcon size={17} />
                 </button>
-                <button
-                  type="button"
-                  className="win-zbtn ui-tip"
-                  data-tip="Zoom content in"
-                  aria-label={t("window.zoomIn", { label: windowTitle })}
-                  disabled={zoom >= CONTENT_MAX_ZOOM}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                  }}
-                  onClick={() => setZoom(zoom + 0.1)}
-                >
-                  <ZoomInIcon size={13} />
-                </button>
-              </div>
-            ) : null}
-            <fieldset
-              className="win-traffic"
-              style={WINDOW_TRAFFIC_GROUP_STYLE}
-              aria-label={t("window.controls", { label: windowTitle })}
+              </fieldset>
+            </header>
+            <div
+              ref={bodyRef}
+              className="win-body"
+              data-window-body
+              data-mode={bodyMode}
+              style={bodyStyle}
             >
-              <button
-                type="button"
-                className="win-traffic-btn win-traffic-minimize ui-tip"
-                data-tip="Minimize"
-                aria-label={t("window.minimize", { label: windowTitle })}
-                onPointerDown={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                }}
-                onClick={minimizeWithFocusRestore}
-              >
-                <MinimizeIcon size={17} />
-              </button>
-              <button
-                type="button"
-                className="win-traffic-btn win-traffic-maximize ui-tip"
-                disabled={layoutLocked}
-                data-tip={win.max ? "Restore" : "Full screen"}
-                aria-label={
-                  win.max
-                    ? t("window.restore", { label: windowTitle })
-                    : t("window.fullscreen", { label: windowTitle })
-                }
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  // This traffic-button press bypasses activateWindowForTarget via
-                  // stopPropagation(), so invalidate stale delayed raises at PRESS time. Click
-                  // time is too late: a press-and-hold across the 180ms delay would let a pending
-                  // text-entry raise fire mid-hold, covering this window and even retargeting the
-                  // release. The click still owns the intentional activation + maximize/restore.
-                  if (isPrimaryActivationPointer(e)) noteWindowInteraction();
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                }}
-                onClick={maximizeWithActivation}
-              >
-                {win.max ? <RestoreIcon size={17} /> : <MaximizeIcon size={17} />}
-              </button>
-              <button
-                type="button"
-                className="win-traffic-btn win-traffic-close ui-tip"
-                data-tip="Close"
-                aria-label={t("window.close", { label: windowTitle })}
-                onPointerDown={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                }}
-                onClick={closeWithFocusRestore}
-              >
-                <CloseIcon size={17} />
-              </button>
-            </fieldset>
-          </header>
-          <div
-            ref={bodyRef}
-            className="win-body"
-            data-window-body
-            data-mode={bodyMode}
-            style={bodyStyle}
-          >
-            {/* GEN-STAB-WINDOW-001 — a widget render throw degrades THIS body, not the canvas. */}
-            <WindowBodyBoundary windowType={win.type}>{body}</WindowBodyBoundary>
-          </div>
+              {/* GEN-STAB-WINDOW-001 — a widget render throw degrades THIS body, not the canvas. */}
+              <WindowBodyBoundary windowType={win.type}>{body}</WindowBodyBoundary>
+            </div>
+          </WindowContentZoomProvider>
         </div>
       </div>
       <FrameHelpButton api={api} topic={helpTopic} windowTitle={windowTitle} />

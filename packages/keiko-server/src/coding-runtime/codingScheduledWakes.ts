@@ -66,8 +66,13 @@ export type ScheduledWakeStart =
   | { readonly ok: true; readonly runId: string; readonly mode: CodingWorkbenchMode }
   | { readonly ok: false; readonly refusal: ScheduledWakeRefusal; readonly runId?: string };
 
+/** `session-blocked`: the task's retained session cannot be continued for a wake (#4698 review). */
 export type ScheduledWakeRefusal =
-  "active-run-conflict" | "authority-resolution-failed" | "invalid-intent" | "start-failed";
+  | "active-run-conflict"
+  | "authority-resolution-failed"
+  | "invalid-intent"
+  | "start-failed"
+  | "session-blocked";
 
 /** The orchestrator side the service needs; `codingRuntimeOrchestrator.ts` implements it. */
 export interface ScheduledWakeHost {
@@ -141,6 +146,11 @@ export function codingWakeCapacityBlock(
 
 export interface CodingScheduledWakesOptions {
   readonly store: () => RetainedSessionStore | undefined;
+  /**
+   * The exact OpenCode version this process activated; `undefined` without one. Only entries
+   * retained under it can be due ({@link listRetainedSchedules}), the same rule the checkout uses.
+   */
+  readonly runtimeVersion: string | undefined;
   readonly host: ScheduledWakeHost | ScheduledWakeHosts;
   /** Process-wide task claim, including admission before a run is visible in its Workbench. */
   readonly taskAdmissionPending?: ((taskId: string) => boolean) | undefined;
@@ -211,6 +221,7 @@ const SCHEDULE_WAKE_OPERATION = defineActivityLogOperation({
         "authority-resolution-failed",
         "invalid-intent",
         "start-failed",
+        "session-blocked",
       ],
     },
     missCount: { type: "integer", dataClass: "count", required: false },
@@ -264,7 +275,8 @@ const SCHEDULE_CONTROL_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["human", "missed-wakes"],
+      // `blocked-wake`: the task's retained session cannot be continued for a wake (#4698).
+      values: ["human", "missed-wakes", "blocked-wake"],
     },
     status: {
       type: "string",
@@ -417,7 +429,7 @@ export interface ScheduleControlRecord {
   readonly correlationId: string;
   readonly action: CodingWorkbenchScheduleAction | "list";
   readonly outcome: "changed" | "listed" | "refused" | "failed";
-  readonly initiator: "human" | "missed-wakes";
+  readonly initiator: "human" | "missed-wakes" | "blocked-wake";
   readonly taskId: string;
   readonly scheduleId?: string | undefined;
   readonly status?: CodingWorkbenchScheduleChangedStatus | "deleted" | undefined;
@@ -485,6 +497,7 @@ interface DeferredPause {
   readonly scheduleId: string;
   readonly correlationId: string;
   readonly misses: number;
+  readonly initiator: "missed-wakes" | "blocked-wake";
 }
 
 interface MissState {
@@ -829,7 +842,7 @@ export class CodingScheduledWakes {
    */
   private readTask(store: RetainedSessionStore, taskId: string): RetainedTaskSchedules | undefined {
     try {
-      const listed = listRetainedSchedules(store, taskId);
+      const listed = listRetainedSchedules(store, taskId, this.options.runtimeVersion);
       this.unreadable.delete(taskId);
       return listed;
     } catch (error) {
@@ -985,8 +998,11 @@ export class CodingScheduledWakes {
         refusal: started.refusal,
         ...(started.runId === undefined ? {} : { runId: started.runId }),
       });
-      // A run that took the slot first is no miss: the wake waits for it. Any other refusal is.
-      if (started.refusal !== "active-run-conflict")
+      // A run that took the slot first is no miss: the wake waits for it. A session the wake cannot
+      // continue will not mend by retrying: the schedule is paused for the person at once.
+      if (started.refusal === "session-blocked")
+        this.pauseBlocked(taskId, schedule.id, started.runId);
+      else if (started.refusal !== "active-run-conflict")
         this.recordMiss(taskId, schedule.id, started.runId);
       return;
     }
@@ -1011,7 +1027,7 @@ export class CodingScheduledWakes {
 
   /** An unresolved retention can delay only a later wake of the same task. */
   private settlePending(store: RetainedSessionStore, pending: PendingWake): void {
-    const listed = listRetainedSchedules(store, pending.taskId);
+    const listed = listRetainedSchedules(store, pending.taskId, this.options.runtimeVersion);
     const elapsed = this.now() - pending.startedAtMs;
     // A continuation can replace the entry before this tick. Only the wake's own copy is proof.
     if (listed?.retainedByRunId !== pending.runId) {
@@ -1056,6 +1072,20 @@ export class CodingScheduledWakes {
     });
   }
 
+  private pauseBlocked(taskId: string, scheduleId: string, runId: string | undefined): void {
+    this.misses.set(scheduleStateKey(taskId, scheduleId), {
+      misses: MAX_MISSES,
+      retryAtMs: Number.POSITIVE_INFINITY,
+    });
+    this.autoPause({
+      taskId,
+      scheduleId,
+      correlationId: runId ?? scheduleCorrelationId(scheduleId),
+      misses: 0,
+      initiator: "blocked-wake",
+    });
+  }
+
   private recordMiss(taskId: string, scheduleId: string, runId: string | undefined): void {
     const key = scheduleStateKey(taskId, scheduleId);
     const misses = (this.misses.get(key)?.misses ?? 0) + 1;
@@ -1063,7 +1093,7 @@ export class CodingScheduledWakes {
     if (misses >= MAX_MISSES) {
       // No further wake until the pause is written, or a human resumes or deletes the schedule.
       this.misses.set(key, { misses, retryAtMs: Number.POSITIVE_INFINITY });
-      this.autoPause({ taskId, scheduleId, correlationId, misses });
+      this.autoPause({ taskId, scheduleId, correlationId, misses, initiator: "missed-wakes" });
       return;
     }
     const backoff = Math.min(MISS_BACKOFF_MS * 2 ** (misses - 1), MISS_BACKOFF_MAX_MS);
@@ -1084,7 +1114,7 @@ export class CodingScheduledWakes {
    * pause that cannot be written now is retried at each look until it can.
    */
   private autoPause(deferred: DeferredPause): void {
-    const { taskId, scheduleId, correlationId, misses } = deferred;
+    const { taskId, scheduleId, correlationId, misses, initiator } = deferred;
     const key = scheduleStateKey(taskId, scheduleId);
     let result: ScheduleControlOutcome;
     try {
@@ -1095,7 +1125,7 @@ export class CodingScheduledWakes {
         correlationId,
         action: "pause",
         outcome: "failed",
-        initiator: "missed-wakes",
+        initiator,
         taskId,
         scheduleId,
         reason: "unavailable",
@@ -1113,7 +1143,7 @@ export class CodingScheduledWakes {
       correlationId,
       action: "pause",
       outcome: result.ok ? "changed" : "refused",
-      initiator: "missed-wakes",
+      initiator,
       taskId,
       scheduleId,
       ...(result.ok ? { status: result.status } : { reason: result.reason }),
@@ -1143,7 +1173,14 @@ export class CodingScheduledWakes {
       this.heldElsewhere(taskId)
     )
       return { ok: false, reason: "run-active" };
-    return controlRetainedSchedule(store, taskId, scheduleId, "pause", this.now());
+    return controlRetainedSchedule(
+      store,
+      taskId,
+      scheduleId,
+      "pause",
+      this.now(),
+      this.options.runtimeVersion,
+    );
   }
 
   private applyDeferredPauses(): void {
@@ -1204,7 +1241,8 @@ export class CodingScheduledWakes {
       control,
     );
     const read = live === LIVE_READ_FAILED ? undefined : live;
-    const rows = read ?? listRetainedSchedules(store, taskId)?.schedules ?? [];
+    const rows =
+      read ?? listRetainedSchedules(store, taskId, this.options.runtimeVersion)?.schedules ?? [];
     return {
       rows,
       counts: live === LIVE_READ_FAILED ? undefined : runCountsOf(rows),
@@ -1346,7 +1384,14 @@ export class CodingScheduledWakes {
     if (live && control.blocked() === "undo-window") return { ok: false, reason: "undo-window" };
     if (live || this.taskReserved(taskId) || this.heldElsewhere(taskId))
       return { ok: false, reason: "run-active" };
-    const outcome = controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
+    const outcome = controlRetainedSchedule(
+      store,
+      taskId,
+      scheduleId,
+      action,
+      this.now(),
+      this.options.runtimeVersion,
+    );
     if (outcome.ok) {
       // Clear any background pause as part of the same retained mutation.
       const key = scheduleStateKey(taskId, scheduleId);

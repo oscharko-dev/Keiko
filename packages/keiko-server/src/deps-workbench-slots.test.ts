@@ -10,6 +10,7 @@ import { CodingRunAdmissionWindow } from "./coding-runtime/codingRunAdmissionWin
 import { CodingRuntimeOrchestrator } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import type { CodingRuntimeManager } from "./coding-runtime/codingRuntimeManager.js";
 import type { CodingRuntimeTaskOutcome } from "./coding-runtime/productionCodingRuntimeHost.js";
+import { codingWorkbenchRunStartSelection } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   PARALLEL_SESSION_LIMIT_ENV,
   WORKBENCH_SLOT_HEADER,
@@ -43,6 +44,7 @@ import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
 } from "./coding-runtime/codingRuntimeSnapshotStore.js";
+import type { CodingRuntimeProjectMemoryPort } from "./coding-runtime/codingRuntimeOrchestratorTypes.js";
 import { runtimeWorkspaceBindingFacts } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
 import { updateCodingHistory } from "./coding-runtime/codingHistoryRoutes.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
@@ -216,11 +218,37 @@ async function seedManagedRemovalSelection(deps: UiHandlerDeps, root: string): P
 const RETIRED_LOCAL_RUN = "run-retired-local-checkout";
 const TEST_OPERATOR = "test-operator";
 
+interface RetiredLocalRunOptions {
+  readonly retainHistory?: boolean;
+  readonly retryAdmission?: boolean;
+}
+
+function retainedRetryAdmission(
+  root: string,
+): Pick<
+  CodingRuntimeSnapshot,
+  "requestedMode" | "allowedMode" | "startSelection" | "admittedIdentities"
+> {
+  const request = {
+    requestId: RETIRED_LOCAL_RUN,
+    taskIntent: "Continue the interrupted Local task",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root },
+    mcpServers: [],
+  } as const;
+  return {
+    requestedMode: request.requestedMode,
+    allowedMode: request.requestedMode,
+    startSelection: codingWorkbenchRunStartSelection(request),
+    admittedIdentities: { mcpServers: {} },
+  };
+}
+
 async function seedRetiredLocalRun(
   uiDbPath: string,
   roots: readonly [protectedCheckout: string, unrelatedCheckout: string],
   retainWorkspaceId: boolean,
-  retainHistory = false,
+  options: RetiredLocalRunOptions = {},
 ): Promise<string | undefined> {
   const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" };
   const initial = compose(env, false, uiDbPath);
@@ -229,8 +257,9 @@ async function seedRetiredLocalRun(
     execFileSync("git", ["branch", "topic"], { cwd: root });
     initial.store.createProject(root);
   }
-  const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId);
-  if (retainHistory) seedLegacyRemovalHistory(initial, roots[0]);
+  const admission = options.retryAdmission === true ? retainedRetryAdmission(roots[0]) : {};
+  const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId, admission);
+  if (options.retainHistory === true) seedLegacyRemovalHistory(initial, roots[0]);
   await initial.dispose?.();
   return workspaceId;
 }
@@ -257,6 +286,7 @@ function seedRetiredLocalSnapshot(
   initial: UiHandlerDeps,
   root: string,
   retainWorkspaceId: boolean,
+  admission: Partial<ReturnType<typeof retainedRetryAdmission>>,
 ): string | undefined {
   const view = initial.workbenchSelection?.(4);
   const bound = view?.workspaceLifecycle?.selectLocal?.({
@@ -272,6 +302,7 @@ function seedRetiredLocalSnapshot(
     ...binding,
     taskDigest: createHash("sha256").update(bound.instance.taskId).digest("hex"),
     ...(retainWorkspaceId ? { workspaceId } : {}),
+    ...admission,
   });
   return retainWorkspaceId ? workspaceId : undefined;
 }
@@ -292,7 +323,7 @@ interface RetiredLocalProbe {
 async function restartRetiredLocalRun(
   state: string,
   retainWorkspaceId: boolean,
-  retainHistory: boolean,
+  options: RetiredLocalRunOptions,
   activityLog: UiHandlerDeps["activityLog"],
 ): Promise<{ root: string; unrelated: string; restarted: UiHandlerDeps }> {
   const uiDbPath = join(state, "keiko-ui.db");
@@ -302,7 +333,7 @@ async function restartRetiredLocalRun(
     uiDbPath,
     [root, unrelated],
     retainWorkspaceId,
-    retainHistory,
+    options,
   );
   const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "1" };
   const restarted = compose(env, false, uiDbPath, activityLog);
@@ -354,7 +385,7 @@ async function withRetiredLocalRun(
   const fixture = await restartRetiredLocalRun(
     state,
     retainWorkspaceId,
-    retainHistory,
+    { retainHistory },
     activityLog,
   );
   const browser = createPairedBrowserFixture();
@@ -689,7 +720,7 @@ async function prepareRetainedRetryUndoState(
   const { root, unrelated, restarted } = await restartRetiredLocalRun(
     state,
     true,
-    false,
+    { retryAdmission: true },
     undefined,
   );
   const control = restarted.codingRuntimeOrchestrator;
@@ -737,6 +768,7 @@ async function assertRetainedRetrySuccessor(
   expect(requireResolvedRun(state.restarted, result.snapshot.runId).record?.predecessorRunId).toBe(
     RETIRED_LOCAL_RUN,
   );
+  expect(result.snapshot.startSelection).toEqual(retainedRetryAdmission(state.root).startSelection);
   expect(stop).toHaveBeenCalledWith(state.unrelatedRunId, "succeeded");
 }
 
@@ -774,7 +806,9 @@ interface ExclusiveRetryFixture {
 async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<ExclusiveRetryFixture> {
   const root = join(uiDbPath, "protected");
   const unrelated = join(uiDbPath, "unrelated");
-  await seedRetiredLocalRun(join(uiDbPath, "keiko-ui.db"), [root, unrelated], true);
+  await seedRetiredLocalRun(join(uiDbPath, "keiko-ui.db"), [root, unrelated], true, {
+    retryAdmission: true,
+  });
   const entered = deferred<undefined>();
   const release = deferred<undefined>();
   const restore = pauseFirstRetainedRetry(
@@ -985,6 +1019,23 @@ describe("parallel Coding Workbench slots", () => {
     expect(slot?.workspaceProvisioning).toBe(deps.workspaceProvisioning);
     expect(slot === undefined ? undefined : depsRoot(slot)).toBe(deps);
     expect(slot?.workspaceReconciliation).toBe(deps.workspaceReconciliation);
+  });
+
+  it("gives every Workbench the one project memory port that mid-run recall records into", () => {
+    // A run's "Memories used" list lives in the port. Mid-run recall writes into the one port it
+    // was given, so a port per Workbench lost the recalls of every run outside the last one built.
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    const graphs = [deps, deps.workbenchSelection?.(1), deps.workbenchSelection?.(2)].flatMap(
+      (graph) => (graph === undefined ? [] : [graph]),
+    );
+    const ports = graphs.map(
+      (graph) =>
+        (graph.codingRuntimeOrchestrator as unknown as { deps: { projectMemory?: object } }).deps
+          .projectMemory,
+    );
+    expect(graphs).toHaveLength(3);
+    expect(ports[0]).toBeDefined();
+    expect(new Set(ports).size).toBe(1);
   });
 
   it("bounds the live activity streams of all Workbenches together, not per Workbench", () => {
@@ -1402,6 +1453,50 @@ describe("parallel Coding Workbench slots", () => {
     } finally {
       listCommands.mockRestore();
       stop.mockRestore();
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  // The shared run-memory ledger reaches a retained run through the run resolver, lists only that
+  // run, and forgets the run once it leaves the run ledger.
+  it("lists a retained run's memories from the shared ledger and forgets them with the run", async () => {
+    const directory = tmp("keiko-retained-run-memories-");
+    const uiDbPath = join(directory, "keiko-ui.db");
+    const runId = "run-retained-memories";
+    await seedInterruptedWorkbench(uiDbPath, runId);
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "2" }, false, uiDbPath);
+    try {
+      const orchestratorDeps = (
+        deps.codingRuntimeOrchestrator as unknown as {
+          deps: {
+            projectMemory?: CodingRuntimeProjectMemoryPort;
+            snapshots: { delete: (runId: string) => void };
+          };
+        }
+      ).deps;
+      const port = orchestratorDeps.projectMemory;
+      if (port === undefined) throw new Error("Missing project memory port");
+      const used = {
+        memories: [{ memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "start" as const }],
+        partial: false,
+        unavailable: false,
+      };
+      const listed = vi.spyOn(port, "memoriesUsedInRun").mockReturnValue(used);
+      const forgotten = vi.spyOn(port, "runForgotten");
+      const resolved = requireResolvedRun(deps, runId);
+      expect(resolved.orchestrator).toBeUndefined();
+      expect(await resolved.host.operations.memoriesUsed(runId)).toEqual(used);
+      expect(await resolved.host.operations.memoriesUsed("run-other")).toEqual({
+        memories: [],
+        partial: false,
+        unavailable: false,
+      });
+      expect(listed.mock.calls).toEqual([[runId]]);
+      // The run ledger the orchestrator writes is the tracked one: leaving it forgets the run.
+      orchestratorDeps.snapshots.delete(runId);
+      expect(forgotten).toHaveBeenCalledWith(runId);
+    } finally {
       await disposeComposedWorkbenches();
       rmSync(directory, { recursive: true, force: true });
     }

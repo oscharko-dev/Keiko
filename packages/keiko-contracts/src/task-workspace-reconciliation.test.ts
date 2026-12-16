@@ -783,8 +783,8 @@ describe("content-free validators", () => {
 });
 
 describe("enumerations", () => {
-  it("exposes the 8 reconciliation statuses and guards them", () => {
-    expect(WORKSPACE_RECONCILIATION_STATUSES).toHaveLength(8);
+  it("exposes the 9 reconciliation statuses and guards them", () => {
+    expect(WORKSPACE_RECONCILIATION_STATUSES).toHaveLength(9);
     for (const status of WORKSPACE_RECONCILIATION_STATUSES) {
       expect(isWorkspaceReconciliationStatus(status)).toBe(true);
     }

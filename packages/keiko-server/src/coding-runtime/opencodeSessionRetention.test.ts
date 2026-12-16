@@ -35,6 +35,7 @@ import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import {
   auditDatabase,
   createRetainedSessionStore,
+  RETAINED_MEMORY_PROVENANCE_MAX,
   RETAINED_SESSION_LIMITS,
   type RetainedSessionLimits,
   retainedSessionKey,
@@ -234,6 +235,12 @@ function entryDirectory(f: Fixture, taskId = "task-1"): string {
   return join(f.storeRoot, retainedSessionKey(taskId));
 }
 
+function sha256Text(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+const USE = { memoryId: "mem-1", bodySha256: "a".repeat(64) };
+
 function sha256(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
@@ -375,6 +382,7 @@ describe("retaining a settled run's session state", () => {
     ["a background job", { rows: { job: 1 } }, "schema-unknown", "job-rows"],
     ["a stored blob", { rows: { blob: 1 } }, "schema-unknown", "blob-rows"],
     ["a blob reference", { rows: { blob_ref: 1 } }, "schema-unknown", "blob-rows"],
+    ["a client sync row", { rows: { space: 1 } }, "schema-unknown", "space-rows"],
     ["another workspace directory", { session: { directory: "/elsewhere" } }, "session-mismatch"],
     ["another runtime version", { session: { version: "2.1.4" } }, "session-mismatch"],
     ["a child session", { session: { parent_id: "ses_parent" } }, "session-mismatch"],
@@ -481,6 +489,69 @@ describe("retaining a settled run's session state", () => {
     // A `schema-unknown` refusal names the audit check that failed (#3904), never content.
     expect(result).toEqual({ ok: false, reason, ...(check === undefined ? {} : { check }) });
     expect(entryNames(f)).toEqual([]);
+  });
+
+  // OpenCode 2.5.1 writes its sync epoch into every database at start and creates it again when
+  // it finds none: process state the copy drops, while any other sync row still refuses it.
+  it("drops the runtime's sync epoch from the copy and refuses every other sync row", () => {
+    const epochRow =
+      "INSERT INTO space (space, key, value, revision) VALUES ('', 'epoch', 'e-1', 0);";
+    const f = fixture({ alter: epochRow });
+    expect(retain(f)).toMatchObject({ ok: true, messageCount: 3 });
+    const copy = new DatabaseSync(join(entryDirectory(f), "opencode.db"), { readOnly: true });
+    try {
+      expect(copy.prepare("SELECT COUNT(*) AS n FROM space").get()).toEqual({ n: 0 });
+    } finally {
+      copy.close();
+    }
+    for (const row of [
+      "INSERT INTO space (space, key, value, revision) VALUES ('', 'floor:ui', '3', 0);",
+      "INSERT INTO space (space, key, value, revision) VALUES ('ui', 'epoch', 'x', 1);",
+    ]) {
+      expect(retain(fixture({ alter: `${epochRow} ${row}` }))).toMatchObject({
+        ok: false,
+        reason: "schema-unknown",
+        check: "space-rows",
+      });
+    }
+  });
+
+  // Lab finding on #4698: OpenCode 2.5.1 caches each MCP server's tool list in `kv` under
+  // `mcp/tools/<digest>`, so every run that used an MCP server was refused. The pinned version
+  // declares that cache re-derivable; any undeclared `kv` row still refuses the copy.
+  it("drops the declared MCP tool cache from the copy and refuses every undeclared kv row", () => {
+    const kv = (key: string): string =>
+      `INSERT INTO kv (key, value, time_created, time_updated) VALUES ('${key}', '{}', 1, 1);`;
+    const cache = `${kv(`mcp/tools/${"a".repeat(64)}`)} ${kv("mcp/tools/b")} ${kv("automation:leader")}`;
+    const f = fixture({ alter: cache });
+    expect(retain(f)).toMatchObject({ ok: true, messageCount: 3 });
+    const copy = new DatabaseSync(join(entryDirectory(f), "opencode.db"), { readOnly: true });
+    try {
+      expect(copy.prepare("SELECT COUNT(*) AS n FROM kv").get()).toEqual({ n: 0 });
+    } finally {
+      copy.close();
+    }
+    // A prefix is literal: neither a look-alike nor a LIKE pattern passes.
+    for (const key of ["mcp/toolsX", "mcp_tools/a", "other/mcp/tools/a", "mcp/resources/a"]) {
+      expect(retain(fixture({ alter: `${cache} ${kv(key)}` }))).toMatchObject({
+        ok: false,
+        reason: "schema-unknown",
+        check: "kv-rows",
+      });
+    }
+  });
+
+  // #4698 review: the dropped cache may carry connector instructions, tool descriptions and skills;
+  // none of their bytes may survive on a free page of the published copy.
+  it("leaves no byte of the dropped MCP tool cache in the published copy", () => {
+    const marker = "connector-instruction-residue-4698";
+    const value = JSON.stringify({ description: marker.repeat(200) });
+    const f = fixture({
+      alter: `INSERT INTO kv (key, value, time_created, time_updated) VALUES ('mcp/tools/${"c".repeat(64)}', '${value}', 1, 1);`,
+    });
+    expect(readFileSync(f.source).includes(marker)).toBe(true);
+    expect(retain(f)).toMatchObject({ ok: true });
+    expect(readFileSync(join(entryDirectory(f), "opencode.db")).includes(marker)).toBe(false);
   });
 
   // #4546: a turn that ran subagents leaves their sessions under the run's session. The task keeps
@@ -897,6 +968,96 @@ describe("checking a retained entry out for a resuming run", () => {
     expect(checkout(f).result).toMatchObject({ ok: false, reason: "integrity-failed" });
   });
 
+  it("hands back the memory text a session holds, at the bound and with the longest ids", () => {
+    const f = fixture();
+    const memories = Array.from({ length: RETAINED_MEMORY_PROVENANCE_MAX }, (_, index) => ({
+      memoryId: `${String(index).padStart(4, "0")}${"m".repeat(252)}`,
+      bodySha256: sha256Text(String(index)),
+    }));
+    const provenance = { memories, complete: true };
+    f.store.retain({
+      binding: binding(),
+      sessionId: SESSION_ID,
+      directory: WORKSPACE,
+      sourceDatabase: f.source,
+      memoryProvenance: provenance,
+    });
+
+    expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
+  });
+
+  it("keeps a memory the session only possibly holds marked as possible", () => {
+    const f = fixture();
+    const provenance = {
+      memories: [USE, { ...USE, memoryId: "m-2", possible: true as const }],
+      complete: true,
+    };
+    f.store.retain({
+      binding: binding(),
+      sessionId: SESSION_ID,
+      directory: WORKSPACE,
+      sourceDatabase: f.source,
+      memoryProvenance: provenance,
+    });
+
+    expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
+  });
+
+  it("keeps an earlier value the session holds marked by its role", () => {
+    const f = fixture();
+    const provenance = {
+      memories: [
+        USE,
+        { ...USE, memoryId: "m-old", role: "earlier" as const },
+        { ...USE, memoryId: "m-old-2", role: "earlier" as const, possible: true as const },
+      ],
+      complete: true,
+    };
+    f.store.retain({
+      binding: binding(),
+      sessionId: SESSION_ID,
+      directory: WORKSPACE,
+      sourceDatabase: f.source,
+      memoryProvenance: provenance,
+    });
+
+    expect(checkout(f).result).toMatchObject({ ok: true, memoryProvenance: provenance });
+  });
+
+  it.each([
+    ["a memory marked not possible", { memories: [{ ...USE, possible: false }], complete: true }],
+    ["a memory with an unknown role", { memories: [{ ...USE, role: "head" }], complete: true }],
+    [
+      "a possible memory with an extra key",
+      { memories: [{ ...USE, possible: true, body: "text" }], complete: true },
+    ],
+    ["an extra key", { memories: [], complete: true, extra: 1 }],
+    ["a non-boolean completeness", { memories: [], complete: "yes" }],
+    ["a memory with an extra key", { memories: [{ ...USE, body: "text" }], complete: true }],
+    ["a memory without a digest", { memories: [{ memoryId: "m" }], complete: true }],
+    ["a memory with a short digest", { memories: [{ ...USE, bodySha256: "ab" }], complete: true }],
+    ["an empty memory id", { memories: [{ ...USE, memoryId: "" }], complete: true }],
+    [
+      "a memory id past its bound",
+      { memories: [{ ...USE, memoryId: "m".repeat(257) }], complete: true },
+    ],
+    [
+      "more memories than the bound",
+      {
+        memories: Array.from({ length: RETAINED_MEMORY_PROVENANCE_MAX + 1 }, () => USE),
+        complete: true,
+      },
+    ],
+  ])("refuses a manifest whose memory provenance has %s", (_name, memoryProvenance) => {
+    const f = fixture();
+    retain(f);
+    const manifestPath = join(entryDirectory(f), "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, memoryProvenance }));
+
+    expect(checkout(f).result).toMatchObject({ ok: false, reason: "integrity-failed" });
+  });
+
   it("refuses a manifest with an extra field next to the valid ones", () => {
     const f = fixture();
     retain(f);
@@ -910,7 +1071,12 @@ describe("checking a retained entry out for a resuming run", () => {
   it("refuses a manifest larger than the bound and a database that is not a file", () => {
     const f = fixture();
     retain(f);
-    writeFileSync(join(entryDirectory(f), "manifest.json"), " ".repeat(5_000));
+    // Valid JSON padded past the bound: only the bound can refuse it.
+    const manifestPath = join(entryDirectory(f), "manifest.json");
+    writeFileSync(
+      manifestPath,
+      `${readFileSync(manifestPath, "utf8")}${" ".repeat(RETAINED_SESSION_LIMITS.maxManifestBytes)}`,
+    );
     expect(checkout(f).result).toMatchObject({ reason: "integrity-failed" });
 
     retain(f);

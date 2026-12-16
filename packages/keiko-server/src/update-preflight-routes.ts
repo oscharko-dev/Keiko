@@ -56,11 +56,12 @@ async function updateAvailableReport(
   targetVersion: string,
   registry: Awaited<ReturnType<typeof fetchRegistryLatestVersion>>,
   options: UpdatePreflightRuntimeOptions,
+  correlationId: string | undefined,
 ): Promise<UpdatePreflightReport> {
   const catalog =
     validateBundledCatalog(options.bundledCatalog) ?? readBundledCatalogFromDisk(deps.diagnostics);
   const impactResolution = impactFromCatalog(catalog, currentVersion, targetVersion);
-  const github = await fetchGitHubRelease(deps, targetVersion);
+  const github = await fetchGitHubRelease(deps, targetVersion, correlationId);
   const fallbackRelease = fallbackReleaseFromImpact(targetVersion, impactResolution.impact);
   return updateAvailableReportFromOutcomes(
     base,
@@ -215,7 +216,7 @@ async function checkedRegistry(
   correlationId: string | undefined,
 ): Promise<RegistryOutcome> {
   const startedAt = performance.now();
-  const registry = await fetchRegistryLatestVersion(deps, currentVersion);
+  const registry = await fetchRegistryLatestVersion(deps, currentVersion, correlationId);
   const updateAvailable =
     registry.latestVersion !== undefined &&
     compareSemver(registry.latestVersion, currentVersion) > 0;
@@ -243,7 +244,7 @@ async function packageManagerPreflightReport(
   const versionComparison = compareSemver(registry.latestVersion, currentVersion);
   if (versionComparison <= 0) {
     const reportedVersion = versionComparison < 0 ? currentVersion : registry.latestVersion;
-    const github = await fetchGitHubRelease(deps, reportedVersion);
+    const github = await fetchGitHubRelease(deps, reportedVersion, correlationId);
     return currentVersionReport(base, reportedVersion, registry, github);
   }
   return updateAvailableReport(
@@ -253,6 +254,7 @@ async function packageManagerPreflightReport(
     registry.latestVersion,
     registry,
     options,
+    correlationId,
   );
 }
 

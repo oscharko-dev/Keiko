@@ -1,3 +1,6 @@
+import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
+import type { CodingRunPauseEnter } from "./codingRunPauseHold.js";
+import type { CodingRunLivenessWatch } from "./codingRunLiveness.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
@@ -129,6 +132,12 @@ export interface CodingRuntimeHost {
         ) => unknown;
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
+        /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+        readonly enterPause?: CodingRunPauseEnter | undefined;
+        /** The same gate by run id, for the MCP relay's run-bound binding (#4698 review). */
+        readonly enterRunPause?: McpRelayPauseEntry | undefined;
+        /** Whether a run's authority still stands behind its relayed work (#4698 review). */
+        readonly watchRun?: CodingRunLivenessWatch | undefined;
         readonly unavailableOptionalTools?:
           ((runId: string) => ReadonlySet<OpenCodeOptionalToolName> | undefined) | undefined;
       }
@@ -201,6 +210,8 @@ export interface CodingRuntimeToolFacadeBridge {
     readonly headers: Headers;
     readonly body: string;
     readonly signal?: AbortSignal;
+    /** How long the run's pause held this call at the route (#4698 review). */
+    readonly heldMs?: number;
   }): Promise<{
     readonly status: number;
     readonly body: string;
@@ -367,6 +378,7 @@ function scheduledWakesField(
   if (input.runtimeHost === undefined || store === undefined) return {};
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => store,
+    runtimeVersion: input.runtimeVersion?.opencode,
     host: wakeHostBesideOtherWorkbenches(orchestrator.scheduledWakeHost(), input),
     activityLog: input.activityLog,
   });

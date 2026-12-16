@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/api";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
+import { jiraFailureCode } from "./jiraFailureText";
 
 type DecisionView = { readonly state: string; readonly expiresAt: number };
 interface DecisionState<T> {
@@ -11,6 +12,8 @@ interface DecisionState<T> {
   readonly resolved?: T;
   readonly busy: boolean;
   readonly failed: boolean;
+  /** The closed code of the failed request, when it came with one (#4355). */
+  readonly failureCode?: string | undefined;
   readonly uncertain: boolean;
 }
 interface RequestOwner {
@@ -59,7 +62,13 @@ async function performDecision<T>(input: {
       errorEvidence: clientErrorEvidence(error),
     });
     if (owner.active)
-      report({ key, busy: false, failed: true, uncertain: input.blockAfterFailure });
+      report({
+        key,
+        busy: false,
+        failed: true,
+        failureCode: jiraFailureCode(error),
+        uncertain: input.blockAfterFailure,
+      });
   } finally {
     owner.busy = false;
   }
@@ -112,6 +121,7 @@ export function useJiraDecision<T extends DecisionView>(input: {
   settled: T;
   busy: boolean;
   failed: boolean;
+  failureCode: string | undefined;
   uncertain: boolean;
   verified: boolean;
   submit: (decision: "approve" | "reject") => Promise<void>;
@@ -140,6 +150,7 @@ export function useJiraDecision<T extends DecisionView>(input: {
     settled: current,
     busy: local.busy,
     failed: local.failed,
+    failureCode: local.failureCode,
     uncertain: local.uncertain,
     submit: async (decision): Promise<void> => {
       if (verified && view.state === "pending" && !local.uncertain)

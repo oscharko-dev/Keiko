@@ -37,6 +37,21 @@ export interface PendingLearningMessage {
   readonly learningSuppressed?: true;
 }
 
+/** How a message waits: for learning, for a person's named erasure, or both. */
+export interface MemoryLearningUse {
+  /** The message may be learned. False keeps it out of learning (memory off, invalid, opted out). */
+  readonly learning: boolean;
+  /** The person's Forget statement, which a pass applies whatever the switch said (#4698). */
+  readonly erasure: boolean;
+}
+
+/** A pending Forget statement after a position, in Chat order. */
+export interface PendingLearningErasure {
+  readonly id: string;
+  readonly content: string;
+  readonly position: MemoryLearningPosition;
+}
+
 export interface PendingLearningChat {
   readonly chatId: string;
   readonly firstPendingTimestamp: number;
@@ -50,8 +65,24 @@ export interface PreviousUserStatement {
 }
 
 export interface ChatMemoryLearningStore {
-  /** Records that memory was on for this message. Returns false for no such message. */
-  readonly markMessage: (messageId: string, mark: MemoryLearningMark) => boolean;
+  /**
+   * Records that memory was on for this message, or that it is a named erasure the pass applies.
+   * A message once kept out of learning, or once an erasure, stays so. False for no such message.
+   */
+  readonly markMessage: (
+    messageId: string,
+    mark: MemoryLearningMark,
+    use?: MemoryLearningUse,
+  ) => boolean;
+  /**
+   * The pending erasures written after this position, in Chat order. Returns at most `limit` rows;
+   * a caller that receives `limit` rows cannot tell that none follow.
+   */
+  readonly listPendingErasures: (
+    chatId: string,
+    after: MemoryLearningPosition,
+    limit: number,
+  ) => readonly PendingLearningErasure[];
   readonly suppressPendingLearning: () => void;
   readonly readPosition: (chatId: string) => MemoryLearningPosition | undefined;
   readonly listPending: (chatId: string, limit: number) => readonly PendingLearningMessage[];
@@ -87,7 +118,16 @@ interface PendingRow {
 }
 
 const SQL_MARK = `UPDATE chat_messages SET memory_learning = ?, memory_learning_mode = ?,
-  memory_learning_source = COALESCE(memory_learning_source, ?) WHERE id = ?`;
+  memory_learning_source = COALESCE(memory_learning_source, ?),
+  memory_learning_suppressed = MAX(memory_learning_suppressed, ?),
+  memory_learning_erasure = MAX(memory_learning_erasure, ?) WHERE id = ?`;
+// Only rows after the given position are pending for a turn at that position. Every such row is
+// after the Chat's learned position too, because the turn itself is still pending.
+const SQL_LIST_PENDING_ERASURES = `SELECT id, content, timestamp, rowid AS position_rowid
+FROM chat_messages
+WHERE chat_id = ?1 AND role = 'user' AND memory_learning_erasure = 1
+  AND (timestamp, rowid) > (?2, ?3)
+ORDER BY timestamp, rowid LIMIT ?4`;
 const SQL_SUPPRESS_PENDING = `
 UPDATE chat_messages AS m SET memory_learning_suppressed = 1
 WHERE m.memory_learning IS NOT NULL AND m.role = 'user' AND m.memory_learning_suppressed = 0
@@ -237,6 +277,26 @@ function pendingMessage(row: PendingRow): PendingLearningMessage {
   };
 }
 
+function listPendingErasures(
+  statement: StatementSync,
+  chatId: string,
+  after: MemoryLearningPosition,
+  limit: number,
+): readonly PendingLearningErasure[] {
+  assertLimit(limit);
+  const rows = statement.all(chatId, after.timestamp, after.rowid, limit) as unknown as {
+    readonly id: string;
+    readonly content: string;
+    readonly timestamp: number;
+    readonly position_rowid: number;
+  }[];
+  return rows.map((row) => ({
+    id: row.id,
+    content: row.content,
+    position: { timestamp: row.timestamp, rowid: row.position_rowid },
+  }));
+}
+
 function readPosition(db: DatabaseSync, chatId: string): MemoryLearningPosition | undefined {
   const row = db.prepare(SQL_READ_POSITION).get(chatId) as
     { readonly learned_timestamp: number; readonly learned_rowid: number } | undefined;
@@ -272,25 +332,41 @@ function readPreviousStatement(
   return newest?.content === currentContent ? rows[1] : newest;
 }
 
+const ORDINARY_MARK: MemoryLearningUse = { learning: true, erasure: false };
+
 function markLearningSource(
   db: DatabaseSync,
   messageId: string,
   mark: MemoryLearningMark,
+  use: MemoryLearningUse = ORDINARY_MARK,
 ): boolean {
   const result = db
     .prepare(SQL_MARK)
-    .run(mark.surface, mark.mode ?? null, mark.sourceSurface ?? null, messageId);
+    .run(
+      mark.surface,
+      mark.mode ?? null,
+      mark.sourceSurface ?? null,
+      use.learning ? 0 : 1,
+      use.erasure ? 1 : 0,
+      messageId,
+    );
   return Number(result.changes) > 0;
+}
+
+function lazyStatement(db: DatabaseSync, sql: string): () => StatementSync {
+  let statement: StatementSync | undefined;
+  return () => (statement ??= db.prepare(sql));
 }
 
 export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearningStore {
   let pendingPage: StatementSync | undefined;
-  let pendingMarkedUser: StatementSync | undefined;
+  const pendingMarkedUser = lazyStatement(db, SQL_HAS_PENDING_MARKED_USER);
   let previousUser: StatementSync | undefined;
   let lastUserMessages: StatementSync | undefined;
   let pendingChats: StatementSync | undefined;
   let pendingChatSeeks: StatementSync | undefined;
   let pendingChatKeys: StatementSync | undefined;
+  const pendingErasures = lazyStatement(db, SQL_LIST_PENDING_ERASURES);
   const pendingChatsStatement = (): StatementSync => {
     pendingChatKeys ??= db.prepare(SQL_PENDING_CHAT_KEY_COUNT);
     const { chat_count: count } = pendingChatKeys.get() as { readonly chat_count: number };
@@ -302,7 +378,9 @@ export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearn
     return pendingChats;
   };
   return {
-    markMessage: (messageId, mark) => markLearningSource(db, messageId, mark),
+    markMessage: (messageId, mark, use) => markLearningSource(db, messageId, mark, use),
+    listPendingErasures: (chatId, after, limit): readonly PendingLearningErasure[] =>
+      listPendingErasures(pendingErasures(), chatId, after, limit),
     suppressPendingLearning: suppressPendingLearning.bind(undefined, db),
     readPosition: (chatId) => readPosition(db, chatId),
     listPending: (chatId, limit): readonly PendingLearningMessage[] => {
@@ -310,11 +388,8 @@ export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearn
       pendingPage ??= db.prepare(SQL_LIST_PENDING);
       return (pendingPage.all(chatId, limit) as unknown as PendingRow[]).map(pendingMessage);
     },
-    hasPendingMarkedUser: (chatId): boolean => {
-      pendingMarkedUser ??= db.prepare(SQL_HAS_PENDING_MARKED_USER);
-      const row = pendingMarkedUser.get(chatId) as { readonly pending: number };
-      return row.pending === 1;
-    },
+    hasPendingMarkedUser: (chatId): boolean =>
+      (pendingMarkedUser().get(chatId) as { readonly pending: number }).pending === 1,
     readPreviousUserText: (chatId, messageId): string | undefined => {
       previousUser ??= db.prepare(SQL_READ_PREVIOUS_USER_TEXT);
       const row = previousUser.get(chatId, messageId) as

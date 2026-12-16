@@ -66,13 +66,16 @@ export function renderConversationDocumentContextBlock(
   doc: ConversationDocumentContextWire,
 ): string {
   const truncatedFlag = doc.truncated ? "yes" : "no";
-  const header = `- [${doc.displayName}] (truncated: ${truncatedFlag}) ${String(doc.extractedBytes)} bytes`;
+  // A document never carries Keiko's memory or profile fences: only Keiko opens them (#4698).
+  const name = escapeConversationMemoryFenceMarkers(doc.displayName);
+  const header = `- [${name}] (truncated: ${truncatedFlag}) ${String(doc.extractedBytes)} bytes`;
   const marker =
     doc.truncated && doc.truncationMarker !== undefined ? `\n${doc.truncationMarker}` : "";
-  return `${header}\n${doc.text}${marker}\n${CONVERSATION_DOCUMENT_SEPARATOR}`;
+  const text = escapeConversationMemoryFenceMarkers(doc.text);
+  return `${header}\n${text}${marker}\n${CONVERSATION_DOCUMENT_SEPARATOR}`;
 }
 
-function escapeConversationMemoryFenceMarkers(value: string): string {
+export function escapeConversationMemoryFenceMarkers(value: string): string {
   return value
     .replaceAll(CONVERSATION_MEMORY_FENCE_START, "[escaped memory-context start marker]")
     .replaceAll(CONVERSATION_MEMORY_FENCE_END, "[escaped memory-context end marker]")
@@ -80,15 +83,18 @@ function escapeConversationMemoryFenceMarkers(value: string): string {
     .replaceAll(CONVERSATION_PROFILE_FENCE_END, "[escaped person-profile end marker]");
 }
 
+/** One profile fact as its line in the profile block, or undefined when it renders empty. */
+export function standingProfileLine(fact: string): string | undefined {
+  const text = escapeConversationMemoryFenceMarkers(fact.replace(/\s+/gu, " ").trim());
+  return text.length === 0 ? undefined : `- ${text}`;
+}
+
 /**
  * Renders the standing profile as one fenced block, one fact per line, or undefined when empty.
  * A fact cannot open a new line or close the fence, so it stays data however it is phrased.
  */
 export function renderStandingProfileBlock(facts: readonly string[]): string | undefined {
-  const lines = facts
-    .map((fact) => escapeConversationMemoryFenceMarkers(fact.replace(/\s+/gu, " ").trim()))
-    .filter((fact) => fact.length > 0)
-    .map((fact) => `- ${fact}`);
+  const lines = facts.map((fact) => standingProfileLine(fact)).filter((line) => line !== undefined);
   if (lines.length === 0) return undefined;
   return [
     CONVERSATION_PROFILE_BLOCK_HEADER,
@@ -108,13 +114,16 @@ export function renderConversationMemoryContextBlock(memoryContextText: string):
 }
 
 // Composes the user-message body: the labeled user block followed by the optional memory and
-// document-context blocks, in their fixed order. Returns the bare draft when neither memory nor
-// document context is present (the legacy single-string form).
+// document-context blocks, in their fixed order. Returns the bare draft (fence markers escaped) when
+// neither memory nor document context is present (the legacy single-string form).
 function composeUserMessageBody(
-  draft: string,
+  personDraft: string,
   documentContext: readonly ConversationDocumentContextWire[],
   memoryContextText?: string,
 ): string {
+  // The person's words never open or close Keiko's memory or profile fences: every fence in a
+  // composed message is Keiko's own, so a send boundary rewrites only Keiko's blocks (#4698).
+  const draft = escapeConversationMemoryFenceMarkers(personDraft);
   if (
     documentContext.length === 0 &&
     (memoryContextText === undefined || memoryContextText.length === 0)

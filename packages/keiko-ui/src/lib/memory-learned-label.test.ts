@@ -32,12 +32,12 @@ describe("learnedLabel", () => {
     for (const sourceSurface of Object.keys(SOURCE_LABELS) as (keyof typeof SOURCE_LABELS)[]) {
       const source = { capturedAt: CAPTURED_AT, sourceSurface };
       const [english, german] = SOURCE_LABELS[sourceSurface];
-      expect(learnedLabel(source, t, "Planning").split(" · ")).toMatchObject([
+      expect(learnedLabel(source, t, "en", "Planning").split(" · ")).toMatchObject([
         english,
         "Planning",
         expect.any(String),
       ]);
-      expect(learnedLabel(source, tDe, "Planning").split(" · ")).toMatchObject([
+      expect(learnedLabel(source, tDe, "de", "Planning").split(" · ")).toMatchObject([
         german,
         "Planning",
         expect.any(String),
@@ -49,6 +49,7 @@ describe("learnedLabel", () => {
     const label = learnedLabel(
       { capturedAt: CAPTURED_AT, sourceConversationId: "c-1" as ConversationId },
       t,
+      "en",
     );
     expect(label).toMatch(/^Learned in a chat on /);
     expect(label).not.toContain("c-1");
@@ -56,10 +57,10 @@ describe("learnedLabel", () => {
 
   it("keeps the recorded surface when its chat was deleted, and identifies missing legacy provenance", () => {
     const date = { capturedAt: CAPTURED_AT };
-    expect(learnedLabel({ ...date, sourceSurface: "voice" }, t)).toMatch(/^Voice · /u);
-    expect(learnedLabel(date, t)).toContain("Source not recorded");
-    expect(learnedLabel(date, t, "Planning")).toMatch(/^Source not recorded · Planning · /u);
-    expect(learnedLabel({ ...date, sourceSurface: "hybrid" }, t, "Planning")).toMatch(
+    expect(learnedLabel({ ...date, sourceSurface: "voice" }, t, "en")).toMatch(/^Voice · /u);
+    expect(learnedLabel(date, t, "en")).toContain("Source not recorded");
+    expect(learnedLabel(date, t, "en", "Planning")).toMatch(/^Source not recorded · Planning · /u);
+    expect(learnedLabel({ ...date, sourceSurface: "hybrid" }, t, "en", "Planning")).toMatch(
       /^Combined sources · Planning · /u,
     );
   });
@@ -68,17 +69,31 @@ describe("learnedLabel", () => {
     const label = learnedLabel(
       { capturedAt: CAPTURED_AT, sourceWorkflowRunId: "w-1" as WorkflowRunId },
       t,
+      "en",
     );
     expect(label).toMatch(/^Learned in a workflow run on /);
     expect(label).not.toContain("w-1");
   });
 
   it("keeps the capture date when the historical origin is unknown", () => {
-    expect(learnedLabel({ capturedAt: CAPTURED_AT }, t)).toMatch(/^Learned on /);
+    expect(learnedLabel({ capturedAt: CAPTURED_AT }, t, "en")).toMatch(/^Learned on /);
   });
 
   it("does not show an invalid date", () => {
-    expect(learnedLabel({ capturedAt: Number.NaN }, t)).toBe("Learned some time ago");
+    expect(learnedLabel({ capturedAt: Number.NaN }, t, "en")).toBe("Learned some time ago");
+  });
+
+  // The browser of this test speaks English; the date follows the language chosen in Keiko (#4698).
+  it("writes the date in the UI language, not in the browser's", async () => {
+    await loadOptionalWidgetMessages("de");
+    // Local noon is 3 March in every time zone.
+    const localNoon = new Date(2026, 2, 3, 12).getTime();
+    const browserMonth = new Date(localNoon).toLocaleDateString(undefined, { month: "long" });
+    expect(browserMonth).toBe("March");
+    const german = learnedLabel({ capturedAt: localNoon }, tDe, "de");
+    expect(german).toMatch(/^Gelernt am 3\. März 2026 · /u);
+    expect(german).not.toContain("Mar ");
+    expect(learnedLabel({ capturedAt: localNoon }, t, "en")).toMatch(/^Learned on Mar 3, 2026 · /u);
   });
 
   it("is available in German with the informal tone", async () => {
@@ -86,6 +101,7 @@ describe("learnedLabel", () => {
     const label = learnedLabel(
       { capturedAt: CAPTURED_AT, sourceConversationId: "c-1" as ConversationId },
       tDe,
+      "de",
     );
     expect(label).toMatch(/^Im Chat gelernt am /);
     expect(label).not.toMatch(/\{date\}/);

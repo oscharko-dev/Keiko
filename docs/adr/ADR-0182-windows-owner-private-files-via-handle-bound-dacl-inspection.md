@@ -91,6 +91,29 @@ state directory, inheritably, at launch, and a protected child does not inherit 
 run on Windows then ended before its first turn (`runtime-reap-unproven` after an unexpected
 exit). A hand-over that fails refuses the prepare.
 
+Verified Windows helper copies are staged in a fresh namespaced directory directly under the OS
+account's profile, without relying on the ACLs of `AppData\Local` or ambient temporary storage.
+Keiko attests the local allocation root and its ancestors, gives a fresh empty directory a
+protected inheritable DACL, and attests the opened single-link executable before returning its
+path for launch. An existing ancestor may allow traversal and creation of a sibling directory.
+Foreign delete-child, delete, ownership, DACL, and other mutation rights refuse the copy. The
+Windows servicing SID is trusted only for those existing ancestors. The profile may allow foreign
+read and traversal, but its effective and inheritable ACLs must deny foreign mutation. An
+inherit-only `CREATOR OWNER` entry resolves to the account that creates the lease. Keiko never
+rewrites the profile ACL. The staging directory and copy retain the strict owner-private policy.
+An ACL failure leaves no executable to
+launch, and Windows does not fall back to the process's temporary directory. The managed Coding
+relay adds its existing per-tree read and execute grant only to the exact fresh directory holding
+its startup image. The installed supervisor directory does not receive a grant for this image.
+
+Live MCP connections and Coding starts prepare these copies asynchronously under the attempt's
+existing deadline. Editor verification runs the same asynchronous custody checks under its
+command's cancellation signal and revalidates the workspace and its grants before launch. The
+server can process unrelated requests and cancellation while the Windows checks run. Keiko
+rechecks cancellation before starting the process. A Coding start also rechecks its admission
+and original deadline before spawn, then uses the remaining time for the startup handshake.
+An unused copy is removed through its acquired directory identity.
+
 ### D5 — The secret vault's key file and directory are attested, under a confidentiality policy
 
 Amended 2026-11-13 (#4358, epic #4351). On POSIX the secret vault's directory is `0o700` and its key

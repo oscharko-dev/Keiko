@@ -69,7 +69,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import type { ChatMessage } from "./store/index.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
-import { protectMemoryPromptRequest } from "./memory-turn-enablement.js";
+import { memoryAsDelivered, protectMemoryPromptRequest } from "./memory-turn-enablement.js";
 import type {
   ConversationMemoryResultWire,
   DesktopChatSendResponse,
@@ -489,7 +489,7 @@ async function streamAndPersist(
   const payload = await persistStreamedTurn(
     deps,
     prepared,
-    assembly.memory,
+    memoryAsDelivered(deps, assembly.memory),
     turn,
     userMessage,
     controller.signal,

@@ -152,7 +152,38 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
 - The V95 upgrade keeps run and selection rows. The migration recovers a legacy workspace id only
   when it matches the run's persisted binding digest. An unresolved historical binding cannot
   authorize a start. V97 adds closed resource failure codes while keeping the V96 bindings and
-  records. An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
+  records. V98 freezes each run's start selection (Project Memory, Pods, Knowledge and connector
+  scopes, MCP servers) at admission. The selection states every field: `null` is no Pod, `[]` no
+  scope, `"all-enabled"` every enabled MCP server, so nothing is read from a field's absence. The
+  run snapshot projects it. A recovery Retry states no selection and inherits the frozen one whole,
+  as that run was admitted; a Retry body that states a selection, or any selection field, is refused
+  as invalid. A different selection is a new task's decision: the Workbench's connector menu belongs
+  to an ordinary Start, a recovered run never fills it, and its Retry is bound to the run shown when
+  the person clicks it (#4698 review). The V98 selection shape was introduced and made explicit
+  within one unreleased change, so no stored row uses another shape. A new start in place of a
+  recovery is a new admission with its own consent. A selection that no longer validates, or a row that never froze one (written before V98), refuses
+  the Retry with `retry-predecessor-unreadable`, and the recovered run's snapshot states
+  `retryUnavailable: "start-selection-unreadable"` so the Workbench offers a new task instead of a
+  Retry. The autonomy mode is capped the same way: a Retry keeps or narrows the mode its predecessor
+  was last allowed, and a broader one is refused with `retry-selection-widened` naming
+  `requestedMode`. The run row records the mode the launch granted (V99 `allowed_mode`), and a
+  Resume that narrows the run rewrites it in the same step; a Resume that would widen it is refused
+  before anything is stored, and the store refuses a widening write. The contracts'
+  `lastAllowedCodingRunMode` is the one reader (a row recorded before V99 proves no granted mode and
+  reads as `governed-assist`): it bounds the Retry, a scheduled wake, a Resume, the readiness answer
+  for a live run and the snapshot's `allowedMode`, after a restart too; the Workbench sends the
+  narrower of the shown mode and `allowedMode`. The configured MCP servers a run admitted are kept by
+  name and definition digest (V100 `admitted_identities`); a server chosen by name that is disabled
+  or gone refuses the start with `mcp-server-unavailable` (restoring it mends that), and a runtime
+  with no MCP surface records that it admitted none. The same record keeps a digest of the bound Jira Pod's credential identity (Pod, authentication generation, verification revision); a Retry that keeps the Jira administration grant binds only that identity. What no restore mends refuses a Retry with `retry-binding-changed`: a server changed under the same name since its predecessor admitted it, another account or a replaced token on a live Pod (recorded as the bind refusal `pod-changed`), and a predecessor that recorded none. The server always states a Retry's predecessor to the launch: a row that recorded no admission (NULL `admitted_identities`, written before V100) is `unrecorded`, never read as a new start, so its Retry inherits no grant and no server identity, and a Jira administration grant or any configured MCP server it would admit, by name or as every enabled one, refuses it. A Retry states no selection, so the Workbench chooses the refusal sentence by operation and code: a Retry refused for its run's Pods or servers asks to restore them or start a new task, or, for `retry-binding-changed`, a runtime that cannot read Pods and a server under a reserved name, only for a new task; never the Pods menu. The Workbench sends the person's pick, never a list-filtered one: only a Pod list
+  read without failure that no longer names a Pod drops it. While a list loads, after a failed
+  read or while a Pod is not ready, the pick stays chosen and shown as unavailable, and the start
+  admission refuses it with `jira-pod-unavailable`, `github-pod-unavailable` or
+  `knowledge-pod-unavailable`, so a start never narrows unseen. A Jira administration grant follows
+  the same rule: a failed read keeps it shown and removable, and only a read without failure that
+  shows its Pod unusable drops it, so it never returns unseen. Every new pick, the grant included,
+  needs a list read without failure that offers the Pod ready (`admitsNewPick`).
+  An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
 - Several Workbenches can use a shared checkout. Native edits claim their verified paths before
   execution and can proceed on disjoint files. A command with unknown write targets claims the
   whole checkout. The host releases these claims after it proves the run's tree has exited.

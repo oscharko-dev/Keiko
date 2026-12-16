@@ -125,7 +125,7 @@ type TransportFailure = (typeof GITHUB_TRANSPORT_FAILURE.fields.reason.values)[n
 
 export interface GitHubGatewayHttpOptions {
   readonly resolveToken: () => string | undefined;
-  readonly gatewayLog: () => NonNullable<GatewayFetchOptions["log"]>;
+  readonly gatewayLog: () => GatewayFetchOptions["log"];
   readonly egress?: OutboundHttpEgressConfig;
   readonly fetchImpl?: typeof fetch;
   readonly signal?: AbortSignal;

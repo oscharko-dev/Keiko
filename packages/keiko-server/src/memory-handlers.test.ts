@@ -1006,16 +1006,80 @@ describe("memory handlers", () => {
       handleEditMemory(
         makeCtx(
           "/api/memory/review-edit",
-          { body: "My draft", expectedUpdatedAt },
+          { body: "My draft", expectedUpdatedAt, expectedStatus: "accepted" },
           { id: initial.id },
         ),
         deps,
       );
-    expect((await edit(initial.updatedAt)).status).toBe(409);
+    expect(await edit(initial.updatedAt)).toMatchObject({
+      status: 409,
+      body: { error: { code: "CONFLICT" } },
+    });
     expect(vault.getMemory(initial.id)?.body).toBe(other.body);
     expect((await edit("unversioned")).status).toBe(400);
     expect((await edit(other.updatedAt)).status).toBe(200);
     expect(vault.getMemory(initial.id)?.body).toBe("My draft");
+  });
+
+  it("requires the accepted status even when a metadata editor has the current revision", async () => {
+    const vault = makeVault();
+    const original = vault.insertMemory(makeMemory("status-edit", "Original wording"));
+    const deps = makeDeps({ memoryVault: vault });
+    const correct = await handleCorrectMemory(
+      makeCtx(
+        `/api/memory/${original.id}/correct`,
+        { body: "Confirmed replacement" },
+        { id: original.id },
+      ),
+      deps,
+    );
+    expect(correct.status).toBe(201);
+    const superseded = vault.getMemory(original.id);
+    expect(superseded?.status).toBe("superseded");
+    if (superseded === undefined) throw new TypeError("Missing predecessor");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleEditMemory(
+        makeCtx(
+          `/api/memory/${original.id}`,
+          {
+            tags: ["replacement-tag"],
+            expectedUpdatedAt: superseded.updatedAt,
+            expectedStatus: "accepted",
+          },
+          { id: original.id },
+        ),
+        deps,
+      );
+      expect(result).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+    } finally {
+      resetServerLogger();
+    }
+    expect(vault.getMemory(original.id)).toEqual(superseded);
+    const settlements = sink.events.filter((event) => event.op === "memory.edit.settled");
+    expect(settlements).toHaveLength(1);
+    expect(settlements[0]?.extra).toMatchObject({ outcome: "conflict", attemptCount: 1 });
+  });
+
+  it("reports a stale correction even if the submitted wording matches the latest edit", async () => {
+    const vault = makeVault();
+    const original = vault.insertMemory(makeMemory("already-edited", "Original wording"));
+    const current = vault.updateMemory(
+      original.id,
+      { body: "Updated wording" },
+      original.updatedAt + 1,
+    );
+    const result = await handleCorrectMemory(
+      makeCtx(
+        `/api/memory/${original.id}/correct`,
+        { body: current.body, expectedUpdatedAt: original.updatedAt, expectedStatus: "accepted" },
+        { id: original.id },
+      ),
+      makeDeps({ memoryVault: vault }),
+    );
+    expect(result).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+    expect(vault.getMemory(original.id)).toEqual(current);
   });
 
   it.each([{ value: [17] }, { value: ["valid", 17] }, { value: "wrong" }, { value: null }])(
@@ -1171,7 +1235,7 @@ describe("memory handlers", () => {
         writer.updateMemory(record.id, { tags: ["updated"] }, record.updatedAt);
       }
       finish({ ok: true, value: { modelId: EMBEDDING_MODEL, vector: vectorForText(body) } });
-      expect((await edit).status).toBe(200);
+      expect((await edit).status).toBe(change === "metadata" ? 409 : 200);
       expect(writer.getMemory(record.id)?.body).toBe(body);
       expect(writer.getMemory(record.id)?.tags).toEqual(change === "metadata" ? ["updated"] : []);
       expect(Array.from(writer.getEmbedding(record.id)?.vector ?? [])).toEqual(
@@ -1240,7 +1304,9 @@ describe("memory handlers", () => {
                 },
               },
         );
-        expect((await older).status).toBe(200);
+        const response = await older;
+        expect(response).toMatchObject({ status: 409, body: { error: { code: "CONFLICT" } } });
+        expect(JSON.stringify(response.body)).not.toContain(olderBody);
       } finally {
         resetServerLogger();
       }
@@ -1268,6 +1334,87 @@ describe("memory handlers", () => {
         body: newerBody,
         updatedAt: current?.updatedAt,
       });
+    },
+  );
+
+  it.each([
+    ["edit", "forgotten", handleEditMemory, 404],
+    ["correct", "forgotten", handleCorrectMemory, 404],
+    ["correct", "changed", handleCorrectMemory, 409],
+    ["correct", "unauthorized", handleCorrectMemory, 404],
+  ] as const)(
+    "withholds the saved %s response once its record is %s during embedding",
+    async (operation, duringEmbedding, handle, expectedStatus) => {
+      const [reader, writer] = makeConcurrentVaults();
+      const original = reader.insertMemory(
+        makeMemory("response-revision", "Original synthetic text"),
+      );
+      const submittedBody = "Submitted synthetic text";
+      let markStarted: () => void = () => undefined;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      let complete: (result: OpenAIEmbeddingOutcome) => void = () => undefined;
+      const pending = new Promise<OpenAIEmbeddingOutcome>((resolve) => {
+        complete = resolve;
+      });
+      const embed = vi.fn(() => {
+        markStarted();
+        return pending;
+      });
+      let authorized = true;
+      const deps = makeDeps({
+        memoryVault: reader,
+        config: embeddingConfig(),
+        configPresent: true,
+        localKnowledgeEmbeddingRequest: embed,
+        memoryAuthorization: {
+          reviewerId: reviewerId("mutation-operator"),
+          authorizedScopes: () => (authorized ? [original.scope] : []),
+        },
+      });
+      const mutationPath = operation === "correct" ? "/correct" : "";
+      const response = handle(
+        makeCtx(
+          `/api/memory/${original.id}${mutationPath}`,
+          {
+            body: submittedBody,
+            expectedUpdatedAt: original.updatedAt,
+            expectedStatus: "accepted",
+          },
+          { id: original.id },
+        ),
+        deps,
+      );
+      await started;
+      try {
+        const saved = writer
+          .listMemoriesByScope(original.scope)
+          .find(({ status }) => status === "accepted");
+        if (saved === undefined) throw new TypeError("Mutation did not save an accepted record");
+        expect(saved.body).toBe(submittedBody);
+        if (duringEmbedding === "forgotten") {
+          writer.deleteMemory(saved.id, {
+            tombstone: true,
+            forgetterSurface: "memoria",
+            nowMs: saved.updatedAt + 1,
+          });
+        } else if (duringEmbedding === "changed") {
+          writer.updateMemory(saved.id, { body: "Later synthetic text" }, saved.updatedAt + 1);
+        } else authorized = false;
+      } finally {
+        complete({
+          ok: true,
+          value: { modelId: EMBEDDING_MODEL, vector: vectorForText(submittedBody) },
+        });
+      }
+      const result = await response;
+      expect(result).toMatchObject({
+        status: expectedStatus,
+        body: { error: { code: expectedStatus === 409 ? "CONFLICT" : "NOT_FOUND" } },
+      });
+      expect(JSON.stringify(result.body)).not.toContain(submittedBody);
+      expect(embed).toHaveBeenCalledOnce();
     },
   );
 
@@ -1558,6 +1705,49 @@ describe("memory handlers", () => {
     expect(JSON.stringify(tombstones)).not.toContain("PRIVATE-BODY-FORGET-FINGERPRINT");
     expect(JSON.stringify(tombstones)).not.toContain("package-manager preference");
   });
+
+  // #4698 review: a running Coding session keeps the memory text it already received, so a Forget
+  // says so when a live run received the memory, and promises nothing more.
+  it.each([
+    ["forget", "certain"],
+    ["forget", "possible"],
+    ["forget", undefined],
+    ["delete", "certain"],
+    ["delete", "possible"],
+    ["delete", undefined],
+  ] as const)(
+    "says on %s whether a running Coding task keeps the memory (held: %s)",
+    async (route, held) => {
+      const vault = makeVault();
+      vault.insertMemory(makeMemory("memory-held-1", "Use Prettier."));
+      const asked: (readonly string[])[] = [];
+      const deps = makeDeps({
+        memoryVault: vault,
+        memoryAuthorization: {
+          reviewerId: reviewerId("operator-a"),
+          authorizedScopes: () => [{ kind: "global" }],
+        },
+        memoryHeldByLiveCodingRun: (memoryIds) => {
+          asked.push(memoryIds);
+          return held;
+        },
+      });
+      const ctx = makeCtx(
+        route === "forget" ? "/api/memory/memory-held-1/forget" : "/api/memory/memory-held-1",
+        { acknowledged: true },
+        { id: "memory-held-1" },
+      );
+      const result =
+        route === "forget"
+          ? await handleForgetMemory(ctx, deps)
+          : await handleDeleteMemory(ctx, deps);
+
+      expect(result.status).toBe(200);
+      expect(asked).toEqual([["memory-held-1"]]);
+      if (held !== undefined) expect(result.body).toMatchObject({ liveCodingSessionKeeps: held });
+      else expect(result.body).not.toHaveProperty("liveCodingSessionKeeps");
+    },
+  );
 
   // #4223: history is deletable by the person, and that deletion refuses a later relearning.
   it("lets the person forget a superseded record, and the forget refuses its body", async () => {
@@ -2419,9 +2609,9 @@ describe("memory handlers", () => {
     const vault = makeVault();
     vault.insertMemory(makeMemory("unpinned-chat", "unwanted"));
     const deps = makeDeps({ memoryVault: vault });
-    expect(forgetMemoryFromStatement(deps, vault, memoryId("unpinned-chat"), "corr-chat")).toBe(
-      "forgotten",
-    );
+    expect(forgetMemoryFromStatement(deps, vault, memoryId("unpinned-chat"), "corr-chat")).toEqual({
+      forgotten: [memoryId("unpinned-chat")],
+    });
     expect(vault.getMemory(memoryId("unpinned-chat"))).toBeUndefined();
   });
 
@@ -2770,7 +2960,7 @@ describe("memory handlers", () => {
           "corr-chat",
         ),
       );
-      expect(value).toBe("forgotten");
+      expect(value).toEqual({ forgotten: [memoryId("chat-forget-1")] });
       expectChatLine(events, {
         outcome: "forgotten",
         ...CHAT_BY_ID,
@@ -2787,7 +2977,10 @@ describe("memory handlers", () => {
       const { value, events } = await withLog(() =>
         forgetMemoryFromStatement(makeDeps({ memoryVault: vault }), vault, third, "corr-chat"),
       );
-      expect(value).toBe("forgotten");
+      // Every version the forget removed, the chosen one and the values it replaced (#4698 review).
+      const removed = typeof value === "string" ? [] : value.forgotten;
+      expect(removed).toHaveLength(3);
+      expect(removed).toContain(third);
       expectChatLine(events, {
         outcome: "forgotten",
         ...CHAT_BY_ID,
@@ -2832,7 +3025,7 @@ describe("memory handlers", () => {
           "corr-chat",
         ),
       );
-      expect(value).toBe("forgotten");
+      expect(value).toEqual({ forgotten: [memoryId("chat-archived")] });
       expect(vault.getMemory(memoryId("chat-archived"))).toBeUndefined();
       expect(vault.listTombstonesByScope({ kind: "global" })[0]?.originalStatus).toBe("archived");
       expectChatLine(events, {

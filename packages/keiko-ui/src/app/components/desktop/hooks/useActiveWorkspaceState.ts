@@ -301,12 +301,14 @@ export function useActiveWorkspaceState(
       const readActive = async (): Promise<ActiveWorkspaceView | null> => {
         const verifiedWorkspaceId = verifiedWorkspaceIdRef.current;
         verifiedWorkspaceIdRef.current = null;
-        const verified = await restoreVerifiedActiveTaskWorkspace({
+        const restored = await restoreVerifiedActiveTaskWorkspace({
           verifiedWorkspaceId,
           workbenchSlot,
         });
-        verifiedWorkspaceIdRef.current = verified?.instance.workspaceId ?? null;
-        return verified;
+        verifiedWorkspaceIdRef.current = restored.verified
+          ? (restored.view?.instance.workspaceId ?? null)
+          : null;
+        return restored.view;
       };
       const active = await readActive();
       // A superseded operation stops here: its inventory would be discarded anyway.

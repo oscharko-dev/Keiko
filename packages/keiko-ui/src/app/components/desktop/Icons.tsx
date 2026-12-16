@@ -65,6 +65,14 @@ function TerminalGlyph(): ReactNode {
   );
 }
 
+/** The two halves of the brain glyph, shared by the brain and its struck-through form. */
+const BRAIN_HALVES = (
+  <>
+    <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z" />
+    <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" />
+  </>
+);
+
 export const Icons = {
   lock: (p: IcoProps): ReactNode => (
     <Ico {...p}>
@@ -183,22 +191,18 @@ export const Icons = {
       <rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none" />
     </Ico>
   ),
+  /* Lift: pause — two upright bars. */
+  pause: (p: IcoProps): ReactNode => <Ico {...p} d="M9 5.5V18.5M15 5.5V18.5" />,
   arrowUp: (p: IcoProps): ReactNode => <Ico {...p} d="M12 19V5M6 11l6-6 6 6" />,
   /* Lift: four-point star, traced from the top pen-start. */
   spark: (p: IcoProps): ReactNode => (
     <Ico {...p} d="M13.2 3.6 L19 10 l-5.2 1.4 L12 17 l-1.8 -5.6 L5 10 l5.2 -1.4 z" />
   ),
   pin: (p: IcoProps): ReactNode => <Ico {...p} d="M9 3h6l-1 5 3 3-5 1-1 8-1-8-5-1 3-3z" />,
-  brain: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z" />
-      <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" />
-    </Ico>
-  ),
+  brain: (p: IcoProps): ReactNode => <Ico {...p}>{BRAIN_HALVES}</Ico>,
   brainSlash: (p: IcoProps): ReactNode => (
     <Ico {...p}>
-      <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z" />
-      <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" />
+      {BRAIN_HALVES}
       <path d="M3.2 20.4 20.8 3.6" />
     </Ico>
   ),
@@ -554,7 +558,6 @@ export const Icons = {
   ),
   quote: (p: IcoProps): ReactNode => <Ico {...p} d="M5 6v12M9.5 8H19M9.5 12H19M9.5 16H15" />,
   play: (p: IcoProps): ReactNode => <Ico {...p} d="M8.2 5.6 L17.8 12 L8.2 18.4 Z" />,
-  pause: (p: IcoProps): ReactNode => <Ico {...p} d="M9 6 V18 M15 6 V18" />,
   codeBlock: (p: IcoProps): ReactNode => (
     <Ico {...p}>
       <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />

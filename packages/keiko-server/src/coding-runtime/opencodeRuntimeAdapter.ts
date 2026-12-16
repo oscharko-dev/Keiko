@@ -1,3 +1,4 @@
+import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import { opencodeRegistrationSet } from "@oscharko-dev/keiko-tool-catalog";
 import type { ToolDescriptor } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
@@ -65,6 +66,7 @@ import {
   OPENCODE_NATIVE_DELIVERY_PLUGIN_FILE,
   OPENCODE_NATIVE_DELIVERY_PLUGIN_ID,
 } from "./opencodeNativeDeliveryTools.js";
+import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import type { OpenCodeLiveControl } from "./opencodeProtocol.js";
 import {
   OPENCODE_GOVERNED_ACTION_PERMISSION,
@@ -104,9 +106,12 @@ const EVENTS_ENDED_MESSAGE = "opencode-events-ended";
 const EVENTS_INVALID_MESSAGE = "opencode-events-invalid";
 const HISTORY_INCOMPLETE_MESSAGE = "opencode-history-incomplete";
 // The server-owned governed tool-bridge round-trip deadline (owner decision 2026-11-24: two minutes
-// on a self-hosted setup); the generated client must outlive it by a margin.
+// on a self-hosted setup); the generated client must outlive it by a margin, and a pause may hold the
+// call before that deadline starts (#4698 R10), so the client also outlasts the longest hold.
 export const OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS = 120_000;
-const OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS = OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS + 5_000;
+const OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS = outlastingPauseHold(
+  OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS + 5_000,
+);
 
 const OPEN_CODE_READINESS_PHASES = [
   "target-attestation",
@@ -117,6 +122,7 @@ const OPEN_CODE_READINESS_PHASES = [
   "unauthenticated-health",
   "openapi-digest",
   "policy-plugin",
+  "mcp-readiness",
   "gateway-challenge",
   "tool-facade-challenge",
   "sse-history-reconciliation",
@@ -316,7 +322,7 @@ const CODING_RUNTIME_TURN_INTERRUPTED_OPERATION = defineActivityLogOperation({
  */
 export function openCodeToolClientTimeoutMs(settlementBudgetMs: number): number {
   return settlementBudgetMs > DEFAULT_SANDBOX_POLICY.defaultTimeoutMs
-    ? settlementBudgetMs + 2 * GOVERNED_TOOL_SETTLEMENT_GRACE_MS + 5_000
+    ? outlastingPauseHold(settlementBudgetMs + 2 * GOVERNED_TOOL_SETTLEMENT_GRACE_MS + 5_000)
     : OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS;
 }
 /**
@@ -417,6 +423,7 @@ export interface OpenCodeRuntimeAdapterPorts {
      * profile whose configured rules govern on their own; a native run without it never readies.
      */
     readonly policyPluginActive?: (() => Promise<boolean>) | undefined;
+    readonly mappedMcpReady?: (() => Promise<boolean>) | undefined;
     readonly gatewayChallenge: () => Promise<boolean>;
     readonly toolFacadeChallenge: () => Promise<boolean>;
     readonly subscribe: (signal: AbortSignal) => AsyncIterable<OpenCodeSyncHint>;
@@ -994,6 +1001,10 @@ async function startAdapter(
       return fail("sse-history-reconciliation");
     }
     if (!state.checkpoints.has(sessionId)) return fail("session-echo");
+    if (readiness.mappedMcpReady !== undefined) {
+      tracker.phase = recordReadinessPhase(ports, "mcp-readiness");
+      if (!(await readiness.mappedMcpReady())) return fail("mcp-readiness");
+    }
     tracker.phase = recordReadinessPhase(ports, "gateway-challenge");
     if (!(await readiness.gatewayChallenge())) return fail("gateway-challenge");
     tracker.phase = recordReadinessPhase(ports, "tool-facade-challenge");
@@ -1703,8 +1714,10 @@ const cachedV2PluginSources = new Map<OpenCodeToolProfile, Readonly<Record<strin
 /** Immutable source shared across runs; each supported setup creates fresh invocation state. */
 export function createGeneratedOpenCodeV2Plugins(
   profile: OpenCodeToolProfile = "direct",
+  mappedMcp = false,
 ): Readonly<Record<string, string>> {
   openCodeVisibleToolNames(profile);
+  if (mappedMcp && profile === "direct") return mappedMcpV2PluginSources();
   const cached = cachedV2PluginSources.get(profile);
   if (cached !== undefined) return cached;
   const plugins: Record<string, string> =
@@ -1727,6 +1740,17 @@ export function createGeneratedOpenCodeV2Plugins(
   const sources = Object.freeze(plugins);
   cachedV2PluginSources.set(profile, sources);
   return sources;
+}
+
+let mappedMcpV2Plugins: Readonly<Record<string, string>> | undefined;
+
+function mappedMcpV2PluginSources(): Readonly<Record<string, string>> {
+  mappedMcpV2Plugins ??= Object.freeze({
+    ...createGeneratedOpenCodeV2Plugins("direct"),
+    keiko_native_policy: createGeneratedOpenCodeNativePolicyPlugin({ mcpOnly: true }),
+    [OPENCODE_NATIVE_LAUNCH_SECRETS_PLUGIN_FILE]: createGeneratedOpenCodeLaunchSecretsPlugin(),
+  });
+  return mappedMcpV2Plugins;
 }
 
 type OpenCodeToolSourceDefinition = (typeof OPENCODE_TOOL_SOURCE_DEFINITIONS)[number];
@@ -1760,7 +1784,7 @@ function sharedV2ToolPluginSource(profile: OpenCodeToolProfile): string {
     ),
     ...definitions.map(({ name }) => `      register_${name}(editor);`),
     "    });",
-    ...(native ? nativeWebSearchProviderSource() : []),
+    ...(native ? [...facadeFetchSource(), ...nativeWebSearchProviderSource()] : []),
     "    return () => { disposed = true; parents.clear(); closedParents.clear(); };",
     "  },",
     "};",
@@ -1785,7 +1809,7 @@ function nativeWebSearchProviderSource(): readonly string[] {
     `          const timeout = AbortSignal.timeout(${String(OPEN_CODE_TOOL_CLIENT_TIMEOUT_MS)});`,
     "          const signal = options && options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;",
     '          const body = JSON.stringify({ action: "web-search", runId, query: String(input.query) });',
-    '          const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal, headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
+    '          const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal, headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });',
     "          const text = await response.text();",
     `          if (text.length > ${String(CODING_TOOL_MAX_BODY_BYTES)}) throw new Error("keiko-websearch-oversized");`,
     "          const answer = JSON.parse(text);",
@@ -2044,6 +2068,7 @@ function toolApprovalProofSource(): readonly string[] {
 
 function governedPermissionSource(version: "v1" | "v2" = "v1"): readonly string[] {
   return [
+    ...facadeFetchSource(),
     `const governedPermission = ${JSON.stringify(OPENCODE_GOVERNED_ACTION_PERMISSION)};`,
     "function verificationPermission(args, approvalProof) {",
     '  if (typeof args.verifierId !== "string" || !approvalProof) throw new Error("keiko-tool-invalid");',
@@ -2055,7 +2080,7 @@ function governedPermissionSource(version: "v1" | "v2" = "v1"): readonly string[
     // A file edit asks no one here in any mode: its change review (the editor's Apply/Reject, which
     // the mode policy requires before any write) is its one human approval (owner decision,
     // 2026-09-26; ADR-0124 D6).
-    "async function askForGovernedPermission(args, context, approvalProof) {",
+    "async function askForGovernedPermission(args, context, approvalProof, assertOpen) {",
     "  const mode = process.env.KEIKO_CODING_MODE;",
     "  let request;",
     '  if (mode === "governed-assist" && action === "verification") request = verificationPermission(args, approvalProof);',
@@ -2090,7 +2115,10 @@ function v2GovernedAskSource(): readonly string[] {
     "  const body = JSON.stringify({ action: 'permission-request', runId, actionId: seed, properties: { id, sessionID: context.sessionID, permission: governedPermission, patterns: request.patterns, always: [], metadata } });",
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    `  const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS)}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body });`,
+    `  const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: AbortSignal.timeout(${String(outlastingPauseHold(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS))}), headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" }, body }, assertOpen);`,
+    // A pause that ended without Resume answers 410 with a closed code (#4698 review): the ask ends
+    // as an interruption, never as an invalid refusal result.
+    '  if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     "  if (response.status === 409) return refusalResult(response);",
     '  if (!response.ok || response.type === "opaqueredirect") throw new Error("keiko-tool-denied");',
     "}",
@@ -2111,6 +2139,8 @@ interface ToolSourceFormat {
   readonly identity: string;
   readonly approval: readonly string[];
   readonly assertOpen: readonly string[];
+  /** The facade reader's check, before each retry, that the invocation is still open. */
+  readonly retryOpenCheck: string;
   readonly subscribeAbort: readonly string[];
   readonly unsubscribeAbort: readonly string[];
   readonly result: string;
@@ -2134,6 +2164,7 @@ function toolSourceFormat(
         "    const identity = `${context.sessionID}:${context.callID || context.messageID}`;",
       approval: ["    await askForGovernedPermission(args, context, approvalProof);"],
       assertOpen: [],
+      retryOpenCheck: "",
       subscribeAbort: ['    context.abort.addEventListener("abort", abort, { once: true });'],
       unsubscribeAbort: ['      context.abort.removeEventListener("abort", abort);'],
       result: "      return { title: action, output: modelContent(result, text), metadata: {} };",
@@ -2146,10 +2177,11 @@ function toolSourceFormat(
     statusGuard: "  if (!validCanonicalEnvelope(value)) return false;",
     identity: `    args = JSON.parse(JSON.stringify(args)); const identity = await captureInvocationIdentity(context, ${String(nativeCodeMode)});`,
     approval: [
-      "    const refusal = await askForGovernedPermission(args, context, approvalProof);",
+      `    const refusal = await askForGovernedPermission(args, context, approvalProof, () => assertInvocationOpen(context, ${String(nativeCodeMode)}));`,
       "    if (refusal !== undefined) return refusal;",
     ],
     assertOpen: [`    assertInvocationOpen(context, ${String(nativeCodeMode)});`],
+    retryOpenCheck: `, () => assertInvocationOpen(context, ${String(nativeCodeMode)})`,
     subscribeAbort: [],
     unsubscribeAbort: [],
     // `truncated` is the producer's own opt-out: a result that already says whether it was cut is
@@ -2257,7 +2289,10 @@ function toolSource(
     "    try {",
     // Bun ends a fetch that receives nothing for 5 minutes unless `timeout: false` is set; a human
     // approval may take up to an hour, so the AbortSignal above is the only bound (2026-11-29).
-    '      const response = await fetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body });',
+    '      const response = await facadeFetch(endpoint, { method: "POST", redirect: "manual", timeout: false, signal: controller.signal, headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" }, body }' +
+      format.retryOpenCheck +
+      ");",
+    '      if (response.status === 410) throw new Error("keiko-run-pause-ended");',
     '      if (!response.ok || response.type === "opaqueredirect" || response.body === null) throw new Error("keiko-tool-denied");',
     "      const reader = response.body.getReader();",
     "      const chunks = [];",

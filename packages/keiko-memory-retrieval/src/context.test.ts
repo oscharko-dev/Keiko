@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
-import { assembleContextBlock, clipToTokenBudget, estimateTokens } from "./context.js";
+import {
+  assembleContextBlock,
+  clipToTokenBudget,
+  estimateTokens,
+  isMemoryContextContinuationLine,
+  renderMemoryContextEntry,
+} from "./context.js";
 import type { IncludedMemory } from "./types.js";
 import { buildRecord, memoryId } from "./_support.js";
 
@@ -151,6 +159,36 @@ describe("assembleContextBlock — empty / clean cases", () => {
     expect(result.budget.used).toBe(0);
   });
 
+  // A later conversation asking why sees the reason the person gave for a decision (#4697).
+  it("recalls a decision with the reason in its payload, and other memories by body alone", () => {
+    const records = [
+      {
+        ...buildRecord({ id: "d", type: "decision", body: "Ich nehme Kork für den Boden" }),
+        payload: {
+          kind: "key-value" as const,
+          entries: [
+            { key: "decision", value: "Ich nehme Kork für den Boden" },
+            { key: "reason", value: "Kork leiser ist" },
+          ],
+        },
+      },
+      buildRecord({ id: "p", type: "preference", body: "Ich mag Tabellen" }),
+    ];
+    const result = assembleContextBlock([included("d"), included("p")], records, {
+      budgetTokens: 1000,
+      maxIncluded: 12,
+    });
+    expect(result.contextBlock.memories.map((entry) => entry.bodyExcerpt)).toEqual([
+      "Ich nehme Kork für den Boden (reason: Kork leiser ist)",
+      "Ich mag Tabellen",
+    ]);
+    // #4698 review: the version names what the model reads, so a changed reason is a new version.
+    expect(result.contextBlock.memories.map((entry) => entry.bodySha256)).toEqual([
+      sha256Hex("Ich nehme Kork für den Boden (reason: Kork leiser ist)"),
+      sha256Hex("Ich mag Tabellen"),
+    ]);
+  });
+
   it("uses ranked order and produces a header + bullet per included memory", () => {
     const records = [
       buildRecord({ id: "a", body: "alpha note" }),
@@ -294,8 +332,22 @@ describe("earlier values in the assembled block (#4223)", () => {
     }),
   ];
   const ranked = records.map((record) => ({ ...included(record.id), inclusionReason: "match" }));
-  const earlierValuesOf = (record: { readonly id: string }): readonly string[] =>
-    record.id === "first" ? ["one two three four"] : [];
+  const earlierValuesOf = (record: {
+    readonly id: string;
+  }): readonly {
+    readonly memoryId: MemoryId;
+    readonly body: string;
+    readonly sourceSha256: string;
+  }[] =>
+    record.id === "first"
+      ? [
+          {
+            memoryId: memoryId("first-before"),
+            body: "one two three four",
+            sourceSha256: sha256Hex("one two three four"),
+          },
+        ]
+      : [];
 
   it("never shortens or drops an excerpt to make room for history, at any budget", () => {
     let withHistoryCount = 0;
@@ -328,7 +380,9 @@ describe("an earlier value longer than the room left (#4223)", () => {
       {
         budgetTokens: 40,
         maxIncluded: 1,
-        earlierValuesOf: () => [long],
+        earlierValuesOf: () => [
+          { memoryId: memoryId("now-before"), body: long, sourceSha256: sha256Hex(long) },
+        ],
       },
     );
     const [entry] = result.contextBlock.memories;
@@ -338,5 +392,25 @@ describe("an earlier value longer than the room left (#4223)", () => {
       true,
     );
     expect(result.budget.used).toBeLessThanOrEqual(40);
+    // The rendered version names the whole records, never the clipped excerpts (#4698 review).
+    expect(entry?.bodySha256).toBe(sha256Hex("current"));
+    expect(entry?.earlierValueVersions).toEqual([
+      { memoryId: "now-before", bodySha256: sha256Hex(long) },
+    ]);
+  });
+});
+
+describe("renderMemoryContextEntry", () => {
+  it("indents every line after an entry's first, so a block splits into its entries (#4698)", () => {
+    const rendered = renderMemoryContextEntry({
+      inclusionReason: "relevant",
+      bodyExcerpt: "Deploy steps:\n- build\r\n\n- test",
+      earlierValues: ["Old steps:\n- build"],
+    });
+    const [first, ...rest] = rendered.split("\n");
+    expect(first).toBe("- (relevant) Deploy steps:");
+    expect(rest).toHaveLength(5);
+    expect(rest.every((line) => isMemoryContextContinuationLine(line))).toBe(true);
+    expect(isMemoryContextContinuationLine("- (relevant) Another memory")).toBe(false);
   });
 });

@@ -34,7 +34,7 @@ function nativeErrorCodes(): readonly NativeErrorCode[] {
   }));
 }
 
-function refusalReason(code: number): string | undefined {
+function treeAfterRefusal(code: number): NativeRuntimeTree {
   const controlOutput = new PassThrough();
   const helper: NativeRuntimeHelperProcess = {
     stdin: new PassThrough(),
@@ -53,7 +53,7 @@ function refusalReason(code: number): string | undefined {
   packet.writeUInt32LE(2, 8);
   packet.writeUInt16LE(code, 12);
   controlOutput.emit("data", packet);
-  return tree.failureReason();
+  return tree;
 }
 
 // The refusals that name their own run failure code; every other word reaches the person as the one
@@ -69,31 +69,43 @@ const OWN_RUN_FAILURE_CODES: Readonly<Record<string, string>> = {
 };
 
 describe("Windows supervisor refusal words", () => {
-  const codes = nativeErrorCodes();
+  const nativeCodes = nativeErrorCodes();
+  const codes = nativeCodes.filter(({ name }) => name !== "NONE");
 
   it("reads the supervisor's error codes from its source", () => {
     expect(codes.length).toBeGreaterThanOrEqual(17);
-    expect(new Set(codes.map(({ code }) => code)).size).toBe(codes.length);
+    expect(new Set(nativeCodes.map(({ code }) => code)).size).toBe(nativeCodes.length);
+  });
+
+  it("keeps the internal success sentinel outside the supervisor's refusal vocabulary", () => {
+    expect(nativeCodes.filter(({ name }) => name === "NONE")).toEqual([{ name: "NONE", code: 0 }]);
+    const tree = treeAfterRefusal(0);
+    expect(tree.failureReason()).toBe("supervisor-unknown");
+    expect(tree.hasReapProof()).toBe(false);
+  });
+
+  it("requires a separate reap proof after a verification step was stopped while suspended", () => {
+    expect(treeAfterRefusal(20).hasReapProof()).toBe(false);
   });
 
   it.each(codes.map(({ name, code }) => [name, code] as const))(
     "gives ERROR_%s (%i) one distinct word that names its step",
     (name, code) => {
-      const reason = refusalReason(code);
+      const reason = treeAfterRefusal(code).failureReason();
       expect(reason).toBe(`supervisor-${name.toLowerCase().replaceAll("_", "-")}`);
       expect(reason).not.toBe("supervisor-unknown");
     },
   );
 
   it("gives no two error codes the same word", () => {
-    const words = codes.map(({ code }) => refusalReason(code));
+    const words = codes.map(({ code }) => treeAfterRefusal(code).failureReason());
     expect(new Set(words).size).toBe(codes.length);
   });
 
   it.each(codes.map(({ name, code }) => [name, code] as const))(
     "carries ERROR_%s (%i) to a run failure code the Workbench can word",
     (name, code) => {
-      const failureCode = supervisorRefusalFailureCode(refusalReason(code));
+      const failureCode = supervisorRefusalFailureCode(treeAfterRefusal(code).failureReason());
       expect(failureCode).toBe(OWN_RUN_FAILURE_CODES[name] ?? "runtime-supervisor-refused");
       expect(CODING_WORKBENCH_RUNTIME_FAILURE_CODES).toContain(failureCode);
     },
@@ -101,6 +113,8 @@ describe("Windows supervisor refusal words", () => {
 
   it("names a code the supervisor does not define as unknown", () => {
     const unused = Math.max(...codes.map(({ code }) => code)) + 1;
-    expect(refusalReason(unused)).toBe("supervisor-unknown");
+    const tree = treeAfterRefusal(unused);
+    expect(tree.failureReason()).toBe("supervisor-unknown");
+    expect(tree.hasReapProof()).toBe(false);
   });
 });

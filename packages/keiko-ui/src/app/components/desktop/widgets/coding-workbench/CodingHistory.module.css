@@ -405,6 +405,29 @@
   flex: 1;
   margin: 0;
 }
+/* A calm notice that the context a run works from changed (a fresh session, a forgotten memory).
+   Informational, never an alert; body-small in rem so it grows with the person's root font. */
+.cmpRunContextNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  font-size: 0.8125rem; /* --text-body-sm (13px) relative to the root font */
+  line-height: var(--leading-normal);
+}
+.cmpRunContextNotice > svg {
+  flex: none;
+  margin-top: 0.15em;
+}
+.cmpRunContextNoticeText {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+}
 .cmpForkNoticeCancel {
   padding: 4px var(--space-2);
   border: 1px solid var(--border-subtle);

@@ -1,5 +1,7 @@
 "use client";
 
+import { formatDate } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -420,6 +422,7 @@ export function RelationshipHealthPanel({
   readonly onSelectRelationship: (id: string) => void;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const [health, setHealth] = useState<HealthResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -480,7 +483,7 @@ export function RelationshipHealthPanel({
           <p style={{ fontSize: 11, color: "var(--fg-faint)", margin: "0 0 4px" }}>
             {t("relationships.health.checkedAtPrefix")}{" "}
             <time dateTime={new Date(health.checkedAt).toISOString()}>
-              {new Date(health.checkedAt).toLocaleString()}
+              {formatDate(health.checkedAt, locale)}
             </time>
             .
           </p>

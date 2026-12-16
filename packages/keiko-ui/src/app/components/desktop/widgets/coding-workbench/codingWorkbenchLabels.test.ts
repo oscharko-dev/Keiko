@@ -947,6 +947,119 @@ describe("readiness attention facts", () => {
   });
 });
 
+// #4698 review: a Retry states no selection, so a widening refusal is about its access mode.
+describe("visibleAlert for a Retry that widens its access mode", () => {
+  it("says so in the person's language", () => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      mutation: {
+        status: "error",
+        kind: "retry",
+        requestId: "request-1",
+        error: {
+          code: "CODING_RUNTIME_RETRY_SELECTION_WIDENED",
+          message: "Runtime request was rejected.",
+          retryable: false,
+          widenedSelectionField: "requestedMode",
+        },
+      },
+    };
+    const en: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("en", key, values);
+    const de: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("de", key, values);
+    expect(visibleAlert(state, en, false)).toContain(
+      "This Retry asks for a broader access mode than the interrupted run was last allowed.",
+    );
+    expect(visibleAlert(state, de, false)).toContain(
+      "einen weiteren Zugriffsmodus, als dem unterbrochenen Lauf zuletzt erlaubt war.",
+    );
+  });
+});
+
+// #4698 review: a Retry states no selection, so a refusal about the Pods or servers its run started
+// with is chosen by (operation, code): never the Pods menu, which no longer affects a Retry.
+describe("visibleAlert for a Retry refused for its run's Pods or servers", () => {
+  const en: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("en", key, values);
+  const de: CodingWorkbenchTranslate = (key, values) => translateCodingWorkbench("de", key, values);
+  function refused(kind: "start" | "retry", code: string): CodingWorkbenchRuntimeState {
+    return {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      mutation: {
+        status: "error",
+        kind,
+        requestId: "request-1",
+        error: {
+          code: `CODING_RUNTIME_${code}`,
+          message: "Runtime request was rejected.",
+          retryable: false,
+        },
+      },
+    };
+  }
+  const RESTORABLE = [
+    "KNOWLEDGE_POD_UNAVAILABLE",
+    "JIRA_POD_UNAVAILABLE",
+    "GITHUB_POD_UNAVAILABLE",
+    "MCP_SERVER_UNAVAILABLE",
+  ];
+  const NEW_TASK_ONLY = [
+    "RETRY_BINDING_CHANGED",
+    "POD_RUNTIME_UNSUPPORTED",
+    "MCP_SERVER_NAME_RESERVED",
+  ];
+
+  it.each(RESTORABLE)("asks to restore or start a new task for a Retry refused as %s", (code) => {
+    const english = visibleAlert(refused("retry", code), en, false) ?? "";
+    expect(english).toContain("Restore it (Pods in Knowledge Pods, MCP servers in Settings)");
+    expect(english).toContain("start a new task to choose others.");
+    expect(english).not.toMatch(/Pods menu|Connectors/u);
+    const german = visibleAlert(refused("retry", code), de, false) ?? "";
+    expect(german).toContain("Stelle ihn wieder her");
+    expect(german).not.toMatch(/Pods-Menü|Connectors/u);
+  });
+
+  it.each(NEW_TASK_ONLY)("asks only for a new task for a Retry refused as %s", (code) => {
+    const english = visibleAlert(refused("retry", code), en, false) ?? "";
+    expect(english).toContain("so this run cannot be retried. Start a new task to choose again.");
+    expect(english).not.toMatch(/Restore|Pods menu|Rename/u);
+    const german = visibleAlert(refused("retry", code), de, false) ?? "";
+    expect(german).toContain("Starte eine neue Aufgabe, um neu zu wählen.");
+    expect(german).not.toMatch(/Stelle ihn wieder her|Pods-Menü/u);
+  });
+
+  it.each(RESTORABLE)("keeps the Pods menu sentence for a Start refused as %s", (code) => {
+    const english = visibleAlert(refused("start", code), en, false) ?? "";
+    expect(english).not.toContain("this run started with");
+    expect(english).toMatch(/Pods menu|Connectors/u);
+  });
+});
+
+// #4698 review: a Retry with nothing to inherit points at a new task, in both languages.
+describe("visibleAlert for an unreadable Retry predecessor", () => {
+  it("points at a new task", () => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...createInitialCodingWorkbenchRuntimeState(),
+      mutation: {
+        status: "error",
+        kind: "retry",
+        requestId: "request-1",
+        error: {
+          code: "CODING_RUNTIME_RETRY_PREDECESSOR_UNREADABLE",
+          message: "Runtime request was rejected.",
+          retryable: false,
+        },
+      },
+    };
+    const en: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("en", key, values);
+    const de: CodingWorkbenchTranslate = (key, values) =>
+      translateCodingWorkbench("de", key, values);
+    expect(visibleAlert(state, en, false)).toContain("Start a new task instead.");
+    expect(visibleAlert(state, de, false)).toContain("Starte stattdessen eine neue Aufgabe.");
+  });
+});
+
 describe("visibleAlert mutation failures (F-09a)", () => {
   // Values-aware echo translator: pins that the alert carries the machine facts (code,
   // correlation id) through the catalog placeholders without re-stating locale text.
@@ -1113,6 +1226,20 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     [
       "CODING_RUNTIME_EXPECTED_WORKSPACE_MISSING",
       "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing",
+    ],
+    [
+      "CODING_RUNTIME_KNOWLEDGE_POD_UNAVAILABLE",
+      "codingWorkbench.alert.startRefusedKnowledgePodUnavailable",
+    ],
+    ["CODING_RUNTIME_POD_RUNTIME_UNSUPPORTED", "codingWorkbench.alert.startRefusedPodRuntime"],
+    ["CODING_RUNTIME_JIRA_POD_UNAVAILABLE", "codingWorkbench.alert.startRefusedJiraPodUnavailable"],
+    [
+      "CODING_RUNTIME_GITHUB_POD_UNAVAILABLE",
+      "codingWorkbench.alert.startRefusedGitHubPodUnavailable",
+    ],
+    [
+      "CODING_RUNTIME_MCP_SERVER_NAME_RESERVED",
+      "codingWorkbench.alert.startRefusedMcpServerNameReserved",
     ],
     ["CODING_RUNTIME_INVALID_INTENT", "codingWorkbench.event.failure.invalid-intent"],
     [

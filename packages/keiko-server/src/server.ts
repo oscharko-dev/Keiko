@@ -49,7 +49,7 @@ import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
-import type { RuntimeLoopbackListener } from "./runtime-loopback.js";
+import { applyRequestReceiveDeadline, type RuntimeLoopbackListener } from "./runtime-loopback.js";
 
 configureActivityLogRouteRedactor(ROUTE_TEMPLATE_REDACTOR_ID, redactRoutePath);
 
@@ -794,6 +794,10 @@ function raiseOnOwner(server: Server): (error: Error) => void {
   };
 }
 
+function uiSurface(deps: UiServerDeps): ListenerSurface {
+  return { port: () => deps.port, runtimeOnly: false };
+}
+
 export function createUiServer(deps: UiServerDeps): Server {
   const handlerDeps = deps.handlerDeps ?? fallbackDeps();
   const { voiceControl, liveDictation } = createVoicePlanes(
@@ -816,7 +820,8 @@ export function createUiServer(deps: UiServerDeps): Server {
         },
       );
     };
-  const server = createServer(serve({ port: () => deps.port, runtimeOnly: false }));
+  // The UI listener can serve the runtime's routes too, so it receives under the same one rule.
+  const server = applyRequestReceiveDeadline(createServer(serve(uiSurface(deps))));
   const runtimeLoopback = deps.runtimeLoopback;
   runtimeLoopback?.attach(
     serve({ port: () => runtimeLoopback.port, runtimeOnly: true }),

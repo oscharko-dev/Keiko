@@ -628,17 +628,6 @@ function withDefaultLocalRuntimeStateEnv(
   return next;
 }
 
-// Conservative request/header timeouts on the loopback BFF (defense in depth, L2/L3): even on
-// 127.0.0.1 a slow or stuck client must not hold a connection indefinitely. headersTimeout must be
-// at or below requestTimeout so an incomplete request line/header set is cut first.
-const REQUEST_TIMEOUT_MS = 30_000;
-const HEADERS_TIMEOUT_MS = 10_000;
-
-function applyServerTimeouts(server: Server): void {
-  server.requestTimeout = REQUEST_TIMEOUT_MS;
-  server.headersTimeout = HEADERS_TIMEOUT_MS;
-}
-
 async function listen(server: Server, port: number): Promise<void> {
   await new Promise<void>((res, rej) => {
     // KEIKO-0858: the one-shot rejection listener must be removed once listen succeeds,
@@ -1861,7 +1850,8 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   const recoveryCurrent = await reconcileBeforeListen(recoveryContext);
   advanceStartupProgress();
   const server = await factory(uiServerDeps(options, activityLog, () => readiness.open));
-  applyServerTimeouts(server);
+  // The ingress budgets (10 s headers, 30 s receive deadline) are the server's own, applied by
+  // `createUiServer` in one place (`applyRequestReceiveDeadline`, #4698 review).
   advanceStartupProgress();
   await listen(server, parsed.port);
   advanceStartupProgress();

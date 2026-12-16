@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { MANAGED_MCP_PROTOCOL_VERSION } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type {
@@ -925,4 +925,140 @@ it("keeps missing-scope guidance uncertain after a possible effect", async () =>
   expect(permit.release).not.toHaveBeenCalled();
   expect(permit.fail).toHaveBeenCalledOnce();
   expect(f.recover).toHaveBeenCalledOnce();
+});
+
+// A receipt that a result was used (a memory recall's use record) settles only once the relay hands
+// that call's result to the client, after its final admission check, and only for that call.
+describe("delivery receipts", () => {
+  function receiving(f: Fixture, receipt: () => void, after?: () => void): void {
+    f.call.mockImplementationOnce((_name, args, invocation) => {
+      invocation.onDelivered?.(receipt);
+      after?.();
+      return Promise.resolve({
+        content: [{ type: "text", text: typeof args.text === "string" ? args.text : "" }],
+      });
+    });
+  }
+
+  it("settles a delivered call's receipt once", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    receiving(f, receipt);
+    const result = await legacy(f, "tools/call", { name: "echo", arguments: { text: "hi" } });
+    expect(result.result?.content?.[0]?.text).toBe("hi");
+    expect(receipt).toHaveBeenCalledOnce();
+  });
+
+  it("drops the receipt when the call loses its admission before the result is handed back", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    receiving(f, receipt, f.revoke);
+    const result = await legacy(f, "tools/call", { name: "echo", arguments: { text: "hi" } });
+    expect(result.result?.isError).toBe(true);
+    expect(receipt).not.toHaveBeenCalled();
+  });
+
+  it("never settles a refused call's receipt through a later call", async () => {
+    const f = fixture();
+    const refused = vi.fn();
+    f.call.mockImplementationOnce((_name, _args, invocation) => {
+      invocation.onDelivered?.(refused);
+      return Promise.reject(new Error("provider failed"));
+    });
+    await legacy(f, "tools/call", { name: "echo", arguments: { text: "one" } });
+    const delivered = vi.fn();
+    receiving(f, delivered);
+    await legacy(f, "tools/call", { name: "echo", arguments: { text: "two" } });
+    expect(delivered).toHaveBeenCalledOnce();
+    expect(refused).not.toHaveBeenCalled();
+  });
+
+  // A managed host can turn a refusal into a structured error result after the tool registered
+  // its receipt: that result is delivered, but nothing was used.
+  it("drops the receipt of a call that answers with a structured error result", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    f.call.mockImplementationOnce((_name, _args, invocation) => {
+      invocation.onDelivered?.(receipt);
+      return Promise.resolve({ isError: true, content: [{ type: "text", text: "refused" }] });
+    });
+    const result = await legacy(f, "tools/call", { name: "echo", arguments: { text: "hi" } });
+    expect(result.result?.isError).toBe(true);
+    expect(receipt).not.toHaveBeenCalled();
+  });
+
+  // #4698 review: behind a transport, the result counts as delivered only once the response that
+  // carries it finished sending to the native client; one that ends unfinished drops the receipt.
+  it.each([
+    [true, 1],
+    [false, 0],
+  ] as const)(
+    "settles behind a transport only once the response finished sending (sent: %s)",
+    async (sent, calls) => {
+      const f = fixture();
+      const receipt = vi.fn();
+      const listeners: ((sent: boolean) => void)[] = [];
+      receiving(f, receipt);
+      const result = await legacy(
+        f,
+        "tools/call",
+        { name: "echo", arguments: { text: "hi" } },
+        { ...f.context, onResponseSettled: (listener) => listeners.push(listener) },
+      );
+      expect(result.result?.content?.[0]?.text).toBe("hi");
+      expect(receipt).not.toHaveBeenCalled();
+      expect(listeners).toHaveLength(1);
+      for (const listener of listeners) listener(sent);
+      expect(receipt).toHaveBeenCalledTimes(calls);
+    },
+  );
+
+  // #4698 review: a streamed client may already hold the result when the response ends unfinished,
+  // so such a call records a possible delivery instead of a use; a finished one records the use.
+  it.each([
+    [true, 1, 0],
+    [false, 0, 1],
+  ] as const)(
+    "records a possible delivery when the response ends unfinished (sent: %s)",
+    async (sent, receipts, possibles) => {
+      const f = fixture();
+      const receipt = vi.fn();
+      const possible = vi.fn();
+      const listeners: ((sent: boolean) => void)[] = [];
+      f.call.mockImplementationOnce((_name, _args, invocation) => {
+        invocation.onDelivered?.(receipt, possible);
+        return Promise.resolve({ content: [{ type: "text", text: "hi" }] });
+      });
+      await legacy(
+        f,
+        "tools/call",
+        { name: "echo", arguments: { text: "hi" } },
+        { ...f.context, onResponseSettled: (listener) => listeners.push(listener) },
+      );
+      expect(possible).not.toHaveBeenCalled();
+      for (const listener of listeners) listener(sent);
+      expect(receipt).toHaveBeenCalledTimes(receipts);
+      expect(possible).toHaveBeenCalledTimes(possibles);
+    },
+  );
+
+  it("records no possible delivery for a structured error result", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    const possible = vi.fn();
+    const listeners: ((sent: boolean) => void)[] = [];
+    f.call.mockImplementationOnce((_name, _args, invocation) => {
+      invocation.onDelivered?.(receipt, possible);
+      return Promise.resolve({ isError: true, content: [{ type: "text", text: "refused" }] });
+    });
+    await legacy(
+      f,
+      "tools/call",
+      { name: "echo", arguments: { text: "hi" } },
+      { ...f.context, onResponseSettled: (listener) => listeners.push(listener) },
+    );
+    for (const listener of listeners) listener(false);
+    expect(receipt).not.toHaveBeenCalled();
+    expect(possible).not.toHaveBeenCalled();
+  });
 });

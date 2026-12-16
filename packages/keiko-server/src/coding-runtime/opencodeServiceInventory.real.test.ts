@@ -14,7 +14,6 @@ import {
   OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
   projectOpenCodeV2ProtocolSurface,
 } from "./opencodeProtocolSurface.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   extractOpenCodeBuiltinPlugins,
   extractOpenCodeConfigurationPaths,
@@ -26,6 +25,10 @@ import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
 } from "./opencodeV2HttpClient.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Drift detection for the complete service inventory (#3908 AC4, #3899 AC3) and its configuration
@@ -244,14 +247,14 @@ describe("pinned OpenCode complete service inventory", () => {
           endpoint: await childEndpoint(launched.child),
           password: launched.password,
         });
-        const version = (await client.info()).version;
-        expect(version).toBe(OPENCODE_PINNED_VERSION);
+        await assertRealBinaryOpenCodeIdentity(client);
         const document = await client.document();
         // The profile withholds these at the source: the producer ships them, and no run loads them.
         const loaded = await loadedBuiltinPlugins(client);
         expect(loaded.filter((id) => OPENCODE_WITHHELD_BUILT_IN_PLUGINS.includes(id))).toEqual([]);
+        // A supplied candidate is judged against the pin's committed inventory, unchanged.
         const live = {
-          version: OPENCODE_PINNED_VERSION,
+          version: realBinaryOpenCodeIdentity().contractVersion,
           operations: extractOpenCodeServiceOperations(document),
           cliCommands: walkCli(binary, root).sort(),
           configurationPaths: extractOpenCodeConfigurationPaths(document),

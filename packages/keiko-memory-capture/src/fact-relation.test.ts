@@ -5,7 +5,6 @@ import {
   compareFacts,
   decideFactRelation,
   mostSimilarFacts,
-  statesChangedFact,
   statesSameFact,
   type FactRelationLabel,
 } from "./fact-relation.js";
@@ -49,10 +48,8 @@ describe("compareFacts", () => {
       ["PostgreSQL 14", "PostgreSQL 16"],
     ] as const) {
       expect(statesSameFact(a, b)).toBe(false);
-      expect(statesChangedFact(a, b)).toBe(true);
     }
-    expect(statesChangedFact("Bevorzugt Tabellen", "Bevorzugt Tabellen.")).toBe(false);
-    expect(statesChangedFact("Wohnt in Bonn", "Bevorzugt Tabellen")).toBe(false);
+    expect(statesSameFact("Bevorzugt Tabellen", "Bevorzugt Tabellen.")).toBe(true);
   });
 });
 
@@ -166,18 +163,51 @@ describe("decideFactRelation", () => {
     });
   });
 
-  it("holds an unconfirmed claim of sameness back only when the facts share a content word", () => {
+  // #4698: a "same" label the words do not prove is a new fact, never a dropped one.
+  it.each([
+    ["Mag Tabellen sehr", "Ich mag Tabellen sehr", "Bevorzugt Tabellen in Berichten", "new"],
+    [
+      "Backups for Atlas run daily at 02:50",
+      "Backups for Atlas run daily at 02:50",
+      "Backups for Atlas run at 02:20",
+      "new",
+    ],
+    [
+      "Atlas does not use PostgreSQL",
+      "Atlas does not use PostgreSQL",
+      "Atlas uses PostgreSQL",
+      "new",
+    ],
+    ["Team B owns the release", "Team B owns the release", "Team A owns the release", "new"],
+  ] as const)(
+    "keeps %s labelled same without proof as a new fact",
+    (body, evidence, related, kind) => {
+      expect(decide(body, evidence, "same", related).kind).toBe(kind);
+    },
+  );
+
+  it("never confirms a fact that repeats its words in another order", () => {
+    const known = "Anna likes Berta";
+    const body = "Anna likes Berta and Berta likes Anna";
+    expect(statesSameFact(known, body)).toBe(false);
+    expect(statesSameFact(body, known)).toBe(false);
+    expect(decide(body, body, "same", known).kind).not.toBe("confirm");
+  });
+
+  it.each([
+    ["Anna reports to Berta", "Berta reports to Anna"],
+    ["Atlas replaced Borealis", "Borealis replaced Atlas"],
+  ])("never confirms the same words in another order: %s / %s", (known, body) => {
+    expect(decide(body, body, "same", known).kind).not.toBe("confirm");
+    expect(decide(body, body, "new", known).kind).not.toBe("confirm");
+    expect(statesSameFact(known, body)).toBe(false);
+    expect(statesSameFact(body, known)).toBe(false);
+  });
+
+  it("still confirms a proven restatement", () => {
     expect(
-      decide(
-        "Mag Tabellen sehr",
-        "Ich mag Tabellen sehr",
-        "same",
-        "Bevorzugt Tabellen in Berichten",
-      ),
-    ).toEqual({ kind: "same-unconfirmed" });
-    expect(decide("Wohnt in Bonn", "Ich wohne in Bonn", "same", "Bevorzugt Tabellen")).toEqual({
-      kind: "new",
-    });
+      decide("Bevorzugt Tabellen.", "Bevorzugt Tabellen", "same", "Bevorzugt Tabellen").kind,
+    ).toBe("confirm");
   });
 });
 
@@ -464,7 +494,6 @@ describe("mostSimilarFacts", () => {
   ])("never reads a reassigned clause as the same fact: %s / %s (#4212)", (a, b) => {
     expect(compareFacts(a, b)).toBe("reassigned");
     expect(statesSameFact(a, b)).toBe(false);
-    expect(statesChangedFact(a, b)).toBe(true);
     expect(decide(a, a, "same", b)).not.toMatchObject({ kind: "confirm" });
   });
 
@@ -477,8 +506,8 @@ describe("mostSimilarFacts", () => {
   });
 
   it("does not let a semantic duplicate swallow another kind of predicate (#4212)", () => {
-    expect(statesChangedFact("I use Python", "I like Python")).toBe(true);
-    expect(statesChangedFact("I like Python", "I love Python")).toBe(false);
+    expect(statesSameFact("I use Python", "I like Python")).toBe(false);
+    expect(statesSameFact("I like Python", "I use Python")).toBe(false);
   });
 
   it("stays linear on one long word", () => {

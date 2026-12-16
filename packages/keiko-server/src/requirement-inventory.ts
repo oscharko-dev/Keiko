@@ -217,6 +217,14 @@ function admittedScopes(
   return { scopes, refusals };
 }
 
+/** Whether every query names a Knowledge Pod the store still holds and may be read. */
+export function knowledgeScopesAvailable(
+  store: KnowledgeStore,
+  queries: readonly RequirementScopeQuery[],
+): boolean {
+  return queries.length > 0 && admittedScopes(store, queries).refusals.length === 0;
+}
+
 export const KNOWLEDGE_DOCUMENT_INVENTORY_MAX = 10_000;
 export type ScopedKnowledgeDocument = QualityIntelligenceHandoff.ScopeDocumentInventoryEntry & {
   readonly documentScope: string;

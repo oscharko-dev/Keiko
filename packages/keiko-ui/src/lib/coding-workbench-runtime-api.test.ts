@@ -486,6 +486,45 @@ describe("Coding Workbench runtime API", () => {
     if (kept === undefined) expect(projected).not.toHaveProperty("modelRefusalReason");
   });
 
+  it.each([
+    ["requestedMode", "requestedMode"],
+    ["mcpServers", undefined],
+    [42, undefined],
+  ] as const)("keeps only a known widened field %s from a refused Retry", async (sent, kept) => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse(
+        {
+          error: {
+            code: "CODING_RUNTIME_RETRY_SELECTION_WIDENED",
+            message: "Runtime request was rejected.",
+          },
+          widenedSelectionField: sent,
+        },
+        409,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    let failure: unknown;
+    try {
+      await retryCodingWorkbenchRuntime("previous-run", {
+        requestId: "retry-needs-narrower-mode",
+        taskIntent: "retry the task",
+        requestedMode: "autonomous-delivery",
+        expectedWorkspace: { root: EXPECTED_ROOT },
+      });
+    } catch (error) {
+      failure = error;
+    }
+    const projected = codingWorkbenchRuntimeApiError(failure);
+    expect(projected.code).toBe("CODING_RUNTIME_RETRY_SELECTION_WIDENED");
+    if (kept === undefined) {
+      expect(projected).not.toHaveProperty("widenedSelectionField");
+    } else {
+      expect(projected.widenedSelectionField).toBe(kept);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reads only the server-owned readiness projection and rejects a forged effective mode", async () => {
     const readiness = {
       schemaVersion: "1",

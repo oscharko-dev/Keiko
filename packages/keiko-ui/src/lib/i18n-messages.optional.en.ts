@@ -2603,7 +2603,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.liveUnavailable":
     "Jira Pod unavailable; open the Local Knowledge window to verify or reconnect.",
   "chat.connectors.title": "Connectors",
-  "chat.connectors.active": "Connectors: {count} active",
+  "chat.connectors.active": "Connectors: {count} selected",
   "chat.connectors.mcp": "MCP servers",
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub Pods",
@@ -2611,6 +2611,19 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "GitHub tools are unavailable until this model passes the tool-calling check in Settings.",
   "chat.connectors.githubUnavailable": "GitHub Pod unavailable",
   "chat.connectors.githubVerify": "Update the GitHub Pod's connection",
+  "chat.connectors.knowledge": "Knowledge Pods",
+  "chat.connectors.noKnowledgePods": "No Knowledge Pods yet",
+  "chat.connectors.knowledgeLoadFailed": "Knowledge Pods could not be loaded.",
+  "chat.connectors.knowledgePolicyDenied": "Its policy keeps models from reading it",
+  "chat.connectors.knowledgeLimit":
+    "Limit: {limit} Knowledge Pods per task. Switch one off to choose another.",
+  "chat.connectors.knowledgeUnavailable": "Knowledge Pod unavailable",
+  "chat.connectors.knowledgeNotReady": "Not ready yet",
+  "chat.connectors.knowledgeHelp": "The task reads only the Pods switched on here.",
+  "chat.connectors.jiraLoadFailed": "Jira Pods could not be loaded.",
+  "chat.connectors.reloadList": "Load again",
+  "chat.connectors.checking": "Checking…",
+  "chat.connectors.clearUnavailable": "Clear unavailable choices",
   "chat.grounding.githubOnly": "GitHub Pod only",
   "chat.grounding.jiraAndGithub": "Jira and GitHub Pods only",
   "githubPods.create": "Create GitHub Pod",
@@ -3189,7 +3202,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.textLeftOut": "The text of this entry does not fit on this page.",
   "githubResults.diffDialogTitle": "Combined diff",
   "githubResults.diffDialogClose": "Close diff window",
-  "githubResults.diffDialogDone": "Close",
   "githubResults.diffCopy": "Copy diff",
   "githubResults.diffCopied": "Diff copied.",
   "githubResults.diffPartial":
@@ -3203,6 +3215,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffLayoutUnified": "One column",
   "githubResults.diffLayoutSplit": "Side by side",
   "githubResults.diffFiles": "Files in this diff",
+  "githubResults.diffChanges": "Changes",
   "githubResults.diffRawText": "Diff text",
   "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
   "githubResults.diffRefused":
@@ -3258,6 +3271,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Separately allow changes to shared Jira configuration, such as screens and monitoring, for this selected Pod. Ordinary Jira writes continue to follow the chosen mode. Full access does not enable instance administration; Jira's own permissions still apply.",
   "chat.connectors.manage": "Manage",
   "chat.connectors.noServers": "No MCP servers set up",
+  "chat.connectors.mcpLoadFailed": "MCP servers could not be loaded.",
+  "chat.connectors.jiraAdministrationWaiting":
+    "The Jira Pod is not ready right now. The grant stays stored and applies again once the Pod is ready; you can switch it off here.",
+  "chat.connectors.pods": "Pods",
+  "chat.connectors.podsUnsupported":
+    "Pods need OpenCode's own tools, which this coding runtime does not run.",
   "chat.connectors.noPods": "No Jira Pods yet",
   "chat.connectors.attention": "Check",
   "chat.connectors.access": "Access",
@@ -3367,6 +3386,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The change was made. The issue already breaks these template rules in fields this change did not touch. Ask Keiko to repair them, or fix them in Jira.",
   "chat.jira.outcome.failure.releaseScope":
     "Attachments are not part of this release, so nothing was changed in Jira. Describe the file in a comment instead, or add it in Jira itself.",
+  "chat.jira.failure.unavailable":
+    "This request is no longer available. It was already decided, has expired or was withdrawn. Reload the chat and check the state in Jira.",
+  "chat.jira.failure.invalid":
+    "Keiko could not accept this as it is. Check the entries and try again.",
+  "chat.jira.failure.tooLarge": "This is too large to send. Reduce the selection and try again.",
+  "chat.jira.failure.connection":
+    "The Jira connection is not ready. Open the Local Knowledge window and verify the connection.",
+  "chat.jira.failure.authentication":
+    "Jira rejected the token of this connection. Open the Local Knowledge window and replace the token on the Jira Pod.",
+  "chat.jira.failure.unsupportedVersion":
+    "This Jira release is not supported: Keiko requires Jira Data Center 10.3.0 or later. Upgrade Jira, or choose another Jira Pod.",
   "chat.jira.tool": "Jira action",
   "chat.jira.catalog.discover": "Find Jira actions",
   "chat.jira.catalog.describe": "Select Jira actions",
@@ -5332,6 +5362,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.copy.failedStatus": "Clipboard access failed. Select the answer manually and copy it.",
   "chat.copy.copied": "Copied",
   "chat.copy.message": "Copy answer",
+  "chat.answer.startCodingTask": "Start a coding task from this answer",
   "chat.regenerate.cancelled": "Regeneration cancelled",
   "chat.regenerate.running": "Regenerating response",
   "chat.regenerate.cancel": "Cancel regeneration",
@@ -5555,6 +5586,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.enablement.operatorInvalid": "Memory is off because of an operator setting.",
   "memoria.enablement.personUnreadable": "Your setting could not be read. Memory is off.",
   "memoria.enablement.retry": "Reload memory setting",
+  "memoria.enablement.runningTasks":
+    "Applies from the next message. A coding task that is already running keeps what it already received until its run ends.",
   "memoria.learned.title": "Where this comes from",
   "memoria.learned.chat": "Learned in a chat on {date}",
   "memoria.learned.workflow": "Learned in a workflow run on {date}",
@@ -5600,7 +5633,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.loadingMemory": "Loading memory...",
   "memoria.retry": "Retry",
   "memoria.removedTitle": "Memory removed",
-  "memoria.removedBody": "The memory is deleted and Keiko will not use it again.",
+  "memoria.removedBody": "The memory is deleted. No new chat or task will use it.",
+  "memory.liveCodingSessionKeeps":
+    "A running coding task already received this memory. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+  "memory.liveCodingSessionKeepsMany":
+    "A running coding task already received some of these memories. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+  "memory.liveCodingSessionMayKeep":
+    "A running coding task may have received this memory. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+  "memory.liveCodingSessionMayKeepMany":
+    "A running coding task may have received some of these memories. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
   "memoria.notFoundTitle": "Memory not found",
   "memoria.notFoundBody": "This memory may have been deleted. Open a memory from the list instead.",
   "memoria.articleLabel": "Memory record: {preview}",
@@ -5623,6 +5664,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.clearEntryCount":
     "{count} entries will be deleted, including pinned and earlier entries.",
   "memoria.clearOneEntry": "1 entry will be deleted.",
+  "memoria.clearRunningTasks":
+    "A coding task that is already running keeps what it already received until its run ends.",
   "memoria.nothingToDelete": "There are no memories or unused proposals to delete.",
   "memoria.deletedAll": "The memories and unused proposals have been deleted.",
   "memoria.deleteRecord": "Delete",
@@ -6561,7 +6604,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Showing only the first {count} entries — this folder contains more.",
   "filesWidget.directory.showMore": "Show {count} more entries",
   "filesWidget.directory.empty": "Empty folder.",
-  "filesWidget.diff.backToFiles": "Back to files",
   "filesWidget.diff.langLabel": "git diff",
   "filesWidget.diff.close": "Close diff",
   "filesWidget.diff.loading": "Loading diff…",

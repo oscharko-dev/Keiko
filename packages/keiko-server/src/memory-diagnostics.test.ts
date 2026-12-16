@@ -347,7 +347,11 @@ describe("exportMemoryDiagnostics — sanitised audit tail", () => {
     expect(diag.recentAuditEvents).toHaveLength(1);
     const first = diag.recentAuditEvents[0];
     if (first !== undefined && first.kind !== "memory:workflow-used") {
-      if (first.kind === "memory:retrieved" || first.kind === "memory:workflow-omitted") {
+      if (
+        first.kind === "memory:retrieved" ||
+        first.kind === "memory:workflow-omitted" ||
+        first.kind === "memory:workflow-omitted-count"
+      ) {
         expect(first.scopes).toHaveLength(1);
       } else {
         expect(first.scope.kind).toBe("user");

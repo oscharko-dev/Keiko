@@ -66,6 +66,32 @@ export interface ManagedMcpInvocationContext {
    * server asked and did not get one is never a confirmed success, whatever the server replies.
    */
   readonly serverRequestUnconfirmed?: ((outcome: ManagedMcpUnconfirmedOutcome) => void) | undefined;
+  /**
+   * Registers work that runs only once this call's successful result is handed back to the
+   * client, after the relay's final admission check: a receipt that the result was used. The relay
+   * keeps one queue per call; a refused or failed call, or one that answers with a structured error
+   * result, drops its receipts. Absent outside a relay: nothing is recorded.
+   * A receipt must not throw: it settles its own failures (with their evidence), because the
+   * result it records was already delivered. `possible` runs instead when the response that carries
+   * the result ended unfinished after the result may have left the relay: delivery can then be
+   * neither confirmed nor ruled out, so the caller records it as possible, never as a use.
+   */
+  readonly onDelivered?: ((receipt: () => void, possible?: () => void) => void) | undefined;
+  /**
+   * Registers a listener told once whether the response that carries this call's result finished
+   * sending to the native client (`true`) or ended without finishing (`false`). The relay then
+   * settles the call's receipts only for a response that finished, and drops them otherwise. Absent
+   * where no transport stands between the result and its client: receipts settle at hand-back.
+   */
+  readonly onResponseSettled?: ((listener: (sent: boolean) => void) => void) | undefined;
+  /**
+   * Registers a check the transport runs right before the response that carries this call's result
+   * writes its headers and before each of its body chunks: the last moment the result can still be
+   * held back. A check that fails ends the response before more of it leaves, and the call's
+   * receipts never settle as a use. Absent where no transport stands between the result and its
+   * client: the result's own last check before hand-back is the final one.
+   */
+  readonly onBeforeSend?: ((check: () => boolean) => void) | undefined;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly signal: AbortSignal;

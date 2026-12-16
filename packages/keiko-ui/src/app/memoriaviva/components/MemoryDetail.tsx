@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -19,12 +20,20 @@ import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-con
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { fetchMemory, type MemoryDetailResponse } from "@/lib/memory-api";
 import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
+import { ApiError } from "@/lib/api-shared-primitives";
 
 import { explainMemoryFailure } from "./memory-failure";
 import { MemoryEvidence } from "./MemoryEvidence";
 import { MemoryActions } from "./MemoryActions";
 import { learnedLabel } from "@/lib/memory-learned-label";
 import { sourceKindLabel } from "@/lib/memory-source-label";
+import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
+import { LiveCodingSessionWarning } from "@/app/components/desktop/LiveCodingSessionWarning";
+import statusStyles from "@/app/components/desktop/MemoryDeletionStatus.module.css";
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
 
 // ---------------------------------------------------------------------------
 // Provenance, in words
@@ -37,10 +46,13 @@ function LearnedSection({
   readonly record: MemoryRecord;
   readonly t: I18nTranslate;
 }): ReactNode {
+  const locale = useLocale();
   return (
     <section aria-label={t("memoria.learned.title")} className="mc-section">
       <h2 className="lk-section-head">{t("memoria.learned.title")}</h2>
-      <p className="mc-learned">{learnedLabel(record.provenance, t, record.sourceChatTitle)}</p>
+      <p className="mc-learned">
+        {learnedLabel(record.provenance, t, locale, record.sourceChatTitle)}
+      </p>
       <p className="mc-learned">{sourceKindLabel(record.provenance.sourceKind, t)}</p>
       <MemoryEvidence evidence={record.provenance.evidenceSpan} />
     </section>
@@ -156,29 +168,119 @@ function RecordContent({
   );
 }
 
-function EmptyMemoryDetail({
-  removed,
-  onBack,
-  controlRef,
+function RemovedRecordStatus({
+  hold,
   t,
 }: {
-  readonly removed: boolean;
+  readonly hold: LiveCodingSessionMemoryHold | undefined;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  return (
+    <>
+      <p className={statusStyles.cmpText}>{t("memoria.removedBody")}</p>
+      <LiveCodingSessionWarning hold={hold} translate={t} />
+    </>
+  );
+}
+
+/** A record that was not found; a removed one shows in the detail's lasting status region. */
+function EmptyMemoryDetail({
+  onBack,
+  t,
+}: {
   readonly onBack: MemoryDetailProps["onBack"];
-  readonly controlRef: (node: BackControlElement) => void;
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
     <div className="lk-empty">
       <div>
-        <p className="lk-empty-title">
-          {t(removed ? "memoria.removedTitle" : "memoria.notFoundTitle")}
-        </p>
+        <p className="lk-empty-title">{t("memoria.notFoundTitle")}</p>
         <p role="status" aria-live="polite" className="lk-empty-body">
-          {t(removed ? "memoria.removedBody" : "memoria.notFoundBody")}
+          {t("memoria.notFoundBody")}
         </p>
         <p>
-          <BackToMemoriaControl onBack={onBack} controlRef={controlRef} t={t} />
+          <BackToMemoriaControl onBack={onBack} t={t} />
         </p>
+      </div>
+    </div>
+  );
+}
+
+function LoadErrorAlert({
+  error,
+  onRetry,
+  t,
+}: {
+  readonly error: string;
+  readonly onRetry: () => void;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  return (
+    <div role="alert" aria-live="assertive" className="lk-alert">
+      {error}
+      <button type="button" className="lk-alert-retry" onClick={onRetry}>
+        {t("memoria.retry")}
+      </button>
+    </div>
+  );
+}
+
+/** The record's text, or one line while it is hidden: being read, or unavailable after a failure. */
+function ShownRecordContent({
+  record,
+  textHidden,
+  reading,
+  onBack,
+  t,
+}: {
+  readonly record: MemoryRecord;
+  readonly textHidden: boolean;
+  readonly reading: boolean;
+  readonly onBack: MemoryDetailProps["onBack"];
+  readonly t: I18nTranslate;
+}): ReactNode {
+  if (!textHidden) return <RecordContent record={record} onBack={onBack} t={t} />;
+  return (
+    <output className="lk-loading">
+      {t(reading ? "memoria.loadingMemory" : "memoria.journal.contentUnavailable")}
+    </output>
+  );
+}
+
+/**
+ * The detail's lasting status region: mounted before any deletion, so the confirmation and the
+ * warning after it are announced when they arrive (#4698 review); the back control follows them.
+ */
+function RemovalStatusRegion({
+  removed,
+  hold,
+  onBack,
+  controlRef,
+  t,
+}: {
+  readonly removed: boolean;
+  readonly hold: LiveCodingSessionMemoryHold | undefined;
+  readonly onBack: MemoryDetailProps["onBack"];
+  readonly controlRef: (node: BackControlElement) => void;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  // The same nodes stay mounted; only the removed state gives them the empty-state card.
+  return (
+    <div className={removed ? "lk-empty" : undefined}>
+      <div>
+        <div role="status" aria-live="polite">
+          {removed ? (
+            <>
+              <p className="lk-empty-title">{t("memoria.removedTitle")}</p>
+              <RemovedRecordStatus hold={hold} t={t} />
+            </>
+          ) : null}
+        </div>
+        {removed ? (
+          <p>
+            <BackToMemoriaControl onBack={onBack} controlRef={controlRef} t={t} />
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -194,15 +296,31 @@ export function MemoryDetail({
   const id = successor?.original === requestedId ? successor.id : requestedId;
   const [record, setRecord] = useState<MemoryRecord | null>(null);
   const [loading, setLoading] = useState(true);
-  const [contentPending, setContentPending] = useState(false);
+  // Two separate facts: the shown text is hidden until a read succeeds (`textHidden`), and a read
+  // of the record is under way (`readingContent`, which also holds the actions). A failed read ends
+  // only the second: the text stays hidden behind the error and its Retry (#4698 review).
+  const [textHidden, setTextHidden] = useState(false);
+  const [readingContent, setReadingContent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  // Counts invalidations from outside this view, including writes from another local view. A write
+  // that started under an older count is not the newest truth; the record is read again instead.
+  const viewEpochRef = useRef(0);
+  const viewEpoch = useCallback((): number => viewEpochRef.current, []);
+  const [viewOrigin] = useState(() => Symbol("memory-detail"));
+  const shownRecordRef = useRef<MemoryRecord | null>(null);
+  // The current reader, for a write result that a newer invalidation superseded.
+  const loadRef = useRef<(change?: "updated" | "edited") => Promise<void>>(() => Promise.resolve());
+  useEffect(() => {
+    shownRecordRef.current = record;
+  }, [record]);
   const savedSuccessor = useRef<string | undefined>(undefined);
   const removedIdRef = useRef<string | undefined>(undefined);
   // True after a destructive action (forget/delete) cleared the record — the
   // empty state then confirms the removal and offers a way back instead of a
   // dead-end "Memory not found" (uiux-fix F005).
   const [removed, setRemoved] = useState(false);
+  const [liveSessionKeeps, setLiveSessionKeeps] = useState<LiveCodingSessionMemoryHold>();
   const articleRef = useRef<HTMLElement>(null);
   const restoreRemovedFocus = useRef(false);
   const removedBackControlRef = useRef<BackControlElement>(null);
@@ -221,11 +339,19 @@ export function MemoryDetail({
   }, [id]);
 
   const handleRecordChange = useCallback(
-    (updated: MemoryRecord | null): void => {
+    (
+      updated: MemoryRecord | null,
+      liveCodingSessionKeeps?: LiveCodingSessionMemoryHold,
+      startedEpoch?: number,
+    ): void => {
+      setLiveSessionKeeps(updated === null ? liveCodingSessionKeeps : undefined);
       if (updated === null) showRemovedRecord();
-      else if (removedIdRef.current !== id) {
-        // The saved record is the newest truth: a read that started before it (correctMemory
-        // announces the edit of the old entry first) must not settle over it.
+      else if (startedEpoch !== undefined && startedEpoch !== viewEpochRef.current) {
+        // Superseded by a newer invalidation: read again, the text hidden until the read succeeds.
+        if (updated.id === id) void loadRef.current("edited");
+        else setSuccessor({ original: requestedId, id: updated.id });
+      } else if (removedIdRef.current !== id) {
+        // The result of this view's own write is current. Cancel reads that began before it.
         requestSeqRef.current += 1;
         setLoading(false);
         if (updated.id !== id) {
@@ -233,7 +359,8 @@ export function MemoryDetail({
           setSuccessor({ original: requestedId, id: updated.id });
         }
         setRecord(updated);
-        setContentPending(false);
+        setTextHidden(false);
+        setReadingContent(false);
       }
     },
     [id, requestedId, showRemovedRecord],
@@ -257,23 +384,39 @@ export function MemoryDetail({
       }
       const seq = (requestSeqRef.current += 1);
       if (change === undefined) setLoading(true);
-      if (change === "edited") setContentPending(true);
+      else {
+        setTextHidden(true);
+        setReadingContent(true);
+      }
       setError(null);
       setRemoved(false);
+      // A hold belongs to the deletion it was reported for, never to a record read afterwards.
+      setLiveSessionKeeps(undefined);
       try {
         const res: MemoryDetailResponse = await fetchMemoryImpl(id as MemoryId);
         if (seq === requestSeqRef.current) {
           setRecord(res.memory);
-          setContentPending(false);
+          setTextHidden(false);
+          setReadingContent(false);
         }
       } catch (err) {
-        if (seq === requestSeqRef.current) setError(explainMemoryFailure(err, "load", t));
+        if (seq !== requestSeqRef.current) return;
+        // A shown record that is gone when read again was removed elsewhere, not a failed load.
+        if (change !== undefined && isNotFound(err)) showRemovedRecord();
+        else {
+          setReadingContent(false);
+          setError(explainMemoryFailure(err, "load", t));
+        }
       } finally {
         if (seq === requestSeqRef.current) setLoading(false);
       }
     },
     [id, fetchMemoryImpl, showRemovedRecord, t],
   );
+
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
 
   useEffect(() => {
     if (savedSuccessor.current === id) savedSuccessor.current = undefined;
@@ -286,90 +429,98 @@ export function MemoryDetail({
   useEffect(
     () =>
       subscribeMemoryVaultViewChanges((change) => {
-        if (change.kind === "cleared" || change.kind === "invalidated") {
-          if (change.ids.includes(id)) showRemovedRecord();
-          else void load();
+        // Another tab changed something: hide the text, keep the actions and any open dialog.
+        if (change.kind === "changed-elsewhere") {
+          viewEpochRef.current += 1;
+          void load("edited");
           return;
         }
-        if (!change.ids.includes(id)) return;
+        if (change.kind === "cleared" || change.kind === "invalidated") {
+          viewEpochRef.current += 1;
+          if (change.ids.includes(id)) showRemovedRecord();
+          // A shown record is verified again with its text hidden, so a failed read keeps it hidden.
+          else void load(shownRecordRef.current?.id === id ? "edited" : undefined);
+          return;
+        }
+        if (!change.ids.includes(id) || change.origin === viewOrigin) return;
+        viewEpochRef.current += 1;
         if (change.kind === "removed") showRemovedRecord();
         else void load(change.kind);
       }),
-    [id, load, showRemovedRecord],
+    [id, load, showRemovedRecord, viewOrigin],
   );
 
   function articleLabelFor(current: MemoryRecord): string {
-    return contentPending
+    if (textHidden && !readingContent) return t("memoria.journal.contentUnavailable");
+    return textHidden
       ? t("memoria.loadingMemory")
       : t("memoria.articleLabel", { preview: current.body.slice(0, 60) });
   }
 
-  if (loading) {
-    return (
-      <p role="status" aria-live="polite" className="lk-loading">
-        {t("memoria.loadingMemory")}
-      </p>
-    );
-  }
+  const retryLoad = (): void => {
+    if (record?.id === id) void load(textHidden ? "edited" : "updated");
+    else void load();
+  };
+  const draftReadRetry = textHidden && !readingContent && error !== null ? retryLoad : undefined;
+  const loadError =
+    error === null ? null : <LoadErrorAlert error={error} onRetry={retryLoad} t={t} />;
 
-  function renderLoadError(): ReactNode {
-    if (error === null) return null;
-    return (
-      <div role="alert" aria-live="assertive" className="lk-alert">
-        {error}
-        <button
-          type="button"
-          className="lk-alert-retry"
-          onClick={() => {
-            if (record?.id === id) void load(contentPending ? "edited" : "updated");
-            else void load();
-          }}
-        >
-          {t("memoria.retry")}
-        </button>
-      </div>
-    );
-  }
-  const loadError = renderLoadError();
-  if (loadError !== null && record?.id !== id) {
-    return (
-      <>
-        {loadError}
-        <p>
-          <BackToMemoriaControl onBack={onBack} t={t} />
+  function renderBody(): ReactNode {
+    if (loading) {
+      return (
+        <p role="status" aria-live="polite" className="lk-loading">
+          {t("memoria.loadingMemory")}
         </p>
-      </>
-    );
-  }
-
-  if (record === null) {
+      );
+    }
+    if (loadError !== null && record?.id !== id) {
+      return (
+        <>
+          {loadError}
+          <p>
+            <BackToMemoriaControl onBack={onBack} t={t} />
+          </p>
+        </>
+      );
+    }
+    if (record === null) return removed ? null : <EmptyMemoryDetail onBack={onBack} t={t} />;
     return (
-      <EmptyMemoryDetail
-        removed={removed}
-        onBack={onBack}
-        controlRef={setRemovedBackControlRef}
-        t={t}
-      />
+      <article ref={articleRef} aria-label={articleLabelFor(record)} className="mc-detail">
+        {loadError}
+        <ShownRecordContent
+          record={record}
+          textHidden={textHidden}
+          reading={readingContent}
+          onBack={onBack}
+          t={t}
+        />
+        <section aria-label={t("memoria.actions")} className="mc-section">
+          <h2 className="lk-section-head">{t("memoria.actions")}</h2>
+          <MemoryActions
+            key={requestedId}
+            record={record}
+            onRecordChange={handleRecordChange}
+            viewEpoch={viewEpoch}
+            viewOrigin={viewOrigin}
+            onRetryDraftRead={draftReadRetry}
+            contentPending={readingContent}
+            textHidden={textHidden}
+          />
+        </section>
+      </article>
     );
   }
 
   return (
-    <article ref={articleRef} aria-label={articleLabelFor(record)} className="mc-detail">
-      {loadError}
-      {contentPending ? (
-        <output className="lk-loading">{t("memoria.loadingMemory")}</output>
-      ) : (
-        <RecordContent record={record} onBack={onBack} t={t} />
-      )}
-      <section aria-label={t("memoria.actions")} className="mc-section">
-        <h2 className="lk-section-head">{t("memoria.actions")}</h2>
-        <MemoryActions
-          key={requestedId}
-          record={record}
-          onRecordChange={handleRecordChange}
-          contentPending={contentPending}
-        />
-      </section>
-    </article>
+    <>
+      {renderBody()}
+      <RemovalStatusRegion
+        removed={removed && record === null}
+        hold={liveSessionKeeps}
+        onBack={onBack}
+        controlRef={setRemovedBackControlRef}
+        t={t}
+      />
+    </>
   );
 }

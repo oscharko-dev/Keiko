@@ -7,9 +7,14 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { canonicalise } from "./hashing.js";
+import {
+  hasExactKeys,
+  isCanonicalInstant,
+  isCanonicalSignature,
+  isRecord,
+} from "./signed-document-shape.js";
 
 const KEY_ID = /^[a-f0-9]{64}$/u;
-const BASE64 = /^[A-Za-z0-9+/]{86}==$/u;
 const ROLE = "keiko-portable-release";
 const ALGORITHM = "ed25519";
 export const PORTABLE_RELEASE_TRUST_MAX_LIFETIME_MS = 366 * 24 * 60 * 60 * 1000;
@@ -77,27 +82,6 @@ interface PortableReleaseTrustMetadata {
   readonly signedAt: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function exactTrustKeys(value: Record<string, unknown>): boolean {
-  const actual = Object.keys(value).sort((left, right) => left.localeCompare(right, "en-US"));
-  const expected = [...TRUST_KEYS].sort((left, right) => left.localeCompare(right, "en-US"));
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
-}
-
-function validIsoInstant(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const instant = new Date(value);
-  return Number.isFinite(instant.valueOf()) && instant.toISOString() === value;
-}
-
-function canonicalBase64Signature(value: unknown): value is string {
-  if (typeof value !== "string" || !BASE64.test(value)) return false;
-  return Buffer.from(value, "base64").toString("base64") === value;
-}
-
 function releaseId(manifest: Record<string, unknown>): number | undefined {
   const release = manifest.release;
   if (!isRecord(release)) return undefined;
@@ -124,8 +108,8 @@ function validTrustVersion(value: Record<string, unknown>): boolean {
 }
 
 function validTrustWindow(value: Record<string, unknown>): boolean {
-  const signedAt = validIsoInstant(value.signedAt) ? new Date(value.signedAt) : undefined;
-  const expiresAt = validIsoInstant(value.expiresAt) ? new Date(value.expiresAt) : undefined;
+  const signedAt = isCanonicalInstant(value.signedAt) ? new Date(value.signedAt) : undefined;
+  const expiresAt = isCanonicalInstant(value.expiresAt) ? new Date(value.expiresAt) : undefined;
   const lifetime =
     expiresAt !== undefined && signedAt !== undefined
       ? expiresAt.valueOf() - signedAt.valueOf()
@@ -137,12 +121,12 @@ function trustMetadata(
   manifest: Record<string, unknown>,
 ): PortableReleaseTrustMetadata | undefined {
   const value = manifest.releaseTrust;
-  if (!isRecord(value) || !exactTrustKeys(value)) return undefined;
+  if (!isRecord(value) || !hasExactKeys(value, TRUST_KEYS)) return undefined;
   if (
     !validTrustIdentity(value) ||
     !validTrustVersion(value) ||
     !validTrustWindow(value) ||
-    !canonicalBase64Signature(value.signature)
+    !isCanonicalSignature(value.signature)
   ) {
     return undefined;
   }
@@ -186,7 +170,7 @@ export function createPortableReleaseTrust(
   if (releaseId(manifest) !== options.metadataVersion) {
     throw new TypeError("portable release metadata version must match the GitHub release id");
   }
-  if (!validIsoInstant(options.signedAt) || !validIsoInstant(options.expiresAt)) {
+  if (!isCanonicalInstant(options.signedAt) || !isCanonicalInstant(options.expiresAt)) {
     throw new TypeError("portable release trust timestamps must be canonical ISO instants");
   }
   const lifetime = new Date(options.expiresAt).valueOf() - new Date(options.signedAt).valueOf();

@@ -439,6 +439,13 @@ export interface WindowsStepSupervisorCopy {
   readonly refused: (code: number, launched: boolean) => void;
 }
 
+/** A verified private supervisor copy awaiting the step's final workspace grants. */
+export interface PreparedWindowsStepSupervisorCopy {
+  readonly acquire: (grantedRoots: readonly string[]) => WindowsStepSupervisorCopy;
+  /** Removes the unused copy if the step was cancelled or its final admission failed. */
+  readonly discard: () => Promise<void>;
+}
+
 /**
  * What keiko-tools decided for one step about the patched Node.js (#4492), as closed values only:
  * the log carries them, never a path.
@@ -481,6 +488,8 @@ export interface WindowsStepSupervisor {
    * when the supervisor no longer matches its pin or no drive letter is free.
    */
   readonly acquire: (grantedRoots: readonly string[]) => WindowsStepSupervisorCopy;
+  /** Live Windows runs await custody before resolving the workspace grants they will use. */
+  readonly prepare?: (signal: AbortSignal) => Promise<PreparedWindowsStepSupervisorCopy>;
   /** Absolute read-only directories a step's toolchains need besides its executable's own. */
   readonly readRoots: readonly string[];
   /**

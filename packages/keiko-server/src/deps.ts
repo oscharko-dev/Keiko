@@ -36,12 +36,22 @@ import {
   createNativeHistoryCapture,
   createTaskBranchHistoryFollow,
 } from "./coding-runtime/codingRuntimeHistory.js";
+import type { CodingRunPauseEnter } from "./coding-runtime/codingRunPauseHold.js";
+import type { CodingRunLivenessWatch } from "./coding-runtime/codingRunLiveness.js";
 import type { CodingRuntimeConversation } from "./coding-runtime/codingRuntimeContextUsage.js";
 import { createCodingJiraPods, type CodingJiraPods } from "./coding-runtime/codingJiraPodMcp.js";
 import {
   createCodingGitHubPods,
   type CodingGitHubPods,
 } from "./coding-runtime/codingGitHubPodMcp.js";
+import {
+  createCodingKnowledgePods,
+  type CodingKnowledgePods,
+} from "./coding-runtime/codingKnowledgePodMcp.js";
+import {
+  createCodingMemoryRecall,
+  type CodingMemoryRecall,
+} from "./coding-runtime/codingMemoryRecallMcp.js";
 import { jiraEmailTemplateInspection } from "./atlassian/jiraEmailTemplateComposition.js";
 import {
   createStateCodingSessionContinuity,
@@ -52,6 +62,7 @@ import {
   createMcpCredentialRelay,
   egressMcpRelayUpstream,
   type McpCredentialRelay,
+  type McpRelayPauseEntry,
   type McpRelayUpstream,
 } from "./mcp/mcpCredentialRelay.js";
 import {
@@ -162,6 +173,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchModelSource,
   CodingWorkbenchRuntimeEvidenceClass,
+  CodingWorkbenchRuntimeReadiness,
   CodingWorkbenchRuntimeVersion,
   CodingWorkbenchRuntimeUnavailableReason,
   CommandTerminationEvidence,
@@ -451,6 +463,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   resolveGroundingLimits,
   type GroundingLimits,
+  type LiveCodingSessionMemoryHold,
   type MemoryOperatorSwitchState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EditorLanguageRouteOptions } from "./editor/languageRoutes.js";
@@ -982,6 +995,13 @@ interface CodingWorkbenchRunDependencies {
   readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
   readonly codingHistoryCompletionBlocked?: ((taskId: string) => boolean) | undefined;
   readonly hasLiveCodingRun?: (() => boolean) | undefined;
+  /**
+   * Whether a Coding run that is still live holds, or may hold, one of these memories: its running
+   * session keeps that text until it ends, so a Forget says so instead of promising more (#4698
+   * review).
+   */
+  readonly memoryHeldByLiveCodingRun?:
+    ((memoryIds: readonly string[]) => LiveCodingSessionMemoryHold | undefined) | undefined;
   readonly removeCodingRepository?: CodingWorkbenchRuntimeControl["removeRepository"] | undefined;
   readonly codingRuntimeOrchestrator?: CodingWorkbenchRuntimeControl | undefined;
   readonly codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore | undefined;
@@ -1003,6 +1023,7 @@ interface CodingWorkbenchReadinessDependencies {
   /** Evidence defaults to unverified when the host does not supply a class. */
   readonly codingRuntimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
   readonly codingRuntimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
+  readonly codingRuntimeConfiguredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   /** Readiness reports the same deployment ceiling that the runtime authority enforces. */
   readonly codingRuntimeDeploymentCeiling?: CodingWorkbenchMode | undefined;
 }
@@ -1073,6 +1094,12 @@ export interface UiHandlerDeps
           capability: string,
           audience: "model-gateway" | "tool-facade",
         ) => unknown;
+        /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+        readonly enterPause?: CodingRunPauseEnter | undefined;
+        /** The same gate by run id, for the MCP relay's run-bound binding (#4698 review). */
+        readonly enterRunPause?: McpRelayPauseEntry | undefined;
+        /** Whether a run's authority still stands behind its relayed work (#4698 review). */
+        readonly watchRun?: CodingRunLivenessWatch | undefined;
         // Admits one model call of the run before provider dispatch; books no tokens (#4346).
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
@@ -5118,6 +5145,8 @@ interface UiHandlerDepsAssemblyArgs {
   /** The Jira Pods a Coding run may be started with; absent without the managed MCP relay. */
   readonly codingJiraPods?: CodingJiraPods | undefined;
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
+  readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
+  readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
   /** The model check a coding run's start awaits; bound once the deps graph that runs it exists. */
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
@@ -5480,8 +5509,9 @@ function mcpRelayDeps(args: UiHandlerDepsAssemblyArgs): Pick<UiHandlerDeps, "mcp
   return {
     mcpRelay: {
       relay: args.mcpCredentialRelay,
-      upstream: egressMcpRelayUpstream(() =>
-        resolveOutboundHttpEgressConfig(undefined, args.options.env),
+      upstream: egressMcpRelayUpstream(
+        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.options.activityLog ?? processServerLogSink(),
       ),
     },
   };
@@ -5496,8 +5526,9 @@ function repositoryRelayDeps(
   return {
     repositoryRelay: {
       relay: args.repositoryCredentialRelay,
-      upstream: egressRepositoryRelayUpstream(() =>
-        resolveOutboundHttpEgressConfig(undefined, args.options.env),
+      upstream: egressRepositoryRelayUpstream(
+        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.options.activityLog ?? processServerLogSink(),
       ),
     },
   };
@@ -5517,6 +5548,8 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   mcpAuthorization: McpAuthorization;
   codingJiraPods: CodingJiraPods | undefined;
   codingGitHubPods: CodingGitHubPods | undefined;
+  codingKnowledgePods: CodingKnowledgePods | undefined;
+  codingMemoryRecall: CodingMemoryRecall | undefined;
 } {
   const mcpSettings = buildMcpSettings(args);
   const mcpAuthorization = createMcpAuthorization({
@@ -5547,20 +5580,26 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
       args.mcpCredentialRelay === undefined
         ? undefined
         : createCodingGitHubPods(args.options.activityLog ?? processServerLogSink()),
+    codingKnowledgePods:
+      args.mcpCredentialRelay === undefined
+        ? undefined
+        : createCodingKnowledgePods(args.options.activityLog ?? processServerLogSink()),
+    codingMemoryRecall:
+      args.mcpCredentialRelay === undefined
+        ? undefined
+        : createCodingMemoryRecall(args.options.activityLog ?? processServerLogSink()),
   };
 }
 
 function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
-  const { mcpSettings, mcpConnections, mcpAuthorization, codingJiraPods, codingGitHubPods } =
-    buildMcpServices(args);
+  const { mcpSettings, mcpAuthorization, ...codingConnectors } = buildMcpServices(args);
+  const { mcpConnections } = codingConnectors;
   const dapRuntime = createDapRuntimeReference(args.options);
   const codingModelReadiness: CodingModelReadinessBinding = {};
   const runtimeArgs = {
     ...args,
     github: createGitHubRuntimeOwners(args),
-    mcpConnections,
-    codingJiraPods,
-    codingGitHubPods,
+    ...codingConnectors,
     codingModelReadiness,
   };
   const services = assembleUiHandlerRuntimeServices(runtimeArgs, dapRuntime);
@@ -5648,7 +5687,9 @@ function finishAssembledUiHandlerDeps(
     deps,
   );
   installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
-  installCodingGitHubPods(deps, runtimeArgs.codingGitHubPods);
+  installCodingPodService(deps, runtimeArgs.codingGitHubPods);
+  installCodingPodService(deps, runtimeArgs.codingKnowledgePods);
+  installCodingPodService(deps, runtimeArgs.codingMemoryRecall);
   installLauncherBrowserClose(deps);
   return installWorkbenchSelections(
     runtimeArgs.bundle.codingRuntimeRunStore ?? runtimeArgs.bundle.codingRuntimeSnapshotStore,
@@ -5895,7 +5936,15 @@ function installCodingJiraPods(
   });
 }
 
-function installCodingGitHubPods(deps: UiHandlerDeps, pods: CodingGitHubPods | undefined): void {
+/** Attach a Pod service to the deps graph and close its relay hosts with it. */
+function installCodingPodService(
+  deps: UiHandlerDeps,
+  pods:
+    | (Pick<CodingGitHubPods | CodingKnowledgePods | CodingMemoryRecall, "close"> & {
+        readonly attach: (deps: UiHandlerDeps) => void;
+      })
+    | undefined,
+): void {
   if (pods === undefined) return;
   pods.attach(deps);
   const previous = deps.dispose;
@@ -6061,13 +6110,23 @@ function sharedCodingRuntimeServices(
 ): WorkbenchSlotSharedServices {
   const localHost = runtimeHost === undefined ? undefined : createLocalCodingRunHost(runtimeHost);
   const verificationDebt = createCodingRuntimeVerificationDebt("snapshots");
+  const projectMemory =
+    services.peripherals.memoryVault === undefined
+      ? undefined
+      : createUiCodingRuntimeProjectMemory(args, services.peripherals.memoryVault);
+  // Mid-run recall shares the start context's port, so one run memory list holds both.
+  args.codingMemoryRecall?.useProjectMemory(projectMemory);
+  // A retained session continues only while the memory text it holds still holds (#4698 review).
+  args.codingSessionContinuity.useMemory(projectMemory?.sessionContinuity);
   const settledFacts: WorkbenchSlotSharedServices["settledFacts"] = new Map();
   const runControls = createCodingRunControlDirectory<CodingWorkbenchRuntimeControl>((runId) => {
     verificationDebt.forget(runId);
     localHost?.forget(runId);
+    projectMemory?.runForgotten?.(runId);
   });
   return {
     ...services,
+    projectMemory,
     runtimeHost: localHost,
     admission: args.bundle.codingRunAdmission,
     verificationDebt,
@@ -6115,6 +6174,7 @@ function codingRunWindowFields(
   return {
     codingRuntimeControlPlane: withProcessCodingWakes(
       args,
+      shared.runtimeComposition.runtimeVersion?.opencode,
       primary,
       workbenchSlots,
       resolveCodingRun,
@@ -6162,6 +6222,11 @@ function composeProcessCodingRuntime(
 // interactive admission. The actor owns the admitted run and its scope.
 interface WorkbenchSlotSharedServices {
   readonly peripherals: PeripheralManagers;
+  /**
+   * One project memory port for every Workbench: it holds each run's used-memory list, and mid-run
+   * recall writes into the same port, so a run's list is complete whichever Workbench shows it.
+   */
+  readonly projectMemory: CodingRuntimeProjectMemoryPort | undefined;
   readonly codingRuntimeEvidenceAggregator: ReturnType<
     typeof createCodingRuntimeEvidenceAggregator
   >;
@@ -6306,7 +6371,7 @@ function buildWorkbenchControlPlane(
     args,
     shared.codingRuntimeEvidenceAggregator,
     host,
-    shared.peripherals.memoryVault,
+    shared.projectMemory,
     shared.runtimeComposition.runtimeVersion,
     {
       workbenchSlot: slot,
@@ -6401,6 +6466,7 @@ function claimContinuingCodingTask(
 
 function withProcessCodingWakes(
   args: UiHandlerRuntimeAssemblyArgs,
+  runtimeVersion: string | undefined,
   primary: WorkbenchSlotServices,
   other: readonly WorkbenchSlotServices[],
   resolveCodingRun: RunResolver | undefined,
@@ -6421,6 +6487,7 @@ function withProcessCodingWakes(
   const history = control.orchestrator.getHistory();
   const wakes = new CodingScheduledWakes({
     store: (): typeof retained => retained,
+    runtimeVersion,
     taskAdmissionPending: (taskId): boolean =>
       args.bundle.codingRunAdmission.owner(taskId) !== undefined,
     host: {
@@ -6574,13 +6641,11 @@ function buildUiCodingRuntimeControlPlane(
   args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
   codingRuntimeHost: NonNullable<BuildHandlerDepsOptions["codingRuntimeHost"]> | undefined,
-  memoryVault: MemoryVaultStore | undefined,
+  projectMemory: CodingRuntimeProjectMemoryPort | undefined,
   runtimeVersion: CodingWorkbenchRuntimeVersion | undefined,
   slot: ControlPlaneSlot,
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
-  const projectMemory =
-    memoryVault === undefined ? undefined : createUiCodingRuntimeProjectMemory(args, memoryVault);
   const repositoryInstructions = createUiCodingRuntimeRepositoryInstructions(
     args,
     codingRuntimeHost,
@@ -7040,6 +7105,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     | "resolveCodingRun"
     | "codingHistory"
     | "hasLiveCodingRun"
+    | "memoryHeldByLiveCodingRun"
     | "removeCodingRepository"
     | "launcherBrowser"
     | "operatorCapability"
@@ -7066,6 +7132,8 @@ function buildRuntimeUiHandlerDeps(
     resolveCodingRun: services.resolveCodingRun,
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
+    memoryHeldByLiveCodingRun: (memoryIds) =>
+      args.codingSessionContinuity.memory()?.heldByLiveRun(memoryIds),
     removeCodingRepository: codingRepositoryRemoval(services),
     launcherBrowser:
       args.options.launcherBrowser ??
@@ -7136,6 +7204,7 @@ function buildRunResolver(
       retry: (...invocation) =>
         retryRetainedRun(windows, ledger.workbenchSlotOf?.(runId), invocation),
       purge: (id) => runProjection?.purge(id, "stop"),
+      memoriesUsed: shared.projectMemory?.memoriesUsedInRun,
     });
     return { record, content, host: { operations, events } };
   };
@@ -7675,6 +7744,7 @@ interface CodingRuntimeControlPlaneDeps {
   codingRuntimeUnavailableReason?: UiHandlerDeps["codingRuntimeUnavailableReason"];
   codingRuntimeEvidenceClass?: UiHandlerDeps["codingRuntimeEvidenceClass"];
   codingRuntimeVersion?: UiHandlerDeps["codingRuntimeVersion"];
+  codingRuntimeConfiguredMcpSelection?: UiHandlerDeps["codingRuntimeConfiguredMcpSelection"];
   codingSidecarGatewayCancellationRegistry?: UiHandlerDeps["codingSidecarGatewayCancellationRegistry"];
   runtimeCapabilityAuthenticator?: UiHandlerDeps["runtimeCapabilityAuthenticator"];
   gitDeliveryAuthority?: UiHandlerDeps["gitDeliveryAuthority"];
@@ -7724,11 +7794,11 @@ function buildCodingRuntimeControlPlaneDeps(
   controlPlane: ReturnType<typeof createCodingRuntimeControlPlane> | undefined,
   composition: Pick<
     ProductionRuntimeComposition,
-    "unavailableReason" | "evidenceClass" | "runtimeVersion"
+    "unavailableReason" | "evidenceClass" | "runtimeVersion" | "configuredMcpSelection"
   >,
 ): CodingRuntimeControlPlaneDeps {
   if (controlPlane === undefined) return {};
-  const { unavailableReason, evidenceClass, runtimeVersion } = composition;
+  const { unavailableReason, evidenceClass, runtimeVersion, configuredMcpSelection } = composition;
   return {
     codingRuntimeOrchestrator: controlPlane.orchestrator,
     codingRuntimeEventHub: controlPlane.eventHub,
@@ -7741,6 +7811,7 @@ function buildCodingRuntimeControlPlaneDeps(
       ? { codingRuntimeUnavailableReason: unavailableReason ?? "runtime-unqualified" }
       : {
           codingRuntimeEvidenceClass: evidenceClass ?? "functional-not-platform-qualified",
+          codingRuntimeConfiguredMcpSelection: configuredMcpSelection,
           ...(runtimeVersion === undefined ? {} : { codingRuntimeVersion: runtimeVersion }),
         }),
     ...(controlPlane.cancellationRegistry !== undefined
@@ -7825,6 +7896,7 @@ interface ProductionRuntimeComposition {
   readonly unavailableReason: CodingWorkbenchRuntimeUnavailableReason | undefined;
   readonly evidenceClass: CodingWorkbenchRuntimeEvidenceClass | undefined;
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
+  readonly configuredMcpSelection?: ProductionCodingRuntimePorts["backend"]["configuredMcpSelection"];
   readonly runtimeMutationLease?: CodingRuntimeEditorMutationLeasePort | undefined;
   readonly materializedPatches?: MaterializedPatchRegistry | undefined;
   readonly dispose?: (() => void) | undefined;
@@ -7838,7 +7910,10 @@ interface ProductionRuntimePortResolution {
   readonly activated: boolean;
 }
 
-type ActivatedRuntimeFacts = Pick<ProductionRuntimeComposition, "evidenceClass" | "runtimeVersion">;
+type ActivatedRuntimeFacts = Pick<
+  ProductionRuntimeComposition,
+  "evidenceClass" | "runtimeVersion" | "configuredMcpSelection"
+>;
 
 function unqualifiedComposition(
   unavailableReason: CodingWorkbenchRuntimeUnavailableReason,
@@ -7996,8 +8071,7 @@ function resolveProductionRuntimePorts(
     sessionContinuity: args.codingSessionContinuity,
     ...credentialRelayInputs(args),
     ...(args.mcpConnections === undefined ? {} : { mcpConnections: args.mcpConnections }),
-    ...(args.codingJiraPods === undefined ? {} : { codingJiraPods: args.codingJiraPods }),
-    ...(args.codingGitHubPods === undefined ? {} : { codingGitHubPods: args.codingGitHubPods }),
+    ...codingPodServices(args),
     mcpMutations: nativeMcpMutationJournalFor(args),
     env: args.options.env,
     runtimeStateDir: dirname(args.resolvedUiDbPath),
@@ -8122,6 +8196,48 @@ function runtimeWorkspaceAuthority(
   };
 }
 
+/** The Pod services a native run's launch composes, each only where the deps graph built one. */
+function codingPodServices(
+  args: Pick<
+    UiHandlerRuntimeAssemblyArgs,
+    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods" | "codingMemoryRecall"
+  >,
+): {
+  readonly codingJiraPods?: CodingJiraPods;
+  readonly codingGitHubPods?: CodingGitHubPods;
+  readonly codingKnowledgePods?: CodingKnowledgePods;
+  readonly codingMemoryRecall?: CodingMemoryRecall;
+} {
+  return {
+    ...(args.codingJiraPods === undefined ? {} : { codingJiraPods: args.codingJiraPods }),
+    ...(args.codingGitHubPods === undefined ? {} : { codingGitHubPods: args.codingGitHubPods }),
+    ...(args.codingKnowledgePods === undefined
+      ? {}
+      : { codingKnowledgePods: args.codingKnowledgePods }),
+    ...(args.codingMemoryRecall === undefined
+      ? {}
+      : { codingMemoryRecall: args.codingMemoryRecall }),
+  };
+}
+
+/** The same Pod services under the names the runtime resolver binds a start's selection with. */
+function resolverPodServices(
+  args: Pick<
+    UiHandlerRuntimeAssemblyArgs,
+    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods" | "codingMemoryRecall"
+  >,
+): Pick<
+  ProductionCodingRuntimeResolverInput,
+  "jiraPods" | "githubPods" | "knowledgePods" | "memoryRecall"
+> {
+  return {
+    ...(args.codingJiraPods === undefined ? {} : { jiraPods: args.codingJiraPods }),
+    ...(args.codingGitHubPods === undefined ? {} : { githubPods: args.codingGitHubPods }),
+    ...(args.codingKnowledgePods === undefined ? {} : { knowledgePods: args.codingKnowledgePods }),
+    ...(args.codingMemoryRecall === undefined ? {} : { memoryRecall: args.codingMemoryRecall }),
+  };
+}
+
 function runtimeStartConfirmationConsumer(
   args: UiHandlerDepsAssemblyArgs,
   activated: boolean,
@@ -8187,6 +8303,7 @@ function activatedRuntimeFacts(resolution: ProductionRuntimePortResolution): Act
     // Fail-closed default: an unthreaded activation degrades to the weak class, never to verified.
     evidenceClass: resolution.evidenceClass ?? "functional-not-platform-qualified",
     runtimeVersion: resolution.runtimeVersion,
+    configuredMcpSelection: resolution.ports?.backend.configuredMcpSelection,
   };
 }
 
@@ -8251,8 +8368,7 @@ function qualifiedRuntimeResolver(
     workspaceScriptTrust: args.bundle.workspaceScriptTrust,
     ...(verifiedCommit === undefined ? {} : { verifiedCommit }),
     ...(draftDelivery === undefined ? {} : { draftDelivery }),
-    ...(args.codingJiraPods === undefined ? {} : { jiraPods: args.codingJiraPods }),
-    ...(args.codingGitHubPods === undefined ? {} : { githubPods: args.codingGitHubPods }),
+    ...resolverPodServices(args),
     runtimeMutationLeaseBroker: input.runtimeMutationLeaseBroker,
     materializedPatches: input.materializedPatches,
     resolveWorkspaceRootAccess: collapsedWorkspaceRootAccessResolver(resolveWorkspaceRootAccess),
@@ -8510,6 +8626,7 @@ function buildCodingSessionContinuity(
     retention: options.env[KEIKO_CODING_SESSION_RETENTION_ENV],
     history: bundle.uiStore.codingHistory,
     activityLog: processServerLogSink(),
+    recordFreshSession: bundle.codingRuntimeSnapshotStore?.recordFreshSessionReason,
   });
 }
 

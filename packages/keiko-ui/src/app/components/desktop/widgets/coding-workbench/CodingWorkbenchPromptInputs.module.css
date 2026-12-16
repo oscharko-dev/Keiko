@@ -180,16 +180,3 @@
   outline: var(--focus-width, 2px) solid var(--focus-ring);
   outline-offset: 2px;
 }
-
-.cmpNotice {
-  display: block;
-  margin: var(--space-2) 0 0;
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-  overflow-wrap: anywhere;
-}
-
-.cmpNotice[data-state="failed"] {
-  color: var(--feedback-warning);
-}

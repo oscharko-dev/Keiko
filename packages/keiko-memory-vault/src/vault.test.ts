@@ -853,6 +853,38 @@ describe("atomic graph mutations", () => {
     vault.close();
   });
 
+  it("rejects a graph precondition on a memory that is gone as a precondition failure", () => {
+    const dir = freshDir();
+    const events: MemoryEvent[] = [];
+    const vault = openVault(dir, events);
+    const gone = makeMemory({ id: "m-gone" as MemoryId });
+    const added = makeMemory({ id: "m-added" as MemoryId, body: "added" });
+    vault.insertMemory(gone);
+    vault.deleteMemory(gone.id, {
+      tombstone: false,
+      forgetterSurface: "test",
+      nowMs: gone.updatedAt + 1,
+    });
+    events.length = 0;
+
+    expectPreconditionFailure(
+      () =>
+        vault.applyGraphMutation({
+          preconditions: [
+            { id: gone.id, expectedStatus: gone.status, expectedUpdatedAt: gone.updatedAt },
+          ],
+          inserts: [added],
+          updates: [],
+          edges: [],
+        }),
+      "status",
+    );
+
+    expect(vault.getMemory(added.id)).toBeUndefined();
+    expect(events).toEqual([]);
+    vault.close();
+  });
+
   it("rejects a stale graph version precondition before mutation", () => {
     const dir = freshDir();
     const events: MemoryEvent[] = [];
@@ -1326,6 +1358,64 @@ describe("list filters", () => {
     v.close();
   });
 
+  // #4698 review: expired rows are read in their own window, the exact complement of the live one
+  // at the same instant, so the two never overlap and never miss a row, and the limit applies after.
+  it("lists only expired rows with expiredOnly, the complement of the live list at nowMs", () => {
+    const dir = freshDir();
+    const v = openVault(dir);
+    v.insertMemory(makeMemory({ id: "open" as MemoryId, validity: { validFrom: 0 } }));
+    v.insertMemory(
+      makeMemory({ id: "ends-at-5" as MemoryId, validity: { validFrom: 0, validUntil: 5 } }),
+    );
+    v.insertMemory(
+      makeMemory({ id: "ends-at-9" as MemoryId, validity: { validFrom: 0, validUntil: 9 } }),
+    );
+    const userScope = { kind: "user" as const, userId: "u-1" as UserId };
+    const ids = (options: Parameters<typeof v.listMemoriesByScope>[1]): readonly string[] =>
+      v
+        .listMemoriesByScope(userScope, options)
+        .map((m) => m.id)
+        .sort();
+    expect(ids({ nowMs: 5 })).toEqual(["ends-at-9", "open"]);
+    expect(ids({ nowMs: 5, expiredOnly: true })).toEqual(["ends-at-5"]);
+    expect(ids({ nowMs: 9, expiredOnly: true, includeExpired: true })).toEqual([
+      "ends-at-5",
+      "ends-at-9",
+    ]);
+    expect(ids({ nowMs: 9, limit: 1 })).toEqual(["open"]);
+    v.close();
+  });
+
+  // Architecture audit: one "valid at nowMs" rule. A memory that starts later is neither current
+  // nor expired, so it takes a place in neither bounded window; the full list still shows it.
+  it("keeps a memory that starts later out of the current and the expired window", () => {
+    const dir = freshDir();
+    const v = openVault(dir);
+    v.insertMemory(makeMemory({ id: "now" as MemoryId, validity: { validFrom: 0 } }));
+    v.insertMemory(makeMemory({ id: "later" as MemoryId, validity: { validFrom: 7 } }));
+    v.insertMemory(
+      makeMemory({ id: "later-bounded" as MemoryId, validity: { validFrom: 7, validUntil: 9 } }),
+    );
+    const userScope = { kind: "user" as const, userId: "u-1" as UserId };
+    const ids = (options: Parameters<typeof v.listMemoriesByScope>[1]): readonly string[] =>
+      v
+        .listMemoriesByScope(userScope, options)
+        .map((m) => m.id)
+        .sort();
+    const metadataIds = (options: Parameters<typeof v.listMemoryMetadataByScope>[1]): string[] =>
+      v
+        .listMemoryMetadataByScope(userScope, options)
+        .map((m) => m.id)
+        .sort();
+    expect(ids({ nowMs: 5 })).toEqual(["now"]);
+    expect(metadataIds({ nowMs: 5 })).toEqual(["now"]);
+    expect(ids({ nowMs: 5, expiredOnly: true })).toEqual([]);
+    expect(ids({ nowMs: 7 })).toEqual(["later", "later-bounded", "now"]);
+    expect(ids({ nowMs: 9, expiredOnly: true })).toEqual(["later-bounded"]);
+    expect(ids({ nowMs: 5, includeExpired: true })).toEqual(["later", "later-bounded", "now"]);
+    v.close();
+  });
+
   it("lists scope metadata with the same filters without returning memory content", () => {
     const dir = freshDir();
     const v = openVault(dir);
@@ -1757,6 +1847,29 @@ describe("project scope round-trips through list", () => {
     expect(
       v.listMemoriesByScope({ kind: "project", projectId: "p-1" as ProjectId }).map((m) => m.id),
     ).toEqual(["mp"]);
+    v.close();
+  });
+});
+
+describe("getAcceptedMemoriesByIds reads one scoped batch", () => {
+  const project = { kind: "project", projectId: "p-1" as ProjectId } as const;
+  const other = { kind: "project", projectId: "p-2" as ProjectId } as const;
+
+  it("returns only accepted records inside the given scopes, and nothing without a scope", () => {
+    const v = openVault(freshDir());
+    v.insertMemory(makeMemory({ id: "in" as MemoryId, scope: project }));
+    v.insertMemory(makeMemory({ id: "elsewhere" as MemoryId, scope: other }));
+    v.insertMemory(makeMemory({ id: "proposed" as MemoryId, scope: project, status: "proposed" }));
+    const ids = ["in", "elsewhere", "proposed", "missing"] as MemoryId[];
+    expect(v.getAcceptedMemoriesByIds(ids, [project]).map((m) => m.id)).toEqual(["in"]);
+    expect(
+      v
+        .getAcceptedMemoriesByIds(ids, [project, other])
+        .map((m) => m.id)
+        .sort(),
+    ).toEqual(["elsewhere", "in"]);
+    expect(v.getAcceptedMemoriesByIds(ids, [])).toEqual([]);
+    expect(v.getAcceptedMemoriesByIds([], [project])).toEqual([]);
     v.close();
   });
 });

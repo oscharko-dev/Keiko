@@ -53,6 +53,9 @@ import {
   validateCodingWorkbenchRuntimeReadiness,
   validateCodingWorkbenchRuntimeSseEvent,
   validateCodingWorkbenchRuntimeStatus,
+  codingWorkbenchKnowledgeScopeKey,
+  CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
+  parseCodingWorkbenchRunMemoriesChannelPayload,
 } from "./coding-workbench-runtime-api.js";
 
 const AT = "2026-07-13T12:00:00.000Z";
@@ -66,6 +69,21 @@ const TERMINAL_RUN_CAUSES = [
   "provider-unavailable",
   "model-turn-failed",
 ] as const;
+
+// A retry states the person's Project Memory choice, as the Workbench's composer does.
+// A Workbench Retry states its whole selection (R6, #4698).
+const SELECTION = {
+  projectMemory: { enabled: true },
+  jiraPodId: null,
+  githubPodId: null,
+  knowledgeScopes: [],
+  connectorScopes: [],
+  mcpServers: "all-enabled",
+} as const;
+
+function withSelection<T extends object>(input: T): T & { selection: typeof SELECTION } {
+  return { selection: SELECTION, ...input };
+}
 
 describe("Coding Workbench runtime API contracts", () => {
   it("requires the repository the person sees, exact-keyed and bounded", () => {
@@ -166,7 +184,9 @@ describe("Coding Workbench runtime API contracts", () => {
       ok: true,
       value: beforeMessage,
     });
-    expect(parseCodingWorkbenchRuntimeRetryRequest(beforeMessage)).toMatchObject({ ok: true });
+    expect(parseCodingWorkbenchRuntimeRetryRequest(beforeMessage)).toMatchObject({
+      ok: true,
+    });
   });
 
   it.each([
@@ -212,7 +232,13 @@ describe("Coding Workbench runtime API contracts", () => {
     };
 
     expect(parseCodingWorkbenchRuntimeStartRequest(start)).toEqual({ ok: true, value: start });
+    // A retry body states no selection: it inherits its predecessor's frozen one whole (R6, #4698
+    // review), and a selection or a separate selection field is never read from a retry.
     expect(parseCodingWorkbenchRuntimeRetryRequest(start)).toEqual({ ok: true, value: start });
+    expect(parseCodingWorkbenchRuntimeRetryRequest(withSelection(start)).ok).toBe(false);
+    expect(
+      parseCodingWorkbenchRuntimeRetryRequest({ ...start, projectMemory: { enabled: true } }).ok,
+    ).toBe(false);
     expect(parseCodingWorkbenchRuntimeStartRequest({ ...start, taskIntent: "" })).toMatchObject({
       ok: false,
     });
@@ -779,6 +805,38 @@ describe("Coding Workbench runtime API contracts", () => {
     expect(
       validateCodingWorkbenchRuntimeReadiness({ ...readiness, toolProfile: "direct" }),
     ).toMatchObject({ ok: false });
+    for (const podTools of [true, false]) {
+      expect(validateCodingWorkbenchRuntimeReadiness({ ...readiness, podTools })).toMatchObject({
+        ok: true,
+      });
+    }
+    expect(
+      validateCodingWorkbenchRuntimeReadiness({ ...readiness, podTools: "yes" }),
+    ).toMatchObject({ ok: false });
+  });
+
+  it("accepts only the explicit configured MCP selection override", () => {
+    const readiness = {
+      schemaVersion: "1",
+      requestedMode: "governed-assist",
+      deploymentCeiling: "governed-assist",
+      effectiveMode: "governed-assist",
+      runtimeAvailable: true,
+      runtimeEvidenceClass: "functional-not-platform-qualified",
+      selectableAgents: ["build"],
+      toolProfile: "mapped",
+    };
+    expect(validateCodingWorkbenchRuntimeReadiness(readiness)).toMatchObject({ ok: true });
+    const explicit = { ...readiness, configuredMcpSelection: "explicit" };
+    expect(validateCodingWorkbenchRuntimeReadiness(explicit)).toEqual({
+      ok: true,
+      value: explicit,
+    });
+    for (const invalid of ["all", true, null]) {
+      expect(
+        validateCodingWorkbenchRuntimeReadiness({ ...readiness, configuredMcpSelection: invalid }),
+      ).toMatchObject({ ok: false });
+    }
   });
 
   it("projects a content-free runtime snapshot with no authority details", () => {
@@ -2874,5 +2932,108 @@ describe("attached prompt files", () => {
   it("tells an attached file from a workspace reference", () => {
     expect(isCodingWorkbenchPromptAttachedFile({ attached: { name: "a", data: png } })).toBe(true);
     expect(isCodingWorkbenchPromptAttachedFile({ path: "a" })).toBe(false);
+  });
+});
+
+describe("Knowledge Pods selected for a Coding run", () => {
+  const request = {
+    requestId: "knowledge-start",
+    taskIntent: "Implement the requirement",
+    requestedMode: "governed-assist",
+    expectedWorkspace: { root: "/work/repository-b" },
+  };
+  it("accepts capsules and capsule sets by id, and an empty selection", () => {
+    for (const knowledgeScopes of [
+      [],
+      [{ kind: "capsule", capsuleId: "cap-1" }],
+      [
+        { kind: "capsule", capsuleId: "cap-1" },
+        { kind: "capsule-set", capsuleSetId: "set-1" },
+      ],
+    ])
+      expect(
+        parseCodingWorkbenchRuntimeStartRequest({ ...request, knowledgeScopes }),
+      ).toMatchObject({ ok: true });
+  });
+  it("refuses malformed, duplicate, padded, extra-keyed and oversized selections", () => {
+    for (const knowledgeScopes of [
+      "cap-1",
+      [null],
+      [{ kind: "capsule" }],
+      [{ kind: "capsule", capsuleId: "" }],
+      [{ kind: "capsule", capsuleId: " cap-1" }],
+      [{ kind: "capsule", capsuleId: "x".repeat(201) }],
+      [{ kind: "capsule-set", capsuleId: "cap-1" }],
+      [{ kind: "capsule", capsuleId: "cap-1", name: "Specs" }],
+      [{ kind: "folder", capsuleId: "cap-1" }],
+      [
+        { kind: "capsule", capsuleId: "cap-1" },
+        { kind: "capsule", capsuleId: "cap-1" },
+      ],
+      Array.from({ length: CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX + 1 }, (_unused, index) => ({
+        kind: "capsule",
+        capsuleId: `cap-${String(index)}`,
+      })),
+    ])
+      expect(
+        parseCodingWorkbenchRuntimeStartRequest({ ...request, knowledgeScopes }),
+      ).toMatchObject({ ok: false });
+  });
+  it("names one selection by a canonical key", () => {
+    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule", capsuleId: "a" })).toBe("capsule:a");
+    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleSetId: "a" })).toBe(
+      "capsule-set:a",
+    );
+    expect(
+      codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleId: "a" }),
+    ).toBeUndefined();
+  });
+});
+
+describe("parseCodingWorkbenchRunMemoriesChannelPayload", () => {
+  const entry = { memoryId: "memory-1", bodyExcerpt: "Use Prettier.", via: "recall" };
+
+  it("keeps a cut list's partial flag only next to its memories", () => {
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({
+        session: "active",
+        memories: [entry],
+        partial: true,
+      }),
+    ).toEqual({ session: "active", memories: [entry], partial: true });
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({ session: "active", memories: [entry] }),
+    ).toEqual({ session: "active", memories: [entry] });
+  });
+
+  it("refuses a partial flag that is not true or that stands without memories", () => {
+    for (const payload of [
+      { session: "active", memories: [entry], partial: false },
+      { session: "active", memories: [entry], partial: "yes" },
+      { session: "active", partial: true },
+      { session: "unpaired", partial: true },
+    ])
+      expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
+  });
+
+  it("keeps an unavailable flag beside an empty list", () => {
+    expect(
+      parseCodingWorkbenchRunMemoriesChannelPayload({
+        session: "active",
+        memories: [],
+        unavailable: true,
+      }),
+    ).toEqual({ session: "active", memories: [], unavailable: true });
+  });
+
+  it("refuses an unavailable flag that is not true, stands alone, or qualifies listed memories", () => {
+    for (const payload of [
+      { session: "active", memories: [], unavailable: false },
+      { session: "active", unavailable: true },
+      { session: "active", memories: [entry], unavailable: true },
+      { session: "active", memories: [], partial: true, unavailable: true },
+      { session: "unpaired", unavailable: true },
+    ])
+      expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
   });
 });

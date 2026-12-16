@@ -324,8 +324,9 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
       }
     });
 
-    // Pin for the diversity stage (#4228, next step): at the default lambda a filler is supplied.
-    it.fails("supplies no filler among the six at the default MMR lambda", () => {
+    // Diversity stage (#4228, fixed by the seat rule in #4698): the filler is far less relevant
+    // than the near-topic records, so diversity may not seat it ahead of them.
+    it("supplies no filler among the six at the default MMR lambda", () => {
       const store = storeA(0.35);
       expect(fillerAmong(store, recall(store, QUESTION_A_PLAIN))).toEqual([]);
     });
@@ -358,23 +359,36 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
       for (const [body] of TWIN_BODIES) expect(idOfBody(store, body)).toBeTypeOf("string");
     });
 
+    // The two twins state two values, so the save path's same-fact rule keeps them apart: the
+    // reorder asks that rule with the bodies, and both stay supplied (#4698 lab).
+    it("asks the caller's same-fact rule with the bodies and supplies both different values", () => {
+      const store = storeWithTwins();
+      const asked: string[][] = [];
+      const supplied = recall(store, QUESTION_A_PLAIN, {
+        sameFact: (a, b) => {
+          asked.push([a, b]);
+          return false;
+        },
+      });
+      for (const [body] of TWIN_BODIES) expect(supplied).toContain(idOfBody(store, body));
+      expect(asked).toContainEqual(expect.arrayContaining([...TWIN_BODIES.map(([body]) => body)]));
+    });
+
     it("control: both twins are supplied when the diversity reorder is inert (lambda 1)", () => {
       const store = storeWithTwins();
       const supplied = recall(store, QUESTION_A_PLAIN, { mmrLambda: 1 });
       for (const [body] of TWIN_BODIES) expect(supplied).toContain(idOfBody(store, body));
     });
 
-    // Pin for the diversity stage (#4228, next step): at the default lambda one twin is lost to the
-    // MMR penalty. The fixture and the control above are asserted outside this expected failure, so
-    // it cannot pass for a missing body or a floor or cap change.
-    it.fails(
-      "supplies both of two mutually similar nearest records at the default MMR lambda",
-      () => {
-        const store = storeWithTwins();
-        const supplied = recall(store, QUESTION_A_PLAIN);
-        for (const [body] of TWIN_BODIES) expect(supplied).toContain(idOfBody(store, body));
-      },
-    );
+    // Diversity stage (#4228, fixed by the seat rule in #4698): both twins are the most relevant
+    // records, so the MMR penalty for resembling each other cannot push one below the cap. The
+    // fixture and the control above are asserted separately, so this cannot pass for a missing body
+    // or a floor or cap change.
+    it("supplies both of two mutually similar nearest records at the default MMR lambda", () => {
+      const store = storeWithTwins();
+      const supplied = recall(store, QUESTION_A_PLAIN);
+      for (const [body] of TWIN_BODIES) expect(supplied).toContain(idOfBody(store, body));
+    });
 
     it("is independent of the memory ids: supplied for every one of 50 id draws", () => {
       const missed = ID_PERMUTATIONS.filter((seed) => {

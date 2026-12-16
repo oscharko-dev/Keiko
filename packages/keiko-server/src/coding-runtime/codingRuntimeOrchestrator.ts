@@ -1,4 +1,5 @@
-import type { ForkBoundary } from "./codingSessionContinuity.js";
+import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
+import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
 import { createHash, randomUUID } from "node:crypto";
@@ -26,6 +27,8 @@ import type {
   CodingWorkbenchRuntimeResult,
   CodingWorkbenchRuntimeSnapshot as PublicSnapshot,
   CodingWorkbenchRuntimeStartRequest,
+  CodingWorkbenchRunMemoriesUsed,
+  MemoryScope,
   CodingWorkbenchRuntimeStateName,
   CodingWorkbenchStopCause,
   CodingWorkbenchVerificationGap,
@@ -37,7 +40,10 @@ import {
   CODING_WORKBENCH_TASK_INTENT_MAX_CHARS,
   isLegalCodingWorkbenchRuntimeTransition,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { isNativeActionPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import {
+  isCodingWorkbenchModeWidening,
+  isNativeActionPermissionRequest,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { repositoryRootsAreSameFolder } from "./repositoryRootIdentity.js";
 import {
@@ -56,9 +62,13 @@ import {
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeStartRequest,
+  resolveCodingWorkbenchRuntimeRetryRequest,
+  lastAllowedCodingRunMode,
+  codingWorkbenchRunStartSelection,
   parseCodingWorkbenchRuntimeStopRequest,
   parseCodingWorkbenchRuntimeTakeoverRequest,
   type CodingWorkbenchCommand,
+  type CodingWorkbenchRunStartSelection,
   type CodingWorkbenchTurnFailureCode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
@@ -96,10 +106,12 @@ import type {
 import {
   codingRuntimeRecoveryReleaseIds,
   CodingRuntimeRetryConflict,
+  retryHasNothingToInherit,
   type CodingRuntimeRecoveryReleases,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
+import type { CodingRunRetryPredecessor } from "./codingJiraPodBinding.js";
 import {
   DRAFT_DELIVERY_RECOVERY_MAX_PREDECESSORS,
   draftDeliveryLineageRecord,
@@ -119,7 +131,6 @@ import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
 import type {
   CodingRuntimeRevertState,
   CodingRuntimeStagedRevertOutcome,
-  CodingRuntimeTurnOrigin,
 } from "./codingRuntimeRevert.js";
 import {
   narrowerMode,
@@ -154,6 +165,7 @@ import type {
   CodingRuntimeLaunchResolver,
   CodingRuntimeOrchestratorDeps,
   CodingRuntimeOrchestratorResult,
+  CodingRuntimeProjectMemoryContext,
   CodingRuntimeQuestionOperationResult,
   CodingRuntimeSettledFacts,
   CodingRuntimeStartResult,
@@ -176,6 +188,7 @@ import { renderInitialTurnContext } from "./productionCodingRuntimePorts.js";
 import {
   codingRuntimeProjectMemoryScopes,
   composeCodingRuntimeInitialContext,
+  admittedProjectMemoryContext,
   renderCodingRuntimeProjectMemoryContext,
 } from "./codingRuntimeProjectMemory.js";
 import {
@@ -422,15 +435,15 @@ const CODING_RUNTIME_PROJECT_MEMORY_CONTEXT_OPERATION = defineActivityLogOperati
   owner: "keiko-server",
   emitter: "coding-runtime.codingRuntimeOrchestrator.recordRuntimeProjectMemoryContext",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
     outcome: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["disabled", "empty", "failed", "included", "unavailable"],
+      values: ["disabled", "empty", "failed", "included", "possibly-included", "unavailable"],
     },
-    includedMemoryCount: { type: "integer", dataClass: "count", required: true },
-    scopeKindCount: { type: "integer", dataClass: "count", required: true },
+    includedMemoryCount: REQUIRED_COUNT_FIELD,
+    scopeKindCount: REQUIRED_COUNT_FIELD,
   },
   causal: "correlation",
   lifecycle: "state",
@@ -448,9 +461,9 @@ const CODING_RUNTIME_APPROVAL_WAITING_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "coding-runtime.codingRuntimeOrchestrator.recordRuntimeApprovalWaiting",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
-    revision: { type: "integer", dataClass: "count", required: true },
-    requestId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
+    revision: REQUIRED_COUNT_FIELD,
+    requestId: REQUIRED_OPAQUE_ID_FIELD,
     permissionKind: {
       type: "string",
       dataClass: "closed-enum",
@@ -1490,13 +1503,16 @@ function agentField(agent: CodingWorkbenchAgent | undefined): {
 function connectorPodFields({
   jiraPodId,
   githubPodId,
-}: Pick<CodingWorkbenchRuntimeStartRequest, "jiraPodId" | "githubPodId">): {
+  knowledgeScopes,
+}: Pick<CodingWorkbenchRuntimeStartRequest, "jiraPodId" | "githubPodId" | "knowledgeScopes">): {
   readonly jiraPodId?: string;
   readonly githubPodId?: string;
+  readonly knowledgeScopes?: CodingWorkbenchRuntimeStartRequest["knowledgeScopes"];
 } {
   return {
     ...(jiraPodId === undefined ? {} : { jiraPodId }),
     ...(githubPodId === undefined ? {} : { githubPodId }),
+    ...(knowledgeScopes === undefined || knowledgeScopes.length === 0 ? {} : { knowledgeScopes }),
   };
 }
 
@@ -1853,11 +1869,21 @@ function recordRuntimeRunStarted(
   );
 }
 
-type ProjectMemoryContextOutcome = "disabled" | "empty" | "failed" | "included" | "unavailable";
+type ProjectMemoryContextOutcome =
+  "disabled" | "empty" | "failed" | "included" | "possibly-included" | "unavailable";
 
 interface PreparedProjectMemory {
+  /** The text as retrieved: it sizes the other parts of the first prompt. */
+  readonly text: string;
+  /** The text and its receipt as they may reach the run now, decided at the send boundary. */
+  readonly admit: () => CarriedProjectMemory | undefined;
+}
+
+/** The first prompt's memory as one send carries it, with its receipt and its possible-use mark. */
+interface CarriedProjectMemory {
   readonly text: string;
   readonly recordUse: () => void;
+  readonly recordPossibleUse: () => void;
 }
 
 function recordRuntimeProjectMemoryContext(
@@ -2697,9 +2723,8 @@ export class CodingRuntimeOrchestrator {
       taskDispatcher: deps.taskDispatcher,
       resumePaused: (current): Promise<CodingRuntimeOrchestratorResult> =>
         this.resumePausedForFollowUp(current),
-      settleTask: (runId, outcome): void => {
-        this.queueTaskSettlement(runId, outcome);
-      },
+      settleTask: this.queueTaskSettlement.bind(this),
+      repauseAfterRefusedReplacement: this.repauseAfterRefusedReplacement.bind(this),
       held: (): CodingRuntimeSnapshot | undefined => this.heldSnapshot(),
       questionPort: deps.questionPort,
       manager: deps.manager,
@@ -2840,15 +2865,38 @@ export class CodingRuntimeOrchestrator {
       if (statesNoExpectedWorkspace(input)) {
         return this.refuseStartScope({ gap: "expected-workspace-missing" }, correlationId);
       }
-      if (!parseCodingWorkbenchRuntimeStartRequest(input).ok) return this.fail("invalid-intent");
       const prior = this.deps.snapshots.get(runId);
       if (!isAcknowledgedRecovery(prior)) return this.fail("invalid-intent");
+      // Nothing to inherit: a closed, permanent refusal the Workbench answers with "new task".
+      if (retryHasNothingToInherit(prior) || prior.startSelection === undefined)
+        return { ok: false, failureCode: "retry-predecessor-unreadable" };
+      // The Retry inherits what its predecessor was admitted with; its mode may only narrow.
+      const resolved = resolveCodingWorkbenchRuntimeRetryRequest(
+        input,
+        prior.startSelection,
+        lastAllowedCodingRunMode(prior),
+      );
+      if (!resolved.ok) {
+        return resolved.kind === "selection-widened"
+          ? {
+              ok: false,
+              failureCode: "retry-selection-widened",
+              widenedSelectionField: resolved.field,
+            }
+          : this.fail("invalid-intent");
+      }
       const workspace = this.snapshotWorkspace(prior);
       if (workspace === undefined)
         return this.refuseStartScope({ gap: "workspace-proof-changed" }, correlationId);
       const current = this.current();
       if (current !== undefined && current.runId !== runId) return this.fail("active-run-conflict");
-      return this.startClaimedRetry(prior, input, workspace, correlationId, preparePrevious);
+      return this.startClaimedRetry(
+        prior,
+        resolved.value,
+        workspace,
+        correlationId,
+        preparePrevious,
+      );
     });
   }
 
@@ -2907,6 +2955,9 @@ export class CodingRuntimeOrchestrator {
     for (const runId of [releasedRecoveryRunId, releasedSlotRecoveryRunId]) {
       if (runId === undefined) continue;
       this.deps.safeActivityProjection?.purge(runId, "stop");
+      // The durable start ended the acknowledged run without a state transition: it passes the
+      // one terminal hook here, so its memory list no longer counts as live (#4698 review).
+      this.forgetTerminalRunState(runId);
       // The durable start retired the acknowledged row. The host still checks the exact process.
       this.deps.retireRunControl?.(runId);
     }
@@ -3333,7 +3384,7 @@ export class CodingRuntimeOrchestrator {
     return this.serialValue(() => {
       const current = this.current();
       const parsed = parseCodingWorkbenchRuntimeStopRequest(input);
-      if (!parsed.ok || parsed.value.requestId !== runId || current?.state !== "running") {
+      if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "running")) {
         return this.fail("invalid-intent");
       }
       const paused = this.deps.manager.pause(runId);
@@ -3341,6 +3392,14 @@ export class CodingRuntimeOrchestrator {
         ? this.transition(current, "paused")
         : this.fail(runtimePauseFailureCode(paused.failureCode));
     });
+  }
+
+  // Called inside the operation coordinator's serial section (#4698 review): a replacement the run
+  // refused after the follow-up resumed it returns the run to its pause.
+  private repauseAfterRefusedReplacement(runId: string): void {
+    const current = this.current();
+    if (current?.runId !== runId || current.state !== "running") return;
+    if (this.deps.manager.pause(runId).ok) this.transition(current, "paused");
   }
 
   resume(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
@@ -3351,14 +3410,20 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     input: unknown,
   ): Promise<CodingRuntimeOrchestratorResult> {
-    const admitted = resumeAdmission(this.current(), runId, input, this.activeEffectiveMode);
+    const admitted = resumeAdmission(this.current(), runId, input);
     if (admitted === undefined) return this.fail("invalid-intent");
-    return this.resumeAdmitted(admitted);
+    // Keep parked calls held until the revalidated authority and run revision agree.
+    const keep = this.deps.manager.keepPauseHold?.(admitted.current.runId);
+    try {
+      return await this.resumeAdmitted(admitted);
+    } finally {
+      keep?.release();
+    }
   }
 
   // A follow-up sent to a paused run resumes it before the replacement task is dispatched (called
-  // by the operation coordinator inside the same serial section, so it never re-enters
-  // `serial`). The runtime admits tool calls only while running; a replacement dispatched into
+  // by the operation coordinator inside the same serial section with the pause hold already
+  // acquired). The runtime admits tool calls only while running; a replacement dispatched into
   // the pause failed its first call `state-not-admissible` and that failure ended the run (Coding
   // Workbench run 16, 2026-09-10). A pause held for an operator decision keeps its one exit — the
   // decision — exactly as `resumeAdmission` refuses the operator's Resume for it.
@@ -3370,7 +3435,7 @@ export class CodingRuntimeOrchestrator {
     }
     return this.resumeAdmitted({
       current,
-      requestedMode: this.activeEffectiveMode ?? current.requestedMode,
+      requestedMode: lastAllowedCodingRunMode(current),
     });
   }
 
@@ -3383,16 +3448,32 @@ export class CodingRuntimeOrchestrator {
       this.dropActiveApproval(runId);
       return this.stopExpiredPausedRuntime(admitted.current);
     }
+    return this.resumeWhileHeld(admitted, approval);
+  }
+
+  private async resumeWhileHeld(
+    admitted: ResumeAdmission,
+    approval: ApprovalChallenge | undefined,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const { runId } = admitted.current;
     const effectiveMode = admitted.requestedMode;
+    const resumeFailure = this.resumeManager(runId, effectiveMode);
+    if (resumeFailure !== undefined) return this.stopAfterResumeFailure(resumeFailure);
     this.activeEffectiveMode = effectiveMode;
     const nextState = approval === undefined ? "running" : "awaiting-approval";
-    const transitioned = this.transition(admitted.current, nextState);
+    // The mode the run is allowed from now on is durable in the same step that accepts the Resume,
+    // so a Retry or scheduled wake after a restart never starts broader (#4698 lab audit).
+    let transitioned: CodingRuntimeOrchestratorResult;
+    try {
+      transitioned = this.transitionAllowing(admitted.current, nextState, effectiveMode);
+    } catch (error) {
+      recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "resume-failed", error);
+      return this.stopAfterResumeFailure("runtime-failed");
+    }
     if (!transitioned.ok || transitioned.snapshot.state !== nextState) {
       await this.containPausedRuntime(runId);
       return transitioned;
     }
-    const resumeFailure = await this.resumeManagerAfterTransition(runId, effectiveMode);
-    if (resumeFailure !== undefined) return resumeFailure;
     this.activeEffectiveMode = effectiveModeAfterResume(transitioned, effectiveMode);
     if (approval !== undefined) {
       recordRuntimeApprovalWaiting(
@@ -3407,22 +3488,22 @@ export class CodingRuntimeOrchestrator {
     return transitioned;
   }
 
-  private async resumeManagerAfterTransition(
+  private resumeManager(
     runId: string,
     effectiveMode: CodingWorkbenchMode,
-  ): Promise<CodingRuntimeOrchestratorResult | undefined> {
+  ): CodingWorkbenchRuntimeFailureCode | undefined {
     let resumed: ReturnType<CodingRuntimeManager["resume"]>;
     try {
       resumed = this.deps.manager.resume(runId, effectiveMode);
     } catch (error) {
       recordRuntimeLifecycleFailure(this.deps.diagnostics, runId, "resume-failed", error);
-      return this.stopAfterResumeFailure(runtimePauseFailureCode("authority-resolution-failed"));
+      return "authority-resolution-failed";
     }
     if (!resumed.ok) {
-      return this.stopAfterResumeFailure(runtimePauseFailureCode(resumed.failureCode));
+      return runtimePauseFailureCode(resumed.failureCode);
     }
     if (resumed.effectiveMode !== undefined && resumed.effectiveMode !== effectiveMode) {
-      return this.stopAfterResumeFailure("authority-resolution-failed");
+      return "authority-resolution-failed";
     }
     return undefined;
   }
@@ -3559,6 +3640,21 @@ export class CodingRuntimeOrchestrator {
    */
   approvedSkills(runId: string): SkillDiscoveryResultV1 | undefined {
     return this.current()?.runId === runId ? this.deps.approvedSkills?.() : undefined;
+  }
+
+  /**
+   * The memories this run used, start context and mid-run recalls; nothing while memory is off.
+   * Unlike the live channels above this one is not limited to the current run: the ledger is
+   * keyed by run id and shared, and the route resolves the run before it asks.
+   */
+  memoriesUsed(runId: string): CodingWorkbenchRunMemoriesUsed {
+    return (
+      this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? {
+        memories: [],
+        partial: false,
+        unavailable: false,
+      }
+    );
   }
 
   decideApproval(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
@@ -5255,8 +5351,8 @@ export class CodingRuntimeOrchestrator {
   private startAbandoned: AbortSignal | undefined;
   private startAuthority: CodingRuntimeAdmissionAuthority | undefined;
   private pendingStartAdmission: PendingStartAdmission | undefined;
-  // Set only while a scheduled wake starts in the serial lane (`startScheduledWake`).
-  private startOrigin: CodingRuntimeTurnOrigin | undefined;
+  // The attempt holds its dispatch receipt only while the scheduled wake starts in the serial lane.
+  private scheduledWake: { admitted?: Extract<ScheduledWakeStart, { ok: true }> } | undefined;
   private pendingStartCleanup: { readonly runId: string; readonly release: () => void } | undefined;
   private shuttingDown = false;
   // The cause Keiko's own shutdown gives the cancellation of the live run it ends (U-31). A person's
@@ -5372,7 +5468,8 @@ export class CodingRuntimeOrchestrator {
       const start = this.scheduledWakeRequest(plan);
       if (start === undefined) return { ok: false, refusal: "invalid-intent" };
       const { request, workspace } = start;
-      this.startOrigin = "schedule-wake";
+      const attempt: NonNullable<typeof this.scheduledWake> = {};
+      this.scheduledWake = attempt;
       try {
         const result = await this.startFreshAgainstPredecessor(
           request,
@@ -5380,21 +5477,29 @@ export class CodingRuntimeOrchestrator {
           request.requestId,
           workspace,
         );
-        if (result.ok)
-          return {
-            ok: true,
-            runId: result.snapshot.runId ?? "",
-            mode: this.activeEffectiveMode ?? request.requestedMode,
-          };
-        return {
-          ok: false,
-          refusal: scheduledWakeRefusal(result.failureCode),
-          ...(result.runId === undefined ? {} : { runId: result.runId }),
-        };
+        return attempt.admitted ?? this.refusedScheduledWake(result);
       } finally {
-        this.startOrigin = undefined;
+        this.scheduledWake = undefined;
       }
     });
+  }
+
+  /**
+   * Without an accepted dispatch the scheduler has no wake to track. An unrecoverable retained
+   * session refusal waits for the person; a transient copy fault or refused handoff counts as a
+   * missed start and lets the scheduler apply its backoff.
+   */
+  private refusedScheduledWake(result: CodingRuntimeStartResult): ScheduledWakeStart {
+    const runId = result.ok ? result.snapshot.runId : result.runId;
+    const runIdField = runId === undefined ? {} : { runId };
+    const continuity =
+      runId === undefined ? undefined : this.deps.sessionContinuity?.outcome(runId);
+    if (continuity?.kind === "blocked") {
+      const refusal = blockedWakeMayRetry(continuity.reason) ? "start-failed" : "session-blocked";
+      return { ok: false, refusal, ...runIdField };
+    }
+    const refusal = result.ok ? "start-failed" : scheduledWakeRefusal(result.failureCode);
+    return { ok: false, refusal, ...runIdField };
   }
 
   /**
@@ -5418,8 +5523,14 @@ export class CodingRuntimeOrchestrator {
         requestId: `scheduled-wake-${randomUUID()}`,
         taskIntent: intent,
         conversationId: plan.taskId,
-        requestedMode: narrowerMode(plan.consentMode, prior.requestedMode),
+        requestedMode: narrowerMode(plan.consentMode, lastAllowedCodingRunMode(prior)),
         expectedWorkspace: { root: workspace.instance.repositoryRoot },
+        // A schedule's consent covers its mode, never project Memory: no accepted grant carries
+        // Memory to a wake, so the wake gets neither initial memory nor the recall tool (#4698).
+        projectMemory: { enabled: false },
+        // Nor any MCP server: an omitted list would offer every enabled server, so the wake states
+        // none explicitly (#4698 review).
+        mcpServers: [],
         ...wakeModelSelection(this.deps.history?.forRun(prior.runId)?.modelId),
       },
     };
@@ -5454,6 +5565,8 @@ export class CodingRuntimeOrchestrator {
       return this.refuseStartScope({ gap: "workspace-selecting" }, correlationId);
     }
     const runId = this.newRunId();
+    // Every run is known to the memory list from its first moment, memory or not (#4698 review).
+    this.deps.projectMemory?.runBegan?.(runId);
     const claim = this.deps.claimContinuingTask;
     const releaseTask = taskId === undefined ? undefined : claim?.(taskId, runId);
     if (taskId !== undefined && claim !== undefined && releaseTask === undefined)
@@ -5536,7 +5649,10 @@ export class CodingRuntimeOrchestrator {
       runId,
       issue.binding,
       correlationId,
-      signal,
+      {
+        preparationSignal: signal,
+        retryPredecessorIdentities: this.retryPredecessorIdentities(recovery),
+      },
     );
     if (!resolved.ok) return { ...resolved, runId };
     const { launch } = resolved;
@@ -5818,7 +5934,7 @@ export class CodingRuntimeOrchestrator {
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
     attachment: CodingRuntimeIssueAttachment | undefined,
     admission: PendingStartAdmission | undefined,
-  ): Promise<CodingRuntimeOrchestratorResult> {
+  ): Promise<CodingRuntimeStartResult> {
     // Shutdown began while the launch resolved: `shutdown` saw no run then, so this one releases
     // what its launch minted instead of starting a runtime nobody would stop.
     if (this.shutdownBegan()) return this.failMintedStart(runId);
@@ -5887,7 +6003,7 @@ export class CodingRuntimeOrchestrator {
     try {
       if (request.fork === undefined)
         this.deps.history?.begin(request, active, runId, {
-          scheduled: this.startOrigin === "schedule-wake",
+          scheduled: this.scheduledWake !== undefined,
         });
       const fork =
         request.fork === undefined
@@ -5920,7 +6036,11 @@ export class CodingRuntimeOrchestrator {
         boundary: forkBoundary,
       });
     } else if (request.conversationId !== undefined) {
-      continuity.declare(runId, { kind: "resume", taskId: request.conversationId });
+      continuity.declare(runId, {
+        kind: "resume",
+        taskId: request.conversationId,
+        ...(this.scheduledWake === undefined ? {} : { scheduled: true as const }),
+      });
     }
   }
 
@@ -6265,7 +6385,6 @@ export class CodingRuntimeOrchestrator {
     if (!isExactRunRevision(runningInternal, runId, running.snapshot.revision)) {
       return this.transitionActive("recovery-required", "recovery-required");
     }
-    const origin = this.startOrigin;
     const initialContext = await this.initialTurnContext(request, active, runId, attachment);
     if (this.startupInterrupted(signal)) return this.interruptedStartResult(runId);
     const initialTurn = await this.operations.startInitialTurn({
@@ -6276,8 +6395,23 @@ export class CodingRuntimeOrchestrator {
       ...(initialContext === undefined ? {} : { initialContext }),
       ...agentField(request.agent),
       ...promptInputFields(request),
-      ...(origin === undefined ? {} : { origin }),
+      ...(this.scheduledWake === undefined ? {} : { origin: "schedule-wake" }),
     });
+    if (initialTurn === "accepted") return this.finishAcceptedInitialTurn(runningInternal, signal);
+    return this.startupInterrupted(signal)
+      ? this.interruptedStartResult(runId)
+      : this.settleRefusedInitialTurn(initialTurn, runId);
+  }
+
+  private async finishAcceptedInitialTurn(
+    running: CodingRuntimeSnapshot,
+    signal: AbortSignal,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    const { runId } = running;
+    const wake = this.scheduledWake;
+    if (wake !== undefined) {
+      wake.admitted = { ok: true, runId, mode: lastAllowedCodingRunMode(running) };
+    }
     if (this.startupInterrupted(signal)) return this.interruptedStartResult(runId);
     // Every OTHER guarded mutation (follow-up dispatch, question answer/reject) advances the live
     // revision in the SAME call that commits its production-guard reservation
@@ -6293,8 +6427,7 @@ export class CodingRuntimeOrchestrator {
     // authority-resolution-failed, from the moment the initial turn was accepted onward (epic
     // #3384). Advancing here restores the same one-bump-per-accepted-dispatch invariant every
     // other guarded mutation already provides.
-    if (initialTurn === "accepted") return this.advanceRevision(runningInternal, "task-submitted");
-    return this.settleRefusedInitialTurn(initialTurn, runId);
+    return this.advanceRevision(running, "task-submitted");
   }
 
   // The first dispatch was not accepted and its run was stopped (or could not be): a runtime
@@ -6324,9 +6457,9 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     attachment: CodingRuntimeIssueAttachment | undefined,
   ): Promise<CodingRuntimeInitialContext | undefined> {
-    return this.startOrigin === "schedule-wake"
-      ? Promise.resolve(undefined)
-      : this.initialContextFor(request, active, runId, attachment);
+    return this.scheduledWake === undefined
+      ? this.initialContextFor(request, active, runId, attachment)
+      : Promise.resolve(undefined);
   }
 
   private async initialContextFor(
@@ -6359,8 +6492,17 @@ export class CodingRuntimeOrchestrator {
     }
     // Both native adapters can await readiness again. Decide at their prompt send boundary.
     const projectMemory = this.projectMemoryForNativePrompt(runId, memoryContext);
-    return (): string | undefined =>
-      composeCodingRuntimeInitialContext([repositoryInstructions, issue, projectMemory(), history]);
+    return {
+      resolve: (): string | undefined =>
+        composeCodingRuntimeInitialContext([
+          repositoryInstructions,
+          issue,
+          projectMemory.text(),
+          history,
+        ]),
+      presented: projectMemory.accepted,
+      uncertain: projectMemory.uncertain,
+    };
   }
 
   private historyInitialContext(runId: string): string | undefined {
@@ -6412,15 +6554,7 @@ export class CodingRuntimeOrchestrator {
       }
       return {
         text: withoutRepositoryInstructionsTags(rendered),
-        recordUse: (): void => {
-          context.recordUse?.();
-          recordRuntimeProjectMemoryContext(
-            this.deps.activityLog,
-            runId,
-            "included",
-            context.includedMemoryIds.length,
-          );
-        },
+        admit: () => this.admittedProjectMemory(runId, context),
       };
     } catch (error) {
       recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
@@ -6429,32 +6563,153 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
+  /**
+   * The memory part of the first prompt as it may reach the run now (#4698 review): the port
+   * rechecks every memory at this boundary, so a memory forgotten, edited or expired while the
+   * first prompt waited is not sent. A port without that check delivers the context as retrieved.
+   */
+  private admittedProjectMemory(
+    runId: string,
+    retrieved: CodingRuntimeProjectMemoryContext,
+  ): CarriedProjectMemory | undefined {
+    const context = admittedProjectMemoryContext(retrieved);
+    const rendered = renderCodingRuntimeProjectMemoryContext(context);
+    if (rendered === undefined) return undefined;
+    return {
+      text: withoutRepositoryInstructionsTags(rendered),
+      recordPossibleUse: (): void => {
+        context.recordPossibleUse?.();
+      },
+      recordUse: (): void => {
+        context.recordUse?.();
+        recordRuntimeProjectMemoryContext(
+          this.deps.activityLog,
+          runId,
+          "included",
+          context.includedMemoryIds.length,
+        );
+      },
+    };
+  }
+
+  /**
+   * The memory part of the first prompt, decided at the native adapter's send boundary (both can
+   * await readiness again), and its receipt. The late opt-out stays here: a retry can withdraw
+   * memory from the input, never grant it back. The memories count as used only once the native
+   * adapter reports the prompt that carried them accepted (`presented`), never when the text was
+   * merely built: a producer that refuses the prompt received nothing, and a deferred first turn
+   * builds its prompt only after the dispatch was accepted (#4698 review).
+   */
   private projectMemoryForNativePrompt(
     runId: string,
     context: PreparedProjectMemory,
-  ): () => string | undefined {
+  ): {
+    readonly text: () => string | undefined;
+    readonly accepted: () => void;
+    readonly uncertain: () => void;
+  } {
     let withdrawn = false;
+    let carried: CarriedProjectMemory | undefined;
     let recorded = false;
-    return (): string | undefined => {
-      // A retry can withdraw memory from this input. It cannot grant it back or audit use twice.
+    // The memory text of every send a retry replaced: one acknowledgement answers for all of them,
+    // because a resend reuses the input's id (#4698 review).
+    const replaced: (string | undefined)[] = [];
+    let built = false;
+    const text = (): string | undefined => {
+      if (built) {
+        // A send that carried memory is being replaced by a retry: its acknowledgement may still
+        // be the one the runtime accepts, so the run possibly holds that text (#4698 review).
+        if (!recorded) this.markPossiblyDelivered(runId, carried);
+        replaced.push(carried?.text);
+      }
+      built = true;
+      carried = undefined;
       if (withdrawn) return undefined;
       if (this.deps.projectMemory?.isEnabled?.() === false) {
         withdrawn = true;
         recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
         return undefined;
       }
-      if (recorded) return context.text;
-      try {
-        context.recordUse();
-        recorded = true;
-        return context.text;
-      } catch (error) {
-        withdrawn = true;
-        recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
-        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
-        return undefined;
-      }
+      carried = this.admittedOrNone(runId, context);
+      return carried?.text;
     };
+    const settle = (certain: boolean): void => {
+      // The acknowledgement answered this input: a later build is a new send, not a retry of it.
+      const settled = carried;
+      replaced.length = 0;
+      built = false;
+      if (recorded || settled === undefined) return;
+      // A possible receipt never blocks a later certain one for the same text.
+      if (!certain) {
+        this.markPossiblyDelivered(runId, settled);
+        return;
+      }
+      recorded = true;
+      this.recordCarried(runId, settled);
+    };
+    // The acknowledgement names the input, not which of its sends the runtime stored: the memory
+    // counts as delivered only when every send it may have stored carried the same text.
+    const accepted = (): void => {
+      settle(replaced.every((earlier) => earlier === carried?.text));
+    };
+    const uncertain = (): void => {
+      settle(false);
+    };
+    return { text, accepted, uncertain };
+  }
+
+  private recordCarried(runId: string, carried: CarriedProjectMemory): void {
+    try {
+      carried.recordUse();
+    } catch (error) {
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+    }
+  }
+
+  /**
+   * The first prompt's memory as the send boundary admits it, or none. Memory is optional context:
+   * a failed late check (a vault read or decrypt) sends the person's task without it, is reported
+   * body-free like the first lookup's failure, and credits nothing (#4698 review).
+   */
+  private admittedOrNone(
+    runId: string,
+    context: PreparedProjectMemory,
+  ): CarriedProjectMemory | undefined {
+    let carried: CarriedProjectMemory | undefined;
+    try {
+      carried = context.admit();
+    } catch (error) {
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+      return undefined;
+    }
+    if (carried === undefined) {
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "empty");
+    }
+    return carried;
+  }
+
+  private markPossiblyDelivered(runId: string, carried: CarriedProjectMemory | undefined): void {
+    if (carried === undefined) return;
+    try {
+      carried.recordPossibleUse();
+    } catch (error) {
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+      return;
+    }
+    recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "possibly-included");
+  }
+
+  /** The configured servers the run a Retry continues admitted; a new start has none to keep. */
+  // A Retry always states its predecessor: a row that recorded no admission is `"unrecorded"`,
+  // never read as "not a Retry", so it inherits nothing implicitly (#4698 lab audit).
+  private retryPredecessorIdentities(
+    recovery: ReleasedRecovery,
+  ): CodingRunRetryPredecessor | undefined {
+    if (recovery.continuation !== "retry") return undefined;
+    return this.deps.snapshots.get(recovery.runId)?.admittedIdentities ?? "unrecorded";
   }
 
   private async resolveLaunch(
@@ -6464,7 +6719,10 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     issueBinding?: CodingWorkbenchIssueBinding,
     correlationId?: string,
-    preparationSignal = this.startAbandoned,
+    options: {
+      readonly preparationSignal?: AbortSignal | undefined;
+      readonly retryPredecessorIdentities?: CodingRunRetryPredecessor | undefined;
+    } = {},
   ): Promise<
     | { readonly ok: true; readonly launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]> }
     | {
@@ -6482,7 +6740,10 @@ export class CodingRuntimeOrchestrator {
         runId,
         issueBinding,
         correlationId,
-        preparationSignal,
+        {
+          abandoned: options.preparationSignal,
+          retryPredecessorIdentities: options.retryPredecessorIdentities,
+        },
       );
       await this.deps.launchResolver.prepare?.(input);
       // Nothing is minted yet and no snapshot exists: a start the client gave up on ends here. Once
@@ -6528,7 +6789,13 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     issueBinding: CodingWorkbenchIssueBinding | undefined,
     correlationId: string | undefined,
-    abandoned: AbortSignal | undefined,
+    {
+      abandoned,
+      retryPredecessorIdentities,
+    }: {
+      readonly abandoned: AbortSignal | undefined;
+      readonly retryPredecessorIdentities: CodingRunRetryPredecessor | undefined;
+    },
   ): Parameters<CodingRuntimeLaunchResolver["resolve"]>[0] {
     return {
       runId,
@@ -6539,6 +6806,7 @@ export class CodingRuntimeOrchestrator {
       ...(request.modelId ? { modelId: request.modelId } : {}),
       ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
       projectMemoryEnabled: request.projectMemory?.enabled ?? true,
+      ...this.memoryRecallField(request, active),
       ...agentField(request.agent),
       ...promptInputFields(request),
       ...connectorPodFields(request),
@@ -6551,8 +6819,21 @@ export class CodingRuntimeOrchestrator {
       serverPrincipal: principal,
       ...(correlationId === undefined ? {} : { correlationId }),
       ...(issueBinding === undefined ? {} : { issueBinding }),
-      ...(abandoned === undefined ? {} : { abandoned }),
+      ...abandonedField(abandoned ?? this.startAbandoned),
+      ...retryPredecessorIdentitiesField(retryPredecessorIdentities),
     };
+  }
+
+  // Mid-run recall follows the same switches as the start context: off for this run or off
+  // product-wide, the run is offered nothing.
+  private memoryRecallField(
+    request: CodingWorkbenchRuntimeStartRequest,
+    active: BoundWorkspaceView,
+  ): { readonly memoryRecallScopes?: readonly MemoryScope[] } {
+    const memory = this.deps.projectMemory;
+    if (request.projectMemory?.enabled === false || memory?.recallForRun === undefined) return {};
+    if (memory.isEnabled?.() === false) return {};
+    return { memoryRecallScopes: codingRuntimeProjectMemoryScopes(active.instance.repositoryRoot) };
   }
 
   private buildStartSnapshot(
@@ -6570,6 +6851,8 @@ export class CodingRuntimeOrchestrator {
       state: "starting",
       revision: 1,
       requestedMode: request.requestedMode,
+      // The launch may clamp the request; the run is allowed only what the launch granted.
+      allowedMode: launch.effectiveMode,
       runtimeSource: launch.runtimeSource,
       modelSource: launch.modelSource,
       createdAt: now,
@@ -6581,6 +6864,10 @@ export class CodingRuntimeOrchestrator {
       provenanceDigest: DIGEST(`${launch.adapterKind}:${launch.executablePath}`),
       patchByteCount: 0,
       modelRequestCount: 0,
+      startSelection: admittedStartSelection(request, launch.admittedMcpServers),
+      ...(launch.admittedIdentities === undefined
+        ? {}
+        : { admittedIdentities: launch.admittedIdentities }),
       ...(issue.issueBinding === undefined ? {} : { issueBinding: issue.issueBinding }),
       ...(issue.issueContextBinding === undefined
         ? {}
@@ -6595,7 +6882,7 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
     signal: AbortSignal,
-  ): Promise<CodingRuntimeOrchestratorResult | undefined> {
+  ): Promise<CodingRuntimeStartResult | undefined> {
     const startupAuthority = this.startAuthority;
     if (startupAuthority?.isCurrent() === false)
       return this.failMintedStart(runId, "authority-resolution-failed");
@@ -6631,13 +6918,24 @@ export class CodingRuntimeOrchestrator {
   private settleManagerStartRefusal(
     runId: string,
     result: Extract<Awaited<ReturnType<CodingRuntimeManager["start"]>>, { ok: false }>,
-  ): CodingRuntimeOrchestratorResult {
+  ): CodingRuntimeStartResult {
     if (result.failureCode === "start-aborted" && result.callerCancelledBeforeNativeStart === true)
       return this.transitionActive("cancelled");
     recordRuntimeStartFailure(this.deps.diagnostics, runId, result.failureCode);
-    return result.failureCode === "runtime-reap-unproven"
-      ? this.transitionActive("recovery-required", "recovery-required")
-      : this.transitionActive("failed", classifyManagerStartFailure(result.failureCode));
+    if (result.failureCode === "runtime-reap-unproven")
+      return this.transitionActive("recovery-required", "recovery-required");
+    const settled = this.transitionActive(
+      "failed",
+      classifyManagerStartFailure(result.failureCode),
+    );
+    if (
+      result.failureCode === "mcp-server-unavailable" &&
+      settled.ok &&
+      settled.snapshot.state === "failed"
+    ) {
+      return { ok: false, failureCode: result.failureCode, runId };
+    }
+    return settled;
   }
 
   private async interruptedStartResult(
@@ -6870,44 +7168,63 @@ export class CodingRuntimeOrchestrator {
     verificationGap?: CodingWorkbenchVerificationGap,
     verificationGapDetail?: CodingWorkbenchVerificationGapDetail,
   ): CodingRuntimeOrchestratorResult {
-    if (!isLegalCodingWorkbenchRuntimeTransition(current.state, state)) {
-      return this.fail("invalid-intent");
-    }
-    if (this.isSuperseded(current)) return this.fail("invalid-intent");
-    const next = this.createTransitionSnapshot(
-      current,
-      state,
+    const facts: TransitionFacts = {
       failureCode,
       pauseReason,
       verificationGap,
       verificationGapDetail,
-    );
+      allowedMode: undefined,
+    };
+    return this.transitionWith(current, state, facts, cause);
+  }
+
+  private transitionWith(
+    current: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    facts: TransitionFacts,
+    cause?: RunSettlementCause,
+  ): CodingRuntimeOrchestratorResult {
+    if (!isLegalCodingWorkbenchRuntimeTransition(current.state, state)) {
+      return this.fail("invalid-intent");
+    }
+    if (this.isSuperseded(current)) return this.fail("invalid-intent");
+    const next = this.createTransitionSnapshot(current, state, facts);
     const published = this.publishTransition(next);
-    this.recordTransitionEvidence(next, state, failureCode);
+    this.recordTransitionEvidence(next, state, facts.failureCode);
     if (this.shouldTransitionToRecoveryRequired(published, state)) {
       return this.transition(next, "recovery-required", "recovery-required");
     }
-    this.finalizeTransitionIfTerminal(next, state, failureCode, cause);
+    this.finalizeTransitionIfTerminal(next, state, facts.failureCode, cause);
     return { ok: true, snapshot: this.publicSnapshotWithDescription(next) };
+  }
+
+  /** A transition that states the mode the run is allowed from now on (a Resume). */
+  private transitionAllowing(
+    current: CodingRuntimeSnapshot,
+    state: CodingWorkbenchRuntimeStateName,
+    allowedMode: CodingWorkbenchMode,
+  ): CodingRuntimeOrchestratorResult {
+    const facts: TransitionFacts = {
+      failureCode: undefined,
+      pauseReason: undefined,
+      verificationGap: undefined,
+      verificationGapDetail: undefined,
+      allowedMode,
+    };
+    return this.transitionWith(current, state, facts);
   }
 
   private createTransitionSnapshot(
     current: CodingRuntimeSnapshot,
     state: CodingWorkbenchRuntimeStateName,
-    failureCode?: CodingWorkbenchRuntimeFailureCode,
-    pauseReason?: CodingWorkbenchOperatorDecision,
-    verificationGap?: CodingWorkbenchVerificationGap,
-    verificationGapDetail?: CodingWorkbenchVerificationGapDetail,
+    facts: TransitionFacts,
   ): CodingRuntimeSnapshot {
     const result = TERMINAL_STATES.has(state) ? this.deps.manager.result(current.runId) : undefined;
     return this.deps.snapshots.transition(current.runId, {
       state,
       revision: current.revision + 1,
       updatedAt: this.now().toISOString(),
-      ...(failureCode ? { failureCode } : {}),
-      ...(pauseReason === undefined ? {} : { pauseReason }),
-      ...(verificationGap === undefined ? {} : { verificationGap }),
-      ...(verificationGapDetail === undefined ? {} : { verificationGapDetail }),
+      ...definedTransitionFacts(facts),
       ...this.stopCauseFor(current.runId, state),
       ...(result === undefined
         ? {}
@@ -6986,10 +7303,19 @@ export class CodingRuntimeOrchestrator {
         ...(verificationDebtCarried ? { verificationDebtCarried: true } : {}),
       },
     );
-    if (TERMINAL_STATES.has(state)) this.effort.forget(next.runId);
+    if (TERMINAL_STATES.has(state)) this.forgetTerminalRunState(next.runId);
     this.publishSettlement(next, state, failureCode);
     if (state === "succeeded") this.dispatchDescriptionIfEligible(next);
     this.retireSettledController(next.runId);
+  }
+
+  /**
+   * The one terminal transition every run passes, whatever runtime or path ended it: the run's
+   * effort counters go, and its memory list may now give way to newer runs' lists.
+   */
+  private forgetTerminalRunState(runId: string): void {
+    this.effort.forget(runId);
+    this.deps.projectMemory?.runSettled?.(runId);
   }
 
   private retireSettledController(runId: string): void {
@@ -7015,7 +7341,9 @@ export class CodingRuntimeOrchestrator {
   ): PublicSnapshot {
     const projected = this.projection.publicSnapshot(snapshot);
     const history = snapshot === undefined ? undefined : this.deps.history?.forRun(snapshot.runId);
-    const base = history === undefined ? projected : { ...projected, conversationId: history.id };
+    const withHistory =
+      history === undefined ? projected : { ...projected, conversationId: history.id };
+    const base = this.withFreshSessionReason(withHistory, snapshot?.runId);
     const persisted =
       snapshot === undefined ? undefined : this.description?.jobs.current(snapshot.runId);
     const status =
@@ -7023,6 +7351,18 @@ export class CodingRuntimeOrchestrator {
         ? persisted
         : this.reconcileDescriptionProposal(snapshot, persisted);
     return status === undefined ? base : { ...base, descriptionStatus: status };
+  }
+
+  // A follow-up that asked to continue its task's session and started a fresh one says why (lab,
+  // 2026-12-14): the person sees a calm notice instead of wondering where the context went. The
+  // reason is read from the run's own row, written once the fresh session existed (#4698 review).
+  private withFreshSessionReason(
+    snapshot: PublicSnapshot,
+    runId: string | undefined,
+  ): PublicSnapshot {
+    if (runId === undefined) return snapshot;
+    const freshSessionReason = this.deps.snapshots.freshSessionReason?.(runId);
+    return freshSessionReason === undefined ? snapshot : { ...snapshot, freshSessionReason };
   }
 
   private reconcileDescriptionProposal(
@@ -7474,14 +7814,23 @@ function effectiveModeAfterResume(
     : undefined;
 }
 
+function matchesPauseControl(
+  current: CodingRuntimeSnapshot | undefined,
+  routeRunId: string,
+  requestRunId: string,
+  state: "running" | "paused",
+): current is CodingRuntimeSnapshot {
+  // The slot can change owners while the request body is being read.
+  return current?.runId === routeRunId && requestRunId === routeRunId && current.state === state;
+}
+
 function resumeAdmission(
   current: CodingRuntimeSnapshot | undefined,
   runId: string,
   input: unknown,
-  activeEffectiveMode: CodingWorkbenchMode | undefined,
 ): ResumeAdmission | undefined {
   const parsed = parseCodingWorkbenchRuntimeResumeRequest(input);
-  if (!parsed.ok || parsed.value.requestId !== runId || current?.state !== "paused") {
+  if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "paused")) {
     return undefined;
   }
   // A run paused for a human decision has a governed tool waiting in place for that decision, and
@@ -7489,10 +7838,12 @@ function resumeAdmission(
   // tool still waits, and the operator's real action — making the decision — would then arrive at a
   // run no longer recorded as waiting for it. The decision resumes the run; Resume does not.
   if (current.pauseReason !== undefined) return undefined;
-  return {
-    current,
-    requestedMode: parsed.value.requestedMode ?? activeEffectiveMode ?? current.requestedMode,
-  };
+  // A Resume keeps or narrows the mode the run was last allowed. A broader one is refused here,
+  // before anything is persisted or published, never only later by the runtime authority.
+  const allowed = lastAllowedCodingRunMode(current);
+  const requestedMode = parsed.value.requestedMode ?? allowed;
+  if (isCodingWorkbenchModeWidening(allowed, requestedMode)) return undefined;
+  return { current, requestedMode };
 }
 
 export function createCodingRuntimeOrchestrator(
@@ -7525,4 +7876,50 @@ function statesNoExpectedWorkspace(input: unknown): boolean {
     !Array.isArray(input) &&
     !("expectedWorkspace" in input)
   );
+}
+
+/**
+ * The selection a run was admitted with (#4698 review): an implicit "every enabled MCP server" is
+ * frozen as the servers the launch actually admitted, so a Retry that inherits or narrows it can never
+ * reach a server enabled or added later.
+ */
+function abandonedField(abandoned: AbortSignal | undefined): { readonly abandoned?: AbortSignal } {
+  return abandoned === undefined ? {} : { abandoned };
+}
+
+function retryPredecessorIdentitiesField(identities: CodingRunRetryPredecessor | undefined): {
+  readonly retryPredecessorIdentities?: CodingRunRetryPredecessor;
+} {
+  return identities === undefined ? {} : { retryPredecessorIdentities: identities };
+}
+
+function admittedStartSelection(
+  request: CodingWorkbenchRuntimeStartRequest,
+  admittedMcpServers: readonly string[] | undefined,
+): CodingWorkbenchRunStartSelection {
+  const selection = codingWorkbenchRunStartSelection(request);
+  return admittedMcpServers === undefined
+    ? selection
+    : { ...selection, mcpServers: [...admittedMcpServers] };
+}
+
+/** What one transition states besides its state; an absent fact is not written. */
+interface TransitionFacts {
+  readonly failureCode: CodingWorkbenchRuntimeFailureCode | undefined;
+  readonly pauseReason: CodingWorkbenchOperatorDecision | undefined;
+  readonly verificationGap: CodingWorkbenchVerificationGap | undefined;
+  readonly verificationGapDetail: CodingWorkbenchVerificationGapDetail | undefined;
+  /** Stated by a Resume: the mode the run is allowed from now on (`lastAllowedCodingRunMode`). */
+  readonly allowedMode: CodingWorkbenchMode | undefined;
+}
+
+function definedTransitionFacts(facts: TransitionFacts): Partial<TransitionFacts> {
+  const { failureCode, pauseReason, verificationGap, verificationGapDetail, allowedMode } = facts;
+  return {
+    ...(failureCode ? { failureCode } : {}),
+    ...(pauseReason === undefined ? {} : { pauseReason }),
+    ...(verificationGap === undefined ? {} : { verificationGap }),
+    ...(verificationGapDetail === undefined ? {} : { verificationGapDetail }),
+    ...(allowedMode === undefined ? {} : { allowedMode }),
+  };
 }
