@@ -48564,7 +48564,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["completed", "cancelled", "unavailable", "failed"],
+        values: ["completed", "operator-parked", "cancelled", "unavailable", "failed"],
       },
       chatCount: {
         type: "integer",

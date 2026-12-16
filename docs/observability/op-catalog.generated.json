@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "aa8c1bff680a86664d42e9f3d9596acb11f65aecd7455b985e2061c2be9d9b14",
+    "catalogDigest": "6a4fbbf45b6cebe6fec9756f56f4da7a68a6417f8ba7567d9df8595139c8d10a",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -50368,7 +50368,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["completed", "cancelled", "unavailable", "failed"]
+            "values": ["completed", "operator-parked", "cancelled", "unavailable", "failed"]
           },
           "chatCount": {
             "type": "integer",
@@ -50427,8 +50427,8 @@
           }
         },
         "proofIds": ["memory.learn.pass.settled.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learning-log.ts:62",
-        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:150"]
+        "registrationSite": "packages/keiko-server/src/memory-learning-log.ts:63",
+        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:151"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50466,8 +50466,8 @@
           }
         },
         "proofIds": ["memory.learn.pass.started.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learning-log.ts:50",
-        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:110"]
+        "registrationSite": "packages/keiko-server/src/memory-learning-log.ts:51",
+        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:111"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144641,7 +144641,7 @@
     {
       "op": "coding-runtime.backend-run",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1898",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:1897",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144943,7 +144943,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:502",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:503",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145110,7 +145110,7 @@
     {
       "op": "coding-runtime.operator-decision",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2191",
+      "site": "packages/keiko-server/src/coding-runtime/productionCodingRuntimeResolver.ts:2190",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147848,7 +147848,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-learning.ts:697",
+      "site": "packages/keiko-server/src/memory-learning.ts:831",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147862,13 +147862,13 @@
     {
       "op": "memory.learn.pass.settled",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learning-log.ts:64",
+      "site": "packages/keiko-server/src/memory-learning-log.ts:65",
       "package": "keiko-server"
     },
     {
       "op": "memory.learn.pass.started",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learning-log.ts:52",
+      "site": "packages/keiko-server/src/memory-learning-log.ts:53",
       "package": "keiko-server"
     },
     {
