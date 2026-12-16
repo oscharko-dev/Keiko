@@ -1122,6 +1122,12 @@ reaches the log. The Workbench row carries the same counts as an "output shorten
 own governed tools bound their results themselves and state `truncated: false`, so they never write
 this line.
 
+`coding-runtime.history` records `event=fresh-history-presented` after the native adapter
+acknowledges a prompt containing an excerpt of the earlier task conversation and the exact fresh
+run's receipt is stored. The line carries the run identifier and no conversation content. An
+unavailable receipt write records the body-free persistence failure. The Workbench then keeps
+its Coding History wording until the run has a confirmed receipt.
+
 `coding-runtime.history` also records a refused history request as `event=refused` under the
 request's correlation id, with the closed `errorKind` `unavailable` (404), `conflict` (409) or
 `invalid-request` (400). A status or title update checks that the task exists without reading its

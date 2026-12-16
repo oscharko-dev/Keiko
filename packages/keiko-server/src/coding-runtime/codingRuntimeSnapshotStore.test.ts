@@ -1213,6 +1213,27 @@ describe("freshSessionReason persistence (schema v102)", () => {
     expect(ledger.freshSessionReason("run-1")).toBeUndefined();
   });
 
+  it("records the exact fresh-history delivery once and keeps it across ledger views", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const workbench = ledger.forWorkbench(1);
+    workbench.create(snapshot());
+    expect(ledger.recordFreshSessionHistory("run-1")).toBe(false);
+    expect(() =>
+      db.prepare("UPDATE coding_runtime_snapshots SET fresh_history_dispatched = 1").run(),
+    ).toThrow(/CHECK constraint/u);
+
+    ledger.recordFreshSessionReason("run-1", "runtime-changed");
+    expect(workbench.recordFreshSessionHistory?.("run-1")).toBe(true);
+    expect(ledger.recordFreshSessionHistory("run-1")).toBe(false);
+    expect(ledger.recordFreshSessionHistory("run-other")).toBe(false);
+    ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
+    const restarted = createCodingRuntimeRunStore(db);
+    expect(restarted.freshSessionHistoryDispatched("run-1")).toBe(true);
+    expect(restarted.freshSessionHistoryDispatched("run-other")).toBe(false);
+  });
+
   it("durably records the fenced predecessor through the Workbench snapshot store", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);

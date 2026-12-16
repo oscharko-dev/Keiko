@@ -841,6 +841,31 @@ describe("Coding Workbench runtime API contracts", () => {
     }
   });
 
+  it("validates the fresh history receipt only beside the closed fresh-session reason", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      runId: "run-1",
+      revision: 1,
+      updatedAt: "2026-12-14T00:00:00.000Z",
+    } as const;
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot)).toMatchObject({ ok: true });
+    const fresh = { ...snapshot, freshSessionReason: "runtime-changed" };
+    expect(validateCodingWorkbenchRuntimeSnapshot(fresh)).toMatchObject({ ok: true });
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...fresh, freshSessionHistoryDispatched: true }),
+    ).toMatchObject({ ok: true });
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, freshSessionHistoryDispatched: true }),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({
+        ...fresh,
+        freshSessionHistoryDispatched: "excerpt",
+      }),
+    ).toMatchObject({ ok: false });
+  });
+
   it("projects a content-free runtime snapshot with no authority details", () => {
     const snapshot = {
       schemaVersion: "1",

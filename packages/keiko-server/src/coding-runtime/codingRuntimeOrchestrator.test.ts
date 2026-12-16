@@ -38,6 +38,7 @@ import {
 import {
   presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
+  uncertainCodingRuntimeInitialContext,
   type CodingRuntimeInitialContext,
   type CodingRuntimeTaskDispatcher,
   type CodingRuntimeTaskOutcome,
@@ -520,13 +521,26 @@ function fixtureLaunchResolver(prepareLaunch: CodingRuntimeLaunchResolver["prepa
 function freshReasonStore(
   rows: ReadonlyMap<string, CodingRuntimeSnapshot>,
   reasons = new Map<string, CodingWorkbenchFreshSessionReason>(),
-): Pick<CodingRuntimeSnapshotStore, "recordFreshSessionReason" | "freshSessionReason"> {
+): Pick<
+  CodingRuntimeSnapshotStore,
+  | "recordFreshSessionReason"
+  | "freshSessionReason"
+  | "recordFreshSessionHistory"
+  | "freshSessionHistoryDispatched"
+> {
+  const dispatched = new Set<string>();
   return {
     recordFreshSessionReason: (runId, reason) => {
       if (!rows.has(runId)) throw new Error("runtime snapshot was not found");
       reasons.set(runId, reason);
     },
     freshSessionReason: (runId) => reasons.get(runId),
+    recordFreshSessionHistory: (runId) => {
+      if (!reasons.has(runId) || dispatched.has(runId)) return false;
+      dispatched.add(runId);
+      return true;
+    },
+    freshSessionHistoryDispatched: (runId) => dispatched.has(runId),
   };
 }
 
@@ -13382,7 +13396,7 @@ describe("native session continuity requested by a start", () => {
       readonly admitsForkSource: ReturnType<typeof vi.spyOn>;
       readonly begin: ReturnType<typeof vi.spyOn>;
       readonly beginFork: ReturnType<typeof vi.spyOn>;
-      readonly initialContext: ReturnType<typeof vi.spyOn>;
+      readonly initialContext: MockInstance<CodingRuntimeHistory["initialContext"]>;
     };
     readonly continuity: ReturnType<typeof createCodingSessionContinuity>;
     readonly f: ReturnType<typeof fixture>;
@@ -13396,6 +13410,7 @@ describe("native session continuity requested by a start", () => {
       snapshotStore?: CodingRuntimeSnapshotStore;
       withoutSelection?: boolean;
       claimContinuingTask?: CodingRunAdmission["claim"];
+      activityLog?: ServerLogSink | undefined;
     } = {},
   ): World {
     const store = createInMemoryUiStore();
@@ -13423,6 +13438,7 @@ describe("native session continuity requested by a start", () => {
     const workspace = fixtureActiveWorkspace(undefined, "/workspace");
     if (workspace === undefined) throw new Error("expected a workspace fixture");
     const f = fixtureFrom({
+      activityLog: options.activityLog,
       freshSessionReasons,
       seededRows: [
         {
@@ -14145,9 +14161,10 @@ describe("native session continuity requested by a start", () => {
     await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
 
     expect(w.spies.initialContext).toHaveBeenCalledOnce();
-    expect(
-      firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls).initialContext,
-    ).toContain("HISTORY-CONTEXT");
+    const dispatched = firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls);
+    expect(resolveCodingRuntimeInitialContext(dispatched.initialContext)).toContain(
+      "HISTORY-CONTEXT",
+    );
   });
 
   // Lab 2026-12-14: a follow-up whose previous session was not kept started fresh without a word.
@@ -14213,7 +14230,8 @@ describe("native session continuity requested by a start", () => {
 
   // #4698 review: the notice is the run's own fact, not an entry of a bounded in-memory table.
   it("keeps the notice with the run after the continuity service forgot it, as after a restart", async () => {
-    const w = world();
+    const log = captureActivityLog();
+    const w = world({ activityLog: log.activityLog });
     runtimeSettles(w, { kind: "fresh", reason: "version-changed" });
     const started = await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
     const runId = started.ok ? started.snapshot.runId : undefined;
@@ -14222,8 +14240,52 @@ describe("native session continuity requested by a start", () => {
     w.continuity.forget(runId);
 
     expect(w.continuity.outcome(runId)).toBeUndefined();
-    expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: "runtime-changed" });
+    expect(w.f.orchestrator.snapshot()).toMatchObject({
+      freshSessionReason: "runtime-changed",
+      freshSessionHistoryDispatched: true,
+    });
+    const presented = log.records.filter(
+      (event) =>
+        event.op === "coding-runtime.history" && event.extra?.event === "fresh-history-presented",
+    );
+    expect(presented).toHaveLength(1);
+    const [receipt] = presented;
+    if (receipt === undefined) throw new Error("expected the native history presentation receipt");
+    const line = formatActivityLogProofLine(receipt);
+    expect(expectActivityLogProof("coding-runtime.history.emitted-line", line)).toMatchObject({
+      runId,
+      event: "fresh-history-presented",
+    });
+    expect(line).not.toContain("HISTORY-CONTEXT");
   });
+
+  it.each(["not acknowledged", "no history", "slash command"] as const)(
+    "reports the reason without claiming history when the first turn has %s",
+    async (path) => {
+      const w = world();
+      runtimeSettles(w, { kind: "fresh", reason: "version-changed" });
+      if (path === "no history") w.spies.initialContext.mockReturnValue(undefined);
+      const resume = { ...start, conversationId: "task-prior" };
+      if (path === "not acknowledged") {
+        w.f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+          expect(resolveCodingRuntimeInitialContext(request.initialContext)).toContain(
+            "HISTORY-CONTEXT",
+          );
+          uncertainCodingRuntimeInitialContext(request.initialContext);
+          return Promise.resolve({ ok: false });
+        });
+      }
+      await w.f.orchestrator.start(
+        path === "slash command" ? { ...resume, command: { name: "check" } } : resume,
+      );
+
+      const status = w.f.orchestrator.snapshot();
+      expect(status.freshSessionReason).toBe("runtime-changed");
+      expect(status).not.toHaveProperty("freshSessionHistoryDispatched");
+      expect(w.f.taskDispatcher.dispatch.mock.results[0]?.type).toBe("return");
+      if (path === "slash command") expect(w.spies.initialContext).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["a resumed session", { kind: "resumed" }],
@@ -14244,9 +14306,10 @@ describe("native session continuity requested by a start", () => {
 
     await w.f.orchestrator.start({ ...start, ...fork });
 
-    expect(
-      firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls).initialContext,
-    ).toContain("HISTORY-CONTEXT");
+    const dispatched = firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls);
+    expect(resolveCodingRuntimeInitialContext(dispatched.initialContext)).toContain(
+      "HISTORY-CONTEXT",
+    );
   });
 
   it.each([

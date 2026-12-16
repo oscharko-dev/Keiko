@@ -64,6 +64,7 @@ const HISTORY_OPERATION = defineActivityLogOperation({
         "captured",
         "context-presented",
         "context-restored",
+        "fresh-history-presented",
         "read",
         "updated",
         "failed",
@@ -133,6 +134,7 @@ type HistoryEvent =
   | "captured"
   | "context-presented"
   | "context-restored"
+  | "fresh-history-presented"
   | "read"
   | "updated"
   | "failed"
@@ -220,6 +222,19 @@ function recordHistory(
 /** A V2 prompt carried hidden context while its activity displayed only the human's task. */
 export function recordContextPresentation(log: ServerLogSink | undefined, runId: string): void {
   recordHistory(log, "context-presented", { correlationId: runId, runId, messageCount: 1 });
+}
+
+/** Record the acknowledged task-history excerpt, without its content. */
+export function recordFreshHistoryReceipt(
+  log: ServerLogSink | undefined,
+  runId: string,
+  error?: unknown,
+): void {
+  recordHistory(log, error === undefined ? "fresh-history-presented" : "failed", {
+    correlationId: runId,
+    runId,
+    error,
+  });
 }
 
 /**

@@ -96,6 +96,7 @@ describe("V81 supervisor-refusal causes", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -204,6 +205,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -248,6 +250,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "allowed_mode",
         "admitted_identities",
         "fresh_session_reason",
+        "fresh_history_dispatched",
       ].sort(),
       indexes: before.indexes,
     });
@@ -322,6 +325,7 @@ describe("V96 run workspace binding (#4682)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       },
       {
         ...before[1],
@@ -330,6 +334,7 @@ describe("V96 run workspace binding (#4682)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       },
     ]);
     expect(selections()).toEqual(beforeSelections);
@@ -405,6 +410,7 @@ describe("V97 native resource run causes (#4682)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -424,11 +430,15 @@ describe("the persisted Wake fence reason", () => {
     const indexes =
       "SELECT name, sql FROM sqlite_master WHERE tbl_name = 'coding_runtime_snapshots' AND type = 'index' ORDER BY name";
     const receipts = "SELECT * FROM chat_tool_mutations WHERE coding_run_id = 'run-1'";
-    const before = [query, indexes, receipts].map((sql) => db.prepare(sql).all());
+    const [priorRun, priorIndexes, priorReceipts] = [query, indexes, receipts].map((sql) =>
+      db.prepare(sql).all(),
+    );
 
     runMigrations(db);
 
-    expect([query, indexes, receipts].map((sql) => db.prepare(sql).all())).toEqual(before);
+    expect(db.prepare(query).get()).toEqual({ ...priorRun?.[0], fresh_history_dispatched: 0 });
+    expect(db.prepare(indexes).all()).toEqual(priorIndexes);
+    expect(db.prepare(receipts).all()).toEqual(priorReceipts);
     const amended = db.prepare(
       "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = 'run-1'",
     );
@@ -454,6 +464,7 @@ const LATER_COLUMNS = [
   "allowed_mode",
   "admitted_identities",
   "fresh_session_reason",
+  "fresh_history_dispatched",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -494,6 +505,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .replace(
       /, fresh_session_reason TEXT CHECK \(fresh_session_reason IS NULL OR fresh_session_reason IN \([^)]*\)\)/u,
+      "",
+    )
+    .replace(
+      /, fresh_history_dispatched INTEGER NOT NULL DEFAULT 0 CHECK \(fresh_history_dispatched = 0 OR \(fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL\)\)/u,
       "",
     );
 }

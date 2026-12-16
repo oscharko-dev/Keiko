@@ -1634,6 +1634,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
+  /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
+  readonly freshSessionHistoryDispatched?: true | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -2396,6 +2398,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "updatedAt",
   "startupMemoryWait",
   "freshSessionReason",
+  "freshSessionHistoryDispatched",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2438,6 +2441,12 @@ function validateSnapshotReasons(value: Record<string, unknown>, errors: string[
     "freshSessionReason",
     errors,
   );
+  if (
+    value.freshSessionHistoryDispatched !== undefined &&
+    (value.freshSessionHistoryDispatched !== true || value.freshSessionReason === undefined)
+  ) {
+    errors.push("freshSessionHistoryDispatched must be true and requires a freshSessionReason");
+  }
   validateOptionalEnum(
     value.retryUnavailable,
     CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS,

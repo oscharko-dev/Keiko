@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 103;
+export const SCHEMA_VERSION = 104;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3879,6 +3879,11 @@ export const MIGRATIONS: readonly Migration[] = [
         SET fresh_session_reason = fresh_session_reason_v102
         WHERE fresh_session_reason_v102 IS NOT NULL;
       ALTER TABLE coding_runtime_snapshots DROP COLUMN fresh_session_reason_v102;`,
+  },
+  {
+    version: 104,
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_history_dispatched INTEGER NOT NULL DEFAULT 0
+      CHECK (fresh_history_dispatched = 0 OR (fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL));`,
   },
 ];
 

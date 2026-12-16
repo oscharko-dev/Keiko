@@ -1,6 +1,6 @@
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
-import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
+import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
@@ -175,10 +175,13 @@ import {
   launchRejectionDiagnosticReason,
   refusedLaunch,
 } from "./launchFailure.js";
-import type {
-  CodingRuntimeInitialContext,
-  CodingRuntimeTaskDispatchResult,
-  CodingRuntimeTaskOutcome,
+import {
+  presentCodingRuntimeInitialContext,
+  resolveCodingRuntimeInitialContext,
+  uncertainCodingRuntimeInitialContext,
+  type CodingRuntimeInitialContext,
+  type CodingRuntimeTaskDispatchResult,
+  type CodingRuntimeTaskOutcome,
 } from "./productionCodingRuntimeHost.js";
 import {
   admitCodingRuntimeIssue,
@@ -6538,11 +6541,15 @@ export class CodingRuntimeOrchestrator {
       isRunWorkspace: (): boolean => this.isRunWorkspace(runId, active),
     });
     if (memoryContext === undefined) {
-      return composeCodingRuntimeInitialContext([repositoryInstructions, ...otherParts]);
+      return this.withFreshHistoryReceipt(
+        runId,
+        history,
+        composeCodingRuntimeInitialContext([repositoryInstructions, ...otherParts]),
+      );
     }
     // Both native adapters can await readiness again. Decide at their prompt send boundary.
     const projectMemory = this.projectMemoryForNativePrompt(runId, memoryContext);
-    return {
+    return this.withFreshHistoryReceipt(runId, history, {
       resolve: (): string | undefined =>
         composeCodingRuntimeInitialContext([
           repositoryInstructions,
@@ -6552,7 +6559,48 @@ export class CodingRuntimeOrchestrator {
         ]),
       presented: projectMemory.accepted,
       uncertain: projectMemory.uncertain,
+    });
+  }
+
+  private withFreshHistoryReceipt(
+    runId: string,
+    history: string | undefined,
+    context: CodingRuntimeInitialContext | undefined,
+  ): CodingRuntimeInitialContext | undefined {
+    if (
+      history === undefined ||
+      history.length === 0 ||
+      this.deps.snapshots.freshSessionReason?.(runId) === undefined
+    ) {
+      return context;
+    }
+    let sentWithHistory = false;
+    return {
+      resolve(): string | undefined {
+        const text = resolveCodingRuntimeInitialContext(context);
+        sentWithHistory = text !== undefined;
+        return text;
+      },
+      presented: (): void => {
+        if (sentWithHistory) this.recordFreshHistoryReceipt(runId);
+        sentWithHistory = false;
+        presentCodingRuntimeInitialContext(context);
+      },
+      uncertain(): void {
+        sentWithHistory = false;
+        uncertainCodingRuntimeInitialContext(context);
+      },
     };
+  }
+
+  private recordFreshHistoryReceipt(runId: string): void {
+    try {
+      if (this.deps.snapshots.recordFreshSessionHistory?.(runId) === true)
+        recordFreshHistoryReceipt(this.deps.activityLog, runId);
+    } catch (error) {
+      // The runtime has already accepted the prompt. Leave the UI conservative if the write failed.
+      recordFreshHistoryReceipt(this.deps.activityLog, runId, error);
+    }
   }
 
   private historyInitialContext(runId: string): string | undefined {
@@ -7414,7 +7462,14 @@ export class CodingRuntimeOrchestrator {
   ): PublicSnapshot {
     if (runId === undefined) return snapshot;
     const freshSessionReason = this.deps.snapshots.freshSessionReason?.(runId);
-    return freshSessionReason === undefined ? snapshot : { ...snapshot, freshSessionReason };
+    if (freshSessionReason === undefined) return snapshot;
+    return {
+      ...snapshot,
+      freshSessionReason,
+      ...(this.deps.snapshots.freshSessionHistoryDispatched?.(runId) === true
+        ? { freshSessionHistoryDispatched: true }
+        : {}),
+    };
   }
 
   private reconcileDescriptionProposal(
