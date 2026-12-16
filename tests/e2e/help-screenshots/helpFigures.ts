@@ -1,17 +1,15 @@
-// Every screenshot the shipped guides show (#4652). This module holds data only and imports nothing
-// but a type, because three readers share it: the guides (helpContent.ts), the Playwright producer
-// that captures the images, and the freshness gate that compares them with the manifest. The two
-// tools load it outside the bundler.
+// Every window picture the producer captures (#4652). The product's guides are text only (#4709); the
+// pictures are for the illustrated handbook (#4711). This module holds data only.
 import type { ClientWindowHelpTopic } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
-/** The languages a guide is captured in, one image each. */
+/** The languages a window is captured in, one image each. */
 export const HELP_FIGURE_LOCALES = ["en", "de"] as const;
 export type HelpFigureLocale = (typeof HELP_FIGURE_LOCALES)[number];
 
 export interface HelpFigureSpec {
-  /** The guide step the figure illustrates, counted from 1 as the guide numbers it. */
+  /** The step of the window's guide the figure belongs to, counted from 1. */
   readonly step: number;
-  /** The image's size in pixels; the guide reserves this space before the image loads. */
+  /** The image's size in pixels; a capture of another size fails. */
   readonly width: number;
   readonly height: number;
   /** A selector inside the window when the figure shows one region of it, e.g. the composer. */
@@ -42,11 +40,11 @@ export const HELP_FIGURES = {
   settings: [{ step: 1, ...WINDOW_FIGURE }],
 } as const satisfies Readonly<Record<ClientWindowHelpTopic, readonly HelpFigureSpec[]>>;
 
-/** The path below public/ at which one figure ships, and the URL the guide loads it from. */
+/** The path of one figure below the producer's output folder. */
 export function helpFigurePath(
   topic: ClientWindowHelpTopic,
   step: number,
   locale: HelpFigureLocale,
 ): string {
-  return `/help/${locale}/${topic}-step${String(step)}.png`;
+  return `${locale}/${topic}-step${String(step)}.png`;
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
@@ -26,7 +25,7 @@ interface HelpWindowProps {
   readonly onOpenModelSettings: () => void;
 }
 
-/** The Help window: the shipped guide for one window, with real screenshots of the product. */
+/** The Help window: the shipped guide for one window, as text (#4709). */
 export function HelpWindow({
   topic,
   onTopicChange,
@@ -294,8 +293,6 @@ interface GuideStepProps {
 }
 
 function GuideStep({ t, step, index, marked, current, stepRef }: GuideStepProps): ReactNode {
-  const locale = useLocale();
-  const number = index + 1;
   return (
     <li
       ref={stepRef}
@@ -304,27 +301,11 @@ function GuideStep({ t, step, index, marked, current, stepRef }: GuideStepProps)
       aria-current={current ? "step" : undefined}
     >
       <span className={styles.cmpNumber} aria-hidden="true">
-        {number}
+        {index + 1}
       </span>
       <div>
         <h2 className={styles.cmpStepTitle}>{t(step.titleKey)}</h2>
         <p className={styles.cmpStepBody}>{t(step.bodyKey)}</p>
-        {step.figure === undefined ? null : (
-          <figure className={styles.cmpFigure}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- static export ships these screenshots as-is; width/height reserve their space */}
-            <img
-              src={step.figure.src[locale]}
-              width={step.figure.width}
-              height={step.figure.height}
-              alt={t(step.figure.captionKey)}
-              loading="lazy"
-              decoding="async"
-            />
-            <figcaption className={styles.cmpCaption}>
-              {t("help.guide.figure", { number, caption: t(step.figure.captionKey) })}
-            </figcaption>
-          </figure>
-        )}
       </div>
     </li>
   );

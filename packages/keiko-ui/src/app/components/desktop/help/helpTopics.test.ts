@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DE_MESSAGES } from "@/lib/i18n-messages.de";
 import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
@@ -19,21 +16,8 @@ import {
   isHelpTopic,
   type HelpTopic,
 } from "./helpTopics";
-import {
-  HELP_FIGURE_LOCALES,
-  HELP_FIGURES,
-  helpFigurePath,
-  type HelpFigureSpec,
-} from "./helpFigures";
 
-const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../public");
 const WINDOW_TYPES = Object.keys(WIN_TYPES) as WindowType[];
-
-// A PNG stores its pixel size in the IHDR chunk: width at byte 16, height at byte 20.
-function pngSize(bytes: Buffer): { readonly width: number; readonly height: number } {
-  expect(bytes.subarray(1, 4).toString("ascii")).toBe("PNG");
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-}
 
 function guideKeys(topic: HelpTopic): readonly OptionalWidgetMessageKey[] {
   const content = helpContent(topic);
@@ -42,11 +26,7 @@ function guideKeys(topic: HelpTopic): readonly OptionalWidgetMessageKey[] {
     ...content.pointKeys,
     content.titleKey,
     content.leadKey,
-    ...content.steps.flatMap((step) => [
-      step.titleKey,
-      step.bodyKey,
-      ...(step.figure === undefined ? [] : [step.figure.captionKey]),
-    ]),
+    ...content.steps.flatMap((step) => [step.titleKey, step.bodyKey]),
     content.noteKey,
   ];
 }
@@ -117,27 +97,6 @@ describe("help guides", () => {
       expect(isHelpTopic(value)).toBe(false);
     },
   );
-
-  it.each(HELP_TOPICS)("shows every declared %s figure at its own step", (topic) => {
-    const shown = helpContent(topic).steps.flatMap((step, index) =>
-      step.figure === undefined ? [] : [{ step: index + 1, figure: step.figure }],
-    );
-    const declared: readonly HelpFigureSpec[] = HELP_FIGURES[topic];
-    expect(shown.length).toBeGreaterThan(0);
-    expect(shown.map(({ step }) => step)).toEqual(declared.map(({ step }) => step));
-    for (const { step, figure } of shown) {
-      for (const locale of HELP_FIGURE_LOCALES) {
-        expect(figure.src[locale]).toBe(helpFigurePath(topic, step, locale));
-        const bytes = readFileSync(`${PUBLIC_DIR}${figure.src[locale]}`);
-        expect(pngSize(bytes)).toEqual({ width: figure.width, height: figure.height });
-      }
-      // Each language shows its own interface, never a copy of the other one's picture.
-      const [first, second] = HELP_FIGURE_LOCALES.map((locale) =>
-        readFileSync(`${PUBLIC_DIR}${figure.src[locale]}`),
-      );
-      expect(second === undefined ? undefined : first?.equals(second), figure.src.de).toBe(false);
-    }
-  });
 });
 
 describe("help texts in both languages (#4651)", () => {

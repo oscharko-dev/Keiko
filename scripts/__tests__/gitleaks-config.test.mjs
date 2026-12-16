@@ -380,9 +380,10 @@ describe(".gitleaks.toml allowlists", () => {
     expect(linePattern.test(`${line} "privateKey": "unrelated"`)).toBe(false);
   });
 
-  it("limits the help screenshot manifest to whole source-digest lines of that one file", () => {
+  it("limits the deleted help screenshot manifest to whole source-digest lines of its commits", () => {
     const table = pr4573Exception("manifest of the generated help screenshots");
     expect([...table.keys()].sort()).toEqual([
+      "commits",
       "condition",
       "description",
       "paths",
@@ -390,6 +391,9 @@ describe(".gitleaks.toml allowlists", () => {
       "regextarget",
       "targetrules",
     ]);
+    expect(table.get("commits")).toBe(
+      '["b415efd4eabb19ccdf8bab76b4209f3109f25cb6", "f82dd39e1ac3116e87a340e391007dda92cb12ad", "328577ed63a3f655debba2b1878f34a8c6e2ea5c", "ed064b61c29d6bafb0093c1ce622022ec77844df", "ed13e8015127719914e2f97d6b2d40c2ff281989"]',
+    );
     expect(table.get("condition")).toBe('"AND"');
     expect(table.get("targetrules")).toBe('["generic-api-key"]');
     expect(table.get("regextarget")).toBe('"line"');
@@ -399,17 +403,9 @@ describe(".gitleaks.toml allowlists", () => {
     for (const other of [`other/${path}`, `${path}.bak`, "packages/keiko-ui/public/manifest.json"])
       expect(pathPattern.test(other)).toBe(false);
 
-    const text = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-    const { sources, harness } = JSON.parse(text);
-    const digests = Object.entries({ ...sources, ...harness });
-    expect(digests.length).toBeGreaterThan(0);
     const linePattern = literalArrayPattern(table, "regexes");
-    const unmatched = digests.filter(
-      ([source, digest]) => !linePattern.test(`    "${source}": "${digest}",`),
-    );
-    expect(unmatched).toEqual([]);
-
-    const [source, digest] = digests[0];
+    const source = "packages/keiko-ui/src/lib/app-session-token.ts";
+    const digest = createHash("sha256").update(source).digest("hex");
     const line = `    "${source}": "${digest}",`;
     expect(linePattern.test(`\n${line}`)).toBe(true);
     expect(linePattern.test(line.slice(0, -1))).toBe(true);

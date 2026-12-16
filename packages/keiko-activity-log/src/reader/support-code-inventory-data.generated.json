@@ -3162,7 +3162,6 @@
     "keiko-ui/app/components/desktop/help/guideReadSession",
     "keiko-ui/app/components/desktop/help/guideReading",
     "keiko-ui/app/components/desktop/help/helpContent",
-    "keiko-ui/app/components/desktop/help/helpFigures",
     "keiko-ui/app/components/desktop/help/helpModule",
     "keiko-ui/app/components/desktop/help/helpOrbOwner",
     "keiko-ui/app/components/desktop/help/helpTopics",

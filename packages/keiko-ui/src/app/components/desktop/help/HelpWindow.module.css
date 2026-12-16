@@ -161,27 +161,6 @@
   color: var(--text-secondary);
 }
 
-.cmpFigure {
-  margin: 10px 0 0;
-}
-
-.cmpFigure img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface-secondary);
-}
-
-.cmpCaption {
-  margin-top: 6px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.02em;
-  color: var(--text-faint);
-}
-
 .cmpNote {
   display: flex;
   gap: 10px;
