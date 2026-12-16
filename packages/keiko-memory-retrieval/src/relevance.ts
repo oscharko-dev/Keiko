@@ -65,6 +65,21 @@ const FUNCTION_WORDS: ReadonlySet<string> = new Set(
 );
 const MIN_INFORMATIVE_CHARS = 3;
 
+// Exact casing distinguishes the Go language and common technical abbreviations from ordinary
+// words. Require a whole token so CI does not match CICD or a longer identifier.
+const SHORT_CODING_TERMS: ReadonlySet<string> = new Set(
+  "AI CD CI DB GC Go IO IP JS OS PR QA TS UI UX VM".split(" "),
+);
+const CODING_WORD = /[\p{L}\p{M}\p{N}_]+/gu;
+
+function shortCodingTerms(text: string): ReadonlySet<string> {
+  const terms = new Set<string>();
+  for (const [word] of text.matchAll(CODING_WORD)) {
+    if (SHORT_CODING_TERMS.has(word)) terms.add(word);
+  }
+  return terms;
+}
+
 function informativeWords(text: string): readonly string[] {
   return tokenize(text).filter(
     (word) => word.length >= MIN_INFORMATIVE_CHARS && !FUNCTION_WORDS.has(word),
@@ -94,4 +109,17 @@ export function sharedInformativeWordCountInText(
   return informativeWords(queryText).filter((word) =>
     recordWords.some((recordWord) => sameMemoryWord(word, recordWord)),
   ).length;
+}
+
+/** The strict Coding recall floor also accepts explicit, whole short technical terms. */
+export function sharedCodingInformativeWordCountInText(
+  queryText: string | undefined,
+  text: string,
+): number {
+  if (queryText === undefined || queryText.length === 0) return 0;
+  const normalCount = sharedInformativeWordCountInText(queryText, text);
+  const queryTerms = shortCodingTerms(queryText);
+  if (queryTerms.size === 0) return normalCount;
+  const recordTerms = shortCodingTerms(text);
+  return normalCount + [...queryTerms].filter((term) => recordTerms.has(term)).length;
 }

@@ -13,6 +13,7 @@ import {
   DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
   renderMemoryContextEntry,
   retrieveMemoryContext,
+  type MemoryRetrievalRequest,
 } from "@oscharko-dev/keiko-memory-retrieval";
 import { renderedVersionOf } from "./memory-admission.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
@@ -29,6 +30,7 @@ interface WorkflowMemoryPortOptions {
   readonly redactString: (input: string) => string;
   readonly now?: (() => number) | undefined;
   readonly isEnabled?: (() => boolean) | undefined;
+  readonly strictRelevanceProfile?: MemoryRetrievalRequest["strictRelevanceProfile"];
 }
 
 function workflowAuditIdentity({ runId, invocationId }: WorkflowMemoryPortOptions): {
@@ -244,7 +246,8 @@ function createWorkflowContextGetter(
         nowMs: now(),
         ...(queryText === undefined ? {} : { queryText }),
         ...(budgetTokens === undefined ? {} : { budgetTokens }),
-        ...(onDemand ? { strictRelevanceFloor: true } : {}),
+        strictRelevanceFloor: onDemand,
+        strictRelevanceProfile: onDemand ? options.strictRelevanceProfile : undefined,
       },
       queryPort,
     );

@@ -3750,8 +3750,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   and revocation stay live checks.
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
-  standing policy. Retrieval decides validity before its bounded read (one window of records valid
-  at its clock, one of expired records read only to omit them), and semantic recall reads only the
+  standing policy. Coding recall also matches exact, case-sensitive short technical terms such as
+  `CI`, `DB` and `Go` in the substantive text, including a decision's stored reason. Retrieval
+  decides validity before its bounded read (one window of records valid at its clock, one of expired
+  records read only to omit them), and semantic recall reads only the
   valid window. "Valid at" is one vault condition, started and not ended, so a memory that starts
   later or has ended never takes a place in a bounded window. The answer is fitted whole entry
   by whole entry in rank order, skipping an entry that does not fit instead of stopping there.

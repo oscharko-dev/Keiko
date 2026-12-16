@@ -7,15 +7,19 @@ import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 /**
- * A recalled memory's text: its body and, for a decision, the reason the person gave for it, so a
- * later conversation can answer why (#4697). The reason lives in the decision's structured payload.
+ * The substantive fields a recalled memory gives the model. A decision can also carry the reason
+ * the person gave for it in its structured payload (#4697).
  */
-export function memorySourceText(record: MemoryRecord): string {
-  if (record.type !== "decision" || record.payload?.kind !== "key-value") return record.body;
+export function memorySourceParts(record: MemoryRecord): readonly [body: string, reason?: string] {
+  if (record.type !== "decision" || record.payload?.kind !== "key-value") return [record.body];
   const reason = record.payload.entries.find((entry) => entry.key === "reason")?.value.trim();
-  return reason === undefined || reason.length === 0
-    ? record.body
-    : `${record.body} (reason: ${reason})`;
+  return reason === undefined || reason.length === 0 ? [record.body] : [record.body, reason];
+}
+
+/** What a recalled memory says when rendered in the prompt. */
+export function memorySourceText(record: MemoryRecord): string {
+  const [body, reason] = memorySourceParts(record);
+  return reason === undefined ? body : `${body} (reason: ${reason})`;
 }
 
 /** The SHA-256 of `memorySourceText`: the version of a memory as a model may receive it. */

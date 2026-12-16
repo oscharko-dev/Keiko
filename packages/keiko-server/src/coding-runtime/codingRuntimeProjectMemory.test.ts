@@ -183,6 +183,55 @@ describe("memories a Coding run used", () => {
     ]);
   });
 
+  it.each(["CI", "UI", "DB", "PR", "Go"])(
+    "recalls a project fact whose only shared term is the exact coding term %s",
+    async (term) => {
+      const vault = vaultWithProjectFact("/repo");
+      const factId = "mem-short-term" as MemoryId;
+      const body = `${term} uses dedicated infrastructure.`;
+      addProjectFact(vault, "/repo", factId, body);
+      addProjectFact(vault, "/repo", "mem-longer-word" as MemoryId, `${term}Related uses a proxy.`);
+      addProjectFact(vault, "/repo", "mem-ordinary-go" as MemoryId, "I go running every Friday.");
+      const port = portFor(vault, () => true);
+      const recalled = await port.recallForRun?.({
+        runId: "run-short-term",
+        taskIntent: `Explain ${term}`,
+        scopes,
+      });
+      expect(recalled?.includedMemoryIds).toEqual([factId]);
+      expect(recalled?.text).toContain(body);
+    },
+  );
+
+  it("uses a decision's delivered reason to match a short coding term", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const sample = vault.getMemory(PROJECT_FACT_ID);
+    if (sample === undefined) throw new Error("Missing Memory fixture");
+    const decisionId = "mem-coding-decision" as MemoryId;
+    const reason = "The CI workers share build infrastructure.";
+    vault.insertMemory({
+      ...sample,
+      id: decisionId,
+      type: "decision",
+      body: "Use a dedicated queue.",
+      payload: { kind: "key-value", entries: [{ key: "reason", value: reason }] },
+    });
+    vault.insertMemory({
+      ...sample,
+      id: "mem-coding-provenance" as MemoryId,
+      body: "The test cases are hermetic.",
+      provenance: { ...sample.provenance, captureRationale: "Observed in CI." },
+    });
+    const port = portFor(vault, () => true);
+    const recalled = await port.recallForRun?.({
+      runId: "run-decision-reason",
+      taskIntent: "Explain CI",
+      scopes,
+    });
+    expect(recalled?.includedMemoryIds).toEqual([decisionId]);
+    expect(recalled?.text).toContain(reason);
+  });
+
   // #4698 review: the list shows what the run received. An edit in place keeps the id, so the
   // receipt is bound to the body's digest, and a memory edited since is no longer listed.
   it("does not show an edited memory's new wording as what an earlier run received", async () => {

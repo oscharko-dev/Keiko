@@ -478,6 +478,7 @@ function workflowPortOptions(
     evidenceStore: input.evidenceStore,
     runId,
     invocationId,
+    strictRelevanceProfile: "coding",
     redactString: input.redactString,
     isEnabled: input.isEnabled,
     ...(input.customerIdentifierMatchers === undefined
