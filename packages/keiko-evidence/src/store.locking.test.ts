@@ -129,16 +129,59 @@ function startReaper(
 }
 
 function pastLockDeadline<T>(action: () => T): T {
-  const now = Date.now();
-  const clock = vi
-    .spyOn(Date, "now")
-    .mockReturnValueOnce(now)
-    .mockReturnValue(now + 5_000);
+  const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(5_000);
   try {
     return action();
   } finally {
     clock.mockRestore();
   }
+}
+
+type ReleaseFault = "stamp" | "unlink";
+
+async function faultedRelease(dir: string): Promise<{
+  readonly lockPath: string;
+  readonly store: ReturnType<typeof createNodeEvidenceStore>;
+  readonly reopen: () => ReturnType<typeof createNodeEvidenceStore>;
+  readonly fail: (kind: ReleaseFault, times: number) => void;
+}> {
+  const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const lockPath = join(actualFs.realpathSync(dir), "run-1.lock");
+  let fault: ReleaseFault | undefined;
+  let remaining = 0;
+  const deny = (kind: ReleaseFault, path: unknown): void => {
+    if (path !== lockPath || fault !== kind || remaining <= 0) return;
+    remaining -= 1;
+    throw Object.assign(new Error(`synthetic EIO at ${lockPath}`), { code: "EIO" });
+  };
+  vi.resetModules();
+  vi.doMock("node:fs", () => ({
+    ...actualFs,
+    default: actualFs,
+    readFileSync: (...args: readonly unknown[]): ReturnType<typeof readFileSync> => {
+      deny("stamp", args[0]);
+      return (
+        actualFs.readFileSync as (...values: readonly unknown[]) => ReturnType<typeof readFileSync>
+      )(...args);
+    },
+    rmSync: (path: Parameters<typeof rmSync>[0], options?: Parameters<typeof rmSync>[1]): void => {
+      deny("unlink", path);
+      actualFs.rmSync(path, options);
+    },
+  }));
+  const { createNodeEvidenceStore: createStore } = await import("./store.js");
+  const reopen = (): ReturnType<typeof createStore> => createStore(dir);
+  const store = reopen();
+  store.put("run-1", "[1]");
+  return {
+    lockPath,
+    store,
+    reopen,
+    fail: (kind, times): void => {
+      fault = kind;
+      remaining = times;
+    },
+  };
 }
 
 afterEach(() => {
@@ -194,6 +237,101 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
       expect(store.get("run-1")).toBe("[1]");
     } finally {
       clock.mockRestore();
+    }
+  });
+
+  it("returns a committed update when a transient owner-stamp read fails during release", async () => {
+    const { fail, lockPath, store } = await faultedRelease(freshDir());
+
+    expect(
+      store.update?.("run-1", () => {
+        fail("stamp", 1);
+        return "[2]";
+      }),
+    ).toMatch(/run-1\.json$/u);
+    expect(store.get("run-1")).toBe("[2]");
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it.each(["stamp", "unlink"] as const)(
+    "releases its exact completed generation on a later update after %s cleanup failed",
+    async (kind) => {
+      const fixture = await faultedRelease(freshDir());
+      const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+      try {
+        expect(
+          fixture.store.update?.("run-1", () => {
+            fixture.fail(kind, Number.POSITIVE_INFINITY);
+            return "[2]";
+          }),
+        ).toMatch(/run-1\.json$/u);
+        expect(fixture.store.get("run-1")).toBe("[2]");
+        expect(readFileSync(fixture.lockPath, "utf8").split("\n")[0]).toBe(String(process.pid));
+        expect(warn).toHaveBeenCalledExactlyOnceWith("Evidence update lock cleanup is pending.", {
+          code: "KEIKO_EVIDENCE_LOCK_RELEASE_PENDING",
+        });
+
+        fixture.fail(kind, 0);
+        const reopened = fixture.reopen();
+        pastLockDeadline(() =>
+          reopened.update?.("run-1", (existing) => {
+            expect(existing).toBe("[2]");
+            return "[3]";
+          }),
+        );
+        expect(reopened.get("run-1")).toBe("[3]");
+        expect(existsSync(fixture.lockPath)).toBe(false);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
+
+  it("never removes a different live generation when retrying a completed release", async () => {
+    const fixture = await faultedRelease(freshDir());
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    try {
+      expect(
+        fixture.store.update?.("run-1", () => {
+          fixture.fail("stamp", Number.POSITIVE_INFINITY);
+          return "[2]";
+        }),
+      ).toMatch(/run-1\.json$/u);
+      const replacement = `${String(process.pid)}\nreplacement-generation\n`;
+      rmSync(fixture.lockPath);
+      writeFileSync(fixture.lockPath, replacement, { mode: 0o600 });
+      fixture.fail("stamp", 0);
+      const update = vi.fn(() => "[3]");
+      expect(() => pastLockDeadline(() => fixture.reopen().update?.("run-1", update))).toThrow(
+        /^evidence update lock is busy$/u,
+      );
+      expect(update).not.toHaveBeenCalled();
+      expect(readFileSync(fixture.lockPath, "utf8")).toBe(replacement);
+      expect(fixture.store.get("run-1")).toBe("[2]");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("preserves a precommit failure while keeping the completed lock release recoverable", async () => {
+    const fixture = await faultedRelease(freshDir());
+    const failure = new Error("synthetic transform refusal");
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    try {
+      expect(() =>
+        fixture.store.update?.("run-1", () => {
+          fixture.fail("stamp", Number.POSITIVE_INFINITY);
+          throw failure;
+        }),
+      ).toThrow(failure);
+      expect(fixture.store.get("run-1")).toBe("[1]");
+      expect(existsSync(fixture.lockPath)).toBe(true);
+      fixture.fail("stamp", 0);
+      pastLockDeadline(() => fixture.reopen().update?.("run-1", () => "[3]"));
+      expect(fixture.store.get("run-1")).toBe("[3]");
+      expect(existsSync(fixture.lockPath)).toBe(false);
+    } finally {
+      warn.mockRestore();
     }
   });
 

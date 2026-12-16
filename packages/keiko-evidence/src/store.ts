@@ -53,6 +53,10 @@ const MANIFEST_RECLAIM_GUARD = ".manifest-reclaim.sqlite";
 const RECLAIM_UNAVAILABLE = "evidence update lock recovery is unavailable";
 const SQLITE_LOCK_CONTENTION = new Set([5, 6]);
 
+// Only a generation whose critical section has ended can be retried by this process. Other
+// processes still see a live PID and must wait for the owner, or recover it after its death.
+const pendingManifestLockReleases = new Map<string, string>();
+
 // POSIX limits filenames to 255 bytes. Exceeding this causes an ENAMETOOLONG error whose message
 // includes the absolute path. Guard before any fs call so no path ever leaks (CWE-209).
 const POSIX_FILENAME_LIMIT = 255;
@@ -358,6 +362,7 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   assertValidRunId(runId);
   assertLockFilenameFits(runId);
   const lockPath = resolveWithinWorkspace(realBase, `${runId}${MANIFEST_LOCK_SUFFIX}`);
+  retryOwnedManifestLockRelease(lockPath);
   const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
   let stamp = tryPublishManifestLock(realBase, lockPath);
   while (stamp === undefined) {
@@ -372,7 +377,7 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   if (stamp === undefined) throw new EvidenceWriteError("evidence update lock is busy");
   const ownedStamp = stamp;
   return (): void => {
-    releaseManifestLock(lockPath, ownedStamp);
+    finishManifestLock(lockPath, ownedStamp);
   };
 }
 
@@ -383,6 +388,41 @@ function releaseManifestLock(lockPath: string, stamp: string): void {
     rmSync(lockPath, { force: true });
   } catch {
     throw new EvidenceWriteError("evidence update lock could not be released");
+  }
+}
+
+/**
+ * Cleanup follows a settled update. A transient fault gets another exact-owner check immediately;
+ * an outstanding cleanup cannot turn a committed update or its original failure into a different
+ * result. The next local acquisition can retry it even through a newly constructed store.
+ */
+function finishManifestLock(lockPath: string, stamp: string): void {
+  try {
+    releaseManifestLock(lockPath, stamp);
+  } catch {
+    pendingManifestLockReleases.set(lockPath, stamp);
+    try {
+      retryOwnedManifestLockRelease(lockPath);
+    } catch {
+      warnPendingManifestLockRelease();
+    }
+  }
+}
+
+function retryOwnedManifestLockRelease(lockPath: string): void {
+  const stamp = pendingManifestLockReleases.get(lockPath);
+  if (stamp === undefined) return;
+  releaseManifestLock(lockPath, stamp);
+  pendingManifestLockReleases.delete(lockPath);
+}
+
+function warnPendingManifestLockRelease(): void {
+  try {
+    process.emitWarning("Evidence update lock cleanup is pending.", {
+      code: "KEIKO_EVIDENCE_LOCK_RELEASE_PENDING",
+    });
+  } catch {
+    // The exact release stays recorded even when the process warning channel is unavailable.
   }
 }
 
