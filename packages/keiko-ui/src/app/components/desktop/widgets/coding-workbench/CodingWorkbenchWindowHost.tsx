@@ -288,6 +288,7 @@ function CodingWorkbenchSlotWindow({
     <ConnectorWindowsProvider value={connectorWindows}>
       <CodingWorkbenchWindow
         draftKey={context.windowId}
+        windowFrontmost={context.windowFrontmost}
         historySelection={historySelection}
         onHistorySelectionHandled={() => context.updateCfg(handledHistoryPatch(restoringHistory))}
         {...windowNavigation(context)}

@@ -9,8 +9,17 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { act, render } from "@testing-library/react";
+import { createRef, type ReactElement } from "react";
 import type { WorkspaceBinding } from "@oscharko-dev/keiko-contracts";
-import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
+import {
+  WIN_TYPES,
+  registerWindowRender,
+  type WindowCfgRecord,
+  type WindowRenderContext,
+} from "../../windows/WindowsRegistry";
+import { WindowFrame } from "../../windows/WindowFrame";
+import type { AppWindow } from "../../windows/types";
+import { workspaceApiFixture } from "@/test-utils/workspace-api-fixture";
 import {
   ActiveWorkspaceProvider,
   type ActiveWorkspaceApi,
@@ -19,6 +28,7 @@ import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
 import type { CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
 
 interface WindowProps {
+  readonly windowFrontmost?: boolean | undefined;
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: "local" | "worktree" | undefined;
@@ -119,6 +129,52 @@ function renderHost(
 }
 
 describe("CodingWorkbenchWindowHost", () => {
+  it("forwards the frame's frontmost transitions to its Coding Workbench", () => {
+    const original = WIN_TYPES.coding.render;
+    registerWindowRender("coding", (cfg, context) => (
+      <CodingWorkbenchWindowHost cfg={cfg} context={context} />
+    ));
+    const win: AppWindow = {
+      id: "coding-1",
+      type: "coding",
+      x: 0,
+      y: 0,
+      w: 640,
+      h: 480,
+      z: 1,
+      max: false,
+      zoom: 1,
+      cfg: {},
+    };
+    const api = workspaceApiFixture();
+    const wsRef = createRef<HTMLElement>();
+    function frame(top: boolean): ReactElement {
+      return (
+        <WindowFrame
+          win={win}
+          top={top}
+          connState={null}
+          linkRevision={0}
+          api={api}
+          wsRef={wsRef}
+        />
+      );
+    }
+    windowRendered.mockClear();
+    try {
+      const view = render(frame(false));
+      view.rerender(frame(true));
+      view.rerender(frame(false));
+      expect(windowRendered.mock.calls.map(([props]) => props.windowFrontmost)).toEqual([
+        false,
+        true,
+        false,
+      ]);
+    } finally {
+      registerWindowRender("coding", original);
+    }
+  });
+
   it("prefers the per-window cfg repository over the shared context selection", () => {
     windowRendered.mockClear();
     renderHost({ repositoryPath: "/repos/cfg" }, { selectedRoot: "/repos/shared" });

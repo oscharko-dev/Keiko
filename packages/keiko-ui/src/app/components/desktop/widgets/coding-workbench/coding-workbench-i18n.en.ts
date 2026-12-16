@@ -496,7 +496,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedWaiting":
     "A task from Chat is waiting for this window. This window still shows a run; press New task to put the task into the composer.",
   "codingWorkbench.composer.taskSeedUnread":
-    "A task from Chat is waiting for this window. It goes into the composer once this window has read its coding run; returning to this window reads it again.",
+    "A task from Chat is waiting because this Workbench could not read its coding run.",
+  "codingWorkbench.composer.taskSeedStatusRetry": "Retry status check",
   "codingWorkbench.composer.taskSeedTooLong":
     "This Chat handoff exceeds the Workbench’s task limit. Shorten it or choose the text to add.",
   "codingWorkbench.composer.taskSeedWouldOverflow":

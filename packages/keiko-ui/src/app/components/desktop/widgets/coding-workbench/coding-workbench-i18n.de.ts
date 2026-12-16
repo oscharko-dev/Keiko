@@ -525,7 +525,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedWaiting":
     "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Es zeigt noch einen Lauf; drücke „Neue Aufgabe“, um die Aufgabe in das Eingabefeld zu übernehmen.",
   "codingWorkbench.composer.taskSeedUnread":
-    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Sie kommt in das Eingabefeld, sobald dieses Fenster seinen Coding-Lauf lesen konnte; beim Zurückkehren zu diesem Fenster wird er erneut gelesen.",
+    "Eine Aufgabe aus dem Chat wartet, weil dieses Fenster seinen Coding-Lauf nicht lesen konnte.",
+  "codingWorkbench.composer.taskSeedStatusRetry": "Status erneut prüfen",
   "codingWorkbench.composer.taskSeedTooLong":
     "Die Chat-Übergabe überschreitet das Limit für Aufgaben in der Werkbank. Kürze sie oder wähle den Text aus, den du hinzufügen möchtest.",
   "codingWorkbench.composer.taskSeedWouldOverflow":

@@ -222,6 +222,7 @@ export interface LocalizedConfigField {
 
 export interface WindowRenderContext {
   readonly windowId: string;
+  readonly windowFrontmost?: boolean | undefined;
   readonly suspended?: boolean;
   readonly mini?: boolean;
   readonly minimalChat?: boolean;

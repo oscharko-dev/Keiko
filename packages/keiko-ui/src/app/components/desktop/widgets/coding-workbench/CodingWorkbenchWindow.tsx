@@ -1418,8 +1418,37 @@ function useWorkbenchComposerDraft(
   ];
 }
 
+function useHandoffRunStatusRetry(
+  frontmost: boolean | undefined,
+  notice: CodingWorkbenchTaskSeedNotice,
+  runStatus: CodingWorkbenchRuntimeState["run"]["status"],
+  readRun: () => Promise<boolean>,
+): (() => Promise<boolean>) | undefined {
+  const needsStatus = notice === "unread" && runStatus !== "ready" && runStatus !== "empty";
+  const wasFrontmost = useRef(frontmost === true);
+  const pending = useRef<{ readRun: typeof readRun; result: Promise<boolean> } | undefined>(
+    undefined,
+  );
+  const retry = useCallback((): Promise<boolean> => {
+    if (pending.current?.readRun === readRun) return pending.current.result;
+    // Clicking Retry also raises the card. Both requests ask for the same slot observation.
+    const result = readRun().finally(() => {
+      if (pending.current?.result === result) pending.current = undefined;
+    });
+    pending.current = { readRun, result };
+    return result;
+  }, [readRun]);
+  useEffect(() => {
+    const returned = frontmost === true && !wasFrontmost.current;
+    wasFrontmost.current = frontmost === true;
+    if (returned && needsStatus) void retry();
+  }, [frontmost, needsStatus, retry]);
+  return needsStatus ? retry : undefined;
+}
+
 export function CodingWorkbenchWindow({
   draftKey,
+  windowFrontmost,
   selectedRoot,
   selectedBranch,
   selectedLocation,
@@ -1442,6 +1471,7 @@ export function CodingWorkbenchWindow({
 }: {
   /** The Workbench window's own id, which keys its private composer draft. */
   readonly draftKey?: string | undefined;
+  readonly windowFrontmost?: boolean | undefined;
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: WorkbenchExecutionLocation | undefined;
@@ -1530,6 +1560,12 @@ export function CodingWorkbenchWindow({
       composerDraftOwned(draftBaseLoading(draftPersistence), runtimeState),
     ),
     commitHandoff,
+  );
+  const retryHandoffRunStatus = useHandoffRunStatusRetry(
+    windowFrontmost,
+    taskSeedWaiting,
+    runtimeState.run.status,
+    actions.readRunQuietly,
   );
   const state = selectedConversationReadiness(
     historyRuntimeState(runtimeState, history),
@@ -1677,6 +1713,7 @@ export function CodingWorkbenchWindow({
           onTaskIntentChange={activeRunConflict.onTaskIntentChange}
           activeRunElsewhere={activeRunConflict.visible}
           taskSeedWaiting={taskSeedWaiting}
+          retryHandoffRunStatus={retryHandoffRunStatus}
           focusRef={focusRef}
           alert={alert}
           modelReadiness={modelReadiness}
@@ -2005,6 +2042,7 @@ interface WorkbenchContentProps {
   readonly activeRunElsewhere: boolean;
   /** A Chat answer handed to this window waits until the person leaves the run it shows. */
   readonly taskSeedWaiting: CodingWorkbenchTaskSeedNotice;
+  readonly retryHandoffRunStatus: (() => Promise<boolean>) | undefined;
   readonly focusRef: RefObject<HTMLHeadingElement | null>;
   readonly alert: string | null;
   /** The not-activated / failed-check fact about the Workbench's model, and the in-place action. */
@@ -2188,10 +2226,12 @@ function TaskSeedReviewActions({
 function TaskSeedWaitingNotice({
   notice,
   onResolved,
+  retryRunStatus,
   locked,
 }: {
   readonly notice: CodingWorkbenchTaskSeedNotice;
   readonly onResolved: () => void;
+  readonly retryRunStatus: (() => Promise<boolean>) | undefined;
   readonly locked: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
@@ -2218,6 +2258,9 @@ function TaskSeedWaitingNotice({
       </output>
     );
   }
+  if (notice === "unread" && retryRunStatus !== undefined) {
+    return <TaskSeedUnreadNotice retry={retryRunStatus} onResolved={onResolved} />;
+  }
   return (
     <output className={styles.alert}>
       <span aria-hidden="true">!</span>{" "}
@@ -2227,6 +2270,59 @@ function TaskSeedWaitingNotice({
           : "codingWorkbench.composer.taskSeedUnread",
       )}
     </output>
+  );
+}
+
+function retryStillOwnsFocus(button: HTMLButtonElement, hadFocus: boolean): boolean {
+  const focused = document.activeElement;
+  return focused === button || (hadFocus && !button.isConnected && focused === document.body);
+}
+
+function TaskSeedUnreadNotice({
+  retry,
+  onResolved,
+}: {
+  readonly retry: () => Promise<boolean>;
+  readonly onResolved: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const [reading, setReading] = useState(false);
+  const focusClaim = useRef(false);
+  async function readStatus(button: HTMLButtonElement): Promise<void> {
+    if (reading) return;
+    focusClaim.current = document.activeElement === button;
+    setReading(true);
+    try {
+      if (await retry()) {
+        // The successful read changes the composer and removes the Retry control.
+        requestAnimationFrame(() => {
+          if (retryStillOwnsFocus(button, focusClaim.current)) onResolved();
+        });
+      }
+    } finally {
+      setReading(false);
+    }
+  }
+  return (
+    <div className={styles.cmpStreamNotice}>
+      <output>{t("codingWorkbench.composer.taskSeedUnread")}</output>
+      <div className={styles.cmpTaskSeedActions}>
+        <button
+          type="button"
+          className={styles.button}
+          aria-disabled={reading}
+          aria-busy={reading}
+          onBlur={() => {
+            focusClaim.current = false;
+          }}
+          onClick={(event) => {
+            void readStatus(event.currentTarget);
+          }}
+        >
+          {t("codingWorkbench.composer.taskSeedStatusRetry")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -2590,6 +2686,7 @@ function WorkbenchColumns(
     onTaskIntentChange,
     activeRunElsewhere,
     taskSeedWaiting,
+    retryHandoffRunStatus,
     focusRef,
     onDecision,
   } = props;
@@ -2830,6 +2927,7 @@ function WorkbenchColumns(
         <CodingWorkbenchRunAnnouncement state={state} researchGrant={research.grant} />
         <TaskSeedWaitingNotice
           notice={taskSeedWaiting}
+          retryRunStatus={retryHandoffRunStatus}
           onResolved={(): void => setupPanel.current?.focus()}
           locked={draftOwned}
         />
@@ -3077,6 +3175,7 @@ function WorkbenchColumns(
           <ActiveRunElsewhereNotice visible={activeRunElsewhere} />
           <TaskSeedWaitingNotice
             notice={taskSeedWaiting}
+            retryRunStatus={retryHandoffRunStatus}
             onResolved={(): void => composerHandle.current?.focus()}
             locked={draftOwned}
           />

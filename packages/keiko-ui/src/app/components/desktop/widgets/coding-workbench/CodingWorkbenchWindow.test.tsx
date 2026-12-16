@@ -20,7 +20,7 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
-import { useReducer, useRef, type ReactElement } from "react";
+import { useEffect, useReducer, useRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -48,7 +48,10 @@ import type {
   CodingWorkbenchRuntimeActions,
   UseCodingWorkbenchRuntimeResult,
 } from "@/lib/useCodingWorkbenchRuntime";
-import { useCodingWorkbenchRuntimeMutations } from "@/lib/coding-workbench-runtime-hooks";
+import {
+  useCodingWorkbenchRuntimeMutations,
+  useCodingWorkbenchRuntimeResources,
+} from "@/lib/coding-workbench-runtime-hooks";
 import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
 import * as taskWorkspaceApi from "@/lib/task-workspace-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
@@ -3340,6 +3343,153 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
+  });
+
+  it.each(["mouse", "keyboard", "keyboard then another card", "card activation"] as const)(
+    "rechecks only the waiting handoff's slot via %s",
+    async (trigger) => {
+      const user = userEvent.setup();
+      const fallbackActions = actions();
+      const handled = vi.fn();
+      const idle = snapshot();
+      const seed = { id: "waiting-slot", text: "Rename the helper" };
+      let answer: (snapshot: CodingWorkbenchRuntimeSnapshot) => void = () => undefined;
+      const retried = new Promise<CodingWorkbenchRuntimeSnapshot>((resolve) => {
+        answer = resolve;
+      });
+      let firstTargetRead = true;
+      const status = vi
+        .spyOn(runtimeApi, "getCodingWorkbenchRuntimeStatus")
+        .mockImplementation((slot) => {
+          if (slot !== 1) return Promise.resolve(idle);
+          if (!firstTargetRead) return retried;
+          firstTargetRead = false;
+          return Promise.reject(new Error("synthetic slot status read failure"));
+        });
+      taskSessionHookMock.mockReturnValue({
+        ...defaultTaskSession(),
+        visibleRun: false,
+        handoff: "fresh",
+      });
+      function useFixtureRuntime(): UseCodingWorkbenchRuntimeResult {
+        const [state, dispatch] = useReducer(
+          codingWorkbenchRuntimeReducer,
+          liveState({ run: { status: "idle", error: null, value: null } }),
+        );
+        const stateRef = useRef(state);
+        stateRef.current = state;
+        const { refreshRun, readRunQuietly } = useCodingWorkbenchRuntimeResources(
+          stateRef,
+          dispatch,
+        );
+        useEffect(() => {
+          void refreshRun();
+        }, [refreshRun]);
+        return { state, actions: { ...fallbackActions, refreshRun, readRunQuietly } };
+      }
+      runtimeHookMock.mockImplementation(useFixtureRuntime);
+      function workbenches(targetFrontmost: boolean): ReactElement {
+        return (
+          <>
+            <section aria-label="Sibling Workbench">
+              <WorkbenchSlotProvider slot={0}>
+                <CodingWorkbenchWindow selectedRoot="/repo" windowFrontmost={!targetFrontmost} />
+              </WorkbenchSlotProvider>
+            </section>
+            <section aria-label="Target Workbench">
+              <WorkbenchSlotProvider slot={1}>
+                <CodingWorkbenchWindow
+                  selectedRoot="/repo"
+                  windowFrontmost={targetFrontmost}
+                  taskSeed={seed}
+                  onTaskSeedHandled={handled}
+                />
+              </WorkbenchSlotProvider>
+            </section>
+          </>
+        );
+      }
+      const view = render(workbenches(false));
+      const targetRegion = screen.getByRole("region", { name: "Target Workbench" });
+      const target = within(targetRegion);
+      const sibling = within(screen.getByRole("region", { name: "Sibling Workbench" }));
+      expect(await target.findByText(/A task from Chat is waiting/u)).toBeInTheDocument();
+      if (trigger === "mouse") expect(await axe(targetRegion)).toHaveNoViolations();
+      expect(sibling.queryByRole("button", { name: "Retry status check" })).toBeNull();
+      expect(handled).not.toHaveBeenCalled();
+      if (trigger !== "card activation") {
+        expect(target.queryByRole("button", { name: "Retry status check" })).not.toBeNull();
+        const retry = target.getByRole("button", { name: "Retry status check" });
+        if (trigger.startsWith("keyboard")) {
+          retry.focus();
+          await user.keyboard("{Enter}");
+        } else {
+          await user.click(retry);
+        }
+      }
+      // A card can also become frontmost without changing browser focus or visibility.
+      view.rerender(workbenches(true));
+      await waitFor(() =>
+        expect(
+          status.mock.calls.map(([slot]) => slot ?? -1).sort((left, right) => left - right),
+        ).toEqual([0, 1, 1]),
+      );
+      expect(handled).not.toHaveBeenCalled();
+      const siblingComposer = sibling.getByLabelText("Task instructions");
+      if (trigger === "keyboard") {
+        expect(target.getByRole("button", { name: "Retry status check" })).toHaveFocus();
+      }
+      if (trigger === "keyboard then another card") {
+        siblingComposer.focus();
+        view.rerender(workbenches(false));
+      }
+
+      await act(async () => {
+        answer(idle);
+      });
+      const composer = target.getByLabelText("Task instructions");
+      await waitFor(() => expect(composer).toHaveValue(seed.text));
+      expect(sibling.getByLabelText("Task instructions")).toHaveValue("");
+      expect(handled).toHaveBeenCalledOnce();
+      expect(
+        status.mock.calls.map(([slot]) => slot ?? -1).sort((left, right) => left - right),
+      ).toEqual([0, 1, 1]);
+      expect(target.queryByRole("button", { name: "Retry status check" })).toBeNull();
+      if (trigger === "keyboard") await waitFor(() => expect(composer).toHaveFocus());
+      if (trigger === "keyboard then another card") expect(siblingComposer).toHaveFocus();
+      expect(fallbackActions.start).not.toHaveBeenCalled();
+      expect(fallbackActions.submitFollowUp).not.toHaveBeenCalled();
+      expect(fallbackActions.retry).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a failed task-history read distinct from the slot status Retry", () => {
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "unread",
+    });
+    const seed = { id: "waiting-history", text: "Rename the helper" };
+    const handled = vi.fn();
+    function workbench(frontmost: boolean): ReactElement {
+      return (
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          windowFrontmost={frontmost}
+          taskSeed={seed}
+          onTaskSeedHandled={handled}
+        />
+      );
+    }
+    const view = render(workbench(false));
+    view.rerender(workbench(true));
+
+    expect(screen.getByText(/A task from Chat is waiting/u)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry status check" })).toBeNull();
+    expect(liveActions.readRunQuietly).not.toHaveBeenCalled();
+    expect(handled).not.toHaveBeenCalled();
   });
 
   it("lets a person review an over-limit Chat handoff and stage a chosen excerpt without sending", async () => {
