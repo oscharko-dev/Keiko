@@ -267,6 +267,30 @@ describe(".gitleaks.toml allowlists", () => {
     expect(repositoryConfig).not.toMatch(/TOKEN = "vault-custodied-secret/u);
   });
 
+  it("limits the PR #4760 provider key to its commit, path, rule and line shape, no literal", () => {
+    const table = pr4573Exception("synthetic provider key of the PDF Pod test");
+    expect(table.get("condition")).toBe('"AND"');
+    expect(table.get("targetrules")).toBe('["generic-api-key"]');
+    expect(table.get("regextarget")).toBe('"line"');
+    expect(table.get("commits")).toBe('["10580abe7b12911ffb7cc14707700efbfc166813"]');
+    const path = "packages/keiko-server/src/local-knowledge-pdf-pod.test.ts";
+    const pathPattern = literalArrayPattern(table, "paths");
+    expect(pathPattern.test(path)).toBe(true);
+    expect(pathPattern.test(`${path}.bak`)).toBe(false);
+    expect(pathPattern.test(`vendor/${path}`)).toBe(false);
+    const prefix = ["test", "api", "key"].join("-");
+    const digits = ["12345", "67890"].join("");
+    const line = `      apiKey: "${prefix}-${digits}",`;
+    const linePattern = literalArrayPattern(table, "regexes");
+    expect(linePattern.test(line)).toBe(true);
+    expect(linePattern.test(line.replace(digits, `${digits}1`))).toBe(false);
+    expect(linePattern.test(line.replace(digits, `${digits.slice(1)}a`))).toBe(false);
+    expect(linePattern.test(line.replace(prefix, "live-api-key"))).toBe(false);
+    expect(linePattern.test(line.replace("apiKey", "token"))).toBe(false);
+    expect(linePattern.test(`${line} // trailing`)).toBe(false);
+    expect(repositoryConfig).not.toContain(`${prefix}-${digits}`);
+  });
+
   it("limits the PR #4573 api_key path fixture to its one commit, path, rule and exact line", () => {
     const table = pr4573Exception("synthetic api_key field inside a quoted diff path");
     expect(table.get("condition")).toBe('"AND"');

@@ -955,7 +955,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filePreview.deniedMessage":
     "Diese Datei ist aus Sicherheitsgründen von der Leseoberfläche ausgeschlossen (entspricht einem Sperrmuster wie .env, *.pem, node_modules, .git, …).",
   "filePreview.searchableDocument":
-    "{format}-Dateien bis 2 MB sind in der Repository-Suche über eine begrenzte Textextraktion durchsuchbar, wenn sie explizit mit einem Chat verbunden sind. Verschlüsselte, gescannte oder größere Dokumente werden nicht extrahiert – nutzen Sie dafür Local Knowledge. Für dieses Format ist hier keine Inline-Vorschau verfügbar.",
+    "Ist der Ordner dieser {format}-Datei mit einem Chat verbunden, kann Keiko ihren Text lesen und durchsuchen. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene lassen sich nicht lesen. Für dieses Format ist hier keine Inline-Vorschau verfügbar.",
   "filePreview.error.loadFailed": "Die Datei konnte nicht geladen werden. Versuchen Sie es erneut.",
   "filePreview.error.unreadable": "Diese Datei kann nicht gelesen werden.",
   "filePreview.binary.tooLarge": "Vorschau deaktiviert, da diese Datei {maxBytes} überschreitet.",
@@ -2615,6 +2615,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.folder.refusal.outOfRange":
     "Die Datei ist kürzer als die Stelle, ab der Keiko lesen wollte.",
   "chat.folder.refusal.notText": "Diese Datei ist kein Text. Keiko kann sie nicht lesen.",
+  "chat.folder.refusal.noTextLayer":
+    "Dieses Dokument enthält nur Bilder oder gescannte Seiten, keinen lesbaren Text.",
+  "chat.folder.refusal.encrypted": "Dieses Dokument ist mit einem Passwort geschützt.",
+  "chat.folder.refusal.damaged": "Dieses Dokument ist beschädigt und lässt sich nicht öffnen.",
+  "chat.folder.refusal.tooLarge": "Dieses Dokument ist zu groß zum Lesen.",
   "chat.folder.refusal.unreadable": "Die Datei konnte gerade nicht gelesen werden.",
   "chat.folder.refusal.budgetExhausted":
     "Keiko hat für diese Antwort schon so oft im Ordner nachgesehen, wie erlaubt ist.",
@@ -5352,7 +5357,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.inspection.coverageGap.other":
     "Diese Antwort berücksichtigt die durchsuchbaren Dateien im verbundenen Ordner. Mindestens {count} Dateien wurden nicht durchsucht (erfasste Ausschlüsse: {detail}). Diese erfassten Ausschlüsse umfassen möglicherweise nicht jede ausgeschlossene Datei.",
   "grounded.inspection.documentHint":
-    "Die Ordnersuche liest Text, Code sowie kleine DOCX-, XLSX- und PDF-Dokumente mit Textebene. Größere, gescannte, verschlüsselte und andere Dokumentformate können über lokale Wissensquellen verwendet werden.",
+    "Die Ordnersuche liest Text, Code sowie DOCX-, XLSX- und PDF-Dokumente mit Textebene. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene kann sie nicht lesen. Andere Dokumentformate können über lokale Wissensquellen verwendet werden.",
   "grounded.inspection.audit": "Prüfnachweis der verbundenen Quellen anzeigen",
   "grounded.inspection.auditNumbered": "Prüfnachweis der verbundenen Quellen {number} anzeigen",
   "grounded.inspection.newTab": "(öffnet einen neuen Tab)",
@@ -5409,7 +5414,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.omission.binary": "Binaries oder Bilder",
   "grounded.omission.generated": "generiert",
   "grounded.omission.ignored": "ignoriert",
-  "grounded.omission.size-exceeded": "größer als 2 MiB",
+  "grounded.omission.size-exceeded": "zu groß",
   "grounded.omission.near-duplicate": "nahezu identisch",
   "grounded.omission.low-relevance": "weniger relevant",
   "grounded.omission.redacted-only": "kein verwendbarer Text nach Bereinigung",

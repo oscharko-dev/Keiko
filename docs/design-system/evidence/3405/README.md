@@ -1327,6 +1327,14 @@ The shared UI API now carries the reviewed Pull target to Execute. All nine upda
 cases passed again in the Linux gates image with Node 26.13.1. The generated records bind the
 updated API source. Editor B1, B2 and B3 passed against the committed bundle record.
 
+## Connected document texts — 2026-12-16 (#4757)
+
+The optional message catalogs now explain why a connected document cannot be read and no longer name
+a 2 MB limit. No updater text changed. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1, and the three records were renewed from a clean clone of `5f37e08c7`; the Editor bundle
+record did not change. The captures differed only in the fallback font of that container and were kept
+as committed.
+
 
 ## Window help merged with dev — 2026-12-12 (#4650)
 

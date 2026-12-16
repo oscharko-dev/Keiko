@@ -112,7 +112,10 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
-- 1.5.15: CLI entrypoints, root exports and UI stores are unchanged. The
+- 1.5.15: CLI entrypoints and UI stores are unchanged. The root barrel only adds exports: the
+  document port of the connected-folder tool (`ConnectedFolderDocuments`, `ConnectedDocumentRead`,
+  `ScopeDocumentSearch`, `searchScopeDocuments`, `connectedDocumentLines`,
+  `rankConnectedDocumentLines`) (#4757). The
   `@oscharko-dev/keiko-contracts` barrel adds the `GitHubChatToolAuthoritySubject` type for the
   GitHub connector. The new private package `@oscharko-dev/keiko-connector-runtime`, split out
   of the server in #4618, is bundled like the other workspace packages.
