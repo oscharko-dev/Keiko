@@ -15,7 +15,7 @@ import {
 } from "react";
 import type { SnapZone } from "../windows/connectionUtils";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
-import { chatWindowCloseGuard, isChatWindowCloseReady } from "../windows/chatWindowActivity";
+import { windowClosePreparation } from "../windows/chatWindowActivity";
 import type { AppWindow, Connection, ConnectingState, SnapPrev, View } from "../windows/types";
 import { createVisibilityPoller } from "@/lib/visibility-poller";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
@@ -75,7 +75,11 @@ import {
   type ConnectArgs,
   topmostWindowOfType,
 } from "./workspaceActions";
-import { lowestFreeWorkbenchSlot, opensNewWorkbench } from "./codingWorkbenchSlots";
+import {
+  chatHandoffReferenceOf,
+  lowestFreeWorkbenchSlot,
+  opensNewWorkbench,
+} from "./codingWorkbenchSlots";
 import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatConnectorSelection } from "@/lib/types";
 import type { WorkspaceUiSelectionState } from "@oscharko-dev/keiko-contracts";
@@ -102,11 +106,28 @@ import {
 export type { AppWindow, View };
 export type { UseWorkspaceResult, ViewportWorld };
 
-async function prepareWindowClose(windowId: string): Promise<boolean> {
+function workbenchHandoffNeedsClose(window: AppWindow | undefined): boolean {
+  return (
+    window?.type === "coding" &&
+    chatHandoffReferenceOf(window.cfg["taskSeedReference"]) !== undefined
+  );
+}
+
+function isWorkspaceWindowCloseReady(window: AppWindow | undefined): boolean {
+  if (window === undefined) return false;
+  return windowClosePreparation(window.id)?.isReady?.() ?? !workbenchHandoffNeedsClose(window);
+}
+
+async function prepareWindowClose(
+  windowId: string,
+  window: AppWindow | undefined,
+): Promise<boolean> {
   try {
-    return (await chatWindowCloseGuard(windowId)?.()) ?? true;
+    return (
+      (await windowClosePreparation(windowId)?.prepare?.()) ?? !workbenchHandoffNeedsClose(window)
+    );
   } catch (error) {
-    reportClientDiagnostic("Chat draft close preparation failed.", {
+    reportClientDiagnostic("Window draft close preparation failed.", {
       correlationId: correlationIdOf(error),
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
@@ -3208,9 +3229,11 @@ export function useWorkspace(
         targets,
         teardownIndexRef.current.connsByEndpoint,
       );
+      const isReady = (id: string): boolean =>
+        isWorkspaceWindowCloseReady(winsByIdRef.current.get(id));
       // Unconnected windows keep the synchronous close they have always had.
       if (byConnection.length === 0) {
-        const ready = targets.filter(isChatWindowCloseReady);
+        const ready = targets.filter(isReady);
         for (const id of ready) mutations.close(id);
         return ready;
       }
@@ -3246,7 +3269,7 @@ export function useWorkspace(
         );
         setConns((current) => current.filter((conn) => !removed.has(conn.id)));
         setParked((current) => withoutParkedConnections(current, removed));
-        const closed = targets.filter((id) => !refused.has(id) && isChatWindowCloseReady(id));
+        const closed = targets.filter((id) => !refused.has(id) && isReady(id));
         for (const id of closed) mutations.close(id);
         return closed;
       } finally {
@@ -3270,11 +3293,15 @@ export function useWorkspace(
       const targets = ids.filter(
         (id) => !pendingWindowClosesRef.current.has(id) && winsByIdRef.current.has(id),
       );
-      if (!targets.some((id) => chatWindowCloseGuard(id) !== undefined))
-        return finishWindowCloses(targets);
+      const requiresPreparation = (id: string): boolean =>
+        windowClosePreparation(id)?.prepare !== undefined ||
+        workbenchHandoffNeedsClose(winsByIdRef.current.get(id));
+      if (!targets.some(requiresPreparation)) return finishWindowCloses(targets);
       for (const id of targets) pendingWindowClosesRef.current.add(id);
       try {
-        const accepted = await Promise.all(targets.map(prepareWindowClose));
+        const accepted = await Promise.all(
+          targets.map((id) => prepareWindowClose(id, winsByIdRef.current.get(id))),
+        );
         return await finishWindowCloses(targets.filter((_id, index) => accepted[index]));
       } finally {
         for (const id of targets) pendingWindowClosesRef.current.delete(id);

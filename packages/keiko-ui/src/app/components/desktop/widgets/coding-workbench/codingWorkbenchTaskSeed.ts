@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   codingWorkbenchHandoffDraftId,
   codingWorkbenchHandoffReceipt,
@@ -27,6 +35,7 @@ import {
   type ChatHandoffReference,
 } from "../../hooks/codingWorkbenchSlots";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
+import { registerWindowClosePreparation } from "../../windows/chatWindowActivity";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
@@ -44,6 +53,7 @@ export interface CodingWorkbenchTaskSeed {
 }
 
 interface TaskSeedReviewDraft {
+  readonly windowId: string;
   readonly text: string | undefined;
   readonly waiting: boolean;
   readonly owned: boolean;
@@ -144,52 +154,74 @@ function reportAddedSeed(draft: string): void {
   reportCodingWorkbenchInteraction({ interaction: "task-seeded", appended: draft.length !== 0 });
 }
 
+type SubmitTaskSeedResolution = (
+  owner: TaskSeedOwner,
+  id: string,
+  action: CodingWorkbenchHandoffResolution["action"],
+  text?: string,
+) => Promise<boolean> | undefined;
+
 function useDurableSeedResolution(
   latest: RefObject<TaskSeedOwner>,
   handled: RefObject<string | null>,
 ): {
-  readonly submit: (
-    owner: TaskSeedOwner,
-    id: string,
-    action: CodingWorkbenchHandoffResolution["action"],
-    text?: string,
-  ) => boolean;
+  readonly submit: SubmitTaskSeedResolution;
+  readonly pending: RefObject<Promise<boolean> | null>;
   readonly resolution: TaskSeedResolutionState | undefined;
 } {
-  const active = useRef<string | null>(null);
+  const pending = useRef<Promise<boolean> | null>(null);
   const [resolution, setResolution] = useState<TaskSeedResolutionState>();
-  const submit = useCallback(
-    (
-      owner: TaskSeedOwner,
-      id: string,
-      action: CodingWorkbenchHandoffResolution["action"],
-      text = "",
-    ): boolean => {
+  const submit = useCallback<SubmitTaskSeedResolution>(
+    (owner, id, action, text = "") => {
       const custody = owner.seed?.draft;
-      if (custody === undefined || active.current !== null) return false;
-      active.current = id;
+      if (custody === undefined || pending.current !== null) return undefined;
       setResolution({ id, status: "saving" });
       const stillOwns = (): boolean =>
         latest.current.seed?.id === id && latest.current.seed.draft?.binding === custody.binding;
-      const finish = (ok: boolean): void => {
-        active.current = null;
+      const finish = (ok: boolean): boolean => {
+        pending.current = null;
         setResolution(ok ? undefined : { id, status: "failed" });
-        if (!ok || !stillOwns()) return;
+        if (!ok || !stillOwns()) return false;
         handled.current = id;
         if (action === "add") reportAddedSeed(owner.draft);
         latest.current.onHandled?.();
+        return true;
       };
-      void custody
+      const operation = custody
         .resolve(action, async (command) => {
           if (!stillOwns() || (action === "add" && latest.current.gate !== "apply")) return false;
           return (await owner.commitHandoff?.(owner.draft, text, command)) ?? false;
         })
         .then(finish, () => finish(false));
-      return true;
+      pending.current = operation;
+      return operation;
     },
     [handled, latest],
   );
-  return { submit, resolution };
+  return { submit, pending, resolution };
+}
+
+function useTaskSeedClosePreparation(
+  windowId: string | undefined,
+  latest: RefObject<TaskSeedOwner>,
+  handled: RefObject<string | null>,
+  { pending, submit }: Pick<ReturnType<typeof useDurableSeedResolution>, "pending" | "submit">,
+): void {
+  useLayoutEffect(() => {
+    if (windowId === undefined) return;
+    const isReady = (): boolean => {
+      const seed = latest.current.seed;
+      return seed?.draft?.windowId !== windowId || seed.id === handled.current;
+    };
+    const prepare = async (): Promise<boolean> => {
+      if (isReady()) return true;
+      const owner = latest.current;
+      const seed = owner.seed;
+      if (seed === undefined || seed.draft?.waiting === true) return false;
+      return (await (pending.current ?? submit(owner, seed.id, "dismiss"))) ?? false;
+    };
+    return registerWindowClosePreparation(windowId, prepare, isReady);
+  }, [handled, latest, pending, submit, windowId]);
 }
 
 function canUseSeed(seed: CodingWorkbenchTaskSeed | undefined): boolean {
@@ -199,12 +231,15 @@ function canUseSeed(seed: CodingWorkbenchTaskSeed | undefined): boolean {
 function useTaskSeedActions(
   latest: RefObject<TaskSeedOwner>,
   handled: RefObject<string | null>,
+  seed: CodingWorkbenchTaskSeed | undefined,
 ): {
   readonly add: (id: string, text: string) => boolean;
   readonly dismiss: (id: string) => boolean;
   readonly resolution: TaskSeedResolutionState | undefined;
 } {
-  const { submit, resolution } = useDurableSeedResolution(latest, handled);
+  const durable = useDurableSeedResolution(latest, handled);
+  const { submit, resolution } = durable;
+  useTaskSeedClosePreparation(seed?.draft?.windowId, latest, handled, durable);
   const add = useCallback(
     (id: string, text: string): boolean => {
       const owner = latest.current;
@@ -215,7 +250,7 @@ function useTaskSeedActions(
       )
         return false;
       const merged = taskSeedPrefix(owner.draft).concat(text);
-      if (owner.seed?.draft !== undefined) return submit(owner, id, "add", merged);
+      if (owner.seed?.draft !== undefined) return submit(owner, id, "add", merged) !== undefined;
       handled.current = id;
       owner.setDraft(merged);
       reportAddedSeed(owner.draft);
@@ -229,7 +264,7 @@ function useTaskSeedActions(
     if (owner.seed?.id !== id || handled.current === id || owner.seed.draft?.waiting === true)
       return false;
     if (owner.seed.unavailable === undefined && owner.gate !== "apply") return false;
-    if (owner.seed.draft !== undefined) return submit(owner, id, "dismiss");
+    if (owner.seed.draft !== undefined) return submit(owner, id, "dismiss") !== undefined;
     handled.current = id;
     owner.onHandled?.();
     return true;
@@ -288,9 +323,12 @@ export function useCodingWorkbenchTaskSeed(
   const handled = useRef<string | null>(null);
   const withheld = useRef<string | null>(null);
   const [copy, setCopy] = useState<CodingWorkbenchTaskSeed | null>(null);
-  const latest = useRef({ seed, draft, setDraft, onHandled, gate, commitHandoff });
-  latest.current = { seed, draft, setDraft, onHandled, gate, commitHandoff };
-  const actions = useTaskSeedActions(latest, handled);
+  const owner = { seed, draft, setDraft, onHandled, gate, commitHandoff };
+  const latest = useRef(owner);
+  useLayoutEffect((): void => {
+    latest.current = owner;
+  });
+  const actions = useTaskSeedActions(latest, handled, seed);
   const { add } = actions;
   const remaining = taskSeedRoom(draft);
   useFreshTaskSeed(seed, gate, remaining, { handled, withheld, add });
@@ -636,6 +674,7 @@ function taskSeedReviewDraft(
   const prefix = `${binding}\n`;
   const owned = codingWorkbenchHandoffReviewBinding(saved) === binding;
   return {
+    windowId,
     binding,
     owned,
     text: owned && custody.text.startsWith(prefix) ? custody.text.slice(prefix.length) : undefined,

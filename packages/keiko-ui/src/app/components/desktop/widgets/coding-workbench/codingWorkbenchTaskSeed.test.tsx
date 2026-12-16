@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { useRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { ChatDraft, ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { AppWindow } from "../../windows/types";
+import { useWorkspace } from "../../hooks/useWorkspace";
 import { allocatedCodingWindow, codingTaskHandoffCfg } from "../../hooks/codingWorkbenchSlots";
 import {
   parsePersistedWindows,
@@ -37,7 +39,8 @@ vi.mock("@/lib/chat-draft-api", async (actual) => ({
   readCodingWorkbenchDraft: custody.read,
   writeCodingWorkbenchDraft: custody.write,
 }));
-vi.mock("@/lib/client-diagnostics", () => ({
+vi.mock("@/lib/client-diagnostics", async (actual) => ({
+  ...(await actual<typeof import("@/lib/client-diagnostics")>()),
   reportClientDiagnostic: diagnostic,
 }));
 vi.mock("@/lib/coding-workbench-interaction", () => ({
@@ -685,5 +688,166 @@ describe("durable review acknowledgement", () => {
       expect(view.result.current).toMatchObject({ kind: "overflow", reason: "seed-too-long" }),
     );
     expect(view.updateCfg).not.toHaveBeenCalled();
+  });
+});
+
+interface WorkbenchCloseView {
+  readonly workspace: ReturnType<typeof useWorkspace>;
+  readonly notice: CodingWorkbenchTaskSeedNotice;
+}
+
+function renderWorkbenchClose(
+  layout: AppWindow,
+  mountHandoff = true,
+  commitHandoff?: CommitTaskHandoff,
+): {
+  readonly result: { readonly current: WorkbenchCloseView };
+  readonly other: AppWindow;
+  readonly updateCfg: ReturnType<typeof vi.fn>;
+  readonly setDraft: ReturnType<typeof vi.fn<(text: string) => void>>;
+} {
+  const other = { ...layout, ...allocatedCodingWindow(2, {}), x: 30 };
+  window.localStorage.setItem("keiko.workspace.v4", JSON.stringify([layout, other]));
+  const setDraft = vi.fn<(text: string) => void>();
+  const updateCfg = vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const result = renderHook(
+    (): WorkbenchCloseView => {
+      const hostRef = useRef(host);
+      const workspace = useWorkspace(hostRef, { parallelSessionLimit: 3 });
+      const window = workspace.winsById.get(layout.id);
+      const { seed, handled } = useWindowTaskSeed(mountHandoff ? (window?.cfg ?? {}) : {}, {
+        windowId: layout.id,
+        updateCfg,
+      });
+      const notice = useCodingWorkbenchTaskSeed(
+        seed,
+        "",
+        setDraft,
+        handled,
+        "apply",
+        commitHandoff,
+      );
+      return { workspace, notice };
+    },
+    { container: host },
+  );
+  return { ...result, other, updateCfg, setDraft };
+}
+
+describe("explicit workspace close of a pending Workbench handoff", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    Object.defineProperty(navigator, "webdriver", { configurable: true, value: true });
+    custody.read.mockResolvedValue({ text: reviewDraft("The saved excerpt"), revision: 1 });
+    custody.readSource.mockResolvedValue({ messages: [historicalAssistant("Selected reply")] });
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+    Object.defineProperty(navigator, "webdriver", { configurable: true, value: false });
+  });
+
+  it("awaits exact Dismiss before closing only the owning slot", async () => {
+    let acknowledge: ((draft: ChatDraft) => void) | undefined;
+    custody.write.mockImplementationOnce(
+      () =>
+        new Promise<ChatDraft>((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const view = renderWorkbenchClose(layout);
+    await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
+    let closed = Promise.resolve(false);
+    act(() => {
+      closed = view.result.current.workspace.api.closeSettled(layout.id);
+    });
+    await waitFor(() =>
+      expect(custody.write).toHaveBeenCalledExactlyOnceWith(
+        layout.id,
+        expect.objectContaining({
+          handoff: { binding: handoffBinding(), expectedReviewRevision: 1, action: "dismiss" },
+        }),
+      ),
+    );
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+      layout.cfg["taskSeedReference"],
+    );
+    expect(view.updateCfg).not.toHaveBeenCalled();
+    await act(async () => {
+      acknowledge?.({ text: "My existing composer", revision: 4 });
+      await expect(closed).resolves.toBe(true);
+    });
+    expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false);
+    expect(view.result.current.workspace.winsById.has(view.other.id)).toBe(true);
+    expect(view.setDraft).not.toHaveBeenCalled();
+  });
+
+  it("awaits an in-flight Add without starting a competing Dismiss", async () => {
+    let acknowledge: ((accepted: boolean) => void) | undefined;
+    const commit = vi.fn<CommitTaskHandoff>(
+      () =>
+        new Promise<boolean>((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const view = renderWorkbenchClose(layout, true, commit);
+    await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
+    const notice = pendingHandoff(() => view.result.current.notice);
+    act(() => {
+      expect(notice.add()).toBe(true);
+    });
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+
+    let closed = Promise.resolve(false);
+    await act(() => {
+      closed = view.result.current.workspace.api.closeSettled(layout.id);
+    });
+    expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true);
+    expect(custody.write).not.toHaveBeenCalled();
+
+    await act(async () => {
+      acknowledge?.(true);
+      await expect(closed).resolves.toBe(true);
+    });
+    expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false);
+    expect(view.result.current.workspace.winsById.has(view.other.id)).toBe(true);
+    expect(custody.write).not.toHaveBeenCalled();
+  });
+
+  it("leaves the handoff and original layout reference on a refused Dismiss", async () => {
+    custody.write.mockRejectedValueOnce(new Error("Dismissal was refused"));
+    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const view = renderWorkbenchClose(layout);
+    await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
+    await act(async () => {
+      await expect(view.result.current.workspace.api.closeSettled(layout.id)).resolves.toBe(false);
+    });
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+      layout.cfg["taskSeedReference"],
+    );
+    expect(view.result.current.notice).toMatchObject({
+      kind: "overflow",
+      text: "The saved excerpt",
+      resolutionFailed: true,
+    });
+    expect(view.updateCfg).not.toHaveBeenCalled();
+    expect(view.setDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps a restored handoff when Close arrives before its owner mounts", async () => {
+    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const view = renderWorkbenchClose(layout, false);
+    await waitFor(() => expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true));
+    await act(async () => {
+      await expect(view.result.current.workspace.api.closeSettled(layout.id)).resolves.toBe(false);
+    });
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+      layout.cfg["taskSeedReference"],
+    );
+    expect(custody.write).not.toHaveBeenCalled();
   });
 });
