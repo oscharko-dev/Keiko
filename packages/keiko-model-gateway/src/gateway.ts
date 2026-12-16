@@ -1512,20 +1512,20 @@ function firstOutputOf(chunk: GatewayStreamChunk, elapsed: () => number): FirstO
 // A minimal usage projection carried on the stream-completed line — never the full UsageMetadata,
 // whose `requestId`/`latencyMs`/`costClass` are already on the envelope or on `extra` elsewhere.
 interface StreamTerminalUsage {
-  readonly promptTokens: number;
-  readonly completionTokens: number;
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
 }
 
-// Streaming usage is accumulated by the adapter from an optional provider-supplied final chunk
-// (OpenAI's `include_usage`); a provider that never sends one leaves both counts at their initial
-// zero. Zero counts are therefore not a measurement, they are the absence of one — logging them
-// would tell an operator "this call cost nothing", which is a stronger and false claim compared to
-// simply not printing a field the provider never supplied.
+// The normalized provider response carries measurement presence independently of the numeric values.
+// Omit each unmeasured field from the Activity Log and retain a reported zero.
 function streamUsageIfSupplied(usage: UsageMetadata | undefined): StreamTerminalUsage | undefined {
-  if (usage === undefined || (usage.promptTokens === 0 && usage.completionTokens === 0)) {
-    return undefined;
-  }
-  return { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens };
+  if (usage === undefined || usage.unmeasuredTokens === "both") return undefined;
+  return {
+    ...(usage.unmeasuredTokens === "prompt" ? {} : { promptTokens: usage.promptTokens }),
+    ...(usage.unmeasuredTokens === "completion"
+      ? {}
+      : { completionTokens: usage.completionTokens }),
+  };
 }
 
 type StreamFinishReason = "stop" | "length" | "tool_calls" | "content_filter" | "unknown";
