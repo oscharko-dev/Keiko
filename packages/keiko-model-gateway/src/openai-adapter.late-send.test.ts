@@ -3,6 +3,7 @@ import { connect as nodeConnect, type Socket } from "node:net";
 import { ERROR_CODES } from "@oscharko-dev/keiko-security/errors/gateway";
 import { describe, expect, it, vi } from "vitest";
 import { OpenAiAdapter } from "./openai-adapter.js";
+import type { ModelGatewayLogEvent } from "./observability.js";
 import type { ModelProviderConfig } from "./types.js";
 
 vi.mock("node:net", async (importOriginal) => ({
@@ -32,7 +33,16 @@ describe("a send that fails before its body was prepared", () => {
       NonNullable<Parameters<OpenAiAdapter["call"]>[0]["refreshAttemptMessages"]>
     >((messages) => messages);
     const admit = vi.fn(() => ({ settle: vi.fn() }));
-    const adapter = new OpenAiAdapter({ requestId: "late-send", costClass: "low" });
+    const events: ModelGatewayLogEvent[] = [];
+    const adapter = new OpenAiAdapter({
+      requestId: "late-send",
+      costClass: "low",
+      log: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+    });
     await expect(
       adapter.call(
         {
@@ -48,5 +58,6 @@ describe("a send that fails before its body was prepared", () => {
     expect(nodeConnect).toHaveBeenCalledOnce();
     expect(refresh).not.toHaveBeenCalled();
     expect(admit).not.toHaveBeenCalled();
+    expect(events.map(({ op }) => op)).not.toContain("chat.request.dispatch");
   });
 });

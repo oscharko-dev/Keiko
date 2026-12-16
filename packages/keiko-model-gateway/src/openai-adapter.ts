@@ -556,14 +556,11 @@ function dispatchedMaxOutputTokens(
 }
 
 function chatDispatchFields(
-  url: string,
+  shape: LateSendShape,
   request: ProviderGatewayRequest,
-  config: ModelProviderConfig,
   body: string,
-  stream: boolean,
-  includeUsage: boolean,
-  bounds?: StreamReadBounds,
 ): ChatDispatchFields {
+  const { url, config, stream, includeUsage, readBounds: bounds } = shape;
   const maxOutputTokens = dispatchedMaxOutputTokens(request, config);
   const reasoningEffort = reasoningEffortField(request, config).reasoning_effort;
   return {
@@ -2552,35 +2549,23 @@ export class OpenAiAdapter implements ProviderAdapter {
    * never prepares the body.
    */
   private lateSend(request: ProviderGatewayRequest, shape: LateSendShape): LateSend {
-    const bodyOf = (sent: GatewayCallRequest): string =>
-      JSON.stringify(
+    let reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
+    let dispatchFields: ChatDispatchFields | undefined;
+    let dispatched = false;
+    const raised = new Set<unknown>();
+    const prepare = (): string => {
+      const current = physicalSendRequest(request);
+      reservation ??= this.transportReservation(current, shape.config);
+      const sent = callerAdmittedRequest(current, reservation);
+      const body = JSON.stringify(
         shape.stream
           ? buildStreamBody(sent, shape.config, shape.includeUsage)
           : buildBody(sent, shape.config),
       );
-    const planned = bodyOf(request);
-    // The dispatch line stands before the transport is entered and records the planned body; the
-    // final preparation applies the caller's refresh (which only removes withdrawn context) and
-    // its output grant to what is actually sent.
-    logChatDispatch(
-      this.log,
-      chatDispatchFields(
-        shape.url,
-        request,
-        shape.config,
-        planned,
-        shape.stream,
-        shape.includeUsage,
-        shape.readBounds,
-      ),
-    );
-    let reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
-    let dispatched = false;
-    const raised = new Set<unknown>();
-    const prepare = (): string => {
-      const sent = physicalSendRequest(request);
-      reservation ??= this.transportReservation(sent, shape.config);
-      return bodyOf(callerAdmittedRequest(sent, reservation));
+      dispatchFields = logLevelEnabled(this.log, "info")
+        ? chatDispatchFields(shape, sent, body)
+        : undefined;
+      return body;
     };
     return {
       body: (): string => {
@@ -2594,6 +2579,9 @@ export class OpenAiAdapter implements ProviderAdapter {
       refused: (error) => raised.has(error),
       reservation: () => reservation,
       markDispatched: (): void => {
+        const fields = dispatchFields;
+        dispatchFields = undefined;
+        if (fields !== undefined) logChatDispatch(this.log, fields);
         dispatched = true;
       },
       dispatched: () => dispatched,
