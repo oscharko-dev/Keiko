@@ -3760,10 +3760,12 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   interface-action segment, every other alias needs independent technical or request evidence.
   A new line that does not follow a comma, a separate sentence, or an explicit condition bounds that context outside a quotation.
   An unmatched opening quote withholds the short aliases it contains through the end of the text.
-  A stated meaning ("means", "stands for") or a quoted one must be the established expansion, in
-  English or German, or a technical description. Each supported abbreviation has a closed list of
-  these expansions. A plain description ("is", "as") withholds the alias only when it names an
-  interface label or the board game.
+  A phrase withholds the alias only when it says that the name is something else. "Go is a board
+  game" does; "Go supports game development" and "CI for the game" do not. A stated meaning ("means",
+  "stands for") withholds the alias when it spells the same letters with other words, such as
+  "customer interview" for `CI`. A quoted meaning withholds it unless it is the established
+  expansion. The established expansion counts in any word order and in related languages, and any
+  other unquoted wording is neutral.
   A linked alternative needs its own technical proof. A separate predicate does not change the
   preceding technical description. Technical modifiers alone do not qualify a nontechnical
   heading or a label. `Go` counts as a name

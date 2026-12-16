@@ -289,6 +289,13 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Explain how we use Go in this project and give examples.", "Go uses isolated sockets."],
     ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", "Go uses isolated sockets."],
     ["Explain CI.", "CI records every deployment."],
+    ["How do we use Go in game development?", "Go uses isolated sockets."],
+    ["Go supports game development.", "Go uses isolated sockets."],
+    ["How do we use CI for game development?", "CI records every deployment."],
+    [
+      "What did we decide about continuous integration? CI means intégration continue.",
+      "CI records every deployment.",
+    ],
     ['Explain "CI".', "CI records every deployment."],
     [
       "Explain how our project uses Go and CI.",

@@ -353,6 +353,13 @@ describe("memories a Coding run used", () => {
     ["Explain how we use Go in this project and give examples.", "mem-go-topic"],
     ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", "mem-go-topic"],
     ["Explain CI.", "mem-ci-topic"],
+    ["How do we use Go in game development?", "mem-go-topic"],
+    ["Go supports game development.", "mem-go-topic"],
+    ["How do we use CI for game development?", "mem-ci-topic"],
+    [
+      "What did we decide about continuous integration? CI means intégration continue.",
+      "mem-ci-topic",
+    ],
     ['Explain "CI".', "mem-ci-topic"],
     ["Explain how our project uses Go and CI.", ["mem-go-topic", "mem-ci-topic"]],
     [
