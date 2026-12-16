@@ -1,0 +1,288 @@
+import { describe, expect, it } from "vitest";
+
+import { sharedCodingInformativeWordCountInText } from "./relevance.js";
+
+// Each template runs for several names, because the rule may not depend on one of them. "X" is the
+// name. No template shares another informative word with a fact.
+const FACTS = {
+  CI: "CI records every deployment.",
+  QA: "QA signs every release.",
+  DB: "DB stores evidence.",
+  Go: "Go uses isolated sockets.",
+} as const;
+type Name = keyof typeof FACTS;
+
+function recalls(query: string, name: Name): boolean {
+  return sharedCodingInformativeWordCountInText(query, FACTS[name]) > 0;
+}
+
+const NAMES = ["CI", "QA", "DB"] as const;
+const everyName = (templates: readonly string[]): (readonly [string, Name])[] =>
+  templates.flatMap((template) =>
+    NAMES.map((name) => [template.replaceAll("X", name), name] as const),
+  );
+
+const OTHER_EXPANSION = { CI: "customer interview", QA: "quick answer", DB: "daily briefing" };
+const ESTABLISHED = { CI: "continuous integration", QA: "quality assurance", DB: "database" };
+const DEFINITIONS = [
+  "X means {meaning}.",
+  "X here means {meaning}.",
+  "X now means {meaning}.",
+  "X in these notes means {meaning}.",
+  "X is short for {meaning}.",
+  "X is just short for {meaning}.",
+  "X is an abbreviation for {meaning}.",
+  "X is the acronym of {meaning}.",
+  "X refers to {meaning}.",
+  "X stands here for {meaning}.",
+  "X, short for {meaning}, is old.",
+  "X (short for {meaning}) is old.",
+  "By X we mean {meaning}.",
+  "X always means {meaning}.",
+  "X should mean {meaning}.",
+  "X, which means {meaning}, is old.",
+  "X, meaning {meaning}, is old.",
+  "X, aka {meaning}, is old.",
+  "**X** means **{meaning}**.",
+  "X [{meaning}] is old.",
+  "X → {meaning}",
+  "{meaning}, abbreviated X, is old.",
+  "X meint hier {meaning}.",
+  "X heißt bei uns {meaning}.",
+  "Unter X verstehen wir {meaning}.",
+  'X = "{meaning}"',
+  "X: {meaning}.",
+  'The "{meaning}" (X) notes are old.',
+  "{meaning} (X) notes are old.",
+  "{meaning}, kurz X, ist alt.",
+  "X bedeutet hier {meaning}.",
+  "X steht hier für {meaning}.",
+  "X ist kurz für {meaning}.",
+  "X ist die Abkürzung für {meaning}.",
+  "Mit X meinen wir {meaning}.",
+] as const;
+const define = (
+  meanings: Readonly<Record<(typeof NAMES)[number], string>>,
+): (readonly [string, Name])[] =>
+  DEFINITIONS.flatMap((template) =>
+    NAMES.map(
+      (name) =>
+        [template.replaceAll("X", name).replaceAll("{meaning}", meanings[name]), name] as const,
+    ),
+  );
+
+describe("a stated meaning", () => {
+  it.each(define(OTHER_EXPANSION))("withholds the name in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
+  });
+
+  it.each(define(ESTABLISHED))("keeps the name in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(true);
+  });
+
+  it.each(
+    NAMES.flatMap((name) => {
+      const meaning = `${name} means ${OTHER_EXPANSION[name]}.`;
+      return [
+        [`In these notes, ${meaning} What did we decide about ${name}?`, name],
+        [`What does ${name} mean? ${meaning}`, name],
+        [`${meaning} Why is ${name} red?`, name],
+        [`${meaning}\nExplain ${name}.`, name],
+      ] as const;
+    }),
+  )("holds for the later and earlier mentions in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
+  });
+
+  it.each([
+    ["Go is a board game here. What are the rules of Go?", "Go"],
+    ["Continuous integration is slow. CI stands for continuous improvement.", "CI"],
+    ["The database is slow. Here DB means data broker.", "DB"],
+  ] as const)("is a conflict although the prompt also says the usual one: %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
+  });
+
+  it.each([
+    ["CI means customer interview. Explain CI as infrastructure.", "CI"],
+    ["Go is a board game here. Explain Go as a programming language.", "Go"],
+    ["CI means customer interview here. Our continuous integration (CI) is slow.", "CI"],
+  ] as const)("does not reach a mention with its own technical proof: %s", (query, name) => {
+    expect(recalls(query, name)).toBe(true);
+  });
+});
+
+describe("the interface names", () => {
+  it.each([
+    ["Which UI label conventions apply?", "UI retains the present view."],
+    ["What are our UX icon rules?", "UX follows the handbook."],
+  ])("own their interface nouns in %s", (query, fact) => {
+    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
+  });
+});
+
+describe("words that do not belong to the name", () => {
+  it.each(
+    everyName([
+      "How does X test our login screen?",
+      "Why does X check issue labels?",
+      "What did we decide about X, buttons and icons?",
+      "X checks icon sizes.",
+      "Does X run after I press merge?",
+      "How should X handle click events?",
+      "How are click events handled in X?",
+      "How does X relate to the press release?",
+      "I clicked rerun, but X still fails.",
+      "X is no button.",
+      "In X, buttons are tested how?",
+      "Explain **X**.",
+      "_X_ rules apply.",
+      'X is "flaky" again. Why?',
+      "X is `slow` today.",
+    ]),
+  )("do not withhold it: %s", (query, name) => {
+    expect(recalls(query, name)).toBe(true);
+  });
+});
+
+describe("a label", () => {
+  it.each(
+    everyName([
+      "Der X-Button ist grün.",
+      "The X-button is green.",
+      "The button labelled X is green.",
+      "The button says X.",
+      "Auf dem Button steht X.",
+      "Clicking X does nothing.",
+      "X is just a button.",
+      "The button X is green.",
+      "The button text is X.",
+      "The label should be X.",
+      "Button label: X",
+      "Clicking on X does nothing.",
+      "X was a button once.",
+      "The X tab is grey.",
+      "X (button) is green.",
+    ]),
+  )("withholds the name in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
+  });
+});
+
+describe("a marked name", () => {
+  it.each(
+    everyName([
+      "Why did we choose `X`?",
+      "Which rules apply to `X`?",
+      "`X`: what did we decide?",
+      '„Build" ist rot. Läuft X noch?',
+      "„Build” ist rot. Läuft X noch?",
+      'The screen is 5" wide. Does X test it?',
+      "In the '90s we had none. Does X run?",
+      "“Build“ is red. Does X run?",
+      "‚Build‘ ist rot. Läuft X noch?",
+    ]),
+  )("is read in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(true);
+  });
+
+  it("is read for the language as well", () => {
+    expect(recalls("Why did we choose `Go`?", "Go")).toBe(true);
+    expect(recalls("Click `Go`.", "Go")).toBe(false);
+    expect(recalls("The button says `Go`.", "Go")).toBe(false);
+  });
+});
+
+describe("Go where a verb can stand", () => {
+  const LEADS = [
+    "",
+    "Now, ",
+    "Please ",
+    "When Prettier passes, ",
+    "If the build is green, ",
+    "Once done, ",
+    "Wenn alles grün ist, ",
+    "With Prettier passing, ",
+    "Fix the lint first and ",
+    "You can ",
+    "Let's ",
+  ];
+  const COMMANDS = [
+    "celebrate.",
+    "check Prettier.",
+    "tag the release.",
+    "run Prettier.",
+    "refactor Prettier.",
+    "for it.",
+    "ahead.",
+    "and merge.",
+  ];
+  it.each(LEADS.flatMap((lead) => COMMANDS.map((command) => `${lead}Go ${command}`)))(
+    "needs positive evidence of a name: %s",
+    (query) => {
+      expect(recalls(query, "Go")).toBe(false);
+    },
+  );
+
+  it.each([
+    "Let's Go.",
+    "Give it a Go.",
+    "We are good to Go.",
+    "Ready to Go?",
+    "Let it Go.",
+    "Do we have a Go from legal?",
+    "When is the Go-Live?",
+    "Wann ist der Go-Live?",
+    "Go: fix the tests.",
+  ])("finds no topic in the idiom %s", (query) => {
+    expect(recalls(query, "Go")).toBe(false);
+  });
+
+  it.each([
+    "Go version?",
+    "Go error handling?",
+    "Go 1.22?",
+    "Go 1.22 is pinned.",
+    "Go or Rust?",
+    "Go isn't slow.",
+    "Go must be pinned.",
+    "Go never works.",
+    "Go doesn't work.",
+    "Go won't start. Why?",
+    "Go always fails.",
+    "Go vs Rust",
+    "Go?",
+    "**Go** is slow.",
+    "Go muss gepinnt sein.",
+    "Go-Service startet nicht.",
+    "Backend language: Go.",
+    "Our stack: Go, Rust, Java.",
+    "When compiling, Go is slow.",
+    "When compiling, Go must be pinned.",
+    "Can Go call C?",
+    "Should Go be pinned?",
+    "We migrated to Go.",
+    "Why did you and Go fans disagree?",
+    "We use Rust, Go.",
+    "We use postgres and Go.",
+    "The Go worker was rewritten.",
+  ])("has it in %s", (query) => {
+    expect(recalls(query, "Go")).toBe(true);
+  });
+});
+
+describe("the board game", () => {
+  it.each([
+    "Go (board game) rules",
+    "How do I play a game of Go?",
+    "Wir haben Go gespielt.",
+    "Go is just a game.",
+    "Das Go-Spiel ist alt.",
+    "Go ist hier ein Brettspiel.",
+    "I play chess and Go.",
+    "Go refers to the board game.",
+    "Go was a board game first.",
+    "Go is a very old game.",
+  ])("withholds the language in %s", (query) => {
+    expect(recalls(query, "Go")).toBe(false);
+  });
+});

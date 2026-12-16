@@ -3760,18 +3760,22 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   interface-action segment, every other alias needs independent technical or request evidence.
   A new line that does not follow a comma, a separate sentence, or an explicit condition bounds that context outside a quotation.
   An unmatched opening quote withholds the short aliases it contains through the end of the text.
-  A phrase withholds the alias only when it says that the name is something else. "Go is a board
-  game" does; "Go supports game development" and "CI for the game" do not. A stated meaning ("means",
-  "stands for") withholds the alias when it spells the same letters with other words, such as
-  "customer interview" for `CI`. The same holds for "customer interview (CI)". Established
-  expansions are a closed list that covers the major European languages; a similar spelling is not
-  enough. A wording that the list does not know is only unrecognized. Unquoted it is neutral. Quoted
-  it counts as literal text, unless the prompt itself spells the established expansion out, or the
-  quotation shares a word with it or is written in another script. At the start of a clause,
-  including after "now," or "please", `Go` is a verb unless what follows shows a name. Each mention
-  is judged on its own, so a question about `CI` stays one when a later sentence redefines it. A name in quotation marks or backticks is a
-  topic when the sentence goes on with it, as in "the `CI` job"; a quotation that only ends a phrase
-  is literal text.
+  Only words that belong to the name count as evidence: the noun phrase it heads, the action it is
+  the operand of, or the words that define it. "Go is a board game" withholds it; "Go supports game
+  development", "CI checks icon sizes" and "Does CI run after I press merge?" do not. A definition is
+  read in every common wording ("means", "here means", "is short for", "by CI we mean",
+  "customer interview (CI)"). It is another meaning when other words spell the same letters, such as
+  "customer interview" for `CI`. Established expansions are a closed list that covers the major
+  European languages; a similar spelling is not enough. A wording that the list does not know is
+  only unrecognized. Unquoted it is neutral. Quoted it counts as literal text, unless the text itself
+  spells the established expansion out, or the quotation shares a word with it or is written in
+  another script. A stated other meaning holds for every mention in the text, before and after it,
+  except for a mention with its own technical proof, such as "CI as infrastructure" or
+  "continuous integration (CI)". `Go` needs positive evidence of a name wherever a verb can stand: at
+  the start of a clause, after "now" or "please", and after "you can". A finite verb, a list, a
+  question without a command, or a number after it is such evidence. A name in backticks is a topic.
+  A name in quotation marks is one when the sentence goes on with it, as in 'the "CI" job'; a
+  quotation that only ends a phrase is literal text.
   A linked alternative needs its own technical proof. A separate predicate does not change the
   preceding technical description. Technical modifiers alone do not qualify a nontechnical
   heading or a label. `Go` counts as a name
