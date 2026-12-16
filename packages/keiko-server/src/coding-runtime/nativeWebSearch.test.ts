@@ -65,6 +65,7 @@ function fixture(
 
 function heldSearch(): {
   readonly result: NativeWebSearch;
+  readonly events: ReturnType<typeof createBufferedServerLogSink>["events"];
   readonly cancel: Mock<() => Promise<void>>;
   readonly id: () => string | number;
   readonly write: (chunk: string | Uint8Array) => void;
@@ -96,6 +97,7 @@ function heldSearch(): {
   result.grant("run-1", "query");
   return {
     result,
+    events: sink.events,
     cancel,
     id: (): string | number => {
       if (requestId === undefined) throw new Error("Search has not sent a JSON-RPC request");
@@ -241,16 +243,41 @@ describe("bounded native JSON-RPC replies", () => {
       const seen = vi.fn();
       const pending = held.result.search("run-1", "query", undefined).then(seen);
       try {
-        held.write(payload(held.id()));
+        const chunk = payload(held.id());
+        held.write(chunk);
         await yieldToSearch();
         expect(seen).toHaveBeenCalledExactlyOnceWith({ status: "failed", reason });
         expect(held.cancel).toHaveBeenCalledOnce();
+        expect(held.events.at(-1)?.extra).toMatchObject({
+          responseBytes:
+            typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.byteLength,
+        });
       } finally {
         held.finish();
         await pending;
       }
     },
   );
+
+  it("records the bytes of a malformed finite reply without including its text", async () => {
+    const payload = '{"malformed": "private-response-fragment"';
+    const { fetchImpl } = fixture(payload);
+    const sink = createBufferedServerLogSink();
+    const search = createNativeWebSearch({
+      config: { endpoint: new URL("https://search.example.test/mcp") },
+      activityLog: sink,
+      fetchImpl,
+    });
+    search.grant("run-1", "query");
+    await expect(search.search("run-1", "query", undefined)).resolves.toEqual({
+      status: "failed",
+      reason: "response",
+    });
+    expect(sink.events.at(-1)?.extra).toMatchObject({
+      responseBytes: Buffer.byteLength(payload, "utf8"),
+    });
+    expect(JSON.stringify(sink.events)).not.toContain("private-response-fragment");
+  });
 
   it("accepts a complete finite JSON reply with the sent request identity", async () => {
     const { fetchImpl } = fixture((id) => answer(TEXT, false, id));

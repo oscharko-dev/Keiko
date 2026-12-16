@@ -469,9 +469,11 @@ function answerEvidence(
       };
 }
 
-interface DecodedSearchReply {
-  readonly answer: NativeWebSearchAnswer | undefined;
-  readonly responseBytes: number;
+interface SearchReplyScope {
+  readonly signal: AbortSignal;
+  readonly requestId: string;
+  readonly credential: string | undefined;
+  responseBytes: number;
 }
 
 function decodeReplyBytes(decoder: TextDecoder, bytes: Uint8Array): string {
@@ -484,45 +486,40 @@ function decodeReplyBytes(decoder: TextDecoder, bytes: Uint8Array): string {
 
 async function firstSearchEvent(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  signal: AbortSignal,
-  requestId: string,
-  credential: string | undefined,
-): Promise<DecodedSearchReply> {
+  scope: SearchReplyScope,
+): Promise<NativeWebSearchAnswer | undefined> {
   const frames = new SearchReplyFrames();
-  let responseBytes = 0;
-  signal.throwIfAborted();
+  scope.signal.throwIfAborted();
   for (;;) {
     const { done, value } = await reader.read();
-    signal.throwIfAborted();
-    if (done) return { answer: undefined, responseBytes };
-    responseBytes += value.byteLength;
-    if (responseBytes > MAX_RESPONSE_BYTES) {
+    if (!done) scope.responseBytes += value.byteLength;
+    scope.signal.throwIfAborted();
+    if (done) return undefined;
+    if (scope.responseBytes > MAX_RESPONSE_BYTES) {
       throw new GatewayResponseBodyValidationError("size-exceeded");
     }
     for (const frame of frames.push(value)) {
-      const reply = matchingSearchReply(frame, requestId, credential);
-      if (reply !== undefined) return { answer: reply.answer, responseBytes };
+      const reply = matchingSearchReply(frame, scope.requestId, scope.credential);
+      if (reply !== undefined) return reply.answer;
     }
   }
 }
 
 async function readSearchEventStream(
   response: Response,
-  signal: AbortSignal,
-  requestId: string,
-  credential: string | undefined,
-): Promise<DecodedSearchReply> {
+  scope: SearchReplyScope,
+): Promise<NativeWebSearchAnswer | undefined> {
   const reader = response.body?.getReader();
-  if (reader === undefined) return { answer: undefined, responseBytes: 0 };
+  if (reader === undefined) return undefined;
   const cancel = (): void => {
     // Cancel settles a pending read immediately. A provider's cleanup must not hold its answer.
     void reader.cancel().catch(() => undefined);
   };
-  signal.addEventListener("abort", cancel, { once: true });
+  scope.signal.addEventListener("abort", cancel, { once: true });
   try {
-    return await firstSearchEvent(reader, signal, requestId, credential);
+    return await firstSearchEvent(reader, scope);
   } finally {
-    signal.removeEventListener("abort", cancel);
+    scope.signal.removeEventListener("abort", cancel);
     cancel();
     reader.releaseLock();
   }
@@ -530,24 +527,22 @@ async function readSearchEventStream(
 
 async function readSearchReply(
   response: Response,
-  signal: AbortSignal,
-  requestId: string,
-  credential: string | undefined,
-): Promise<DecodedSearchReply> {
+  scope: SearchReplyScope,
+): Promise<NativeWebSearchAnswer | undefined> {
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (response.ok && mediaType === "text/event-stream") {
-    return readSearchEventStream(response, signal, requestId, credential);
+    return readSearchEventStream(response, scope);
   }
   const bytes = await readBytesCapped(response, MAX_RESPONSE_BYTES);
-  signal.throwIfAborted();
-  const answer = response.ok
+  scope.responseBytes = bytes.byteLength;
+  scope.signal.throwIfAborted();
+  return response.ok
     ? parseNativeWebSearchAnswer(
         decodeReplyBytes(new TextDecoder("utf-8", { fatal: true }), bytes),
-        credential,
-        requestId,
+        scope.credential,
+        scope.requestId,
       )
     : undefined;
-  return { answer, responseBytes: bytes.byteLength };
 }
 
 async function performSearch(
@@ -560,7 +555,12 @@ async function performSearch(
   const deadline = AbortSignal.timeout(TIMEOUT_MS);
   const signal =
     request.signal === undefined ? deadline : AbortSignal.any([request.signal, deadline]);
-  let responseBytes = 0;
+  const scope: SearchReplyScope = {
+    signal,
+    requestId,
+    credential: config.apiKey,
+    responseBytes: 0,
+  };
   try {
     const response = await (deps.fetchImpl ?? gatewayFetch)(requestUrl(config), {
       method: "POST",
@@ -578,9 +578,8 @@ async function performSearch(
       logContext: { correlationId: request.runId },
       signal,
     });
-    const reply = await readSearchReply(response, signal, requestId, config.apiKey);
-    responseBytes = reply.responseBytes;
-    const evidence = answerEvidence(reply.answer, responseBytes);
+    const answer = await readSearchReply(response, scope);
+    const evidence = answerEvidence(answer, scope.responseBytes);
     recordWebSearch(deps.activityLog, request.runId, evidence, now() - request.startedAt);
     return evidence.outcome;
   } catch (error) {
@@ -589,7 +588,7 @@ async function performSearch(
     recordWebSearch(
       deps.activityLog,
       request.runId,
-      { outcome, responseBytes, error },
+      { outcome, responseBytes: scope.responseBytes, error },
       now() - request.startedAt,
     );
     return outcome;
