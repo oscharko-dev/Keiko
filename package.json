@@ -374,9 +374,9 @@
     "yauzl": "^3.4.0"
   },
   "optionalDependencies": {
-    "@oscharko-dev/keiko-coding-runtime-darwin-arm64": "1.1.9",
-    "@oscharko-dev/keiko-coding-runtime-darwin-x64": "1.1.9",
-    "@oscharko-dev/keiko-coding-runtime-win32-x64": "1.1.9"
+    "@oscharko-dev/keiko-coding-runtime-darwin-arm64": "1.1.11",
+    "@oscharko-dev/keiko-coding-runtime-darwin-x64": "1.1.11",
+    "@oscharko-dev/keiko-coding-runtime-win32-x64": "1.1.11"
   },
   "bundleDependencies": [
     "@oscharko-dev/keiko-activity-log",
