@@ -526,6 +526,17 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Es zeigt noch einen Lauf; drücke „Neue Aufgabe“, um die Aufgabe in das Eingabefeld zu übernehmen.",
   "codingWorkbench.composer.taskSeedUnread":
     "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Sie kommt in das Eingabefeld, sobald dieses Fenster seinen Coding-Lauf lesen konnte; beim Zurückkehren zu diesem Fenster wird er erneut gelesen.",
+  "codingWorkbench.composer.taskSeedTooLong":
+    "Die Chat-Übergabe überschreitet das Limit für Aufgaben in der Werkbank. Kürze sie oder wähle den Text aus, den du hinzufügen möchtest.",
+  "codingWorkbench.composer.taskSeedWouldOverflow":
+    "Die Chat-Übergabe und dein Entwurf überschreiten zusammen das Aufgabenlimit. Kürze einen der Texte und wähle aus, was du hinzufügen möchtest.",
+  "codingWorkbench.composer.taskSeedReviewReady":
+    "Die Chat-Übergabe wartet. Prüfe den Text und füge ihn deinem Entwurf hinzu, wenn du so weit bist.",
+  "codingWorkbench.composer.taskSeedEdit": "Chat-Übergabe prüfen",
+  "codingWorkbench.composer.taskSeedText": "Text aus dem Chat zum Hinzufügen",
+  "codingWorkbench.composer.taskSeedSpace": "Platz in deinem Aufgabenentwurf: {count} Zeichen.",
+  "codingWorkbench.composer.taskSeedAdd": "Zum Entwurf hinzufügen",
+  "codingWorkbench.composer.taskSeedDismiss": "Chat-Übergabe verwerfen",
   "codingWorkbench.composer.activeRunElsewhere":
     "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",
   "codingWorkbench.composer.workspaceMismatch":

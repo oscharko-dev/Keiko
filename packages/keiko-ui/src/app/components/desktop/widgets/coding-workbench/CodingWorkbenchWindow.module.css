@@ -638,6 +638,28 @@ output.summary {
   overflow-wrap: anywhere;
 }
 
+.cmpTaskSeedOverflow {
+  display: grid;
+  align-items: start;
+  align-self: stretch;
+}
+
+.cmpTaskSeedOverflow details {
+  min-width: 0;
+  width: 100%;
+}
+
+.cmpTaskSeedOverflow textarea {
+  padding-block: var(--space-2);
+  resize: vertical;
+}
+
+.cmpTaskSeedActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .composerDock {
   position: relative;
   z-index: 2;

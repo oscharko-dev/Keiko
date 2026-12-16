@@ -28,6 +28,7 @@ import {
   CODING_SAFE_ACTIVITY_MAX_TURN_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_UTF8_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
@@ -3339,6 +3340,45 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
+  });
+
+  it("lets a person review an over-limit Chat handoff and stage a chosen excerpt without sending", async () => {
+    const user = userEvent.setup();
+    const liveActions = actions();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), handoff: "fresh" });
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ run: { status: "empty", error: null, value: null } }),
+      actions: liveActions,
+    });
+    const text = "x".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1);
+    const onTaskSeedHandled = vi.fn();
+    render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:overflow", text }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+
+    const composer = screen.getByLabelText("Task instructions");
+    fireEvent.change(composer, { target: { value: "Keep my draft" } });
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    expect(composer).toHaveValue("Keep my draft");
+    expect(screen.getByText(/This Chat handoff exceeds the Workbench/u)).toBeInTheDocument();
+
+    await user.click(screen.getByText("Review Chat handoff"));
+    const excerpt = screen.getByRole("textbox", { name: "Text to add from Chat" });
+    const add = screen.getByRole("button", { name: "Add to draft" });
+    expect(excerpt).toHaveValue(text);
+    expect(add).toBeDisabled();
+    expect(await axe(document.body)).toHaveNoViolations();
+    fireEvent.change(excerpt, { target: { value: "Fix the parser" } });
+    await user.click(add);
+
+    expect(onTaskSeedHandled).toHaveBeenCalledOnce();
+    expect(composer).toHaveValue("Keep my draft\n\nFix the parser");
+    await waitFor(() => expect(composer).toHaveFocus());
+    expect(liveActions.start).not.toHaveBeenCalled();
   });
 
   // #4698 review: the slot's run read can settle before the window's saved draft. The handoff waits

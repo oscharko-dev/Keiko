@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook } from "@testing-library/react";
+import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   seededDraft,
   taskSeedGate,
@@ -7,9 +8,14 @@ import {
   type CodingWorkbenchTaskSeed,
   type CodingWorkbenchTaskSeedGate,
   type CodingWorkbenchTaskSeedNotice,
+  type CodingWorkbenchTaskSeedOverflow,
 } from "./codingWorkbenchTaskSeed";
 
 const reported = vi.hoisted(() => vi.fn());
+const diagnostic = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/client-diagnostics", () => ({
+  reportClientDiagnostic: diagnostic,
+}));
 vi.mock("@/lib/coding-workbench-interaction", () => ({
   reportCodingWorkbenchInteraction: reported,
 }));
@@ -17,6 +23,7 @@ vi.mock("@/lib/coding-workbench-interaction", () => ({
 afterEach(() => {
   cleanup();
   reported.mockReset();
+  diagnostic.mockReset();
 });
 
 describe("seededDraft", () => {
@@ -52,6 +59,14 @@ function renderSeed(initial: Props): {
   return { setDraft, onHandled, rerender, waiting: () => result.current };
 }
 
+function pendingHandoff(
+  waiting: () => CodingWorkbenchTaskSeedNotice,
+): CodingWorkbenchTaskSeedOverflow {
+  const notice = waiting();
+  if (typeof notice !== "object" || notice === null) throw new Error("Chat handoff is not pending");
+  return notice;
+}
+
 describe("useCodingWorkbenchTaskSeed", () => {
   it("fills the draft once per handoff and reports it body-free", () => {
     const seed = { id: "seed:1", text: "Fix the parser" };
@@ -76,6 +91,95 @@ describe("useCodingWorkbenchTaskSeed", () => {
       interaction: "task-seeded",
       appended: true,
     });
+  });
+
+  it.each([
+    { length: CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1, draft: "", reason: "seed-too-long" },
+    {
+      length: CODING_WORKBENCH_TASK_INTENT_MAX_CHARS,
+      draft: "Keep my notes",
+      reason: "draft-too-full",
+    },
+  ])(
+    "holds a complete Chat handoff when it would exceed the shared limit: $reason",
+    ({ length, draft, reason }) => {
+      const seed = { id: "seed:overflow", text: "x".repeat(length) };
+      const { setDraft, onHandled, waiting } = renderSeed({ seed, draft });
+
+      expect(setDraft).not.toHaveBeenCalled();
+      expect(onHandled).not.toHaveBeenCalled();
+      expect(waiting()).toMatchObject({ kind: "overflow", reason, text: seed.text });
+      expect(diagnostic).toHaveBeenCalledExactlyOnceWith(
+        "[keiko] Chat handoff held at the Workbench prompt limit.",
+      );
+    },
+  );
+
+  it("accepts a complete handoff when the saved draft and separator fill the exact shared limit", () => {
+    const seed = {
+      id: "seed:at-limit",
+      text: "x".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS - "Hi  \n\n".length),
+    };
+    const { setDraft, onHandled } = renderSeed({ seed, draft: "Hi  " });
+
+    expect(setDraft).toHaveBeenCalledExactlyOnceWith("Hi  \n\n" + seed.text);
+    expect(onHandled).toHaveBeenCalledOnce();
+  });
+
+  it("adds only the chosen text and preserves every byte of the existing draft", () => {
+    const seed = {
+      id: "seed:overflow",
+      text: "x".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1),
+    };
+    const { setDraft, onHandled, waiting } = renderSeed({ seed, draft: "Preserve my draft  " });
+    const first = pendingHandoff(waiting);
+    expect(first.canAdd).toBe(false);
+    expect(first.add()).toBe(false);
+    act(() => first.edit("A selected excerpt "));
+    const edited = pendingHandoff(waiting);
+    expect(edited.canAdd).toBe(true);
+    expect(edited.add()).toBe(true);
+    expect(edited.add()).toBe(false);
+    expect(setDraft).toHaveBeenCalledExactlyOnceWith("Preserve my draft  \n\nA selected excerpt ");
+    expect(onHandled).toHaveBeenCalledOnce();
+  });
+
+  it("holds the complete text for explicit review after shortening the draft", () => {
+    const seed = {
+      id: "seed:overflow",
+      text: "x".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS),
+    };
+    const { setDraft, onHandled, rerender, waiting } = renderSeed({ seed, draft: "Draft" });
+    rerender({ seed, draft: "" });
+
+    expect(setDraft).not.toHaveBeenCalled();
+    expect(onHandled).not.toHaveBeenCalled();
+    expect(waiting()).toMatchObject({ reason: "ready", canAdd: true, text: seed.text });
+    expect(pendingHandoff(waiting).add()).toBe(true);
+    expect(setDraft).toHaveBeenCalledExactlyOnceWith(seed.text);
+  });
+
+  it("allows deliberate dismissal only while the matching handoff owns recovery", () => {
+    const text = "x".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1);
+    const seed = { id: "seed:overflow", text };
+    const { setDraft, onHandled, rerender, waiting } = renderSeed({ seed, draft: "Draft" });
+    const notice = pendingHandoff(waiting);
+    act(() => notice.edit("Chosen text"));
+    const edited = pendingHandoff(waiting);
+    rerender({ seed, draft: "Draft", gate: "held" });
+    expect(edited.add()).toBe(false);
+    expect(edited.dismiss()).toBe(false);
+    rerender({ seed, draft: "Draft", gate: "apply" });
+    expect(pendingHandoff(waiting).text).toBe("Chosen text");
+
+    rerender({ seed: { id: "seed:replacement", text }, draft: "Draft" });
+    expect(edited.add()).toBe(false);
+    expect(edited.dismiss()).toBe(false);
+    act(() => edited.edit("Stale text"));
+    expect(pendingHandoff(waiting).text).toBe(text);
+    expect(pendingHandoff(waiting).dismiss()).toBe(true);
+    expect(setDraft).not.toHaveBeenCalled();
+    expect(onHandled).toHaveBeenCalledOnce();
   });
 
   // A closed window can leave a live run in the slot a new window receives: the handed-over text

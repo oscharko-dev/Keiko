@@ -181,6 +181,7 @@ import {
   seededDraft,
   taskSeedGate,
   type CodingWorkbenchTaskSeedNotice,
+  type CodingWorkbenchTaskSeedOverflow,
   useCodingWorkbenchTaskSeed,
   type CodingWorkbenchTaskSeed,
 } from "./codingWorkbenchTaskSeed";
@@ -1508,7 +1509,11 @@ export function CodingWorkbenchWindow({
     draftIntent,
     setDraftIntent,
     onTaskSeedHandled,
-    taskSeedGate(runtimeState.run.status, history.handoff, draftBaseLoading(draftPersistence)),
+    taskSeedGate(
+      runtimeState.run.status,
+      history.handoff,
+      composerDraftOwned(draftBaseLoading(draftPersistence), runtimeState),
+    ),
   );
   const state = selectedConversationReadiness(
     historyRuntimeState(runtimeState, history),
@@ -2079,13 +2084,100 @@ function TaskBranchMovedNotice({ move }: { readonly move: TaskBranchMove | null 
   );
 }
 
+const TASK_SEED_OVERFLOW_KEYS = {
+  "seed-too-long": "codingWorkbench.composer.taskSeedTooLong",
+  "draft-too-full": "codingWorkbench.composer.taskSeedWouldOverflow",
+  ready: "codingWorkbench.composer.taskSeedReviewReady",
+} as const;
+
+function TaskSeedOverflowNotice({
+  notice,
+  onResolved,
+  locked,
+}: {
+  readonly notice: CodingWorkbenchTaskSeedOverflow;
+  readonly onResolved: () => void;
+  readonly locked: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const id = useId();
+  return (
+    <div className={styles.cmpStreamNotice + " " + styles.cmpTaskSeedOverflow}>
+      <output>{t(TASK_SEED_OVERFLOW_KEYS[notice.reason])}</output>
+      <details className={styles.cmpApprovalDetails}>
+        <summary>
+          {t("codingWorkbench.composer.taskSeedEdit")}
+          <DisclosureChevron />
+        </summary>
+        <label className={styles.fieldLabel} htmlFor={id}>
+          {t("codingWorkbench.composer.taskSeedText")}
+        </label>
+        <textarea
+          id={id}
+          className={styles.setupInput}
+          rows={4}
+          value={notice.text}
+          aria-describedby={id + "-space"}
+          data-shell-chord-bypass=""
+          onChange={(event): void => notice.edit(event.currentTarget.value)}
+        />
+        <p id={id + "-space"}>
+          {t("codingWorkbench.composer.taskSeedSpace", { count: notice.remaining })}
+        </p>
+        <TaskSeedReviewActions notice={notice} onResolved={onResolved} locked={locked} />
+      </details>
+    </div>
+  );
+}
+
+function TaskSeedReviewActions({
+  notice,
+  onResolved,
+  locked,
+}: {
+  readonly notice: CodingWorkbenchTaskSeedOverflow;
+  readonly onResolved: () => void;
+  readonly locked: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <div className={styles.cmpTaskSeedActions}>
+      <button
+        type="button"
+        className={styles.button + " " + styles.buttonPrimary}
+        disabled={locked || !notice.canAdd}
+        onClick={(): void => {
+          if (notice.add()) onResolved();
+        }}
+      >
+        {t("codingWorkbench.composer.taskSeedAdd")}
+      </button>
+      <button
+        type="button"
+        className={styles.button}
+        onClick={(): void => {
+          if (notice.dismiss()) onResolved();
+        }}
+      >
+        {t("codingWorkbench.composer.taskSeedDismiss")}
+      </button>
+    </div>
+  );
+}
+
 function TaskSeedWaitingNotice({
   notice,
+  onResolved,
+  locked,
 }: {
   readonly notice: CodingWorkbenchTaskSeedNotice;
+  readonly onResolved: () => void;
+  readonly locked: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (notice === null) return null;
+  if (typeof notice === "object")
+    return <TaskSeedOverflowNotice notice={notice} onResolved={onResolved} locked={locked} />;
   return (
     <output className={styles.alert}>
       <span aria-hidden="true">!</span>{" "}
@@ -2363,8 +2455,8 @@ function startConfigurationLocked(
 
 // The composer's draft belongs to a pending issue read or send while either runs: the composer is
 // read-only then, and nothing else may write into the text that is being delivered.
-function composerDraftOwned(issuePending: boolean, state: CodingWorkbenchRuntimeState): boolean {
-  return issuePending || state.mutation.status === "pending";
+function composerDraftOwned(otherDraftOwner: boolean, state: CodingWorkbenchRuntimeState): boolean {
+  return otherDraftOwner || state.mutation.status === "pending";
 }
 
 /**
@@ -2641,10 +2733,16 @@ function WorkbenchColumns(
   );
   // #3873: a run restored after a reload keeps its settlement and its captured conversation.
   const timeline = useRestoredRunTimeline(state.events, state.run.value, activity, history.detail);
+  const setupPanel = useRef<HTMLDivElement>(null);
   if (showSetup) {
     return (
-      <div className={styles.emptySession}>
+      <div className={styles.emptySession} ref={setupPanel} tabIndex={-1}>
         <CodingWorkbenchRunAnnouncement state={state} researchGrant={research.grant} />
+        <TaskSeedWaitingNotice
+          notice={taskSeedWaiting}
+          onResolved={(): void => setupPanel.current?.focus()}
+          locked={draftOwned}
+        />
         <CodingWorkbenchSetup
           renderRepositoryControls={(bindPending): ReactNode => (
             <WorkbenchContextControls
@@ -2887,7 +2985,11 @@ function WorkbenchColumns(
           <CodexSubscriptionAuthCard state={state} actions={actions} />
           <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />
           <ActiveRunElsewhereNotice visible={activeRunElsewhere} />
-          <TaskSeedWaitingNotice notice={taskSeedWaiting} />
+          <TaskSeedWaitingNotice
+            notice={taskSeedWaiting}
+            onResolved={(): void => composerHandle.current?.focus()}
+            locked={draftOwned}
+          />
           <TaskBranchMovedNotice move={taskBranchMove} />
           <DeploymentCeilingNotice state={state} />
           <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />

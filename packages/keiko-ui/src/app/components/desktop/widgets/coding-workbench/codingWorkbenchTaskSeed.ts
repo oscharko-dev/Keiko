@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 
 import type { CodingTaskHandoff } from "./useCodingTaskSession";
@@ -12,9 +13,17 @@ export interface CodingWorkbenchTaskSeed {
   readonly text: string;
 }
 
-/** The draft with the handed-over text: the text alone, or after the person's own words. */
+/** The draft with a line reference after the person's own words. */
 export function seededDraft(current: string, seed: string): string {
-  return current.trim().length === 0 ? seed : `${current.trimEnd()}\n\n${seed}`;
+  return current.trim().length === 0 ? seed : current.trimEnd() + "\n\n" + seed;
+}
+
+function taskSeedPrefix(draft: string): string {
+  return draft.length === 0 ? "" : draft + "\n\n";
+}
+
+function taskSeedRoom(draft: string): number {
+  return Math.max(0, CODING_WORKBENCH_TASK_INTENT_MAX_CHARS - taskSeedPrefix(draft).length);
 }
 
 /**
@@ -26,15 +35,111 @@ export function seededDraft(current: string, seed: string): string {
  */
 export type CodingWorkbenchTaskSeedGate = "wait" | "unread" | "held" | "apply";
 
-/** Why a handed-over text still waits, as the window tells the person; `null` when it does not. */
-export type CodingWorkbenchTaskSeedNotice = "held" | "unread" | null;
+type TaskSeedRecoveryReason = "seed-too-long" | "draft-too-full" | "ready";
+
+export interface CodingWorkbenchTaskSeedOverflow {
+  readonly kind: "overflow";
+  readonly reason: TaskSeedRecoveryReason;
+  readonly text: string;
+  readonly remaining: number;
+  readonly canAdd: boolean;
+  readonly edit: (text: string) => void;
+  readonly add: () => boolean;
+  readonly dismiss: () => boolean;
+}
+
+/** Why a handed-over text still waits, including the person's optional edited copy. */
+export type CodingWorkbenchTaskSeedNotice =
+  "held" | "unread" | CodingWorkbenchTaskSeedOverflow | null;
+
+interface TaskSeedOwner {
+  readonly seed: CodingWorkbenchTaskSeed | undefined;
+  readonly draft: string;
+  readonly setDraft: (value: string) => void;
+  readonly onHandled: (() => void) | undefined;
+  readonly gate: CodingWorkbenchTaskSeedGate;
+}
+
+function ownsTaskSeed(owner: TaskSeedOwner, id: string, handled: string | null): boolean {
+  return owner.gate === "apply" && owner.seed?.id === id && handled !== id;
+}
+
+function canAddTaskSeed(text: string, remaining: number): boolean {
+  return text.length <= remaining && text.trim() !== "";
+}
+
+function useTaskSeedActions(
+  latest: RefObject<TaskSeedOwner>,
+  handled: RefObject<string | null>,
+): {
+  readonly add: (id: string, text: string) => boolean;
+  readonly dismiss: (id: string) => boolean;
+} {
+  const add = useCallback(
+    (id: string, text: string): boolean => {
+      const owner = latest.current;
+      if (
+        !ownsTaskSeed(owner, id, handled.current) ||
+        !canAddTaskSeed(text, taskSeedRoom(owner.draft))
+      )
+        return false;
+      handled.current = id;
+      owner.setDraft(taskSeedPrefix(owner.draft).concat(text));
+      reportCodingWorkbenchInteraction({
+        interaction: "task-seeded",
+        appended: owner.draft.length !== 0,
+      });
+      owner.onHandled?.();
+      return true;
+    },
+    [handled, latest],
+  );
+  const dismiss = (id: string): boolean => {
+    const owner = latest.current;
+    if (!ownsTaskSeed(owner, id, handled.current)) return false;
+    handled.current = id;
+    owner.onHandled?.();
+    return true;
+  };
+  return { add, dismiss };
+}
+
+function useFreshTaskSeed(
+  seed: CodingWorkbenchTaskSeed | undefined,
+  gate: CodingWorkbenchTaskSeedGate,
+  remaining: number,
+  state: {
+    readonly handled: RefObject<string | null>;
+    readonly withheld: RefObject<string | null>;
+    readonly add: (id: string, text: string) => boolean;
+  },
+): void {
+  const { handled, withheld, add } = state;
+  useEffect(() => {
+    if (
+      gate !== "apply" ||
+      seed === undefined ||
+      handled.current === seed.id ||
+      withheld.current === seed.id
+    )
+      return;
+    if (seed.text.length > remaining) {
+      withheld.current = seed.id;
+      reportClientDiagnostic("[keiko] Chat handoff held at the Workbench prompt limit.");
+      return;
+    }
+    add(seed.id, seed.text);
+  }, [seed, gate, remaining, add, handled, withheld]);
+}
+
+function overflowReason(length: number, remaining: number): TaskSeedRecoveryReason {
+  if (length <= remaining) return "ready";
+  return length > CODING_WORKBENCH_TASK_INTENT_MAX_CHARS ? "seed-too-long" : "draft-too-full";
+}
 
 /**
- * Puts a handed-over text into the composer once per handoff and tells the window it was taken,
- * but only into a fresh composer: while the slot's run is unknown or shown, the text stays pending
- * and the window says so; it fills the draft once the person leaves that run (New task). It only
- * fills the draft: nothing starts until the person starts the task (human control). Returns
- * why a handed-over text is still waiting, for the window's notice.
+ * Puts a complete handoff into a fresh composer when it fits. Once held for length, the original
+ * stays pending and adding any text takes an explicit choice. The composer remains unsent.
  */
 export function useCodingWorkbenchTaskSeed(
   seed: CodingWorkbenchTaskSeed | undefined,
@@ -44,19 +149,31 @@ export function useCodingWorkbenchTaskSeed(
   gate: CodingWorkbenchTaskSeedGate,
 ): CodingWorkbenchTaskSeedNotice {
   const handled = useRef<string | null>(null);
-  const latest = useRef({ draft, setDraft, onHandled });
-  latest.current = { draft, setDraft, onHandled };
-  useEffect(() => {
-    if (gate !== "apply" || seed === undefined || handled.current === seed.id) return;
-    handled.current = seed.id;
-    const { draft: current, setDraft: set, onHandled: done } = latest.current;
-    const appended = current.trim().length > 0;
-    set(seededDraft(current, seed.text));
-    reportCodingWorkbenchInteraction({ interaction: "task-seeded", appended });
-    done?.();
-  }, [seed, gate]);
+  const withheld = useRef<string | null>(null);
+  const [copy, setCopy] = useState<CodingWorkbenchTaskSeed | null>(null);
+  const latest = useRef({ seed, draft, setDraft, onHandled, gate });
+  latest.current = { seed, draft, setDraft, onHandled, gate };
+  const { add, dismiss } = useTaskSeedActions(latest, handled);
+  const remaining = taskSeedRoom(draft);
+  useFreshTaskSeed(seed, gate, remaining, { handled, withheld, add });
+
   if (seed === undefined || handled.current === seed.id) return null;
-  return gate === "held" || gate === "unread" ? gate : null;
+  if (gate !== "apply") return gate === "held" || gate === "unread" ? gate : null;
+  if (withheld.current !== seed.id && seed.text.length <= remaining) return null;
+  const text = copy?.id === seed.id ? copy.text : seed.text;
+  return {
+    kind: "overflow",
+    reason: overflowReason(seed.text.length, remaining),
+    text,
+    remaining,
+    canAdd: canAddTaskSeed(text, remaining),
+    edit: (edited): void => {
+      if (ownsTaskSeed(latest.current, seed.id, handled.current))
+        setCopy({ id: seed.id, text: edited });
+    },
+    add: (): boolean => add(seed.id, text),
+    dismiss: (): boolean => dismiss(seed.id),
+  };
 }
 
 /**

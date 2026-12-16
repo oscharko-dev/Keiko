@@ -497,6 +497,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "A task from Chat is waiting for this window. This window still shows a run; press New task to put the task into the composer.",
   "codingWorkbench.composer.taskSeedUnread":
     "A task from Chat is waiting for this window. It goes into the composer once this window has read its coding run; returning to this window reads it again.",
+  "codingWorkbench.composer.taskSeedTooLong":
+    "This Chat handoff exceeds the Workbench’s task limit. Shorten it or choose the text to add.",
+  "codingWorkbench.composer.taskSeedWouldOverflow":
+    "The Chat handoff and your draft exceed the Workbench’s task limit together. Shorten either one, then choose what to add.",
+  "codingWorkbench.composer.taskSeedReviewReady":
+    "The Chat handoff is waiting. Review the text and add it to your draft when you’re ready.",
+  "codingWorkbench.composer.taskSeedEdit": "Review Chat handoff",
+  "codingWorkbench.composer.taskSeedText": "Text to add from Chat",
+  "codingWorkbench.composer.taskSeedSpace":
+    "Space available in your task draft: {count} characters.",
+  "codingWorkbench.composer.taskSeedAdd": "Add to draft",
+  "codingWorkbench.composer.taskSeedDismiss": "Dismiss Chat handoff",
   "codingWorkbench.composer.activeRunElsewhere":
     "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",
   "codingWorkbench.composer.workspaceMismatch":
