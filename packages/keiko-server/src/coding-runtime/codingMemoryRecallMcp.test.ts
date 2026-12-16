@@ -104,7 +104,10 @@ describe("MemoriaViva recall in a native Coding run", () => {
 
   it("offers the read-only recall tool and answers a question from the run's memory", async () => {
     const port = projectMemory();
-    const recall = recallFor(port);
+    const sink = createBufferedServerLogSink();
+    const recall = createCodingMemoryRecall(sink);
+    recall.attach(DEPS);
+    recall.useProjectMemory(port);
     const binding = recall.resolve(SCOPES);
     if (binding === undefined) throw new Error("Expected a binding.");
     expect(codingMemoryServerDefinition(binding)).toMatchObject({
@@ -128,6 +131,10 @@ describe("MemoriaViva recall in a native Coding run", () => {
       expect(port.memoriesUsedInRun?.(RUN).memories).toEqual([
         { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "recall" },
       ]);
+      const phases = sink.events
+        .filter(({ op }) => op === "mcp.managed.lifecycle")
+        .map(({ extra }) => extra?.phase);
+      expect(phases).toEqual(["listed", "admitted", "started", "completed"]);
     } finally {
       await recall.close();
     }

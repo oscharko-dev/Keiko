@@ -166,9 +166,12 @@ result. Both use the existing invocation records, budgets, settlement and Activi
 Provider declarations carry canonical descriptors and descriptive read/write hints. A
 read can still require a durable server invocation key; idempotency accounting is not
 a substitute for risk or authority. Write hints require server-key accounting. Neither
-MCP annotations nor provider prose grant permission. Admitted declarations are captured;
-subsequent declarations and actual uncached SDK listings must match. Drift fails closed
-before a handler call. The model receives only compiled catalog projections through the
+MCP annotations nor provider prose grant permission. Admitted declarations are captured and
+verified against an uncached SDK listing. Hosts with live catalogs repeat that SDK check before
+invocation. A Keiko-owned per-run Knowledge or Memory host keeps its verified listing for the
+lifetime of its fixed catalog. All hosts continue checking declarations and handler identity
+before dispatch and around the effect guard. Drift fails closed. The model receives only
+compiled catalog projections through the
 existing gateway bridge. Server composition must dispatch binder → MCP → domain handler;
 MCP does not authorize an invocation or replace the binder's result-envelope validation.
 

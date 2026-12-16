@@ -24,6 +24,7 @@ import { deepFreeze, isDeepFrozen } from "@oscharko-dev/keiko-contracts/runtime/
 
 const INTERNAL_URL = "https://keiko-managed.invalid/mcp";
 const SERVER_INFO = { name: "keiko-managed", version: "1" };
+type ManagedCatalogMode = "live" | "fixed";
 function failure(error: unknown, signal?: AbortSignal): ManagedMcpError {
   if (signal?.aborted) return new ManagedMcpError("aborted");
   return error instanceof ManagedMcpError ? error : new ManagedMcpError("protocol-error");
@@ -77,6 +78,7 @@ class ManagedHost<Context extends ManagedMcpInvocationContext> implements Manage
   public constructor(
     private readonly providers: readonly ManagedMcpProvider<Context>[],
     private readonly log: ManagedMcpLogPort,
+    private readonly catalogMode: ManagedCatalogMode,
   ) {
     const tools = toolsOf(providers);
     const frozen = tools.map((tool) => isDeepFrozen(tool.descriptor));
@@ -365,7 +367,8 @@ class ManagedHost<Context extends ManagedMcpInvocationContext> implements Manage
     timer.unref();
     try {
       const result = await this.#contexts.run(bound, async () => {
-        await this.list(bound.correlationId, bound.invocationId, bound.signal);
+        if (this.catalogMode === "live")
+          await this.list(bound.correlationId, bound.invocationId, bound.signal);
         if (bound.signal.aborted) throw new ManagedMcpError("aborted");
         return this.#client.callTool(
           { name, arguments: argumentsValue },
@@ -399,6 +402,8 @@ class ManagedHost<Context extends ManagedMcpInvocationContext> implements Manage
 export function createManagedMcpHost<Context extends ManagedMcpInvocationContext>(options: {
   readonly providers: readonly ManagedMcpProvider<Context>[];
   readonly log: ManagedMcpLogPort;
+  /** Fixed first-party hosts keep the verified SDK listing. Live declaration checks always run. */
+  readonly catalogMode?: ManagedCatalogMode;
 }): ManagedMcpHost<Context> {
-  return new ManagedHost(options.providers, options.log);
+  return new ManagedHost(options.providers, options.log, options.catalogMode ?? "live");
 }
