@@ -790,7 +790,7 @@ export interface DiscardedAttempts {
   unknownPromptCount?: number;
 }
 
-function addDiscardedUsage(
+export function addDiscardedUsage(
   tally: DiscardedAttempts,
   usage: NormalizedResponse["discardedAttemptUsage"],
 ): void {

@@ -1303,7 +1303,7 @@ describe("OpenAiAdapter.callStream", () => {
   });
 
   it.each([undefined, -1])(
-    "does not retain provider usage with prompt count %s from a rejected streamed tool call",
+    "keeps only measured completion usage with prompt count %s on a rejected streamed tool call",
     async (promptTokens) => {
       const adapter = adapterWith(() =>
         Promise.resolve(
@@ -1335,7 +1335,12 @@ describe("OpenAiAdapter.callStream", () => {
 
       await expect(collectStream(adapter.callStream(REQUEST, CONFIG))).rejects.toMatchObject({
         reason: "unoffered-tool",
-        partialUsage: undefined,
+        partialUsage: {
+          promptTokens: 0,
+          completionTokens: 7,
+          streamedChars: 0,
+          unmeasuredTokens: "prompt",
+        },
       });
     },
   );
@@ -1515,7 +1520,7 @@ describe("OpenAiAdapter.callStream", () => {
 // Idle-stream timeout + mid-stream partial-usage retention
 // ---------------------------------------------------------------------------
 
-function usageLine(prompt: number, completion: number): string {
+function usageLine(prompt: number | undefined, completion: number): string {
   return `data: ${JSON.stringify({
     choices: [],
     usage: { prompt_tokens: prompt, completion_tokens: completion },
@@ -1564,38 +1569,44 @@ describe("OpenAiAdapter.callStream idle-stream timeout", () => {
 });
 
 describe("OpenAiAdapter.callStream mid-stream usage retention", () => {
-  it("attaches the accumulated usage counts to a mid-stream failure", async () => {
-    // Usage chunk and one delta arrive, THEN the socket dies: the thrown error
-    // must carry the counts so cost accounting does not silently lose the turn.
-    // controller.error() inside start() would discard queued chunks, so the
-    // reads are staged through pull(): usage, then a delta, THEN the failure.
-    let step = 0;
-    const failingStream = new ReadableStream<Uint8Array>({
-      pull(controller): void {
-        const enc = new TextEncoder();
-        if (step === 0) controller.enqueue(enc.encode(usageLine(41, 7)));
-        else if (step === 1) controller.enqueue(enc.encode(deltaLine("partial")));
-        else controller.error(new Error("socket reset"));
-        step += 1;
-      },
-    });
-    const adapter = adapterWith(() =>
-      Promise.resolve(new Response(failingStream, { status: 200 })),
-    );
-    let thrown: unknown;
-    try {
-      await collectStream(adapter.callStream(REQUEST, CONFIG));
-    } catch (error) {
-      thrown = error;
-    }
-    expect(thrown).toBeInstanceOf(TransportError);
-    const gatewayError = thrown as GatewayError;
-    expect(gatewayError.partialUsage).toEqual({
-      promptTokens: 41,
-      completionTokens: 7,
-      streamedChars: "partial".length,
-    });
-  });
+  it.each([
+    ["reported", 41, { promptTokens: 41 }],
+    ["unreported", undefined, { promptTokens: 0, unmeasuredTokens: "prompt" }],
+  ] as const)(
+    "keeps usage on a mid-stream failure when prompt tokens are %s",
+    async (_status, prompt, expected) => {
+      // Usage chunk and one delta arrive, THEN the socket dies: the thrown error
+      // must carry the counts so cost accounting does not silently lose the turn.
+      // controller.error() inside start() would discard queued chunks, so the
+      // reads are staged through pull(): usage, then a delta, THEN the failure.
+      let step = 0;
+      const failingStream = new ReadableStream<Uint8Array>({
+        pull(controller): void {
+          const enc = new TextEncoder();
+          if (step === 0) controller.enqueue(enc.encode(usageLine(prompt, 7)));
+          else if (step === 1) controller.enqueue(enc.encode(deltaLine("partial")));
+          else controller.error(new Error("socket reset"));
+          step += 1;
+        },
+      });
+      const adapter = adapterWith(() =>
+        Promise.resolve(new Response(failingStream, { status: 200 })),
+      );
+      let thrown: unknown;
+      try {
+        await collectStream(adapter.callStream(REQUEST, CONFIG));
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(TransportError);
+      const gatewayError = thrown as GatewayError;
+      expect(gatewayError.partialUsage).toEqual({
+        ...expected,
+        completionTokens: 7,
+        streamedChars: "partial".length,
+      });
+    },
+  );
 });
 
 describe("streamed redaction agrees with completed code and secret protection", () => {

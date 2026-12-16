@@ -1,6 +1,7 @@
 import { requiresReasoningContinuation } from "./coding-reasoning-continuation.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import {
+  addDiscardedUsage,
   foldDiscardedAttempt,
   LiveTextHold,
   TEXTUAL_TOOL_CALL_MAX_RETRIES,
@@ -23,6 +24,7 @@ import {
   CancelledError,
   CircuitOpenError,
   ContextOverflowError,
+  takeDiscardedGatewayUsage,
   CallerAttemptAdmissionError,
   GatewayError,
   MalformedToolCallError,
@@ -4334,6 +4336,7 @@ function settleFailedGatewayChat(
   bufferedStream: BufferedOpenAiStreamSession | undefined,
 ): RouteResult | typeof STREAMING {
   const cancelled = cancellation.signal.aborted;
+  addDiscardedUsage(delivery.textualRecovery.discarded, takeDiscardedGatewayUsage(error));
   recordGatewayOutcome(
     ctx,
     deps,
@@ -4653,9 +4656,25 @@ async function streamGatewayChat(
       error,
     });
     emitGatewayFailureDiagnostic(ctx, deps, error, runId, turnFailureRecorded);
-    settlePromptTokenReservation(deps, promptTokenReservation);
+    addDiscardedUsage(dispatch.textualRecovery.discarded, takeDiscardedGatewayUsage(error));
+    settleReservationAfterFailure(
+      ctx,
+      deps,
+      runId,
+      promptTokenReservation,
+      dispatch.textualRecovery,
+    );
     return runtimeRetry === "refused" ? providerRejectionError(error) : unavailableError();
   }
+  return await runGatewayStream(ctx, dispatch, iterator);
+}
+
+async function runGatewayStream(
+  ctx: RouteContext,
+  dispatch: GatewayChatDispatchContext,
+  iterator: AsyncIterator<GatewayStreamChunk>,
+): Promise<typeof STREAMING> {
+  const { deps, runId, promptTokenReservation } = dispatch;
   const session = createGatewayStreamSession(ctx, dispatch, iterator);
   try {
     if (beginGatewayStream(session)) {
@@ -4697,6 +4716,7 @@ async function pumpGatewayStreamWithCancellation(
   try {
     await pumpGatewayStream(session);
   } catch (error) {
+    addDiscardedUsage(session.recovery.state.discarded, takeDiscardedGatewayUsage(error));
     // A flush that found the response gone already settled the turn as cancelled.
     if (!(await flushPrefaceBeforeFailure(session))) return;
     const failureCode = gatewayStreamFailureCode(error);

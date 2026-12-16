@@ -33,7 +33,10 @@ import {
   type ToolNameResolution,
   type CatalogSchemaMismatch,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { MalformedToolCallError } from "@oscharko-dev/keiko-security/errors/gateway";
+import {
+  MalformedToolCallError,
+  type PartialStreamUsage,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   statedExpectations,
@@ -47,9 +50,8 @@ import type {
   NormalizedResponse,
   NormalizedToolCall,
   ToolDefinition,
-  UsageMetadata,
 } from "./types.js";
-import { isUsableToolCallId, partialUsageFromAnswer } from "./normalize.js";
+import { isUsableToolCallId } from "./normalize.js";
 import { logCorrelationId, resolveLogSink, type ModelGatewayLogSink } from "./observability.js";
 
 const TOOL_CATALOG_REJECTED_OPERATION = defineActivityLogOperation({
@@ -312,9 +314,9 @@ function isExactContentTool(
 }
 
 /** Retains counts the provider reported before its semantically invalid tool call was rejected. */
-export function retainMeasuredCatalogFailureUsage(error: unknown, usage: UsageMetadata): void {
+export function retainMeasuredCatalogFailureUsage(error: unknown, usage: PartialStreamUsage): void {
   if (!(error instanceof GatewayToolCatalogError) || error.partialUsage !== undefined) return;
-  error.partialUsage = partialUsageFromAnswer(usage);
+  error.partialUsage = usage;
 }
 function requireBridge(value: boolean, reason: ToolResultReason<"invalid">): asserts value {
   if (!value) throw new GatewayToolCatalogError(reason);

@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { OpenAiAdapter } from "./openai-adapter.js";
 import { GatewayToolCatalogError } from "./toolCatalogBridge.js";
 import { assumedChatCapability } from "./capabilities.js";
-import { Gateway } from "./gateway.js";
+import { Gateway, type GatewaySpendReservation } from "./gateway.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import type { GatewayRequest, GatewayStreamChunk, ModelProviderConfig } from "./types.js";
 
@@ -231,12 +231,22 @@ describe.each([
   ["streamed", true],
 ] as const)("discarded %s catalog repair usage", (_path, streamed) => {
   it.each([
-    ["cache-exclusive", 100, 900, { promptTokens: 1_000 }],
-    ["ambiguous", 200, 60, { promptTokens: 0, unknownPromptCount: 1 }],
+    [
+      "cache-exclusive",
+      { prompt_tokens: 100, cache_read_input_tokens: 900 },
+      { promptTokens: 1_000 },
+    ],
+    [
+      "ambiguous",
+      { prompt_tokens: 200, cache_read_input_tokens: 60 },
+      { promptTokens: 0, unknownPromptCount: 1 },
+    ],
+    ["unreported", { cache_read_input_tokens: 900 }, { promptTokens: 0, unknownPromptCount: 1 }],
   ] as const)(
     "keeps %s provider prompt evidence on a real rejection",
-    async (_layout, prompt, cached, expected) => {
+    async (_layout, reportedPrompt, expected) => {
       const bodies: string[] = [];
+      const spendSettled = vi.fn();
       const gateway = new Gateway(
         {
           providers: [PROVIDER],
@@ -246,6 +256,7 @@ describe.each([
         {
           clock: { now: (): number => NOW, sleep: (): Promise<void> => Promise.resolve() },
           random: (): number => 0,
+          spendBudget: { reserve: (): GatewaySpendReservation => ({ settle: spendSettled }) },
           fetchImpl: (_url, init): Promise<Response> => {
             if (typeof init?.body !== "string")
               throw new TypeError("Expected a JSON request body.");
@@ -255,9 +266,8 @@ describe.each([
                 ? catalogAttempt(
                     streamed,
                     {
-                      prompt_tokens: prompt,
+                      ...reportedPrompt,
                       completion_tokens: 7,
-                      cache_read_input_tokens: cached,
                     },
                     "many",
                   )
@@ -276,6 +286,13 @@ describe.each([
       expect(bodies[1]).toContain("Retry tool call native-fixture");
       expect(result?.toolCalls).toMatchObject([{ id: "native-fixture" }]);
       expect(result?.usage).toMatchObject({ promptTokens: 160, completionTokens: 12 });
+      expect(spendSettled).toHaveBeenCalledTimes(2);
+      // A failed transport with partial usage retains that attempt’s spend reservation.
+      expect(spendSettled).toHaveBeenNthCalledWith(1, undefined);
+      expect(spendSettled).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ promptTokens: 160, completionTokens: 12 }),
+      );
       expect(result?.discardedAttemptUsage).toEqual({
         attemptCount: 1,
         completionTokens: 7,

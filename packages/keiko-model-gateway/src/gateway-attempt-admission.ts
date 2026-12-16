@@ -1,6 +1,7 @@
 import {
   ContextOverflowError,
   CallerAttemptAdmissionError,
+  completePartialStreamUsage,
   GatewayError,
   ProviderError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
@@ -75,7 +76,9 @@ function failedCallerOutputState(failure: unknown): "observed" | "none" | "unkno
 function failedCallerAttemptUsage(
   failure: unknown,
 ): Pick<UsageMetadata, "promptTokens" | "completionTokens"> | undefined {
-  return failure instanceof GatewayError ? failure.partialUsage : undefined;
+  return failure instanceof GatewayError
+    ? completePartialStreamUsage(failure.partialUsage)
+    : undefined;
 }
 
 export function onceCallerReservation(

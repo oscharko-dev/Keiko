@@ -36,6 +36,7 @@ import {
   TimeoutError,
   TransportError,
   type GatewayEgressErrorCode,
+  type PartialStreamUsage,
   type ProviderReportedUsage,
 } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
@@ -70,6 +71,8 @@ import {
   partialUsageFromAnswer,
   reasoningOfChatPayload,
   reasoningText,
+  reportedCount,
+  reportedPartialTokenUsage,
   textFromContent,
 } from "./normalize.js";
 import { redact, redactContent, redactSecretLiterals } from "@oscharko-dev/keiko-security";
@@ -891,10 +894,6 @@ function finishReasonFromChunk(chunk: unknown): FinishReason | undefined {
   return normalizedFinishReason(raw);
 }
 
-function reportedCount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-}
-
 // O-11: the counts the provider itself reported in a usage record, only when it reported them. A
 // missing or malformed count stays absent: it is never read as zero.
 function providerReportedUsageOf(usage: unknown): ProviderReportedUsage | undefined {
@@ -1287,25 +1286,18 @@ function requiresReasoningState(request: GatewayCallRequest, config: ModelProvid
   );
 }
 
-function providerReportedUsage(payload: unknown): boolean {
-  if (!isRecord(payload) || !isRecord(payload.usage)) return false;
-  return [payload.usage.prompt_tokens, payload.usage.completion_tokens].every(
-    (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
-  );
-}
-
 function bindCatalogResponse(
   response: NormalizedResponse,
   secrets: readonly string[],
   catalog: GatewayToolCatalogBridge,
   options: {
-    readonly usageReported: boolean;
+    readonly reportedUsage: PartialStreamUsage | undefined;
     readonly policy: ContentRedactionPolicy;
     readonly requiredReasoning: boolean;
   },
   onToolArgumentsRedacted: (redactedStringCount: number, toolCallCount: number) => void,
 ): NormalizedResponse {
-  const { usageReported, policy } = options;
+  const { reportedUsage, policy } = options;
   try {
     catalog.assertNativeTransport(response);
     const redacted = redactResponse(
@@ -1320,7 +1312,7 @@ function bindCatalogResponse(
     }
     return bindNormalizedToolCalls(redacted.response, catalog.bindCalls);
   } catch (error) {
-    if (usageReported) retainMeasuredCatalogFailureUsage(error, response.usage);
+    if (reportedUsage !== undefined) retainMeasuredCatalogFailureUsage(error, reportedUsage);
     throw error;
   }
 }
@@ -1329,27 +1321,31 @@ function assertUsableAssistantResponse(
   response: NormalizedResponse,
   modelId: string,
   secrets: readonly string[],
+  reportedUsage: PartialStreamUsage | undefined,
 ): void {
   if (response.content.trim().length > 0 || response.toolCalls.length > 0) {
     return;
   }
   // The budget ran out before any content: a reasoning model spent it on reasoning (#3591).
   if (response.finishReason === "length") {
-    throw withAnswerUsage(new ProviderOutputExhaustedError(modelId, secrets), response);
+    throw withAnswerUsage(
+      new ProviderOutputExhaustedError(modelId, secrets),
+      reportedUsage ?? partialUsageFromAnswer(response.usage),
+    );
   }
   // The answer completed with nothing usable in it: the model's result, not a broken stream (#3610).
   // Whether reasoning preceded it decides if the gateway steers a repair for it (#3873, F23).
   throw withAnswerUsage(
     new ProviderEmptyAnswerError(modelId, secrets, carriedReasoning(response)),
-    response,
+    reportedUsage ?? partialUsageFromAnswer(response.usage),
   );
 }
 
 // The provider answered, and its usage is known: it rides on the error like a failed stream's
 // partial usage, so a call that discards this answer for a steered repair can still count what the
 // provider processed (#3873 review). Counts only.
-function withAnswerUsage<E extends GatewayError>(error: E, response: NormalizedResponse): E {
-  error.partialUsage = partialUsageFromAnswer(response.usage);
+function withAnswerUsage<E extends GatewayError>(error: E, usage: PartialStreamUsage): E {
+  error.partialUsage = usage;
   return error;
 }
 
@@ -2320,6 +2316,10 @@ export class OpenAiAdapter implements ProviderAdapter {
     catalog: GatewayToolCatalogBridge,
     start: number,
   ): NormalizedResponse {
+    const reportedUsage = reportedPartialTokenUsage(
+      isRecord(payload) ? payload.usage : undefined,
+      0,
+    );
     const normalized = normalizeChatResponse(
       payload,
       config.modelId,
@@ -2331,13 +2331,13 @@ export class OpenAiAdapter implements ProviderAdapter {
       request.responseFormat?.type === "json_schema",
       secrets,
     );
-    assertUsableAssistantResponse(normalized, config.modelId, secrets);
+    assertUsableAssistantResponse(normalized, config.modelId, secrets, reportedUsage);
     return bindCatalogResponse(
       normalized,
       secrets,
       catalog,
       {
-        usageReported: providerReportedUsage(payload),
+        reportedUsage,
         policy: contentPolicy(request),
         requiredReasoning: requiresReasoningState(request, config),
       },
@@ -2406,7 +2406,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     acc: Pick<StreamAccumulator, "content" | "usage">,
   ): Error {
     if (mapped instanceof GatewayError && mapped.partialUsage === undefined) {
-      mapped.partialUsage = {
+      mapped.partialUsage = reportedPartialTokenUsage(acc.usage, acc.content.length) ?? {
         ...normalizedTokenUsage(acc.usage),
         streamedChars: acc.content.length,
       };

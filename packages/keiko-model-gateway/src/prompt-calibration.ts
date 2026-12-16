@@ -1,3 +1,4 @@
+import type { PartialStreamUsage } from "@oscharko-dev/keiko-security/errors/gateway";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { GatewayPromptTokenInput } from "./prompt-token-accounting.js";
 import type { ModelProviderConfig, UsageMetadata } from "./types.js";
@@ -95,9 +96,13 @@ export function calibrationLayout(usage: PromptUsage): "known" | "ambiguous" {
   return usage.promptCacheLayoutAmbiguous === true ? "ambiguous" : "known";
 }
 
-/** The measured size of a discarded prompt, absent when the provider's cache layout is ambiguous. */
-export function discardedPromptTokenCount(usage: PromptUsage): number | undefined {
-  return calibrationLayout(usage) === "known" ? calibrationPromptTokens(usage) : undefined;
+/** The measured size of a discarded prompt, absent if unreported or cache layout is ambiguous. */
+export function discardedPromptTokenCount(
+  usage: PromptUsage & Pick<PartialStreamUsage, "unmeasuredTokens">,
+): number | undefined {
+  return usage.unmeasuredTokens !== "prompt" && calibrationLayout(usage) === "known"
+    ? calibrationPromptTokens(usage)
+    : undefined;
 }
 
 export type PromptCalibrationInput = Pick<GatewayPromptTokenInput, "messages" | "tools">;

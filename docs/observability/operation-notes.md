@@ -2021,9 +2021,10 @@ is final for the coding runtime (`runtimeRetry=refused`). The provider usage of 
 discarded (a repair's first answer, a rejected tool call) remains in the run's cumulative usage
 roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it
 (`discardedAttemptCount`, `discardedPromptTokens`, `discardedCompletionTokens`). Discarded attempts
-use the normalized cache-inclusive total where available. Ambiguous prompt
-reports contribute to `discardedUnknownPromptCount` and leave the known prompt subtotal intact.
-`promptSource` describes how the final attempt was counted. A turn whose model wrote its tool call as text
+use the normalized cache-inclusive total where available. Ambiguous or omitted prompt counts
+contribute to `discardedUnknownPromptCount`, alongside measured completion counts. Measured
+discarded usage settles even when the corrective request fails. `promptSource` describes how the
+final attempt was counted. A turn whose model wrote its tool call as text
 (finish `stop`, no native call, markup naming an advertised tool) is re-requested by the gateway at
 most twice with one fixed hint (ADR-0137, live defect M-1). A live correction can preserve an
 already-sent leading code sample when the textual call remains held after its closing line. The

@@ -13691,11 +13691,12 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
   function recoveryDeps(
     chat: (request: GatewayRequest) => Promise<NormalizedResponse>,
     stream: (request: GatewayRequest) => AsyncIterable<GatewayStreamChunk>,
+    readiness = createOpenCodeGatewayReadinessRegistry("native"),
   ): UiHandlerDeps {
     const base = runtimeGatewayDeps(
       () => ({ ok: true, binding: { runId: "run-textual-recovery" } }),
       () => chat,
-      createOpenCodeGatewayReadinessRegistry("native"),
+      readiness,
       () => stream,
     );
     return {
@@ -13788,6 +13789,115 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     expect(result).toBe(STREAMING);
     return { body: response.body(), seq, sink };
   }
+
+  function rejectedDiscoverCall(streamed: boolean): Response {
+    const message = {
+      content: "",
+      tool_calls: [
+        {
+          index: 0,
+          id: "discarded-fixture",
+          type: "function",
+          function: {
+            name: "keiko_workspace_discover",
+            arguments: JSON.stringify({
+              mode: "keywords",
+              directory: "",
+              query: "fixture",
+              maxResults: "many",
+            }),
+          },
+        },
+      ],
+    };
+    const usage = { prompt_tokens: 100, cache_read_input_tokens: 900, completion_tokens: 7 };
+    if (!streamed) {
+      return Response.json({ choices: [{ message, finish_reason: "tool_calls" }], usage });
+    }
+    const chunks = [
+      { choices: [{ delta: message, finish_reason: "tool_calls" }] },
+      { choices: [], usage },
+    ];
+    return new Response(
+      chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }
+
+  it.each([
+    ["buffered", false],
+    ["live", true],
+  ] as const)(
+    "settles discarded provider usage once when a %s gateway correction fails",
+    async (_path, stream) => {
+      const sink = captureServerLog("info");
+      const calls: string[] = [];
+      const gateway = new Gateway(
+        configValue(provider({ maxRetries: 1 }), capability({ streaming: stream })),
+        {
+          clock: { now: Date.now, sleep: (): Promise<void> => Promise.resolve() },
+          fetchImpl: (_url, init): Promise<Response> => {
+            if (typeof init?.body !== "string")
+              throw new TypeError("Expected a JSON request body.");
+            calls.push(init.body);
+            return Promise.resolve(
+              calls.length === 1
+                ? rejectedDiscoverCall(stream)
+                : new Response("synthetic-provider-terminal", { status: 400 }),
+            );
+          },
+        },
+      );
+      const response = mockResponse({ captureBody: true });
+      settlements.mockClear();
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        {
+          ...authenticatedContext({
+            model: "coding",
+            stream,
+            messages: TASK_MESSAGES,
+            tools: modelVisibleTools(),
+          }),
+          res: response.res,
+        },
+        recoveryDeps(
+          (request) => gateway.chat(request),
+          (request) => gateway.chatStream(request),
+          createOpenCodeGatewayReadinessRegistry(),
+        ),
+      );
+
+      expect(calls.map((body) => body.includes('"stream":true'))).toEqual([stream, stream]);
+      expect(calls[1]).toContain("Retry tool call discarded-fixture");
+      if (stream) {
+        expect(result).toBe(STREAMING);
+        expect(response.body()).toContain("The model provider rejected this turn.");
+      } else {
+        expect(result).toMatchObject({ status: 400 });
+      }
+      expect(settlements).toHaveBeenCalledTimes(1);
+      const [, reserved, settled] = settlements.mock.calls[0] as unknown as [
+        string,
+        number,
+        number,
+      ];
+      expect(settled).toBe(reserved + 1_000);
+      expect(
+        sink.events.filter((event) => event.op === "coding-sidecar.gateway.usage-settled"),
+      ).toMatchObject([
+        {
+          extra: {
+            completionTokens: 0,
+            promptSource: "reserved-estimate",
+            discardedAttemptCount: 1,
+            discardedPromptTokens: 1_000,
+            discardedCompletionTokens: 7,
+          },
+        },
+      ]);
+      expect(JSON.stringify(sink.events)).not.toContain("synthetic-provider-terminal");
+    },
+  );
 
   const bodyText = (result: RouteResult | typeof STREAMING): string =>
     JSON.stringify((result as { readonly body?: unknown }).body);

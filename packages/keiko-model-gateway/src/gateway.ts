@@ -29,10 +29,12 @@ import {
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   ContextOverflowError,
+  completePartialStreamUsage,
   GatewayError,
   ProviderEmptyAnswerError,
   ProviderError,
   ProviderOutputExhaustedError,
+  retainDiscardedGatewayUsage,
   TransportError,
   UnknownModelError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
@@ -378,10 +380,10 @@ function measuredCatalogFailureUsage(
   capability: ModelCapability,
   correlationId: string,
 ): UsageMetadata | undefined {
-  if (!(error instanceof GatewayToolCatalogError) || error.partialUsage === undefined) {
-    return undefined;
-  }
-  const { promptTokens, completionTokens } = error.partialUsage;
+  if (!(error instanceof GatewayToolCatalogError)) return undefined;
+  const usage = completePartialStreamUsage(error.partialUsage);
+  if (usage === undefined) return undefined;
+  const { promptTokens, completionTokens } = usage;
   if (
     !Number.isSafeInteger(promptTokens) ||
     promptTokens < 0 ||
@@ -1909,7 +1911,7 @@ export class Gateway {
   // A failed buffered call settles its evidence and returns the error the caller should see: after a
   // reasoning-restore retry, a second rejection is the ORIGINAL one (#4351).
   private settleBufferedFailure(
-    state: OutputRepairState,
+    state: BufferedChatAttempt["state"],
     ids: CallIds,
     route: RoutedCall,
     durationMs: number,
@@ -1919,6 +1921,7 @@ export class Gateway {
     this.endTurnUnless(request, route.provider);
     const surfaced = surfacedFailure(state, error);
     attachOutputRepair(surfaced, state);
+    retainDiscardedGatewayUsage(surfaced, state.discarded);
     this.settleFailedCall(ids, route, durationMs, surfaced);
     return surfaced;
   }
@@ -2169,6 +2172,7 @@ export class Gateway {
       this.endTurnUnless(state.prepared, route.provider);
       const surfaced = surfacedFailure(state.outputRepair, error);
       attachOutputRepair(surfaced, state.outputRepair);
+      retainDiscardedGatewayUsage(surfaced, state.attempts.discarded);
       this.failStream(ids, route, chunkCount, elapsed(), surfaced);
     } finally {
       admission.settle("non-provider-fault");

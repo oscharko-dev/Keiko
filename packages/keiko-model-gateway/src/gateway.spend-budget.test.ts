@@ -159,13 +159,13 @@ describe("Gateway attempt spend admission", () => {
       .mockReturnValueOnce({ settle: finalSettle });
     const firstMalformed = new GatewayToolCatalogError("invalid-arguments", undefined, true);
     retainMeasuredCatalogFailureUsage(firstMalformed, {
-      ...response.usage,
+      streamedChars: 0,
       promptTokens: 41,
       completionTokens: 7,
     });
     const secondMalformed = new GatewayToolCatalogError("invalid-arguments", undefined, true);
     retainMeasuredCatalogFailureUsage(secondMalformed, {
-      ...response.usage,
+      streamedChars: 0,
       promptTokens: 43,
       completionTokens: 9,
     });

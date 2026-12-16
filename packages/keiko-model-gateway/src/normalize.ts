@@ -111,6 +111,30 @@ export function partialUsageFromAnswer(usage: UsageMetadata): PartialStreamUsage
   };
 }
 
+/** Extracts observed token fields before normalization can supply a numeric default. */
+export function reportedPartialTokenUsage(
+  usage: unknown,
+  streamedChars: number,
+): PartialStreamUsage | undefined {
+  if (!isRecord(usage)) return undefined;
+  const promptTokens = reportedCount(usage.prompt_tokens);
+  const completionTokens = reportedCount(usage.completion_tokens);
+  if (promptTokens === undefined) {
+    if (completionTokens === undefined) return undefined;
+    return { promptTokens: 0, completionTokens, streamedChars, unmeasuredTokens: "prompt" };
+  }
+  return {
+    ...normalizedTokenUsage(usage),
+    completionTokens: completionTokens ?? 0,
+    streamedChars,
+    ...(completionTokens === undefined ? { unmeasuredTokens: "completion" } : {}),
+  };
+}
+
+export function reportedCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 function buildUsage(payload: Record<string, unknown>, seed: UsageSeed): UsageMetadata {
   const usage = isRecord(payload.usage) ? payload.usage : {};
   const reasoningTokens = reportedReasoningTokens(usage);
@@ -217,14 +241,14 @@ function parseToolCallsOrExhaustion(
   finishReason: FinishReason,
   modelId: string,
   secrets: readonly string[],
-  usage: UsageMetadata,
+  partialUsage: () => PartialStreamUsage,
 ): readonly NormalizedToolCall[] {
   try {
     return parseToolCalls(message);
   } catch (error) {
     if (finishReason !== "length" || !(error instanceof MalformedToolCallError)) throw error;
     const exhausted = new ProviderOutputExhaustedError(modelId, secrets);
-    exhausted.partialUsage = partialUsageFromAnswer(usage);
+    exhausted.partialUsage = partialUsage();
     throw exhausted;
   }
 }
@@ -326,7 +350,13 @@ export function normalizeChatResponse(
   const unreported =
     reportedFinish === undefined ? ({ finishReasonUnreported: true } as const) : {};
   assertNotRefusal(message, finishReason);
-  const toolCalls = parseToolCallsOrExhaustion(message, finishReason, modelId, secrets, usage);
+  const toolCalls = parseToolCallsOrExhaustion(
+    message,
+    finishReason,
+    modelId,
+    secrets,
+    () => reportedPartialTokenUsage(payload.usage, 0) ?? partialUsageFromAnswer(usage),
+  );
   const content = textFromContent(message.content);
   const structuredOutput =
     expectStructured && content.length > 0 ? parseStructuredOutput(content) : null;

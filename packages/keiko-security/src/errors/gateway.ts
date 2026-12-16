@@ -5,6 +5,7 @@
 import type {
   GatewayEmptyAnswerEvidence,
   GatewayOutputRepairOutcome,
+  NormalizedResponse,
   UsageMetadata,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { RedactingError } from "./base.js";
@@ -50,6 +51,31 @@ export interface PartialStreamUsage extends Pick<
   "promptTokens" | "completionTokens" | "totalPromptTokens" | "promptCacheLayoutAmbiguous"
 > {
   readonly streamedChars: number;
+  /** A missing provider field uses zero in its numeric slot for existing consumers. */
+  readonly unmeasuredTokens?: "prompt" | "completion";
+}
+
+/** Spend settlement needs a complete report from the individual provider attempt. */
+export function completePartialStreamUsage(
+  usage: PartialStreamUsage | undefined,
+): PartialStreamUsage | undefined {
+  return usage?.unmeasuredTokens === undefined ? usage : undefined;
+}
+
+type DiscardedAttemptUsage = NonNullable<NormalizedResponse["discardedAttemptUsage"]>;
+const discardedUsageByError = new WeakMap<Error, DiscardedAttemptUsage>();
+
+/** Failure evidence travels with the original error without adding fields to diagnostics. */
+export function retainDiscardedGatewayUsage(error: unknown, usage: DiscardedAttemptUsage): void {
+  if (error instanceof Error && usage.attemptCount > 0)
+    discardedUsageByError.set(error, { ...usage });
+}
+
+export function takeDiscardedGatewayUsage(error: unknown): DiscardedAttemptUsage | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const usage = discardedUsageByError.get(error);
+  discardedUsageByError.delete(error);
+  return usage;
 }
 
 // The counts the PROVIDER's own usage record reported for the call that failed (O-11): present only
