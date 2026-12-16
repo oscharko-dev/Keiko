@@ -1942,10 +1942,11 @@ const LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN =
 
 function readPublisherOidcJson(url, bearer) {
   const maxBytes = 64 * 1024;
-  const config =
-    bearer === undefined
-      ? `url = ${JSON.stringify(url)}\n`
-      : `url = ${JSON.stringify(url)}\nheader = ${JSON.stringify(`Authorization: Bearer ${bearer}`)}\n`;
+  let config = `url = ${JSON.stringify(url)}\n`;
+  if (bearer !== undefined) {
+    const authorization = `Authorization: Bearer ${bearer}`;
+    config += `header = ${JSON.stringify(authorization)}\n`;
+  }
   const env = networkEnvironment();
   Reflect.deleteProperty(env, "ACTIONS_ID_TOKEN_REQUEST_TOKEN");
   const result = commandResult(

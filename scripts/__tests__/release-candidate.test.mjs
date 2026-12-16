@@ -472,7 +472,7 @@ describe("applyReleaseCandidatePlan", () => {
   });
 
   it.each(["skip", "keep"])("writes no tag for %s", (action) => {
-    expect(apply(action)).toMatchObject({ result: false, writes: [], calls: [] });
+    expect(apply(action)).toMatchObject({ result: "not-written", writes: [], calls: [] });
   });
 
   it("fails a create plan paired with an existing tag object", () => {

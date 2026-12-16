@@ -23,6 +23,7 @@ const UPDATE_PUBLICATION_REFS = `mutation NpmPublicationRefs($input: UpdateRefsI
 // request that is still running holds its tag the same way.
 const OPEN_RUN_STATUSES = new Set(["requested", "waiting", "pending", "queued", "in_progress"]);
 const WRITING_ACTIONS = new Set(["create", "move"]);
+const NO_TAG_WRITE = "not-written";
 export const PORTABLE_BUILD_OWNERS = Object.freeze({
   DEV_REHEARSAL: "dev-rehearsal",
   NONE: "none",
@@ -458,7 +459,7 @@ export function applyReleaseCandidatePlan({
   reservation,
   tagRefOid,
 }) {
-  if (!WRITING_ACTIONS.has(plan.action)) return false;
+  if (!WRITING_ACTIONS.has(plan.action)) return NO_TAG_WRITE;
   if ((plan.action === "move") !== (tagRefOid !== undefined)) {
     fail(`the ${plan.tag} write is missing its exact previous ref state.`);
   }
@@ -538,7 +539,7 @@ export function runReleaseCandidate({
     runGh,
     runNpm,
   };
-  let result = { plan: planReleaseCandidate(planInputs), outcome: false };
+  let result = { plan: planReleaseCandidate(planInputs), outcome: NO_TAG_WRITE };
   if (mode !== "--plan" && WRITING_ACTIONS.has(result.plan.action)) {
     requireTagToken(env);
     result = refreshAndWriteReleaseCandidate(planInputs, result.plan.tag, runGhWithTagToken);
@@ -560,13 +561,13 @@ function writtenState(outcome, plan) {
 
 function reportLine({ candidateSha, outcome, plan, request }) {
   if (request) {
-    const tagState = outcome === false ? plan.reason : writtenState(outcome, plan);
+    const tagState = outcome === NO_TAG_WRITE ? plan.reason : writtenState(outcome, plan);
     return (
       `Release ${plan.tag} requested for ${candidateSha}: ${tagState}. The publish starts by ` +
       "itself once the tag build and every release-required check are green."
     );
   }
-  return outcome === false
+  return outcome === NO_TAG_WRITE
     ? `Release candidate ${candidateSha}: ${plan.action}, ${plan.reason}.`
     : `Release candidate ${candidateSha}: ${writtenState(outcome, plan)}, ${plan.reason}.`;
 }
