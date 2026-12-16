@@ -318,6 +318,7 @@ jobs:
           path: ${{ runner.temp }}/keiko-npm-product
           merge-multiple: true
       - name: Install and admit the npm runtime from the reviewed registry artifact
+        id: native-admission
         shell: pwsh
         env:
           RUNTIME_TARGET: ${{ matrix.target }}
@@ -332,6 +333,14 @@ jobs:
             node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-target $env:RUNTIME_TARGET $receipt
           }
           exit $LASTEXITCODE
+      - name: Retain the closed npm runtime failure evidence
+        if: ${{ failure() && steps.native-admission.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ format('npm-runtime-failure-{0}-{1}', github.run_attempt, matrix.target) }}
+          path: ${{ runner.temp }}/npm-runtime-failure.json
+          if-no-files-found: warn
+          retention-days: 7
       - name: Retain the identity and admission evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

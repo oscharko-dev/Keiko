@@ -54,6 +54,7 @@ import {
   linkedFailureEvidence,
   npmRuntimeCandidateIdentity,
   npmRuntimeInstalledPath,
+  withNpmRuntimeFailureEvidence,
 } from "../lib/customer-shape-evidence.mjs";
 import { CODING_RUNTIME_RELEASES_FILE } from "../lib/coding-runtime-releases.mjs";
 import { sha256 } from "../lib/digest.mjs";
@@ -842,8 +843,8 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-async function admitNpmRuntime(port, pairingSecret, repository, runtime) {
-  const deadline = Date.now() + TURN_TIMEOUT_MS;
+async function prepareNpmRuntimeSession(port, pairingSecret, runtime, progress, deadline) {
+  progress.stage = "app-session";
   const session = await beforeLabRequestDeadline(deadline, (options) =>
     openApiSession(
       `http://127.0.0.1:${port}`,
@@ -858,11 +859,13 @@ async function admitNpmRuntime(port, pairingSecret, repository, runtime) {
       session.request(method, path, body, options),
     );
   const mode = "supervised-coding";
+  progress.stage = "runtime-readiness";
   const ready = await request(
     "GET",
     `/api/coding-workbench/runtime/readiness?requestedMode=${mode}`,
   );
   assertNpmRuntimeReadiness(ready, runtime.opencodeVersion);
+  progress.stage = "model-activation";
   const activated = await request(
     "POST",
     "/api/gateway/readiness",
@@ -870,7 +873,21 @@ async function admitNpmRuntime(port, pairingSecret, repository, runtime) {
     { timeoutMs: 30_000 },
   );
   if (activated.status >= 300) throw new Error("the synthetic model did not activate");
+  return { session, request, mode };
+}
+
+async function admitNpmRuntime(port, pairingSecret, repository, runtime, progress) {
+  const deadline = Date.now() + TURN_TIMEOUT_MS;
+  const { session, request, mode } = await prepareNpmRuntimeSession(
+    port,
+    pairingSecret,
+    runtime,
+    progress,
+    deadline,
+  );
+  progress.stage = "workspace-selection";
   await selectLabCheckout((path, body) => request("POST", path, body), repository, "main");
+  progress.stage = "run-start";
   const runId = await startApiRun(
     { request },
     {
@@ -883,12 +900,15 @@ async function admitNpmRuntime(port, pairingSecret, repository, runtime) {
   if (typeof runId !== "string" || runId.length === 0) {
     throw new Error("the installed runtime returned no run id");
   }
+  progress.runId = runId;
+  progress.stage = "run-observation";
   const snapshot = await watchRunWithCleanup(session, runId, { approve: "none", deadline });
+  progress.snapshot = snapshot;
   if (snapshot?.state !== "succeeded") throw new Error("the installed runtime did not succeed");
   return runId;
 }
 
-async function qualifyNpmInstall(project, stateDir, target, runtime) {
+async function qualifyNpmInstall(project, stateDir, target, runtime, receiptPath) {
   const config = join(project, "gateway.json");
   const port = await reservePort();
   const pairingSecret = randomBytes(32).toString("hex");
@@ -896,15 +916,24 @@ async function qualifyNpmInstall(project, stateDir, target, runtime) {
   const twin = await startCustomerShapeLiteLlmTwin();
   let started = false;
   try {
-    writeCustomerShapeGatewayConfig(config, twin.baseUrl);
-    const repository = join(project, "synthetic-repository");
-    createRepository(repository, "https://code.example.invalid/team/synthetic.git");
-    cli("start");
-    started = true;
-    const runId = await admitNpmRuntime(port, pairingSecret, realpathSync(repository), runtime);
-    cli("stop");
-    started = false;
-    assertNpmRuntimeAdmission(activityLogLines(stateDir), target, runId);
+    await withNpmRuntimeFailureEvidence({ stateDir, target, receiptPath }, async (progress) => {
+      writeCustomerShapeGatewayConfig(config, twin.baseUrl);
+      const repository = join(project, "synthetic-repository");
+      createRepository(repository, "https://code.example.invalid/team/synthetic.git");
+      cli("start");
+      started = true;
+      const runId = await admitNpmRuntime(
+        port,
+        pairingSecret,
+        realpathSync(repository),
+        runtime,
+        progress,
+      );
+      progress.stage = "admission-evidence";
+      cli("stop");
+      started = false;
+      assertNpmRuntimeAdmission(activityLogLines(stateDir), target, runId);
+    });
   } finally {
     try {
       if (started) cli("stop");
@@ -950,7 +979,7 @@ async function qualifyNpmRuntime(target, receiptPath, release) {
     if (release !== undefined && productSha256 !== release.sha256) {
       throw new Error("npm did not install the staged release tarball");
     }
-    await qualifyNpmInstall(project, join(scratch, "state"), target, runtime);
+    await qualifyNpmInstall(project, join(scratch, "state"), target, runtime, receiptPath);
     const receipt = {
       schemaVersion: 1,
       kind: "keiko-npm-runtime-qualification",

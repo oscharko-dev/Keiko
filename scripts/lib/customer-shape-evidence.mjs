@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { EXPECTED_EXACT_TOOLCHAINS } from "../check-runtime-toolchain.mjs";
 import { sha256FileChunked } from "./digest.mjs";
@@ -14,6 +14,10 @@ import {
   DIAGNOSTIC_SUFFICIENCY_REASONS,
   diagnosticSufficiencyStatus,
 } from "../../packages/keiko-contracts/dist/observability.js";
+import {
+  CODING_WORKBENCH_RUNTIME_FAILURE_CODES,
+  CODING_WORKBENCH_RUNTIME_STATE_NAMES,
+} from "../../packages/keiko-contracts/dist/coding-workbench-runtime-constants.js";
 import { reviewedRelease } from "./coding-runtime-releases.mjs";
 import {
   platformRuntimePackageName,
@@ -69,7 +73,9 @@ const FAILURE_CODES = new Set([
   "turn-rejected",
 ]);
 const ERROR_KINDS = new Set(ACTIVITY_LOG_ERROR_KINDS);
-const REGISTERED_OPERATIONS = new Set(ACTIVITY_LOG_OPERATION_REGISTRY.map(({ op }) => op));
+const REGISTERED_OPERATIONS = new Map(
+  ACTIVITY_LOG_OPERATION_REGISTRY.map((operation) => [operation.op, operation]),
+);
 const SUFFICIENCY_REASONS = new Set(DIAGNOSTIC_SUFFICIENCY_REASONS);
 const OUTCOMES = new Set(["accepted", "cancelled", "failed", "output-limit"]);
 const PUBLICATION_REASONS = new Set([
@@ -575,6 +581,132 @@ export function activityLogLines(
       const segment = readListedSegment(logs, file, readText);
       return segment === undefined ? [] : parseSegmentLines(segment);
     });
+}
+
+const NPM_FAILURE_TARGETS = new Set(Object.keys(platformRuntimePackages));
+const NPM_FAILURE_STAGES = new Set([
+  "server-start",
+  "app-session",
+  "runtime-readiness",
+  "model-activation",
+  "workspace-selection",
+  "run-start",
+  "run-observation",
+  "admission-evidence",
+]);
+const NPM_FAILURE_RUN_STATES = new Set(CODING_WORKBENCH_RUNTIME_STATE_NAMES);
+const NPM_FAILURE_CODES = new Set(CODING_WORKBENCH_RUNTIME_FAILURE_CODES);
+const NPM_FAILURE_OPERATIONS = new Set([
+  ...DIAGNOSTIC_OPERATIONS,
+  "cli.gateway-service.failed",
+  "coding-runtime.dev-lane.refused",
+  "coding-runtime.host-memory-admission",
+  "coding-runtime.signed-runtime-admission",
+  "coding-runtime.workbench-activation",
+  "coding-runtime.workbench-checkout.refused",
+  "coding-runtime.workbench-slot.refused",
+  "security.windows-local-volume.refused",
+  "security.windows-owner-private.refused",
+]);
+const NPM_DIAGNOSTIC_FIELDS = [
+  "state",
+  "stage",
+  "phase",
+  "launchPhase",
+  "reason",
+  "failureCode",
+  "outcome",
+  "errorClass",
+  "errorKind",
+  "diagnosticKind",
+  "diagnosticOperation",
+  "transportCode",
+  "code",
+];
+const NPM_DIAGNOSTIC_FALLBACKS = {
+  errorClass: ERROR_KINDS,
+  errorKind: ERROR_KINDS,
+  diagnosticOperation: DIAGNOSTIC_SOURCES,
+  code: DIAGNOSTIC_CODES,
+};
+
+function npmDiagnosticField(line, schema, name) {
+  const value = line.extra?.[name] ?? line[name];
+  if (typeof value !== "string") return [];
+  const definition = schema?.fields[name];
+  const known =
+    definition?.dataClass === "closed-enum" && Array.isArray(definition.values)
+      ? definition.values.includes(value)
+      : NPM_DIAGNOSTIC_FALLBACKS[name]?.has(value);
+  return [[name, known ? value : "[redacted]"]];
+}
+
+function npmRuntimeFailureTimeline(lines, runId) {
+  return lines
+    .filter((line) => NPM_FAILURE_OPERATIONS.has(line?.op))
+    .slice(-24)
+    .map((line) => {
+      const schema = REGISTERED_OPERATIONS.get(line.op);
+      return {
+        op: line.op,
+        ...(runId === undefined ? {} : { runRelated: line.correlationId === runId }),
+        ...Object.fromEntries(
+          NPM_DIAGNOSTIC_FIELDS.flatMap((name) => npmDiagnosticField(line, schema, name)),
+        ),
+      };
+    });
+}
+
+function readNpmRuntimeFailureActivity(stateDir, runId) {
+  try {
+    return {
+      activityLog: "read",
+      timeline: npmRuntimeFailureTimeline(activityLogLines(stateDir), runId),
+    };
+  } catch {
+    return { activityLog: "unavailable", timeline: [] };
+  }
+}
+
+function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
+  const { stage, runId, snapshot } = progress;
+  const evidence = {
+    schemaVersion: 1,
+    kind: "keiko-npm-runtime-failure",
+    target: NPM_FAILURE_TARGETS.has(target) ? target : "[redacted]",
+    status: "failed",
+    stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
+    runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
+    ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
+    ...readNpmRuntimeFailureActivity(stateDir, runId),
+  };
+  report(`npm runtime qualification failure: ${JSON.stringify(evidence)}`);
+  try {
+    writeFileSync(
+      join(dirname(receiptPath), "npm-runtime-failure.json"),
+      `${JSON.stringify(evidence, null, 2)}\n`,
+      {
+        flag: "wx",
+      },
+    );
+  } catch {
+    report("npm runtime qualification failure artifact unavailable");
+  }
+}
+
+/** Preserves closed failure evidence while the fresh server state is still present. */
+export async function withNpmRuntimeFailureEvidence(
+  { report = (line) => process.stderr.write(`${line}\n`), ...context },
+  operation,
+) {
+  const progress = { stage: "server-start" };
+  try {
+    return await operation(progress);
+  } catch {
+    reportNpmRuntimeFailure({ ...context, report }, progress);
+    // The failed transport or bundled CLI may include a body in its exception.
+    throw new Error("the installed npm runtime did not qualify");
+  }
 }
 
 const NPM_REGISTRY = "https://registry.npmjs.org";

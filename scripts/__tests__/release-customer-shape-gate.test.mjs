@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 import {
@@ -9,6 +10,8 @@ import {
   assertNpmRuntimeReadiness,
   npmRuntimeCandidateIdentity,
   npmRuntimeInstalledPath,
+  qualifiedNpmArtifactSet,
+  withNpmRuntimeFailureEvidence,
 } from "../lib/customer-shape-evidence.mjs";
 import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "../lib/coding-runtime-releases.mjs";
 import {
@@ -83,6 +86,172 @@ function npmRuntimeFixture(entry) {
   };
 }
 
+function artifactForRun(run, id, name) {
+  return {
+    id,
+    name,
+    size_in_bytes: 100,
+    expired: false,
+    digest: `sha256:${"f".repeat(64)}`,
+    workflow_run: {
+      id: run.id,
+      head_sha: run.head_sha,
+      head_branch: run.head_branch,
+      repository_id: run.repository.id,
+      head_repository_id: run.repository.id,
+    },
+  };
+}
+
+function nativeArtifactFixture() {
+  const run = {
+    id: 101,
+    run_attempt: 1,
+    head_sha: "a".repeat(40),
+    head_branch: "v1.5.15",
+    repository: { id: 7 },
+  };
+  const names = ["macos-arm64", "macos-x64", "windows-x64"];
+  const jobs = [
+    "Authorize the publish of this tag",
+    "Stage the single root npm tarball",
+    "Qualify staged Coding Workbench on customer shape",
+    "Prove the macOS native boundary / macOS native boundary from the model's shell",
+    ...names.map(
+      (name) =>
+        `Qualify the selected npm runtimes on their native targets / Qualify fresh npm runtime admission on ${name}`,
+    ),
+  ].map((name) => ({
+    name,
+    run_id: run.id,
+    run_attempt: 1,
+    head_sha: run.head_sha,
+    status: "completed",
+    conclusion: "success",
+  }));
+  const stage = artifactForRun(run, 60, "npm-root-release-1");
+  const receipts = names.map((name, index) =>
+    artifactForRun(run, 61 + index, `npm-runtime-release-60-1-${name}`),
+  );
+  return { run, jobs, stage, receipts };
+}
+
+function failureOutputFixture() {
+  const root = mkdtempSync(join(tmpdir(), "keiko-npm-runtime-failure-test-"));
+  const stateDir = join(root, "transient-state");
+  const logs = join(stateDir, "logs");
+  mkdirSync(logs, { recursive: true });
+  return {
+    root,
+    stateDir,
+    log: join(logs, "activity-20261212T194412527Z-8259-1ecb712c-000001.active.jsonl"),
+    receiptPath: join(root, "npm-runtime-receipt.json"),
+    diagnosticPath: join(root, "npm-runtime-failure.json"),
+    target: "windows-x64",
+    report: vi.fn(),
+  };
+}
+
+describe("npm runtime admission failure evidence", () => {
+  it("captures already-failed start evidence before scratch cleanup without serializing bodies", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-log-value";
+    const runId = "synthetic-native-run";
+    try {
+      const expected = [
+        {
+          op: "coding-runtime.readiness.failed",
+          phase: "gateway-challenge",
+          transportCode: "ECONNREFUSED",
+        },
+        {
+          op: "coding-runtime.workbench-activation",
+          outcome: "refused",
+          reason: "gateway-service-unqualified",
+        },
+        { op: "coding-runtime.run.settled", state: "failed", failureCode: "runtime-failed" },
+        { op: "runtime.confinement.failed", launchPhase: "[redacted]" },
+      ];
+      const lines = expected.map(({ op, ...extra }) => ({
+        op,
+        correlationId: runId,
+        instanceId: privateText,
+        message: privateText,
+        extra: {
+          ...extra,
+          launchPhase: extra.launchPhase === undefined ? undefined : privateText,
+          path: privateText,
+        },
+      }));
+      lines.push({ op: privateText, reason: privateText });
+      writeFileSync(f.log, lines.map((line) => JSON.stringify(line)).join("\n"));
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) => {
+          progress.stage = "run-observation";
+          progress.runId = runId;
+          progress.snapshot = {
+            state: "failed",
+            failureCode: "runtime-failed",
+            message: privateText,
+          };
+          return Promise.reject(new Error(privateText));
+        }),
+      ).rejects.toThrow("the installed npm runtime did not qualify");
+      rmSync(f.stateDir, { recursive: true, force: true });
+      const json = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(json)).toMatchObject({
+        schemaVersion: 1,
+        target: "windows-x64",
+        status: "failed",
+        stage: "run-observation",
+        runState: "failed",
+        failureCode: "runtime-failed",
+        activityLog: "read",
+        timeline: expected,
+      });
+      expect(json).not.toContain(privateText);
+      expect(json).not.toContain(runId);
+      expect(f.report).toHaveBeenCalledOnce();
+      expect(f.report.mock.calls[0][0]).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports unavailable Activity Log evidence and preserves the qualification failure", async () => {
+    const f = failureOutputFixture();
+    try {
+      rmSync(f.stateDir, { recursive: true, force: true });
+      await expect(
+        withNpmRuntimeFailureEvidence(f, () => Promise.reject(new Error("private"))),
+      ).rejects.toThrow("the installed npm runtime did not qualify");
+      expect(JSON.parse(readFileSync(f.diagnosticPath, "utf8"))).toMatchObject({
+        status: "failed",
+        stage: "server-start",
+        runState: "unobserved",
+        activityLog: "unavailable",
+        timeline: [],
+      });
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not publish a failure artifact when native admission succeeds", async () => {
+    const f = failureOutputFixture();
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, () => Promise.resolve("run-admitted")),
+      ).resolves.toBe("run-admitted");
+      expect(f.report).not.toHaveBeenCalled();
+      expect(existsSync(f.diagnosticPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("native npm runtime qualification", () => {
   it("requires the reusable three-target qualification before exposing publication credentials", () => {
     const release = parse(workflow);
@@ -107,6 +276,65 @@ describe("native npm runtime qualification", () => {
     );
     expect(packages.toSorted()).toEqual(requiredPlatformRuntimePackageNames.toSorted());
     expect(native.steps.at(-1)?.with?.["if-no-files-found"]).toBe("error");
+  });
+
+  it("retains a failed qualification separately from the success-only receipt", () => {
+    const { steps } = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
+    const admission = steps.find(
+      (step) =>
+        step.name === "Install and admit the npm runtime from the reviewed registry artifact",
+    );
+    const diagnostic = steps.find(
+      (step) => step.name === "Retain the closed npm runtime failure evidence",
+    );
+    const receipt = steps.find(
+      (step) => step.name === "Retain the identity and admission evidence",
+    );
+    expect(admission.id).toBe("native-admission");
+    expect(diagnostic).toMatchObject({
+      if: "${{ failure() && steps.native-admission.outcome == 'failure' }}",
+      with: {
+        name: "${{ format('npm-runtime-failure-{0}-{1}', github.run_attempt, matrix.target) }}",
+        path: "${{ runner.temp }}/npm-runtime-failure.json",
+        "if-no-files-found": "warn",
+      },
+    });
+    expect(steps.indexOf(diagnostic)).toBeGreaterThan(steps.indexOf(admission));
+    expect(receipt.if).toBeUndefined();
+    expect(receipt.with.path).toBe("${{ runner.temp }}/npm-runtime-receipt.json");
+  });
+
+  it("does not accept failed native attempts even when they published diagnostics", () => {
+    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const diagnostic = artifactForRun(run, 99, "npm-runtime-failure-1-windows-x64");
+    const input = {
+      run,
+      jobs,
+      stage,
+      artifactId: stage.id,
+      artifacts: [stage, ...receipts, diagnostic],
+      archiveLimit: 10_000,
+      receiptLimit: 10_000,
+    };
+    expect(qualifiedNpmArtifactSet(input).receipts.map(({ artifact }) => artifact.name)).toEqual(
+      receipts.map((receipt) => receipt.name),
+    );
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        artifacts: input.artifacts.filter(
+          (artifact) => !artifact.name.endsWith("release-60-1-windows-x64"),
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        jobs: jobs.map((job) =>
+          job.name.endsWith("windows-x64") ? { ...job, conclusion: "failure" } : job,
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
   });
 
   it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
