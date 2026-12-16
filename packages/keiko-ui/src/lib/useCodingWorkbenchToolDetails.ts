@@ -22,7 +22,7 @@ export interface UseCodingWorkbenchToolDetailsResult {
    * its state (`version`) moved.
    */
   readonly readToolDetail: (runId: string, callId: string, version?: string) => void;
-  /** Retire an unstarted read when the requesting disclosure closes or leaves the list. */
+  /** Retire a disclosure's demand, including a refresh deferred behind an in-flight read. */
   readonly cancelQueuedToolDetail: (runId: string, callId: string) => void;
   /** Read a call whose read failed again. */
   readonly retryToolDetail: (runId: string, callId: string) => void;

@@ -92,12 +92,19 @@ export class CodingWorkbenchToolDetailReader {
     this.wantKey(key, version);
   }
 
-  /** Drop a read that no longer has a visible disclosure and has not started yet. */
+  /** Retire the disclosure's demand. A running read can settle, but cannot schedule a refresh. */
   public cancelQueued(runId: string, callId: string): void {
     const key = toolDetailKey(runId, callId);
     const queued = this.queue.indexOf(key);
-    if (queued === -1) return;
+    if (queued === -1) {
+      if (this.states.get(key)?.status === "reading") this.calls.delete(key);
+      return;
+    }
     this.queue.splice(queued, 1);
+    this.discardRead(key);
+  }
+
+  private discardRead(key: string): void {
     this.states.delete(key);
     this.versions.delete(key);
     this.calls.delete(key);
@@ -142,12 +149,12 @@ export class CodingWorkbenchToolDetailReader {
     const { signal, end } = this.boundedRead();
     try {
       const { detail } = await getCodingAppSessionToolDetail(call, signal);
-      if (this.controller.signal.aborted || this.readAgainWhenMoved(key, version)) return;
+      if (this.controller.signal.aborted || this.staleOrRetired(key, version)) return;
       this.set(key, detail === null ? { status: "gone" } : { status: "read", detail });
     } catch (error) {
       if (this.controller.signal.aborted) return;
       reportToolDetailFailure(call.runId, error);
-      if (this.readAgainWhenMoved(key, version)) return;
+      if (this.staleOrRetired(key, version)) return;
       this.set(key, { status: "failed" });
     } finally {
       end();
@@ -171,8 +178,12 @@ export class CodingWorkbenchToolDetailReader {
     };
   }
 
-  // A read answers for the version of the row it started for; a row that moved since is read again.
-  private readAgainWhenMoved(key: string, version: string | undefined): boolean {
+  // Only a row that still wants the detail can keep a result or refresh a changed version.
+  private staleOrRetired(key: string, version: string | undefined): boolean {
+    if (!this.calls.has(key)) {
+      this.discardRead(key);
+      return true;
+    }
     if (this.versions.get(key) === version) return false;
     this.queue.push(key);
     return true;

@@ -787,6 +787,41 @@ describe("tool rows name what they worked on", () => {
     expect(detailRequest).toHaveBeenCalledOnce();
   });
 
+  it("does not refresh an in-flight older preview after the file row closes", async () => {
+    let finishOldRead: (() => void) | undefined;
+    detailRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOldRead = (): void =>
+            resolve({
+              schemaVersion: "1",
+              detail: {
+                schemaVersion: "1",
+                runId: "run-1",
+                callId: "changed-edit",
+                output: whole("Old preview"),
+              },
+            });
+        }),
+    );
+    detailRequest.mockResolvedValue({
+      schemaVersion: "1",
+      detail: { schemaVersion: "1", runId: "run-1", callId: "changed-edit", output: whole(diff) },
+    });
+    const edit = native("changed-edit", "edit", { relativePath: "src/a.ts", detailOmitted: true });
+    const { container, rerender } = render(timelineWithTools([{ ...edit, state: "running" }]));
+    toggleToolRow(row(container, 0), true);
+    expect(detailRequest).toHaveBeenCalledOnce();
+    rerender(timelineWithTools([edit]));
+    toggleToolRow(row(container, 0), false);
+    await act(async () => finishOldRead?.());
+    expect(detailRequest).toHaveBeenCalledOnce();
+    toggleToolRow(row(container, 0), true);
+    expect(within(row(container, 0)).queryByText("Old preview")).toBeNull();
+    expect(await screen.findByText("added")).toBeInTheDocument();
+    expect(detailRequest).toHaveBeenCalledTimes(2);
+  });
+
   it("automatically reads the withheld details of a failed file change", async () => {
     detailRequest.mockResolvedValue({
       schemaVersion: "1",
