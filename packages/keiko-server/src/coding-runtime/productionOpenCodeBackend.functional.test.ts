@@ -31,11 +31,7 @@ import { CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES } from "@oscharko-dev/keiko
 import { codingWorkbenchRunStartSelection } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { WORKBENCH_SLOT_QUERY_PARAM } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
-import {
-  loadConfigFromFile,
-  type GatewayRequest,
-  type NormalizedResponse,
-} from "@oscharko-dev/keiko-model-gateway";
+import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import { signOpenCodeRuntimeApproval } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
@@ -70,6 +66,7 @@ import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEdi
 import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import { resolveProductionRuntimeContext } from "./productionRuntimeWorkspaceAuthority.js";
 import { readProductionWorkspaceHead } from "./productionWorkspaceHeadReader.js";
+import * as openCodeActivation from "./productionOpenCodeActivation.js";
 import type {
   FunctionalPortableOpenCodeRuntime,
   ProductionOpenCodeBackendInput,
@@ -222,7 +219,7 @@ describe("production OpenCode backend functional pipeline", () => {
       const input = JSON.parse(
         readFileSync(windowsQualificationInput, "utf8"),
       ) as WindowsCandidateInput;
-      const fixture = await setupWorkspace();
+      const fixture = await setupWorkspace(["task-workspaces"]);
       const portable = admitWindowsCandidate(fixture.root, input);
       const { base, deps } = await bootWindowsCandidate(fixture, portable, input);
       await completeWindowsCandidateTurn(base, deps, input.model);
@@ -1091,34 +1088,50 @@ async function bootWindowsCandidate(
     KEIKO_UI_PORT: String(port),
     [KEIKO_RUNTIME_PORT_ENV]: String(runtimePort),
   };
-  const resolver = createFunctionalRuntimeResolver({
-    portable,
-    runtimeStateRoot: env.KEIKO_STATE_DIR,
-    gatewayUrl: `http://${UI_HOST}:${String(runtimePort)}/api/coding-sidecar/gateway`,
-    workspaceLifecycle: fixture.lifecycle,
-    managedTaskWorkspaceRoot: fixture.managedRoot,
-    readWorkspaceHead: readProductionWorkspaceHead,
-    verificationRunner: createVerification(fixture.workspace).manager,
-    runtimeEvidence: createCodingRuntimeEvidenceAggregator(fixture.evidenceStore),
-    nativeGatewayConfig: loadConfigFromFile(input.configPath, env),
-  });
-  const deps = buildUiHandlerDeps({
+  const deps = composeWindowsCandidateDeps(portable, {
     configPath: input.configPath,
     evidenceDir: join(fixture.root, "evidence"),
     uiDbPath: join(fixture.root, "keiko-ui.db"),
     env,
     workspaceLifecycle: fixture.lifecycle,
     workspaceProvisioning: fixture.provisioning,
-    codingRuntimeResolver: resolver,
     codingRuntimeDeploymentCeiling: "autonomous-delivery",
     codingRuntimeServerPrincipal: () => "windows-candidate-operator",
     sessionPairingPort: createFakeSessionPairingPort(),
   });
-  disposers.unshift(async () => {
-    await deps.codingRuntimeOrchestrator?.shutdown();
-    await deps.dispose?.();
+  expect(deps.codingRuntimeHostQualified, deps.codingRuntimeUnavailableReason).toBe(true);
+  expect(deps.codingRuntimeVersion).toEqual({
+    opencode: portable.sidecar.summary.upstreamVersion,
+    pinned: OPENCODE_PINNED_VERSION,
+    origin: "npm-runtime-package",
   });
+  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe("direct");
   return { base: mount(deps, fixture.root), deps };
+}
+
+function composeWindowsCandidateDeps(
+  portable: DevLanePortableOpenCodeRuntime,
+  options: Parameters<typeof buildUiHandlerDeps>[0],
+): UiHandlerDeps {
+  // The host has already judged this exact copy. Supply it at the production discovery port so
+  // backend activation and the BFF share the same configured gateway and readiness registry.
+  const activate = openCodeActivation.resolveProductionOpenCodeActivation;
+  const activation = vi
+    .spyOn(openCodeActivation, "resolveProductionOpenCodeActivation")
+    .mockImplementationOnce((input) =>
+      activate({ ...input, runtimeDiscovery: () => ({ portable }) }),
+    );
+  try {
+    const deps = buildUiHandlerDeps(options);
+    disposers.unshift(async () => {
+      await deps.codingRuntimeOrchestrator?.shutdown();
+      await deps.dispose?.();
+    });
+    expect(activation).toHaveBeenCalledOnce();
+    return deps;
+  } finally {
+    activation.mockRestore();
+  }
 }
 
 async function completeWindowsCandidateTurn(
