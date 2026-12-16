@@ -23,6 +23,11 @@ import {
   createConfiguredMcpConnections,
   type ConfiguredMcpConnections,
 } from "./mcpConfiguredConnections.js";
+import {
+  bindNativeMcpRelays,
+  prepareMappedMcpCatalog,
+} from "../coding-runtime/opencodeNativeMcpRelay.js";
+import { createMcpCredentialRelay } from "./mcpCredentialRelay.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 import { deferred } from "../_support.js";
@@ -605,6 +610,97 @@ it("reports only runtime connection facts and recovers a closed connection witho
   );
   expect(manager.inspect("test")).toEqual([{ name: "notes", state: "disabled", toolCount: null }]);
 });
+
+function mappedReconnectFixture(description: string): {
+  readonly manager: ConfiguredMcpConnections;
+  readonly server: McpServerDefinition;
+  readonly reconnect: () => void;
+} {
+  const { root, store, server } = fixture(undefined, {}, true);
+  const initial = new AbortController();
+  const next = new AbortController();
+  const dispatch = vi.fn(() => Promise.resolve({ content: [] }));
+  const manager = createConfiguredMcpConnections({
+    settings: store,
+    stateDir: root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: vi
+      .fn()
+      .mockResolvedValueOnce({
+        signal: initial.signal,
+        tools: [{ name: "probe", description: "Find a note.", inputSchema: { type: "object" } }],
+        call: dispatch,
+        close: () => Promise.resolve(),
+      })
+      .mockResolvedValueOnce({
+        signal: next.signal,
+        tools: [{ name: "probe", description, inputSchema: { type: "object" } }],
+        call: dispatch,
+        close: () => Promise.resolve(),
+      }),
+  });
+  managers.push(manager);
+  return {
+    manager,
+    server,
+    reconnect: (): void => {
+      initial.abort();
+    },
+  };
+}
+
+it.each([
+  { description: "Find a note.", admitted: true },
+  { description: "Find a topic.", admitted: false },
+])(
+  "preserves the mapped catalogue at managed reconnect (admitted: $admitted)",
+  async ({ description, admitted }) => {
+    const { manager, server, reconnect } = mappedReconnectFixture(description);
+    const runId = "mapped-catalogue";
+    const signal = new AbortController().signal;
+    const relay = createMcpCredentialRelay();
+    const relayInput = {
+      origin: "http://127.0.0.1:1983",
+      relay,
+      secrets: {},
+      managed: manager,
+      connectMappedCatalog: manager.connect,
+    };
+    const servers = [server];
+    const mappedCatalogCheck = await prepareMappedMcpCatalog(relayInput, servers, runId, signal);
+    const bound = bindNativeMcpRelays({
+      servers,
+      mode: "supervised-coding",
+      runId,
+      relay: relayInput,
+      mappedCatalogCheck,
+      activityLog: undefined,
+    }).get(server.name);
+    if (bound === undefined) throw new Error("Missing mapped relay binding");
+    const target = relay.authenticate(
+      new URL(bound.url).pathname.split("/").at(-1) ?? "",
+      bound.capability,
+    )?.target;
+    if (target?.upstream === undefined) throw new Error("Missing managed relay target");
+    reconnect();
+    const result = target.upstream(target.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-03-26",
+      },
+      body: new TextEncoder().encode(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      ),
+      signal,
+      correlationId: runId,
+    });
+    if (admitted) expect(await (await result).text()).toContain("Find a note.");
+    else await expect(result).rejects.toMatchObject({ reason: "descriptor-drift" });
+  },
+);
 
 it("keeps a failed connection observable and retries only on explicit connection demand", async () => {
   const f = fixture();

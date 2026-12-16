@@ -288,6 +288,9 @@ import {
 } from "./opencodeNativeMcp.js";
 import {
   bindNativeMcpRelays,
+  MAPPED_MCP_ADVERTISEMENT_INVALID,
+  MAPPED_MCP_CATALOG_UNAVAILABLE,
+  prepareMappedMcpCatalog,
   recoverNativeMcpRun,
   type OpenCodeMcpRelayInput,
 } from "./opencodeNativeMcpRelay.js";
@@ -2582,10 +2585,20 @@ function recordPrepareFailure(
     source: "opencode-runtime-composition.prepare",
     errorClass: contentFreeErrorClass(error),
     message: "runtime-start-failed",
-    code: prepareFailureReason(error),
+    code: prepareDiagnosticCode(error),
     ...(detail.frames === undefined ? {} : { frames: detail.frames }),
     ...(detail.causeChain === undefined ? {} : { causeChain: detail.causeChain }),
   });
+}
+
+function prepareDiagnosticCode(error: unknown): string {
+  if (
+    error instanceof CodingRuntimeLaunchRejectedError &&
+    (error.reason === MAPPED_MCP_ADVERTISEMENT_INVALID ||
+      error.reason === MAPPED_MCP_CATALOG_UNAVAILABLE)
+  )
+    return error.reason;
+  return prepareFailureReason(error);
 }
 
 async function disposeFailedPrepare(
@@ -2838,10 +2851,18 @@ async function nativeMcpChecks(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
 ): Promise<NativeMcpChecks> {
-  return {
-    validations: await mcpIssuerValidations(input, request),
-    relays: nativeMcpRelays(input, request),
-  };
+  const validations = await mcpIssuerValidations(input, request);
+  const servers = hasRuntimeMcp(input) ? (input.mcpServers?.(request.runId) ?? []) : [];
+  const mappedCatalogCheck =
+    input.mappedMcp === true
+      ? await prepareMappedMcpCatalog(
+          input.mcpRelay,
+          servers,
+          request.runId,
+          request.signal ?? AbortSignal.timeout(request.timeoutMs),
+        )
+      : undefined;
+  return { validations, relays: nativeMcpRelays(input, request, servers, mappedCatalogCheck) };
 }
 
 /** The relays a native run's servers with credential headers are reached through. */
@@ -2850,11 +2871,14 @@ function nativeMcpRelays(
     readonly mcpRecovery?: (runId: string) => Promise<void>;
   },
   request: OpenCodeLifecyclePrepareRequest,
+  servers: readonly McpServerDefinition[],
+  mappedCatalogCheck: Awaited<ReturnType<typeof prepareMappedMcpCatalog>>,
 ): ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint> {
-  if (!hasRuntimeMcp(input) || input.mcpServers === undefined) return new Map();
+  if (servers.length === 0) return new Map();
   const onRuntimeEvent = input.onRuntimeEvent;
   return bindNativeMcpRelays({
-    servers: input.mcpServers(request.runId),
+    servers,
+    mappedCatalogCheck,
     mode: request.env.KEIKO_CODING_MODE,
     runId: request.runId,
     relay: input.mcpRelay,

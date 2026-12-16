@@ -57,6 +57,7 @@ export interface ConfiguredMcpConnections {
     name: string,
     request: Request,
     context: ManagedMcpInvocationContext,
+    checkCatalog?: (connection: ExternalMcpConnection) => void,
   ) => Promise<Response>;
   readonly close: () => Promise<void>;
 }
@@ -414,8 +415,10 @@ function endpointFor(
   entry: ConnectionEntry | undefined,
   connection: ExternalMcpConnection,
   server: McpServerDefinition,
+  checkCatalog: Parameters<ConfiguredMcpConnections["serve"]>[3],
 ): ReturnType<typeof createMcpRelayEndpoint> {
   if (entry === undefined || entry.signal.aborted) throw new ManagedMcpError("not-admitted");
+  checkCatalog?.(connection);
   if (entry.endpoint !== undefined) return entry.endpoint;
   const endpoint = createMcpRelayEndpoint(connection, server.tools);
   entry.endpoint = endpoint;
@@ -654,12 +657,12 @@ export function createConfiguredMcpConnections(options: Options): ConfiguredMcpC
     connectedTools: (name, correlationId) =>
       connectedToolsOf(options, connections, name, correlationId),
     generation: (server, correlationId) => currentGeneration(options, server, correlationId),
-    serve: async (name, request, context): Promise<Response> => {
+    serve: async (name, request, context, checkCatalog): Promise<Response> => {
       const pending = manager.connect(name, context.correlationId);
       const entry = connections.get(name);
       const connection = await pending;
       const server = currentServer(options, name, context.correlationId);
-      return endpointFor(entry, connection, server).fetch(request, context);
+      return endpointFor(entry, connection, server, checkCatalog).fetch(request, context);
     },
     connect: (name, correlationId) =>
       connectCurrent(options, lifetime.signal, connections, policy, name, correlationId),

@@ -682,6 +682,7 @@ function mcpRelayFor(
   input: LaunchInput,
   jira: BoundJira | undefined,
   pods: RunPods,
+  mapped = false,
 ): Pick<OpenCodeRuntimeCompositionInput, "mcpRelay"> {
   if (input.mcpRelay === undefined) return {};
   const withJira =
@@ -705,6 +706,7 @@ function mcpRelayFor(
       relay: input.mcpRelay,
       origin: new URL(input.gatewayUrl).origin,
       secrets: input.processEnv ?? {},
+      connectMappedCatalog: mapped ? input.mcpConnections?.connect : undefined,
       managed:
         pods.memory === undefined
           ? withKnowledge
@@ -865,15 +867,20 @@ function mappedMcpInputs(
     memoryRecallRows: memoryRecallRowsFor(run),
     mcpServers: selectedRunMcpServers(runMcpRegistry(run.request), run.request.mcpServers),
     mcpMutations: input.mcpMutations,
-    ...mcpRelayFor(input, undefined, {
-      github: undefined,
-      knowledge: undefined,
-      memory: undefined,
-    }),
+    ...mcpRelayFor(
+      input,
+      undefined,
+      {
+        github: undefined,
+        knowledge: undefined,
+        memory: undefined,
+      },
+      true,
+    ),
   };
 }
 
-/** Settings records names and risk classes. Descriptor bytes are checked at gateway readiness. */
+/** Settings records names and risk classes. Prepare checks the selected live catalogues' bytes. */
 function requireMappedMcpToolBudget(request: ProductionRuntimeBackendInput["request"]): void {
   const servers = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
   let count = 0;

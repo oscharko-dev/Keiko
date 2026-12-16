@@ -60,6 +60,11 @@ import type {
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type {
+  ExternalMcpConnection,
+  ExternalMcpTool,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { admitExternalToolsLikeHost } from "@oscharko-dev/keiko-mcp";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import {
   DEFAULT_VERIFICATION_LIMITS,
@@ -3836,6 +3841,112 @@ describe("private OpenCode run control", () => {
       ];
     }
 
+    function mappedCatalogConnection(tools: readonly ExternalMcpTool[]): ExternalMcpConnection {
+      return {
+        signal: new AbortController().signal,
+        tools,
+        call: () => Promise.reject(new Error("No tool calls are part of catalogue discovery")),
+        close: () => Promise.resolve(),
+      };
+    }
+
+    function mappedCatalogFixture(count: number): readonly ExternalMcpTool[] {
+      const fieldHelp = "A description for one document field in the knowledge schema. ".repeat(16);
+      const properties = Object.fromEntries(
+        Array.from({ length: 32 }, (_, index) => [
+          `field_${String(index)}`,
+          { type: "string", description: fieldHelp },
+        ]),
+      );
+      return Array.from({ length: count }, (_, index) => ({
+        name: `lookup_${String(index)}`,
+        description: "Look up a document using its indexed fields.",
+        inputSchema: { type: "object", properties: structuredClone(properties) },
+      }));
+    }
+
+    it.each([
+      { selected: 7, admitted: true },
+      { selected: 9, admitted: false },
+    ])(
+      "checks the combined mapped catalogue before startup for $selected tools per server",
+      async ({ selected, admitted }) => {
+        const tools = mappedCatalogFixture(9);
+        await expect(admitExternalToolsLikeHost({ tools })).resolves.toEqual(
+          tools.map(({ name }) => name),
+        );
+        const selection = Object.fromEntries(
+          tools.slice(0, selected).map(({ name }) => [name, "read" as const]),
+        );
+        const connectMappedCatalog = vi.fn<
+          (name: string, runId: string) => Promise<ExternalMcpConnection>
+        >(() => Promise.resolve(mappedCatalogConnection(tools)));
+        const onGatewayChallenge = vi.fn();
+        const onSpawn = vi.fn();
+        const diagnostic = vi.fn();
+        const fixture = await startBridgeFixture(facade, undefined, {
+          readToolProfile: () => "direct",
+          mappedMcp: true,
+          bindMappedMcpTools: vi.fn(),
+          pluginEntries: mappedPluginEntries,
+          mcpServers: () =>
+            ["docs", "wiki"].map((name) => ({ ...DOCS_SERVER, name, tools: selection })),
+          mcpRelay: {
+            relay: createMcpCredentialRelay(),
+            origin: "http://127.0.0.1:1984",
+            secrets: {},
+            connectMappedCatalog,
+            managed: {
+              generation: () => new AbortController().signal,
+              serve: () => Promise.reject(new Error("No relay transport is part of this fixture")),
+            },
+          },
+          diagnostics: { record: diagnostic },
+          runControl: {
+            promptBodies: [],
+            abortSessions: [],
+            statusResponses: [{}, {}],
+            mcpStatus: () => [mcpEntry("docs", "connected"), mcpEntry("wiki", "connected")],
+          },
+          onGatewayChallenge,
+          onSpawn,
+          ...(admitted
+            ? {}
+            : {
+                expectedStart: {
+                  ok: false,
+                  failureCode: "mcp-server-unavailable",
+                  retryable: false,
+                },
+              }),
+        });
+        try {
+          expect(connectMappedCatalog.mock.calls).toEqual([
+            ["docs", FIXTURE_RUN_ID],
+            ["wiki", FIXTURE_RUN_ID],
+          ]);
+          if (admitted) {
+            expect(onSpawn).toHaveBeenCalledOnce();
+            expect(onGatewayChallenge).toHaveBeenCalledOnce();
+            return;
+          }
+          expect(onSpawn).not.toHaveBeenCalled();
+          expect(onGatewayChallenge).not.toHaveBeenCalled();
+          expect(diagnostic).toHaveBeenCalledWith(
+            expect.objectContaining({ code: "mapped-mcp-advertisement-invalid" }),
+          );
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
+    function connectMappedSearchCatalog(): Promise<ExternalMcpConnection> {
+      return Promise.resolve(
+        mappedCatalogConnection([{ name: "search", inputSchema: { type: "object" } }]),
+      );
+    }
+
     it("uses separate HTTP connections through mapped MCP startup and creates one session", async () => {
       const observed = await observeStartupSockets();
       try {
@@ -3857,6 +3968,7 @@ describe("private OpenCode run control", () => {
             relay: createMcpCredentialRelay(),
             origin: "http://127.0.0.1:1984",
             secrets: {},
+            connectMappedCatalog: connectMappedSearchCatalog,
             managed: {
               generation: () => new AbortController().signal,
               serve: () => Promise.reject(new Error("synthetic transport offline")),
@@ -3923,6 +4035,7 @@ describe("private OpenCode run control", () => {
           relay,
           origin: "http://127.0.0.1:1984",
           secrets: {},
+          connectMappedCatalog: connectMappedSearchCatalog,
           managed: {
             generation: () => new AbortController().signal,
             serve: () => Promise.reject(new Error("synthetic transport offline")),
@@ -3969,6 +4082,7 @@ describe("private OpenCode run control", () => {
           relay: createMcpCredentialRelay(),
           origin: "http://127.0.0.1:1984",
           secrets: {},
+          connectMappedCatalog: connectMappedSearchCatalog,
           managed: {
             generation: () => new AbortController().signal,
             serve: () => Promise.reject(new Error("synthetic transport stub")),

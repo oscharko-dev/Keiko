@@ -1269,13 +1269,14 @@ describe("production OpenCode backend composition", () => {
         tools: name === "automatic" ? {} : { probe: "read" },
       })),
     );
+    const mcpConnections = unconnectedMcpFixture();
     const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
     const backend = createProductionOpenCodeBackend({
       ...backendInput(root, brokerRuntime(root, "portable-evaluation")),
       gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
       mcpServers: registry,
       mcpRelay: createMcpCredentialRelay(),
-      mcpConnections: unconnectedMcpFixture(),
+      mcpConnections,
     });
     try {
       expect(backend).toHaveProperty("configuredMcpSelection", "explicit");
@@ -1289,7 +1290,10 @@ describe("production OpenCode backend composition", () => {
         const composed = compose.mock.calls.at(-1)?.[0];
         expect(composed).toMatchObject({ toolProfile: "direct", mappedMcp: true });
         expect(composed?.mcpServers?.(request.runId).map(({ name }) => name)).toEqual(["docs"]);
-        expect(composed?.mcpRelay?.managed).toBeDefined();
+        expect(composed?.mcpRelay).toMatchObject({
+          managed: mcpConnections,
+          connectMappedCatalog: mcpConnections.connect,
+        });
       } finally {
         await run.dispose?.();
       }
