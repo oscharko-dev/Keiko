@@ -5221,6 +5221,9 @@ describe("coding runtime manager", () => {
           }),
           openCodeLifecycleAdapter: {
             handshake: vi.fn(() => {
+              helper.stderr.write(
+                "Error: EACCES: permission denied, open 'synthetic-start-path'\n",
+              );
               controlOutput.write(refusal);
               return new Promise<{ readonly ok: false; readonly reason: string }>((resolve) => {
                 setTimeout(() => {
@@ -5264,6 +5267,89 @@ describe("coding runtime manager", () => {
       }
     },
   );
+
+  it("keeps ordinary exit diagnostics after a run attains readiness", async () => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      diagnostics,
+      supervisor: testSupervisor(() => child.handle),
+      openCodeLifecycleAdapter: { handshake: () => Promise.resolve({ ok: true }) },
+    });
+    await expect(
+      manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      ),
+    ).resolves.toMatchObject({ ok: true, status: "ready" });
+    child.stderr.write("Error: EACCES: permission denied, open 'synthetic-ready-path'\n");
+    child.exit(1);
+    await vi.waitFor(() => {
+      expect(manager.health()).toEqual({ status: "stopped" });
+    });
+    const exits = diagnostics.record.mock.calls
+      .map(([record]) => record)
+      .filter((record) => record.operation === "coding-runtime.exit");
+    expect(exits).toEqual([expect.objectContaining({ code: "1" })]);
+    expect(exits[0]?.runtimeStartupFailure).toBeUndefined();
+  });
+
+  it("classifies an unexpected pre-readiness exit after draining its split startup diagnostic", async () => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const stateDir = tempDir("keiko-startup-classification-");
+    const confidentialPath = "synthetic-private-startup-path";
+    vi.stubEnv("KEIKO_STATE_DIR", stateDir);
+    resetServerLogger();
+    try {
+      const diagnostics = {
+        record: vi.fn((record: ServerDiagnosticRecord): void => {
+          defaultServerDiagnosticSink.record(record);
+        }),
+      };
+      const handshake = vi.fn(async ({ startupOutput }: OpenCodeLifecycleHandshakeRequest) => {
+        await startupOutput.nextLine();
+        return { ok: true as const };
+      });
+      const manager = createTestCodingRuntimeManager({
+        processEnv: {},
+        diagnostics,
+        supervisor: testSupervisor(() => child.handle),
+        openCodeLifecycleAdapter: { handshake },
+      });
+      const starting = manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      );
+      await vi.waitFor(() => {
+        expect(handshake).toHaveBeenCalledOnce();
+      });
+      child.stderr.write("Error: EAC");
+      child.notifyExit(1);
+      child.stderr.end(`CES: permission denied, open '${confidentialPath}'\r\n`);
+      child.stdout.end();
+      await expect(starting).resolves.toMatchObject({ ok: false });
+      await vi.waitFor(() => {
+        expect(diagnostics.record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            correlationId: "run-1988",
+            operation: "coding-runtime.exit",
+            runtimeStartupFailure: "filesystem-access-denied",
+          }),
+        );
+      });
+      const persisted = readPersistedActivityLog(stateDir);
+      expect(persisted).toContain('"runtimeStartupFailure":"filesystem-access-denied"');
+      expect(persisted).not.toContain(confidentialPath);
+      expect(diagnostics.record).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: "coding-runtime.exit", code: "1" }),
+      );
+    } finally {
+      closeFileServerLogSinks();
+      resetServerLogger();
+      vi.unstubAllEnvs();
+    }
+  });
 
   // The Codex start folds onto the exit's teardown the same way the OpenCode one does: the attach
   // fails while the exit's own teardown is reaping the real native tree, so the start must not reap

@@ -322,6 +322,49 @@ describe("npm runtime admission failure evidence", () => {
     }
   });
 
+  it("keeps closed startup diagnostics only on the failed runtime's exit record", async () => {
+    const f = failureOutputFixture();
+    const runId = "synthetic-failed-start";
+    const source = "coding-runtime-manager.exit";
+    const op = "server.diagnostic.failure";
+    const diagnosticOperation = "coding-runtime.exit";
+    const runtimeStartupFailure = "filesystem-access-denied";
+    const privateText = "synthetic-unregistered-startup-field";
+    const event = { op, correlationId: runId, source, diagnosticOperation, runtimeStartupFailure };
+    try {
+      const lines = [
+        { ...event, message: privateText, path: privateText },
+        { ...event, correlationId: "another-start" },
+        { ...event, runtimeStartupFailure: privateText },
+        { ...event, source: "another-producer" },
+        { ...event, diagnosticOperation: "coding-runtime.handshake" },
+      ];
+      writeFileSync(f.log, lines.map((line) => JSON.stringify(line)).join("\n"));
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) => {
+          progress.stage = "run-observation";
+          progress.runId = runId;
+          progress.snapshot = { state: "failed", failureCode: "runtime-failed" };
+          return Promise.reject(new Error(privateText));
+        }),
+      ).rejects.toThrow("the installed npm runtime did not qualify");
+
+      const json = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(json).timeline).toEqual([
+        { op, diagnosticOperation, runRelated: true, runtimeStartupFailure },
+        { op, diagnosticOperation, runRelated: false },
+        { op, diagnosticOperation, runRelated: true, runtimeStartupFailure: "[redacted]" },
+        { op, diagnosticOperation, runRelated: true },
+        { op, diagnosticOperation: "coding-runtime.handshake", runRelated: true },
+      ]);
+      expect(json).not.toContain(privateText);
+      expect(json).not.toContain(runId);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
   it("reports unavailable Activity Log evidence and preserves the qualification failure", async () => {
     const f = failureOutputFixture();
     try {

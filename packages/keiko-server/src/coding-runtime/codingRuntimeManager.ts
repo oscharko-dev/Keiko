@@ -111,10 +111,12 @@ import {
 import {
   createCodingRuntimeLineParser,
   createCodingRuntimeProcessSummaryAccumulator,
+  createCodingRuntimeStartupStderr,
   createCodingRuntimeStderrDrainer,
   type CodingRuntimeLineParser,
   type CodingRuntimeProcessSummary,
   type CodingRuntimeProcessSummaryAccumulator,
+  type CodingRuntimeStartupStderr,
   type CodingRuntimeStderrDrainer,
   type CodingRuntimeStderrSummary,
 } from "./codingRuntimeProcessIo.js";
@@ -723,6 +725,8 @@ interface ActiveRuntime {
   codexDetach: (() => boolean | Promise<boolean>) | undefined;
   stdoutParser: CodingRuntimeLineParser | undefined;
   stderrDrainer: CodingRuntimeStderrDrainer | undefined;
+  startupStderr?: CodingRuntimeStartupStderr | undefined;
+  startupExitObserved?: boolean;
   readonly outputSummary: CodingRuntimeProcessSummaryAccumulator;
   readonly errorSummary: CodingRuntimeProcessSummaryAccumulator;
   streamDrainComplete: Promise<boolean>;
@@ -1735,6 +1739,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.startupOutput = undefined;
     active.stdoutParser = undefined;
     if (handshakeFailure === undefined && this.startStillOwned(active)) {
+      active.startupStderr = undefined;
       active.status = "ready";
       this.startLifecycleMonitor(active);
       this.emit(runtimeEvent(active, this.nextSequence(active), "runtime-started", {}));
@@ -1896,6 +1901,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   }
 
   private attachRuntime(active: ActiveRuntime): void {
+    if (active.openCodeLifecycleAdapter !== undefined) {
+      active.startupStderr = createCodingRuntimeStartupStderr();
+    }
     active.tree.onTreeExit((code) => {
       this.handleExit(active, code);
     });
@@ -1925,6 +1933,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       const value = Buffer.isBuffer(chunk) ? chunk : String(chunk);
       active.errorSummary.push(value);
       active.stderrDrainer?.push(value);
+      active.startupStderr?.push(value);
     });
     active.streamDrainComplete = runtimeStreamDrainCompletion(
       active.tree,
@@ -1940,6 +1949,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     // arriving in the same tick sees the flag and folds onto the same teardown result instead of
     // re-entering revokeAndTerminate on this same ActiveRuntime.
     if (active.tearingDown) return;
+    active.startupExitObserved = active.status === "starting";
     active.tearingDown = true;
     active.stopRequested = true;
     active.status = "stopping";
@@ -2033,11 +2043,33 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
+  private recordDrainedStartupExit(active: ActiveRuntime): void {
+    const startup = active.startupStderr;
+    active.startupStderr = undefined;
+    if (
+      startup === undefined ||
+      !active.startupExitObserved ||
+      active.tree.failureReason?.() !== undefined ||
+      active.tree.resourceLimitReason?.() !== undefined
+    )
+      return;
+    emitServerDiagnostic(this.deps.diagnostics, {
+      correlationId: active.context.runId,
+      timestamp: new Date(this.deps.now()).toISOString(),
+      operation: "coding-runtime.exit",
+      source: "coding-runtime-manager.exit",
+      errorClass: "RuntimeUnexpectedExit",
+      message: "runtime-exited-before-ready",
+      runtimeStartupFailure: startup.finish(),
+    });
+  }
+
   private async disposeAndReleaseAfterReap(
     active: ActiveRuntime,
     receipt: RuntimeReapReceipt,
   ): Promise<boolean> {
     if (!(await boundedStreamDrain(active))) return false;
+    this.recordDrainedStartupExit(active);
     try {
       if (
         active.openCodeLifecycleAdapter?.dispose !== undefined &&

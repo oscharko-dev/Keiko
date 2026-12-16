@@ -671,6 +671,17 @@ function npmRuntimeReapFields(line, schema) {
     : {};
 }
 
+function npmRuntimeStartupFields(line, schema, runRelated) {
+  if (
+    runRelated !== true ||
+    line.op !== "server.diagnostic.failure" ||
+    line.diagnosticOperation !== "coding-runtime.exit" ||
+    line.source !== "coding-runtime-manager.exit"
+  )
+    return {};
+  return Object.fromEntries(npmDiagnosticField(line, schema, "runtimeStartupFailure"));
+}
+
 function npmRuntimeFailureTimeline(lines, runId) {
   return lines
     .filter((line) => NPM_FAILURE_OPERATIONS.has(line?.op))
@@ -684,6 +695,7 @@ function npmRuntimeFailureTimeline(lines, runId) {
         ...Object.fromEntries(
           NPM_DIAGNOSTIC_FIELDS.flatMap((name) => npmDiagnosticField(line, schema, name)),
         ),
+        ...npmRuntimeStartupFields(line, schema, runRelated),
         ...(runRelated === true && line.op === WINDOWS_TREE_REAPED_OPERATION
           ? npmRuntimeReapFields(line, schema)
           : {}),

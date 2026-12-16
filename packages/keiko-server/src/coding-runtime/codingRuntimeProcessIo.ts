@@ -1,4 +1,5 @@
 import { createHash, type Hash } from "node:crypto";
+import type { RuntimeStartupFailure } from "../diagnostics-log.js";
 
 export const CODING_RUNTIME_MAX_LINE_BYTES = 8 * 1024;
 const CODING_RUNTIME_MAX_SUMMARY_BYTES = 1_073_741_824;
@@ -35,6 +36,68 @@ export interface CodingRuntimeStderrDrainerOptions {
   readonly maxLines?: number | undefined;
   readonly summaryIntervalBytes?: number | undefined;
   readonly onSummary?: ((summary: CodingRuntimeStderrSummary) => void) | undefined;
+}
+
+export interface CodingRuntimeStartupStderr {
+  push(chunk: Buffer | string): void;
+  finish(): RuntimeStartupFailure;
+}
+
+const STARTUP_STDERR_MAX_BYTES = 16 * 1024;
+const STARTUP_STDERR_MAX_LINE_BYTES = 2 * 1024;
+
+// OpenCode prints the fatal startup cause to stderr. Match only whole error prefixes with fixed
+// system codes. Paths, error prose and stack frames never become evidence.
+const STARTUP_FAILURE_MATCHERS: readonly [RegExp, RuntimeStartupFailure][] = [
+  [
+    /^\s*(?:SQLiteError|SqliteError|SqlError):\s+(?:unable to open database file|SQLITE_CANTOPEN)\b/u,
+    "database-open-failed",
+  ],
+  [
+    /^\s*(?:Error:\s+)?(?:listen|bind) (?:EACCES|EADDRINUSE|EADDRNOTAVAIL|EPERM)\b/u,
+    "listener-unavailable",
+  ],
+  [
+    /^\s*(?:Error:\s+)?(?:EACCES|EPERM): (?:permission denied|operation not permitted), (?:access|mkdir|open|read|realpath|rename|stat|unlink|write)\b/u,
+    "filesystem-access-denied",
+  ],
+  [
+    /^\s*(?:Error:\s+)?ENOENT: no such file or directory, (?:access|mkdir|open|read|realpath|rename|stat|unlink|write)\b/u,
+    "filesystem-path-missing",
+  ],
+  [/^\s*(?:Error:\s+)?Cannot find (?:module|package)\b/u, "module-load-failed"],
+];
+
+/** Inspects a bounded startup prefix and keeps only a closed classification. */
+export function createCodingRuntimeStartupStderr(): CodingRuntimeStartupStderr {
+  let inspectedBytes = 0;
+  let incomplete = false;
+  let observed: RuntimeStartupFailure | undefined;
+  const parser = createCodingRuntimeLineParser({
+    maxLineBytes: STARTUP_STDERR_MAX_LINE_BYTES,
+    onLine: (line) => {
+      const match = STARTUP_FAILURE_MATCHERS.find(([pattern]) => pattern.test(line))?.[1];
+      if (match !== undefined) {
+        observed = observed === undefined || observed === match ? match : "multiple-startup-errors";
+      }
+    },
+  });
+  return {
+    push(chunk): void {
+      if (incomplete) return;
+      const remaining = STARTUP_STDERR_MAX_BYTES - inspectedBytes;
+      const input = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.slice(0, remaining));
+      const prefix = input.subarray(0, remaining);
+      inspectedBytes += prefix.length;
+      const parsed = parser.push(prefix);
+      incomplete = !parsed.ok || input.length > remaining || chunk.length > remaining;
+    },
+    finish(): RuntimeStartupFailure {
+      if (incomplete || !parser.finish().ok) return "startup-output-incomplete";
+      if (inspectedBytes === 0) return "no-startup-output";
+      return observed ?? "unclassified-startup-output";
+    },
+  };
 }
 
 export interface CodingRuntimeProcessSummary {

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CODING_RUNTIME_MAX_LINE_BYTES,
   createCodingRuntimeLineParser,
+  createCodingRuntimeStartupStderr,
   createCodingRuntimeStderrDrainer,
 } from "./codingRuntimeProcessIo.js";
 
@@ -82,6 +83,43 @@ describe("coding runtime process I/O", () => {
     expect(overflowed.bytes).toBe(64);
     expect(overflowed.truncated).toBe(true);
     expect(overflowed.overflowed).toBe(true);
+  });
+
+  it.each([
+    ["SQLiteError: unable to open database file", "database-open-failed"],
+    ["Error: listen EADDRINUSE: address already in use", "listener-unavailable"],
+    ["Error: EACCES: permission denied, open", "filesystem-access-denied"],
+    ["Error: ENOENT: no such file or directory, stat", "filesystem-path-missing"],
+    ["Error: Cannot find module", "module-load-failed"],
+  ])("returns a closed label for the fatal line %s", (line, expected) => {
+    const startup = createCodingRuntimeStartupStderr();
+    startup.push(Buffer.from(line.slice(0, 3)));
+    startup.push(Buffer.from(line.slice(3) + " 'synthetic-private-path'"));
+    expect(startup.finish()).toBe(expected);
+  });
+
+  it("keeps incomplete, empty, ambiguous and unrelated output distinct", () => {
+    const empty = createCodingRuntimeStartupStderr();
+    expect(empty.finish()).toBe("no-startup-output");
+    const unknown = createCodingRuntimeStartupStderr();
+    unknown.push("trace=Error: EACCES: permission denied");
+    expect(unknown.finish()).toBe("unclassified-startup-output");
+    const ambiguous = createCodingRuntimeStartupStderr();
+    ambiguous.push("Error: EACCES: permission denied, open\nError: listen EADDRINUSE\n");
+    expect(ambiguous.finish()).toBe("multiple-startup-errors");
+    const malformed = createCodingRuntimeStartupStderr();
+    malformed.push(Buffer.of(0xc3));
+    expect(malformed.finish()).toBe("startup-output-incomplete");
+  });
+
+  it("does not classify a truncated line or a fatal record beyond the startup byte budget", () => {
+    const longLine = createCodingRuntimeStartupStderr();
+    longLine.push("Error: EACCES: permission denied, open " + "x".repeat(4096));
+    expect(longLine.finish()).toBe("startup-output-incomplete");
+    const longPrefix = createCodingRuntimeStartupStderr();
+    longPrefix.push("startup trace\n".repeat(2000));
+    longPrefix.push("Error: EACCES: permission denied, open");
+    expect(longPrefix.finish()).toBe("startup-output-incomplete");
   });
 
   it("drains a 1 MiB stderr producer without retaining producer content or buffering it", () => {

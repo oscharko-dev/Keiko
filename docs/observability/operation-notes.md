@@ -1412,6 +1412,12 @@ its step on the `coding-runtime.exit` diagnostic, for example `supervisor-no-des
 an SSH or service session); the refusal words are one per supervisor error code and
 `nativeRuntimeProcessTree.refusal-codes.test.ts` fails when a code lacks its own.
 
+An unexpected OpenCode exit before readiness also records a closed `runtimeStartupFailure` on
+`coding-runtime.exit` after the verified reap and stream drain. Its classifier inspects at most
+16 KiB of startup stderr and 2 KiB per line, then keeps only a category for a recognized error or
+the status of the inspection. Supervisor and resource refusals keep their own diagnostics. The
+failed npm admission receipt retains the closed startup classification for its matching run.
+
 A runtime Git `status` reads the repository once: its facts and its answer come from the same raw
 scan. `git.raw-status.conversion-settled` (and `.conversion-failed`) additionally carry `listingMs`,
 `scanMs`, `settleMs` and `gitSpawnCount`: where the scan's time went and how many Git processes the

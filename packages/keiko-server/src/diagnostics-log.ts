@@ -31,6 +31,23 @@ const SERVER_DIAGNOSTIC_STAGES = ["grounded-pack-validation", "grounded-turn-com
 export type ServerDiagnosticStage = (typeof SERVER_DIAGNOSTIC_STAGES)[number];
 const DIAGNOSTIC_STAGE_SET: ReadonlySet<string> = new Set(SERVER_DIAGNOSTIC_STAGES);
 
+const RUNTIME_STARTUP_FAILURES = [
+  "database-open-failed",
+  "filesystem-access-denied",
+  "filesystem-path-missing",
+  "listener-unavailable",
+  "module-load-failed",
+  "multiple-startup-errors",
+  "no-startup-output",
+  "startup-output-incomplete",
+  "unclassified-startup-output",
+] as const;
+export type RuntimeStartupFailure = (typeof RUNTIME_STARTUP_FAILURES)[number];
+
+function runtimeStartupFailure(value: unknown): RuntimeStartupFailure | undefined {
+  return RUNTIME_STARTUP_FAILURES.find((reason) => reason === value);
+}
+
 function diagnosticStage(value: unknown): ServerDiagnosticStage | undefined {
   return typeof value === "string" && DIAGNOSTIC_STAGE_SET.has(value)
     ? (value as ServerDiagnosticStage)
@@ -87,6 +104,12 @@ const SERVER_DIAGNOSTIC_FAILURE_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: SERVER_DIAGNOSTIC_STAGES,
+    },
+    runtimeStartupFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_FAILURES,
     },
     diagnosticOutcome: {
       type: "string",
@@ -288,6 +311,7 @@ export interface ServerDiagnosticRecord {
   readonly errorClass: string;
   /** Code-declared stage preserved by canonical export; never derived from error text. */
   readonly diagnosticStage?: ServerDiagnosticStage | undefined;
+  readonly runtimeStartupFailure?: RuntimeStartupFailure | undefined;
   readonly diagnosticOutcome?: (typeof DIAGNOSTIC_OUTCOMES)[number] | undefined;
   readonly validationReasons?: readonly PackValidationReason[] | undefined;
   readonly violationCount?: number | undefined;
@@ -487,6 +511,11 @@ function diagnosticActivityLogFields(record: ServerDiagnosticRecord): Record<str
     if (value !== undefined) fields[key] = value;
   }
   addBoundedField(fields, "diagnosticStage", diagnosticStage(record.diagnosticStage));
+  addBoundedField(
+    fields,
+    "runtimeStartupFailure",
+    runtimeStartupFailure(record.runtimeStartupFailure),
+  );
   addBoundedField(fields, "code", boundedDiagnosticCode(record.code));
   if (
     record.parentCorrelationId !== undefined &&
@@ -762,6 +791,7 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "sse-listener-failed",
   "runtime-event-invalid",
   "runtime-exit-code",
+  "runtime-exited-before-ready",
   "runtime-stderr-counts",
   "runtime-stream-drain-failed",
   "runtime-approval-revocation-failed",
@@ -1113,6 +1143,7 @@ function sanitizeDiagnosticRecord(record: ServerDiagnosticRecord): ServerDiagnos
     correlationId: sanitizedCorrelationId(record.correlationId),
     parentCorrelationId: sanitizedParentCorrelationId(record.parentCorrelationId),
     diagnosticStage: diagnosticStage(record.diagnosticStage),
+    runtimeStartupFailure: runtimeStartupFailure(record.runtimeStartupFailure),
   };
 }
 
