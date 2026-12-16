@@ -574,7 +574,7 @@ const documentsDescriptors: Partial<
 function knowledgeDocumentsDescriptor(
   audience: KnowledgeDocumentsAudience,
 ): ReturnType<typeof createToolDescriptor> {
-  return (documentsDescriptors[audience] ??= createToolDescriptor({
+  documentsDescriptors[audience] ??= createToolDescriptor({
     toolRef: createToolRef(KNOWLEDGE_DOCUMENTS_TOOL_ID, KNOWLEDGE_DOCUMENTS_CONTRACT_VERSION),
     description: DOCUMENTS_DESCRIPTIONS[audience],
     inputSchema: compileExternalCatalogSchema(
@@ -602,7 +602,8 @@ function knowledgeDocumentsDescriptor(
     },
     idempotency: "server-key-required",
     cancellation: "before-effect",
-  }));
+  });
+  return documentsDescriptors[audience];
 }
 
 export function createKnowledgeDocumentsTool<Context extends RequirementsToolContext>(
