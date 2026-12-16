@@ -280,14 +280,15 @@ export function discoverNpmLaneOpenCode(
  * A verification step runs only this supervisor, so it needs neither the OpenCode payload tree
  * nor the secure-read helper, which the sidecar's own launch path attests (#4491).
  */
+interface NpmLaneSupervisorCandidate {
+  readonly supervisorPath: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+}
+
 export type NpmLaneSupervisorDiscovery =
   | { readonly outcome: "inactive" | "refused" }
-  | {
-      readonly outcome: "found";
-      readonly supervisorPath: string;
-      readonly sha256: string;
-      readonly sizeBytes: number;
-    };
+  | ({ readonly outcome: "found" } & NpmLaneSupervisorCandidate);
 
 /** Whether the file's bytes are the compiled supervisor pin: its size first, then its digest. */
 function supervisorMatchesPin(path: string, pin: NpmLaneRuntimeSupervisorApproval): boolean {
@@ -316,20 +317,11 @@ function* matchingSupervisors(
   input: DevLaneOpenCodeDiscoveryInput,
   packageRoots: readonly string[],
   target: DevLaneOpenCodeTarget,
-  pin: NpmLaneRuntimeSupervisorApproval,
-  deferAttestationForSingleCopy: boolean | undefined,
+  pin: NpmLaneRuntimeSupervisorApproval | undefined,
 ): Generator<string, undefined> {
-  // A damaged or unreadable nearest copy must not hide a later one that matches. With only one
-  // copy, the verification caller can judge the bytes once and report a precise refusal.
-  const rankingPin =
-    deferAttestationForSingleCopy === true && packageRoots.length === 1 ? undefined : pin;
   for (const packageRoot of packageRoots) {
     try {
-      const path = admittedSupervisorPath(
-        join(packageRoot, NPM_LANE_RUNTIME_DIR),
-        target,
-        rankingPin,
-      );
+      const path = admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin);
       if (path !== undefined) yield path;
     } catch (error) {
       reportDiscoveryFailure(input, error);
@@ -386,30 +378,59 @@ type NpmLaneSupervisorOptions =
   | { readonly purpose: "gateway-service"; readonly deferAttestationForSingleCopy?: never }
   | { readonly purpose?: "editor-verification"; readonly deferAttestationForSingleCopy?: boolean };
 
-export function discoverNpmLaneRuntimeSupervisor(
-  input: DevLaneOpenCodeDiscoveryInput,
-  options: NpmLaneSupervisorOptions = {},
-): NpmLaneSupervisorDiscovery {
+function npmLaneSupervisorPlan(input: DevLaneOpenCodeDiscoveryInput):
+  | { readonly outcome: "inactive" | "refused" }
+  | {
+      readonly outcome: "found";
+      readonly packageRoots: readonly string[];
+      readonly pin: NpmLaneRuntimeSupervisorApproval;
+      readonly stepNode: NpmLaneStepNodeApproval | undefined;
+    } {
   const target = targetFromDiscoveryInput(input);
   if (target !== "windows-x64") return { outcome: "inactive" };
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
+  const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
+  if (packageRoots.length === 0) return { outcome: "inactive" };
+  const pin = approval.runtimeSupervisor;
+  if (pin === undefined) return { outcome: "refused" };
+  return { outcome: "found", packageRoots, pin, stepNode: approval.stepNode };
+}
+
+/** Nearest first, with the same structural checks the synchronous locator applies. */
+export function discoverNpmLaneSupervisorCandidates(
+  input: DevLaneOpenCodeDiscoveryInput,
+): readonly NpmLaneSupervisorCandidate[] {
   try {
-    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
-    if (packageRoots.length === 0) return { outcome: "inactive" };
-    const pin = approval.runtimeSupervisor;
-    if (pin === undefined) return { outcome: "refused" };
-    const admitted = matchingSupervisors(
-      input,
-      packageRoots,
-      target,
-      pin,
-      options.deferAttestationForSingleCopy,
+    const plan = npmLaneSupervisorPlan(input);
+    if (plan.outcome !== "found") return [];
+    const { packageRoots, pin } = plan;
+    return Array.from(
+      matchingSupervisors(input, packageRoots, "windows-x64", undefined),
+      (supervisorPath) => ({ supervisorPath, sha256: pin.sha256, sizeBytes: pin.sizeBytes }),
     );
+  } catch (error) {
+    reportDiscoveryFailure(input, error);
+    return [];
+  }
+}
+
+export function discoverNpmLaneRuntimeSupervisor(
+  input: DevLaneOpenCodeDiscoveryInput,
+  options: NpmLaneSupervisorOptions = {},
+): NpmLaneSupervisorDiscovery {
+  try {
+    const plan = npmLaneSupervisorPlan(input);
+    if (plan.outcome !== "found") return plan;
+    const { packageRoots, pin } = plan;
+    // With only one copy, the verification caller can judge the bytes and report a precise refusal.
+    const rankingPin =
+      options.deferAttestationForSingleCopy === true && packageRoots.length === 1 ? undefined : pin;
+    const admitted = matchingSupervisors(input, packageRoots, "windows-x64", rankingPin);
     const path =
       options.purpose === "gateway-service"
         ? admitted.next().value
-        : preferredSupervisor(input, [...admitted], approval.stepNode);
+        : preferredSupervisor(input, [...admitted], plan.stepNode);
     return path === undefined
       ? { outcome: "refused" }
       : { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes };
