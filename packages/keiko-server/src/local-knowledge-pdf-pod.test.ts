@@ -123,7 +123,7 @@ function gatewayConfig(): GatewayConfig {
     providers: ids.map((modelId) => ({
       modelId,
       baseUrl: "https://provider.example/v1",
-      apiKey: "test-api-key-1234567890",
+      apiKey: "fixture",
       timeoutMs: 30_000,
       maxRetries: 0,
       retryBaseDelayMs: 500,
