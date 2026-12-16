@@ -138,7 +138,6 @@
     "check:editor-bundle-size": "node scripts/editor-bundle-size.mjs",
     "check:editor-release-evidence": "node scripts/editor-release-evidence.mjs",
     "check:update-ui-evidence": "node scripts/check-update-ui-evidence.mjs",
-    "check:help-screenshots": "node scripts/check-help-screenshots.mjs",
     "check:perf-evidence": "node scripts/perf-evidence-gate.mjs",
     "check:perf-evidence:editor": "node scripts/perf-evidence-gate.mjs --target editor",
     "check:perf-evidence:workspace": "node scripts/perf-evidence-gate.mjs --target workspace",

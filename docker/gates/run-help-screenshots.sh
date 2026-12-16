@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Produces the shipped help screenshots in the gates image (Issue #4652). Started by
+# Produces the window pictures for the handbook in the gates image (Issue #4652). Started by
 # `npm run generate:help-screenshots`, which passes the checkout's file list on standard input.
 #
 # The images are captured from a copy of the checkout inside the container: a build on the bind mount
@@ -29,6 +29,6 @@ step "capture the help screenshots" \
   npx --ignore-scripts playwright test --config tests/e2e/help-screenshots/playwright.config.ts
 
 # Only a complete run replaces the images, and it replaces all of them: no older image survives.
-target=/repo/packages/keiko-ui/public/help
+target=/repo/tests/e2e/help-screenshots/output
 rm -rf "$target"
-cp -R "$output/help" "$target"
+cp -R "$output" "$target"

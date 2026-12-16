@@ -882,3 +882,11 @@ checked-in PNGs are those of #4681 and predate the help button.
 After the merge with #4688 all four original producers passed again in the Linux gates image (Node
 26.13.1) on a clean checkout of the signed head the records name. No stylesheet, fixture or producer
 changed. The checked-in PNGs retain their original capture provenance.
+
+## Help guides without screenshots — 2026-12-16 (#4709)
+
+`package.json` lost the `check:help-screenshots` script, because the guides are text only now. This
+run also covers the merge with #4698. All four original producers passed in the Linux gates image
+(Node 26.13.1) on a clean checkout of the signed head the records name. No stylesheet of the shared
+shell, fixture or producer changed with #4709. The checked-in PNGs retain their original capture
+provenance.

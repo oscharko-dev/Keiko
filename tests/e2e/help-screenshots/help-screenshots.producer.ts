@@ -8,14 +8,14 @@ import {
   helpFigurePath,
   type HelpFigureLocale,
   type HelpFigureSpec,
-} from "../../../packages/keiko-ui/src/app/components/desktop/help/helpFigures.js";
+} from "./helpFigures.js";
 import { workspaceStorageArgs } from "../support/workspace-storage.js";
 import { FIXTURE_CONTENT } from "./fixture-content.js";
 import { createDemoProject, FIXED_NOW, registerDemoProject } from "./fixtures.js";
 import { SCENES, type Scene } from "./scenes.js";
 
 const OUTPUT_ROOT =
-  process.env.KEIKO_HELP_SCREENSHOT_DIR ?? join(process.cwd(), "packages/keiko-ui/public");
+  process.env.KEIKO_HELP_SCREENSHOT_DIR ?? join(process.cwd(), "tests/e2e/help-screenshots/output");
 const WINDOW = { id: "help-figure", x: 40, y: 40, w: 960, h: 640, z: 1, max: false } as const;
 const STABLE_CAPTURES = 3;
 

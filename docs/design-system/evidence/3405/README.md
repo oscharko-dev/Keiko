@@ -1411,3 +1411,10 @@ The window help branch was merged with `dev` after #4688. The nine Chromium case
 gates image with Node 26.13.1. The three records were renewed from a clean clone of `ed13e8015`. A
 pixel comparison of the 14 captures with the committed ones showed no visible change, so the
 committed ones were kept.
+
+## Help guides without screenshots — 2026-12-16 (#4709)
+
+The optional widget catalogs lost the captions of the help screenshots, and four guide steps now say
+in words what their picture showed. The nine Chromium cases passed in the Linux gates image with Node
+26.13.1. The three records were renewed from a clean clone of `88758bd84`, which also contains the
+merge with #4698. The committed captures were kept.
