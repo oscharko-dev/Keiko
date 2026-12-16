@@ -1610,6 +1610,7 @@ export class Gateway {
   private readonly promptCounter: ProviderPromptCounter;
   private readonly promptCalibration = new PromptCalibrationLedger();
   private readonly clock: Clock;
+  private readonly wallNow = (): number => this.clock.now();
   private readonly random: () => number;
   private readonly adapter: ProviderAdapter | undefined;
   private readonly fetchImpl: typeof fetch | undefined;
@@ -1630,7 +1631,7 @@ export class Gateway {
   ) {
     this.spendBudget = deps.spendBudget;
     this.clock = deps.clock ?? systemClock;
-    this.promptCounter = new ProviderPromptCounter(() => this.clock.now());
+    this.promptCounter = new ProviderPromptCounter(this.wallNow);
     this.random = deps.random ?? Math.random;
     this.adapter = deps.adapter;
     this.fetchImpl = deps.fetchImpl;
@@ -1639,7 +1640,7 @@ export class Gateway {
     );
     this.reasoningHistory =
       deps.reasoningHistorySource?.reasoningHistory ??
-      new GatewayReasoningHistory(this.log, () => this.clock.now());
+      new GatewayReasoningHistory(this.log, this.wallNow);
     this.configurationCorrelationId = deps.configurationCorrelationId;
     this.onContextWindowReported = deps.onContextWindowReported;
     this.providers = new Map(config.providers.map((p) => [p.modelId, p]));
@@ -1770,7 +1771,7 @@ export class Gateway {
       correlationId: ids.correlationId,
       log: this.log,
       now: () => callClock.now(),
-      catalogWallNow: this.clock.now,
+      catalogWallNow: this.wallNow,
       counter: this.promptCounter,
       calibration: this.promptCalibration,
       fetchImpl: this.fetchImpl,
@@ -2091,7 +2092,7 @@ export class Gateway {
     const maxOutputTokens = request.maxOutputTokens ?? profile.reservedOutputTokens;
     const tools = createGatewayToolCatalogBridge(
       request,
-      { offerNow: (): number => callClock.now(), wallNow: this.clock.now },
+      { offerNow: (): number => callClock.now(), wallNow: this.wallNow },
       withCorrelationId(this.log, correlationId),
       false,
     ).tools;
@@ -3323,7 +3324,7 @@ export class Gateway {
         costClass: route.capability.costClass,
         compatibilityMemoScope: route.compatibilityMemoScope,
         compatibilityCallScope: {},
-        now: this.clock.now,
+        now: this.wallNow,
         catalogNow: (): number => callClock.now(),
         fetchImpl: this.fetchImpl,
         log: this.log,
