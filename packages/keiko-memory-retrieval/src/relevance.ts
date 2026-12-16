@@ -374,23 +374,33 @@ const QUESTION_WORDS: ReadonlySet<string> = new Set(
 // These words have only a technical sense, so one of them proves the technical use of the name.
 const PLATFORM_WORDS = new Set(
   tokenize(
-    "github gitlab jenkins docker kubernetes yaml linter deployment repository compiler pipeline " +
-      "pipelines endpoint schema",
+    "github gitlab jenkins docker kubernetes yaml linter deployment compiler endpoint schema " +
+      "runner runners configure configured configuration konfigurieren",
   ),
 );
-// People also run an interview and do a job. These need a second one, or the name as a compound.
+// People also run an interview and do a job, so these count as one word however many there are.
+const EVERYDAY_WORDS = new Set(
+  tokenize(
+    "action actions job jobs run runs script scripts start starts startet starten test tests testet",
+  ),
+);
 const EXECUTION_WORDS = new Set(
   tokenize(
-    "action actions build builds compile compiles configure configured configuration deploy deploys " +
-      "install job jobs lint merge queries query run runner runners runs script scripts server servers " +
-      "start starts startet starten test tests trigger triggers workflow workflows testet bauen baut",
+    "build builds config compile compiles deploy deploys install lint merge pipeline pipelines queries " +
+      "query repository server servers trigger triggers workflow workflows bauen baut",
   ),
 );
+const EXECUTION_COMPOUNDS = new Set(
+  tokenize("build job jobs pipeline pipelines runner runners server servers"),
+);
 // "This is not", "isn't about", "we do not mean": the denial belongs to the meaning itself.
+// "The problem is not the continuous integration" speaks about the thing and denies no name.
 const DENIAL_BEFORE = new RegExp(
-  "(?:^| )(?:(?:is|was|are|s) not|(?:isn|wasn|aren) t|(?:ist|war|sind) (?:nicht|keine?)|" +
-    "(?:not|t|never|nicht) (?:mean|meant|about|talking about)|(?:meinen|meine) (?:wir |ich )?nicht)" +
-    "(?: (?:about|talking|an?|the|our|die|eine))*$",
+  "(?:^| )(?:" +
+    "(?:(?:is|was|are|s) not|(?:isn|wasn|aren) t|(?:ist|war|sind) (?:nicht|keine?))(?: (?:an?|eine?))?|" +
+    "(?:(?:not|t|never|nicht) (?:mean|meant|about|talking about|stand for)|" +
+    "no (?:link|relation|connection) to|(?:meinen|meine) (?:wir |ich )?nicht)" +
+    "(?: (?:an?|the|our|die|eine))?)$",
   "u",
 );
 const DENIAL_AFTER = /^(?:is|was|ist|war) (?:not|nicht) (?:meant|gemeint)(?: |$)/u;
@@ -402,14 +412,16 @@ const TOOL_INVOCATION = new RegExp(
   "^\\s+(?:" +
     [
       "mod (?:download|edit|graph|init|tidy|vendor|verify|why)(?!\\p{L})",
-      "(?:fmt|vet)(?:\\s*$|\\s+[.-])",
-      "(?:build|clean|generate|test|tool|work) (?:\\S*/\\.\\.|-{1,2}\\p{L}|\\S+\\.go(?!\\S))",
+      "(?:fmt|vet)\\s+[.-]",
+      "(?:build|clean|generate|test|tool|work) (?:\\S*/\\.\\.|-\\p{L}|\\S+\\.go(?!\\S))",
       "(?:get|install|list|run) (?:\\S*/\\.\\.|\\S+\\.go(?!\\S))",
-      `(?:build|clean|fmt|generate|get|install|list|mod|run|test|tool|vet|work) (?:\\S*/\\S+ )?${TOOL_OUTCOMES}(?!\\S)`,
+      `(?:build|clean|fmt|generate|get|install|list|mod|run|test|tool|vet|work) (?:(?:\\./\\S+|\\S+/\\.\\.\\.) )?${TOOL_OUTCOMES}(?![^\\s.,!?])`,
     ].join("|") +
     ")",
   "u",
 );
+const TOOL_COMMAND =
+  /^Go (?:build|clean|fmt|generate|get|install|list|mod|run|test|tool|vet|work)(?![\p{L}\p{N}])/u;
 const MAX_INVOCATION = 120;
 const TIME_PREPOSITIONS: ReadonlySet<string> = new Set("after before until".split(" "));
 // "Status: Go" is an approval, "Backend language: Go" is a name.
@@ -420,7 +432,7 @@ const APPROVAL_KEYS: ReadonlySet<string> = new Set(
 const LANGUAGE_NOUNS: ReadonlySet<string> = new Set(
   (
     "api binary binaries code compiler dependencies generics module modules package packages " +
-    "routine routines runtime service services tooling toolchain version versions worker workers"
+    "routine routines runtime setup service services tooling toolchain version versions worker workers"
   ).split(" "),
 );
 const REQUEST_VERBS: ReadonlySet<string> = new Set(
@@ -471,8 +483,16 @@ const OWNERSHIP_LINKS: ReadonlySet<string> = new Set(["has", "hat"]);
 const PARTITIVE_LINKS: ReadonlySet<string> = new Set(["of", "von"]);
 const PROJECT_LINKS: ReadonlySet<string> = new Set("in within for im fur".split(" "));
 const APPROVAL_SOURCES: ReadonlySet<string> = new Set("from von vom".split(" "));
-const OWN_DETERMINERS: ReadonlySet<string> = new Set("our unser unsere".split(" "));
-const PLACE_LINKS: ReadonlySet<string> = new Set("on in auf im".split(" "));
+const CHOICE_SCOPES: ReadonlySet<string> = new Set("by for in at fur bei".split(" "));
+const PAST_FORMS: ReadonlySet<string> = new Set(
+  "won broke went took fell got lost came".split(" "),
+);
+// "@bot Go check it" and "Hey @alice-smith, Go check it" address someone first.
+const ADDRESS =
+  /^\s*(?:(?:hey|hi|hello|hallo|ok|okay|please|bitte|thanks)\s+)?@[\p{L}\p{N}][\p{L}\p{N}/._-]{0,80},?\s+$/iu;
+const MAX_ADDRESS = 120;
+const PAIR_DETERMINERS: ReadonlySet<string> = new Set("our unser unsere die".split(" "));
+const PLACE_LINKS: ReadonlySet<string> = new Set("on in from auf im".split(" "));
 const TOPIC_SCOPE_LINKS: ReadonlySet<string> = new Set([
   ...PROJECT_LINKS,
   ..."at from of on to with an bei mit nach von zu".split(" "),
@@ -544,8 +564,8 @@ const DEFINITION_PATTERN = new RegExp(
     ADVERB_PATTERN +
     String.raw`(?:(?:in|within|at|bei|im|fur|for|with) (?:\S+ ){1,3}?)?` +
     ADVERB_PATTERN +
-    "(?:(?:to|as|als) )?" +
-    "(?:means?|meant|meaning|refer to|bedeute[nt]|heisst|meint|bezeichnet|denotes|abbreviates|aka|refers to|" +
+    "(?:is used )?(?:(?:to|as|als) )?" +
+    "(?:means?|say|meant|meaning|refer to|bedeute[nt]|heisst|meint|bezeichnet|denotes|abbreviates|aka|refers to|" +
     "(?:we|i|you|they) (?:mean|meant)|meinen wir|meine ich|verstehen wir|" +
     `stands ${ADVERB_PATTERN}for|steht ${ADVERB_PATTERN}fur|` +
     `(?:(?:is|ist) ${ADVERB_PATTERN})?(?:(?:the|an?|our|die|das|eine?|unsere?) )?` +
@@ -1364,10 +1384,19 @@ function isFiniteVerb(written: string): boolean {
 function isHeading(mention: CodingMention, gap: string): boolean {
   if (/^\s+[-—–]\s+$/u.test(gap)) return isFunctionStart(mention);
   if (!/^\s*:\s*$/u.test(gap) || precedesCommandVerb(mention)) return false;
-  // "open" also describes a noun: "Go: open questions".
-  const word = codingWord(mention.words, mention.next);
-  if (word !== "open" && REQUEST_VERBS.has(word)) return false;
-  return mention.words.length - mention.next > 1 || isFunctionStart(mention);
+  return !opensRequest(mention) && (namesSubject(mention) || isFunctionStart(mention));
+}
+
+/** "Go: lint rules" is a heading too, but "Go: install Prettier" and "Go: run prettier" are not. */
+function opensRequest({ words, next }: CodingMention): boolean {
+  const word = codingWord(words, next);
+  const object = words[next + 1]?.[0] ?? "";
+  return word === "run" || (REQUEST_VERBS.has(word) && /^\p{Lu}/u.test(object));
+}
+
+/** "Go: naming" and "Go: versions" name a subject, "Go: celebrate" does not. */
+function namesSubject({ words, next }: CodingMention): boolean {
+  return words.length - next > 1 || /(?:ing|[^s]s)$/u.test(codingWord(words, next));
 }
 
 /** A command continues with its verb; a description, relative clause or second name does not. */
@@ -1409,7 +1438,9 @@ function followsLeadIn({ sentence, words, index }: CodingMention): boolean {
 function canStartClause(mention: CodingMention): boolean {
   const { sentence, words, index, start } = mention;
   const previous = words[index - 1];
-  if (previous === undefined) return true;
+  if (previous === undefined || isAddressed(mention)) return true;
+  // "As expected, Go won"
+  if (PAST_FORMS.has(codingWord(words, mention.next))) return false;
   if (sentence.slice(endOfWord(previous), start).includes(",")) {
     return (
       endsInRequest(mention) ||
@@ -1418,10 +1449,12 @@ function canStartClause(mention: CodingMention): boolean {
       followsStatement(mention)
     );
   }
-  // "@bot Go check it" addresses someone first.
-  if (index === 1 && sentence.charAt(previous.index - 1) === "@") return true;
   if (!COORDINATORS.has(codingWord(words, index - 1))) return followsSpeaker(mention);
   return words[mention.next] !== undefined && followsRequest(mention);
+}
+
+function isAddressed({ sentence, start }: CodingMention): boolean {
+  return start <= MAX_ADDRESS && ADDRESS.test(sentence.slice(0, start));
 }
 
 const MAX_TIME_WORDS = 3;
@@ -1457,7 +1490,9 @@ function followsRequest({ words, index, clauseStart }: CodingMention): boolean {
 }
 
 /** "All good, Go deploy." and "Alles klar, Go!" end with the request. */
-function endsInRequest({ words, next, isQuestion }: CodingMention): boolean {
+function endsInRequest({ words, next, isQuestion, clauseStart }: CodingMention): boolean {
+  // "For CLI tools, Go." and "By default, Go." name the choice.
+  if (CHOICE_SCOPES.has(codingWord(words, clauseStart))) return false;
   return !isQuestion && words.length - next < 2;
 }
 
@@ -1629,15 +1664,25 @@ function isLanguageUse(mention: CodingMention): boolean {
   const following = words[next];
   if (following === undefined || !hasHorizontalGap(sentence, end, following.index)) return false;
   const word = codingWord(words, next);
-  if (LANGUAGE_NOUNS.has(word)) return true;
-  if (isQuestion && ALTERNATIVE_LINKS.has(word)) return !precedesCommandVerb(mention);
-  return index > 0 && continuesNamePair(codingWord(words, index - 1), word);
+  if (LANGUAGE_NOUNS.has(word)) return !takesObject(codingWord(words, next + 1));
+  if (isQuestion && ALTERNATIVE_LINKS.has(word))
+    return !precedesCommandVerb(mention) && !followsSpeaker(mention);
+  return index > 0 && continuesNamePair(mention, word);
+}
+
+/** "Go code it" and "Go package the release" are requests; "Go code that fails" is not. */
+function takesObject(word: string): boolean {
+  return word !== "that" && startsObject(word);
 }
 
 /** "Rust is our default, Go our fallback" and "Install docker and Go on my laptop" */
-function continuesNamePair(previous: string, following: string): boolean {
-  if (OWN_DETERMINERS.has(following)) return true;
-  return COORDINATORS.has(previous) && PLACE_LINKS.has(following);
+function continuesNamePair({ words, index, clauseStart }: CodingMention, word: string): boolean {
+  if (word === "auch" || word === "too") return true;
+  if (PAIR_DETERMINERS.has(word)) {
+    const first = Math.max(clauseStart, index - MAX_STATEMENT_WORDS);
+    return words.slice(first, index).some(([verb]) => verb === "is" || verb === "ist");
+  }
+  return COORDINATORS.has(codingWord(words, index - 1)) && PLACE_LINKS.has(word);
 }
 
 /** Whether the sentence around the capital shows a name, where a verb could not stand. */
@@ -2035,6 +2080,11 @@ function isStatementSubject({ sentence, words, next, end }: CodingMention): bool
   );
 }
 
+/** "`Go test ./...`" in backticks is the command itself. */
+function isToolCommand({ sentence, start }: CodingMention, quote: CodingQuotation): boolean {
+  return sentence.charAt(start) === "`" && TOOL_COMMAND.test(quote.content ?? "");
+}
+
 /** Whether the text uses the name as a name, outside an interface action and a literal quotation. */
 function isWrittenTopic(
   mention: CodingMention,
@@ -2042,6 +2092,7 @@ function isWrittenTopic(
   quote: CodingQuotation | undefined,
 ): boolean {
   if (mention.isActionOpen && !isStatementSubject(mention)) return false;
+  if (quote !== undefined && isToolCommand(mention, quote)) return true;
   if (quote !== undefined && !isMarkedName(mention, spelling, quote)) return false;
   return CANONICAL_DEFINITIONS.has(spelling) || isCodeSpan(mention) || isWrittenName(mention);
 }
@@ -2133,18 +2184,18 @@ function closesAction(sentence: string, words: CodingWords, index: number): bool
 /** "How does CI trigger builds?" is about software; "Who runs CI?" can be about an interview. */
 function describesExecution(sentence: string): boolean {
   const spoken = tokenize(sentence);
-  return (
-    hasVocabulary(PLATFORM_WORDS, spoken) ||
-    spoken.filter((word) => EXECUTION_WORDS.has(word)).length > 1
-  );
+  if (hasVocabulary(PLATFORM_WORDS, spoken)) return true;
+  const everyday = hasVocabulary(EVERYDAY_WORDS, spoken) ? 1 : 0;
+  return spoken.filter((word) => EXECUTION_WORDS.has(word)).length + everyday > 1;
 }
 
-/** "the CI job", "CI-Server" */
+/** "the CI job" and "CI-Server", but not "Does CI build trust?" */
 function isExecutionCompound(sentence: string, words: CodingWords, index: number): boolean {
   return (
-    matchesCodingWord(words, index + 1, EXECUTION_WORDS) &&
+    matchesCodingWord(words, index + 1, EXECUTION_COMPOUNDS) &&
     isPhraseGap(gapBefore(sentence, words, index + 1)) &&
-    !isFiniteVerb(words[index + 1]?.[0] ?? "")
+    !FINITE_AUXILIARIES.has(codingWord(words, index - 1)) &&
+    !SUPPORT_VERBS.has(codingWord(words, index - 1))
   );
 }
 

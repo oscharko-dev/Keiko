@@ -36,6 +36,7 @@ const DEFINITIONS = [
   "X refers to {meaning}.",
   "X stands here for {meaning}.",
   "I use X to mean {meaning}.",
+  "X is used to mean {meaning}.",
   "We use X to refer to {meaning}.",
   "We use X as an abbreviation for {meaning}.",
   "We use X as short for {meaning}.",
@@ -135,6 +136,9 @@ describe("the interface names", () => {
 describe("a technical use after another meaning", () => {
   it.each([
     "How do we configure X in GitHub Actions?",
+    "How do we configure X?",
+    "Which runner does X use?",
+    "Who owns the X job?",
     "Why does the X pipeline fail?",
     "Which server runs X?",
     "How does X trigger builds?",
@@ -154,6 +158,10 @@ describe("an ordinary word proves no technical use", () => {
     "What action follows X?",
     "Is X her job?",
     "Who merges the notes on X?",
+    "Which job do we run after X?",
+    "Who runs the X script?",
+    "How long does X run?",
+    "Does X build trust?",
     "Wer macht den Job für X?",
   ])("after another meaning: %s", (question) => {
     for (const name of NAMES) {
@@ -185,6 +193,8 @@ describe("a denied meaning explains nothing", () => {
   it.each([
     'This is not continuous integration. CI means "the green light".',
     'We do not mean continuous integration. CI means "the green light".',
+    'We do not mean the continuous integration. CI means "the green light".',
+    'CI does not stand for continuous integration. CI means "the green light".',
     'It isn\'t about continuous integration. CI means "the green light".',
     "Das ist keine kontinuierliche Integration. CI bedeutet „grünes Licht“.",
   ])("in %s", (query) => {
@@ -194,6 +204,8 @@ describe("a denied meaning explains nothing", () => {
   it.each([
     'This is continuous integration. CI means "the green light".',
     'Never skip continuous integration. CI means "our checks".',
+    'The problem is not the continuous integration. CI means "our checks".',
+    "Das Problem ist nicht die kontinuierliche Integration. CI bedeutet „unsere Prüfungen“.",
     'Is it red or not? Continuous integration is slow. CI means "our checks".',
     'This is not only continuous integration. CI means "our checks".',
   ])("while an affirmed one does in %s", (query) => {
@@ -211,6 +223,7 @@ describe("a Go tool invocation", () => {
     "Then Go test ./... must pass.",
     "Go build fails. Why?",
     "Go run ./cmd/server crashes. Why?",
+    "`Go test ./...` is our verification command.",
   ])("names the tool in %s", (query) => {
     expect(recalls(query, "Go")).toBe(true);
   });
@@ -219,6 +232,9 @@ describe("a Go tool invocation", () => {
     "Go run ./build.sh now.",
     "Go test the parser.",
     "Go vet it.",
+    "Go vet.",
+    "Go test --watch please.",
+    "Go test src/app.ts is what Anna said.",
     "Go vet my patch.",
     "Go vet our dependencies.",
     "Go fix main.go now.",
@@ -351,6 +367,13 @@ describe("Go where a verb can stand", () => {
     "Let it Go.",
     "Status: Go.",
     "Go: run prettier.",
+    "Nice plan. Go code it.",
+    "Please Go package the release.",
+    "Tests are green, Go code the parser.",
+    "Tests are green, Go our way.",
+    "Should I Go or wait?",
+    "Hey @bot Go run Prettier.",
+    "@alice-smith, Go run Prettier.",
     "@bot Go press.",
     "@bot Go check the docs.",
     "The build passed, Go merge.",
@@ -410,6 +433,18 @@ describe("Go where a verb can stand", () => {
     "Which is faster, Go or Rust?",
     "Was ist schneller, Go oder Rust?",
     "Rust is our default, Go our fallback.",
+    "Rust ist Standard, Go die Ausnahme.",
+    "Check the docker and Go setup.",
+    "Remove python and Go from the list.",
+    "As expected, Go won.",
+    "In the end, Go won. Why?",
+    "For CLI tools, Go. Is that still right?",
+    "By default, Go.",
+    "Go: lint rules",
+    "Go: naming",
+    "Go: versions",
+    "Rust ist schnell, Go auch.",
+    "Go: build flags",
     "We use python for scripts, Go for services.",
     "Review the rust and Go code.",
     "Install docker and Go on my laptop.",

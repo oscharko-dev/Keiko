@@ -3763,7 +3763,7 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   Only words that belong to the name count as evidence: the noun phrase it heads, the action it is
   the operand of, or the words that define it. "Go is a board game" withholds it; "Go supports game
   development", "CI checks icon sizes" and "Does CI run after I press merge?" do not. A definition is
-  read in every common wording ("means", "here means", "is short for", "by CI we mean",
+  read in its common wordings ("means", "here means", "is short for", "by CI we mean",
   "customer interview (CI)"). It is another meaning when other words spell the same letters, such as
   "customer interview" for `CI`. Established expansions are a closed list that covers the major
   European languages; a similar spelling is not enough. A colon or a dash
@@ -3771,11 +3771,12 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   not know is only unrecognized. Unquoted it is neutral. Quoted it counts as literal text, unless the text itself
   spells the established expansion out, or the quotation shares a word with it or is written in
   another script. A stated other meaning holds for every mention in the text, before and after it,
-  except for a mention with its own technical proof: a technical description, the
-  established expansion, or a sentence that is clearly about building, testing or running software. One ordinary word
-  such as "run" or "job" is no proof. Examples are
-  "How do we configure CI in GitHub Actions?", "CI as infrastructure" or
-  "continuous integration (CI)", and unless the text corrects it ("we mean continuous integration").
+  except for a mention with its own technical proof. That is a technical description ("CI as
+  infrastructure"), the established expansion ("continuous integration (CI)"), or a sentence that is
+  clearly about building, testing or running software ("How do we configure CI in GitHub
+  Actions?"). One ordinary word such as "run" is no proof; a compound such as "the CI job", or a
+  second word of that field, is. The statement also ends where the text corrects it ("we mean
+  continuous integration"). An expansion that the text denies does not count as spelled out.
   Where one form has two readings, the rule refuses the topic: "CI (cached images)" looks like
   "CI (customer interview)", and "docker, Go and redis" after a finished statement looks like a
   request. `Go` needs positive evidence of a name wherever a verb can stand: at
