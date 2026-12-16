@@ -3754,10 +3754,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   `CI` and `DB` in the substantive text, including a decision's stored reason. In both the question
   and the substantive text, an ambiguous term such as `Go` counts as the object of explicit use,
   explanation or definition, or when the head of its compound or complement names a technical
-  domain. An object can take neutral adjuncts. A role assignment or nominal apposition in the same
-  clause must itself name a technical domain, including after an adjunct. Quotation preserves the
-  phrase's syntax. Generic labels with technical modifiers and occurrences without a recognized role
-  supply no short-term match.
+  domain. Copular complements, role assignments and nominal appositions in the same clause must
+  name a technical domain, including after an adjunct or in a coordinated phrase. A conflicting or
+  unresolved qualifier withholds the ambiguous term in every role. Quoting that term alone preserves its syntax. A multiword quotation
+  can name a label and supplies no standalone ambiguous term. Generic labels with technical
+  modifiers and occurrences without a recognized role supply no short-term match.
   Retrieval decides validity before its bounded read (one window of records valid at its clock,
   one of expired records read only to omit them), and semantic recall reads only the valid window.
   "Valid at" is one vault condition, started and not ended, so a memory that starts later or has

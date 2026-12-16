@@ -234,6 +234,20 @@ describe("memories a Coding run used", () => {
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_ID],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go compiler is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    [
+      "Go compiler is a programming toolchain or an approval button. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
+    ["Go Laufzeit ist unsere Start-Schaltfläche. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
+    ["Go compiler, the green submit button, starts the Prettier checker.", PROJECT_FACT_ID],
+    [
+      "Go is our runtime in the toolbar, a button that triggers the Prettier checker.",
+      PROJECT_FACT_ID,
+    ],
+    ['The "Go Compiler" button starts Prettier.', PROJECT_FACT_ID],
+    ["The 'Go Compiler' button starts Prettier.", PROJECT_FACT_ID],
+    ['Use "Go compiler". Check the Prettier formatter.', PROJECT_FACT_ID],
     ["Go is our runtime-toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go ist unsere Laufzeit-Umschaltung. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
     ["We use Go as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_ID],
@@ -269,6 +283,14 @@ describe("memories a Coding run used", () => {
     ["Explain `Go`.", "mem-go-topic"],
     ["Go runtime?", "mem-go-topic"],
     ["Go is a programming language?", "mem-go-topic"],
+    ["Go compiler for this target?", "mem-go-topic"],
+    ["Go compiler is a programming toolchain.", "mem-go-topic"],
+    ["Go compiler is a programming toolchain or the language runtime.", "mem-go-topic"],
+    ["Go compiler for this target? The launch display is a runtime toggle.", "mem-go-topic"],
+    ["Go is a programming language in our stack.", "mem-go-topic"],
+    ["Go compiler, a programming language toolchain.", "mem-go-topic"],
+    ['Use "Go" in this project.', "mem-go-topic"],
+    ['Inspect the "CI runner" in our project.', "mem-ci-topic"],
     ["Explain how we use Go in this project.", "mem-go-topic"],
     [
       "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
@@ -288,6 +310,7 @@ describe("memories a Coding run used", () => {
   ])("requires an explicit topic for an ambiguous short term in %s", async (question, expected) => {
     const vault = vaultWithProjectFact("/repo");
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
+    addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
     addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
     addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
     addProjectFact(

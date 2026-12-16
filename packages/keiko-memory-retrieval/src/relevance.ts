@@ -86,9 +86,15 @@ const SHORT_TOPIC_OBJECT_CUES: ReadonlySet<string> = new Set(
   "about define describe explain use used uses using beschreibe erkläre über verwendet".split(" "),
 );
 const SHORT_TOPIC_QUESTION = /^(?:what[\t\p{Zs}]+is|was[\t\p{Zs}]+ist)[\t\p{Zs}]+$/iu;
-const SHORT_TOPIC_PREDICATES: ReadonlySet<string> = new Set(
-  "has is supports uses hat ist nutzt".split(" "),
-);
+const SHORT_TOPIC_COPULAS: ReadonlySet<string> = new Set(["is", "ist"]);
+const SHORT_TOPIC_PREDICATES: ReadonlySet<string> = new Set([
+  ...SHORT_TOPIC_COPULAS,
+  "has",
+  "supports",
+  "uses",
+  "hat",
+  "nutzt",
+]);
 const TECHNICAL_TOPIC_HEADS: ReadonlySet<string> = new Set(
   (
     "compiler infrastructure language module modules programming runtime socket sockets " +
@@ -99,20 +105,23 @@ const ROLE_MODIFIERS: ReadonlySet<string> = new Set(["as", "als"]);
 const TOPIC_ADJUNCTS: ReadonlySet<string> = new Set(
   "at for from in of on through to with an bei für im mit nach über von zu".split(" "),
 );
+const NOMINAL_COORDINATORS: ReadonlySet<string> = new Set([
+  "and",
+  "but",
+  "or",
+  "aber",
+  "oder",
+  "und",
+]);
 const NOMINAL_BOUNDARIES: ReadonlySet<string> = new Set([
   ...SHORT_TOPIC_PREDICATES,
   ...ROLE_MODIFIERS,
   ...TOPIC_ADJUNCTS,
-  "and",
+  ...NOMINAL_COORDINATORS,
   "are",
-  "but",
-  "or",
   "that",
   "which",
-  "aber",
-  "oder",
   "sind",
-  "und",
 ]);
 const SHORT_TOPIC_QUOTES: ReadonlyMap<string, string> = new Map([
   ["`", "`"],
@@ -124,6 +133,12 @@ const SHORT_TOPIC_QUOTES: ReadonlyMap<string, string> = new Map([
 
 type ObjectSuffix = "admitted" | "continuation" | "withheld";
 
+interface CodingQuotation {
+  readonly start: number;
+  readonly end: number;
+  readonly content: string | undefined;
+}
+
 interface CodingWord {
   readonly spelling: string;
   readonly folded: string;
@@ -131,6 +146,7 @@ interface CodingWord {
   readonly end: number;
   readonly nominalHead: string;
   readonly objectSuffix: ObjectSuffix;
+  readonly quotation: CodingQuotation | undefined;
 }
 
 function horizontalGap(text: string, leftEnd: number, rightStart: number): boolean {
@@ -147,9 +163,44 @@ function continuesNominal(text: string, from: number, next: CodingWord): boolean
   );
 }
 
+function codingQuotations(text: string): CodingQuotation[] {
+  const quotations: CodingQuotation[] = [];
+  let opening: { readonly start: number; readonly closing: string } | undefined;
+  for (const match of text.matchAll(/['"“”„`]/gu)) {
+    const [mark] = match;
+    const start = match.index;
+    if (opening === undefined) {
+      const closing = SHORT_TOPIC_QUOTES.get(mark);
+      // A word-ending apostrophe is possessive, not an opening quotation mark.
+      if (
+        closing !== undefined &&
+        (mark !== "'" || !/[\p{L}\p{M}\p{N}_]$/u.test(text.slice(Math.max(0, start - 2), start)))
+      ) {
+        opening = { start, closing };
+      }
+    } else if (
+      mark === opening.closing &&
+      (mark !== "'" || !/^[\p{L}\p{M}\p{N}_]/u.test(text.slice(start + 1, start + 3)))
+    ) {
+      quotations.push({
+        start: opening.start,
+        end: start + 1,
+        content: text.slice(opening.start + 1, start).trim(),
+      });
+      opening = undefined;
+    }
+  }
+  if (opening !== undefined) {
+    quotations.push({ start: opening.start, end: text.length, content: undefined });
+  }
+  return quotations;
+}
+
 /** Compute head and suffix evidence once even when many aliases share a clause. */
 function codingWords(text: string): readonly CodingWord[] {
   const words: CodingWord[] = [];
+  const quotations = codingQuotations(text);
+  let quotation = quotations.pop();
   let next: CodingWord | undefined;
   let complement: CodingWord | undefined;
   for (const match of [...text.matchAll(CODING_WORD)].reverse()) {
@@ -160,8 +211,17 @@ function codingWords(text: string): readonly CodingWord[] {
     const nominalHead =
       next !== undefined && continuesNominal(text, end, next) ? next.nominalHead : folded;
     const objectSuffix = readObjectSuffix(text, end, next, complement);
+    while (quotation !== undefined && start < quotation.start) quotation = quotations.pop();
     complement = next;
-    next = { spelling, folded, start, end, nominalHead, objectSuffix };
+    next = {
+      spelling,
+      folded,
+      start,
+      end,
+      nominalHead,
+      objectSuffix,
+      quotation: quotation !== undefined && start < quotation.end ? quotation : undefined,
+    };
     words.push(next);
   }
   return words.reverse();
@@ -209,8 +269,15 @@ function classifyObjectQualifier(
   complement: CodingWord | undefined,
   hasAppositionSeparator: boolean,
 ): ObjectSuffix {
-  if (ROLE_MODIFIERS.has(next.folded)) {
-    return hasTechnicalNominal(text, next.end, complement) ? "admitted" : "withheld";
+  const assignsRole = ROLE_MODIFIERS.has(next.folded);
+  if (
+    assignsRole ||
+    SHORT_TOPIC_COPULAS.has(next.folded) ||
+    NOMINAL_COORDINATORS.has(next.folded)
+  ) {
+    if (!hasTechnicalNominal(text, next.end, complement)) return "withheld";
+    // Copulas and coordinated nominals qualify an expression without starting an object adjunct.
+    return assignsRole ? "admitted" : "continuation";
   }
   if (TOPIC_ADJUNCTS.has(next.folded)) return "admitted";
   if (hasAppositionSeparator) {
@@ -244,22 +311,22 @@ function hasExplicitShortTopic(
   words: readonly CodingWord[],
   index: number,
 ): boolean {
-  const { start, end } = occurrence;
-  const quote = SHORT_TOPIC_QUOTES.get(text[start - 1] ?? "");
-  const quoteWidth = quote !== undefined && text[end] === quote ? 1 : 0;
+  const { quotation, spelling } = occurrence;
+  // A quoted phrase can be a label. Only a quotation of the alias itself identifies the word.
+  if (quotation !== undefined && quotation.content !== spelling) return false;
+  const { start: topicStart, end: topicEnd } = quotation ?? occurrence;
   const next = words[index + 1];
   const complement = words[index + 2];
   const objectSuffix =
-    quoteWidth === 0
+    quotation === undefined
       ? occurrence.objectSuffix
-      : readObjectSuffix(text, end + quoteWidth, next, complement);
-  if (
-    objectSuffix !== "continuation" &&
-    hasShortTopicObject(text, start - quoteWidth, words[index - 1], words[index - 2])
-  ) {
-    return objectSuffix === "admitted";
-  }
-  return hasShortTopicSubject(text, end + quoteWidth, next, complement);
+      : readObjectSuffix(text, topicEnd, next, complement);
+  if (objectSuffix === "withheld") return false;
+  return (
+    (objectSuffix === "admitted" &&
+      hasShortTopicObject(text, topicStart, words[index - 1], words[index - 2])) ||
+    hasShortTopicSubject(text, topicEnd, next, complement)
+  );
 }
 
 function shortCodingTerms(text: string): ReadonlySet<string> {

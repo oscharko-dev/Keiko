@@ -149,6 +149,20 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_BODY],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Go compiler is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    [
+      "Go compiler is a programming toolchain or an approval button. Check the Prettier formatter.",
+      PROJECT_FACT_BODY,
+    ],
+    ["Go Laufzeit ist unsere Start-Schaltfläche. Prüfe den Prettier-Formatter.", PROJECT_FACT_BODY],
+    ["Go compiler, the green submit button, starts the Prettier checker.", PROJECT_FACT_BODY],
+    [
+      "Go is our runtime in the toolbar, a button that triggers the Prettier checker.",
+      PROJECT_FACT_BODY,
+    ],
+    ['The "Go Compiler" button starts Prettier.', PROJECT_FACT_BODY],
+    ["The 'Go Compiler' button starts Prettier.", PROJECT_FACT_BODY],
+    ['Use "Go compiler". Check the Prettier formatter.', PROJECT_FACT_BODY],
     ["Go is our runtime-toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go ist unsere Laufzeit-Umschaltung. Prüfe den Prettier-Formatter.", PROJECT_FACT_BODY],
     ["We use Go as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_BODY],
@@ -184,6 +198,20 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Explain `Go`.", "Go uses isolated sockets."],
     ["Go runtime?", "Go uses isolated sockets."],
     ["Go is a programming language?", "Go uses isolated sockets."],
+    ["Go compiler for this target?", "Go uses isolated sockets."],
+    ["Go compiler is a programming toolchain.", "Go uses isolated sockets."],
+    [
+      "Go compiler is a programming toolchain or the language runtime.",
+      "Go uses isolated sockets.",
+    ],
+    [
+      "Go compiler for this target? The launch display is a runtime toggle.",
+      "Go uses isolated sockets.",
+    ],
+    ["Go is a programming language in our stack.", "Go uses isolated sockets."],
+    ["Go compiler, a programming language toolchain.", "Go uses isolated sockets."],
+    ['Use "Go" in this project.', "Go uses isolated sockets."],
+    ['Inspect the "CI runner" in our project.', "CI records every deployment."],
     ["Explain how we use Go in this project.", "Go uses isolated sockets."],
     [
       "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
@@ -208,6 +236,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
     async (question, body) => {
       const vault = vaultWithProjectFact("/repo");
       addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
+      addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
       addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
       addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
       addProjectFact(
