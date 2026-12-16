@@ -1,3 +1,4 @@
+import { explicitStatementKind } from "@oscharko-dev/keiko-memory-capture";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { isCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
@@ -128,6 +129,27 @@ FROM chat_messages
 WHERE chat_id = ?1 AND role = 'user' AND memory_learning_erasure = 1
   AND (timestamp, rowid) > (?2, ?3)
 ORDER BY timestamp, rowid LIMIT ?4`;
+// V101 left the explicit erasure flag clear for every older message. Only previously admitted,
+// still-pending user messages can contribute an erasure. The matching branch is the production
+// classifier and shares the normal erasure flag with the live write path.
+const SQL_BACKFILL_PENDING_ERASURES = `
+UPDATE chat_messages AS m SET memory_learning_erasure = 1
+WHERE m.memory_learning IS NOT NULL AND m.role = 'user' AND m.memory_learning_erasure = 0
+  AND CASE WHEN NOT EXISTS (
+    SELECT 1 FROM chat_memory_learning l WHERE l.chat_id = m.chat_id
+      AND (m.timestamp, m.rowid) <= (l.learned_timestamp, l.learned_rowid)
+  ) THEN keiko_legacy_memory_forget(m.content) ELSE 0 END = 1
+`;
+
+export function backfillPendingMemoryLearningErasures(db: DatabaseSync): void {
+  // A scalar predicate keeps the migration inside the existing database transaction and avoids a
+  // separate collection of Chat bodies. The private function cannot run through a view or trigger.
+  db.function("keiko_legacy_memory_forget", { deterministic: true, directOnly: true }, (content) =>
+    typeof content === "string" && explicitStatementKind(content) === "forget" ? 1 : 0,
+  );
+  db.exec(SQL_BACKFILL_PENDING_ERASURES);
+}
+
 const SQL_SUPPRESS_PENDING = `
 UPDATE chat_messages AS m SET memory_learning_suppressed = 1
 WHERE m.memory_learning IS NOT NULL AND m.role = 'user' AND m.memory_learning_suppressed = 0

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
@@ -23,6 +24,7 @@ import type {
 
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore, createNodeUiStore, type UiStore } from "./store/index.js";
+import { rewindSchemaFixture } from "./store/legacySchemaTestFixture.js";
 import { runSerializedChatTurn } from "./chat-turn-serializer.js";
 import { buildMemoryResult, type SendDesktopChatRequest } from "./chat-handlers.js";
 import {
@@ -263,17 +265,17 @@ function learned(
   return [...byId.values()];
 }
 
-// A forget noted before #4698 carries no erasure flag: the pass reaches it only in Chat order, after
-// the fact it names was stored, and erases it by replay.
+// A forget noted before #4698 carries the ordinary learning admission but no erasure flag.
 function writeForgetNotedBeforeErasures(
   deps: UiHandlerDeps,
   chat: ChatFixture,
   text: string,
-): void {
+): string {
   const { userId } = writeTurn(deps, chat, text, false);
   if (deps.store.memoryLearning?.markMessage(userId, { surface: "desktop" }) !== true) {
     throw new Error("expected the forget to be marked");
   }
+  return userId;
 }
 
 function chatContext(chat: ChatFixture): ConversationMemoryRuntimeContext {
@@ -566,6 +568,84 @@ describe("memory learning passes", () => {
       memoryLearningRuntime(deps);
       await vi.advanceTimersByTimeAsync(15_000);
       expect(bodies(deps, chat)).toEqual(["I drink tea."]);
+    },
+  );
+
+  it.each([100, 104])(
+    "applies the exact pending legacy Forget from v%s while ordinary learning stays parked",
+    async (version) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const path = join(tempDir("keiko-learning-legacy-"), "ui.db");
+      const audit = toggleableErasureAudit();
+      const learner = fakeLearner();
+      const deps = makeDeps({
+        store: createNodeUiStore(path),
+        evidenceStore: audit.evidenceStore,
+        modelPortFactory: () => learner.port,
+      });
+      const chat = makeChat(deps);
+      writeTurn(deps, chat, "I use Vim.");
+      writeTurn(deps, chat, "I use Emacs.");
+      writeForgetNotedBeforeErasures(deps, chat, "Forget that I use tmux.");
+      await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+      expect(bodies(deps, chat)).toEqual(["I use Emacs.", "I use Vim."]);
+      const position = deps.store.memoryLearning?.readPosition(chat.chatId);
+      if (position === undefined) throw new Error("expected the earlier durable position");
+      writeTurn(deps, chat, "I drink tea.");
+      writeTurn(deps, chat, "I use Vim.");
+      const erasure = writeForgetNotedBeforeErasures(deps, chat, "Forget that I use Vim.");
+      writeTurn(deps, chat, "Forget that I use Emacs.", false);
+      const legacy = deps.store.memoryLearning;
+      if (legacy === undefined) throw new Error("missing legacy learning store");
+      if (version === 104) {
+        expect(
+          legacy.markMessage(erasure, { surface: "desktop" }, { learning: false, erasure: false }),
+        ).toBe(true);
+      }
+      const pendingBefore = legacy.listPending(chat.chatId, 8);
+      disposeMemoryLearningRuntime(deps);
+      deps.store.close();
+
+      const historical = new DatabaseSync(path);
+      try {
+        rewindSchemaFixture(historical, version);
+      } finally {
+        historical.close();
+      }
+
+      const reopened = createNodeUiStore(path);
+      stores.push(reopened);
+      try {
+        const parked = { ...deps, store: reopened, memoryOperatorSwitch: "invalid" } as const;
+        const learning = reopened.memoryLearning;
+        if (learning === undefined) throw new Error("missing migrated learning store");
+        expect(learning.listPending(chat.chatId, 8)).toEqual(pendingBefore);
+        const pending = vi.spyOn(learning, "listPending");
+        audit.allow(false);
+        memoryLearningRuntime(parked).start();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(bodies(parked, chat)).toEqual(["I use Emacs.", "I use Vim."]);
+        expect(learning.readPosition(chat.chatId)).toEqual(position);
+        audit.allow(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(bodies(parked, chat)).toEqual(["I use Emacs."]);
+        const erasures = learning.listPendingErasures(chat.chatId, { timestamp: 0, rowid: 0 }, 8);
+        expect(erasures.map(({ id }) => id)).toEqual([erasure]);
+        expect(pending).toHaveBeenCalledOnce();
+        expect(learning.readPosition(chat.chatId)).toEqual(position);
+        expect(learning.hasPendingMarkedUser(chat.chatId)).toBe(true);
+        expect(learner.calls()).toBe(2);
+
+        const ordinaryReads = pending.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(pending).toHaveBeenCalledTimes(ordinaryReads);
+        memoryLearningRuntime({ ...deps, store: reopened });
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(bodies(parked, chat)).toEqual(["I drink tea.", "I use Emacs."]);
+      } finally {
+        disposeMemoryLearningRuntime({ store: reopened });
+        reopened.close();
+      }
     },
   );
 

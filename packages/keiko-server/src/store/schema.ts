@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
+import { backfillPendingMemoryLearningErasures } from "./chatMemoryLearning.js";
 import {
   GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
   PENDING_SCRUBS_TABLE_SQL,
@@ -23,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 104;
+export const SCHEMA_VERSION = 105;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3856,8 +3857,8 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 101,
     // #4698 review: a person's named Forget is kept for the learning pass whatever the memory switch
-    // said when they wrote it, so the pass can erase a pending fact it names before storing it. Rows
-    // written before keep 0; an earlier forget still reaches what is pending through its own mark.
+    // said when they wrote it, so the pass can erase a pending fact it names before storing it.
+    // Written before, the flag stays at 0 until v105 checks the pending admission marks.
     sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_erasure INTEGER NOT NULL DEFAULT 0
       CHECK (memory_learning_erasure IN (0, 1));`,
   },
@@ -3885,6 +3886,8 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_history_dispatched INTEGER NOT NULL DEFAULT 0
       CHECK (fresh_history_dispatched = 0 OR (fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL));`,
   },
+  // Backfill the existing erasure flag after V101, even in databases already upgraded past it.
+  { version: 105, sql: "", apply: backfillPendingMemoryLearningErasures },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
