@@ -354,3 +354,12 @@ paths = ['''^packages/keiko-server/src/(desktop-chat-handlers|grounded-synthesis
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?[ \t]*const (statusKey|ownKey|otherKey) = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4760: the synthetic provider key of the PDF Pod test in this immutable checkpoint, never a credential. The fixture now uses a plain placeholder, and only this one commit, file and line shape are exempt."
+condition = "AND"
+commits = ["10580abe7b12911ffb7cc14707700efbfc166813"]
+paths = ['''^packages/keiko-server/src/local-knowledge-pdf-pod\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*apiKey: "test-api-k[e]y-[0-9]{10}",[ \t]*$''']

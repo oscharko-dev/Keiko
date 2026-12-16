@@ -1326,3 +1326,18 @@ Editor checks passed again after the manual-install state handling was consolida
 The shared UI API now carries the reviewed Pull target to Execute. All nine updater Chromium
 cases passed again in the Linux gates image with Node 26.13.1. The generated records bind the
 updated API source. Editor B1, B2 and B3 passed against the committed bundle record.
+
+## Connected document texts — 2026-12-16 (#4757)
+
+The optional message catalogs now explain why a connected document cannot be read and no longer name
+a 2 MB limit. No updater text changed. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1, and the three records were renewed from a clean clone of `5f37e08c7`; the Editor bundle
+record did not change. The captures differed only in the fallback font of that container and were kept
+as committed.
+
+## Merged message catalogs — 2026-12-16 (#4713)
+
+Merging `dev` combined two changes to the optional message catalogs. All nine Chromium cases passed
+on macOS arm64 with Node 26.13.1, and the three records bind the merged sources. The captures kept
+their dimensions; three inspected pairs differed only in the macOS system font, so the committed
+Linux captures stay.

@@ -4358,24 +4358,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/grounded-document-evidence.ts",
-      "owner": "containDocument",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/grounded-document-evidence.ts",
-      "owner": "readDocumentBytes",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/grounded-document-evidence.ts",
-      "owner": "statDocument",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/grounded-entailment-judge.ts",
       "owner": "createGatewayEntailmentJudge",
       "kind": "unregistered-catch",

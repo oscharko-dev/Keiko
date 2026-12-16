@@ -69,3 +69,50 @@ export function listScopeDocumentInventory(
   }
   return { documents, totalCount, omittedCount: totalCount - documents.length };
 }
+
+export type UnreadableDocumentReason =
+  "encrypted-document" | "malformed-document" | "no-text-layer" | "size-exceeded";
+
+export interface UnreadableScopeDocument {
+  readonly displayName: string;
+  readonly reason: UnreadableDocumentReason;
+}
+
+interface UnreadableRow {
+  readonly safe_display_name: string;
+  readonly media_type: string;
+  readonly codes: string | null;
+}
+
+// A PDF is a supported format, so an unsupported one is a document without a text layer.
+function unreadableReason(row: UnreadableRow): UnreadableDocumentReason | undefined {
+  const codes = new Set((row.codes ?? "").split(","));
+  if (codes.has("ENCRYPTED_PDF") || codes.has("ENCRYPTED_DOCUMENT")) return "encrypted-document";
+  if (codes.has("MALFORMED_INPUT")) return "malformed-document";
+  if (codes.has("OVERSIZED_FILE")) return "size-exceeded";
+  return codes.has("UNSUPPORTED_FORMAT") && row.media_type === "application/pdf"
+    ? "no-text-layer"
+    : undefined;
+}
+
+/** Documents the indexer could not read, where the file itself is the cause (#4757). */
+export function listUnreadableScopeDocuments(
+  store: KnowledgeStore,
+  capsuleIds: readonly KnowledgeCapsuleId[],
+  maxPerCapsule = 10,
+): readonly UnreadableScopeDocument[] {
+  const query = store._internal.db.prepare(
+    `SELECT safe_display_name, media_type,
+       (SELECT GROUP_CONCAT(code) FROM parser_diagnostics WHERE document_id = documents.id) AS codes
+     FROM documents WHERE capsule_id = :capsule AND status IN ('failed', 'unsupported')
+     ORDER BY document_path, id LIMIT :limit`,
+  );
+  return capsuleIds.flatMap((capsule) =>
+    (
+      query.all({ capsule: String(capsule), limit: maxPerCapsule }) as unknown as UnreadableRow[]
+    ).flatMap((row) => {
+      const reason = unreadableReason(row);
+      return reason === undefined ? [] : [{ displayName: row.safe_display_name, reason }];
+    }),
+  );
+}

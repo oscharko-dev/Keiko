@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "db7efbbfc01086e0a282556b5df17242907657a25b6de063e929bc9053cc6113",
+    "catalogDigest": "c525479854c9b85ff85d4eeae5a837f5ee098f5bae781656cf99ce0008400c0c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -27879,6 +27879,10 @@
               "scope-denied",
               "out-of-range",
               "not-text",
+              "no-text-layer",
+              "encrypted",
+              "damaged",
+              "too-large",
               "unreadable",
               "budget-exhausted",
               "failed",
@@ -27911,6 +27915,11 @@
             "dataClass": "count",
             "required": false
           },
+          "unreadableDocumentCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "truncated": {
             "type": "boolean",
             "dataClass": "closed-enum",
@@ -27938,8 +27947,8 @@
         "failureClasses": ["connected-folder-tool"],
         "proofIds": ["folder.files.operation.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/connected-folder-tool-activity.ts:52",
-        "emitterSites": ["packages/keiko-server/src/connected-folder-tool-activity.ts:157"]
+        "registrationSite": "packages/keiko-server/src/connected-folder-tool-activity.ts:54",
+        "emitterSites": ["packages/keiko-server/src/connected-folder-tool-activity.ts:164"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -27977,8 +27986,8 @@
         "failureClasses": ["connected-folder-tool"],
         "proofIds": ["folder.files.turn-selected.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/connected-folder-tool-activity.ts:115",
-        "emitterSites": ["packages/keiko-server/src/connected-folder-tool-activity.ts:172"]
+        "registrationSite": "packages/keiko-server/src/connected-folder-tool-activity.ts:122",
+        "emitterSites": ["packages/keiko-server/src/connected-folder-tool-activity.ts:179"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53976,8 +53985,8 @@
         "failureClasses": ["connected-context-retrieval"],
         "proofIds": ["search.connected-context.clarification-needed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:1014",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11485"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:1017",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11527"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54281,8 +54290,8 @@
         "failureClasses": ["connected-context-retrieval"],
         "proofIds": ["search.connected-context.completed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:399",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11469"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:402",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11511"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54575,8 +54584,119 @@
         "failureClasses": ["connected-context-retrieval"],
         "proofIds": ["search.connected-context.completion-details.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:552",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11444"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:555",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11486"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "search.connected-context.document-details",
+        "category": "search",
+        "owner": "keiko-server",
+        "emitter": "grounded-folder-documents.logConnectedDocuments",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "scopeKind": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["workspace-root", "directory", "files"]
+          },
+          "basis": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "selected-files",
+              "no-documents",
+              "large-text-folder",
+              "documents-lead",
+              "documents-join"
+            ]
+          },
+          "candidateCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "searchedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "selectedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "usedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "noTextLayerCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "encryptedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "damagedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "tooLargeCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "unsupportedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "deniedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "budgetExhaustedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "unavailableCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "searchIncomplete": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["connected-context-retrieval"],
+        "proofIds": ["search.connected-context.document-details.line"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/grounded-folder-documents.ts:173",
+        "emitterSites": ["packages/keiko-server/src/grounded-folder-documents.ts:241"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54735,8 +54855,8 @@
         "failureClasses": ["connected-context-retrieval"],
         "proofIds": ["search.connected-context.evidence-details.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:812",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11418"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:815",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11460"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55016,8 +55136,8 @@
         "failureClasses": ["connected-context-retrieval"],
         "proofIds": ["search.connected-context.failed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:1057",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11514"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:1060",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11556"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55096,8 +55216,8 @@
         "failureClasses": ["connected-context-retrieval"],
         "proofIds": ["search.connected-context.metadata-unavailable.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:976",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:4243"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:979",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:4247"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55389,8 +55509,8 @@
           "search.connected-context.continuity.line"
         ],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:682",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11461"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:685",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11503"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55686,8 +55806,8 @@
           "search.connected-context.diagnostic-references.line"
         ],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:866",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11451"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:869",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11493"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55809,8 +55929,8 @@
         "failureClasses": ["connected-context-retrieval"],
         "proofIds": ["search.connected-context.started.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:347",
-        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11544"]
+        "registrationSite": "packages/keiko-server/src/grounded-orchestrator.ts:350",
+        "emitterSites": ["packages/keiko-server/src/grounded-orchestrator.ts:11586"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69036,6 +69156,7 @@
           "start": ["search.connected-context.started"],
           "state": [
             "search.connected-context.completion-details",
+            "search.connected-context.document-details",
             "search.connected-context.evidence-details",
             "search.connected-context.metadata-unavailable",
             "search.connected-context.selection-details",
@@ -69055,6 +69176,7 @@
           "search.connected-context.clarification-needed",
           "search.connected-context.completed",
           "search.connected-context.completion-details",
+          "search.connected-context.document-details",
           "search.connected-context.evidence-details",
           "search.connected-context.failed",
           "search.connected-context.metadata-unavailable",
@@ -69069,6 +69191,7 @@
           "search.connected-context.clarification-needed",
           "search.connected-context.completed",
           "search.connected-context.completion-details",
+          "search.connected-context.document-details",
           "search.connected-context.evidence-details",
           "search.connected-context.failed",
           "search.connected-context.metadata-unavailable",
@@ -69083,6 +69206,7 @@
           "search.connected-context.clarification-needed",
           "search.connected-context.completed",
           "search.connected-context.completion-details",
+          "search.connected-context.document-details",
           "search.connected-context.evidence-details",
           "search.connected-context.metadata-unavailable",
           "search.connected-context.selection-details",
@@ -100687,6 +100811,7 @@
             "start": ["search.connected-context.started"],
             "state": [
               "search.connected-context.completion-details",
+              "search.connected-context.document-details",
               "search.connected-context.evidence-details",
               "search.connected-context.metadata-unavailable",
               "search.connected-context.selection-details",
@@ -100716,6 +100841,10 @@
             },
             {
               "op": "search.connected-context.completion-details",
+              "mode": "correlation"
+            },
+            {
+              "op": "search.connected-context.document-details",
               "mode": "correlation"
             },
             {
@@ -100753,6 +100882,7 @@
             "search.connected-context.clarification-needed",
             "search.connected-context.completed",
             "search.connected-context.completion-details",
+            "search.connected-context.document-details",
             "search.connected-context.evidence-details",
             "search.connected-context.metadata-unavailable",
             "search.connected-context.selection-details",
@@ -101572,6 +101702,114 @@
                 "causeChain": false
               },
               "proofIds": ["search.connected-context.completion-details.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "search.connected-context.document-details",
+              "owner": "keiko-server",
+              "category": "search",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "basis",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "budgetExhaustedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "candidateCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "damagedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "deniedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "encryptedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "noTextLayerCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "scopeKind",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "searchIncomplete",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "searchedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "selectedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "tooLargeCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "unavailableCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "unsupportedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "usedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["search.connected-context.document-details.line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -103132,6 +103370,12 @@
                 },
                 {
                   "name": "unavailableHitCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "unreadableDocumentCount",
                   "type": "integer",
                   "dataClass": "count",
                   "required": false
@@ -146393,27 +146637,27 @@
     {
       "op": "folder.files",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/connectedFolderTool.ts:400",
+      "site": "packages/keiko-server/src/connectedFolderTool.ts:424",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "folder.files.index-flush",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:109",
+      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:110",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "folder.files.operation",
       "category": "search",
-      "site": "packages/keiko-server/src/connected-folder-tool-activity.ts:55",
+      "site": "packages/keiko-server/src/connected-folder-tool-activity.ts:57",
       "package": "keiko-server"
     },
     {
       "op": "folder.files.turn-selected",
       "category": "search",
-      "site": "packages/keiko-server/src/connected-folder-tool-activity.ts:118",
+      "site": "packages/keiko-server/src/connected-folder-tool-activity.ts:125",
       "package": "keiko-server"
     },
     {
@@ -148229,7 +148473,7 @@
     {
       "op": "retrieval-activity.tryBuild",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:2608",
+      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:2609",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148308,85 +148552,91 @@
     {
       "op": "search.connected-context.clarification-needed",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:1017",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:1020",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.completed",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11257",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11299",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.completed",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:402",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:405",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.completion-details",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11271",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11313",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.completion-details",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:555",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:558",
+      "package": "keiko-server"
+    },
+    {
+      "op": "search.connected-context.document-details",
+      "category": "search",
+      "site": "packages/keiko-server/src/grounded-folder-documents.ts:176",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.evidence-details",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:815",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:818",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.failed",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:1060",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:1063",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.failed",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11289",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11331",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.metadata-unavailable",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:979",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:982",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.selection-details",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:685",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:688",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.source-details",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11103",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11145",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.source-details",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:869",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:872",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.started",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11605",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:11647",
       "package": "keiko-server"
     },
     {
       "op": "search.connected-context.started",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-orchestrator.ts:350",
+      "site": "packages/keiko-server/src/grounded-orchestrator.ts:353",
       "package": "keiko-server"
     },
     {
@@ -149991,6 +150241,7 @@
     "search.connected-context.clarification-needed",
     "search.connected-context.completed",
     "search.connected-context.completion-details",
+    "search.connected-context.document-details",
     "search.connected-context.evidence-details",
     "search.connected-context.failed",
     "search.connected-context.metadata-unavailable",

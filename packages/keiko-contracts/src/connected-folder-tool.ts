@@ -57,13 +57,19 @@ export type ConnectedFolderToolRequest =
 
 /**
  * `out-of-range` is a read that starts after the last line; `not-text` is a file whose bytes are
- * not text (an image, an archive, an office document).
+ * not text and that no document reader handles (an image, an archive). A PDF, Word or Excel file is
+ * read as its extracted text; `no-text-layer`, `encrypted`, `damaged` and `too-large` name why that
+ * text is not available (#4757).
  */
 export const CONNECTED_FOLDER_TOOL_FAILURE_REASONS = Object.freeze([
   "invalid-request",
   "scope-denied",
   "out-of-range",
   "not-text",
+  "no-text-layer",
+  "encrypted",
+  "damaged",
+  "too-large",
   "unreadable",
   "budget-exhausted",
   "failed",
@@ -104,6 +110,8 @@ export type ConnectedFolderToolResult =
       readonly truncated: boolean;
       /** Matches whose source could no longer be read when the snippet was taken. */
       readonly unavailableHits: number;
+      /** Documents in the searched directory whose text could not be extracted, so none was searched. */
+      readonly unreadableDocuments: number;
     })
   | (ConnectedFolderToolSuccess & {
       readonly view: "read";

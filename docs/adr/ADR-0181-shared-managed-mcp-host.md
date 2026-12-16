@@ -544,8 +544,14 @@ usage, never a path, query or text).
 The searches of one turn share a turn-scoped view of the workspace index: loads are answered from
 memory and every save is held until the turn ends, then written once per key after the answer has
 been returned. The index is an acceleration layer, so a lost flush costs time, never a wrong result;
-a rejected write is reported as a diagnostic. Office documents inside a connected folder are still
-skipped as binary by search and read; extracting them for the tool is a separate decision.
+a rejected write is reported as a diagnostic.
+
+Search and read also cover the PDF, Word and Excel files of the folder (#4757). The server injects its
+one document reader into the tool, the same reader the automatic retrieval uses; it keeps the path,
+deny-list and redaction rules of every other read and never persists the extracted text. A document
+that cannot be read returns the closed reason `no-text-layer`, `encrypted`, `damaged` or `too-large`,
+and a search reports how many documents it could not search
+([document extraction](../connected-context-document-extraction.md)).
 
 Before synthesis, a turn with selected Knowledge Pods obtains one bounded metadata inventory page
 through the existing catalog offer, binder and dispatch path. It consumes the same authority and

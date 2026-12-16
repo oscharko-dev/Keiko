@@ -2846,7 +2846,7 @@ describe("FilePreview", () => {
 
     expect(
       await screen.findByText(
-        /DOCX files up to 2 MB are searchable in Repository Search via bounded text extraction/,
+        /folder of this DOCX file is connected to a chat, Keiko can read and search its text/,
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText("handbook.docx").length).toBeGreaterThan(0);
@@ -2870,7 +2870,7 @@ describe("FilePreview", () => {
 
     expect(
       await screen.findByText(
-        /XLSX files up to 2 MB are searchable in Repository Search via bounded text extraction/,
+        /folder of this XLSX file is connected to a chat, Keiko can read and search its text/,
       ),
     ).toBeInTheDocument();
   });
@@ -2893,7 +2893,7 @@ describe("FilePreview", () => {
 
     expect(
       await screen.findByText(
-        /PDF files up to 2 MB are searchable in Repository Search via bounded text extraction/,
+        /folder of this PDF file is connected to a chat, Keiko can read and search its text/,
       ),
     ).toBeInTheDocument();
   });

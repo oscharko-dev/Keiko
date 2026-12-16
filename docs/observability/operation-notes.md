@@ -1811,12 +1811,19 @@ records once per turn whether the tool turn ran (`tool-turn`) or the single retr
 (`one-shot-model-not-tool-ready`, `one-shot-scope-unavailable`, `one-shot-catalog-unavailable`).
 `folder.files.operation` records each call under the request correlation: the `view`, `outcome`
 (`cancelled` or `timed-out` for a call the turn's stop or deadline ended, which returns nothing),
-the closed `reason` of a refusal, returned count, result and payload bytes, scanned files,
-unavailable hits, whether more exists, and the turn's cumulative calls, search time and result
+the closed `reason` of a refusal (`no-text-layer`, `encrypted`, `damaged` and `too-large` name why a
+document could not be read), returned count, result and payload bytes, scanned files,
+`unreadableDocumentCount`, unavailable hits, whether more exists, and the turn's cumulative calls, search time and result
 bytes. Never a path, a query or file text. Lines the tool returned are merged into the sent pack and
 may be cited; any other line stays an unsupported citation. The tool runs on the search scope of
 the request's own retrieval, under the `connected-folder` authority subject with `folder.read`
 only. Never give it a regular-expression mode, a write, or a scope the retrieval does not have.
+
+The automatic retrieval records the documents of the connected scope once per request on
+`search.connected-context.document-details` (#4757): the `basis` of the selection (`selected-files`,
+`no-documents`, `large-text-folder`, `documents-lead`, `documents-join`), how many documents were
+found, searched, selected and used, whether the search ended early, and one count per reason a
+document was not used. Never a file name or document text.
 
 Chat context selection emits `chat.context.selected` before the provider call for buffered,
 streaming and regenerated turns. Its request correlation joins the compacted/retained history

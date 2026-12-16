@@ -23505,6 +23505,7 @@
         "start": ["search.connected-context.started"],
         "state": [
           "search.connected-context.completion-details",
+          "search.connected-context.document-details",
           "search.connected-context.evidence-details",
           "search.connected-context.metadata-unavailable",
           "search.connected-context.selection-details",
@@ -23534,6 +23535,10 @@
         },
         {
           "op": "search.connected-context.completion-details",
+          "mode": "correlation"
+        },
+        {
+          "op": "search.connected-context.document-details",
           "mode": "correlation"
         },
         {
@@ -23571,6 +23576,7 @@
         "search.connected-context.clarification-needed",
         "search.connected-context.completed",
         "search.connected-context.completion-details",
+        "search.connected-context.document-details",
         "search.connected-context.evidence-details",
         "search.connected-context.metadata-unavailable",
         "search.connected-context.selection-details",
@@ -24378,6 +24384,114 @@
             "causeChain": false
           },
           "proofIds": ["search.connected-context.completion-details.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "search.connected-context.document-details",
+          "owner": "keiko-server",
+          "category": "search",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "basis",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "budgetExhaustedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "candidateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "damagedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "deniedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "encryptedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "noTextLayerCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "scopeKind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "searchIncomplete",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "searchedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "selectedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "tooLargeCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "unavailableCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "unsupportedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "usedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["search.connected-context.document-details.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -25926,6 +26040,12 @@
             },
             {
               "name": "unavailableHitCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "unreadableDocumentCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
