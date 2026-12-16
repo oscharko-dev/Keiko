@@ -1064,6 +1064,7 @@
     "keiko-evidence/runid",
     "keiko-evidence/side-file",
     "keiko-evidence/store",
+    "keiko-evidence/store-scope",
     "keiko-evidence/tool-result-artifact-store",
     "keiko-evidence/types",
     "keiko-evidence/version",
