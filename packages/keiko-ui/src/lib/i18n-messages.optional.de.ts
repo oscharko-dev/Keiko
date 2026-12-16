@@ -6046,6 +6046,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.dialog.editConflict":
     "Diese Erinnerung wurde während der Bearbeitung geändert. Dein Entwurf ist noch da. Kopiere ihn, bevor du die aktuelle Erinnerung erneut öffnest.",
   "memoria.dialog.saving": "Speichere…",
+  "memoria.dialog.confirmedCorrectionRefused":
+    "Keiko konnte diese Korrektur für die bestätigte Erinnerung nicht speichern.",
+  "memoria.dialog.returnToMemory": "Zurück zur Erinnerung",
   "memoria.dialog.bodyRequired": "Text darf nicht leer sein.",
   "memoria.settings.budget": "Erinnerungskontext-Budget",
   "memoria.settings.budgetUnit": "Token",

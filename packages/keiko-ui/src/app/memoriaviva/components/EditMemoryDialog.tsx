@@ -35,6 +35,8 @@ interface EditMemoryDialogProps {
   /** The view's invalidation count, read when a save starts, handed back with the saved record. */
   readonly viewEpoch?: (() => number) | undefined;
   readonly viewOrigin?: symbol | undefined;
+  /** Successful detail reads advance this generation even when the revision stays unchanged. */
+  readonly confirmedDraftRead?: number | undefined;
   readonly onRetryDraftRead?: (() => void) | undefined;
   readonly onSave: (updated: MemoryRecord, startedEpoch?: number) => void;
   readonly onClose: () => void;
@@ -53,14 +55,25 @@ function editableFieldsChanged(original: MemoryRecord, current: MemoryRecord): b
   );
 }
 
+interface ConflictReadState {
+  readonly conflictAtRead: number | null;
+  readonly confirmedDraftRead: number;
+}
+
+function readConfirmsRefusal({ conflictAtRead, confirmedDraftRead }: ConflictReadState): boolean {
+  return conflictAtRead !== null && confirmedDraftRead > conflictAtRead;
+}
+
 function editBaseView(
   original: MemoryRecord,
   current: MemoryRecord,
   textHidden: boolean,
-  versionConflict: boolean,
+  conflict: ConflictReadState,
 ): {
   readonly contentChanged: boolean;
   readonly confirmedChange: boolean;
+  readonly versionConflict: boolean;
+  readonly refusedAfterConfirmation: boolean;
   readonly canReload: boolean;
   readonly masked: boolean;
 } {
@@ -68,10 +81,15 @@ function editBaseView(
   const confirmedChange =
     !textHidden && (contentChanged || original.updatedAt !== current.updatedAt);
   const accepted = current.status === "accepted";
+  const canReload = confirmedChange && accepted;
+  const versionConflict = conflict.conflictAtRead !== null;
   return {
     contentChanged,
     confirmedChange,
-    canReload: confirmedChange && accepted,
+    versionConflict,
+    // A confirmed view of the same record does not overturn its write refusal.
+    refusedAfterConfirmation: !textHidden && !canReload && readConfirmsRefusal(conflict),
+    canReload,
     masked: textHidden || versionConflict || confirmedChange || !accepted,
   };
 }
@@ -316,12 +334,37 @@ function DraftRecoveryButton({
   );
 }
 
+function EditMemoryCloseButton({
+  onClose,
+  saving,
+  refusedAfterConfirmation,
+  errorId,
+}: Pick<EditMemoryDialogProps, "onClose"> & {
+  readonly saving: boolean;
+  readonly refusedAfterConfirmation: boolean;
+  readonly errorId: string;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <button
+      type="button"
+      className="lk-btn lk-btn-ghost"
+      onClick={onClose}
+      disabled={saving}
+      aria-describedby={refusedAfterConfirmation ? errorId : undefined}
+    >
+      {t(refusedAfterConfirmation ? "memoria.dialog.returnToMemory" : "memoria.cancel")}
+    </button>
+  );
+}
+
 export function EditMemoryDialog({
   record,
   textHidden = false,
   textReading = false,
   viewEpoch,
   viewOrigin,
+  confirmedDraftRead = 0,
   onRetryDraftRead,
   onSave,
   onClose,
@@ -330,13 +373,17 @@ export function EditMemoryDialog({
 }: EditMemoryDialogProps): ReactNode {
   const t = useTranslate();
   const [original, setOriginal] = useState(record);
-  const [versionConflict, setVersionConflict] = useState(false);
-  const { contentChanged, confirmedChange, canReload, masked } = editBaseView(
-    original,
-    record,
-    textHidden,
+  const [conflictAtRead, setConflictAtRead] = useState<number | null>(null);
+  const latestConfirmedRead = useRef(confirmedDraftRead);
+  latestConfirmedRead.current = confirmedDraftRead;
+  const {
+    contentChanged,
+    confirmedChange,
+    canReload,
+    masked,
     versionConflict,
-  );
+    refusedAfterConfirmation,
+  } = editBaseView(original, record, textHidden, { conflictAtRead, confirmedDraftRead });
   const [typed, setTyped] = useState<string | undefined>();
   const body = typed ?? original.body;
   const [draft, setDraft] = useState<MetadataDraft>(() => metadataDraft(record));
@@ -399,7 +446,7 @@ export function EditMemoryDialog({
       else publishSaved(onSave, saved, startedEpoch);
     } catch (err) {
       if (editBaseMustBeReadAgain(err)) {
-        setVersionConflict(true);
+        setConflictAtRead(latestConfirmedRead.current);
         notifyMemoryVaultViewChange({ kind: "edited", ids: [original.id] });
       } else setError(explainMemoryFailure(err, "edit", t));
     } finally {
@@ -421,7 +468,7 @@ export function EditMemoryDialog({
 
   function reloadConfirmedRecord(): void {
     setOriginal(record);
-    setVersionConflict(false);
+    setConflictAtRead(null);
     if (contentChanged) {
       setTyped(undefined);
       setDraft(metadataDraft(record));
@@ -431,6 +478,7 @@ export function EditMemoryDialog({
     firstRef.current?.focus();
   }
   function saveErrorMessage(): string | null {
+    if (refusedAfterConfirmation) return t("memoria.dialog.confirmedCorrectionRefused");
     if (confirmedChange) return t("memoria.error.changed");
     if (versionConflict) return t("memoria.journal.contentUnavailable");
     return error;
@@ -491,14 +539,12 @@ export function EditMemoryDialog({
               saving={saving}
               fieldRef={firstRef}
             />
-            <button
-              type="button"
-              className="lk-btn lk-btn-ghost"
-              onClick={onClose}
-              disabled={saving}
-            >
-              {t("memoria.cancel")}
-            </button>
+            <EditMemoryCloseButton
+              onClose={onClose}
+              saving={saving}
+              refusedAfterConfirmation={refusedAfterConfirmation}
+              errorId={errorId}
+            />
             <button
               type="button"
               className="lk-btn lk-btn-primary"

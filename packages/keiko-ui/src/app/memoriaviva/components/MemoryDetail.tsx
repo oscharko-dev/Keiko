@@ -301,6 +301,7 @@ export function MemoryDetail({
   // only the second: the text stays hidden behind the error and its Retry (#4698 review).
   const [textHidden, setTextHidden] = useState(false);
   const [readingContent, setReadingContent] = useState(false);
+  const [confirmedDraftRead, setConfirmedDraftRead] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
   // Counts invalidations from outside this view, including writes from another local view. A write
@@ -395,6 +396,7 @@ export function MemoryDetail({
       try {
         const res: MemoryDetailResponse = await fetchMemoryImpl(id as MemoryId);
         if (seq === requestSeqRef.current) {
+          setConfirmedDraftRead(seq);
           setRecord(res.memory);
           setTextHidden(false);
           setReadingContent(false);
@@ -502,6 +504,7 @@ export function MemoryDetail({
             onRecordChange={handleRecordChange}
             viewEpoch={viewEpoch}
             viewOrigin={viewOrigin}
+            confirmedDraftRead={confirmedDraftRead}
             onRetryDraftRead={draftReadRetry}
             contentPending={readingContent}
             textHidden={textHidden}

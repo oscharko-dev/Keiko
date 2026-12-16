@@ -10,10 +10,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted browser storage is optional. The page uses its default theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -174,6 +172,14 @@
               <div class="vt-ex">Successfully connected!!!</div>
               <div class="vt-why">Over-celebrates a routine event.</div>
             </div>
+          </div>
+        </div>
+        <div class="note" style="margin-top: 18px">
+          <span class="tag" style="color: var(--fg-faint)">MemoriaViva</span>
+          <div>
+            Keep the correction and its metadata hidden while the detail read confirms the memory. A
+            failed read offers Retry. A changed editable memory offers explicit reload. A confirmed
+            refusal on the same revision keeps the draft hidden and offers Return to memory.
           </div>
         </div>
       </section>

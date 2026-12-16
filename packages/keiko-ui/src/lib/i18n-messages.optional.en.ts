@@ -5750,6 +5750,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.dialog.editConflict":
     "This memory changed while you were editing. Your draft is still here. Copy it before reopening the current memory.",
   "memoria.dialog.saving": "Saving...",
+  "memoria.dialog.confirmedCorrectionRefused":
+    "Keiko could not save this correction for the confirmed memory.",
+  "memoria.dialog.returnToMemory": "Return to memory",
   "memoria.dialog.bodyRequired": "Body cannot be empty.",
   "memoria.settings.budget": "Memory context budget",
   "memoria.settings.budgetUnit": "tokens",
