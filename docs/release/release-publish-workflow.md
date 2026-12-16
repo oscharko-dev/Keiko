@@ -514,6 +514,12 @@ and verifies the compiler and linker before compiling. Portable staging still co
 unsigned helpers with the existing server pins. [Microsoft release history](https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history)
 [MSVC command-line toolchain selection](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line?view=msvc-170)
 
+The Windows native quality check selects MSBuild from the same pinned Visual Studio version. The
+18.12.1 Build Tools installation includes the reviewed Roslyn compiler distribution by default.
+The Authenticode verifier check validates that distribution and the .NET Framework 4.8.1 references,
+then regenerates the committed assembly twice. The restricted-token loader test uses the same
+verified compiler and references. [Reviewed Roslyn build](https://github.com/oscharko-dev/Keiko/actions/jobs/135186129481)
+
 The Windows native toolchain workflow runs the two shipping builders and checks their byte digests
 and source identity on pull requests that touch those inputs and once a day on `dev`. A toolchain
 installation, version or hash failure stops that run. Use the existing Portable assets workflow on

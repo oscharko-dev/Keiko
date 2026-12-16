@@ -1,4 +1,8 @@
-param([Parameter(Mandatory = $true)][string] $CompilerPath)
+param(
+  [Parameter(Mandatory = $true)][string] $CompilerPath,
+  [Parameter(Mandatory = $true)][string] $VerifierCompilerPath,
+  [Parameter(Mandatory = $true)][string] $VerifierReferenceDirectory
+)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -515,36 +519,15 @@ static const size_t KEIKO_RUNTIME_ATTESTATION_LENGTH = 20u;
   node (Join-Path $root "native/runtime-supervisor/test-protocol.mjs")
   if ($LASTEXITCODE -ne 0) { throw "runtime-supervisor Job Object qualification failed" }
 
-  $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
-  if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
-    throw "Visual Studio locator was not found"
-  }
-  $installations = @(
-    & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath |
-      Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-  )
-  if ($LASTEXITCODE -ne 0 -or $installations.Count -ne 1) {
-    throw "Exactly one latest Visual Studio MSBuild installation is required"
-  }
-  $csharpCompiler = Join-Path $installations[0] "MSBuild/Current/Bin/Roslyn/csc.exe"
-  $frameworkReferences = Join-Path ${env:ProgramFiles(x86)} `
-    "Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8.1"
-  if (-not (Test-Path -LiteralPath $csharpCompiler -PathType Leaf) -or
-      -not (Test-Path -LiteralPath $frameworkReferences -PathType Container)) {
-    throw "The reviewed C# compiler or .NET Framework references were not found"
-  }
-  node (Join-Path $root "scripts/check-windows-portable-authenticode-verifier.mjs")
-  if ($LASTEXITCODE -ne 0) { throw "Authenticode verifier deterministic asset check failed" }
-
   $standardTokenSource = Join-Path $root `
     "scripts/windows-portable-authenticode-standard-token-loader.test.cs"
   $standardTokenHelper = Join-Path $env:RUNNER_TEMP `
     "windows-portable-authenticode-standard-token-loader.exe"
   $standardTokenReferences = @(
     "mscorlib.dll", "System.dll", "System.Core.dll", "System.Security.dll" |
-      ForEach-Object { "/reference:" + (Join-Path $frameworkReferences $_) }
+      ForEach-Object { "/reference:" + (Join-Path $VerifierReferenceDirectory $_) }
   )
-  & $csharpCompiler /nologo /noconfig /nostdlib+ /deterministic+ /optimize+ /debug- `
+  & $VerifierCompilerPath /nologo /noconfig /nostdlib+ /deterministic+ /optimize+ /debug- `
     /warn:4 /warnaserror+ /target:exe /platform:anycpu /langversion:5 /utf8output `
     "/pathmap:$scratch=/_/" "/out:$standardTokenHelper" @standardTokenReferences `
     $standardTokenSource

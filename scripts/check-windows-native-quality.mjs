@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { executeCheckCli } from "./check-windows-portable-authenticode-verifier.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
@@ -15,6 +16,7 @@ export function runWindowsNativeQuality() {
   process.stdout.write(
     `Windows native quality toolchain: MSVC ${msvc.compilerVersion}, linker ${msvc.linkerVersion}, Windows SDK ${windowsSdk.version}\n`,
   );
+  const verifier = executeCheckCli();
 
   const result = spawnSync(
     resolveHostExecutable("pwsh.exe"),
@@ -25,6 +27,10 @@ export function runWindowsNativeQuality() {
       join(import.meta.dirname, "native-quality", "windows-native-quality.ps1"),
       "-CompilerPath",
       compiler,
+      "-VerifierCompilerPath",
+      verifier.compilerPath,
+      "-VerifierReferenceDirectory",
+      verifier.referenceDirectory,
     ],
     { env, stdio: "inherit" },
   );

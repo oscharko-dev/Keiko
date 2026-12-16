@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { runWindowsNativeQuality } from "../check-windows-native-quality.mjs";
+import { executeCheckCli } from "../check-windows-portable-authenticode-verifier.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 import { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } from "../lib/windows-msvc.mjs";
 
@@ -32,6 +33,9 @@ vi.mock("node:child_process", async (importOriginal) => ({
   spawnSync: vi.fn(),
 }));
 vi.mock("../lib/host-executable.mjs", () => ({ resolveHostExecutable: vi.fn() }));
+vi.mock("../check-windows-portable-authenticode-verifier.mjs", () => ({
+  executeCheckCli: vi.fn(),
+}));
 vi.mock("../lib/windows-msvc.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   resolveWindowsRuntimeMsvcEnv: vi.fn(),
@@ -88,18 +92,25 @@ describe("Windows native quality launcher", () => {
     };
     const compiler = String.raw`C:\Pinned\bin\cl.exe`;
     const powershell = String.raw`C:\PowerShell\pwsh.exe`;
+    const verifier = {
+      compilerPath: String.raw`C:\Pinned\Roslyn\csc.exe`,
+      referenceDirectory: String.raw`C:\Pinned\Framework 4.8.1`,
+    };
     vi.mocked(resolveWindowsRuntimeMsvcEnv).mockReturnValue(env);
     vi.mocked(windowsToolFromPath).mockReturnValue(compiler);
     vi.mocked(resolveHostExecutable).mockReturnValue(powershell);
+    vi.mocked(executeCheckCli).mockReturnValue(verifier);
     const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    return { env, compiler, powershell, output };
+    return { env, compiler, powershell, verifier, output };
   }
 
-  it("passes the admitted compiler and environment to the actual gate and propagates its exit", () => {
-    const { env, compiler, powershell, output } = mockAdmittedToolchain();
+  it("passes the admitted native and verified C# inputs to the actual gate and propagates its exit", () => {
+    const { env, compiler, powershell, verifier, output } = mockAdmittedToolchain();
     vi.mocked(spawnSync).mockReturnValue({ status: 7 });
     expect(runWindowsNativeQuality()).toBe(7);
     expect(windowsToolFromPath).toHaveBeenCalledExactlyOnceWith(env.PATH, "cl.exe");
+    expect(executeCheckCli).toHaveBeenCalledOnce();
+    expect(executeCheckCli).toHaveBeenCalledBefore(spawnSync);
     expect(resolveHostExecutable).toHaveBeenCalledExactlyOnceWith("pwsh.exe");
     expect(spawnSync).toHaveBeenCalledExactlyOnceWith(
       powershell,
@@ -110,6 +121,10 @@ describe("Windows native quality launcher", () => {
         join(import.meta.dirname, "..", "native-quality", "windows-native-quality.ps1"),
         "-CompilerPath",
         compiler,
+        "-VerifierCompilerPath",
+        verifier.compilerPath,
+        "-VerifierReferenceDirectory",
+        verifier.referenceDirectory,
       ],
       { env, stdio: "inherit" },
     );
@@ -125,6 +140,15 @@ describe("Windows native quality launcher", () => {
       throw new Error("approved compiler unavailable");
     });
     expect(() => runWindowsNativeQuality()).toThrow("approved compiler unavailable");
+    expect(spawnSync).not.toHaveBeenCalled();
+  });
+
+  it("does not start the token-loader build when deterministic verifier admission fails", () => {
+    mockAdmittedToolchain();
+    vi.mocked(executeCheckCli).mockImplementation(() => {
+      throw new Error("reviewed verifier toolchain required");
+    });
+    expect(() => runWindowsNativeQuality()).toThrow("reviewed verifier toolchain required");
     expect(spawnSync).not.toHaveBeenCalled();
   });
 
@@ -291,8 +315,8 @@ describe("Windows immutable-generation native quality wiring", () => {
       'throw "MSVC Windows update coordinator mechanics build failed"',
       "& $coordinatorTestOut",
       'throw "Windows update coordinator mechanics verification failed"',
-      'node (Join-Path $root "scripts/check-windows-portable-authenticode-verifier.mjs")',
-      'throw "Authenticode verifier deterministic asset check failed"',
+      "& $VerifierCompilerPath /nologo /noconfig /nostdlib+ /deterministic+ /optimize+ /debug-",
+      'ForEach-Object { "/reference:" + (Join-Path $VerifierReferenceDirectory $_) }',
       '"scripts/windows-portable-authenticode-standard-token-loader.test.cs"',
       'throw "Restricted-token Authenticode loader helper build failed"',
       'node (Join-Path $root "scripts/check-windows-portable-authenticode-loader.mjs")',
@@ -419,7 +443,18 @@ describe.skipIf(!hasPwsh())("check-windows-native-quality flag derivation", () =
     expect(() =>
       execFileSync(
         "pwsh",
-        ["-NoProfile", "-NonInteractive", "-File", gate, "-CompilerPath", compiler],
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-File",
+          gate,
+          "-CompilerPath",
+          compiler,
+          "-VerifierCompilerPath",
+          compiler,
+          "-VerifierReferenceDirectory",
+          dir,
+        ],
         {
           cwd: dir,
           env: { ...process.env, RUNNER_TEMP: dir, INCLUDE: dir },
