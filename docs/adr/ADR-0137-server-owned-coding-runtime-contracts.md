@@ -3768,7 +3768,8 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   enough. A wording that the list does not know is only unrecognized. Unquoted it is neutral. Quoted
   it counts as literal text, unless the prompt itself spells the established expansion out, or the
   quotation shares a word with it or is written in another script. At the start of a clause,
-  including after "now," or "please", `Go` is a verb unless what follows shows a name. Any other unquoted wording is neutral. A name in quotation marks or backticks is a
+  including after "now," or "please", `Go` is a verb unless what follows shows a name. Each mention
+  is judged on its own, so a question about `CI` stays one when a later sentence redefines it. A name in quotation marks or backticks is a
   topic when the sentence goes on with it, as in "the `CI` job"; a quotation that only ends a phrase
   is literal text.
   A linked alternative needs its own technical proof. A separate predicate does not change the

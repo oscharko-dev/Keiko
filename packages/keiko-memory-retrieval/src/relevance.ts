@@ -363,12 +363,7 @@ const COMMAND_VERBS: ReadonlySet<string> = new Set(
     "replace write create show explain search"
   ).split(" "),
 );
-// These are also nouns or Go subcommands ("Go build times"), so they need an object to be a verb.
-const OBJECT_COMMAND_VERBS: ReadonlySet<string> = new Set(
-  "run test build debug format lint clean install compile deploy start stop use merge push".split(
-    " ",
-  ),
-);
+const OBJECT_PRONOUNS: ReadonlySet<string> = new Set("it them that those these".split(" "));
 const FINITE_AUXILIARIES: ReadonlySet<string> = new Set(
   (
     "is are was were has have had can could does did will would should " +
@@ -1099,16 +1094,43 @@ function canStartClause({ sentence, words, index, start }: CodingMention): boole
   );
 }
 
-/** Whether a verb follows that a person is told to "go" and do. */
+/**
+ * Whether a verb follows that a person is told to "go" and do. Any content word with an object is
+ * one ("Go tag the release"); without an object it can be a noun ("Go build times matter").
+ */
 function precedesCommandVerb({ words, next }: CodingMention): boolean {
   const index = COORDINATORS.has(codingWord(words, next)) ? next + 1 : next;
   const verb = codingWord(words, index);
   const object = codingWord(words, index + 1);
+  if (COMMAND_VERBS.has(verb)) return true;
   return (
-    COMMAND_VERBS.has(verb) ||
-    (OBJECT_COMMAND_VERBS.has(verb) &&
-      (DIRECT_DETERMINERS.has(object) || PROJECT_DETERMINERS.has(object)))
+    !FUNCTION_WORDS.has(verb) &&
+    !PHRASE_START_WORDS.has(verb) &&
+    !TOPIC_SCOPE_LINKS.has(verb) &&
+    !isFiniteVerb(verb) &&
+    (DIRECT_DETERMINERS.has(object) ||
+      PROJECT_DETERMINERS.has(object) ||
+      OBJECT_PRONOUNS.has(object))
   );
+}
+
+/** "Go and Rust are fast" and "Go, Rust and Java are pinned" list the name with others. */
+function isListedSubject({ sentence, words, next, end }: CodingMention): boolean {
+  let previousEnd = end;
+  let items = 0;
+  for (let index = next; index < words.length; index += 1) {
+    const word = words[index];
+    // The next mention of the same name reads on from there, which keeps long texts linear.
+    if (word === undefined || word[0] === "Go") return false;
+    const gap = sentence.slice(previousEnd, word.index);
+    const joined = COORDINATORS.has(codingWord(words, index));
+    if (!/^,?[\t\p{Zs}]+$/u.test(gap)) return false;
+    if (!joined && !gap.includes(",") && !COORDINATORS.has(codingWord(words, index - 1)))
+      return items > 0 && FINITE_AUXILIARIES.has(codingWord(words, index));
+    if (!joined) items += 1;
+    previousEnd = endOfWord(word);
+  }
+  return false;
 }
 
 /**
@@ -1129,7 +1151,7 @@ function hasNamePosition(mention: CodingMention): boolean {
 /** Whether the sentence around the capital shows a name, where a verb could not stand. */
 function isWrittenName(mention: CodingMention): boolean {
   const { sentence, words, next, end } = mention;
-  if (hasNamePosition(mention)) return true;
+  if (hasNamePosition(mention) || isListedSubject(mention)) return true;
   const following = words[next];
   if (following === undefined) return false;
   const gap = sentence.slice(end, following.index);
