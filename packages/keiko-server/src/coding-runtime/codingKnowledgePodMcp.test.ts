@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import { CodingRuntimeMcpServerNameReservedError } from "./launchFailure.js";
 import { deleteCapsule } from "@oscharko-dev/keiko-local-knowledge";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -51,6 +52,20 @@ function invoke(
   correlationId = RUN,
 ): Promise<RpcResult> {
   return invokeRunTool(native, CODING_KNOWLEDGE_SERVER_NAME, method, params, correlationId);
+}
+
+async function nativeReadArguments(
+  relay: CodingJiraConnections,
+  documentName: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  const inventory = await invoke(relay, "tools/call", {
+    name: "knowledge.documents",
+    arguments: { view: "inventory" },
+  });
+  const items = inventory.structuredContent?.items as readonly Record<string, unknown>[];
+  const item = items.find((entry) => entry.documentName === documentName);
+  if (item === undefined) throw new Error("Expected the inventory to include the selected source.");
+  return { view: "read", documentScope: item.documentScope, revisionDigest: item.revisionDigest };
 }
 
 describe("Knowledge Pods in a native Coding run", () => {
@@ -139,6 +154,53 @@ describe("Knowledge Pods in a native Coding run", () => {
       expect(items).toHaveLength(1);
       expect(inventory.structuredContent).toMatchObject({ outcome: "succeeded" });
     } finally {
+      await pods.closeRun(RUN);
+    }
+  });
+
+  it("revalidates only the selected source and keeps its cursor across an unrelated revision", async () => {
+    const f = await unboundPods();
+    const podScopes = f.capsuleIds.map((capsuleId) => ({ kind: "capsule" as const, capsuleId }));
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const binding = pods.resolve(RUN, podScopes);
+    if (binding === undefined) throw new Error("Expected two bound Pods.");
+    const relay = pods.connections(undefined, binding, authority());
+    const source = `${"x".repeat(5000)}end of the selected source`;
+    f.withStore((store) =>
+      store._internal.db
+        .prepare("UPDATE document_texts SET normalized_text = ? WHERE document_id = ?")
+        .run(store._internal.contentCipher.sealText(source), "doc-cap-specs"),
+    );
+    const args = await nativeReadArguments(relay, "cap-specs.md");
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      const first = await invoke(relay, "tools/call", {
+        name: "knowledge.documents",
+        arguments: args,
+      });
+      expect(first.structuredContent?.outcome).toBe("succeeded");
+      const cursor = first.structuredContent?.nextCursor;
+      if (typeof cursor !== "string") throw new Error("Expected an exact document continuation.");
+      const counts = prepare.mock.calls.filter(([sql]) =>
+        sql.includes("COUNT(*) AS total FROM documents"),
+      );
+      expect.soft(counts).toHaveLength(podScopes.length);
+      f.withStore((store) =>
+        store._internal.db
+          .prepare("UPDATE documents SET content_hash = ? WHERE id = ?")
+          .run("a".repeat(64), "doc-cap-other"),
+      );
+      const last = await invoke(relay, "tools/call", {
+        name: "knowledge.documents",
+        arguments: { ...args, cursor },
+      });
+      expect(last.structuredContent).toMatchObject({
+        outcome: "succeeded",
+        items: [{ text: source.slice(5000) }],
+      });
+    } finally {
+      prepare.mockRestore();
       await pods.closeRun(RUN);
     }
   });

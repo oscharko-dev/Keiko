@@ -29,8 +29,9 @@ import {
   knowledgeSourceWindow,
   findKnowledgeDocument,
   readKnowledgeDocument,
+  readKnowledgeDocumentText,
+  type KnowledgeDocumentRead,
   type KnowledgeDocument,
-  type ReadKnowledgeDocument,
 } from "./knowledge-document-source.js";
 import {
   executeKnowledgeTool,
@@ -169,15 +170,31 @@ function inventory(
   };
 }
 
+function readCursorFingerprint(
+  reader: string,
+  { proof: { selected, sourceId, textRevision } }: KnowledgeDocumentRead,
+): string {
+  return knowledgeDigest(
+    JSON.stringify([
+      "read",
+      reader,
+      selected.capsuleId,
+      selected.documentId,
+      knowledgeDocumentScope(selected),
+      sourceId,
+      knowledgeDocumentRevision(selected),
+      textRevision,
+    ]),
+  );
+}
+
 function read(environment: KnowledgeToolEnvironment, args: CatalogJsonObject): KnowledgeToolRead {
   const { snapshot, store, redact } = environment;
   const selected = findKnowledgeDocument(snapshot, args.documentScope, args.revisionDigest);
   if (selected === undefined) return knowledgeToolFailure("document-stale-or-out-of-scope");
-  const document = readKnowledgeDocument(store, snapshot, selected);
+  const document = readKnowledgeDocumentText(store, snapshot.scopes, selected);
   if (document === undefined) return knowledgeToolFailure("document-not-readable");
-  const fingerprint = knowledgeDigest(
-    `read|${snapshot.fingerprint}|${String(selected.documentId)}|${knowledgeDigest(document.text)}`,
-  );
+  const fingerprint = readCursorFingerprint(environment.context.chatId, document);
   const start = cursorOffset(args, fingerprint);
   if (start === undefined || start > document.text.length)
     return knowledgeToolFailure("cursor-stale");
@@ -186,7 +203,7 @@ function read(environment: KnowledgeToolEnvironment, args: CatalogJsonObject): K
   const projected = redact(document.text);
   const minimumEnd = start + ((document.text.codePointAt(start) ?? 0) > 0xffff ? 2 : 1);
   let end = knowledgeWindowEnd(document.text, start + TEXT_CHARS);
-  let result = readPage(environment, { selected, document, start, end, fingerprint, projected });
+  let result = readPage(environment, { document, start, end, fingerprint, projected });
   while (
     Buffer.byteLength(JSON.stringify(result.data)) > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX &&
     end > minimumEnd
@@ -195,14 +212,13 @@ function read(environment: KnowledgeToolEnvironment, args: CatalogJsonObject): K
       minimumEnd,
       knowledgeWindowEnd(document.text, start + Math.floor((end - start) / 2)),
     );
-    result = readPage(environment, { selected, document, start, end, fingerprint, projected });
+    result = readPage(environment, { document, start, end, fingerprint, projected });
   }
   return result;
 }
 
 interface ReadPage {
-  readonly selected: KnowledgeDocument;
-  readonly document: ReadKnowledgeDocument;
+  readonly document: KnowledgeDocumentRead;
   readonly start: number;
   readonly end: number;
   readonly fingerprint: string;
@@ -210,10 +226,12 @@ interface ReadPage {
 }
 
 function readPage(environment: KnowledgeToolEnvironment, page: ReadPage): KnowledgeToolRead {
-  const { selected, document, start, end, fingerprint, projected } = page;
+  const { document, start, end, fingerprint, projected } = page;
+  const { selected, textRevision } = document.proof;
   const { redact } = environment;
   const safeText = knowledgeSourceWindow(document.text, start, end, redact, projected);
   return {
+    documentReadProof: document.proof,
     sourceChars: end - start,
     data: {
       outcome: "succeeded",
@@ -229,7 +247,7 @@ function readPage(environment: KnowledgeToolEnvironment, page: ReadPage): Knowle
           characterEnd: end,
           text: safeText ?? "",
           sourceUnavailable: safeText === undefined,
-          textRevision: knowledgeDigest(document.text),
+          textRevision,
         },
       ],
       coverage: {

@@ -140,6 +140,27 @@ async function documentArgs(f: PodFixture): Promise<CatalogJsonObject> {
     revisionDigest: document.revisionDigest ?? "",
   };
 }
+function withdrawReadSource(f: PodFixture, change: "revision" | "text" | "policy" | "scope"): void {
+  if (change === "scope") {
+    f.deps.store.updateChat(f.chatId, { localKnowledgeScopes: [] });
+    return;
+  }
+  f.withStore((store) => {
+    const db = store._internal.db;
+    if (change === "text") {
+      db.prepare("UPDATE document_texts SET normalized_text = ?").run(
+        store._internal.contentCipher.sealText("A newer extracted source window."),
+      );
+    } else if (change === "revision") {
+      db.prepare("UPDATE documents SET content_hash = ?").run("9".repeat(64));
+    } else {
+      const [capsuleId] = f.capsuleIds;
+      if (capsuleId === undefined) throw new Error("Expected a selected Pod.");
+      updateCapsuleDetails(store, capsuleId, { modelUsePolicy: sealedLocalPodModelUsePolicy() });
+    }
+  });
+}
+
 function response(payload: unknown): NormalizedResponse {
   return {
     modelId: "chat-model",
@@ -811,6 +832,69 @@ describe("managed scoped document access", () => {
     expect(pieces.join("")).toBe(source);
     expect(pieces.length).toBeGreaterThan(1);
   });
+
+  it("keeps a document page current across an unrelated selected Pod revision change", async () => {
+    const source = `${"a".repeat(5000)}The rest of the selected document.`;
+    const f = await podFixture(
+      [
+        { capsuleId: "cap-active-read", text: source },
+        { capsuleId: "cap-other-read", text: "Unrelated selected Pod." },
+      ],
+      { redactor: (value) => value },
+    );
+    fixtures.push(f);
+    const args = await documentArgs(f);
+    const beforeEffect = vi
+      .fn(() => {
+        f.withStore((store) =>
+          store._internal.db
+            .prepare("UPDATE documents SET content_hash = ? WHERE id = ?")
+            .run("8".repeat(64), "doc-cap-other-read"),
+        );
+        return true;
+      })
+      .mockReturnValueOnce(true);
+    const page = await call(f, "knowledge.documents", { ...args, view: "read" }, { beforeEffect });
+    expect(page.outcome).toBe("succeeded");
+    expect(itemText(page)).toBe(source.slice(0, 5000));
+    expect(page.nextCursor).toBeTypeOf("string");
+  });
+
+  it.each(["revision", "text", "policy", "scope"] as const)(
+    "withholds a prepared source window after its selected %s changes",
+    async (change) => {
+      const f = await fixture();
+      const args = await documentArgs(f);
+      const beforeEffect = vi
+        .fn(() => {
+          withdrawReadSource(f, change);
+          return true;
+        })
+        .mockReturnValueOnce(true);
+      const page = await call(
+        f,
+        "knowledge.documents",
+        { ...args, view: "read" },
+        { beforeEffect },
+      );
+      expect(page).toMatchObject({ outcome: "failed", reason: "source-changed" });
+      expect(page).not.toHaveProperty("items");
+      expect(page).not.toHaveProperty("nextCursor");
+      const activity = sink.events
+        .filter(({ op }) => op === "knowledge.documents.operation")
+        .at(-1);
+      expectActivityLogProof(
+        "knowledge.documents.operation.line",
+        formatActivityLogProofLine(activity ?? {}),
+      );
+      expect(activity?.extra).toMatchObject({
+        operation: "read",
+        disposition: "refused",
+        sourceRefusal: "source-changed",
+        returnedCount: 0,
+      });
+    },
+  );
 
   it("keeps Unicode source characters intact across read windows", async () => {
     const source = `${"x".repeat(4999)}😀tail`;

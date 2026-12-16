@@ -9,6 +9,8 @@ import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { contentRedact } from "./requirement-inventory.js";
 import {
   knowledgeDocumentSnapshot,
+  knowledgeDocumentReadStillCurrent,
+  type KnowledgeDocumentReadProof,
   type KnowledgeDocumentSnapshot,
 } from "./knowledge-document-source.js";
 import {
@@ -31,6 +33,7 @@ export interface KnowledgeToolRead {
   readonly data: CatalogJsonObject;
   readonly sourceChars?: number;
   readonly cached?: boolean;
+  readonly documentReadProof?: KnowledgeDocumentReadProof;
   readonly reviewObservation?: KnowledgeReviewObservation;
   /** Kept inside the owner until its existing redacted diagnostic boundary; never tool data. */
   readonly diagnosticError?: unknown;
@@ -79,16 +82,32 @@ function logRead(
   });
 }
 
+function sourceStillCurrent(
+  environment: KnowledgeToolEnvironment,
+  operation: KnowledgeDocumentActivity["operation"],
+  result: KnowledgeToolRead,
+): boolean {
+  const { context, snapshot, deps, store } = environment;
+  if (operation === "read") {
+    const proof = result.documentReadProof;
+    return proof === undefined
+      ? result.data.outcome === "failed"
+      : knowledgeDocumentReadStillCurrent(deps, store, context, snapshot, proof);
+  }
+  return knowledgeDocumentSnapshot(deps, store, context).fingerprint === snapshot.fingerprint;
+}
+
 async function admittedRead(
   environment: KnowledgeToolEnvironment,
+  operation: KnowledgeDocumentActivity["operation"],
   read: (environment: KnowledgeToolEnvironment) => KnowledgeToolRead | Promise<KnowledgeToolRead>,
 ): Promise<KnowledgeToolRead> {
-  const { context, snapshot, deps, store } = environment;
+  const { context, snapshot } = environment;
   if (snapshot.scopes.length === 0)
     return knowledgeToolFailure(snapshot.refusals[0] ?? "no-knowledge-pod");
   const result = await read(environment);
   if (context.signal.aborted || !context.beforeEffect()) return knowledgeToolFailure("denied");
-  if (knowledgeDocumentSnapshot(deps, store, context).fingerprint !== snapshot.fingerprint)
+  if (!sourceStillCurrent(environment, operation, result))
     return knowledgeToolFailure("source-changed");
   if (Buffer.byteLength(JSON.stringify(result.data)) > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX)
     return knowledgeToolFailure("result-bound");
@@ -132,6 +151,7 @@ export async function executeKnowledgeTool(
           context,
           redact: contentRedact(deps),
         },
+        operation,
         read,
       );
     }

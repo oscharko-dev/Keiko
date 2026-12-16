@@ -3729,7 +3729,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 
 - A Coding run advertises `knowledge.documents` for its selected Knowledge Pods. Its tool description
   names that run and explains inventory, search, and source windows. Chat also offers its dedicated
-  requirements and review tools.
+  requirements and review tools. Chat and Coding resolve a document window from the current
+  inventory alias. The final guard rechecks current scope and policy, then reads that exact document
+  by key to confirm its source, revision, and extracted text. A window cursor follows that reader
+  and document across changes to unrelated documents. Inventory, search, and review keep their
+  collection checks.
 - A configured server the run selected under a Pod's managed name refuses the start
   (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
   repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
