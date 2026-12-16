@@ -3,8 +3,8 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   CUSTOMER_SHAPE_API_KEY,
@@ -19,6 +19,38 @@ const SERVER = join(ROOT, "packages", "keiko-server");
 const SUITE = join(SERVER, "src", "coding-runtime", "productionOpenCodeBackend.functional.test.ts");
 const JOURNEY = "completes the exact Windows candidate turn through the shipping supervisor";
 const PROBE_TIMEOUT_MS = 210_000;
+const WINDOWS_RUNTIME_PACKAGE = "@oscharko-dev/keiko-coding-runtime-win32-x64";
+
+export function readWindowsCandidateSource(
+  args,
+  { checkout = ROOT, readStdin = () => readFileSync(0, "utf8") } = {},
+) {
+  if (args.length === 0) {
+    const { packageDir, body, supervisorSha256 } = JSON.parse(readStdin());
+    return { kind: "signed-candidate", packageDir, body, supervisorSha256 };
+  }
+  const [option, packageDir] = args;
+  if (args.length !== 2 || option !== "--compiled-package" || !isAbsolute(packageDir)) {
+    throw new Error("Windows candidate journey expects --compiled-package <absolute package path>");
+  }
+  verifyInstalledCompiledPackage(checkout, packageDir);
+  return { kind: "compiled-pin", packageDir };
+}
+
+function verifyInstalledCompiledPackage(checkout, packageDir) {
+  const { optionalDependencies } = JSON.parse(readFileSync(join(checkout, "package.json"), "utf8"));
+  const expectedVersion = optionalDependencies?.[WINDOWS_RUNTIME_PACKAGE];
+  const { name, version } = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
+  if (
+    name !== WINDOWS_RUNTIME_PACKAGE ||
+    typeof expectedVersion !== "string" ||
+    version !== expectedVersion
+  ) {
+    throw new Error(
+      "Windows candidate journey requires the Windows runtime selected by this checkout",
+    );
+  }
+}
 
 function runJourney(inputPath, reportPath) {
   const child = spawn(
@@ -87,7 +119,7 @@ async function probeCandidate(scratch, twin, candidate) {
 async function qualify() {
   if (process.platform !== "win32" || process.arch !== "x64")
     throw new Error("Windows candidate journey requires the Windows x64 host");
-  const candidate = JSON.parse(readFileSync(0, "utf8"));
+  const candidate = readWindowsCandidateSource(process.argv.slice(2));
   const scratch = mkdtempSync(join(tmpdir(), "keiko-windows-candidate-"));
   try {
     const twin = await startCustomerShapeLiteLlmTwin();
@@ -101,13 +133,15 @@ async function qualify() {
   }
 }
 
-try {
-  await qualify();
-} catch (error) {
-  console.error(
-    error instanceof Error && error.message.startsWith("Windows candidate journey")
-      ? error.message
-      : "Windows candidate journey could not collect its proof",
-  );
-  process.exitCode = 1;
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  try {
+    await qualify();
+  } catch (error) {
+    console.error(
+      error instanceof Error && error.message.startsWith("Windows candidate journey")
+        ? error.message
+        : "Windows candidate journey could not collect its proof",
+    );
+    process.exitCode = 1;
+  }
 }

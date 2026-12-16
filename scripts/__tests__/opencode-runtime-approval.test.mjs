@@ -36,6 +36,7 @@ import {
   verify,
   verifyQualificationProvenance,
 } from "../opencode-runtime-approval.mjs";
+import { readWindowsCandidateSource } from "../testing/qualify-opencode-windows-candidate.mjs";
 
 const roots = [];
 const [MAJOR, MINOR, PATCH] = OPENCODE_PINNED_VERSION.split(".").map(Number);
@@ -1003,5 +1004,56 @@ describe("opencode-runtime-approval", () => {
     const printed = [];
     expect(await main(["publish"], deps(), (line) => printed.push(line))).toBe(2);
     expect(printed[0]).toMatch(/^usage:/u);
+  });
+});
+
+describe("Windows candidate journey inputs", () => {
+  function compiledPackageFixture(installedName = WINDOWS_PACKAGE, installedVersion = "1.1.11") {
+    const packageDir = runtimePackage(installedName);
+    const checkout = join(packageDir, "shipping");
+    write(
+      join(checkout, "package.json"),
+      JSON.stringify({ optionalDependencies: { [WINDOWS_PACKAGE]: "1.1.11" } }),
+    );
+    write(
+      join(packageDir, "package.json"),
+      JSON.stringify({
+        name: installedName,
+        version: installedVersion,
+      }),
+    );
+    return { checkout, packageDir };
+  }
+
+  it("uses only the runtime selected by the checkout for the compiled-pin proof", () => {
+    const { checkout, packageDir } = compiledPackageFixture();
+    const readStdin = () => {
+      throw new Error("compiled pin mode must not consume stdin");
+    };
+    expect(
+      readWindowsCandidateSource(["--compiled-package", packageDir], { checkout, readStdin }),
+    ).toEqual({ kind: "compiled-pin", packageDir });
+  });
+
+  it.each([
+    [WINDOWS_PACKAGE, "1.1.10"],
+    [PACKAGE_NAME, "1.1.11"],
+  ])("refuses a different selected runtime identity", (name, version) => {
+    const { checkout, packageDir } = compiledPackageFixture(name, version);
+    expect(() =>
+      readWindowsCandidateSource(["--compiled-package", packageDir], { checkout }),
+    ).toThrow("Windows candidate journey requires the Windows runtime selected by this checkout");
+  });
+
+  it("keeps stdin input in the official signed-candidate proof path", () => {
+    const candidate = {
+      packageDir: runtimePackage(),
+      body: { target: "windows-x64" },
+      supervisorSha256: sha256(WINDOWS_SUPERVISOR),
+    };
+    const source = readWindowsCandidateSource([], {
+      readStdin: () => JSON.stringify({ ...candidate, kind: "compiled-pin" }),
+    });
+    expect(source).toEqual({ ...candidate, kind: "signed-candidate" });
   });
 });

@@ -972,34 +972,59 @@ async function proveParallelNativeRuns(
   await waitForParallelSuccess(base, peers);
 }
 
-interface WindowsCandidateInput {
-  readonly packageDir: string;
+interface WindowsSignedCandidate {
+  readonly kind: "signed-candidate";
   readonly body: unknown;
   readonly supervisorSha256: string;
+}
+
+type WindowsCandidateInput = {
+  readonly packageDir: string;
   readonly configPath: string;
   readonly evidencePath: string;
   readonly model: { readonly id: string; readonly key: string; readonly reply: string };
-}
+} & ({ readonly kind: "compiled-pin" } | WindowsSignedCandidate);
 
 function admitWindowsCandidate(
   root: string,
   input: WindowsCandidateInput,
 ): DevLanePortableOpenCodeRuntime {
-  const body = parseOpenCodeRuntimeApprovalBody(input.body);
   const compiled = NPM_LANE_RUNTIME_APPROVALS["windows-x64"];
-  if (
-    body?.target !== "windows-x64" ||
-    compiled.runtimeSupervisor?.sha256 !== input.supervisorSha256
-  )
-    throw new Error("Windows candidate and shipping supervisor identity required");
-
-  // Give only this worker's private package copy an in-memory ephemeral trust root. The normal
-  // judge checks the same payload and every compiled helper pin before returning the npm runtime.
   const runtimeRoot = join(root, "candidate", "runtime");
   cpSync(join(input.packageDir, "runtime"), runtimeRoot, {
     recursive: true,
     verbatimSymlinks: true,
   });
+  const trustedKey =
+    input.kind === "signed-candidate"
+      ? prepareWindowsCandidateApproval(runtimeRoot, input, compiled.runtimeSupervisor?.sha256)
+      : undefined;
+  const log = { write: (): void => undefined };
+  const { discovery, signedPin } = judgeNpmLaneRuntimePackage({
+    runtimeRoot,
+    target: "windows-x64",
+    compiled,
+    log,
+    ...(trustedKey === undefined ? {} : { trustedKeys: [trustedKey] }),
+  });
+  if (discovery.outcome !== "activated" || (signedPin === undefined) !== (trustedKey === undefined))
+    throw new Error("Windows candidate refused by the shipping package judge");
+  if (signedPin !== undefined)
+    settleSignedRuntimeAdmission({ log, pin: signedPin, verdict: "selected" });
+  return discovery.runtime;
+}
+
+function prepareWindowsCandidateApproval(
+  runtimeRoot: string,
+  input: WindowsSignedCandidate,
+  approvedSupervisorSha256: string | undefined,
+): { readonly keyId: string; readonly publicKeyPem: string } {
+  const body = parseOpenCodeRuntimeApprovalBody(input.body);
+  if (body?.target !== "windows-x64" || approvedSupervisorSha256 !== input.supervisorSha256)
+    throw new Error("Windows candidate and shipping supervisor identity required");
+
+  // Give only this worker's private package copy an in-memory ephemeral trust root. The normal
+  // judge checks the same payload and every compiled helper pin before returning the npm runtime.
   const key = generateKeyPairSync("ed25519");
   const document = signOpenCodeRuntimeApproval(
     { ...body },
@@ -1011,23 +1036,10 @@ function admitWindowsCandidate(
   const approvalPath = join(runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE);
   rmSync(approvalPath, { force: true });
   writeFileSync(approvalPath, JSON.stringify(document), { flag: "wx" });
-  const log = { write: (): void => undefined };
-  const { discovery, signedPin } = judgeNpmLaneRuntimePackage({
-    runtimeRoot,
-    target: "windows-x64",
-    compiled,
-    log,
-    trustedKeys: [
-      {
-        keyId: document.trust.keyId,
-        publicKeyPem: key.publicKey.export({ type: "spki", format: "pem" }),
-      },
-    ],
-  });
-  if (signedPin === undefined || discovery.outcome !== "activated")
-    throw new Error("Windows candidate refused by the shipping package judge");
-  settleSignedRuntimeAdmission({ log, pin: signedPin, verdict: "selected" });
-  return discovery.runtime;
+  return {
+    keyId: document.trust.keyId,
+    publicKeyPem: key.publicKey.export({ type: "spki", format: "pem" }),
+  };
 }
 
 interface FunctionalListeners {
