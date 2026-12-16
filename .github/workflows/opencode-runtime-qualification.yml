@@ -57,6 +57,8 @@ jobs:
         with:
           node-version: "26.13.1"
           package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Validate the shipping tag and candidate identity
         shell: pwsh
         env:
