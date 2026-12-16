@@ -147,18 +147,23 @@ describe("memory audit ledger segments", () => {
 
   it("loses nothing when two processes append across a rotation", () => {
     const files = nodeStore();
+    const seedCount = MAX_SEGMENT_EVENTS - 2;
+    appendMemoryAuditEvents(
+      files,
+      DAY,
+      Array.from({ length: seedCount }, (_, index) => recall(index)),
+    );
+
     const first = sameFiles(files);
     const second = sameFiles(files);
-    const total = MAX_SEGMENT_EVENTS + 64;
-    for (let index = 0; index < total; index += 2) {
-      appendMemoryAuditEvents(first, DAY, [recall(index)]);
-      appendMemoryAuditEvents(second, DAY, [recall(index + 1)]);
-    }
-    // The first process still remembers segment 0 after the second filled it.
-    appendMemoryAuditEvents(first, DAY, [recall(total)]);
+    appendMemoryAuditEvents(first, DAY, [recall(seedCount)]);
+    appendMemoryAuditEvents(second, DAY, [recall(seedCount + 1)]);
+    appendMemoryAuditEvents(second, DAY, [recall(seedCount + 2)]);
+    // The first process still remembers segment 0 after the second moved to segment 1.
+    appendMemoryAuditEvents(first, DAY, [recall(seedCount + 3)]);
+
     const ids = eventIds(files);
-    expect(ids).toHaveLength(total + 1);
-    expect(new Set(ids).size).toBe(total + 1);
+    expect(ids).toEqual(Array.from({ length: seedCount + 4 }, (_, index) => recall(index).eventId));
     expect(memoryAuditDaySegments(files, DAY)).toHaveLength(2);
   });
 
