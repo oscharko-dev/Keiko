@@ -5492,6 +5492,60 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).not.toHaveBeenCalled();
     });
 
+    it("describes the narrower mode and retained administrative access on an actionable Retry", async () => {
+      const user = userEvent.setup();
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      const liveActions = renderWorkbench({
+        ...state,
+        requestedMode: "autonomous-delivery",
+        run: {
+          ...state.run,
+          value: {
+            ...state.run.value,
+            allowedMode: "governed-assist",
+            startSelection: {
+              projectMemory: { enabled: false },
+              jiraPodId: "jira-predecessor",
+              githubPodId: null,
+              knowledgeScopes: [],
+              connectorScopes: ["issue-tracker.admin"],
+              mcpServers: [],
+            },
+          },
+        },
+      });
+      const draft = screen.getByRole("textbox", { name: "Task instructions" });
+      await user.type(draft, "Reconcile the previous run.");
+      const retry = screen.getByRole("button", { name: "Retry as a fresh run" });
+      expect(retry).toBeEnabled();
+      expect(retry).toHaveAccessibleDescription(/Ask for approval.*Jira instance administration/u);
+      expect(screen.getByText(/Start a new task to change the selection/u)).toBeVisible();
+      await user.click(retry);
+      expect(liveActions.retry).toHaveBeenCalledOnce();
+    });
+
+    it("asks for acknowledgment before offering New Task for an unreadable recovery", async () => {
+      const user = userEvent.setup();
+      const newTask = vi.fn(() => Promise.resolve());
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
+      const state = recoveryState(false);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      renderWorkbench({
+        ...state,
+        canRetry: false,
+        run: {
+          ...state.run,
+          value: { ...state.run.value, retryUnavailable: "start-selection-unreadable" },
+        },
+      });
+      const action = screen.getByRole("button", { name: "Start a new task" });
+      expect(action).toBeDisabled();
+      expect(screen.getByText(/Acknowledge recovery before starting a new task/u)).toBeVisible();
+      await user.click(action);
+      expect(newTask).not.toHaveBeenCalled();
+    });
+
     // #4698 review: a run with nothing to inherit offers no Retry and points at a new task.
     it("offers a new task instead of a Retry when the run's start selection is unreadable", async () => {
       const user = userEvent.setup();
@@ -5508,7 +5562,9 @@ describe("CodingWorkbenchWindow", () => {
         },
       });
       expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
-      expect(screen.getByText(/This run cannot be retried/)).toBeVisible();
+      expect(
+        screen.getByText(/Keiko can no longer read the settings used for this run/u),
+      ).toBeVisible();
       expect(screen.queryByText(/describe it in the box below/)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Start a new task" }));
       expect(newTask).toHaveBeenCalledOnce();

@@ -1485,7 +1485,24 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
   "codingWorkbench.recovery.retryUnavailable":
-    "Dieser Lauf lässt sich nicht erneut versuchen: Keiko kann nicht mehr lesen, womit er gestartet wurde. Starte stattdessen eine neue Aufgabe.",
+    "Keiko kann die Einstellungen dieses Laufs nicht mehr lesen. Starte eine neue Aufgabe.",
+  "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement":
+    "Keiko kann die Einstellungen dieses Laufs nicht mehr lesen. Bestätige die Wiederherstellung, bevor du eine neue Aufgabe startest.",
+  "codingWorkbench.recovery.unavailableTitle": "Diese Wiederherstellung prüfen",
+  "codingWorkbench.recovery.observedNoAction":
+    "Laut Keikos Aktivitätsprotokoll hatte keine Aktion begonnen.",
+  "codingWorkbench.recovery.retryMode": "Die Wiederholung verwendet den Modus {mode}.",
+  "codingWorkbench.recovery.retryConnectors":
+    "Der Zugriff aus dem vorherigen Lauf umfasst {access}.",
+  "codingWorkbench.recovery.retryJiraPod": "den ausgewählten Jira Pod",
+  "codingWorkbench.recovery.retryGitHubPod": "den ausgewählten GitHub Pod",
+  "codingWorkbench.recovery.retryKnowledgePods": "die ausgewählten Wissensbereiche",
+  "codingWorkbench.recovery.retryMcpAll": "alle aktivierten MCP-Server",
+  "codingWorkbench.recovery.retryMcpSelected": "ausgewählte MCP-Server ({count})",
+  "codingWorkbench.recovery.retryMemoryOn": "Projekt-Memory ist aktiviert.",
+  "codingWorkbench.recovery.retryMemoryOff": "Projekt-Memory ist deaktiviert.",
+  "codingWorkbench.recovery.retryChangeSelection":
+    "Starte eine neue Aufgabe, um die Auswahl zu ändern.",
   "codingWorkbench.recovery.retryHint":
     "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Eine Wiederholung nutzt die Konnektoren und die Memory-Wahl, mit denen dieser Lauf gestartet wurde; für eine andere Auswahl starte eine neue Aufgabe.",
   "codingWorkbench.header.notReady": "Nicht startbereit",

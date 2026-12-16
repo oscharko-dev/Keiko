@@ -1437,7 +1437,22 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
   "codingWorkbench.recovery.retryUnavailable":
-    "This run cannot be retried: Keiko can no longer read what it was started with. Start a new task instead.",
+    "Keiko can no longer read the settings used for this run. Start a new task.",
+  "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement":
+    "Keiko can no longer read the settings used for this run. Acknowledge recovery before starting a new task.",
+  "codingWorkbench.recovery.unavailableTitle": "Review this recovery",
+  "codingWorkbench.recovery.observedNoAction":
+    "Keiko’s activity record shows no action had started.",
+  "codingWorkbench.recovery.retryMode": "Retry uses the mode {mode}.",
+  "codingWorkbench.recovery.retryConnectors": "Access from the previous run includes {access}.",
+  "codingWorkbench.recovery.retryJiraPod": "the selected Jira Pod",
+  "codingWorkbench.recovery.retryGitHubPod": "the selected GitHub Pod",
+  "codingWorkbench.recovery.retryKnowledgePods": "the selected Knowledge scopes",
+  "codingWorkbench.recovery.retryMcpAll": "all enabled MCP servers",
+  "codingWorkbench.recovery.retryMcpSelected": "selected MCP servers ({count})",
+  "codingWorkbench.recovery.retryMemoryOn": "Project Memory is enabled.",
+  "codingWorkbench.recovery.retryMemoryOff": "Project Memory is disabled.",
+  "codingWorkbench.recovery.retryChangeSelection": "Start a new task to change the selection.",
   "codingWorkbench.recovery.retryHint":
     "To try the task again as a fresh run, describe it in the box below. A retry uses the connectors and Memory choice this run started with; to choose others, start a new task.",
   "codingWorkbench.header.notReady": "Not ready to start",

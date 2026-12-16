@@ -1,5 +1,15 @@
 import type { CodingSafeActivityFeed } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchSafeActivityStatus } from "@/lib/useCodingWorkbenchSafeActivity";
+import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+
+/** Keep an unreadable recovery's draft until the person can start a new task. */
+export function recoveryBlocksNewTask(snapshot: CodingWorkbenchRuntimeSnapshot | null): boolean {
+  return (
+    snapshot?.state === "recovery-required" &&
+    snapshot.retryUnavailable === "start-selection-unreadable" &&
+    snapshot.recoveryAcknowledged !== true
+  );
+}
 
 function feedIsComplete(
   feed: CodingSafeActivityFeed & { readonly availability: "available" },

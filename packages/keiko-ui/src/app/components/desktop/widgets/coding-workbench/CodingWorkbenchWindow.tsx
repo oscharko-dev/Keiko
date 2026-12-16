@@ -8,7 +8,7 @@ import {
   type CodingWorkbenchStartupMemoryWaitReason,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { anyToolStarted } from "./codingWorkbenchRecovery";
+import { anyToolStarted, recoveryBlocksNewTask } from "./codingWorkbenchRecovery";
 import type {
   ClientCodingWorkbenchActivationTrigger,
   ClientModelCatalogEvidence,
@@ -213,7 +213,7 @@ import {
   type RetryMessageProps,
 } from "./CodingWorkbenchChanges";
 import { useCodingWorkbenchChanges } from "@/lib/useCodingWorkbenchChanges";
-import { revertAdmitsRunState } from "@/lib/coding-workbench-runtime-mutations";
+import { retryRequestedMode, revertAdmitsRunState } from "@/lib/coding-workbench-runtime-mutations";
 import { useCodingWorkbenchRevert } from "@/lib/useCodingWorkbenchRevert";
 import { CodingWorkbenchInboxPanel } from "./CodingWorkbenchInboxPanel";
 import {
@@ -4414,12 +4414,37 @@ type RecoveryPanelProps = LiveSectionProps & {
   readonly newTaskPending: boolean;
 };
 
-function RecoveryPanel({
-  state,
-  taskIntent,
-  actions,
-  ...presentation
-}: RecoveryPanelProps): ReactNode {
+interface RecoveryPanelState {
+  readonly acknowledged: boolean;
+  readonly retryUnavailable: boolean;
+  readonly newTaskBlocked: boolean;
+  readonly showRetryAccess: boolean;
+  readonly showRetryHint: boolean;
+  readonly retryDisabled: boolean;
+}
+
+function recoveryPanelState(
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+  taskIntent: string,
+  canRetry: boolean,
+  busy: boolean,
+): RecoveryPanelState {
+  const acknowledged = snapshot.recoveryAcknowledged === true;
+  const retryUnavailable = snapshot.retryUnavailable !== undefined;
+  const intentEmpty = taskIntent.trim().length === 0;
+  const showRetryAccess = acknowledged && !retryUnavailable;
+  return {
+    acknowledged,
+    retryUnavailable,
+    newTaskBlocked: recoveryBlocksNewTask(snapshot),
+    showRetryAccess,
+    showRetryHint: showRetryAccess && intentEmpty,
+    retryDisabled: busy || !canRetry || intentEmpty,
+  };
+}
+
+function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
+  const { state, actions, taskIntent } = props;
   const t = useCodingWorkbenchTranslate();
   const titleId = useId();
   const snapshot = state.run.value;
@@ -4427,55 +4452,138 @@ function RecoveryPanel({
   const retryPending = busy && state.mutation.kind === "retry";
   const { retryButton, cancelRetry } = useRecoveryRetryControls(retryPending, actions.cancelStart);
   if (snapshot?.state !== "recovery-required") return null;
-  const acknowledged = snapshot.recoveryAcknowledged === true;
-  const intentEmpty = taskIntent.trim().length === 0;
+  const recovery = recoveryPanelState(snapshot, taskIntent, state.canRetry, busy);
+  const retryDescriptionId = recovery.showRetryAccess ? `${titleId}-retry-access` : undefined;
+  const title = recovery.retryUnavailable
+    ? "codingWorkbench.recovery.unavailableTitle"
+    : "codingWorkbench.recovery.title";
   return (
     <section className={cx(styles.card, styles.recovery)} aria-labelledby={titleId}>
       <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id={titleId}>
-        {t("codingWorkbench.recovery.title")}
+        {t(title)}
       </PanelTitle>
       <RecoveryButtons
         actions={actions}
-        acknowledged={acknowledged}
+        acknowledged={recovery.acknowledged}
         busy={busy}
         retryButton={retryButton}
-        retryDisabled={busy || !state.canRetry || intentEmpty}
+        retryDescriptionId={retryDescriptionId}
+        retryDisabled={recovery.retryDisabled}
         retryIntent={taskIntent}
-        expectedRoot={presentation.expectedRoot}
-        expectedBranch={presentation.expectedBranch}
-        composerHandle={presentation.composerHandle}
+        expectedRoot={props.expectedRoot}
+        expectedBranch={props.expectedBranch}
+        composerHandle={props.composerHandle}
         runId={snapshot.runId}
       />
-      <RecoveryTaskActions
-        cancelRetry={cancelRetry}
-        onNewTask={presentation.onNewTask}
-        newTaskDisabled={busy || presentation.newTaskPending}
-      />
-      <RecoverySummary
+      <RecoveryPanelFooter
+        panel={props}
+        recovery={recovery}
+        snapshot={snapshot}
         titleId={titleId}
-        toolStarted={presentation.anyToolStarted}
+        retryDescriptionId={retryDescriptionId}
         retryPending={retryPending}
-        memoryWait={snapshot.startupMemoryWait}
+        cancelRetry={cancelRetry}
+        busy={busy}
       />
-      <RecoveryRetryNote snapshot={snapshot} hint={acknowledged && intentEmpty} />
-      <RecoverySupportReport runId={snapshot.runId} />
     </section>
   );
 }
 
-// A run with nothing to inherit says so and points at "Start a new task"; otherwise an empty
-// composer gets the hint how to retry (#4698 review).
-function RecoveryRetryNote({
+function RecoveryPanelFooter({
+  panel,
+  recovery,
   snapshot,
-  hint,
+  titleId,
+  retryDescriptionId,
+  retryPending,
+  cancelRetry,
+  busy,
 }: {
-  readonly snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "retryUnavailable">;
-  readonly hint: boolean;
+  readonly panel: RecoveryPanelProps;
+  readonly recovery: RecoveryPanelState;
+  readonly snapshot: CodingWorkbenchRuntimeSnapshot;
+  readonly titleId: string;
+  readonly retryDescriptionId: string | undefined;
+  readonly retryPending: boolean;
+  readonly cancelRetry: (() => void) | undefined;
+  readonly busy: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  if (snapshot.retryUnavailable !== undefined)
-    return <p className={styles.summary}>{t("codingWorkbench.recovery.retryUnavailable")}</p>;
-  return hint ? <p className={styles.summary}>{t("codingWorkbench.recovery.retryHint")}</p> : null;
+  return (
+    <>
+      {retryDescriptionId !== undefined && (
+        <RecoveryRetryAccess
+          id={retryDescriptionId}
+          shownMode={panel.state.requestedMode}
+          snapshot={snapshot}
+        />
+      )}
+      <RecoveryTaskActions
+        cancelRetry={cancelRetry}
+        onNewTask={panel.onNewTask}
+        newTaskDisabled={busy || panel.newTaskPending || recovery.newTaskBlocked}
+      />
+      <RecoverySummary
+        titleId={titleId}
+        toolStarted={panel.anyToolStarted}
+        retryPending={retryPending}
+        memoryWait={snapshot.startupMemoryWait}
+        retryUnavailable={recovery.retryUnavailable}
+        newTaskBlocked={recovery.newTaskBlocked}
+      />
+      {recovery.showRetryHint && (
+        <p className={styles.summary}>{t("codingWorkbench.recovery.retryHint")}</p>
+      )}
+      <RecoverySupportReport runId={snapshot.runId} />
+    </>
+  );
+}
+
+function retryConnectorLabels(
+  selection: NonNullable<CodingWorkbenchRuntimeSnapshot["startSelection"]>,
+  t: CodingWorkbenchTranslate,
+): readonly string[] {
+  const labels = selection.connectorScopes.map((scope) => t(CONNECTOR_SCOPE_MESSAGE_KEYS[scope]));
+  if (selection.jiraPodId !== null) labels.push(t("codingWorkbench.recovery.retryJiraPod"));
+  if (selection.githubPodId !== null) labels.push(t("codingWorkbench.recovery.retryGitHubPod"));
+  if (selection.knowledgeScopes.length > 0)
+    labels.push(t("codingWorkbench.recovery.retryKnowledgePods"));
+  if (selection.mcpServers === "all-enabled")
+    labels.push(t("codingWorkbench.recovery.retryMcpAll"));
+  else if (selection.mcpServers.length > 0)
+    labels.push(
+      t("codingWorkbench.recovery.retryMcpSelected", { count: selection.mcpServers.length }),
+    );
+  return labels;
+}
+
+function RecoveryRetryAccess({
+  id,
+  shownMode,
+  snapshot,
+}: {
+  readonly id: string;
+  readonly shownMode: CodingWorkbenchMode;
+  readonly snapshot: CodingWorkbenchRuntimeSnapshot;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const mode = modeLabel(retryRequestedMode(shownMode, snapshot), t);
+  const selection = snapshot.startSelection;
+  const labels = selection === undefined ? [] : retryConnectorLabels(selection, t);
+  return (
+    <p id={id} className={styles.summary}>
+      {t("codingWorkbench.recovery.retryMode", { mode })}{" "}
+      {labels.length > 0 &&
+        t("codingWorkbench.recovery.retryConnectors", { access: labels.join(", ") })}{" "}
+      {selection !== undefined &&
+        t(
+          selection.projectMemory.enabled
+            ? "codingWorkbench.recovery.retryMemoryOn"
+            : "codingWorkbench.recovery.retryMemoryOff",
+        )}{" "}
+      {t("codingWorkbench.recovery.retryChangeSelection")}
+    </p>
+  );
 }
 
 function useRecoveryRetryControls(
@@ -4504,22 +4612,32 @@ function RecoverySummary({
   toolStarted,
   retryPending,
   memoryWait,
+  retryUnavailable,
+  newTaskBlocked,
 }: {
   readonly titleId: string;
   readonly toolStarted: boolean | undefined;
   readonly retryPending: boolean;
   readonly memoryWait: CodingWorkbenchStartupMemoryWaitReason | undefined;
+  readonly retryUnavailable: boolean;
+  readonly newTaskBlocked: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const summary =
+  const activity =
     toolStarted === false
-      ? "codingWorkbench.recovery.summaryNoAction"
+      ? "codingWorkbench.recovery.observedNoAction"
       : "codingWorkbench.recovery.summary";
+  const next = newTaskBlocked
+    ? "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement"
+    : "codingWorkbench.recovery.retryUnavailable";
+  const summary = retryUnavailable
+    ? [t(activity), t(next)].join(" ")
+    : t(toolStarted === false ? "codingWorkbench.recovery.summaryNoAction" : activity);
   return (
     <output className={styles.summary} aria-atomic="true" aria-labelledby={titleId}>
       {retryPending
         ? (startupMemoryWaitLabel(memoryWait, t) ?? t("codingWorkbench.recovery.retryPending"))
-        : t(summary)}
+        : summary}
     </output>
   );
 }
@@ -4614,56 +4732,34 @@ type RecoveryButtonsProps = Pick<LiveSectionProps, "actions"> & {
   readonly acknowledged: boolean;
   readonly busy: boolean;
   readonly retryButton: RefObject<HTMLButtonElement | null>;
+  readonly retryDescriptionId?: string | undefined;
   readonly retryDisabled: boolean;
   readonly retryIntent: string;
 };
 
-function RecoveryButtons({
-  actions,
-  acknowledged,
-  busy,
-  retryButton,
-  retryDisabled,
-  retryIntent,
-  expectedRoot,
-  expectedBranch,
-  composerHandle,
-  runId,
-}: RecoveryButtonsProps): ReactNode {
+function RecoveryButtons(props: RecoveryButtonsProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  return (
-    <>
-      {acknowledged ? (
-        <button
-          ref={retryButton}
-          className={cx(styles.button, styles.buttonPrimary)}
-          type="button"
-          disabled={retryDisabled || expectedRoot === null}
-          aria-busy={busy}
-          onClick={() => {
-            retryWithComposer({
-              actions,
-              retryIntent,
-              expectedRoot,
-              expectedBranch,
-              runId,
-              composerHandle,
-            });
-          }}
-        >
-          {t("codingWorkbench.recovery.retry")}
-        </button>
-      ) : (
-        <button
-          className={styles.button}
-          type="button"
-          disabled={busy}
-          aria-busy={busy}
-          onClick={() => void actions.acknowledgeRecovery()}
-        >
-          {t("codingWorkbench.recovery.acknowledge")}
-        </button>
-      )}
-    </>
+  return props.acknowledged ? (
+    <button
+      ref={props.retryButton}
+      className={cx(styles.button, styles.buttonPrimary)}
+      type="button"
+      disabled={props.retryDisabled || props.expectedRoot === null}
+      aria-busy={props.busy}
+      aria-describedby={props.retryDescriptionId}
+      onClick={() => retryWithComposer(props)}
+    >
+      {t("codingWorkbench.recovery.retry")}
+    </button>
+  ) : (
+    <button
+      className={styles.button}
+      type="button"
+      disabled={props.busy}
+      aria-busy={props.busy}
+      onClick={() => void props.actions.acknowledgeRecovery()}
+    >
+      {t("codingWorkbench.recovery.acknowledge")}
+    </button>
   );
 }
