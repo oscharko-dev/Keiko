@@ -474,12 +474,11 @@
           <p>
             An edit, write or patch is the result a developer reviews, so its row stays in view with
             the file and <span class="wb-add">+added</span>
-            <span class="wb-del">-removed</span> line counts. Opened, it shows the diff in the
-            Changes panel's own diff view (same gutter, colours and syntax highlighting). Counts and
-            the diff view appear only when the stream carries the whole diff; a diff with hidden
-            lines stays text. The +/- counts are counted by the server on the whole diff the runtime
-            reported, so a long edit keeps exact counts even when its preview shows only the diff's
-            ends.
+            <span class="wb-del">-removed</span> line counts. Opening the row loads any retained
+            detail and mounts its body. A failure that needs attention opens by itself. A complete
+            inline diff uses the Changes panel's gutter, colours and syntax highlighting. A clipped
+            preview shows the beginning and end as text. The counts come from the whole diff the
+            runtime reported.
           </p>
         </div>
         <div class="wb-run">

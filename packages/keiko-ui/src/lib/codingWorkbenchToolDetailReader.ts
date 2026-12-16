@@ -92,6 +92,18 @@ export class CodingWorkbenchToolDetailReader {
     this.wantKey(key, version);
   }
 
+  /** Drop a read that no longer has a visible disclosure and has not started yet. */
+  public cancelQueued(runId: string, callId: string): void {
+    const key = toolDetailKey(runId, callId);
+    const queued = this.queue.indexOf(key);
+    if (queued === -1) return;
+    this.queue.splice(queued, 1);
+    this.states.delete(key);
+    this.versions.delete(key);
+    this.calls.delete(key);
+    if (!this.disposed) this.onChange(new Map(this.states));
+  }
+
   /** Reads a call whose read failed again. */
   public retry(runId: string, callId: string): void {
     const key = toolDetailKey(runId, callId);
