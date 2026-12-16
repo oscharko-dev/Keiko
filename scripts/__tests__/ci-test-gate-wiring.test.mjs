@@ -127,6 +127,7 @@ it("runs the selected Windows OpenCode proof without release authority", () => {
   );
   expect(proof).toMatchObject({
     if: "runner.os == 'Windows'",
+    shell: "pwsh",
     run: 'node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"',
   });
   expect(job.permissions).toEqual({ contents: "read" });

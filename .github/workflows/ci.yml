@@ -1850,6 +1850,7 @@ jobs:
         run: node scripts/__tests__/windows-setup-bootstrap-smoke.mjs
       - name: Qualify the selected Windows OpenCode through the shipping supervisor
         if: runner.os == 'Windows'
+        shell: pwsh
         timeout-minutes: 8
         # The installed, lockfile-pinned package is checked against its compiled approval.
         # This smoke has no signing credentials or release attestation permissions.
