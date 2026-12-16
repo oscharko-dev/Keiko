@@ -21,7 +21,7 @@ const WINDOW_FIGURE = { width: 960, height: 640 } as const;
 export const HELP_FIGURES = {
   chat: [
     { step: 1, ...WINDOW_FIGURE },
-    { step: 4, width: 890, height: 147, region: ".composer" },
+    { step: 4, width: 890, height: 155, region: ".composer" },
   ],
   files: [{ step: 1, ...WINDOW_FIGURE }],
   chatHistory: [{ step: 1, ...WINDOW_FIGURE }],
