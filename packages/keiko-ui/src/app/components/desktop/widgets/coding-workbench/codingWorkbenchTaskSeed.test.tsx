@@ -289,8 +289,10 @@ const REFERENCE = {
   version: 1,
 };
 
+const HANDOFF_SOURCE = { id: "handoff-restore", ...REFERENCE };
+
 function handoffBinding(messageId = REFERENCE.messageId): string {
-  const source = { id: "handoff-restore", ...REFERENCE, messageId };
+  const source = { ...HANDOFF_SOURCE, messageId };
   return createHash("sha256").update(JSON.stringify(source)).digest("hex");
 }
 
@@ -321,6 +323,14 @@ function persistedHandoffWindow(window: AppWindow): AppWindow {
   return restored;
 }
 
+function persistedOwnedHandoffWindow(original: string): AppWindow {
+  const window = realHandoffWindow(original);
+  return persistedHandoffWindow({
+    ...window,
+    cfg: { ...window.cfg, taskSeedReference: JSON.stringify(HANDOFF_SOURCE) },
+  });
+}
+
 function historicalAssistant(original: string): ChatMessage {
   return {
     chatId: REFERENCE.chatId,
@@ -346,12 +356,12 @@ interface WindowSeedTest {
   readonly unmount: () => void;
   readonly rerender: (window: AppWindow) => void;
   readonly applied: ReturnType<typeof vi.fn<(text: string) => void>>;
-  readonly updateCfg: ReturnType<typeof vi.fn>;
+  readonly updateCfg: ReturnType<typeof vi.fn<(patch: AppWindow["cfg"]) => void>>;
 }
 
 function renderWindowSeed(window: AppWindow, commit?: CommitTaskHandoff): WindowSeedTest {
   const applied = vi.fn<(text: string) => void>();
-  const updateCfg = vi.fn();
+  const updateCfg = vi.fn<(patch: AppWindow["cfg"]) => void>();
   const apply: CommitTaskHandoff =
     commit ??
     ((_draft, text): Promise<boolean> => {
@@ -383,6 +393,66 @@ async function readyReview(
 }
 
 describe("private Chat handoff through Workbench layout reload", () => {
+  it("keeps a reused slot's source transient until the claim is acknowledged", async () => {
+    const original = "Original private Chat reply";
+    const live = realHandoffWindow(original);
+    let saved: ChatDraft = { text: `handoff-settled:${"c".repeat(64)}`, revision: 3 };
+    let acknowledge: (() => void) | undefined;
+    custody.read.mockImplementation(() => Promise.resolve(saved));
+    custody.write.mockImplementation(
+      () =>
+        new Promise<ChatDraft>((resolve) => {
+          acknowledge = (): void => {
+            saved = { text: handoffBinding(), revision: 4, handoffSource: HANDOFF_SOURCE };
+            resolve(saved);
+          };
+        }),
+    );
+    custody.readSource.mockResolvedValue({ messages: [historicalAssistant(original)] });
+    const view = renderWindowSeed(live);
+    await waitFor(() => expect(custody.write).toHaveBeenCalledOnce());
+
+    const beforeClaim = persistedHandoffWindow(live);
+    expect(beforeClaim.cfg["taskSeedReference"]).toBeUndefined();
+    expect(view.updateCfg).not.toHaveBeenCalled();
+    await act(async () => {
+      acknowledge?.();
+    });
+    const reference = JSON.stringify(HANDOFF_SOURCE);
+    const layout = await waitFor(() => {
+      const confirmed = view.updateCfg.mock.calls.find(
+        ([patch]) => patch["taskSeedReference"] === reference,
+      );
+      if (confirmed === undefined) throw new Error("Expected the acknowledged handoff reference");
+      return persistedHandoffWindow({ ...live, cfg: { ...live.cfg, ...confirmed[0] } });
+    });
+    expect(layout.cfg).toEqual({ workbenchSlot: 1, taskSeedReference: reference });
+    view.unmount();
+    custody.write.mockClear();
+    // The claim reached durable storage, but the browser can still lose its layout acknowledgement.
+    const reopened = renderWindowSeed(beforeClaim);
+    expect((await readyReview(reopened)).text).toBe(original);
+    expect(custody.write).not.toHaveBeenCalled();
+  });
+
+  it("repairs an older layout reference from the current paired pending owner", async () => {
+    const source = { ...HANDOFF_SOURCE, id: "server-accepted-after-reuse" };
+    const binding = createHash("sha256").update(JSON.stringify(source)).digest("hex");
+    custody.read.mockResolvedValue({
+      text: `${binding}\nThe current owner's excerpt`,
+      revision: 4,
+      handoffSource: source,
+    });
+    custody.readSource.mockResolvedValue({ messages: [historicalAssistant("Current response")] });
+    const reopened = renderWindowSeed(persistedOwnedHandoffWindow("Older response"));
+    expect((await readyReview(reopened)).text).toBe("The current owner's excerpt");
+    expect(custody.readSource).toHaveBeenLastCalledWith(source, expect.any(AbortSignal));
+    expect(reopened.updateCfg).toHaveBeenCalledWith(
+      expect.objectContaining({ taskSeedReference: JSON.stringify(source) }),
+    );
+    expect(custody.write).not.toHaveBeenCalled();
+  });
+
   it("round-trips the edited excerpt and requires an explicit Add in the original slot", async () => {
     const original = "A".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1);
     const window = realHandoffWindow(original);
@@ -409,7 +479,7 @@ describe("private Chat handoff through Workbench layout reload", () => {
     });
     initial.unmount();
 
-    const restored = renderWindowSeed(persistedHandoffWindow(window));
+    const restored = renderWindowSeed(persistedOwnedHandoffWindow(original));
     const restoredReview = await readyReview(restored);
     expect(custody.readSource).toHaveBeenCalledWith(
       expect.objectContaining(REFERENCE),
@@ -443,9 +513,7 @@ describe("private Chat handoff through Workbench layout reload", () => {
     custody.readSource.mockResolvedValue({
       messages: [historicalAssistant("Selected historical version")],
     });
-    const restored = renderWindowSeed(
-      persistedHandoffWindow(realHandoffWindow("Selected historical version")),
-    );
+    const restored = renderWindowSeed(persistedOwnedHandoffWindow("Selected historical version"));
     await waitFor(() =>
       expect(restored.result.current).toMatchObject({
         kind: "source-unavailable",
@@ -492,6 +560,7 @@ describe("private Chat handoff through Workbench layout reload", () => {
     expect(custody.write).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1", {
       text: handoffBinding(),
       expectedRevision: 40,
+      handoffClaim: HANDOFF_SOURCE,
     });
   });
 
@@ -504,9 +573,7 @@ describe("private Chat handoff through Workbench layout reload", () => {
     custody.readSource
       .mockResolvedValueOnce({ messages: [current] })
       .mockResolvedValueOnce({ messages: [historicalAssistant("Recovered version")] });
-    const restored = renderWindowSeed(
-      persistedHandoffWindow(realHandoffWindow("Unavailable version")),
-    );
+    const restored = renderWindowSeed(persistedOwnedHandoffWindow("Unavailable version"));
     await waitFor(() =>
       expect(restored.result.current).toMatchObject({ kind: "source-unavailable" }),
     );
@@ -528,7 +595,7 @@ describe("durable review acknowledgement", () => {
     custody.read.mockResolvedValue({ text: reviewDraft(excerpt), revision: 1 });
     custody.readSource.mockResolvedValue({ messages: [historicalAssistant("Selected reply")] });
     const commit = vi.fn<CommitTaskHandoff>().mockResolvedValue(false);
-    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const layout = persistedOwnedHandoffWindow("Selected reply");
     const current = renderWindowSeed(layout, commit);
     const review = await readyReview(current);
     act(() => {
@@ -567,40 +634,52 @@ describe("durable review acknowledgement", () => {
     expect(commit).toHaveBeenCalledTimes(1);
   });
 
-  it("holds Dismiss while the review claim is awaiting acknowledgement", async () => {
-    let saved = { text: "", revision: 0 };
+  it("holds a fresh review while the claim is awaiting acknowledgement", async () => {
+    let saved: ChatDraft = { text: "", revision: 0 };
     let acknowledge: (() => void) | undefined;
     custody.read.mockImplementation(() => Promise.resolve(saved));
-    custody.readSource.mockResolvedValue({ messages: [] });
     custody.write.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           acknowledge = (): void => {
-            saved = { text: handoffBinding(), revision: 1 };
+            saved = { text: handoffBinding(), revision: 1, handoffSource: HANDOFF_SOURCE };
             resolve(saved);
           };
         }),
     );
-    const view = renderWindowSeed(persistedHandoffWindow(realHandoffWindow("Unavailable version")));
+    const original = "A".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1);
+    const view = renderWindowSeed(realHandoffWindow(original));
     await waitFor(() => {
-      expect(custody.write).toHaveBeenCalledTimes(1);
-      expect(view.result.current).toMatchObject({ kind: "source-unavailable", settling: true });
+      expect(custody.write).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1", {
+        text: handoffBinding(),
+        expectedRevision: 0,
+        handoffClaim: HANDOFF_SOURCE,
+      });
+      expect(view.result.current).toBe("source-loading");
     });
-    const waiting = view.result.current;
-    if (typeof waiting !== "object" || waiting?.kind !== "source-unavailable")
-      throw new Error("Expected an unavailable Chat handoff");
-    expect(waiting.dismiss()).toBe(false);
     expect(view.updateCfg).not.toHaveBeenCalled();
     act(() => acknowledge?.());
+    expect((await readyReview(view)).text).toBe(original);
+  });
+
+  it("cannot turn a legacy layout reference into a new claim even in an unused slot", async () => {
+    custody.read.mockResolvedValue({ text: "", revision: 0 });
+    custody.readSource.mockResolvedValue({ messages: [historicalAssistant("Selected reply")] });
+    const view = renderWindowSeed(persistedOwnedHandoffWindow("Selected reply"));
     await waitFor(() =>
-      expect(view.result.current).toMatchObject({ kind: "source-unavailable", settling: false }),
+      expect(view.result.current).toMatchObject({
+        kind: "source-unavailable",
+        custodyUnavailable: true,
+      }),
     );
+    expect(custody.write).not.toHaveBeenCalled();
+    expect(view.applied).not.toHaveBeenCalled();
   });
 
   it("keeps the layout reference until Dismiss has a durable custody acknowledgement", async () => {
     custody.read.mockRejectedValueOnce(new Error("Draft read failed"));
     custody.readSource.mockResolvedValue({ messages: [] });
-    const view = renderWindowSeed(persistedHandoffWindow(realHandoffWindow("Unavailable version")));
+    const view = renderWindowSeed(persistedOwnedHandoffWindow("Unavailable version"));
     await waitFor(() =>
       expect(view.result.current).toMatchObject({ kind: "source-unavailable", settling: false }),
     );
@@ -662,7 +741,7 @@ describe("durable review acknowledgement", () => {
           acknowledge = resolve;
         }),
     );
-    const first = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const first = persistedOwnedHandoffWindow("Selected reply");
     const view = renderWindowSeed(first, commit);
     const review = await readyReview(view);
     act(() => {
@@ -757,7 +836,7 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
           acknowledge = resolve;
         }),
     );
-    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const layout = persistedOwnedHandoffWindow("Selected reply");
     const view = renderWorkbenchClose(layout);
     await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
     let closed = Promise.resolve(false);
@@ -793,7 +872,7 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
           acknowledge = resolve;
         }),
     );
-    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const layout = persistedOwnedHandoffWindow("Selected reply");
     const view = renderWorkbenchClose(layout, true, commit);
     await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
     const notice = pendingHandoff(() => view.result.current.notice);
@@ -820,7 +899,7 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
 
   it("leaves the handoff and original layout reference on a refused Dismiss", async () => {
     custody.write.mockRejectedValueOnce(new Error("Dismissal was refused"));
-    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const layout = persistedOwnedHandoffWindow("Selected reply");
     const view = renderWorkbenchClose(layout);
     await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
     await act(async () => {
@@ -839,7 +918,7 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
   });
 
   it("keeps a restored handoff when Close arrives before its owner mounts", async () => {
-    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const layout = persistedOwnedHandoffWindow("Selected reply");
     const view = renderWorkbenchClose(layout, false);
     await waitFor(() => expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true));
     await act(async () => {

@@ -1,5 +1,6 @@
 import {
   MAX_DESKTOP_CHAT_INPUT_BYTES,
+  parseCodingWorkbenchHandoffSource,
   type ChatDraft,
   type ChatDraftUpdate,
   type CodingWorkbenchDraftUpdate,
@@ -39,6 +40,12 @@ function handoffInput(value: unknown): CodingWorkbenchHandoffResolution {
 
 function codingDraftInput(body: Record<string, unknown>): CodingWorkbenchDraftUpdate {
   const update = draftInput(body);
+  if (body.handoffClaim !== undefined) {
+    const source = parseCodingWorkbenchHandoffSource(body.handoffClaim);
+    if (source === undefined || body.handoff !== undefined)
+      throw invalidRequest("Invalid Chat handoff claim.");
+    return { ...update, handoffClaim: source };
+  }
   return body.handoff === undefined ? update : { ...update, handoff: handoffInput(body.handoff) };
 }
 

@@ -1,3 +1,4 @@
+import { hasControlCharacter, isLocalAbsolutePath } from "./text-safety.js";
 import type { GitHubReviewPublicationChoice } from "./github-connectors.js";
 import type { JiraHumanInputView } from "./jira-human-input.js";
 import type { ModelCapability, NormalizedToolCall } from "./gateway.js";
@@ -1802,10 +1803,93 @@ export function classifyAttachmentMime(mimeType: string): "image" | "document" |
 export const MAX_DESKTOP_CHAT_INPUT_BYTES = 256_000;
 // Keep the independent code-unit and UTF-8 byte ceilings explicit: callers must enforce both.
 export const MAX_DESKTOP_CHAT_INPUT_CHARS = 256_000;
-/** Private, chat-bound composer text; never part of chat listings or model context. */
+/** Scope and response revision for one private Chat handoff, without the response body. */
+export interface CodingWorkbenchHandoffSource {
+  readonly id: string;
+  readonly chatId: string;
+  readonly messageId: string;
+  readonly projectPath: string;
+  readonly version: number;
+  readonly turnUserMessageId?: string;
+}
+
+const WORKBENCH_HANDOFF_TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
+const MAX_HANDOFF_REFERENCE_JSON_CHARS = 4_096;
+const MAX_HANDOFF_PROJECT_PATH_CHARS = 1_024;
+
+function handoffToken(value: unknown): value is string {
+  return typeof value === "string" && WORKBENCH_HANDOFF_TOKEN.test(value);
+}
+
+function handoffProjectPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= MAX_HANDOFF_PROJECT_PATH_CHARS &&
+    isLocalAbsolutePath(value) &&
+    !hasControlCharacter(value)
+  );
+}
+
+function handoffVersion(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function handoffScope(
+  projectPath: unknown,
+  version: unknown,
+): Pick<CodingWorkbenchHandoffSource, "projectPath" | "version"> | undefined {
+  return handoffProjectPath(projectPath) && handoffVersion(version)
+    ? { projectPath, version }
+    : undefined;
+}
+
+function asHandoffCoordinates(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Canonical coordinates, in the order used to derive the pending review's owner binding. */
+export function parseCodingWorkbenchHandoffSource(
+  value: unknown,
+): CodingWorkbenchHandoffSource | undefined {
+  const coordinates = asHandoffCoordinates(value);
+  if (coordinates === undefined) return undefined;
+  const { id, chatId, messageId, projectPath, version, turnUserMessageId } = coordinates;
+  if (!handoffToken(id) || !handoffToken(chatId) || !handoffToken(messageId)) return undefined;
+  if (turnUserMessageId !== undefined && !handoffToken(turnUserMessageId)) return undefined;
+  const scope = handoffScope(projectPath, version);
+  if (scope === undefined) return undefined;
+  const source = {
+    id,
+    chatId,
+    messageId,
+    ...scope,
+    ...(turnUserMessageId === undefined ? {} : { turnUserMessageId }),
+  };
+  return JSON.stringify(source).length <= MAX_HANDOFF_REFERENCE_JSON_CHARS ? source : undefined;
+}
+
+/** The layout and private store accept only bounded JSON containing the closed coordinates. */
+export function decodeCodingWorkbenchHandoffSource(
+  value: unknown,
+): CodingWorkbenchHandoffSource | undefined {
+  if (typeof value !== "string" || value.length > MAX_HANDOFF_REFERENCE_JSON_CHARS)
+    return undefined;
+  try {
+    return parseCodingWorkbenchHandoffSource(JSON.parse(value) as unknown);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/** Private composer/review text; never part of chat listings or model context. */
 export interface ChatDraft {
   readonly text: string;
   readonly revision: number;
+  /** Present only for a claimed Coding Workbench handoff review. */
+  readonly handoffSource?: CodingWorkbenchHandoffSource;
 }
 export interface ChatDraftUpdate {
   readonly text: string;
@@ -1820,6 +1904,7 @@ export interface CodingWorkbenchHandoffResolution {
 
 export interface CodingWorkbenchDraftUpdate extends ChatDraftUpdate {
   readonly handoff?: CodingWorkbenchHandoffResolution;
+  readonly handoffClaim?: CodingWorkbenchHandoffSource;
 }
 
 /** A private per-slot review holds its owner marker and, when edited, the owner's excerpt. */

@@ -2,8 +2,11 @@
 // Coding Workbench windows are open at once, each bound to its own server slot. The first one is
 // slot 0 with the window id "coding" it always had; every further one takes the lowest free slot.
 import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
-import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { isLocalAbsolutePath } from "@oscharko-dev/keiko-contracts/text-safety";
+import {
+  codingWorkbenchWindowId,
+  decodeCodingWorkbenchHandoffSource,
+  type CodingWorkbenchHandoffSource,
+} from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { WindowType } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 
@@ -72,70 +75,10 @@ export function codingTaskHandoffCfg(
     taskSeedId: seedId,
     ...(source === undefined
       ? {}
-      : { taskSeedReference: JSON.stringify({ id: seedId, ...source }) }),
+      : { taskSeedPendingReference: JSON.stringify({ id: seedId, ...source }) }),
   };
 }
 
-export interface ChatHandoffMessageSource {
-  readonly chatId: string;
-  readonly messageId: string;
-  readonly projectPath: string;
-  readonly version: number;
-  readonly turnUserMessageId?: string;
-}
-
-export interface ChatHandoffReference extends ChatHandoffMessageSource {
-  readonly id: string;
-}
-
-const HANDOFF_TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
-const MAX_HANDOFF_REFERENCE_JSON_CHARS = 4_096;
-const MAX_HANDOFF_PROJECT_PATH_CHARS = 1_024;
-
-function handoffToken(value: unknown): value is string {
-  return typeof value === "string" && HANDOFF_TOKEN.test(value);
-}
-
-function decodeHandoffCoordinates(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== "string" || value.length > MAX_HANDOFF_REFERENCE_JSON_CHARS)
-    return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value) as unknown;
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-  return parsed as Record<string, unknown>;
-}
-
-function handoffProjectPath(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= MAX_HANDOFF_PROJECT_PATH_CHARS &&
-    isLocalAbsolutePath(value)
-  );
-}
-
-function handoffVersion(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
-}
-
-/** Reads only the closed scope and version coordinates; no Chat text can pass this boundary. */
-export function chatHandoffReferenceOf(value: unknown): ChatHandoffReference | undefined {
-  const parsed = decodeHandoffCoordinates(value);
-  if (parsed === undefined) return undefined;
-  const { id, chatId, messageId, projectPath, version, turnUserMessageId } = parsed;
-  if (!handoffToken(id) || !handoffToken(chatId) || !handoffToken(messageId)) return undefined;
-  if (turnUserMessageId !== undefined && !handoffToken(turnUserMessageId)) return undefined;
-  if (!handoffProjectPath(projectPath) || !handoffVersion(version)) return undefined;
-  return {
-    id,
-    chatId,
-    messageId,
-    projectPath,
-    version,
-    ...(turnUserMessageId === undefined ? {} : { turnUserMessageId }),
-  };
-}
+export type ChatHandoffMessageSource = Omit<CodingWorkbenchHandoffSource, "id">;
+export type ChatHandoffReference = CodingWorkbenchHandoffSource;
+export const chatHandoffReferenceOf = decodeCodingWorkbenchHandoffSource;

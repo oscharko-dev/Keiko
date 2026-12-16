@@ -7,11 +7,14 @@ import {
   type ChatDraftUpdate,
   type CodingWorkbenchDraftUpdate,
   type CodingWorkbenchHandoffResolution,
+  type CodingWorkbenchHandoffSource,
   codingWorkbenchHandoffDraftIdForWindow,
   codingWorkbenchHandoffReceipt,
   codingWorkbenchHandoffReviewBinding,
+  decodeCodingWorkbenchHandoffSource,
   isCodingWorkbenchDraftWindowId,
   isCodingWorkbenchHandoffDraftId,
+  parseCodingWorkbenchHandoffSource,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
@@ -101,12 +104,50 @@ function assertCodingWorkbenchWindowId(windowId: string): void {
  */
 export function readCodingWorkbenchDraft(db: DatabaseSync, windowId: string): ChatDraft {
   assertCodingWorkbenchWindowId(windowId);
+  if (isCodingWorkbenchHandoffDraftId(windowId)) return readHandoffReview(db, windowId);
   return storedDraft(
     db
       .prepare("SELECT text, revision FROM coding_workbench_drafts WHERE window_id = ?")
       .get(windowId),
     "Coding Workbench draft",
   );
+}
+
+// This private row is only visible with the exact current review. It contains source coordinates
+// and is written or removed in the same transaction as the corresponding owner marker.
+function handoffSourceKey(reviewId: string): string {
+  return `coding-handoff-source-${reviewId}`;
+}
+
+function sourceBinding(source: CodingWorkbenchHandoffSource): string {
+  return createHash("sha256").update(JSON.stringify(source)).digest("hex");
+}
+
+function readHandoffReview(db: DatabaseSync, reviewId: string): ChatDraft {
+  const row = db
+    .prepare(
+      `SELECT review.text, review.revision, source.text AS source
+       FROM coding_workbench_drafts AS review
+       LEFT JOIN coding_workbench_drafts AS source ON source.window_id = ?
+       WHERE review.window_id = ?`,
+    )
+    .get(handoffSourceKey(reviewId), reviewId);
+  const review = storedDraft(row, "Coding Workbench draft");
+  const source = decodeCodingWorkbenchHandoffSource(row?.source);
+  return source !== undefined &&
+    sourceBinding(source) === codingWorkbenchHandoffReviewBinding(review.text)
+    ? { ...review, handoffSource: source }
+    : review;
+}
+
+function sourceForClaim(
+  update: CodingWorkbenchDraftUpdate,
+): CodingWorkbenchHandoffSource | undefined {
+  if (update.handoffClaim === undefined) return undefined;
+  const source = parseCodingWorkbenchHandoffSource(update.handoffClaim);
+  if (source === undefined || sourceBinding(source) !== update.text)
+    throw invalidRequest("Invalid Chat handoff claim.");
+  return source;
 }
 
 function writeWorkbenchDraft(db: DatabaseSync, id: string, text: string, revision: number): void {
@@ -182,18 +223,22 @@ function resolveWorkbenchHandoff(
         ? composer
         : writeHandoffComposer(db, windowId, composer, update);
     writeWorkbenchDraft(db, reviewId, receipt, review.revision + 1);
+    db.prepare("DELETE FROM coding_workbench_drafts WHERE window_id = ?").run(
+      handoffSourceKey(reviewId),
+    );
     writeWorkbenchDraft(db, receiptKey, handoff.action, 1);
     return next;
   });
 }
 
-/** A new claim starts with only a binding. Edited text belongs exclusively to that claim. */
+/** New owners commit bound source coordinates. Existing owners can revise their own excerpt. */
 function updateHandoffReview(
   db: DatabaseSync,
   windowId: string,
-  update: ChatDraftUpdate,
+  update: CodingWorkbenchDraftUpdate,
 ): ChatDraft {
   assertDraftUpdate(update);
+  const source = sourceForClaim(update);
   const binding = codingWorkbenchHandoffReviewBinding(update.text);
   if (binding === undefined) throw invalidRequest("Invalid Chat handoff review.");
   return withImmediateTransaction(db, () => {
@@ -203,15 +248,26 @@ function updateHandoffReview(
     if (owner !== undefined && owner !== binding) throw staleHandoffReview();
     if (owner === binding && update.text === binding) return current;
     if (
-      (owner === undefined && update.text !== binding) ||
+      (owner === undefined && source === undefined) ||
       current.text === codingWorkbenchHandoffReceipt(binding) ||
       handoffReceipt(db, handoffReceiptKey(windowId, binding)) !== undefined
     )
       throw staleHandoffReview();
-    const revision = current.revision + 1;
-    writeWorkbenchDraft(db, windowId, update.text, revision);
-    return { text: update.text, revision };
+    return writeHandoffReview(db, windowId, { ...current, text: update.text }, source);
   });
+}
+
+function writeHandoffReview(
+  db: DatabaseSync,
+  windowId: string,
+  current: ChatDraft,
+  source: CodingWorkbenchHandoffSource | undefined,
+): ChatDraft {
+  const next = { ...current, revision: current.revision + 1 };
+  writeWorkbenchDraft(db, windowId, next.text, next.revision);
+  if (source === undefined) return next;
+  writeWorkbenchDraft(db, handoffSourceKey(windowId), JSON.stringify(source), next.revision);
+  return { ...next, handoffSource: source };
 }
 
 function writeHandoffComposer(
@@ -232,11 +288,14 @@ export function updateCodingWorkbenchDraft(
   update: CodingWorkbenchDraftUpdate,
 ): ChatDraft {
   assertCodingWorkbenchWindowId(windowId);
+  const review = isCodingWorkbenchHandoffDraftId(windowId);
+  if (update.handoffClaim !== undefined && (!review || update.handoff !== undefined))
+    throw invalidRequest("Invalid Chat handoff claim.");
   if (update.handoff !== undefined) {
     assertDraftUpdate(update);
     return resolveWorkbenchHandoff(db, windowId, update, update.handoff);
   }
-  if (isCodingWorkbenchHandoffDraftId(windowId)) return updateHandoffReview(db, windowId, update);
+  if (review) return updateHandoffReview(db, windowId, update);
   return compareAndSwapDraft(
     db,
     update,

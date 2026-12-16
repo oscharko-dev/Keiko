@@ -109,7 +109,8 @@ export type { UseWorkspaceResult, ViewportWorld };
 function workbenchHandoffNeedsClose(window: AppWindow | undefined): boolean {
   return (
     window?.type === "coding" &&
-    chatHandoffReferenceOf(window.cfg["taskSeedReference"]) !== undefined
+    (chatHandoffReferenceOf(window.cfg["taskSeedPendingReference"]) !== undefined ||
+      chatHandoffReferenceOf(window.cfg["taskSeedReference"]) !== undefined)
   );
 }
 

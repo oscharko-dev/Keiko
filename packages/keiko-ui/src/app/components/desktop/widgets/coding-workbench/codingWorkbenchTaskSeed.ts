@@ -10,10 +10,12 @@ import {
   type RefObject,
 } from "react";
 import {
-  codingWorkbenchHandoffDraftId,
+  codingWorkbenchHandoffDraftIdForWindow,
   codingWorkbenchHandoffReceipt,
   codingWorkbenchHandoffReviewBinding,
   codingWorkbenchWindowId,
+  parseCodingWorkbenchHandoffSource,
+  type ChatDraft,
   type CodingWorkbenchHandoffResolution,
   type MessagesResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -536,33 +538,84 @@ function transientTaskSeed(
     : undefined;
 }
 
-/** Keeps edited text in the paired, revision-checked draft store. The slot row is reused safely. */
+interface TaskSeedReferences {
+  readonly pending: ChatHandoffReference | undefined;
+  readonly active: ChatHandoffReference | undefined;
+}
+
+function sourceBinding(reference: ChatHandoffReference): string {
+  return bytesToHex(sha256(utf8ToBytes(JSON.stringify(reference))));
+}
+
+function custodialSource(review: ChatDraft | undefined): ChatHandoffReference | undefined {
+  const source = parseCodingWorkbenchHandoffSource(review?.handoffSource);
+  return source !== undefined &&
+    review !== undefined &&
+    sourceBinding(source) === codingWorkbenchHandoffReviewBinding(review.text)
+    ? source
+    : undefined;
+}
+
+function useTaskSeedReferences(
+  cfg: WindowCfgRecord,
+  review: ChatDraft | undefined,
+  updateCfg: WindowRenderContext["updateCfg"],
+): TaskSeedReferences {
+  const { taskSeedPendingReference, taskSeedReference } = cfg;
+  const pending = useMemo(
+    () => chatHandoffReferenceOf(taskSeedPendingReference),
+    [taskSeedPendingReference],
+  );
+  const persisted = useMemo(() => chatHandoffReferenceOf(taskSeedReference), [taskSeedReference]);
+  const owned = useMemo(() => {
+    const source = custodialSource(review);
+    return source === undefined ? undefined : JSON.stringify(source);
+  }, [review]);
+  const confirmed = useMemo(() => chatHandoffReferenceOf(owned), [owned]);
+  const active = pending ?? confirmed ?? persisted;
+  useEffect(() => {
+    if (owned !== undefined && owned !== taskSeedReference && owned === JSON.stringify(active))
+      updateCfg({ taskSeedReference: owned, taskSeedPendingReference: undefined });
+  }, [active, owned, taskSeedReference, updateCfg]);
+  return { pending, active };
+}
+
+/** Keeps edited text and its source under the paired, revision-checked owner of the reused slot. */
 export function useWindowTaskSeed(
   cfg: WindowCfgRecord,
   context: Pick<WindowRenderContext, "windowId" | "updateCfg">,
 ): { readonly seed: CodingWorkbenchTaskSeed | undefined; readonly handled: () => void } {
-  const reference = useMemo(
-    () => chatHandoffReferenceOf(cfg.taskSeedReference),
-    [cfg.taskSeedReference],
-  );
-  const live = transientTaskSeed(cfg, reference);
-  const restored = useRestoredChatSeed(live === undefined ? reference : undefined);
-  const seed = live ?? restored;
   const { windowId, updateCfg } = context;
-  const custody = useTaskSeedDraft(
-    codingWindowSlot({ cfg }),
+  const key =
+    windowId === codingWorkbenchWindowId(codingWindowSlot({ cfg }))
+      ? codingWorkbenchHandoffDraftIdForWindow(windowId)
+      : undefined;
+  const custody = usePrivateDraft(key, "coding-workbench");
+  const review = custody.controller.entry(key ?? "").base;
+  const references = useTaskSeedReferences(cfg, review, updateCfg);
+  const live = transientTaskSeed(cfg, references.active);
+  const restored = useRestoredChatSeed(live === undefined ? references.active : undefined);
+  const draft = useTaskSeedDraft(
+    key,
     windowId,
-    reference,
-    live !== undefined,
+    custody,
+    references.active,
+    live === undefined ? undefined : references.pending,
   );
+  const pending = references.pending !== undefined;
   const handled = useCallback((): void => {
-    updateCfg({ taskSeed: undefined, taskSeedId: undefined, taskSeedReference: undefined });
-  }, [updateCfg]);
-  const settled = custody?.settled === true;
+    updateCfg({
+      taskSeed: undefined,
+      taskSeedId: undefined,
+      taskSeedReference: undefined,
+      ...(pending ? { taskSeedPendingReference: undefined } : {}),
+    });
+  }, [pending, updateCfg]);
+  const settled = draft?.settled === true;
   useEffect(() => {
     if (settled) handled();
   }, [handled, settled]);
-  return { seed: settled ? undefined : withTaskSeedCustody(seed, custody), handled };
+  return { seed: settled ? undefined : withTaskSeedCustody(live ?? restored, draft), handled };
 }
 
 function withTaskSeedCustody(
@@ -586,26 +639,34 @@ function useHandoffClaim(
   binding: string | undefined,
   revision: number | undefined,
   refresh: () => Promise<void>,
+  source: ChatHandoffReference | undefined,
 ): { readonly waiting: boolean; readonly retry: () => void } {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState<HandoffClaimAttempt>();
   const last = useRef<HandoffClaimAttempt>(null);
   useEffect(() => {
-    if (key === undefined || binding === undefined || revision === undefined) return;
+    if (
+      key === undefined ||
+      binding === undefined ||
+      revision === undefined ||
+      source === undefined
+    )
+      return;
     if (last.current?.binding === binding) {
       if (last.current.revision !== revision || last.current.attempt === attempt) return;
     }
     const claim = { binding, revision, attempt };
     last.current = claim;
-    void writeCodingWorkbenchDraft(key, { text: binding, expectedRevision: revision }).then(
-      refresh,
-      async () => {
-        reportClientDiagnostic("[keiko] Chat handoff review claim was not acknowledged.");
-        setFailed(claim);
-        await refresh();
-      },
-    );
-  }, [attempt, binding, key, refresh, revision]);
+    void writeCodingWorkbenchDraft(key, {
+      text: binding,
+      expectedRevision: revision,
+      handoffClaim: source,
+    }).then(refresh, async () => {
+      reportClientDiagnostic("[keiko] Chat handoff review claim was not acknowledged.");
+      setFailed(claim);
+      await refresh();
+    });
+  }, [attempt, binding, key, refresh, revision, source]);
   const sameClaim = last.current?.binding !== binding || last.current?.revision === revision;
   return {
     waiting:
@@ -620,52 +681,40 @@ function useHandoffClaim(
 }
 
 function handoffClaimRevision(
-  review: { readonly text: string; readonly revision: number } | undefined,
+  review: ChatDraft | undefined,
   binding: string | undefined,
-  live: boolean,
+  fresh: ChatHandoffReference | undefined,
 ): number | undefined {
-  if (review === undefined || binding === undefined) return undefined;
+  if (review === undefined || binding === undefined || fresh === undefined) return undefined;
   if (codingWorkbenchHandoffReviewBinding(review.text) === binding) return undefined;
   if (review.text === codingWorkbenchHandoffReceipt(binding)) return undefined;
-  return live || review.revision === 0 ? review.revision : undefined;
+  return review.revision;
 }
 
-function taskSeedDraftIdentity(
-  slot: number,
-  windowId: string,
-  reference: ChatHandoffReference | undefined,
-): { readonly key: string; readonly binding: string } | undefined {
-  if (reference === undefined || windowId !== codingWorkbenchWindowId(slot)) return undefined;
-  return {
-    key: codingWorkbenchHandoffDraftId(slot),
-    binding: bytesToHex(sha256(utf8ToBytes(JSON.stringify(reference)))),
-  };
+interface TaskSeedDraftIdentity {
+  readonly key: string;
+  readonly binding: string;
 }
 
 function useTaskSeedDraft(
-  slot: number,
+  key: string | undefined,
   windowId: string,
+  custody: ReturnType<typeof usePrivateDraft>,
   reference: ChatHandoffReference | undefined,
-  live: boolean,
+  fresh: ChatHandoffReference | undefined,
 ): TaskSeedReviewDraft | undefined {
-  const identity = taskSeedDraftIdentity(slot, windowId, reference);
-  const custody = usePrivateDraft(identity?.key, "coding-workbench");
   useChatDraftUnloadGuard(custody.controller, 0);
-  const entry = custody.controller.entry(identity?.key ?? "");
-  const revision = handoffClaimRevision(entry.base, identity?.binding, live);
-  const claim = useHandoffClaim(
-    identity?.key,
-    identity?.binding,
-    revision,
-    custody.persistence.retry,
-  );
-  return identity === undefined
+  const review = custody.controller.entry(key ?? "").base;
+  const binding = reference === undefined ? undefined : sourceBinding(reference);
+  const revision = handoffClaimRevision(review, binding, fresh);
+  const claim = useHandoffClaim(key, binding, revision, custody.persistence.retry, fresh);
+  return key === undefined || binding === undefined
     ? undefined
-    : taskSeedReviewDraft(identity, windowId, custody, claim);
+    : taskSeedReviewDraft({ key, binding }, windowId, custody, claim);
 }
 
 function taskSeedReviewDraft(
-  { key, binding }: NonNullable<ReturnType<typeof taskSeedDraftIdentity>>,
+  { key, binding }: TaskSeedDraftIdentity,
   windowId: string,
   custody: ReturnType<typeof usePrivateDraft>,
   claim: ReturnType<typeof useHandoffClaim>,
