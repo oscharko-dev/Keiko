@@ -336,6 +336,8 @@ interface OpenCodeRuntimeComposition {
     }>;
   };
   readonly runPort: {
+    readonly listMcpServers?: OpenCodeRunPort["listMcpServers"];
+    readonly mcpAuthorization?: OpenCodeRunPort["mcpAuthorization"];
     readonly submitTask: (
       runId: string,
       text: string,
@@ -3884,6 +3886,7 @@ describe("private OpenCode run control", () => {
         const onGatewayChallenge = vi.fn();
         const onSpawn = vi.fn();
         const diagnostic = vi.fn();
+        let serverFailedAfterStartup = false;
         const fixture = await startBridgeFixture(facade, undefined, {
           readToolProfile: () => "direct",
           mappedMcp: true,
@@ -3906,7 +3909,11 @@ describe("private OpenCode run control", () => {
             promptBodies: [],
             abortSessions: [],
             statusResponses: [{}, {}],
-            mcpStatus: () => [mcpEntry("docs", "connected"), mcpEntry("wiki", "connected")],
+            mcpStatus: () => [
+              mcpEntry("docs", "connected"),
+              mcpEntry("wiki", serverFailedAfterStartup ? "failed" : "connected"),
+              mcpEntry("not-selected", "connected"),
+            ],
           },
           onGatewayChallenge,
           onSpawn,
@@ -3928,6 +3935,14 @@ describe("private OpenCode run control", () => {
           if (admitted) {
             expect(onSpawn).toHaveBeenCalledOnce();
             expect(onGatewayChallenge).toHaveBeenCalledOnce();
+            serverFailedAfterStartup = true;
+            const { runPort } = fixture.runtime;
+            expect(await runPort.listMcpServers?.(FIXTURE_RUN_ID, "mapped-status")).toEqual([
+              { name: "docs", status: "connected", authorization: "none" },
+              { name: "wiki", status: "failed", authorization: "none" },
+            ]);
+            expect(await runPort.listMcpServers?.("another-run")).toBeUndefined();
+            expect(runPort.mcpAuthorization).toBeUndefined();
             return;
           }
           expect(onSpawn).not.toHaveBeenCalled();

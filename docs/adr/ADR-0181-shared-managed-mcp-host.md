@@ -707,6 +707,8 @@ offered a declared tool from every selected server. The observed mapped descript
 gateway's count, shape and byte limits. An oversized readiness offer settles startup as MCP
 unavailable. Unselected servers contribute no tools. A missing or failed selection refuses Start.
 Tools and writes use the existing managed relay, run-scoped permission policy and mutation journal.
+The Workbench reads live status for that run's admitted servers through the same status projection as
+a native run. Native runs retain exclusive access to starting, polling, or cancelling an OAuth flow.
 
 The qualified backend reports its configured MCP selection policy in Workbench readiness. A native
 runtime with a configured registry starts with its enabled servers. A qualified Windows mapped

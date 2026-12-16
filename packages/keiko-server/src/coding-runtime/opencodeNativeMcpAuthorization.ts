@@ -47,6 +47,18 @@ export interface McpAuthorizationRun {
   >;
 }
 
+interface McpServerListingRun extends Pick<
+  McpAuthorizationRun,
+  "runId" | "workspaceRoot" | "mcpAuthorizationLifetime" | "mcp" | "mcpOAuth"
+> {
+  readonly client: Pick<OpenCodeV2HttpClient, "mcpServers">;
+}
+
+interface McpServerListingDeps {
+  readonly readyRun: (runId: string) => McpServerListingRun | undefined;
+  readonly activityLog: ServerLogSink | undefined;
+}
+
 export interface OpenCodeMcpAuthorizationRunPort {
   /** The run's admitted servers with their status; `undefined` when the run offers none. */
   readonly listMcpServers: (
@@ -116,7 +128,7 @@ export function createOpenCodeMcpAuthorizationRunPort(
     return attempt?.runId === runId && attempt.server === server ? attempt : undefined;
   };
   return {
-    listMcpServers: (runId, correlationId) => listServers(deps, runId, correlationId),
+    listMcpServers: createOpenCodeMcpServerListing(deps, "oauth"),
     startMcpAuthorization: (runId, server, correlationId) =>
       startAuthorization(deps, { runId, server, correlationId }, remember),
     mcpAuthorizationStatus: (runId, server, attemptId, correlationId) =>
@@ -132,24 +144,33 @@ interface AuthorizationRequest {
   readonly correlationId: string | undefined;
 }
 
+export function createOpenCodeMcpServerListing(
+  deps: McpServerListingDeps,
+  authorization: CodingWorkbenchMcpServer["authorization"],
+): OpenCodeMcpAuthorizationRunPort["listMcpServers"] {
+  return (runId, correlationId) => listServers(deps, runId, correlationId, authorization);
+}
+
 function serverView(
   name: string,
   listed: readonly OpenCodeV2McpServer[],
-  run: McpAuthorizationRun,
+  run: McpServerListingRun,
+  authorization: CodingWorkbenchMcpServer["authorization"],
 ): CodingWorkbenchMcpServer {
   const entry = listed.find((server) => server.name === name);
   return {
     name,
     // The runtime connects a server on the location's first use: one not listed yet is pending.
     status: entry === undefined ? "pending" : STATUS_VIEW[entry.status],
-    authorization: run.mcpOAuth?.has(name) === true ? "oauth" : "none",
+    authorization: authorization === "oauth" && run.mcpOAuth?.has(name) === true ? "oauth" : "none",
   };
 }
 
 async function listServers(
-  deps: OpenCodeMcpAuthorizationRunPortDeps,
+  deps: McpServerListingDeps,
   runId: string,
   correlationId: string | undefined,
+  authorization: CodingWorkbenchMcpServer["authorization"],
 ): Promise<readonly CodingWorkbenchMcpServer[] | undefined> {
   const run = deps.readyRun(runId);
   const admitted = run?.mcp?.servers;
@@ -161,7 +182,7 @@ async function listServers(
     signal.throwIfAborted();
     const servers = [...admitted.keys()]
       .sort((left, right) => left.localeCompare(right))
-      .map((name) => serverView(name, listed, run));
+      .map((name) => serverView(name, listed, run, authorization));
     recordMcpAuthorization(deps.activityLog, runId, correlationId, {
       action: "listed",
       outcome: "ok",

@@ -299,6 +299,7 @@ import type { McpOAuthCredentialStore } from "../mcp/mcpOAuthCredentialStore.js"
 import { harvestMcpCredentials, seedMcpCredentials } from "./opencodeNativeMcpCredentials.js";
 import {
   createOpenCodeMcpAuthorizationRunPort,
+  createOpenCodeMcpServerListing,
   type OpenCodeMcpAuthorizationRunPort,
 } from "./opencodeNativeMcpAuthorization.js";
 import {
@@ -989,10 +990,9 @@ export interface OpenCodeRunPort {
    * turn that runs as a command is submitted through `submitTask` with the command in its inputs.
    */
   readonly listCommands?: OpenCodeCommandsRunPort["listCommands"] | undefined;
-  /**
-   * A native run's MCP servers and the human's authorization of one that uses OAuth (#3903 AC3,
-   * `opencodeNativeMcpAuthorization.ts`). Absent for the mapped profiles.
-   */
+  /** A mapped run's admitted MCP servers and their live status. */
+  readonly listMcpServers?: OpenCodeMcpAuthorizationRunPort["listMcpServers"] | undefined;
+  /** A native run's MCP servers and the human's OAuth authorization (#3903 AC3). */
   readonly mcpAuthorization?: OpenCodeMcpAuthorizationRunPort | undefined;
   /** The run's subagents and skills for the `@` and `$` menus (S15, #3906). */
   readonly listMentions?: OpenCodeCommandsRunPort["listMentions"] | undefined;
@@ -1193,6 +1193,7 @@ export function createOpenCodeRuntimeComposition(
       mcpRecovery,
       snapshots: toolProfile === "native",
       mcpAuthorization: toolProfile === "native",
+      mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
       mcpCredentials: input.mcpCredentials,
       promptInputs: openCodePromptInputs(toolProfile),
       refreshInstructions: (run) =>
@@ -1372,6 +1373,7 @@ interface RunPortProfile {
   readonly snapshots: boolean;
   /** Native runs offer their MCP servers' OAuth authorization (#3903 AC3). */
   readonly mcpAuthorization: boolean;
+  readonly mappedMcpStatus: boolean;
   /** Where an authorized MCP server's credential is kept between runs. */
   readonly mcpCredentials: McpOAuthCredentialStore | undefined;
   readonly promptInputs: OpenCodePromptInputsRunPort["promptInputs"];
@@ -1381,13 +1383,17 @@ interface RunPortProfile {
   readonly observeStartingMcpServers?: ((count: number) => void) | undefined;
 }
 
-// #3903 AC3: a native run's MCP authorization; a completed one keeps its credential at once.
-function nativeMcpAuthorization(
+function runMcpPorts(
   readyRun: ReadyRunLookup,
   activityLog: ServerLogSink | undefined,
   profile: RunPortProfile,
-): Pick<OpenCodeRunPort, "mcpAuthorization"> {
-  if (!profile.mcpAuthorization) return {};
+): Pick<OpenCodeRunPort, "listMcpServers" | "mcpAuthorization"> {
+  if (!profile.mcpAuthorization) {
+    return profile.mappedMcpStatus
+      ? { listMcpServers: createOpenCodeMcpServerListing({ readyRun, activityLog }, "none") }
+      : {};
+  }
+  // #3903 AC3: native authorization keeps a completed attempt's credential at once.
   return {
     mcpAuthorization: createOpenCodeMcpAuthorizationRunPort({
       readyRun,
@@ -1494,7 +1500,7 @@ function createRunPort(
     ),
     selectableAgents,
     ...createOpenCodeCommandsRunPort({ readyRun, capabilities: promptInputs, activityLog }),
-    ...nativeMcpAuthorization(readyRun, activityLog, profile),
+    ...runMcpPorts(readyRun, activityLog, profile),
     ...deliveryPorts,
     abortTask,
     ...(snapshots
