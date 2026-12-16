@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,17 +46,71 @@ function fakeApi(pages) {
 }
 
 describe("opencode-release-watch-issue", () => {
-  it("uses the triggering ref to isolate pending release-watch runs", () => {
+  it("keeps the issue-write queue separate from every report-only ref", () => {
     const workflow = parse(
       readFileSync(
         new globalThis.URL("../../.github/workflows/opencode-release-watch.yml", import.meta.url),
         "utf8",
       ),
     );
-    expect(workflow.concurrency).toEqual({
-      group: "opencode-release-watch-${{ github.ref }}",
+    expect(workflow.concurrency).toBeUndefined();
+    expect(workflow.jobs.classify.permissions).toEqual({});
+    const refStep = workflow.jobs.classify.steps[0];
+    expect(refStep).toMatchObject({
+      shell: "node {0}",
+      env: { DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}" },
+    });
+    expect(workflow.jobs.report.concurrency).toEqual({
+      group: "opencode-release-watch-report-${{ needs.classify.outputs.ref-key }}",
       "cancel-in-progress": false,
     });
+    expect(workflow.jobs.publish).toMatchObject({
+      needs: ["classify", "report"],
+      if: "needs.classify.outputs.publish == 'true'",
+      concurrency: { group: "opencode-release-watch-publish", "cancel-in-progress": false },
+      permissions: { issues: "write" },
+    });
+
+    const root = mkdtempSync(join(tmpdir(), "keiko-watch-ref-"));
+    roots.push(root);
+    const output = join(root, "github-output");
+    const classify = (event, ref, defaultBranch = "dev") => {
+      writeFileSync(output, "");
+      execFileSync(process.execPath, ["-e", refStep.run], {
+        env: {
+          ...process.env,
+          GITHUB_REF: ref,
+          GITHUB_EVENT_NAME: event,
+          DEFAULT_BRANCH: defaultBranch,
+          GITHUB_OUTPUT: output,
+        },
+      });
+      return Object.fromEntries(
+        readFileSync(output, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => line.split("=")),
+      );
+    };
+    const defaultDispatch = classify("workflow_dispatch", "refs/heads/dev");
+    const scheduled = classify("schedule", "refs/heads/dev", "");
+    const caseDistinct = classify("workflow_dispatch", "refs/heads/Dev");
+    const alternate = classify("workflow_dispatch", "refs/heads/feature/dev");
+    const tag = classify("workflow_dispatch", "refs/tags/dev");
+    const unknownDefault = classify("workflow_dispatch", "refs/heads/dev", "");
+
+    expect(defaultDispatch).toEqual({
+      publish: "true",
+      "ref-key": expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
+    expect(scheduled).toEqual(defaultDispatch);
+    for (const result of [caseDistinct, alternate, tag, unknownDefault]) {
+      expect(result.publish).toBe("false");
+    }
+    expect(
+      new Set([defaultDispatch, caseDistinct, alternate, tag].map((result) => result["ref-key"]))
+        .size,
+    ).toBe(4);
   });
 
   it("edits only the issue the workflow owns, never one that merely mentions the marker", async () => {

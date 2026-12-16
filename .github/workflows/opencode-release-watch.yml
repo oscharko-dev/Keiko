@@ -15,15 +15,44 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: opencode-release-watch-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
+  classify:
+    name: Classify the release watch ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      publish: ${{ steps.ref.outputs.publish }}
+      ref-key: ${{ steps.ref.outputs.ref-key }}
+    steps:
+      - name: Compare and hash the exact Git ref
+        id: ref
+        shell: node {0}
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          const { createHash } = require("node:crypto");
+          const { appendFileSync } = require("node:fs");
+          const { DEFAULT_BRANCH, GITHUB_EVENT_NAME, GITHUB_OUTPUT, GITHUB_REF } = process.env;
+          // A scheduled workflow runs on the repository's default branch.
+          const publish =
+            GITHUB_REF.startsWith("refs/heads/") &&
+            (GITHUB_EVENT_NAME === "schedule" ||
+              (GITHUB_EVENT_NAME === "workflow_dispatch" &&
+                Boolean(DEFAULT_BRANCH) &&
+                GITHUB_REF === `refs/heads/${DEFAULT_BRANCH}`));
+          // GitHub folds concurrency group case. Hash the exact ref before grouping.
+          const key = createHash("sha256").update(GITHUB_REF, "utf8").digest("hex");
+          appendFileSync(GITHUB_OUTPUT, `publish=${publish}\nref-key=${key}\n`);
+
   # Read-only phase: the comparison needs only the pin file and the upstream release list; the
   # monorepo is installed and built only when a newer release needs its detailed report.
   report:
     name: Report a newer upstream OpenCode release
+    needs: classify
+    concurrency:
+      group: opencode-release-watch-report-${{ needs.classify.outputs.ref-key }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -102,12 +131,11 @@ jobs:
   # run dispatched on another ref only reports. The report reaches this job as data, never as code.
   publish:
     name: File, update or close the upgrade issue
-    needs: report
-    # A schedule always runs on the default branch, and its event carries no repository object; a
-    # dispatch names the ref it ran on.
-    if: >-
-      github.event_name == 'schedule' ||
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: [classify, report]
+    if: needs.classify.outputs.publish == 'true'
+    concurrency:
+      group: opencode-release-watch-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
