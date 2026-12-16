@@ -38,9 +38,11 @@ import {
 } from "../lib/customer-shape-litellm-twin.mjs";
 import {
   activityLogLines,
+  assertCustomerShapeModelActivation,
   assertNpmReleaseTarball,
   assertNpmRuntimeAdmission,
   assertNpmRuntimeReadiness,
+  assertNpmRuntimeRunStart,
   completedTurnEvidence,
   completedToolRoundTripEvidence,
   customerShapeChooserClass,
@@ -325,7 +327,9 @@ async function activateModel(page) {
     data: { modelId: CUSTOMER_SHAPE_MODEL },
     timeout: ACTIVATION_TIMEOUT_MS,
   });
-  if (!activated.ok()) throw new Error(`model activation failed (HTTP ${activated.status()})`);
+  await assertCustomerShapeModelActivation(activated.status(), CUSTOMER_SHAPE_MODEL, () =>
+    activated.json(),
+  );
 }
 
 async function provision(page, repository, taskId) {
@@ -872,7 +876,11 @@ async function prepareNpmRuntimeSession(port, pairingSecret, runtime, progress, 
     { modelId: CUSTOMER_SHAPE_MODEL },
     { timeoutMs: 30_000 },
   );
-  if (activated.status >= 300) throw new Error("the synthetic model did not activate");
+  await assertCustomerShapeModelActivation(
+    activated.status,
+    CUSTOMER_SHAPE_MODEL,
+    () => activated.json,
+  );
   return { session, request, mode };
 }
 
@@ -889,7 +897,19 @@ async function admitNpmRuntime(port, pairingSecret, repository, runtime, progres
   await selectLabCheckout((path, body) => request("POST", path, body), repository, "main");
   progress.stage = "run-start";
   const runId = await startApiRun(
-    { request },
+    {
+      request: async (method, path, body) => {
+        const started = await request(method, path, body);
+        await assertNpmRuntimeRunStart(
+          started.status,
+          () => started.json,
+          (rejection) => {
+            progress.runStartRejection = rejection;
+          },
+        );
+        return started;
+      },
+    },
     {
       repository,
       text: "Reply briefly without using a tool or changing any file.",

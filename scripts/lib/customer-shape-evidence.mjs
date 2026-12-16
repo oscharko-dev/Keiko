@@ -605,6 +605,17 @@ const NPM_FAILURE_STAGES = new Set([
 const NPM_FAILURE_WORKER_OUTCOMES = new Set(["worker-failed", "worker-deadline", "journey-failed"]);
 const NPM_FAILURE_RUN_STATES = new Set(CODING_WORKBENCH_RUNTIME_STATE_NAMES);
 const NPM_FAILURE_CODES = new Set(CODING_WORKBENCH_RUNTIME_FAILURE_CODES);
+const NPM_RUN_START_ERROR_CODES = new Set([
+  // The runtime start route maps these same closed refusal reasons to its API error codes,
+  // including start-only reasons that never appear on a run snapshot.
+  ...(
+    REGISTERED_OPERATIONS.get("coding-runtime.operation.refused")?.fields.reason?.values ?? []
+  ).map((failure) => "CODING_RUNTIME_" + failure.replaceAll("-", "_").toUpperCase()),
+  "CODING_RUNTIME_UNAVAILABLE",
+  "FORBIDDEN_CSRF",
+  "FORBIDDEN_HOST",
+  "PAYLOAD_TOO_LARGE",
+]);
 const WINDOWS_TREE_REAPED_OPERATION = "runtime.confinement.tree-reaped";
 const MAX_WINDOWS_EXIT_CODE = 2 ** 32 - 1;
 const NPM_FAILURE_OPERATIONS = new Set([
@@ -735,8 +746,52 @@ function readNpmRuntimeFailureActivity(stateDir, runId) {
   }
 }
 
+function npmRunStartRejection(value) {
+  const status = value?.status;
+  if (!Number.isInteger(status) || status < 400 || status > 599) return undefined;
+  return { status, ...closedField(value, "code", NPM_RUN_START_ERROR_CODES) };
+}
+
+async function readQualificationJson(readBody) {
+  try {
+    return await readBody();
+  } catch {
+    // A JSON reader may include a body fragment in its exception.
+    return undefined;
+  }
+}
+
+/** A successful HTTP exchange may still report that the selected model could not chat. */
+export async function assertCustomerShapeModelActivation(status, modelId, readBody) {
+  if (status !== 200) throw new Error("the synthetic model did not activate");
+  const report = await readQualificationJson(readBody);
+  const { modelId: reportedModel, overallStatus, probes } = report ?? {};
+  const chat = Array.isArray(probes) ? probes.filter((probe) => probe?.name === "chat") : [];
+  if (
+    reportedModel !== modelId ||
+    (overallStatus !== "ready" && overallStatus !== "partial") ||
+    chat.length !== 1 ||
+    chat[0].status !== "passed"
+  ) {
+    throw new Error("the synthetic model did not activate");
+  }
+}
+
+/** Preserve a pre-snapshot refusal through the closed qualification evidence channel. */
+export async function assertNpmRuntimeRunStart(status, readBody, recordRejection) {
+  if (status === 200) return;
+  const response = await readQualificationJson(readBody);
+  const rejection = npmRunStartRejection({ status, code: response?.error?.code });
+  if (rejection !== undefined) recordRejection(rejection);
+  throw new Error("the installed runtime start was refused");
+}
+
 function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
   const { stage, runId, snapshot } = progress;
+  const runStartRejection =
+    stage === "run-start" && runId === undefined
+      ? npmRunStartRejection(progress.runStartRejection)
+      : undefined;
   const evidence = {
     schemaVersion: 1,
     kind: "keiko-npm-runtime-failure",
@@ -744,6 +799,7 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
     status: "failed",
     stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
     ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
+    ...(runStartRejection === undefined ? {} : { runStartRejection }),
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
     ...readNpmRuntimeFailureActivity(stateDir, runId),

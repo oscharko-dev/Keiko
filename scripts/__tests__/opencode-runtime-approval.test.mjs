@@ -1196,6 +1196,31 @@ describe("Windows candidate journey failure evidence", () => {
   }
 
   it.each(["compiled-pin", "signed-candidate"])(
+    "passes only closed %s HTTP start evidence from worker progress to the failure receipt",
+    async (kind) => {
+      const evidence = await failingProbe(
+        kind,
+        "journey-failed",
+        JSON.stringify({
+          stage: "run-start",
+          runStartRejection: {
+            status: 409,
+            code: "CODING_RUNTIME_WORKSPACE_SELECTION_MISMATCH",
+            private: PRIVATE_OUTPUT,
+          },
+        }),
+      );
+      expect(evidence).toMatchObject({
+        stage: "run-start",
+        workerOutcome: "journey-failed",
+        runState: "unobserved",
+        runStartRejection: { status: 409, code: "CODING_RUNTIME_WORKSPACE_SELECTION_MISMATCH" },
+      });
+      expect(evidence.runStartRejection).not.toHaveProperty("private");
+    },
+  );
+
+  it.each(["compiled-pin", "signed-candidate"])(
     "reports closed evidence for the exact failed %s journey while withholding raw child output",
     async (kind) => {
       const evidence = await failingProbe(

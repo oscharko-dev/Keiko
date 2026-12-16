@@ -12,9 +12,11 @@ import {
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 import {
   activityLogLines,
+  assertCustomerShapeModelActivation,
   assertNpmReleaseReceipts,
   assertNpmRuntimeAdmission,
   assertNpmRuntimeReadiness,
+  assertNpmRuntimeRunStart,
   npmRuntimeCandidateIdentity,
   npmRuntimeInstalledPath,
   qualifiedNpmArtifactSet,
@@ -193,7 +195,106 @@ function failureOutputFixture() {
   };
 }
 
+describe("customer-shaped live model activation", () => {
+  const modelId = "fixture-model";
+  const chat = { name: "chat", status: "passed" };
+
+  it.each([
+    ["ready", [chat]],
+    ["partial", [chat, { name: "streaming", status: "failed" }]],
+  ])("accepts a matching %s report with its passed chat probe", async (overallStatus, probes) => {
+    await expect(
+      assertCustomerShapeModelActivation(200, modelId, () => ({ modelId, overallStatus, probes })),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { modelId, overallStatus: "failed", probes: [{ name: "chat", status: "failed" }] },
+    { modelId, overallStatus: "partial", probes: [{ name: "chat", status: "skipped" }] },
+    { modelId, overallStatus: "ready", probes: [] },
+    { modelId, overallStatus: "ready", probes: [chat, chat] },
+    { modelId: "other-model", overallStatus: "ready", probes: [chat] },
+    undefined,
+  ])("refuses a success-status response without the exact live chat proof", async (report) => {
+    await expect(assertCustomerShapeModelActivation(200, modelId, () => report)).rejects.toThrow(
+      /^the synthetic model did not activate$/u,
+    );
+  });
+
+  it("keeps a failed fresh npm activation in its original phase and withholds report content", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-model-activation";
+    const proceed = vi.fn();
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress) => {
+          progress.stage = "model-activation";
+          await assertCustomerShapeModelActivation(200, modelId, () => {
+            throw new Error(privateText);
+          });
+          progress.stage = "run-start";
+          proceed();
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      expect(proceed).not.toHaveBeenCalled();
+      const evidence = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(evidence)).toMatchObject({
+        stage: "model-activation",
+        runState: "unobserved",
+      });
+      expect(evidence).not.toContain(privateText);
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("npm runtime admission failure evidence", () => {
+  it.each([
+    ["CODING_RUNTIME_MODEL_UNAVAILABLE", "CODING_RUNTIME_MODEL_UNAVAILABLE"],
+    ["synthetic-private-refusal-code", "[redacted]"],
+  ])("keeps only closed pre-run npm rejection fields", async (received, projected) => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-start-body";
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress) => {
+          progress.stage = "run-start";
+          await assertNpmRuntimeRunStart(
+            409,
+            () => ({ error: { code: received, message: privateText, correlationId: privateText } }),
+            (rejection) => {
+              progress.runStartRejection = rejection;
+            },
+          );
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      const evidence = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(evidence)).toMatchObject({
+        stage: "run-start",
+        runState: "unobserved",
+        runStartRejection: { status: 409, code: projected },
+      });
+      expect(evidence).not.toContain(privateText);
+      expect(evidence).not.toContain("synthetic-private-refusal-code");
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not read or record a successful start's private response", async () => {
+    const readBody = vi.fn();
+    const record = vi.fn();
+
+    await expect(assertNpmRuntimeRunStart(200, readBody, record)).resolves.toBeUndefined();
+    expect(readBody).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
   it("captures already-failed start evidence before scratch cleanup without serializing bodies", async () => {
     const f = failureOutputFixture();
     const privateText = "synthetic-private-log-value";

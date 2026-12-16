@@ -36,6 +36,11 @@ import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-mod
 import { signOpenCodeRuntimeApproval } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
+import {
+  assertCustomerShapeModelActivation,
+  assertNpmRuntimeRunStart,
+  type NpmRuntimeRunStartRejection,
+} from "../../../../scripts/lib/customer-shape-evidence.mjs";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -240,6 +245,59 @@ describe("production OpenCode backend functional pipeline", () => {
       );
     }, 150_000);
   }
+
+  it("keeps candidate qualification in activation when HTTP 200 has a failed chat report", async () => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi
+      .fn<typeof post>()
+      .mockResolvedValueOnce(
+        Response.json({
+          modelId: model.id,
+          overallStatus: "failed",
+          probes: [{ name: "chat", status: "failed", evidence: "synthetic-private-report" }],
+        }),
+      )
+      .mockRejectedValueOnce(new Error("start reached after failed model activation"));
+    const turn = completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request);
+
+    await expect(turn).rejects.toThrow(/^the synthetic model did not activate$/u);
+    expect(request).toHaveBeenCalledOnce();
+    expect(progress).toHaveBeenLastCalledWith("model-activation");
+  });
+
+  it("records the closed candidate start refusal before observing a run snapshot", async () => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi
+      .fn<typeof post>()
+      .mockResolvedValueOnce(
+        Response.json({
+          modelId: model.id,
+          overallStatus: "ready",
+          probes: [{ name: "chat", status: "passed" }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            error: {
+              code: "CODING_RUNTIME_WORKSPACE_UNQUALIFIED",
+              message: "synthetic-private-start-body",
+            },
+          },
+          { status: 409 },
+        ),
+      );
+    const turn = completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request);
+
+    await expect(turn).rejects.toThrow(/^the installed runtime start was refused$/u);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith("run-start", undefined, {
+      status: 409,
+      code: "CODING_RUNTIME_WORKSPACE_UNQUALIFIED",
+    });
+  });
 
   it("leaves no available feed when backend construction fails", async () => {
     const fixture = await setupWorkspace();
@@ -997,13 +1055,14 @@ type WindowsCandidateProgress = (
     | "run-start"
     | "run-observation",
   snapshot?: CodingWorkbenchRuntimeSnapshot,
+  runStartRejection?: NpmRuntimeRunStartRejection,
 ) => void;
 
 function windowsCandidateProgress(path: string): WindowsCandidateProgress {
   let last: string | undefined;
-  return (stage, snapshot): void => {
+  return (stage, snapshot, runStartRejection): void => {
     const { runId, state, failureCode } = snapshot ?? {};
-    const progress = JSON.stringify({ stage, runId, state, failureCode });
+    const progress = JSON.stringify({ stage, runId, state, failureCode, runStartRejection });
     if (progress === last) return;
     // Keep the last complete observation if the wrapper has to stop the child mid-write.
     const pending = `${path}.pending`;
@@ -1167,23 +1226,30 @@ function composeWindowsCandidateDeps(
 
 async function completeWindowsCandidateTurn(
   base: string,
-  deps: UiHandlerDeps,
+  deps: Pick<UiHandlerDeps, "codingSafeActivityProjection">,
   model: WindowsCandidateInput["model"],
   progress: WindowsCandidateProgress,
+  request: typeof post = post,
 ): Promise<void> {
   progress("model-activation");
-  const activation = await post(base, "/api/gateway/readiness", {
+  const activation = await request(base, "/api/gateway/readiness", {
     modelId: model.id,
     options: { probes: ["chat"] },
   });
-  expect(activation.status).toBe(200);
+  await assertCustomerShapeModelActivation(activation.status, model.id, () => activation.json());
   progress("run-start");
-  const started = await post(base, "/api/coding-workbench/runtime/runs", {
+  const started = await request(base, "/api/coding-workbench/runtime/runs", {
     ...startBody("windows-candidate-qualification"),
     taskIntent: "Return a short synthetic confirmation without changing any files.",
     modelId: model.id,
   });
-  expect(started.status).toBe(200);
+  await assertNpmRuntimeRunStart(
+    started.status,
+    () => started.json(),
+    (rejection) => {
+      progress("run-start", undefined, rejection);
+    },
+  );
   const run = (await started.json()) as CodingWorkbenchRuntimeSnapshot;
   progress("run-start", run);
   expect(["running", "succeeded"]).toContain(run.state);
