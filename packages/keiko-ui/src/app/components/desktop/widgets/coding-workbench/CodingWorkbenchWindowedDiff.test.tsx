@@ -808,21 +808,26 @@ function renderKeyboardDiff(
 ): {
   readonly add: Mock<(reference: string) => void>;
   readonly container: HTMLElement;
+  readonly replacePatch: (patch: string) => void;
 } {
-  const { files } = parse(syntheticPatch(fileCount, 1, rows));
   const add = vi.fn<(reference: string) => void>();
-  const { container } = render(
+  const build = (patch: string): React.JSX.Element => (
     <CodingWorkbenchLineCommentProvider value={add}>
       <CodingWorkbenchDiffFiles
         surface="run-changes"
-        files={files}
+        files={parse(patch).files}
         idPrefix="t-keyboard"
         labels={labels}
       />
       <button type="button">After the diff</button>
-    </CodingWorkbenchLineCommentProvider>,
+    </CodingWorkbenchLineCommentProvider>
   );
-  return { add, container };
+  const view = render(build(syntheticPatch(fileCount, 1, rows)));
+  return {
+    add,
+    container: view.container,
+    replacePatch: (patch): void => view.rerender(build(patch)),
+  };
 }
 
 function diffLineButtons(): HTMLElement[] {
@@ -845,6 +850,8 @@ describe("keyboard line references (#4707)", () => {
       expect(buttons.length).toBeGreaterThan(500);
       expect(buttons.filter((button) => button.tabIndex === 0)).toHaveLength(1);
       expect(first).toHaveAttribute("tabindex", "0");
+      const presentationAncestor = first.closest('[role="presentation"], [role="none"]');
+      expect(presentationAncestor).toBeNull();
       first.focus();
       await user.keyboard("{ArrowDown}");
       expect(second).toHaveFocus();
@@ -879,6 +886,26 @@ describe("keyboard line references (#4707)", () => {
     const outside = screen.getByRole("button", { name: "After the diff" });
     outside.focus();
     fireEvent.click(next);
+    await waitFor(() => expect(diffLineButtons()[0]).toHaveAttribute("tabindex", "0"));
+    expect(outside).toHaveFocus();
+  });
+
+  it("restores a removed focused line in a rendered diff and leaves external focus alone", async () => {
+    const { replacePatch } = renderKeyboardDiff(1, 25);
+    const old = diffLineButtons()[0];
+    if (old === undefined) throw new Error("expected a changed line");
+    old.focus();
+    const patch = syntheticPatch(1, 1, 25);
+    replacePatch(patch.replaceAll("module-000.ts", "replacement.ts"));
+
+    expect(old.isConnected).toBe(false);
+    const replacement = diffLineButtons()[0];
+    await waitFor(() => expect(replacement).toHaveFocus());
+    expect(replacement).toHaveAttribute("tabindex", "0");
+
+    const outside = screen.getByRole("button", { name: "After the diff" });
+    outside.focus();
+    replacePatch(patch);
     await waitFor(() => expect(diffLineButtons()[0]).toHaveAttribute("tabindex", "0"));
     expect(outside).toHaveFocus();
   });

@@ -15,8 +15,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  type FocusEvent,
-  type KeyboardEvent,
+  type FocusEvent as ReactFocusEvent,
   type ReactNode,
 } from "react";
 import { reportClientDiagnostic } from "../../../../../../lib/client-diagnostics";
@@ -116,10 +115,7 @@ function adjacentLine(
   }
 }
 
-function navigateLineControls(
-  event: KeyboardEvent<HTMLDivElement>,
-  controls: readonly HTMLButtonElement[],
-): void {
+function navigateLineControls(event: KeyboardEvent, controls: readonly HTMLButtonElement[]): void {
   if (!DIFF_LINE_KEYS.includes(event.key)) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const active = lineControl(event.target);
@@ -150,7 +146,7 @@ function syncDiffLineFocus(root: HTMLElement, focus: DiffLineFocus): void {
   }
 }
 
-function adoptDiffLineFocus(focus: DiffLineFocus, target: EventTarget): void {
+function adoptDiffLineFocus(focus: DiffLineFocus, target: EventTarget | null): void {
   const control = lineControl(target);
   focus.focusedLine = control;
   if (control === null || focus.tabStop === control) return;
@@ -166,34 +162,34 @@ export function DiffLineKeyboardScope({ children }: { readonly children: ReactNo
   useLayoutEffect(() => {
     const element = root.current;
     if (element === null) return;
-    const synchronize = (): void => syncDiffLineFocus(element, focus.current);
+    const lineFocus = focus.current;
+    const synchronize = (): void => syncDiffLineFocus(element, lineFocus);
+    const onFocus = (event: FocusEvent): void => adoptDiffLineFocus(lineFocus, event.target);
+    const onBlur = (event: FocusEvent): void => {
+      if (event.relatedTarget !== null && event.relatedTarget !== element.ownerDocument.body) {
+        lineFocus.focusedLine = null;
+      }
+    };
+    const onKey = (event: KeyboardEvent): void => navigateLineControls(event, lineFocus.controls);
+    element.addEventListener("focusin", onFocus, true);
+    element.addEventListener("focusout", onBlur, true);
+    element.addEventListener("keydown", onKey);
     synchronize();
     // Page controls commit their own subtree. Reconcile only after its rows actually change.
     const observer = new MutationObserver(synchronize);
     observer.observe(element, { childList: true, subtree: true });
-    return (): void => observer.disconnect();
+    return (): void => {
+      observer.disconnect();
+      element.removeEventListener("focusin", onFocus, true);
+      element.removeEventListener("focusout", onBlur, true);
+      element.removeEventListener("keydown", onKey);
+    };
   }, []);
 
-  return (
-    <div
-      ref={root}
-      role="presentation"
-      onFocusCapture={(event) => adoptDiffLineFocus(focus.current, event.target)}
-      onBlurCapture={(event) => {
-        if (
-          event.relatedTarget !== null &&
-          event.relatedTarget !== event.currentTarget.ownerDocument.body
-        )
-          focus.current.focusedLine = null;
-      }}
-      onKeyDown={(event) => navigateLineControls(event, focus.current.controls)}
-    >
-      {children}
-    </div>
-  );
+  return <div ref={root}>{children}</div>;
 }
 
-function reportDirectDiffViewportFocus(event: FocusEvent<HTMLDivElement>): void {
+function reportDirectDiffViewportFocus(event: ReactFocusEvent<HTMLDivElement>): void {
   if (event.target !== event.currentTarget) return;
   reportClientDiagnostic("[keiko] shared diff viewport focused", {
     correlationId: newClientCorrelationId(),
