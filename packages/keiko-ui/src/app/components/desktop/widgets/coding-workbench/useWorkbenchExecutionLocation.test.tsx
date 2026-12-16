@@ -88,6 +88,17 @@ const heldCheckout = {
   refresh,
 };
 
+function delayedRefusal(): {
+  readonly promise: Promise<never>;
+  readonly reject: (error: Error) => void;
+} {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<never>((_resolve, onReject) => {
+    reject = onReject;
+  });
+  return { promise, reject };
+}
+
 describe("workspace selection during a Coding hold", () => {
   it.each(["retained-undo", "runtime-slot-held"] as const)(
     "holds Start and automatic binding while a deliberate target goes through the guard after %s",
@@ -226,6 +237,114 @@ describe("workspace selection during a Coding hold", () => {
     await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
   });
 
+  it("retries the same deliberate choice after its branch lookup fails before writing", async () => {
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    mocks.fetchGitStatus
+      .mockRejectedValueOnce(new Error("Git is unavailable."))
+      .mockResolvedValueOnce({ available: true, branch: "main" });
+    const initial = {
+      ...heldCheckout,
+      branch: undefined,
+      workspaceHold: "retained-undo" as const,
+    };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    act(() => {
+      result.current.requestSelection({ kind: "repository", root: "/chosen" });
+      rerender({ ...initial, root: "/chosen" });
+    });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+    await act(async () => result.current.retrySelection());
+    await waitFor(() =>
+      expect(mocks.selectLocalCheckout).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ root: "/chosen", branch: "main" }),
+      ),
+    );
+    expect(mocks.fetchGitStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["re-pair", "workspace change", "slot change"] as const)(
+    "discards a late refusal for the same selected key after %s",
+    async (change) => {
+      const firstWrite = delayedRefusal();
+      mocks.selectLocalCheckout
+        .mockImplementationOnce(() => firstWrite.promise)
+        .mockResolvedValue({});
+      const initial = {
+        ...heldCheckout,
+        workspaceHold: "retained-undo" as "retained-undo" | undefined,
+      };
+      let slot = 1;
+      const wrapper = ({ children }: { readonly children: ReactNode }): ReactNode => (
+        <WorkbenchSlotProvider slot={slot}>{children}</WorkbenchSlotProvider>
+      );
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+        wrapper,
+      });
+      const target = { ...initial, root: "/chosen" };
+      act(() => {
+        result.current.requestSelection({ kind: "repository", root: target.root });
+        rerender(target);
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+
+      if (change === "re-pair") act(() => notifyCodingAppSessionChanged());
+      if (change === "slot change") slot = 2;
+      if (change === "workspace change")
+        target.activeInstance = { ...target.activeInstance, workspaceId: "workspace-2" };
+      act(() => rerender(target));
+      await act(async () => firstWrite.reject(new ApiError("RUN_ACTIVE", "Old refusal.", 409)));
+
+      expect(result.current.reason).toBeUndefined();
+      expect(result.current.error).toBe(false);
+      expect(refresh).not.toHaveBeenCalled();
+      await act(async () => rerender({ ...target, workspaceHold: undefined }));
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+    },
+  );
+
+  it("starts a current bind once a retired attempt settles even when its selection has not changed", async () => {
+    const firstWrite = delayedRefusal();
+    mocks.selectLocalCheckout
+      .mockImplementationOnce(() => firstWrite.promise)
+      .mockResolvedValue({});
+    const initial = { ...heldCheckout, root: "/automatic" };
+    const { result } = renderHook(useWorkbenchExecutionLocation, { initialProps: initial });
+    await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+    act(() => notifyCodingAppSessionChanged());
+
+    await act(async () => firstWrite.reject(new ApiError("RUN_ACTIVE", "Old refusal.", 409)));
+    await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+    expect(result.current.reason).toBeUndefined();
+  });
+
+  it("does not grant a retry from an earlier visit to the same selection", async () => {
+    mocks.selectLocalCheckout.mockRejectedValueOnce(
+      new ApiError("RUN_ACTIVE", "Old refusal.", 409),
+    );
+    const initial = { ...heldCheckout, workspaceHold: "retained-undo" as const };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    const target = { ...initial, root: "/chosen" };
+    act(() => {
+      result.current.requestSelection({ kind: "repository", root: target.root });
+      rerender(target);
+    });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    const retry = result.current.retrySelection;
+    act(() => rerender({ ...target, root: "/another" }));
+    act(() => rerender(target));
+
+    await act(async () => retry());
+    expect(result.current.error).toBe(false);
+    expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("rechecks a stale held workspace read without binding the automatic target", async () => {
     mocks.selectLocalCheckout.mockResolvedValue({});
     const initial = {
@@ -246,24 +365,28 @@ describe("workspace selection during a Coding hold", () => {
     expect(result.current.ready).toBe(false);
   });
 
-  it("rechecks after the read that followed a successful selection instead of repeating the write", async () => {
-    mocks.selectLocalCheckout.mockResolvedValue({});
-    refresh.mockResolvedValueOnce(false);
-    const initial = { ...heldCheckout, workspaceHold: "retained-undo" as const };
-    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
-      initialProps: initial,
-    });
-    act(() => {
-      result.current.requestSelection({ kind: "repository", root: "/chosen" });
-      rerender({ ...initial, root: "/chosen" });
-    });
-    await waitFor(() => expect(result.current.error).toBe(true));
-    await act(async () => result.current.retrySelection());
+  it.each(["retained-undo", undefined] as const)(
+    "rechecks after a successful selection until its new binding is observed (%s)",
+    async (workspaceHold) => {
+      mocks.selectLocalCheckout.mockResolvedValue({});
+      refresh.mockResolvedValueOnce(false);
+      const initial = { ...heldCheckout, workspaceHold };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+      });
+      act(() => {
+        result.current.requestSelection({ kind: "repository", root: "/chosen" });
+        rerender({ ...initial, root: "/chosen" });
+      });
+      await waitFor(() => expect(result.current.error).toBe(true));
+      await act(async () => result.current.retrySelection());
+      await act(async () => result.current.retrySelection());
 
-    expect(refresh).toHaveBeenCalledTimes(2);
-    expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
-    expect(result.current.ready).toBe(false);
-  });
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
+      expect(result.current.ready).toBe(false);
+    },
+  );
 });
 
 describe("workbench execution location restoration", () => {
@@ -272,11 +395,7 @@ describe("workbench execution location restoration", () => {
       root: "/repo",
       branch: "main",
       location: "local" as const,
-      activeInstance: {
-        ...managed,
-        executionLocation: "local",
-        taskBranch: "main",
-      } as WorkspaceInstance | null,
+      activeInstance: heldCheckout.activeInstance as WorkspaceInstance | null,
       workspaceLoading: false,
       workspaceError: false,
       branchLoading: false,

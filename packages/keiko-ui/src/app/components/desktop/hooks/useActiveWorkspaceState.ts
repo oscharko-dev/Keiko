@@ -282,7 +282,11 @@ interface WorkspaceOperationScope {
 // registers the only callback that can reconcile its slot; the retired caller passes no data.
 const slotReconciliations = new Map<number, () => void>();
 
-function notifyRetiredMutation(slot: number, outcome: MutationOutcome): void {
+/** Re-read the current owner if a retired write applied or its outcome is uncertain. */
+export function reconcileSlotAfterRetiredWorkspaceWrite(
+  slot: number,
+  outcome: MutationOutcome,
+): void {
   if (!outcome.ok && provenRefusal(outcome.error)) return;
   slotReconciliations.get(slot)?.();
 }
@@ -467,7 +471,7 @@ export function useActiveWorkspaceState(
       const outcome = await runMutation(action);
       scope.inFlightMutations -= 1;
       if (!ownsScope()) {
-        notifyRetiredMutation(scope.workbenchSlot, outcome);
+        reconcileSlotAfterRetiredWorkspaceWrite(scope.workbenchSlot, outcome);
         return outcome.ok;
       }
       if (!outcome.ok) {

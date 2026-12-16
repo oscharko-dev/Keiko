@@ -8,6 +8,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceBinding, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { useActiveWorkspaceState } from "./useActiveWorkspaceState";
+import {
+  useWorkbenchExecutionLocation,
+  type WorkbenchExecutionLocationState,
+} from "../widgets/coding-workbench/useWorkbenchExecutionLocation";
 import { useCodingTaskSession } from "../widgets/coding-workbench/useCodingTaskSession";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionEstablished } from "@/lib/coding-app-session-client";
@@ -72,6 +76,29 @@ interface RouterState {
   instances: readonly WorkspaceInstance[];
   // The inventory read answers 503 while the binding read still succeeds.
   inventoryUnavailable?: boolean;
+}
+
+function useHeldCheckout(root: string): {
+  readonly workspace: ReturnType<typeof useActiveWorkspaceState>;
+  readonly location: WorkbenchExecutionLocationState;
+} {
+  const workspace = useActiveWorkspaceState();
+  const location = useWorkbenchExecutionLocation({
+    root,
+    branch: "main",
+    location: "local",
+    folderMode: false,
+    activeInstance: workspace.activeInstance,
+    branchLoading: false,
+    branchError: false,
+    branchDenied: false,
+    workspaceLoading: false,
+    workspaceError: workspace.readFailed,
+    workspaceHold: "retained-undo",
+    runIsActive: false,
+    refresh: workspace.refresh,
+  });
+  return { workspace, location };
 }
 
 // Content-free reconciliation report for the routed active workspace (F-09b: every active binding
@@ -1334,6 +1361,51 @@ describe("useActiveWorkspaceState", () => {
         ]);
       },
     );
+
+    it("reconciles an applied checkout selection after its Workbench re-pairs", async () => {
+      const current = boundState();
+      const entered = deferred<undefined>();
+      const released = deferred<Response>();
+      const fetchMock = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+        if (url === "/api/task-workspaces/local" && requestMethod(init) === "POST") {
+          entered.resolve(undefined);
+          return released.promise;
+        }
+        if (url === "/api/projects") return Promise.resolve(json({ projects: [] }));
+        return (
+          workspaceReadResponse(current, url, requestMethod(init)) ?? Promise.resolve(json({}, 404))
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const { result, rerender } = renderHook(useHeldCheckout, { initialProps: "/repo" });
+      await act(async () => {
+        expect(await result.current.workspace.refresh()).toBe(true);
+      });
+      act(() => {
+        result.current.location.requestSelection({ kind: "repository", root: "/chosen" });
+        rerender("/chosen");
+      });
+      await entered.promise;
+      act(() => notifyCodingAppSessionEstablished());
+      expect(result.current.workspace.activeRoot).toBe("/wt/1");
+
+      current.active = {
+        instance: {
+          ...instance("ws-chosen", "/chosen"),
+          repositoryRoot: "/chosen",
+          taskBranch: "main",
+          executionLocation: "local",
+        },
+        binding: binding("ws-chosen", "/chosen"),
+        pointer: {},
+      };
+      await act(async () => released.resolve(json({ active: current.active })));
+      await waitFor(() => expect(result.current.workspace.activeRoot).toBe("/chosen"));
+      expect(result.current.location.error).toBe(false);
+      expect(result.current.location.ready).toBe(false);
+      const writes = fetchMock.mock.calls.filter(([url]) => url === "/api/task-workspaces/local");
+      expect(writes).toHaveLength(1);
+    });
 
     it("keeps another slot isolated when an old clear settles", async (): Promise<void> => {
       const { state, entered, release, fetchMock } = parkedWorkspaceClear();
