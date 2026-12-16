@@ -28,11 +28,9 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   chatConnectedScopeIdentity,
+  type ChatContextStatusWire,
   type MessagesResponse,
-} from "@oscharko-dev/keiko-contracts/bff-wire";
-import type {
-  ChatContextStatusWire,
-  ProjectWithAvailability,
+  type ProjectWithAvailability,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";

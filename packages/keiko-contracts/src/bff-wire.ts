@@ -1850,7 +1850,7 @@ export function isCodingWorkbenchDraftWindowId(value: string): boolean {
   return value === CODING_WORKBENCH_DRAFT_WINDOW_ID || FURTHER_WORKBENCH_WINDOW_ID.test(value);
 }
 
-const WORKBENCH_HANDOFF_DRAFT_SLOT = /^coding-handoff-slot-(?:[0-9]|1[0-5])$/u;
+const WORKBENCH_HANDOFF_DRAFT_SLOT = /^coding-handoff-slot-(?:\d|1[0-5])$/u;
 
 export function isCodingWorkbenchHandoffDraftId(value: string): boolean {
   return WORKBENCH_HANDOFF_DRAFT_SLOT.test(value);

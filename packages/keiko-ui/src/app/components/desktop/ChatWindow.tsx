@@ -1131,15 +1131,19 @@ function chatHandoffSource(
   chat: Chat | undefined,
   message: ChatMessage,
   streaming: boolean,
+  provisional: boolean,
   turnUserMessageId: string | undefined,
 ): ChatHandoffMessageSource | undefined {
-  if (streaming || chat?.id !== message.chatId || message.role !== "assistant") return undefined;
+  if (streaming || provisional || chat?.id !== message.chatId || message.role !== "assistant") {
+    return undefined;
+  }
+  const version = message.responseVersion ?? 1;
   return {
     chatId: chat.id,
     messageId: message.id,
     projectPath: chat.projectPath,
-    version: message.responseVersion ?? 1,
-    ...(turnUserMessageId === undefined ? {} : { turnUserMessageId }),
+    version,
+    ...(version === 1 && turnUserMessageId !== undefined ? { turnUserMessageId } : {}),
   };
 }
 
@@ -1181,6 +1185,7 @@ function ChatBubbleImpl({
   previewWindows,
   windowId,
   streaming = false,
+  provisional = false,
   waitingForDecision = false,
   layout = "stack",
   claimNotice,
@@ -1208,6 +1213,7 @@ function ChatBubbleImpl({
   // Issue #1296 — true only for the live assistant turn while tokens are arriving,
   // so the DS 0.4.0 streaming caret blinks at the growing edge of the text.
   readonly streaming?: boolean;
+  readonly provisional?: boolean;
   readonly waitingForDecision?: boolean;
   readonly layout?: "stack" | "turn";
 }): ReactNode {
@@ -1330,7 +1336,8 @@ function ChatBubbleImpl({
               activeChat,
               displayedMessage,
               streaming,
-              firstAnswer ? turnUserMessageId : undefined,
+              provisional,
+              turnUserMessageId,
             )}
             showRegenerate={
               showRegenerate &&
@@ -1532,6 +1539,7 @@ function ConversationThreadImpl({
                 <ChatBubble
                   key={liveAssistant.id}
                   message={liveAssistant}
+                  provisional
                   onOpenRunResult={onOpenRunResult}
                   repositoryRoots={repositoryRoots}
                   openRepositoryReference={openRepositoryReference}
@@ -1560,6 +1568,7 @@ function ConversationThreadImpl({
           <div className="chat-turn-cell chat-turn-answer">
             <ChatBubble
               message={liveAssistant}
+              provisional
               onOpenRunResult={onOpenRunResult}
               repositoryRoots={repositoryRoots}
               openRepositoryReference={openRepositoryReference}
