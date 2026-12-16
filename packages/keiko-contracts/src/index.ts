@@ -2717,6 +2717,12 @@ export type {
   SideFileWriteResult,
 } from "./evidence.js";
 export type { EVIDENCE_SCHEMA_VERSION, DEFAULT_RETENTION } from "./evidence.js";
+export {
+  MEMORY_AUDIT_NAMESPACE,
+  MEMORY_AUDIT_RUN_ID,
+  isMemoryAuditDayId,
+  isMemoryAuditScopeFile,
+} from "./evidence.js";
 export type { parseUpdateMemoryAutonomyPolicyWire } from "./bff-wire.js";
 export type {
   GitHubIssueReaderAuthorizationWire,

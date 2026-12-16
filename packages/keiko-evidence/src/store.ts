@@ -39,6 +39,11 @@ import {
   removeOwnedRunDirectory,
 } from "./fs-safety.js";
 import { assertValidRunId } from "./runid.js";
+import {
+  listEvidenceScopeDirectories,
+  resolveEvidenceScope,
+  workspaceFsForScope,
+} from "./store-scope.js";
 
 const MANIFEST_SUFFIX = ".json";
 const MANIFEST_LOCK_SUFFIX = ".lock";
@@ -528,12 +533,15 @@ function deleteManifest(baseDir: string, fs: WorkspaceFs, runId: string): void {
   rmSync(target, { force: true });
 }
 
-// The node adapter surfaces one capability beyond the EvidenceStore contract: a prefix-scoped list
+// These Node-only capabilities keep disk discovery local to the relevant evidence.
+// A prefix-scoped list
 // that filters directory entries by runId prefix BEFORE the per-file containment stat, so callers
 // with a known prefix (e.g. per-chat compaction records) do not stat/sort every unrelated manifest
 // in a shared, retention-unbounded evidence directory. Callers feature-detect this optional method.
 export interface NodeEvidenceStore extends EvidenceStore {
   readonly listByPrefix: (runIdPrefix: string) => readonly string[];
+  readonly scope: (parts: readonly string[], create?: boolean) => NodeEvidenceStore | undefined;
+  readonly listChildScopes: () => readonly string[];
 }
 
 export function createNodeEvidenceStore(
@@ -549,6 +557,14 @@ export function createNodeEvidenceStore(
     list: (): readonly string[] => listManifests(baseDir, fs),
     listByPrefix: (runIdPrefix: string): readonly string[] =>
       listManifests(baseDir, fs, runIdPrefix),
+    scope: (parts, create = false): NodeEvidenceStore | undefined => {
+      const root = create ? prepareBaseDir(baseDir, fs) : existingBaseDir(baseDir, fs);
+      const child = resolveEvidenceScope(root, parts, fs, create);
+      return child === undefined
+        ? undefined
+        : createNodeEvidenceStore(child, workspaceFsForScope(fs, child), randomSuffix);
+    },
+    listChildScopes: () => listEvidenceScopeDirectories(existingBaseDir(baseDir, fs), fs),
     get: (runId: string): string | undefined => getManifest(baseDir, fs, runId),
     location: (runId: string): string => reportLocation(baseDir, fs, runId),
     delete: (runId: string): void => {

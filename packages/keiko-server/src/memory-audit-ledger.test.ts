@@ -1,16 +1,23 @@
 // #4698 review 4908734460: each append rewrites one bounded segment and its checkpoint. The reads
 // verify the chain across segments, concurrent appends, and an interruption between those writes.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MemoryAuditEvent, MemoryId, MemoryUserId } from "@oscharko-dev/keiko-contracts";
+import {
+  MEMORY_AUDIT_NAMESPACE,
+  type MemoryAuditEvent,
+  type MemoryId,
+  type MemoryUserId,
+} from "@oscharko-dev/keiko-contracts";
 import {
   createInMemoryEvidenceStore,
   createNodeEvidenceStore,
   type EvidenceStore,
+  type NodeEvidenceStore,
 } from "@oscharko-dev/keiko-evidence";
 import {
   appendMemoryAuditEvents,
@@ -50,7 +57,7 @@ function eventIds(store: EvidenceStore): readonly string[] {
   return readVerifiedMemoryAuditDay(store, DAY).map((event) => event.eventId);
 }
 
-function nodeStore(): EvidenceStore {
+function nodeStore(): NodeEvidenceStore {
   const dir = mkdtempSync(join(tmpdir(), "keiko-audit-ledger-"));
   dirs.push(dir);
   return createNodeEvidenceStore(dir);
@@ -59,7 +66,10 @@ function nodeStore(): EvidenceStore {
 // A second process: its own object, so its own remembered position, over the same files.
 function sameFiles(store: EvidenceStore): EvidenceStore {
   const location = store.location;
+  const node = store as Partial<NodeEvidenceStore>;
+  const scoped = node.scope === undefined ? {} : { scope: node.scope };
   return {
+    ...scoped,
     put: (runId, json) => store.put(runId, json),
     get: (runId) => store.get(runId),
     list: () => store.list(),
@@ -95,6 +105,141 @@ function recordingWrites(store: EvidenceStore, writes: WriteLog[]): EvidenceStor
 }
 
 describe("memory audit ledger segments", () => {
+  it("does not enumerate unrelated evidence on a subsequent Node-backed day write", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-audit-ledger-"));
+    dirs.push(dir);
+    const store = createNodeEvidenceStore(dir);
+    const root = realpathSync(dir);
+    appendMemoryAuditEvents(store, DAY, [recall(1)]);
+    for (let index = 0; index < 64; index += 1) {
+      store.put(`other-evidence-${String(index)}`, "{}");
+    }
+
+    const readDirectory = vi.spyOn(fs, "readdirSync");
+    syncBuiltinESMExports();
+    try {
+      assertMemoryAuditDayWritable(createNodeEvidenceStore(dir), DAY);
+      appendMemoryAuditEvents(createNodeEvidenceStore(dir), DAY, [recall(2)]);
+      expect(readDirectory.mock.calls.some(([path]) => path === root)).toBe(false);
+    } finally {
+      readDirectory.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(eventIds(store)).toEqual(["evt-1", "evt-2"]);
+  });
+
+  it("resumes a copied flat day and preserves the exact chain across publication", () => {
+    const store = nodeStore();
+    const legacy = createInMemoryEvidenceStore();
+    const tailId = `${DAY}.tail`;
+    appendMemoryAuditEvents(
+      legacy,
+      DAY,
+      Array.from({ length: MAX_SEGMENT_EVENTS }, (_, index) => recall(index)),
+    );
+    appendMemoryAuditEvents(legacy, DAY, [recall(MAX_SEGMENT_EVENTS)]);
+    for (const id of legacy.list()) store.put(id, legacy.get(id) ?? "");
+
+    // Interrupted migration already copied some sealed bytes, but did not publish the route.
+    const staged = store.scope([MEMORY_AUDIT_NAMESPACE, DAY], true);
+    expect(staged).toBeDefined();
+    staged?.put(DAY, legacy.get(DAY) ?? "");
+    expect(eventIds(store)).toEqual(eventIds(legacy));
+
+    appendMemoryAuditEvents(store, DAY, [recall(MAX_SEGMENT_EVENTS + 1)]);
+    expect(staged?.get(DAY)).toBe(legacy.get(DAY));
+    expect(eventIds(store)).toEqual([...eventIds(legacy), recall(MAX_SEGMENT_EVENTS + 1).eventId]);
+
+    const routedCheckpoint = staged?.get(tailId);
+    staged?.delete(DAY);
+    expect(() => eventIds(store)).toThrow(/missing a segment/u);
+    expect(() => {
+      assertMemoryAuditDayWritable(store, DAY);
+    }).toThrow(/missing a segment/u);
+    expect(() => {
+      appendMemoryAuditEvents(store, DAY, [recall(7_999)]);
+    }).toThrow(/missing a segment/u);
+    expect(staged?.get(tailId)).toBe(routedCheckpoint);
+  });
+
+  it.each([readVerifiedMemoryAuditDay, readMemoryAuditDayUnverified])(
+    "can read the legacy snapshot during first publication through %p",
+    (read) => {
+      const store = nodeStore();
+      const legacy = createInMemoryEvidenceStore();
+      appendMemoryAuditEvents(legacy, DAY, [recall(1)]);
+      for (const id of legacy.list()) store.put(id, legacy.get(id) ?? "");
+
+      const racing: NodeEvidenceStore = {
+        ...store,
+        scope: (parts, create): NodeEvidenceStore | undefined => {
+          const scoped = store.scope(parts, create);
+          if (parts.at(-1) === DAY && scoped === undefined) {
+            appendMemoryAuditEvents(store, DAY, [recall(2)]);
+          }
+          return scoped;
+        },
+      };
+      expect(read(racing, DAY).map((event) => event.eventId)).toEqual(["evt-1"]);
+      expect(eventIds(store)).toEqual(["evt-1", "evt-2"]);
+    },
+  );
+
+  it("checks the copied bytes before activating a migrated legacy day", () => {
+    const store = nodeStore();
+    const legacy = createInMemoryEvidenceStore();
+    const tailId = `${DAY}.tail`;
+    appendMemoryAuditEvents(legacy, DAY, [recall(1)]);
+    for (const id of legacy.list()) store.put(id, legacy.get(id) ?? "");
+
+    const changing: NodeEvidenceStore = {
+      ...store,
+      scope: (parts, create): NodeEvidenceStore | undefined => {
+        const scoped = store.scope(parts, create);
+        if (scoped === undefined || !create) return scoped;
+        return {
+          ...scoped,
+          put: (id, bytes): string =>
+            scoped.put(
+              id,
+              id === DAY ? bytes.replace("retrieval returned 1 record", "modified copy") : bytes,
+            ),
+        };
+      },
+    };
+    expect(() => {
+      appendMemoryAuditEvents(changing, DAY, [recall(2)]);
+    }).toThrow(/day copy differs from its source/u);
+    expect(store.get(tailId)).toBe(legacy.get(tailId));
+  });
+
+  it("refuses a routed day whose scoped checkpoint was lost during restore", () => {
+    const store = nodeStore();
+    appendMemoryAuditEvents(store, DAY, [recall(1)]);
+    const scoped = store.scope([MEMORY_AUDIT_NAMESPACE, DAY]);
+    expect(scoped).toBeDefined();
+    scoped?.delete(`${DAY}.tail`);
+    expect(listMemoryAuditDays(store, NOW)).toEqual([[DAY, []]]);
+    expect(() => eventIds(store)).toThrow(/scope or checkpoint is missing/u);
+    expect(() => {
+      appendMemoryAuditEvents(store, DAY, [recall(2)]);
+    }).toThrow(/scope or checkpoint is missing/u);
+    expect(scoped?.get(DAY)).toContain("evt-1");
+  });
+
+  it("does not mistake a surviving active scope for an unpublished empty day", () => {
+    const store = nodeStore();
+    appendMemoryAuditEvents(store, DAY, [recall(1)]);
+    store.delete(`${DAY}.tail`);
+
+    expect(listMemoryAuditDays(store, NOW)).toEqual([[DAY, []]]);
+    expect(() => eventIds(store)).toThrow(/conflicts with its unpublished routing record/u);
+    expect(() => {
+      appendMemoryAuditEvents(store, DAY, [recall(2)]);
+    }).toThrow(/conflicts with its unpublished routing record/u);
+    expect(store.get(`${DAY}.tail`)).toBeUndefined();
+  });
+
   it("replays a legacy day larger than the engine's function argument limit", () => {
     const store = createInMemoryEvidenceStore();
     const count = 150_000;

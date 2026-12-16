@@ -793,6 +793,29 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     );
   });
 
+  it("owns only the matching day records and its private guard in a Memory audit scope", () => {
+    const stateDir = seedRuntimeState(makeRoot());
+    const day = "memory-audit-2026-12-16";
+    const scope = `evidence/memory-audit/${day}`;
+    const owned = [
+      `${scope}/${day}.json`,
+      `${scope}/${day}.tail.lock`,
+      `${scope}/${day}.s000001.json`,
+      `${scope}/.keiko/guards/.manifest-reclaim.sqlite`,
+    ];
+    const retained = [
+      `${scope}/${day}.s000000.json`,
+      `${scope}/${day}.tail.json.bak`,
+      `${scope}/memory-audit-2026-12-15.json`,
+    ];
+    mkdirSync(join(stateDir, scope, ".keiko", "guards"), { recursive: true });
+    for (const file of [...owned, ...retained]) touch(join(stateDir, file));
+
+    const scan = scanRuntimeState(stateDir);
+    expect(owned.map((file) => categoryOf(scan, file))).toEqual(owned.map(() => "evidence"));
+    expect(scan.retained.map(({ relPath }) => relPath)).toEqual(expect.arrayContaining(retained));
+  });
+
   it("retains customer lookalikes in known evidence, QI, and vault directories", () => {
     const stateDir = seedRuntimeState(makeRoot());
     touch(join(stateDir, "evidence", "manual export.json"));
