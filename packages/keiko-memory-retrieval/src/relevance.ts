@@ -1222,6 +1222,20 @@ function attachedTopicEvidence(
   return hasOtherPhrase(mention) ? "withheld" : "absent";
 }
 
+/** Whether the words directly around the name make it a label, a played game or other letters. */
+function hasOtherAttachment(
+  mention: CodingMention,
+  cue: number | undefined,
+  spelling: string,
+): boolean {
+  return (
+    (cue !== undefined && isInterfaceOperand(mention, cue)) ||
+    hasAttachedLabel(mention, cue) ||
+    isPlayedName(mention) ||
+    hasOtherGloss(mention, spelling)
+  );
+}
+
 function isTechnicalAlias(
   mention: CodingMention,
   spelling: string,
@@ -1229,9 +1243,7 @@ function isTechnicalAlias(
   hasInterfaceAction: boolean,
 ): boolean {
   const cue = precedingTopicCue(mention);
-  if (cue !== undefined && isInterfaceOperand(mention, cue)) return false;
-  if (hasAttachedLabel(mention, cue) || isPlayedName(mention)) return false;
-  if (hasOtherGloss(mention, spelling)) return false;
+  if (hasOtherAttachment(mention, cue, spelling)) return false;
   const project = adjacentProjectNoun(mention);
   const direct = hasDirectTopicRequest(mention, cue);
   const evidence = attachedTopicEvidence(mention, direct, project, spelling);
