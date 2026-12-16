@@ -97,6 +97,7 @@ import {
   emitServerDiagnostic,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
+import { definedActivityFields } from "../activity-line-fields.js";
 import {
   CLOSED_RUNTIME_LAUNCH_PROFILE,
   createRuntimeProcessSupervisor,
@@ -2059,7 +2060,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       operation: "coding-runtime.exit",
       source: "coding-runtime-manager.exit",
       errorClass: "RuntimeUnexpectedExit",
-      message: "runtime-exited-before-ready",
+      message: "runtime-start-failed",
       runtimeStartupFailure: startup.finish(),
     });
   }
@@ -4548,13 +4549,9 @@ function permissionRequest(event: SidecarPermissionEvent): CodingWorkbenchPermis
     actionClass: event.actionClass,
     reasonCode: event.reasonCode,
     expiresAt: event.expiresAt,
-    ...(event.actionKind === undefined ? {} : { actionKind: event.actionKind }),
-    ...(event.scopeLabel === undefined ? {} : { scopeLabel: event.scopeLabel }),
-    ...(event.risk === undefined ? {} : { risk: event.risk }),
-    ...(event.policyReason === undefined ? {} : { policyReason: event.policyReason }),
+    ...definedActivityFields(event, ["actionKind", "scopeLabel", "risk", "policyReason"]),
     ...(event.connectorScopes === undefined ? {} : { connectorScopes: event.connectorScopes }),
-    ...(event.commandLabel === undefined ? {} : { commandLabel: event.commandLabel }),
-    ...(event.callId === undefined ? {} : { callId: event.callId }),
+    ...definedActivityFields(event, ["commandLabel", "callId"]),
     ...(event.nativeAction === undefined
       ? {}
       : {

@@ -791,7 +791,6 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "sse-listener-failed",
   "runtime-event-invalid",
   "runtime-exit-code",
-  "runtime-exited-before-ready",
   "runtime-stderr-counts",
   "runtime-stream-drain-failed",
   "runtime-approval-revocation-failed",
