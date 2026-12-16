@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { text } from "node:stream/consumers";
+
 import { describe, expect, it, vi, type Mock } from "vitest";
 
 import type { GatewayFetchOptions } from "@oscharko-dev/keiko-model-gateway/internal/http";
@@ -35,7 +39,7 @@ function answer(text: string, sse = true, id: number | string = 1): string {
   return sse ? `event: message\ndata: ${message}\n\n` : message;
 }
 
-function observedRpcId(options: GatewayFetchOptions): string | number {
+function observedRpcId(options: Pick<GatewayFetchOptions, "body">): string | number {
   const request = JSON.parse(typeof options.body === "string" ? options.body : "{}") as {
     readonly id?: unknown;
   };
@@ -124,6 +128,58 @@ function yieldToSearch(): Promise<void> {
 }
 
 describe("bounded native JSON-RPC replies", () => {
+  describe.each(["text/event-stream", "text/plain"])("on a %s response", (contentType) => {
+    it.each([
+      {
+        name: "continues past a same-ID peer request",
+        message: { method: "ping", params: {} },
+        outcome: {
+          status: "completed",
+          results: [{ title: "Exact reply", url: "https://example.test/match" }],
+        },
+      },
+      {
+        name: "refuses a mixed peer request and result",
+        message: { method: "ping", result: { content: [] } },
+        outcome: { status: "failed", reason: "response" },
+      },
+      {
+        name: "refuses a mixed peer request and error",
+        message: { method: "ping", error: { code: -32_603, message: "synthetic failure" } },
+        outcome: { status: "failed", reason: "response" },
+      },
+      {
+        name: "preserves a matching terminal error",
+        message: { error: { code: -32_603, message: "synthetic failure" } },
+        outcome: { status: "failed", reason: "response" },
+      },
+    ])("$name before the exact reply", async ({ message, outcome }) => {
+      await using server = createServer((request, response) => {
+        void text(request)
+          .then((body) => {
+            const id = observedRpcId({ body });
+            response.setHeader("content-type", contentType);
+            response.end(
+              `data: ${JSON.stringify({ jsonrpc: "2.0", id, ...message })}\n\n` +
+                answer("Title: Exact reply\nURL: https://example.test/match", true, id),
+            );
+          })
+          .catch(() => {
+            response.destroy();
+          });
+      });
+      await once(server.listen(0, "127.0.0.1"), "listening");
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Missing test port");
+      const search = createNativeWebSearch({
+        config: { endpoint: new URL(`http://127.0.0.1:${String(address.port)}/mcp`) },
+        activityLog: createBufferedServerLogSink(),
+      });
+      search.grant("run-1", "query");
+      await expect(search.search("run-1", "query", undefined)).resolves.toEqual(outcome);
+    });
+  });
+
   it("uses a full matching SSE event and releases the persistent body without waiting for EOF", async () => {
     const held = heldSearch();
     const seen = vi.fn();

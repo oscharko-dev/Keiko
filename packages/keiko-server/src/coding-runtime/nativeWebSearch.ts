@@ -294,14 +294,26 @@ function searchToolResult(value: unknown): Readonly<Record<string, unknown>> | u
     : undefined;
 }
 
-/** An unrelated message cannot finish this request. A matching error is terminal too. */
+function isPeerRpcMessage(envelope: Readonly<Record<string, unknown>>): boolean {
+  const { id, method, params } = envelope;
+  return (
+    typeof method === "string" &&
+    (id === undefined || typeof id === "string" || Number.isInteger(id)) &&
+    (params === undefined || record(params) !== undefined) &&
+    !Object.hasOwn(envelope, "result") &&
+    !Object.hasOwn(envelope, "error")
+  );
+}
+
+/** MCP peers assign request IDs independently. Only a response uses our ID as a reply key. */
 function matchingSearchReply(
   text: string,
   requestId: string | number,
   credential: string | undefined,
 ): SearchRpcReply | undefined {
   const envelope = record(JSON.parse(text));
-  if (envelope?.jsonrpc !== "2.0" || envelope.id !== requestId) return undefined;
+  if (envelope?.jsonrpc !== "2.0" || isPeerRpcMessage(envelope) || envelope.id !== requestId)
+    return undefined;
   if (Object.hasOwn(envelope, "error") || Object.hasOwn(envelope, "method"))
     return { answer: undefined };
   const result = searchToolResult(envelope.result);
