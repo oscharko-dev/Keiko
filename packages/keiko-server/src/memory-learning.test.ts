@@ -38,7 +38,7 @@ import {
   memoryLearningRuntime,
   planLearningTurns,
 } from "./memory-learning.js";
-import type { PendingLearningMessage } from "./store/chatMemoryLearning.js";
+import type { MemoryLearningPosition, PendingLearningMessage } from "./store/chatMemoryLearning.js";
 import { forgetStatementNotLearned, handleDeleteMemory } from "./memory-handlers.js";
 import { API_ROUTES, type RouteContext } from "./routes.js";
 import { mockRequest, mockResponse } from "./_support.js";
@@ -291,6 +291,46 @@ function bodies(deps: UiHandlerDeps, chat: ChatFixture): readonly string[] {
   return learned(deps, chat)
     .map((record) => record.body)
     .sort();
+}
+
+function queueOrdinaryChats(deps: UiHandlerDeps, count: number): void {
+  for (let index = 0; index < count; index += 1) {
+    writeTurn(deps, makeChat(deps), "I write in notebooks.");
+  }
+}
+
+async function interruptAfterErasurePage(deps: UiHandlerDeps, chat: ChatFixture): Promise<void> {
+  const runtime = memoryLearningRuntime(deps);
+  const store = deps.store.memoryLearning;
+  if (store === undefined) throw new Error("memory learning store missing");
+  const readErasures = store.listPendingErasures.bind(store);
+  const release = deferred<undefined>();
+  let foreground: Promise<unknown> | undefined;
+  const page = vi.spyOn(store, "listPendingErasures").mockImplementation((chatId, after, limit) => {
+    const erasures = readErasures(chatId, after, limit);
+    if (chatId === chat.chatId) {
+      page.mockRestore();
+      // The scheduler processes this real page synchronously. Foreground starts before the next Chat.
+      queueMicrotask(() => {
+        foreground = runSerializedChatTurn(
+          deps,
+          chatId,
+          new AbortController().signal,
+          () => release.promise,
+        );
+      });
+    }
+    return erasures;
+  });
+  try {
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("cancelled");
+    expect(foreground).toBeDefined();
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBeUndefined();
+  } finally {
+    release.resolve(undefined);
+    await foreground;
+    page.mockRestore();
+  }
 }
 
 function memoryRoute(id: string, operation: string, body: object): RouteContext {
@@ -684,6 +724,59 @@ describe("memory learning passes", () => {
     expect(store.readPosition(second.chatId)).toEqual(secondPosition);
     expect(learner.calls()).toBe(2);
   });
+
+  it.each([
+    { name: "the interrupted first page", earlier: 0, between: 0 },
+    { name: "a later page after the interruption", earlier: 0, between: 8 },
+    { name: "the interrupted later page", earlier: 8, between: 0 },
+  ])(
+    "finishes unvisited erasures on $name after foreground Chat work",
+    async ({ earlier, between }) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const learner = fakeLearner();
+      const deps = makeDeps({
+        store: createNodeUiStore(join(tempDir("keiko-learning-interrupted-tour-"), "ui.db")),
+        modelPortFactory: () => learner.port,
+      });
+      try {
+        const first = makeChat(deps);
+        const sibling = makeChat(deps);
+        writeTurn(deps, first, "I use Vim.");
+        writeTurn(deps, sibling, "I use Emacs.");
+        const runtime = memoryLearningRuntime(deps);
+        await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+        expect(bodies(deps, first)).toEqual(["I use Emacs.", "I use Vim."]);
+        const positions = (): readonly (MemoryLearningPosition | undefined)[] =>
+          [first, sibling].map((chat) => deps.store.memoryLearning?.readPosition(chat.chatId));
+        const learnedPositions = positions();
+
+        queueOrdinaryChats(deps, earlier);
+        writeTurn(deps, first, "I drink tea.");
+        queueOrdinaryChats(deps, between);
+        writeTurn(deps, sibling, "I drink coffee.");
+        const invalid = { ...deps, memoryOperatorSwitch: "invalid" } as const;
+        memoryLearningRuntime(invalid);
+        for (let index = 0; index < 20; index += 1) {
+          writeTurn(invalid, first, `Forget that I use tool number ${String(index)}.`);
+        }
+        writeTurn(invalid, first, "Forget that I use Vim.");
+        writeTurn(invalid, sibling, "Forget that I use Emacs.");
+        if (earlier > 0)
+          await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("operator-parked");
+
+        await interruptAfterErasurePage(invalid, first);
+        expect(bodies(deps, first)).toEqual(["I use Emacs.", "I use Vim."]);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(positions()).toEqual(learnedPositions);
+        expect(learner.calls()).toBe(2);
+        expect(bodies(deps, first)).toEqual([]);
+        await expect(runtime.runPass("inactivity", undefined)).resolves.toBeUndefined();
+      } finally {
+        disposeMemoryLearningRuntime(deps);
+        deps.store.close();
+      }
+    },
+  );
 
   it("starts waiting ordinary work on a valid rebind during an invalid pass", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

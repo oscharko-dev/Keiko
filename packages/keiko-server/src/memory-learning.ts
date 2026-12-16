@@ -219,6 +219,11 @@ interface RunningPass {
   cancelledAt?: number;
 }
 
+interface PendingChatScan {
+  readonly after: PendingLearningChat | undefined;
+  readonly hadUnavailable: boolean;
+}
+
 /** Records that a turn was written with memory on, so a later pass learns it. */
 export interface MemoryLearningMarkRequest extends MemoryLearningMark {
   readonly messageId: string;
@@ -272,8 +277,8 @@ export class MemoryLearningRuntime {
   private operatorBacklogParked = false;
   // Keep the erasure-only page separate from the durable ordinary learning position.
   private readonly parkedErasurePages = new Map<string, MemoryLearningPosition>();
-  // Continue from the last visited Chat before retrying an unavailable one at the front.
-  private pendingPage: { after: PendingLearningChat; hadUnavailable: boolean } | undefined;
+  // An active scan can be interrupted on its first page, before it has a continuation key.
+  private pendingChatScan: PendingChatScan | undefined;
   // A bounded Chat pass made progress but left rows behind. Drain these healthy continuations
   // fairly after the current Chat page tour, before applying unavailable Chats' retry backoff.
   private readonly readyChats = new Set<string>();
@@ -333,7 +338,11 @@ export class MemoryLearningRuntime {
     this.operatorBacklogParked = false;
     this.parkedErasurePages.delete(chatId);
     // A pass already visiting the queue may have passed this Chat's older position.
-    if (this.running !== undefined || this.pendingPage !== undefined || this.readyChats.size > 0) {
+    if (
+      this.running !== undefined ||
+      this.pendingChatScan !== undefined ||
+      this.readyChats.size > 0
+    ) {
       this.readyChats.add(chatId);
     }
   }
@@ -514,15 +523,13 @@ export class MemoryLearningRuntime {
   } {
     // A retry must reach the failed erasure instead of considering just the Chats now ready.
     const retryingErasure = trigger === "retry" && this.parkedErasurePages.size > 0;
-    if (!retryingErasure && this.pendingPage === undefined && this.readyChats.size > 0) {
-      const chats: string[] = [];
-      for (const chatId of this.readyChats) {
-        chats.push(chatId);
-        if (chats.length === MAX_CHATS_PER_PASS) break;
-      }
-      return { chats };
+    if (!retryingErasure && this.pendingChatScan === undefined && this.readyChats.size > 0) {
+      return { chats: this.readyChatBatch() };
     }
-    const waiting = store.listPendingChats(MAX_CHATS_PER_PASS + 1, this.pendingPage?.after);
+    const waiting = store.listPendingChats(MAX_CHATS_PER_PASS + 1, this.pendingChatScan?.after);
+    if (this.pendingChatScan === undefined && waiting.length > 0) {
+      this.pendingChatScan = { after: undefined, hadUnavailable: false };
+    }
     return {
       chats: waiting.slice(0, MAX_CHATS_PER_PASS).map(({ chatId }) => chatId),
       nextPage:
@@ -530,9 +537,18 @@ export class MemoryLearningRuntime {
     };
   }
 
+  private readyChatBatch(): readonly string[] {
+    const chats: string[] = [];
+    for (const chatId of this.readyChats) {
+      chats.push(chatId);
+      if (chats.length === MAX_CHATS_PER_PASS) break;
+    }
+    return chats;
+  }
+
   private finishEmptyChatPage(store: ChatMemoryLearningStore, passId: string): void {
     // Other work may have cleared the remaining Chats since the prior page.
-    if (this.pendingPage !== undefined) {
+    if (this.pendingChatScan !== undefined) {
       this.afterPass("completed", store.listChatsWithPending(MAX_CHATS_PER_PASS).length, passId);
     } else {
       this.parkOperatorBacklog(this.missedTrigger);
@@ -571,7 +587,10 @@ export class MemoryLearningRuntime {
       this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS);
       return;
     }
-    if (outcome !== "cancelled" && (this.pendingPage !== undefined || this.readyChats.size > 0)) {
+    if (
+      outcome !== "cancelled" &&
+      (this.pendingChatScan !== undefined || this.readyChats.size > 0)
+    ) {
       this.schedule(CONTINUATION_DELAY_MS, "continuation", passId);
       return;
     }
@@ -598,17 +617,18 @@ export class MemoryLearningRuntime {
     outcome: MemoryLearningPassOutcome,
     nextPage: PendingLearningChat | undefined,
   ): boolean {
+    // Keep the last completed scan key until the interrupted page has been visited in full.
     if (outcome === "cancelled") return false;
     if (outcome === "failed") {
-      this.pendingPage = undefined;
+      this.pendingChatScan = undefined;
       this.retryAfterContinuations = false;
       return true;
     }
     const hadUnavailable =
       this.retryAfterContinuations ||
-      this.pendingPage?.hadUnavailable === true ||
+      this.pendingChatScan?.hadUnavailable === true ||
       outcome === "unavailable";
-    this.pendingPage = nextPage === undefined ? undefined : { after: nextPage, hadUnavailable };
+    this.pendingChatScan = nextPage === undefined ? undefined : { after: nextPage, hadUnavailable };
     const hasReadyChats = this.readyChats.size > 0;
     this.retryAfterContinuations = hadUnavailable && hasReadyChats;
     return hadUnavailable && nextPage === undefined && !hasReadyChats;
