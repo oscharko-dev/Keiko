@@ -643,6 +643,26 @@ export interface WorkspaceInstance {
   readonly auditCorrelationId: string;
 }
 
+/** The folder selection authorized by a paired Workbench. */
+export interface FolderWorkspaceSelectionIntent {
+  readonly root: string;
+  readonly requestedBy: string;
+}
+
+/** The opaque, single-use server receipt must stay private to the selection client. */
+export interface FolderWorkspaceSelectionAttempt {
+  readonly attemptToken: string;
+}
+
+export interface FolderWorkspaceSelectionRequest
+  extends FolderWorkspaceSelectionIntent, FolderWorkspaceSelectionAttempt {}
+
+/** A 202 response is pending. A 200 response permits a fresh read of the active slot. */
+export type FolderWorkspaceSelectionSettlement =
+  { readonly settled: false } | { readonly settled: true };
+
+export const FOLDER_SELECTION_ATTEMPT_UNAVAILABLE = "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE";
+
 export type WorkspaceKind = "git" | "folder";
 
 /** Namespace of a workspace bound in place to a local checkout; its SHA-256 identity follows. */

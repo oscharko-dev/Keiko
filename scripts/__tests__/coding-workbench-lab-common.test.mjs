@@ -222,6 +222,8 @@ describe("lab repository (fail closed)", () => {
       const calls = [];
       const post = async (path, body) => {
         calls.push([path, body]);
+        if (path === "/api/task-workspaces/folder/attempt")
+          return { status: 201, json: { attemptToken: "a".repeat(43) } };
         return { status: path === "/api/projects" ? 201 : 200, json: {} };
       };
       expect(await isGitCheckout(folder)).toBe(false);
@@ -230,14 +232,16 @@ describe("lab repository (fail closed)", () => {
       await selectLabCheckout(post, repo, "main");
       const selections = calls.filter(([path]) => path !== "/api/projects");
       expect(selections.map(([path]) => path)).toEqual([
+        "/api/task-workspaces/folder/attempt",
         "/api/task-workspaces/folder",
         "/api/task-workspaces/local",
       ]);
       expect(Object.keys(selections[0][1])).toEqual(["root", "requestedBy"]);
+      expect(selections[1][1]).toEqual({ ...selections[0][1], attemptToken: "a".repeat(43) });
       expect(folderRequest("/f")).toEqual({ root: "/f", requestedBy: "studio-operator" });
       const refused = async (path) => ({ status: path === "/api/projects" ? 201 : 409, json: {} });
       await expect(selectLabCheckout(refused, folder, "main")).rejects.toThrow(
-        /not starting a run/u,
+        /did not reserve the folder selection/u,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });

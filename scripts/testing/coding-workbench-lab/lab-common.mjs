@@ -266,8 +266,8 @@ export function checkoutRequest(repo, branch) {
 }
 
 /**
- * The body that binds an ordinary folder in place (POST /api/task-workspaces/folder, as the UI's
- * `selectFolderWorkspace`): a folder that is not a Git repository has no branch to select.
+ * The intent for an ordinary folder selection. A folder that is not a Git repository has no
+ * branch to select.
  */
 export function folderRequest(root) {
   return { root, requestedBy: "studio-operator" };
@@ -341,7 +341,14 @@ export async function registerLabRepository(post, repo) {
 export async function selectLabCheckout(post, repo, branch) {
   const root = await registerLabRepository(post, repo);
   if (!(await isGitCheckout(root))) {
-    const folder = await post("/api/task-workspaces/folder", folderRequest(root));
+    const intent = folderRequest(root);
+    const reserved = await post("/api/task-workspaces/folder/attempt", intent);
+    const token = reserved.json?.attemptToken;
+    if (reserved.status !== 201 || typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(token))
+      throw new UsageError(
+        `The BFF did not reserve the folder selection (HTTP ${reserved.status}).`,
+      );
+    const folder = await post("/api/task-workspaces/folder", { ...intent, attemptToken: token });
     log("folder workspace", folder.status);
     assertCheckoutSelected(folder.status, folder.json);
     return;

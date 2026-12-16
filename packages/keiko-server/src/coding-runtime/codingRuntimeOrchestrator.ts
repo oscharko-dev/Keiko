@@ -2991,11 +2991,16 @@ export class CodingRuntimeOrchestrator {
   }
 
   /** Ends the current actor's Undo window before its admission lane reserves a selection. */
-  prepareWorkspaceSelection(correlationId?: string): Promise<boolean> {
-    return this.serial(() => this.canSelectWorkspace(correlationId));
+  prepareWorkspaceSelection(correlationId?: string, readmit?: () => void): Promise<boolean> {
+    return this.serial(() => this.canSelectWorkspace(correlationId, readmit));
   }
 
-  private async canSelectWorkspace(correlationId: string | undefined): Promise<boolean> {
+  private async canSelectWorkspace(
+    correlationId: string | undefined,
+    readmit: (() => void) | undefined,
+  ): Promise<boolean> {
+    // Revocation while queued must also fence the Undo transition, before it can apply.
+    readmit?.();
     await this.closeUndoWindow("workspace-selected");
     return !this.workspaceSelectionRefused(correlationId);
   }
@@ -3011,9 +3016,12 @@ export class CodingRuntimeOrchestrator {
    * begin on the old workspace while activation, the pointer change or a clear is still under way
    * (parallel Workbenches, 2026-12-12). The release is idempotent; callers run it in `finally`.
    */
-  admitWorkspaceSelection(correlationId?: string): Promise<(() => void) | undefined> {
+  admitWorkspaceSelection(
+    correlationId?: string,
+    readmit?: () => void,
+  ): Promise<(() => void) | undefined> {
     return this.serial(async () => {
-      if (!(await this.canSelectWorkspace(correlationId))) return undefined;
+      if (!(await this.canSelectWorkspace(correlationId, readmit))) return undefined;
       this.selectionReservations += 1;
       let released = false;
       return (): void => {

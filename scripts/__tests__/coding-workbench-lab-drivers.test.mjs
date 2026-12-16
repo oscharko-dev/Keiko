@@ -704,7 +704,13 @@ function devServer({ refuse, registration } = {}) {
         projects.add(body.path);
         return { status: 201, json: { project: { path: body.path } } };
       }
+      if (path === "/api/task-workspaces/folder/attempt") {
+        return projects.has(body.root)
+          ? { status: 201, json: { attemptToken: "a".repeat(43) } }
+          : MISSING_REPOSITORY;
+      }
       if (path === "/api/task-workspaces/folder") {
+        expect(body.attemptToken).toBe("a".repeat(43));
         return projects.has(body.root) ? { status: 200, json: { active: {} } } : MISSING_REPOSITORY;
       }
       if (path !== "/api/task-workspaces/local") return undefined;
@@ -782,8 +788,13 @@ describe("wb-run.mjs: the lab copy is registered and selected before a run start
       { method: "POST", path: "/api/projects", body: { path: real } },
       {
         method: "POST",
-        path: "/api/task-workspaces/folder",
+        path: "/api/task-workspaces/folder/attempt",
         body: { root: real, requestedBy: "studio-operator" },
+      },
+      {
+        method: "POST",
+        path: "/api/task-workspaces/folder",
+        body: { root: real, requestedBy: "studio-operator", attemptToken: "a".repeat(43) },
       },
     ]);
   });

@@ -14436,6 +14436,19 @@ describe("post-completion undo window", () => {
       runId: "run-1",
     });
 
+    const retired = new Error("The queued folder selection retired.");
+    const readmit = (): void => {
+      throw retired;
+    };
+    await expect(run.f.orchestrator.admitWorkspaceSelection(undefined, readmit)).rejects.toBe(
+      retired,
+    );
+    await expect(run.f.orchestrator.prepareWorkspaceSelection(undefined, readmit)).rejects.toBe(
+      retired,
+    );
+    expect(run.commitRevert).not.toHaveBeenCalled();
+    expect(run.f.manager.stop).not.toHaveBeenCalled();
+
     const release = await run.f.orchestrator.admitWorkspaceSelection();
     expect(release).toBeTypeOf("function");
     release?.();

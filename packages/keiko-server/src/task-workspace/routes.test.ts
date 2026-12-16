@@ -65,6 +65,9 @@ import { deriveRepositoryId } from "./naming.js";
 import type { CodingWorkbenchIssuePreviewResponseWire } from "@oscharko-dev/keiko-contracts";
 import { createProductionCodingRuntimeIssueIntake } from "../coding-context/codingRuntimeIssueIntake.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+import { deferred } from "../_support.js";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import type { FolderWorkspaceSelectionIntent } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 
 const __twMutex = createWorkspaceMutexRegistry();
 
@@ -588,10 +591,13 @@ describe("GET /api/task-workspaces/:workspaceId", () => {
   });
 });
 
+type AdmitFixtureSelection = (
+  correlationId?: string,
+  readmit?: () => void,
+) => Promise<(() => void) | undefined>;
+
 interface LocalRouteFixture {
-  readonly admitWorkspaceSelection: ReturnType<
-    typeof vi.fn<() => Promise<(() => void) | undefined>>
-  >;
+  readonly admitWorkspaceSelection: ReturnType<typeof vi.fn<AdmitFixtureSelection>>;
   /** Admitted selections whose reservation has not been released yet. */
   readonly reserved: () => number;
   readonly getActive: ReturnType<typeof vi.fn<WorkspaceLifecycleService["getActive"]>>;
@@ -604,11 +610,14 @@ interface LocalRouteFixture {
   readonly setUndoWindowOpen: (open: boolean) => void;
 }
 
-async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<LocalRouteFixture> {
+async function localRouteFixture(
+  hasLiveRun = vi.fn(() => false),
+  slot = 0,
+): Promise<LocalRouteFixture> {
   const store = createInMemoryUiStore();
   store.createProject(repoRoot, "local route fixture");
   const instances = buildWorkspaceInstanceStoreOverDatabase(db);
-  const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
+  const pointer = buildActiveWorkspacePointerStoreOverDatabase(db, slot);
   const managed = createWorkspaceLifecycleService({
     store: instances,
     activePointerStore: pointer,
@@ -630,7 +639,8 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
   let undoWindowOpen = false;
   // Models the orchestrator's reservation: an admitted selection counts until its release runs.
   let reserved = 0;
-  const admitWorkspaceSelection = vi.fn((): Promise<(() => void) | undefined> => {
+  const admitWorkspaceSelection = vi.fn<AdmitFixtureSelection>((_correlationId, readmit) => {
+    readmit?.();
     if (hasLiveRun()) return Promise.resolve(undefined);
     undoWindowOpen = false;
     reserved += 1;
@@ -643,7 +653,7 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
   });
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "debug" }));
-  await rebuild({
+  const selected: Partial<UiHandlerDeps> = {
     store,
     workspaceLifecycle: { ...lifecycle, selectLocal, getActive },
     codingRuntimeOrchestrator: {
@@ -657,7 +667,16 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
       admitWorkspaceSelection,
       hasLiveRun: vi.fn(() => true),
     } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
-  });
+  };
+  await rebuild(
+    slot === 0
+      ? selected
+      : {
+          store,
+          workbenchSelection: (named): UiHandlerDeps | undefined =>
+            named === slot ? installWorkspaceWriteGuards({ ...deps, ...selected }) : undefined,
+        },
+  );
   return {
     selectLocal,
     getActive,
@@ -1124,18 +1143,200 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
     rmSync(plainFolder, { recursive: true, force: true });
   });
 
-  function postFolder(body: unknown = { root: plainFolder, requestedBy: "u" }): Promise<Response> {
-    return browser.fetch(`${baseUrl()}/api/task-workspaces/folder`, {
+  interface FolderRequestOptions {
+    readonly slot?: number;
+    readonly cookie?: string;
+    readonly signal?: AbortSignal;
+  }
+
+  function folderPost(
+    suffix: string,
+    body: unknown,
+    options: FolderRequestOptions = {},
+  ): Promise<Response> {
+    const headers = new Headers(csrfHeaders());
+    if (options.slot !== undefined) headers.set(WORKBENCH_SLOT_HEADER, String(options.slot));
+    if (options.cookie !== undefined) headers.set("Cookie", options.cookie);
+    return browser.fetch(`${baseUrl()}/api/task-workspaces/folder${suffix}`, {
       method: "POST",
-      headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": "folder-route-regression" },
+      headers,
       body: JSON.stringify(body),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   }
 
-  async function folderRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<LocalRouteFixture> {
-    const fixture = await localRouteFixture(hasLiveRun);
+  const intent = (): FolderWorkspaceSelectionIntent => ({ root: plainFolder, requestedBy: "u" });
+
+  async function issuedFolderToken(options: FolderRequestOptions = {}): Promise<string> {
+    const response = await folderPost("/attempt", intent(), options);
+    expect(response.status).toBe(201);
+    const { attemptToken } = (await response.json()) as { attemptToken: string };
+    return attemptToken;
+  }
+
+  async function postFolder(
+    body: Partial<FolderWorkspaceSelectionIntent> = intent(),
+  ): Promise<Response> {
+    const response = await folderPost("/attempt", body);
+    if (response.status !== 201) return response;
+    const { attemptToken } = (await response.json()) as { attemptToken: string };
+    return folderPost("", { ...body, attemptToken });
+  }
+
+  async function folderRouteFixture(
+    hasLiveRun = vi.fn(() => false),
+    slot = 0,
+  ): Promise<LocalRouteFixture> {
+    const fixture = await localRouteFixture(hasLiveRun, slot);
     deps.store.createProject(plainFolder, "plain folder");
     return fixture;
+  }
+
+  type AdmissionSignal = ReturnType<typeof deferred<undefined>>;
+
+  function holdFolderAdmission(
+    fixture: LocalRouteFixture,
+    beforeUndo: boolean,
+  ): {
+    readonly entered: AdmissionSignal;
+    readonly gate: AdmissionSignal;
+    readonly released: AdmissionSignal;
+  } {
+    const entered = deferred<undefined>();
+    const gate = deferred<undefined>();
+    const released = deferred<undefined>();
+    fixture.setUndoWindowOpen(true);
+    fixture.admitWorkspaceSelection.mockImplementationOnce(async (_correlationId, readmit) => {
+      entered.resolve(undefined);
+      let reserved = false;
+      try {
+        if (beforeUndo) await gate.promise;
+        readmit?.();
+        fixture.setUndoWindowOpen(false);
+        if (!beforeUndo) await gate.promise;
+        reserved = true;
+        return (): void => {
+          released.resolve(undefined);
+        };
+      } finally {
+        if (!reserved) released.resolve(undefined);
+      }
+    });
+    return { entered, gate, released };
+  }
+
+  it.each([
+    { slot: 0, beforeUndo: true },
+    { slot: 0, beforeUndo: false },
+    { slot: 3, beforeUndo: true },
+    { slot: 3, beforeUndo: false },
+  ])(
+    "fences a lost folder response in slot $slot (queued before Undo: $beforeUndo)",
+    async ({ slot, beforeUndo }) => {
+      const fixture = await folderRouteFixture(undefined, slot);
+      const attemptToken = await issuedFolderToken({ slot });
+      const admission = holdFolderAdmission(fixture, beforeUndo);
+      const abort = new AbortController();
+      const write = folderPost("", { ...intent(), attemptToken }, { slot, signal: abort.signal });
+      const outcome = expect(write).rejects.toMatchObject({ name: "AbortError" });
+      const cookie = browser.mintCookie();
+      const relocated = { slot, cookie };
+      const close = (): Promise<Response> => folderPost("/reconcile", { attemptToken }, relocated);
+      try {
+        await admission.entered.promise;
+        abort.abort();
+        await outcome;
+        const expiredAt = performance.now() + 24 * 60 * 60 * 1_000;
+        const clock = vi.spyOn(performance, "now").mockReturnValue(expiredAt);
+        try {
+          const pending = await close();
+          expect(pending.status).toBe(202);
+          expect(await pending.json()).toEqual({ settled: false });
+        } finally {
+          clock.mockRestore();
+        }
+        expect((await folderPost("", { ...intent(), attemptToken }, { slot })).status).toBe(404);
+        expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+        expect(fixture.pointer.get()).toBeUndefined();
+      } finally {
+        admission.gate.resolve(undefined);
+      }
+      await admission.released.promise;
+      // The acknowledge can be lost. Reconciliation remains idempotent on the same identifier.
+      expect((await close()).status).toBe(200);
+      const retry = await close();
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual({ settled: true });
+      const actual = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+        headers: { Cookie: cookie, [WORKBENCH_SLOT_HEADER]: String(slot) },
+      });
+      expect(await actual.json()).toEqual({ active: null });
+      expect(fixture.undoWindowOpen()).toBe(beforeUndo);
+      expect(fixture.pointer.get()).toBeUndefined();
+    },
+  );
+
+  it("never admits a missing or retired token and does not close an unrelated attempt", async () => {
+    const fixture = await folderRouteFixture();
+    const live = await issuedFolderToken();
+    const retired = await issuedFolderToken();
+    const close = await folderPost("/reconcile", { attemptToken: retired });
+    expect(close.status).toBe(200);
+    expect(await close.json()).toEqual({ settled: true });
+    expect((await folderPost("", intent())).status).toBe(404);
+    expect((await folderPost("", { ...intent(), attemptToken: retired })).status).toBe(404);
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    expect((await folderPost("", { ...intent(), attemptToken: live })).status).toBe(200);
+    expect((await folderPost("", { ...intent(), attemptToken: live })).status).toBe(404);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+  });
+
+  it("does not apply an attempt from another session or expose it at another slot", async () => {
+    const fixture = await folderRouteFixture(undefined, 3);
+    const attemptToken = await issuedFolderToken({ slot: 3 });
+    const cookie = browser.mintCookie();
+    expect((await folderPost("", { ...intent(), attemptToken }, { slot: 3, cookie })).status).toBe(
+      404,
+    );
+    const otherSlot = await folderPost("/reconcile", { attemptToken }, { slot: 0, cookie });
+    expect(otherSlot.status).toBe(404);
+    expect(await otherSlot.json()).toMatchObject({
+      error: { code: "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE" },
+    });
+    expect((await folderPost("", { ...intent(), attemptToken }, { slot: 3 })).status).toBe(200);
+    expect(fixture.pointer.get()?.workspaceId).toMatch(/^folder:/u);
+  });
+
+  it("refuses an expired issuance without admitting a write", async () => {
+    const fixture = await folderRouteFixture();
+    const attemptToken = await issuedFolderToken();
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockReturnValue(performance.now() + 24 * 60 * 60 * 1_000);
+    try {
+      expect((await folderPost("", { ...intent(), attemptToken })).status).toBe(404);
+      expect((await folderPost("/reconcile", { attemptToken })).status).toBe(404);
+      expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("rejects a receipt issued by a replaced installation channel", async () => {
+    const fixture = await folderRouteFixture();
+    const attemptToken = await issuedFolderToken();
+    const replacement = createPairedBrowserFixture();
+    await rebuild({ ...deps, codingAppSessionChannel: replacement.channel });
+    const options = { cookie: replacement.cookie };
+    expect((await folderPost("", { ...intent(), attemptToken }, options)).status).toBe(404);
+    expect((await folderPost("/reconcile", { attemptToken }, options)).status).toBe(404);
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    expect((await postFolderWithReplacement(options)).status).toBe(200);
+  });
+
+  async function postFolderWithReplacement(options: FolderRequestOptions): Promise<Response> {
+    const attemptToken = await issuedFolderToken(options);
+    return folderPost("", { ...intent(), attemptToken }, options);
   }
 
   it("binds a registered ordinary folder without a base branch and returns its folder binding", async () => {

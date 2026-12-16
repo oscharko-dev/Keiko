@@ -27,6 +27,18 @@ import {
 } from "./activity-log.js";
 import { isRegisteredLocalRoot } from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
+import {
+  FOLDER_SELECTION_ATTEMPT_UNAVAILABLE,
+  type FolderWorkspaceSelectionAttempt,
+  type FolderWorkspaceSelectionIntent,
+  type FolderWorkspaceSelectionSettlement,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import {
+  claimFolderSelectionAttempt,
+  issueFolderSelectionAttempt,
+  reconcileFolderSelectionAttempt,
+  type FolderSelectionScope,
+} from "./folder-selection-attempts.js";
 import { assertSafeFieldValue } from "./field-safety.js";
 import { IssueProvisioningError, issueProvisioningBase } from "./issueProvisioning.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
@@ -536,11 +548,12 @@ async function admitWorkspaceSelection(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
   checkoutRelease?: () => void,
+  readmit?: () => void,
 ): Promise<() => void> {
   const orchestrator = deps.codingRuntimeOrchestrator;
   if (orchestrator === undefined) return checkoutRelease ?? noReservation;
   try {
-    const release = await orchestrator.admitWorkspaceSelection(correlationId);
+    const release = await orchestrator.admitWorkspaceSelection(correlationId, readmit);
     if (release === undefined)
       throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
     return (): void => {
@@ -675,6 +688,12 @@ function activeForRepeatCheck(
   }
 }
 
+interface InPlaceSelectionRequest {
+  readonly body: Record<string, unknown>;
+  readonly withBranch: boolean;
+  readonly readmit?: (() => void) | undefined;
+}
+
 // Reads an in-place selection (Local checkout, folder) and admits it against the coding runtime.
 // Body parsing and root resolution yield to other requests, so the run check repeats immediately
 // before the caller's synchronous mutation: a run started meanwhile cannot lose its bound workspace.
@@ -682,12 +701,12 @@ async function readInPlaceSelection(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   guard: WorkspaceLifecycleService,
-  withBranch: boolean,
+  { body, withBranch, readmit }: InPlaceSelectionRequest,
 ): Promise<InPlaceSelection> {
-  const body = await readJsonObject(ctx.req);
   const root = requireSafeField(body.root, "root");
   const requestedBy = requireSafeField(body.requestedBy, "requestedBy");
   const resolved = await resolveRoot(deps.store, root, deps.redactor, ctx.correlationId);
+  readmit?.();
   const branch = withBranch ? requireSafeField(body.branch, "branch") : undefined;
   const current = alreadyActiveSelection(
     activeForRepeatCheck(guard, ctx.correlationId),
@@ -706,7 +725,7 @@ async function readInPlaceSelection(
           { root: resolved.realRoot, branch },
           ctx.correlationId,
         );
-  const release = await admitWorkspaceSelection(deps, ctx.correlationId, checkoutRelease);
+  const release = await admitWorkspaceSelection(deps, ctx.correlationId, checkoutRelease, readmit);
   return { body, realRoot: resolved.realRoot, requestedBy, release, checkoutRelease };
 }
 
@@ -728,7 +747,10 @@ export async function handleSelectLocalCheckout(
       correlationId: ctx.correlationId,
     },
     async () => {
-      const selection = await readInPlaceSelection(ctx, deps, guard, true);
+      const selection = await readInPlaceSelection(ctx, deps, guard, {
+        body: await readJsonObject(ctx.req),
+        withBranch: true,
+      });
       try {
         if (selection.current !== undefined)
           return { status: 200, body: redacted(deps, { active: selection.current }) };
@@ -771,6 +793,107 @@ function selectLocalCheckout(
   }
 }
 
+function folderSelectionScope(ctx: RouteContext, deps: UiHandlerDeps): FolderSelectionScope {
+  const installation = deps.codingAppSessionChannel;
+  const slot = ctx.workbenchSlot;
+  const session = resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false });
+  if (installation === undefined || slot === undefined || session === undefined)
+    throw folderAttemptUnavailable();
+  return { installation, sessionId: session.sessionId, slot };
+}
+
+function folderAttemptUnavailable(): TaskWorkspaceError {
+  return new TaskWorkspaceError(
+    FOLDER_SELECTION_ATTEMPT_UNAVAILABLE,
+    "This folder selection is no longer available.",
+  );
+}
+
+function folderSelectionIntent(body: Record<string, unknown>): FolderWorkspaceSelectionIntent {
+  return {
+    root: requireSafeField(body.root, "root"),
+    requestedBy: requireSafeField(body.requestedBy, "requestedBy"),
+  };
+}
+
+export function handleIssueFolderSelectionAttempt(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  return runHandler(deps, async () => {
+    folderSelectionScope(ctx, deps);
+    const guard = requireLifecycle(deps);
+    if (isRouteResult(guard)) return guard;
+    if (guard.selectFolder === undefined) return unavailable();
+    const intent = folderSelectionIntent(await readJsonObject(ctx.req));
+    const attemptToken = issueFolderSelectionAttempt(folderSelectionScope(ctx, deps), intent);
+    if (attemptToken === undefined) {
+      return {
+        status: 503,
+        body: errorBody("FOLDER_SELECTION_ATTEMPTS_BUSY", "Folder selection is busy. Try again."),
+      };
+    }
+    const body: FolderWorkspaceSelectionAttempt = { attemptToken };
+    return { status: 201, body, headers: { "cache-control": "no-store" } };
+  });
+}
+
+export function handleReconcileFolderSelectionAttempt(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  return runHandler(deps, async () => {
+    folderSelectionScope(ctx, deps);
+    const { attemptToken } = await readJsonObject(ctx.req);
+    const result = reconcileFolderSelectionAttempt(folderSelectionScope(ctx, deps), attemptToken);
+    if (result === "unavailable") throw folderAttemptUnavailable();
+    const body: FolderWorkspaceSelectionSettlement = { settled: result === "settled" };
+    return { status: body.settled ? 200 : 202, body };
+  });
+}
+
+async function applyClaimedFolderSelection(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  guard: WorkspaceLifecycleService,
+  selectFolder: NonNullable<WorkspaceLifecycleService["selectFolder"]>,
+): Promise<RouteResult> {
+  folderSelectionScope(ctx, deps);
+  const body = await readJsonObject(ctx.req);
+  const scope = folderSelectionScope(ctx, deps);
+  const claim = claimFolderSelectionAttempt(scope, body.attemptToken, folderSelectionIntent(body));
+  if (claim === undefined) throw folderAttemptUnavailable();
+  const readmit = (): void => {
+    if (!claim.isCurrent() || ctx.res.destroyed) throw folderAttemptUnavailable();
+    const current = folderSelectionScope(ctx, deps);
+    if (current.installation !== scope.installation || current.sessionId !== scope.sessionId)
+      throw folderAttemptUnavailable();
+  };
+  try {
+    readmit();
+    const selection = await readInPlaceSelection(ctx, deps, guard, {
+      body,
+      withBranch: false,
+      readmit,
+    });
+    try {
+      readmit();
+      const active =
+        selection.current ??
+        selectFolder({
+          root: selection.realRoot,
+          requestedBy: selection.requestedBy,
+          ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
+        });
+      return { status: 200, body: redacted(deps, { active }) };
+    } finally {
+      selection.release();
+    }
+  } finally {
+    claim.finish();
+  }
+}
+
 // The Workbench's folder choice binds a registered ordinary folder that is not a Git repository,
 // in place (owner decision 2026-10-30): no branch, no worktree. Like Local, it ends a settled run's
 // held undo window first and is refused while a run is live.
@@ -789,22 +912,7 @@ export async function handleSelectFolderWorkspace(
       workspaceIdentitySeed: "route-folder-workspace-request",
       correlationId: ctx.correlationId,
     },
-    async () => {
-      const selection = await readInPlaceSelection(ctx, deps, guard, false);
-      try {
-        if (selection.current !== undefined)
-          return { status: 200, body: redacted(deps, { active: selection.current }) };
-        const { realRoot, requestedBy } = selection;
-        const active = selectFolder({
-          root: realRoot,
-          requestedBy,
-          ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
-        });
-        return { status: 200, body: redacted(deps, { active }) };
-      } finally {
-        selection.release();
-      }
-    },
+    () => applyClaimedFolderSelection(ctx, deps, guard, selectFolder),
   );
 }
 

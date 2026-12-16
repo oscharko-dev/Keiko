@@ -243,6 +243,8 @@ import {
   handleSetActiveTaskWorkspace,
   handleSelectLocalCheckout,
   handleSelectFolderWorkspace,
+  handleIssueFolderSelectionAttempt,
+  handleReconcileFolderSelectionAttempt,
 } from "./task-workspace/routes.js";
 import {
   handleContainerCapability,
@@ -484,6 +486,8 @@ export interface RouteContext {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
   readonly params: Readonly<Record<string, string>>;
+  /** The paired browser slot selected by the BFF dispatcher for this route. */
+  readonly workbenchSlot?: number;
   // Parsed request URL (loopback-authority base); handlers read the query without re-parsing.
   readonly url: URL;
   // RB-6: the request-scoped correlation id minted at request entry (server.ts). Handlers that build
@@ -1004,6 +1008,16 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   { method: "POST", pattern: "/api/task-workspaces/active", handler: handleSetActiveTaskWorkspace },
   { method: "POST", pattern: "/api/task-workspaces/local", handler: handleSelectLocalCheckout },
   { method: "POST", pattern: "/api/task-workspaces/folder", handler: handleSelectFolderWorkspace },
+  {
+    method: "POST",
+    pattern: "/api/task-workspaces/folder/attempt",
+    handler: handleIssueFolderSelectionAttempt,
+  },
+  {
+    method: "POST",
+    pattern: "/api/task-workspaces/folder/reconcile",
+    handler: handleReconcileFolderSelectionAttempt,
+  },
   {
     method: "DELETE",
     pattern: "/api/task-workspaces/active",

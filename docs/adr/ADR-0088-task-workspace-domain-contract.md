@@ -116,9 +116,19 @@ workspace may use it), `gitdirIdentity` is the folder's filesystem identity and 
 `folderWorkspaceHead(gitdirIdentity)`. `validateWorkspaceInstance` enforces that shape and rejects the
 reserved spelling on a repository workspace; the store derives the kind from it, so no column is added.
 The identity is the directory's device and inode, so a folder replaced under the same path is a
-different workspace and the bound pointer fails closed. `POST /api/task-workspaces/folder` selects
-it; the server refuses a folder that is a Git repository (a `.git` entry or a readable HEAD) and
-logs the selection on `task-workspace.lifecycle` with `workspaceKind: "folder"`.
+different workspace and the bound pointer fails closed. A paired Workbench first reserves an exact
+folder intent through `POST /api/task-workspaces/folder/attempt`. The server binds the one-use receipt
+to its installation, originating paired session and chosen slot. `POST /api/task-workspaces/folder`
+claims it before admission, checks the claim before closing Undo and before changing the pointer,
+and refuses a folder that is a Git repository (a `.git` entry or a readable HEAD). The selection is
+logged on `task-workspace.lifecycle` with `workspaceKind: "folder"`.
+
+After losing the response, a currently paired session of the same installation can use the exact
+receipt and slot with `POST /api/task-workspaces/folder/reconcile`. This endpoint closes only that
+attempt. A 202 means the claim is still settling, including release of any runtime reservation. A 200
+acknowledges settlement and lets the current owner read the active workspace. Unknown and expired
+receipts cannot authorize a selection. The receipt and workspace contents stay out of reconciliation
+responses and the Activity Log.
 
 The module defines eight entities. All schema-versioned objects carry `schemaVersion:
 TASK_WORKSPACE_SCHEMA_VERSION = "1"`.
