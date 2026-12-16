@@ -1473,6 +1473,7 @@ describe("production coding runtime resolver", () => {
         listCommands: member,
         admitCommand: member,
         listMentions: member,
+        listMcpServers: member,
         mcpAuthorization: {} as never,
         abortTurn: () => Promise.resolve(true),
         turnWaitExpired: () => true,
