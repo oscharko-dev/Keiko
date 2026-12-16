@@ -13,7 +13,6 @@ import type {
   McpRemoteTransport,
   McpServerConnectionView,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { mcpServerSecretReferences } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { deepRedactStrings, redactContent } from "@oscharko-dev/keiko-security";
 import {
@@ -126,14 +125,10 @@ function remoteHeaders(
   server: McpServerDefinition,
   transport: McpRemoteTransport,
   request: Request,
+  correlationId: string,
 ): Headers {
-  const environment = Object.fromEntries(
-    Object.values(transport.headers ?? {}).map((header) => [
-      header.secretEnv,
-      options.settings.secret(header.secretEnv, server),
-    ]),
-  );
-  const credentials = resolveMcpSecretHeaders(transport.headers ?? {}, environment);
+  const secrets = options.settings.connectionSecrets(server, correlationId);
+  const credentials = resolveMcpSecretHeaders(transport.headers ?? {}, Object.fromEntries(secrets));
   if (!credentials.ok) throw new ManagedMcpError("not-admitted");
   const headers = new Headers(request.headers);
   for (const [name, value] of Object.entries(credentials.headers)) headers.set(name, value);
@@ -240,7 +235,7 @@ async function authorizedHeaders(
 ): Promise<Headers> {
   const transport = server.transport;
   if (transport.kind !== "remote") throw new ManagedMcpError("not-admitted");
-  const headers = remoteHeaders(options, server, transport, request);
+  const headers = remoteHeaders(options, server, transport, request, correlationId);
   if (transport.oauth !== undefined) {
     if (options.authorization === undefined) throw new ManagedMcpError("not-admitted");
     const token = await options.authorization.token(server, correlationId);
@@ -283,8 +278,9 @@ async function localTransport(
   if (server.transport.kind !== "local") throw new ManagedMcpError("not-admitted");
   assertMcpConnectionOpen(signal);
   const environment = { ...server.transport.environment };
+  const secrets = options.settings.connectionSecrets(server, correlationId);
   for (const [name, reference] of Object.entries(server.transport.secretEnvironment ?? {})) {
-    const value = options.settings.secret(reference.secretEnv, server);
+    const value = secrets.get(reference.secretEnv);
     if (value === undefined) throw new ManagedMcpError("not-admitted");
     environment[name] = `${reference.prefix ?? ""}${value}`;
   }
@@ -386,11 +382,10 @@ function guardedConnection(
   signal: AbortSignal,
   connection: ExternalMcpConnection,
   health: ConnectionHealth,
+  correlationId: string,
 ): ExternalMcpConnection {
-  const secrets = mcpServerSecretReferences(server)
-    .map((reference) => options.settings.secret(reference, server))
-    .filter((value): value is string => value !== undefined)
-    .concat(oauthCredentials(options, server));
+  const values = options.settings.connectionSecrets(server, correlationId);
+  const secrets = [...values.values(), ...oauthCredentials(options, server)];
   admitMetadata(connection, secrets);
   // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
   const floor = (known: Iterable<string>): string[] => [
@@ -545,7 +540,7 @@ async function openConnection(
   try {
     currentGeneration(options, server, correlationId);
     if (signal.aborted || client.signal.aborted) throw new ManagedMcpError("closed");
-    return guardedConnection(options, server, signal, client, health);
+    return guardedConnection(options, server, signal, client, health, correlationId);
   } catch (error) {
     // The failed handoff never installs an entry that can close this connection later.
     void client.close().catch(() => undefined);
@@ -679,6 +674,22 @@ function watchEntry(
     if (!entry.signal.aborted) policy.failed(name);
   });
 }
+function assertRelayCallerActive(signal: AbortSignal): void {
+  if (signal.aborted) throw new ManagedMcpError("aborted");
+}
+
+async function waitForRelayConnection(
+  pending: Promise<ExternalMcpConnection>,
+  signal: AbortSignal,
+): Promise<ExternalMcpConnection> {
+  try {
+    return await raceAbort(pending, signal);
+  } catch (error) {
+    assertRelayCallerActive(signal);
+    throw error;
+  }
+}
+
 export function createConfiguredMcpConnections(options: Options): ConfiguredMcpConnections {
   const lifetime = new AbortController();
   const connections = new Map<string, ConnectionEntry>();
@@ -692,9 +703,11 @@ export function createConfiguredMcpConnections(options: Options): ConfiguredMcpC
       connectedToolsOf(options, connections, name, correlationId),
     generation: (server, correlationId) => currentGeneration(options, server, correlationId),
     serve: async (name, request, context, checkCatalog): Promise<Response> => {
+      assertRelayCallerActive(context.signal);
       const pending = manager.connect(name, context.correlationId);
       const entry = connections.get(name);
-      const connection = await pending;
+      const connection = await waitForRelayConnection(pending, context.signal);
+      assertRelayCallerActive(context.signal);
       const server = currentServer(options, name, context.correlationId);
       return endpointFor(entry, connection, server, checkCatalog).fetch(request, context);
     },

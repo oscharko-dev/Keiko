@@ -424,7 +424,11 @@ refuses any remaining bearer query URL before network dispatch.
 
 The configured connection owner shares one client per current server definition. Registry
 commits synchronously abort the old generation when its server changes, is disabled or is
-removed; calls recheck the durable registry before dispatch and before releasing results.
+removed; calls recheck the durable registry before dispatch and before releasing results. The connection owner resolves
+the server and its generation from one fresh verified registry read. It resolves all credential
+references for a transport decision from another fresh read. Only an uninterrupted decision
+shares that proof. A canceled relay caller leaves the shared connection attempt available to
+other callers.
 Application shutdown closes these clients. The Settings connection check performs discovery
 only, persists a validated tool map with revision comparison and treats unknown tool risk as
 write; descriptive remote annotations do not confer authority. Consumers still require their

@@ -112,6 +112,10 @@ export interface McpSettingsStore {
     correlationId: string,
   ) => { readonly ok: boolean; readonly snapshot: McpSettingsSnapshot };
   readonly secret: (reference: string, server: McpServerDefinition) => string | undefined;
+  readonly connectionSecrets: (
+    server: McpServerDefinition,
+    correlationId: string,
+  ) => ReadonlyMap<string, string>;
 }
 
 function snapshot(
@@ -482,18 +486,35 @@ class SettingsStore implements McpSettingsStore {
     }
     return generation.controller.signal;
   }
-  readonly secret = (reference: string, server: McpServerDefinition): string | undefined => {
-    const current = this.read(UNKNOWN_CORRELATION_ID).servers.find(
-      (entry) => entry.name === server.name,
-    );
+  readonly secret = (reference: string, server: McpServerDefinition): string | undefined =>
+    this.secretValues(this.read(UNKNOWN_CORRELATION_ID), server, [reference]).get(reference);
+
+  readonly connectionSecrets: McpSettingsStore["connectionSecrets"] = (server, correlationId) => {
+    const references = mcpServerSecretReferences(server);
+    if (references.length === 0) return new Map<string, string>();
+    return this.secretValues(this.read(correlationId), server, references);
+  };
+
+  private secretValues(
+    state: McpSettingsSnapshot,
+    server: McpServerDefinition,
+    references: readonly string[],
+  ): ReadonlyMap<string, string> {
+    const values = new Map<string, string>();
+    const current = state.servers.find((entry) => entry.name === server.name);
     if (
       current?.enabled !== true ||
-      !mcpServerSecretReferences(current).includes(reference) ||
       JSON.stringify(current.transport) !== JSON.stringify(server.transport)
     )
-      return undefined;
-    return this.#secrets.get(reference, current);
-  };
+      return values;
+    const allowed = mcpServerSecretReferences(current);
+    for (const reference of references) {
+      if (!allowed.includes(reference)) continue;
+      const value = this.#secrets.get(reference, current);
+      if (value !== undefined) values.set(reference, value);
+    }
+    return values;
+  }
   readonly update = (
     update: McpSettingsUpdate,
     correlationId: string,

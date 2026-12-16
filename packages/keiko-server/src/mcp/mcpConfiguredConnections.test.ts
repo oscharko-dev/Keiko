@@ -4,6 +4,7 @@ import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   parseMcpServerRegistry,
@@ -226,6 +227,104 @@ it("resolves the selected server and its current generation from one Settings re
   const replacement = await manager.connect(server.name, "re-enabled");
   expect(replacement).not.toBe(admitted);
   expect(replacement.signal.aborted).toBe(false);
+});
+
+it("resolves all remote header credentials in one verified Settings decision", async () => {
+  const url = "https://synthetic.example.test/mcp";
+  const f = fixture(
+    {
+      kind: "remote",
+      url,
+      headers: {
+        "x-fixture-first": { secretEnv: "KEIKO_MCP_SECRET_FIRST" },
+        "x-fixture-second": { secretEnv: "KEIKO_MCP_SECRET_SECOND" },
+      },
+    },
+    {
+      KEIKO_MCP_SECRET_FIRST: { server: "notes", value: "synthetic-first-secret-value" },
+      KEIKO_MCP_SECRET_SECOND: { server: "notes", value: "synthetic-second-secret-value" },
+    },
+  );
+  const fetch = vi.fn((_url: string, init: GatewayFetchOptions) => {
+    const headers = new Headers(init.headers);
+    expect(headers.get("x-fixture-first")).toBe("synthetic-first-secret-value");
+    expect(headers.get("x-fixture-second")).toBe("synthetic-second-secret-value");
+    return Promise.resolve(new Response(null, { status: 204 }));
+  });
+  let captured: ExternalMcpClientOptions["transport"] | undefined;
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    fetch,
+    connect: (options) => {
+      captured = options.transport;
+      return Promise.resolve({
+        tools,
+        signal: options.signal,
+        call: () => Promise.resolve({ content: [] }),
+        close: () => Promise.resolve(),
+      });
+    },
+  });
+  managers.push(manager);
+  await manager.connect(f.server.name, "initial-attach");
+  if (captured?.kind !== "remote") throw new Error("Expected a remote transport.");
+  const read = vi.spyOn(f.store, "read");
+  try {
+    await captured.fetch(url, { method: "POST", body: "{}" }, context());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // The wrapping transport rechecks across its awaits and resolves both credentials together.
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("ends a canceled relay wait while the shared attachment continues", async () => {
+  const f = fixture();
+  const opening = deferred<AbortSignal>();
+  const release = deferred<undefined>();
+  const connect = vi.fn(async (options: ExternalMcpClientOptions) => {
+    opening.resolve(options.signal);
+    await release.promise;
+    return {
+      tools,
+      signal: options.signal,
+      call: (): Promise<{ content: [] }> => Promise.resolve({ content: [] }),
+      close: (): Promise<void> => Promise.resolve(),
+    };
+  });
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect,
+  });
+  managers.push(manager);
+  const controller = new AbortController();
+  const settled = vi.fn<(error: unknown) => void>();
+  const pending = manager
+    .serve(f.server.name, probeRequest(), { ...context(), signal: controller.signal })
+    .catch(settled);
+  const connectionSignal = await opening.promise;
+  const other = manager.connect(f.server.name, "other-consumer");
+  try {
+    controller.abort();
+    await yieldToEventLoop();
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(settled.mock.calls[0]?.[0]).toMatchObject({ reason: "aborted" });
+    expect(connectionSignal.aborted).toBe(false);
+    expect(connect).toHaveBeenCalledTimes(1);
+  } finally {
+    release.resolve(undefined);
+  }
+  await pending;
+  const connection = await other;
+  expect(connection.signal.aborted).toBe(false);
+  expect(manager.inspect("current")[0]?.state).toBe("connected");
 });
 
 describe("admitting a configured local stdio owner", () => {
