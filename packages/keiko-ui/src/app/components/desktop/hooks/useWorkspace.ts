@@ -102,6 +102,7 @@ import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wi
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
+import { useBeforeDraftUnload } from "./useChatDraft";
 import {
   WorkspaceStorageScopeContext,
   announceWorkspaceStorageChanged,
@@ -2694,6 +2695,18 @@ function useWorkspaceWindowState(): {
   const committedWinsRef = useRef<AppWindow[] | null>(null);
   const winsRef = useRef<AppWindow[]>([]);
   const winsReadyRef = useRef(false);
+  // A fresh claim lives in the local layout while the Workbench host and its paired draft load.
+  // The committed claim or exact dismissal clears this transient reference.
+  const hasPendingHandoff = useCallback(
+    (): boolean =>
+      winsRef.current.some(
+        (win) =>
+          windowCloseReviewKey(win) !== undefined &&
+          chatHandoffReferenceOf(win.cfg["taskSeedPendingReference"]) !== undefined,
+      ),
+    [],
+  );
+  useBeforeDraftUnload(hasPendingHandoff);
   const setBoundedWins = useCallback<Dispatch<SetStateAction<AppWindow[] | null>>>((update) => {
     const current = committedWinsRef.current;
     const next = typeof update === "function" ? update(current) : update;

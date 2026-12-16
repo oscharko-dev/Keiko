@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { useRef } from "react";
+import { useCallback, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -815,6 +815,89 @@ function renderWorkbenchClose(
   return { ...result, other, updateCfg, setDraft };
 }
 
+function browserWouldWarnOnUnload(): boolean {
+  const unload = new Event("beforeunload", { cancelable: true });
+  return !window.dispatchEvent(unload);
+}
+
+interface LiveHandoffWorkspace {
+  readonly result: { readonly current: ReturnType<typeof useWorkspace> };
+}
+
+function openLiveHandoff({ result }: LiveHandoffWorkspace): void {
+  act(() => {
+    expect(
+      result.current.api.add(
+        "coding",
+        codingTaskHandoffCfg("Selected reply", HANDOFF_SOURCE.id, REFERENCE),
+      ),
+    ).toBe("coding-slot-1");
+  });
+}
+
+function liveHandoffWorkspaceHost(): HTMLDivElement {
+  const layout = { ...realHandoffWindow("Selected reply"), ...allocatedCodingWindow(0, {}) };
+  window.localStorage.setItem("keiko.workspace.v4", JSON.stringify([layout]));
+  const host = document.createElement("div");
+  document.body.append(host);
+  return host;
+}
+
+async function renderLiveHandoffWorkspace(): Promise<LiveHandoffWorkspace> {
+  const host = liveHandoffWorkspaceHost();
+  const view = renderHook(
+    () => {
+      const workspace = useWorkspace(useRef(host), { parallelSessionLimit: 3 });
+      const windowId = "coding-slot-1";
+      const cfg = workspace.winsById.get(windowId)?.cfg;
+      const updateCfg = useCallback(
+        (patch: AppWindow["cfg"]): void =>
+          workspace.api.update(windowId, { cfg: { ...cfg, ...patch } }),
+        [cfg, workspace.api],
+      );
+      useWindowTaskSeed(cfg ?? {}, { windowId, updateCfg });
+      return workspace;
+    },
+    { container: host },
+  );
+  await waitFor(() => expect(view.result.current.winsById.has("coding")).toBe(true));
+  openLiveHandoff(view);
+  return view;
+}
+
+async function renderUnconfirmedHandoff(): Promise<{
+  readonly view: LiveHandoffWorkspace;
+  readonly releaseRead: () => void;
+  readonly acknowledgeClaim: () => void;
+}> {
+  let finishRead: ((draft: ChatDraft) => void) | undefined;
+  let acknowledgeClaim: (() => void) | undefined;
+  let saved: ChatDraft = { text: "", revision: 0 };
+  custody.read.mockImplementation(() => Promise.resolve(saved));
+  custody.read.mockImplementationOnce(
+    () =>
+      new Promise<ChatDraft>((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  custody.write.mockImplementation(
+    () =>
+      new Promise<ChatDraft>((resolve) => {
+        acknowledgeClaim = (): void => {
+          saved = { text: handoffBinding(), revision: 1, handoffSource: HANDOFF_SOURCE };
+          resolve(saved);
+        };
+      }),
+  );
+  const view = await renderLiveHandoffWorkspace();
+  await waitFor(() => expect(custody.read).toHaveBeenCalledOnce());
+  return {
+    view,
+    releaseRead: (): void => finishRead?.(saved),
+    acknowledgeClaim: (): void => acknowledgeClaim?.(),
+  };
+}
+
 describe("explicit workspace close of a pending Workbench handoff", () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -826,6 +909,48 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
   afterEach(() => {
     window.localStorage.clear();
     Object.defineProperty(navigator, "webdriver", { configurable: true, value: false });
+  });
+
+  it("warns before navigation while the new Workbench host has yet to mount", async () => {
+    const host = liveHandoffWorkspaceHost();
+    const view = renderHook(() => useWorkspace(useRef(host), { parallelSessionLimit: 3 }), {
+      container: host,
+    });
+    await waitFor(() => expect(view.result.current.winsById.has("coding")).toBe(true));
+    expect(browserWouldWarnOnUnload()).toBe(false);
+    openLiveHandoff(view);
+    expect(custody.read).not.toHaveBeenCalled();
+    expect(browserWouldWarnOnUnload()).toBe(true);
+  });
+
+  it("guards a live handoff until the exact private claim is read back", async () => {
+    const { view, releaseRead, acknowledgeClaim } = await renderUnconfirmedHandoff();
+    const live = view.result.current.winsById.get("coding-slot-1");
+    if (live === undefined) throw new Error("Expected the live Workbench handoff slot");
+    expect(persistedHandoffWindow(live).cfg).toEqual({ workbenchSlot: 1 });
+    expect(custody.write).not.toHaveBeenCalled();
+    expect(browserWouldWarnOnUnload()).toBe(true);
+    await act(async () => releaseRead());
+    await waitFor(() => expect(custody.write).toHaveBeenCalledOnce());
+    expect(browserWouldWarnOnUnload()).toBe(true);
+    await act(async () => acknowledgeClaim());
+    await waitFor(() =>
+      expect(view.result.current.winsById.get(live.id)?.cfg["taskSeedReference"]).toBe(
+        JSON.stringify(HANDOFF_SOURCE),
+      ),
+    );
+    expect(browserWouldWarnOnUnload()).toBe(false);
+  });
+
+  it("allows navigation once the exact live handoff has been dismissed", async () => {
+    custody.read.mockResolvedValue({ text: `handoff-settled:${handoffBinding()}`, revision: 2 });
+    const view = await renderLiveHandoffWorkspace();
+    await waitFor(() =>
+      expect(view.result.current.winsById.get("coding-slot-1")?.cfg["taskSeedId"]).toBeUndefined(),
+    );
+    expect(custody.read).toHaveBeenCalledOnce();
+    expect(browserWouldWarnOnUnload()).toBe(false);
+    expect(custody.write).not.toHaveBeenCalled();
   });
 
   it("keeps a recovered handoff on Close until its exact private owner can dismiss it", async () => {

@@ -616,11 +616,12 @@
           draft, or dismiss the handoff. The handoff is saved in the layout only after the paired
           draft store confirms the exact slot and Chat response. A pending review returns to the
           same Workbench after reload, including its saved edited excerpt. Closing the Workbench
-          dismisses its pending review once the private draft store confirms the dismissal. When the
-          Chat answer cannot be read, the Workbench offers retry or dismissal. When a handoff waits
-          for the Workbench's run status, Retry status check rereads that Workbench only. Bringing
-          the card to the front also checks again. Adding keeps the task in the composer for
-          separate review and sending.
+          first checks whether the slot has a private review and keeps the Workbench open until any
+          pending review is dismissed. The browser asks before leaving while a new handoff awaits
+          confirmation from the private draft store. When the Chat answer cannot be read, the
+          Workbench offers retry or dismissal. When a handoff waits for the Workbench's run status,
+          Retry status check rereads that Workbench only. Bringing the card to the front also checks
+          again. Adding keeps the task in the composer for separate review and sending.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A changed context is said the same calm way. When a follow-up cannot continue its task's
