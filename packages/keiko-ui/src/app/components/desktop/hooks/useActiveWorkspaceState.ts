@@ -143,7 +143,7 @@ function reducer(state: State, action: Action): State {
 // each is a typed error whose message is only a non-localized safety net: `messageFor` maps the
 // class to the operator's locale, so no surface renders the fallback text verbatim.
 class TaskWorkspaceProvisionError extends Error {
-  public constructor() {
+  public constructor(readonly neverDispatched = false) {
     super("The task workspace could not be verified and activated.");
     this.name = "TaskWorkspaceProvisionError";
   }
@@ -226,6 +226,7 @@ function provenRefusal(error: unknown): boolean {
   return (
     error instanceof TaskWorkspaceModuleLoadError ||
     error instanceof TaskWorkspaceRepairOperatorRequiredError ||
+    (error instanceof TaskWorkspaceProvisionError && error.neverDispatched) ||
     (error instanceof ApiError && error.status >= 400 && error.status < 500)
   );
 }
@@ -462,13 +463,14 @@ export function useActiveWorkspaceState(
   );
 
   const mutate = useCallback(
-    async (action: () => Promise<unknown>): Promise<boolean> => {
+    async (action: (isCurrent: () => boolean) => Promise<unknown>): Promise<boolean> => {
       if (!ownsScope()) return false;
       const mutationSeq = (scope.mutationSeq += 1);
       const operationSeq = (scope.operationSeq += 1);
       scope.inFlightMutations += 1;
       dispatch({ kind: "mutate-start" });
-      const outcome = await runMutation(action);
+      const isCurrent = (): boolean => ownsScope() && scope.mutationSeq === mutationSeq;
+      const outcome = await runMutation(() => action(isCurrent));
       scope.inFlightMutations -= 1;
       if (!ownsScope()) {
         reconcileSlotAfterRetiredWorkspaceWrite(scope.workbenchSlot, outcome);
@@ -558,16 +560,21 @@ export function useActiveWorkspaceState(
 
   const provision = useCallback(
     (input: { root: string; taskId: string; baseBranch: string }): Promise<boolean> =>
-      mutate(async () => {
+      mutate(async (isCurrent) => {
         // Only the Coding Workbench provisions, so the shell keeps the bind sequence out of its
         // first-load bundle and fetches it at the first provision (#4667).
-        const { bindVerifiedTaskWorkspace } = await loadTaskWorkspaceBinding();
+        const { bindVerifiedTaskWorkspace, VERIFIED_TASK_WORKSPACE_BIND_RETIRED } =
+          await loadTaskWorkspaceBinding();
         const result = await bindVerifiedTaskWorkspace({
           ...input,
           requestedBy: STUDIO_OPERATOR,
           workbenchSlot,
+          isCurrent,
         });
-        if (!result.ok) throw new TaskWorkspaceProvisionError();
+        if (!result.ok)
+          throw new TaskWorkspaceProvisionError(
+            result.code === VERIFIED_TASK_WORKSPACE_BIND_RETIRED && result.stage === "provision",
+          );
       }),
     [mutate, workbenchSlot],
   );

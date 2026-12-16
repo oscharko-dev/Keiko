@@ -28,7 +28,8 @@ vi.mock("@/lib/task-workspace-api", () => ({
   selectLocalCheckout: mocks.selectLocalCheckout,
   selectFolderWorkspace: mocks.selectFolderWorkspace,
 }));
-vi.mock("@/lib/verified-task-workspace-binding", () => ({
+vi.mock("@/lib/verified-task-workspace-binding", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/verified-task-workspace-binding")>()),
   bindVerifiedTaskWorkspace: mocks.bindVerifiedTaskWorkspace,
 }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));

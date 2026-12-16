@@ -16,7 +16,10 @@ import type { ClientCodingWorkbenchActivationTrigger } from "@oscharko-dev/keiko
 import { reportCodingWorkbenchActivationRequested } from "@/lib/coding-workbench-interaction";
 import { ApiError, fetchGitStatus, fetchProjects } from "@/lib/api";
 import { selectFolderWorkspace, selectLocalCheckout } from "@/lib/task-workspace-api";
-import { bindVerifiedTaskWorkspace } from "@/lib/verified-task-workspace-binding";
+import {
+  VERIFIED_TASK_WORKSPACE_BIND_RETIRED,
+  bindVerifiedTaskWorkspace,
+} from "@/lib/verified-task-workspace-binding";
 import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot } from "@/lib/workbench-slot";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
@@ -107,12 +110,15 @@ async function targetBranch(
   return status.branch;
 }
 
+type CheckoutWriteResult = "applied" | "retired-before-write" | "retired-after-write";
+
 async function bindWorktree(
   root: string,
   branch: string,
   correlationId: string,
   workbenchSlot: number | undefined,
-): Promise<void> {
+  isCurrent: () => boolean,
+): Promise<CheckoutWriteResult> {
   const taskId = codingWorkbenchSetupTaskId(branch);
   const input = {
     root,
@@ -121,6 +127,7 @@ async function bindWorktree(
     requestedBy: OPERATOR,
     correlationId,
     workbenchSlot,
+    isCurrent,
   };
   let result = await bindVerifiedTaskWorkspace(input);
   if (!result.ok && result.stage === "provision" && result.code === "BRANCH_CONFLICT") {
@@ -129,7 +136,9 @@ async function bindWorktree(
       taskId: `${taskId.slice(0, 80)}-${secureRandomId("task").slice(0, 8)}`,
     });
   }
-  if (result.ok) return;
+  if (result.ok) return "applied";
+  if (result.code === VERIFIED_TASK_WORKSPACE_BIND_RETIRED)
+    return result.stage === "provision" ? "retired-before-write" : "retired-after-write";
   // The server's own refusal keeps its code: a running or unconfirmed-recovery run is a different
   // cause from a workspace lock another actor holds, and each has its own way out.
   if (result.code === "RUN_ACTIVE")
@@ -475,7 +484,8 @@ async function bindSelectedWorkspace(
   root: string,
   branch: string,
   correlationId: string,
-): Promise<void> {
+  isCurrent: () => boolean,
+): Promise<CheckoutWriteResult> {
   const { workbenchSlot } = input;
   if (input.folderMode) {
     await selectFolderWorkspace({ root, requestedBy: OPERATOR, correlationId, workbenchSlot });
@@ -488,8 +498,9 @@ async function bindSelectedWorkspace(
       workbenchSlot,
     });
   } else {
-    await bindWorktree(root, branch, correlationId, workbenchSlot);
+    return bindWorktree(root, branch, correlationId, workbenchSlot, isCurrent);
   }
+  return "applied";
 }
 
 function ownsBindingAttempt(attempt: BindingAttempt): boolean {
@@ -542,6 +553,19 @@ function reportBindingAttemptFailure(
   };
 }
 
+async function refreshAppliedBinding(
+  attempt: BindingAttempt,
+  result: CheckoutWriteResult,
+): Promise<boolean> {
+  if (result === "retired-before-write") return false;
+  if (result === "retired-after-write" || !ownsBindingAttempt(attempt)) {
+    reconcileSlotAfterRetiredWorkspaceWrite(attempt.owner.scope.workbenchSlot, { ok: true });
+    return false;
+  }
+  if (!(await attempt.input.refresh())) throw new Error("WORKSPACE_REFRESH_UNAVAILABLE");
+  return true;
+}
+
 async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise<void> {
   const { input, latest, owner } = attempt;
   const correlationId = newClientCorrelationId();
@@ -562,14 +586,10 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
       input.selectionIntent === undefined ? attempt.activationTrigger : "window-selection";
     reportCodingWorkbenchActivationRequested(trigger, correlationId);
     phase = "write";
-    await bindSelectedWorkspace(input, root, branch, correlationId);
+    const isCurrent = (): boolean => ownsBindingAttempt(attempt);
+    const result = await bindSelectedWorkspace(input, root, branch, correlationId, isCurrent);
     phase = "refresh";
-    if (!ownsBindingAttempt(attempt)) {
-      reconcileSlotAfterRetiredWorkspaceWrite(owner.scope.workbenchSlot, { ok: true });
-      return;
-    }
-    if (!(await input.refresh())) throw new Error("WORKSPACE_REFRESH_UNAVAILABLE");
-    failure = null;
+    if (await refreshAppliedBinding(attempt, result)) failure = null;
   } catch (error) {
     failure = reportBindingAttemptFailure(attempt, phase, error, correlationId);
   } finally {

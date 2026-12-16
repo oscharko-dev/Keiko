@@ -78,7 +78,10 @@ interface RouterState {
   inventoryUnavailable?: boolean;
 }
 
-function useHeldCheckout(root: string): {
+function useHeldCheckout(
+  root: string,
+  executionLocation: "local" | "worktree" = "local",
+): {
   readonly workspace: ReturnType<typeof useActiveWorkspaceState>;
   readonly location: WorkbenchExecutionLocationState;
 } {
@@ -86,7 +89,7 @@ function useHeldCheckout(root: string): {
   const location = useWorkbenchExecutionLocation({
     root,
     branch: "main",
-    location: "local",
+    location: executionLocation,
     folderMode: false,
     activeInstance: workspace.activeInstance,
     branchLoading: false,
@@ -99,6 +102,45 @@ function useHeldCheckout(root: string): {
     refresh: workspace.refresh,
   });
   return { workspace, location };
+}
+
+type WorktreeBindWrite = "provision" | "verify" | "activate";
+
+function parkedWorkbenchBinding(pauseAt: WorktreeBindWrite): {
+  readonly entered: Promise<void>;
+  readonly resume: () => void;
+  readonly writes: readonly WorktreeBindWrite[];
+} {
+  const entered = deferred<void>();
+  const resume = deferred<void>();
+  const writes: WorktreeBindWrite[] = [];
+  const pending = { active: null, instances: [] };
+  const mutation = async (stage: WorktreeBindWrite, body: unknown): Promise<Response> => {
+    writes.push(stage);
+    if (stage === pauseAt) {
+      entered.resolve(undefined);
+      await resume.promise;
+    }
+    return json(body);
+  };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit): Promise<Response> => {
+    const method = requestMethod(init);
+    if (url === "/api/projects") return Promise.resolve(json({ projects: [] }));
+    if (url === "/api/task-workspaces/active" && method === "DELETE")
+      return Promise.resolve(json({ active: null }));
+    if (method === "POST") {
+      const proposed = instance("worktree-proposed", "/wt/worktree-proposed");
+      if (url === "/api/task-workspaces")
+        return mutation("provision", { instance: proposed, created: true });
+      if (url === "/api/task-workspaces/reconciliation")
+        return mutation("verify", {
+          report: { entries: [{ workspaceId: proposed.workspaceId, status: "healthy" }] },
+        });
+      if (url === "/api/task-workspaces/active") return mutation("activate", {});
+    }
+    return workspaceReadResponse(pending, url, method) ?? Promise.resolve(json({}, 404));
+  });
+  return { entered: entered.promise, resume: (): void => resume.resolve(undefined), writes };
 }
 
 // Content-free reconciliation report for the routed active workspace (F-09b: every active binding
@@ -1359,6 +1401,69 @@ describe("useActiveWorkspaceState", () => {
           "/api/task-workspaces/active",
           "/api/task-workspaces",
         ]);
+      },
+    );
+
+    it.each([
+      { transition: "re-pair", pauseAt: "provision", expected: ["provision"] },
+      { transition: "retarget", pauseAt: "verify", expected: ["provision", "verify"] },
+      {
+        transition: "same owner",
+        pauseAt: "verify",
+        expected: ["provision", "verify", "activate"],
+      },
+    ] as const)(
+      "dispatches only owned managed workspace writes after $transition",
+      async ({ transition, pauseAt, expected }) => {
+        const { entered, resume, writes } = parkedWorkbenchBinding(pauseAt);
+        const { result, rerender } = renderHook((root) => useHeldCheckout(root, "worktree"), {
+          initialProps: "/repo",
+        });
+        act(() => {
+          result.current.location.requestSelection({ kind: "repository", root: "/chosen" });
+          rerender("/chosen");
+        });
+        await entered;
+
+        if (transition === "re-pair") act(() => notifyCodingAppSessionEstablished());
+        if (transition === "retarget") act(() => rerender("/another"));
+        await act(async () => resume());
+        await waitFor(() => expect(result.current.location.pending).toBe(false));
+
+        expect(writes).toEqual(expected);
+        expect(result.current.location.error).toBe(false);
+      },
+    );
+
+    it.each(["re-pair", "newer workspace mutation"] as const)(
+      "stops an active workspace provision before its next write after %s",
+      async (retirement) => {
+        const { entered, resume, writes } = parkedWorkbenchBinding("provision");
+        const { result } = renderHook(() => useActiveWorkspaceState());
+        let outcome!: Promise<boolean>;
+        act(() => {
+          outcome = result.current.provision({
+            root: "/chosen",
+            taskId: "chosen",
+            baseBranch: "main",
+          });
+        });
+        await entered;
+
+        if (retirement === "re-pair") {
+          act(() => notifyCodingAppSessionEstablished());
+        } else {
+          await act(async () => {
+            expect(await result.current.clearActive()).toBe(true);
+          });
+        }
+        await act(async () => {
+          resume();
+          expect(await outcome).toBe(false);
+        });
+
+        expect(writes).toEqual(["provision"]);
+        expect(result.current.error).toBeNull();
       },
     );
 

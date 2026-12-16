@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  VERIFIED_TASK_WORKSPACE_BIND_RETIRED,
   bindVerifiedTaskWorkspace,
   repairAndBindVerifiedTaskWorkspace,
 } from "./verified-task-workspace-binding";
@@ -77,6 +78,35 @@ describe("bindVerifiedTaskWorkspace", () => {
       }),
     );
     expect(api.activate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a retired owner before dispatching provision", async () => {
+    await expect(bindVerifiedTaskWorkspace({ ...INPUT, isCurrent: () => false })).resolves.toEqual({
+      ok: false,
+      stage: "provision",
+      code: VERIFIED_TASK_WORKSPACE_BIND_RETIRED,
+    });
+    expect(api.provision).not.toHaveBeenCalled();
+    expect(api.reconcile).not.toHaveBeenCalled();
+    expect(api.activate).not.toHaveBeenCalled();
+  });
+
+  it("preserves the applied result of an activation that retired while dispatched", async () => {
+    let current = true;
+    api.provision.mockResolvedValue({ instance: { workspaceId: "ws-1" } });
+    api.reconcile.mockResolvedValue({ entries: [{ workspaceId: "ws-1", status: "healthy" }] });
+    api.activate.mockImplementation(async () => {
+      current = false;
+      await Promise.resolve();
+      return {};
+    });
+
+    await expect(
+      bindVerifiedTaskWorkspace({ ...INPUT, isCurrent: () => current }),
+    ).resolves.toEqual({
+      ok: true,
+    });
+    expect(api.activate).toHaveBeenCalledOnce();
   });
 
   it("provisions, verifies, and only then activates the managed workspace", async () => {

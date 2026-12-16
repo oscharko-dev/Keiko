@@ -24,6 +24,7 @@ import {
   stripLeadingAndTrailingDashes,
 } from "./CodingWorkbenchSetup";
 import { CodingWorkbenchWindow } from "./CodingWorkbenchWindow";
+import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 
@@ -796,6 +797,105 @@ describe("CodingWorkbenchSetup", () => {
     expect(document.getElementById("coding-workbench-setup-alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Repair and bind" })).not.toBeInTheDocument();
     expect(repairMock).not.toHaveBeenCalled();
+  });
+
+  it("stops a setup bind before activation when the card changes its repository during verification", async () => {
+    const user = userEvent.setup();
+    const api = workspaceApi();
+    let finishVerify!: (value: ReturnType<typeof reconciliationReport>) => void;
+    successfulBind();
+    reconcileMock.mockImplementationOnce(
+      () =>
+        new Promise<ReturnType<typeof reconciliationReport>>((resolve) => (finishVerify = resolve)),
+    );
+    const view = renderWorkbench(api, liveState(), "/repos/selected");
+    await user.click(await bindable());
+    await waitFor(() => expect(reconcileMock).toHaveBeenCalledOnce());
+
+    view.rerender(
+      <ActiveWorkspaceProvider value={api}>
+        <CodingWorkbenchWindow selectedRoot="/repos/other" />
+      </ActiveWorkspaceProvider>,
+    );
+    await act(async () => finishVerify(reconciliationReport("ws-selected", "healthy")));
+
+    expect(setActiveMock).not.toHaveBeenCalled();
+    expect(document.getElementById("coding-workbench-setup-alert")).not.toBeInTheDocument();
+  });
+
+  it("stops an approved setup repair before verification when the card re-pairs", async () => {
+    const user = userEvent.setup();
+    const api = workspaceApi();
+    let finishRepair!: (value: { applied: boolean; driftMarkers: readonly string[] }) => void;
+    successfulBind();
+    provisionMock.mockRejectedValueOnce(pointerDrift());
+    listMock.mockResolvedValue([
+      refusedWorkspace({ strategy: "reconcile-pointer", operatorActionRequired: false }),
+    ]);
+    repairMock.mockImplementationOnce(
+      () =>
+        new Promise<{ applied: boolean; driftMarkers: readonly string[] }>(
+          (resolve) => (finishRepair = resolve),
+        ),
+    );
+    renderWorkbench(api, liveState(), "/repos/selected");
+    await user.click(await bindable());
+    await user.click(await screen.findByRole("button", { name: "Repair and bind" }));
+    await waitFor(() => expect(repairMock).toHaveBeenCalledOnce());
+
+    act(() => notifyCodingAppSessionChanged());
+    await act(async () => finishRepair({ applied: true, driftMarkers: [] }));
+
+    expect(reconcileMock).not.toHaveBeenCalled();
+    expect(setActiveMock).not.toHaveBeenCalled();
+    expect(document.getElementById("coding-workbench-setup-alert")).not.toBeInTheDocument();
+  });
+
+  it("does not bind an ordinary folder after re-pairing during its selection read", async () => {
+    const user = userEvent.setup();
+    const api = workspaceApi();
+    let finishSelection!: (available: boolean) => void;
+    branchRead.ordinaryFolder = true;
+    folderSelectableMock.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (finishSelection = resolve)),
+    );
+    renderWorkbench(api, liveState(), "/repos/selected");
+    await user.click(await bindable());
+    await waitFor(() => expect(folderSelectableMock).toHaveBeenCalledOnce());
+
+    act(() => notifyCodingAppSessionChanged());
+    await act(async () => finishSelection(true));
+
+    expect(selectFolderMock).not.toHaveBeenCalled();
+    expect(provisionMock).not.toHaveBeenCalled();
+    expect(document.getElementById("coding-workbench-setup-alert")).not.toBeInTheDocument();
+  });
+
+  it("does not publish an already-applied setup activation from a retired card", async () => {
+    const user = userEvent.setup();
+    const api = workspaceApi();
+    const onBoundRepository = vi.fn();
+    let finishActivation!: (active: Record<string, never>) => void;
+    successfulBind();
+    setActiveMock.mockImplementationOnce(
+      () => new Promise<Record<string, never>>((resolve) => (finishActivation = resolve)),
+    );
+    render(
+      <CodingWorkbenchSetup
+        selectedRoot="/repos/selected"
+        refreshWorkspace={api.refresh}
+        onBoundRepository={onBoundRepository}
+        runtimePosture="verified"
+      />,
+    );
+    await user.click(await bindable());
+    await waitFor(() => expect(setActiveMock).toHaveBeenCalledOnce());
+    act(() => notifyCodingAppSessionChanged());
+    await act(async () => finishActivation({}));
+
+    expect(onBoundRepository).not.toHaveBeenCalled();
+    expect(api.refresh).not.toHaveBeenCalled();
+    expect(document.getElementById("coding-workbench-setup-alert")).not.toBeInTheDocument();
   });
 
   // The 2026-09-03 defect: an existing managed workspace the server could not re-verify was

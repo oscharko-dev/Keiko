@@ -25,7 +25,8 @@ import {
 } from "../../hooks/useRepositoryBranchState";
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -37,13 +38,17 @@ import type {
   WorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  VERIFIED_TASK_WORKSPACE_BIND_RETIRED,
   bindVerifiedTaskWorkspace,
   repairAndBindVerifiedTaskWorkspace,
   type VerifiedTaskWorkspaceBindFailure,
   type VerifiedTaskWorkspaceBindInput,
+  type VerifiedTaskWorkspaceBindResult,
   type VerifiedTaskWorkspaceRepairOffer,
 } from "@/lib/verified-task-workspace-binding";
 import { selectFolderWorkspace } from "@/lib/task-workspace-api";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import { reconcileSlotAfterRetiredWorkspaceWrite } from "../../hooks/useActiveWorkspaceState";
 import { TASK_WORKSPACE_MARKER_MESSAGE_KEYS } from "@/lib/task-workspace-marker-labels";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { folderSelectable, repositorySelectable } from "./codingWorkbenchRepositories";
@@ -205,13 +210,14 @@ function failureStatus(failure: VerifiedTaskWorkspaceBindFailure): SetupError {
 // — has COMPLETED by the time this runs, so "The workspace could not be bound. Review the
 // repository path and target branch." is the exact sentence this change exists to stop showing
 // (#3381 review). A rapid folder switch or an overlapping bind is how an operator reaches it.
-async function settleBoundWorkspace(
-  refreshWorkspace: () => Promise<boolean>,
-  root: string,
-  onBoundRepository?: (root: string) => void,
-): Promise<SetupStatus> {
+async function settleBoundWorkspace(input: SetupCheckout): Promise<SetupStatus> {
+  const { refreshWorkspace, root, onBoundRepository, isCurrent, workbenchSlot } = input;
+  if (!isCurrent()) return reconcileRetiredSetupWrite(workbenchSlot);
   try {
-    if (await refreshWorkspace()) {
+    const refreshed = await refreshWorkspace();
+    if (!isCurrent())
+      return refreshed ? { kind: "idle" } : reconcileRetiredSetupWrite(workbenchSlot);
+    if (refreshed) {
       onBoundRepository?.(root);
       return { kind: "idle" };
     }
@@ -221,21 +227,49 @@ async function settleBoundWorkspace(
       `[keiko] coding workbench workspace refresh failed: ${clientErrorSummary(error)}`,
       { correlationId: correlationIdOf(error) },
     );
+    if (!isCurrent()) return reconcileRetiredSetupWrite(workbenchSlot);
   }
   return { kind: "error", reason: "refresh" };
 }
 
-interface BindInput {
+function reconcileRetiredSetupWrite(slot: number | undefined): SetupStatus {
+  reconcileSlotAfterRetiredWorkspaceWrite(slot ?? PRIMARY_WORKBENCH_SLOT, { ok: true });
+  return { kind: "idle" };
+}
+
+interface SetupCheckout {
   readonly root: string;
+  readonly refreshWorkspace: () => Promise<boolean>;
+  readonly onBoundRepository?: ((root: string) => void) | undefined;
+  /** The Workbench this window owns: the bind moves only that slot's active pointer. */
+  readonly workbenchSlot: number | undefined;
+  readonly isCurrent: () => boolean;
+}
+
+function finishSetupBind(
+  result: VerifiedTaskWorkspaceBindResult,
+  input: SetupCheckout,
+): Promise<SetupStatus> {
+  if (result.ok) return settleBoundWorkspace(input);
+  if (result.code === VERIFIED_TASK_WORKSPACE_BIND_RETIRED) {
+    // At verification or activation an earlier request already applied. Refresh the slot's
+    // inventory or binding through its current owner, never this retired setup card.
+    const earlierWriteApplied = result.stage === "verify" || result.stage === "activate";
+    return Promise.resolve(
+      earlierWriteApplied ? reconcileRetiredSetupWrite(input.workbenchSlot) : { kind: "idle" },
+    );
+  }
+  if (result.stage === "activate" && !input.isCurrent())
+    return Promise.resolve(reconcileRetiredSetupWrite(input.workbenchSlot));
+  return Promise.resolve(failureStatus(result));
+}
+
+interface BindInput extends SetupCheckout {
   readonly baseBranch: string;
   // The root is an ordinary folder: bound in place, with no branch (owner decision 2026-10-30).
   readonly folderMode: boolean;
-  readonly refreshWorkspace: () => Promise<boolean>;
-  readonly onBoundRepository?: ((root: string) => void) | undefined;
   readonly onPhase: (phase: SetupPhase) => void;
   readonly collisionSuffix: string;
-  /** The Workbench this window owns: the bind moves only that slot's active pointer. */
-  readonly workbenchSlot: number | undefined;
 }
 
 // Drive provision → reconcile → activate as one operator action. `onPhase` advances the surfaced
@@ -264,8 +298,7 @@ async function executeBind(input: BindInput): Promise<SetupStatus> {
       taskId: `${request.taskId.slice(0, 80)}-${input.collisionSuffix}`,
     });
   }
-  if (!result.ok) return failureStatus(result);
-  return settleBoundWorkspace(input.refreshWorkspace, input.root, input.onBoundRepository);
+  return finishSetupBind(result, input);
 }
 
 // An ordinary folder is bound in place: no provision, no reconcile, no branch. The same bounded
@@ -275,6 +308,7 @@ async function executeFolderBind(input: BindInput): Promise<SetupStatus> {
     if (!(await folderSelectable(input.root))) {
       return { kind: "error", reason: "repository-not-connected" };
     }
+    if (!input.isCurrent()) return { kind: "idle" };
     await selectFolderWorkspace({
       root: input.root,
       requestedBy: STUDIO_OPERATOR,
@@ -287,7 +321,7 @@ async function executeFolderBind(input: BindInput): Promise<SetupStatus> {
     );
     return { kind: "error", reason: "folder-failed" };
   }
-  return settleBoundWorkspace(input.refreshWorkspace, input.root, input.onBoundRepository);
+  return settleBoundWorkspace(input);
 }
 
 function setupBindRequest(input: BindInput): VerifiedTaskWorkspaceBindInput {
@@ -297,6 +331,7 @@ function setupBindRequest(input: BindInput): VerifiedTaskWorkspaceBindInput {
     baseBranch: input.baseBranch,
     requestedBy: STUDIO_OPERATOR,
     workbenchSlot: input.workbenchSlot,
+    isCurrent: input.isCurrent,
     onProvisioned: (): void => {
       input.onPhase("verifying");
     },
@@ -317,12 +352,12 @@ async function executeRepairAndBind(input: RepairInput): Promise<SetupStatus> {
     strategy: input.strategy,
     requestedBy: STUDIO_OPERATOR,
     workbenchSlot: input.workbenchSlot,
+    isCurrent: input.isCurrent,
     onRepaired: () => {
       input.onPhase("verifying");
     },
   });
-  if (!result.ok) return failureStatus(result);
-  return settleBoundWorkspace(input.refreshWorkspace, input.root, input.onBoundRepository);
+  return finishSetupBind(result, input);
 }
 
 // A sequence that rejects outside its own bounded outcomes is a defect, not an operator state; it
@@ -345,49 +380,52 @@ interface SetupActions {
   readonly onRepair: () => void;
 }
 
-// One operator action, together with the exact selection it was started for. A sequence may
-// only write to the card while its own attempt is still the current one.
-interface SetupAttempt {
-  readonly id: number;
-  readonly repositoryPath: string;
-  readonly targetBranch: string;
-}
-
-// Publishes a status only while `attempt` is still the card's current attempt.
 type SetupPublish = (status: SetupStatus) => void;
 
-// A refusal and its repair offer belong to both the repository and branch. Selection may change
-// while a bind is pending, so an old result must not publish into the new context.
-//
-// So every attempt carries an id plus the inputs it was started for; a change to either abandons
-// it — nothing it publishes afterwards is applied — and returns the card to idle. The abandoned
-// sequence still runs to completion on the server, and `settleBoundWorkspace` still refreshes the
-// shared context: a workspace the server DID activate must reach the bound surfaces, whatever the
-// card now shows.
+interface SetupAttempt {
+  readonly isCurrent: () => boolean;
+  readonly publish: SetupPublish;
+}
+
+// A setup action owns its slot, app session and exact repository selection. Replacing the
+// owner returns the card to idle and stops any further writes from its retired attempt.
 function useSetupAttempt(params: {
   readonly repositoryPath: string;
   readonly targetBranch: string;
+  readonly folderMode: boolean;
+  readonly slot: number;
   readonly setStatus: Dispatch<SetStateAction<SetupStatus>>;
-}): { readonly start: () => SetupPublish } {
-  const { repositoryPath, targetBranch, setStatus } = params;
-  const attemptRef = useRef<SetupAttempt | null>(null);
-  const attemptSeqRef = useRef(0);
-  useEffect(() => {
-    const attempt = attemptRef.current;
-    if (attempt === null) return;
-    if (attempt.repositoryPath === repositoryPath && attempt.targetBranch === targetBranch) return;
-    attemptRef.current = null;
-    setStatus((current) => (current.kind === "idle" ? current : { kind: "idle" }));
-  }, [repositoryPath, targetBranch, setStatus]);
-  const start = useCallback((): SetupPublish => {
-    const id = (attemptSeqRef.current += 1);
-    attemptRef.current = { id, repositoryPath, targetBranch };
-    return (status: SetupStatus): void => {
-      if (attemptRef.current?.id !== id) return;
-      setStatus(status);
+}): () => SetupAttempt {
+  const { repositoryPath, targetBranch, folderMode, slot, setStatus } = params;
+  const redemptions = useCodingAppSessionRedemptions();
+  const owner = useMemo(
+    () => ({ repositoryPath, targetBranch, folderMode, slot, redemptions }),
+    [repositoryPath, targetBranch, folderMode, slot, redemptions],
+  );
+  const currentOwner = useRef<typeof owner | null>(null);
+  const attemptRef = useRef<{ readonly owner: typeof owner } | null>(null);
+  useLayoutEffect(() => {
+    currentOwner.current = owner;
+    if (attemptRef.current !== null && attemptRef.current.owner !== owner) {
+      attemptRef.current = null;
+      setStatus((current) => (current.kind === "idle" ? current : { kind: "idle" }));
+    }
+    return (): void => {
+      currentOwner.current = null;
     };
-  }, [repositoryPath, targetBranch, setStatus]);
-  return { start };
+  }, [owner, setStatus]);
+  return useCallback((): SetupAttempt => {
+    const attempt = { owner };
+    if (currentOwner.current === owner) attemptRef.current = attempt;
+    const isCurrent = (): boolean =>
+      currentOwner.current === owner && attemptRef.current === attempt;
+    return {
+      isCurrent,
+      publish: (status): void => {
+        if (isCurrent()) setStatus(status);
+      },
+    };
+  }, [owner, setStatus]);
 }
 
 interface SetupActionsInput {
@@ -410,13 +448,19 @@ function useSetupActions(params: SetupActionsInput): SetupActions {
   const slot = useWorkbenchSlot();
   // The primary Workbench sends its requests exactly as before: no slot named.
   const workbenchSlot = slot === PRIMARY_WORKBENCH_SLOT ? undefined : slot;
-  const attempt = useSetupAttempt({ repositoryPath, targetBranch, setStatus });
-  const onSubmit = setupSubmitAction(params, attempt.start, { collisionSuffix, workbenchSlot });
+  const start = useSetupAttempt({
+    repositoryPath,
+    targetBranch,
+    folderMode: params.folderMode,
+    slot,
+    setStatus,
+  });
+  const onSubmit = setupSubmitAction(params, start, { collisionSuffix, workbenchSlot });
   const onRepair = (): void => {
     const offer = status.kind === "error" ? status.repair : undefined;
     const strategy = offer?.strategy ?? null;
     if (pending || root === "" || offer === undefined || strategy === null) return;
-    const publish = attempt.start();
+    const { publish, isCurrent } = start();
     publish({ kind: "pending", phase: "repairing" });
     settleOutcome(
       executeRepairAndBind({
@@ -427,6 +471,7 @@ function useSetupActions(params: SetupActionsInput): SetupActions {
         onBoundRepository,
         workbenchSlot,
         onPhase: phaseReporter(publish),
+        isCurrent,
       }),
       publish,
     );
@@ -436,7 +481,7 @@ function useSetupActions(params: SetupActionsInput): SetupActions {
 
 function setupSubmitAction(
   params: SetupActionsInput,
-  start: () => SetupPublish,
+  start: () => SetupAttempt,
   attempt: { readonly collisionSuffix: string; readonly workbenchSlot: number | undefined },
 ): SetupActions["onSubmit"] {
   const { collisionSuffix, workbenchSlot } = attempt;
@@ -450,7 +495,7 @@ function setupSubmitAction(
     // The same branch inventory drives the visible selector and this bind gate; a folder has no
     // branch to choose.
     if (!params.folderMode && (baseBranch === "" || !params.branchAvailable)) return;
-    const publish = start();
+    const { publish, isCurrent } = start();
     publish({ kind: "pending", phase: "binding" });
     settleOutcome(
       executeBind({
@@ -462,6 +507,7 @@ function setupSubmitAction(
         collisionSuffix,
         workbenchSlot,
         onPhase: phaseReporter(publish),
+        isCurrent,
       }),
       publish,
     );

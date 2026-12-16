@@ -32,6 +32,8 @@ import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import { runtimeIssueFailure } from "./coding-workbench-issue-errors";
 import { reportClientDiagnostic } from "./client-diagnostics";
 
+export const VERIFIED_TASK_WORKSPACE_BIND_RETIRED = "WORKSPACE_BIND_RETIRED";
+
 export type VerifiedTaskWorkspaceBindFailureReason = "branch-conflict";
 
 export type VerifiedTaskWorkspaceBindStage = "provision" | "verify" | "activate" | "repair";
@@ -64,9 +66,24 @@ export interface VerifiedTaskWorkspaceBindFailure {
 export type VerifiedTaskWorkspaceBindResult =
   { readonly ok: true } | VerifiedTaskWorkspaceBindFailure;
 
-export type VerifiedTaskWorkspaceBindInput = TaskWorkspaceProvisionInput & {
-  readonly onProvisioned?: () => void;
-};
+interface BindingOwner {
+  /** The caller's slot, session and selection still own the next workspace write. */
+  readonly isCurrent?: (() => boolean) | undefined;
+}
+
+export type VerifiedTaskWorkspaceBindInput = TaskWorkspaceProvisionInput &
+  BindingOwner & { readonly onProvisioned?: () => void };
+
+function retiredBinding(
+  input: BindingOwner & { readonly correlationId?: string | undefined },
+  stage: VerifiedTaskWorkspaceBindStage,
+): VerifiedTaskWorkspaceBindFailure | undefined {
+  if (input.isCurrent?.() !== false) return undefined;
+  reportClientDiagnostic(`[keiko] task workspace bind retired before ${stage}`, {
+    correlationId: input.correlationId,
+  });
+  return { ok: false, stage, code: VERIFIED_TASK_WORKSPACE_BIND_RETIRED };
+}
 
 // Same bounded console idiom as GEN-STAB-WINDOW-002: the caller-visible result stays the
 // sanitized stage label, but the underlying failure remains diagnosable in the local console.
@@ -136,22 +153,34 @@ async function repairOfferFor(
 
 // Reconcile, then activate only a workspace the pass reports healthy. Shared by the first bind and
 // the post-repair bind so the two cannot drift into different trust postures.
-interface ActivationTarget extends WorkbenchSlotScope {
+interface ActivationTarget extends WorkbenchSlotScope, BindingOwner {
   readonly root: string;
   readonly workspaceId: string;
   readonly requestedBy: string;
   readonly correlationId?: string | undefined;
 }
 
-async function verifyAndActivate(
-  target: ActivationTarget,
-): Promise<VerifiedTaskWorkspaceBindResult> {
-  const { root, workspaceId, requestedBy, correlationId, workbenchSlot } = target;
-  // The request scope both calls carry: the trace and the Workbench the binding is for.
-  const scope = {
+function bindingRequestScope({
+  correlationId,
+  workbenchSlot,
+}: WorkbenchSlotScope & { readonly correlationId?: string | undefined }): {
+  readonly correlationId?: string;
+  readonly workbenchSlot?: number;
+} {
+  return {
     ...(correlationId === undefined ? {} : { correlationId }),
     ...(workbenchSlot === undefined ? {} : { workbenchSlot }),
   };
+}
+
+async function verifyAndActivate(
+  target: ActivationTarget,
+): Promise<VerifiedTaskWorkspaceBindResult> {
+  const { root, workspaceId, requestedBy, correlationId } = target;
+  // Verification and activation share the trace and the Workbench the binding is for.
+  const scope = bindingRequestScope(target);
+  const retiredBeforeVerify = retiredBinding(target, "verify");
+  if (retiredBeforeVerify !== undefined) return retiredBeforeVerify;
   try {
     const report = await reconcileTaskWorkspaces({ root, ...scope });
     const entry = report.entries.find((item) => item.workspaceId === workspaceId);
@@ -170,6 +199,8 @@ async function verifyAndActivate(
     warnBindStage("verify", error);
     return boundedBindFailure("verify", error);
   }
+  const retiredBeforeActivate = retiredBinding(target, "activate");
+  if (retiredBeforeActivate !== undefined) return retiredBeforeActivate;
   try {
     await setActiveTaskWorkspace({ workspaceId, requestedBy, ...scope });
     return { ok: true };
@@ -182,6 +213,8 @@ async function verifyAndActivate(
 export async function bindVerifiedTaskWorkspace(
   input: VerifiedTaskWorkspaceBindInput,
 ): Promise<VerifiedTaskWorkspaceBindResult> {
+  const retired = retiredBinding(input, "provision");
+  if (retired !== undefined) return retired;
   let workspaceId: string;
   try {
     const provisioned = await provisionTaskWorkspace({
@@ -189,8 +222,7 @@ export async function bindVerifiedTaskWorkspace(
       taskId: input.taskId,
       ...(input.source === undefined ? { baseBranch: input.baseBranch } : { source: input.source }),
       requestedBy: input.requestedBy,
-      ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
-      ...(input.workbenchSlot === undefined ? {} : { workbenchSlot: input.workbenchSlot }),
+      ...bindingRequestScope(input),
     });
     workspaceId = provisioned.instance.workspaceId;
   } catch (error) {
@@ -212,10 +244,11 @@ export async function bindVerifiedTaskWorkspace(
     requestedBy: input.requestedBy,
     correlationId: input.correlationId,
     workbenchSlot: input.workbenchSlot,
+    isCurrent: input.isCurrent,
   });
 }
 
-export interface VerifiedTaskWorkspaceRepairInput extends WorkbenchSlotScope {
+export interface VerifiedTaskWorkspaceRepairInput extends WorkbenchSlotScope, BindingOwner {
   readonly root: string;
   readonly workspaceId: string;
   readonly strategy: WorkspaceRecoveryStrategy;
@@ -232,13 +265,15 @@ export interface VerifiedTaskWorkspaceRepairInput extends WorkbenchSlotScope {
 export async function repairAndBindVerifiedTaskWorkspace(
   input: VerifiedTaskWorkspaceRepairInput,
 ): Promise<VerifiedTaskWorkspaceBindResult> {
+  const retired = retiredBinding(input, "repair");
+  if (retired !== undefined) return retired;
   try {
     const result = await repairTaskWorkspace({
       workspaceId: input.workspaceId,
       requestedBy: input.requestedBy,
       strategy: input.strategy,
       operatorApproved: true,
-      ...(input.workbenchSlot === undefined ? {} : { workbenchSlot: input.workbenchSlot }),
+      ...bindingRequestScope(input),
     });
     if (!result.applied) {
       return {
@@ -265,5 +300,6 @@ export async function repairAndBindVerifiedTaskWorkspace(
     workspaceId: input.workspaceId,
     requestedBy: input.requestedBy,
     workbenchSlot: input.workbenchSlot,
+    isCurrent: input.isCurrent,
   });
 }
