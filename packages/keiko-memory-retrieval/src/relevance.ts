@@ -190,7 +190,7 @@ const FINITE_AUXILIARIES: ReadonlySet<string> = new Set(
     " ",
   ),
 );
-const INFLECTED_ENDING = /(?:[^siu]s|[^e]ed|iert|[bkmz]t|[^g]ht|(?:nn|ng)t|[äöü]\p{L}*t)$/u;
+const INFLECTED_ENDING = /(?:[^siu]s|[^e]ed|iert|[bkmz]t|[^g]ht|(?:nn|ng)t)$/u;
 const VERB_ADVERBS: ReadonlySet<string> = new Set(
   (
     "always sometimes perhaps besides across towards afterwards backwards forwards downwards " +
@@ -682,7 +682,9 @@ function hasOtherRole(role: CodingMention): boolean {
 
 function isFiniteVerb(word: string): boolean {
   if (FINITE_AUXILIARIES.has(normalizeMemoryText(word))) return true;
-  return INFLECTED_ENDING.test(word) && word.length > 3 && !VERB_ADVERBS.has(word);
+  if (word.length <= 3 || VERB_ADVERBS.has(word)) return false;
+  // A German stem change ("läuft", "fällt") marks the third person as well.
+  return INFLECTED_ENDING.test(word) || (word.endsWith("t") && /[äöü]/u.test(word));
 }
 
 /** Whether the sentence around the capital shows a name, where a verb could not stand. */
@@ -704,6 +706,7 @@ function isWrittenName(mention: CodingMention): boolean {
 function isPlayedName({ sentence, words, index, start }: CodingMention): boolean {
   const previous = words[index - 1];
   return (
+    words[index]?.[0] === "Go" &&
     previous !== undefined &&
     hasHorizontalGap(sentence, endOfWord(previous), start) &&
     matchesCodingWord(words, index - 1, PLAYED_NAME_CUES)

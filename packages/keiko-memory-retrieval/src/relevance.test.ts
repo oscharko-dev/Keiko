@@ -106,6 +106,7 @@ describe("the strict Coding topic floor", () => {
     "CI is a service we run.",
     "What does CI mean?",
     "Explain CI as well as UX.",
+    "We played CI tests last night.",
     "Why does CI test the toolbar extension?",
   ])("recognizes independently stated CI in %s", (query) => {
     expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(1);

@@ -3753,7 +3753,7 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   standing policy. Coding recall matches exact, case-sensitive short technical terms such as
   `CI` and `DB` in the substantive text, including a decision's stored reason. A written name is its
   topic, and only evidence of another reading withholds it: an interface label, a literal quotation,
-  a different meaning (also a name that is played), or `Go` as a verb. An unrecognized wording alone never loses a topic. A
+  a different meaning, or `Go` as a verb or as the game that is played. An unrecognized wording alone never loses a topic. A
   directly addressed
   UI operand or an attached UI name withholds that mention, including a label in a linked apposition.
   An unrelated UI term in a later purpose phrase does not veto an attached technical topic. In an

@@ -50,6 +50,33 @@ describe("journey worker custody", () => {
     await custody.settle();
   });
 
+  it("keeps the token from the processes a worker starts", async () => {
+    const custody = await openJourneyWorkerCustody();
+    const worker = await startWorker(
+      custody.environment,
+      `process.exit(Object.keys(process.env).includes(${JSON.stringify(Object.keys(custody.environment)[0])}) ? 3 : 0);`,
+    );
+    expect(await worker.exited).toEqual([0, null]);
+    await custody.settle();
+  });
+
+  it("ends a worker whose registration the runner refuses", async () => {
+    const custody = await openJourneyWorkerCustody();
+    const [name, value] = Object.entries(custody.environment)[0];
+    const environment = { [name]: JSON.stringify({ ...JSON.parse(value), token: "forged" }) };
+    const child = spawn(
+      process.execPath,
+      ["--import", PRELOAD, "--input-type=module", "-e", 'process.send("ready");'],
+      { env: { ...process.env, ...environment }, stdio: ["ignore", "ignore", "ignore", "ipc"] },
+    );
+    children.push(child);
+    const messages = [];
+    child.on("message", (message) => messages.push(message));
+    expect(await once(child, "exit")).toEqual([1, null]);
+    expect(messages).toEqual([]);
+    await custody.settle();
+  });
+
   it("never holds or signals a process that cannot present the journey's token", async () => {
     const custody = await openJourneyWorkerCustody({ exitMs: 100 });
     const bystander = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"]);

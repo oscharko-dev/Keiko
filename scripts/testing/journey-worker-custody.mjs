@@ -14,9 +14,13 @@ const HOST = "127.0.0.1";
 const MAX_REGISTRATION_CHARS = 128;
 
 async function enterCustody({ port, token }) {
+  // Only the worker itself registers. Its own child processes never receive the token.
+  delete process.env.KEIKO_JOURNEY_WORKER_CUSTODY;
   process.once("disconnect", () => process.exit(1));
   const link = connect({ host: HOST, port });
   await once(link, "connect");
+  // The runner closes the connection only when it refuses the worker or ends.
+  link.once("close", () => process.exit(1));
   link.write(`${token} ${String(process.pid)}\n`);
   // The journey starts only after the runner holds this worker.
   await once(link, "data");
@@ -27,7 +31,10 @@ async function enterCustody({ port, token }) {
 
 function registeredPid(text, token) {
   const [presented, pid] = text.trimEnd().split(" ");
-  return presented === token && /^\d+$/u.test(pid ?? "") ? Number(pid) : undefined;
+  // Zero and one would address a process group or the system's first process.
+  return presented === token && /^\d+$/u.test(pid ?? "") && Number(pid) > 1
+    ? Number(pid)
+    : undefined;
 }
 
 function admitWorkers(token, workers) {
