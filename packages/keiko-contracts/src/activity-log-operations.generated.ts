@@ -55739,6 +55739,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unclassified-startup-output",
         ],
       },
+      runtimeStartupPhase: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["awaiting-sidecar-readiness"],
+      },
+      runtimeStartupErrno: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["EACCES", "EPERM", "ENOENT"],
+      },
       runtimeStartupFsOperation: {
         type: "string",
         dataClass: "closed-enum",

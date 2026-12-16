@@ -55193,6 +55193,12 @@
               "required": false
             },
             {
+              "name": "runtimeStartupErrno",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "runtimeStartupFailure",
               "type": "string",
               "dataClass": "closed-enum",
@@ -55212,6 +55218,12 @@
             },
             {
               "name": "runtimeStartupPathRole",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "runtimeStartupPhase",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
