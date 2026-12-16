@@ -351,6 +351,46 @@ describe("production OpenCode backend functional pipeline", () => {
   });
 
   it.each([
+    [200, "invalid-snapshot"],
+    [409, "http-rejection"],
+  ] as const)(
+    "preserves the candidate HTTP %s when its response body fails",
+    async (status, kind) => {
+      const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+      const requestId = "synthetic-qualified-start-request";
+      const progress = vi.fn<WindowsCandidateProgress>();
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller): void {
+          controller.error(new Error("synthetic-private-body-interruption"));
+        },
+      });
+      const request = vi
+        .fn<typeof post>()
+        .mockResolvedValueOnce(
+          Response.json({
+            modelId: model.id,
+            overallStatus: "ready",
+            probes: [{ name: "chat", status: "passed" }],
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(body, { status, headers: { [CORRELATION_RESPONSE_HEADER]: requestId } }),
+        );
+      await expect(
+        completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request),
+      ).rejects.toThrow(
+        /^the installed runtime start (returned no valid run snapshot|was refused)$/u,
+      );
+      expect(progress).toHaveBeenLastCalledWith(
+        "run-start",
+        undefined,
+        { kind, status },
+        requestId,
+      );
+    },
+  );
+
+  it.each([
     [false, 401, "BROWSER_SESSION_REQUIRED"],
     [true, 409, "WORKBENCH_SLOT_UNAVAILABLE"],
   ] as const)(

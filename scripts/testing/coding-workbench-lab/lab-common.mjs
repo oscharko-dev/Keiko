@@ -41,6 +41,7 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const TASKS_FILE = new URL("./tasks.json", import.meta.url);
 const MIN_RUN_SUFFIX_LENGTH = 6;
 const MAX_LAB_REQUEST_TIMEOUT_MS = 2_147_483_647;
+const CORRELATION_HEADER = "x-keiko-correlation-id";
 
 /** A mistake in how the operator invoked a script: reported as usage, exit code 2. */
 export class UsageError extends Error {}
@@ -417,7 +418,7 @@ export async function mintPairing(env = process.env) {
   return { attestation, fragment: contracts.encodeCodingAppSessionPairingFragment(attestation) };
 }
 
-async function timedJsonResponse(baseUrl, path, init, timeoutMs) {
+async function timedJsonResponse(baseUrl, path, init, timeoutMs, deadline) {
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_LAB_REQUEST_TIMEOUT_MS) {
     throw new UsageError("invalid-request-timeout");
   }
@@ -425,28 +426,39 @@ async function timedJsonResponse(baseUrl, path, init, timeoutMs) {
   const { nullModelGatewayLogSink } = await importBuilt("keiko-model-gateway", "observability.js");
   // Native fetch has a separate response-header deadline that an AbortSignal cannot extend.
   // Reuse the vetted, DNS-pinned transport and its response byte bound for explicit deadlines;
-  // the same signal remains attached while callJson consumes the complete response body. The lab is
-  // a client of the server under test and keeps no Activity Log of its own, so the transport's lines
-  // go to the null sink; the server logs the request under its own correlation id.
+  // its timeout remains attached while a caller consumes the body. The lab is a client of the
+  // server under test and keeps no Activity Log of its own, so use the null sink.
+  const remaining = deadline === undefined ? timeoutMs : labRequestTimeRemaining(deadline);
   return gatewayFetch(`${labBaseUrl(baseUrl, {})}${path}`, {
     ...init,
-    timeoutMs,
+    timeoutMs: Math.min(timeoutMs, remaining),
     log: nullModelGatewayLogSink,
     logContext: { correlationId: undefined },
   });
 }
 
-/** One JSON request to the server under test; `timeoutMs` bounds the whole request. */
-export async function callJson(baseUrl, headers, method, path, body, { signal, timeoutMs } = {}) {
+async function requestJsonResponse(
+  baseUrl,
+  headers,
+  method,
+  path,
+  body,
+  { signal, timeoutMs, deadline } = {},
+) {
   const init = {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     ...(signal === undefined ? {} : { signal }),
   };
-  const response = await (timeoutMs === undefined
+  return timeoutMs === undefined
     ? globalThis.fetch(`${baseUrl}${path}`, init)
-    : timedJsonResponse(baseUrl, path, init, timeoutMs));
+    : timedJsonResponse(baseUrl, path, init, timeoutMs, deadline);
+}
+
+/** One JSON request to the server under test; `timeoutMs` bounds the whole request. */
+export async function callJson(baseUrl, headers, method, path, body, options) {
+  const response = await requestJsonResponse(baseUrl, headers, method, path, body, options);
   const text = await response.text();
   let json;
   try {
@@ -457,16 +469,21 @@ export async function callJson(baseUrl, headers, method, path, body, { signal, t
   return {
     status: response.status,
     json,
-    correlationId: response.headers.get("x-keiko-correlation-id"),
+    correlationId: response.headers.get(CORRELATION_HEADER),
   };
+}
+
+function labRequestTimeRemaining(deadline, now = Date.now) {
+  const remaining = Math.min(MAX_LAB_REQUEST_TIMEOUT_MS, Math.ceil(deadline - now()));
+  if (!(remaining > 0)) throw new LabRequestDeadlineError();
+  return remaining;
 }
 
 /** Bounds both the transport and the caller's wait, and refuses responses that arrive at expiry. */
 export async function beforeLabRequestDeadline(deadline, request, now = Date.now) {
   if (deadline === Number.POSITIVE_INFINITY) return request({});
-  const timeoutMs = Math.min(MAX_LAB_REQUEST_TIMEOUT_MS, Math.ceil(deadline - now()));
+  const timeoutMs = labRequestTimeRemaining(deadline, now);
   const error = new LabRequestDeadlineError();
-  if (!(timeoutMs > 0)) throw error;
   const controller = new globalThis.AbortController();
   let timer;
   const expiry = new Promise((_, reject) => {
@@ -477,11 +494,30 @@ export async function beforeLabRequestDeadline(deadline, request, now = Date.now
   });
   try {
     const result = await Promise.race([request({ signal: controller.signal, timeoutMs }), expiry]);
-    if (now() >= deadline) throw error;
+    if (now() >= deadline) {
+      controller.abort(error);
+      throw error;
+    }
     return result;
   } finally {
     globalThis.clearTimeout(timer);
   }
+}
+
+/** Expose response metadata before reading JSON under the same absolute deadline. */
+async function requestWithJsonBody(baseUrl, headers, method, path, body, deadline) {
+  const response = await beforeLabRequestDeadline(deadline, (options) =>
+    requestJsonResponse(baseUrl, headers, method, path, body, { ...options, deadline }),
+  );
+  return {
+    status: response.status,
+    requestId: response.headers.get(CORRELATION_HEADER),
+    readBody: async () => {
+      const json = await response.json();
+      labRequestTimeRemaining(deadline);
+      return json;
+    },
+  };
 }
 
 /** Pairs an app session; request options accept cancellation and an explicit whole-request deadline. */
@@ -508,6 +544,8 @@ export async function openApiSession(baseUrl, env = process.env, { signal } = {}
   return {
     request: (method, path, body, options) =>
       callJson(baseUrl, headers, method, path, body, options),
+    requestResponse: (method, path, body, deadline) =>
+      requestWithJsonBody(baseUrl, headers, method, path, body, deadline),
   };
 }
 

@@ -291,8 +291,14 @@ function replyRegistryStart(response, start) {
   response.writeHead(start.status, {
     "Content-Type": "application/json",
     "X-Keiko-Correlation-Id": REGISTRY_TEST_CORRELATION,
+    ...(start.interrupt ? { "Content-Length": "1024", Connection: "close" } : {}),
   });
-  response.end(JSON.stringify(start.body));
+  if (start.interrupt) {
+    response.flushHeaders();
+    response.end('{"message":"synthetic-private-partial');
+  } else {
+    response.end(JSON.stringify(start.body));
+  }
 }
 
 async function startRegistryFixture(start) {
@@ -354,6 +360,16 @@ describe("fresh npm runtime Start evidence", () => {
   it.each([
     ["no response", undefined, { kind: "no-response" }],
     [
+      "interrupted success body",
+      { status: 200, interrupt: true },
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "interrupted refusal body",
+      { status: 409, interrupt: true },
+      { kind: "http-rejection", status: 409 },
+    ],
+    [
       "missing run identity",
       { status: 200, body: registrySnapshot("running") },
       { kind: "invalid-snapshot", status: 200 },
@@ -394,6 +410,7 @@ describe("fresh npm runtime Start evidence", () => {
       const output = readFileSync(f.diagnosticPath, "utf8");
       expect(output).not.toContain(REGISTRY_TEST_CORRELATION);
       expect(output).not.toContain("../private");
+      expect(output).not.toContain("synthetic-private-partial");
       expect(JSON.parse(output)).toMatchObject({
         stage: "run-start",
         runStartFailure,

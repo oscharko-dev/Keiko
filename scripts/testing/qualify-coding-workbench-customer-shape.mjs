@@ -898,22 +898,16 @@ export async function admitNpmRuntime(port, pairingSecret, repository, runtime, 
   await selectLabCheckout((path, body) => request("POST", path, body), repository, "main");
   progress.stage = "run-start";
   const started = await assertNpmRuntimeRunStart(
-    async () => {
-      const response = await requestRunStart(
-        { request },
+    () =>
+      requestRunStart(
+        { request: (method, path, body) => session.requestResponse(method, path, body, deadline) },
         {
           repository,
           text: "Reply briefly without using a tool or changing any file.",
           mode: { id: mode, label: "Supervised workspace" },
           model: CUSTOMER_SHAPE_MODEL,
         },
-      );
-      return {
-        status: response.status,
-        requestId: response.correlationId,
-        readBody: () => response.json,
-      };
-    },
+      ),
     (failure, requestId) => {
       progress.runStartFailure = failure;
       progress.startRequestId = requestId;
