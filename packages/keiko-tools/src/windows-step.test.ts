@@ -1079,6 +1079,48 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     }
   });
 
+  it.each([
+    { end: "stop", invalidatedAt: 25, beforeEscalation: 74 },
+    { end: "timeout", invalidatedAt: 200, beforeEscalation: 0 },
+  ] as const)(
+    "restores the original $end escalation when later bytes invalidate the empty-job proof",
+    async ({ end, invalidatedAt, beforeEscalation }) => {
+      vi.useFakeTimers();
+      const h = harness();
+      const abort = new AbortController();
+      const result = runCommand(
+        { ...input(abort.signal), timeoutMs: 40 },
+        {
+          ...h.deps,
+          policy: { ...h.deps.policy, terminationGraceMs: 100 },
+        },
+      ).catch((error: unknown) => error);
+      try {
+        authorizeFixtureStep(h);
+        answers(h.child).write(LAUNCHED);
+        if (end === "stop") abort.abort();
+        else await vi.advanceTimersByTimeAsync(40);
+        answers(h.child).write(reaped(0));
+        await vi.advanceTimersByTimeAsync(invalidatedAt);
+        expect(h.treeKills()).toBe(0);
+        answers(h.child).write(Buffer.alloc(1));
+        await vi.advanceTimersByTimeAsync(beforeEscalation);
+        expect(h.treeKills()).toBe(0);
+        await vi.advanceTimersByTimeAsync(3);
+        expect(h.treeKills()).toBe(1);
+        h.child.emit("close", null, "SIGKILL");
+        expect(await result).toBeInstanceOf(
+          end === "stop" ? CommandCancelledError : CommandTimeoutError,
+        );
+      } finally {
+        abort.abort();
+        h.child.emit("close", 0, null);
+        await result;
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("does not promote a proof received after the Windows step's deadline", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let now = 0;
