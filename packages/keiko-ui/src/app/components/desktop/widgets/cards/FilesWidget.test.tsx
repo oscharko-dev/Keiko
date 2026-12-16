@@ -157,11 +157,7 @@ function findDiffButton(path: string): Promise<HTMLElement> {
   return screen.findByRole("button", { name: `View Git diff for ${path}` });
 }
 
-async function openPreviewAndRemoveItsRow(): Promise<{
-  readonly viewer: HTMLElement;
-  readonly other: HTMLElement;
-}> {
-  installFakeEventSource();
+function mockFirstFilePreview(): void {
   mockDiffFiles();
   vi.mocked(fetchFilesPreview).mockResolvedValueOnce({
     root: "/diff-repo",
@@ -177,6 +173,14 @@ async function openPreviewAndRemoveItsRow(): Promise<{
     truncated: false,
     maxBytes: 1_000_000,
   });
+}
+
+async function openPreviewAndRemoveItsRow(): Promise<{
+  readonly viewer: HTMLElement;
+  readonly other: HTMLElement;
+}> {
+  installFakeEventSource();
+  mockFirstFilePreview();
   render(
     <>
       <button type="button">Other window control</button>
@@ -1017,6 +1021,41 @@ describe("FilesWidget", () => {
       expect(viewer).not.toBeInTheDocument();
     },
   );
+
+  it("returns focus to the Files tree when a new canonical root still has the same path", async () => {
+    installFakeEventSource();
+    mockFirstFilePreview();
+    const onActiveFileChange = vi.fn();
+    render(<FilesWidget root="/diff-repo" onActiveFileChange={onActiveFileChange} />);
+    const tree = screen.getByRole("tree", { name: "Files" });
+    await userEvent.click(await screen.findByRole("treeitem", { name: /first\.ts/u }));
+    const viewer = await screen.findByRole("dialog", { name: "first.ts" });
+    await waitFor(() => expect(viewer.contains(document.activeElement)).toBe(true));
+    await waitFor(() => expect(workspaceWatchEventSources()).toHaveLength(1));
+
+    vi.mocked(fetchFilesTree).mockResolvedValueOnce({
+      root: "/new-diff-repo",
+      path: "",
+      truncated: false,
+      entries: [{ ...treeEntryBase, name: "first.ts", path: "first.ts", kind: "file" }],
+    });
+    act(() => {
+      workspaceWatchEventSources()[0]?.emit("editor-watch:changed", {
+        schemaVersion: "1",
+        sequence: 10,
+        kind: "changed",
+        relativePath: "first.ts",
+        metadataHash: "0123456789abcdef",
+      });
+    });
+
+    await waitFor(() =>
+      expect(onActiveFileChange).toHaveBeenLastCalledWith(null, "/new-diff-repo", null),
+    );
+    expect(viewer).not.toBeInTheDocument();
+    expect(screen.getByRole("treeitem", { name: /first\.ts/u })).toBeInTheDocument();
+    await waitFor(() => expect(tree).toHaveFocus());
+  });
 
   it("keeps a dismissed Files diff closed after a successful response", async () => {
     mockDiffFiles();

@@ -5,7 +5,16 @@ import {
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   Dispatch,
   KeyboardEvent as ReactKeyboardEvent,
@@ -2405,7 +2414,13 @@ export function FilesWidget({
     const trailer = directoryTrailer(path, depth, state, entries, hiddenCount);
     return {
       notices,
-      rows: <>{visibleEntries.map((entry) => renderEntry(entry, depth))}</>,
+      // A relative path identifies a row only inside its canonical root. Replacing the root
+      // also retires its DOM controls, even when the new tree has rows at the same paths.
+      rows: (
+        <Fragment key={effectiveRoot}>
+          {visibleEntries.map((entry) => renderEntry(entry, depth))}
+        </Fragment>
+      ),
       trailer,
     };
   };
