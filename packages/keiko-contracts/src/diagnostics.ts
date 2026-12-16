@@ -1177,6 +1177,8 @@ export const CLIENT_STAGE_IDS = [
   "window help",
   "chat connector selection",
   "chat connector refresh",
+  "chat window limit",
+  "workbench window limit",
 ] as const;
 export type ClientStageId = (typeof CLIENT_STAGE_IDS)[number];
 
@@ -1373,6 +1375,8 @@ export type ClientNavigationOutcome = (typeof CLIENT_NAVIGATION_OUTCOMES)[number
 const NAVIGATION_OUTCOMES: ReadonlySet<string> = new Set(CLIENT_NAVIGATION_OUTCOMES);
 const NAVIGATION_OUTCOME_STAGES: ReadonlySet<string> = new Set([
   "modal focus restoration",
+  "chat window limit",
+  "workbench window limit",
   "chat connector selection",
   "chat connector refresh",
   "knowledge pod selection",
@@ -2617,6 +2621,18 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // A diff above the window threshold switched to the windowed view: one file and one page of its
   // lines at a time. Counts and the closed surface only, never a path or diff text (#4108).
   "diff-windowed",
+  // A person opened a file of a Workbench diff in the Editor from its header. The closed surface
+  // and whether the Editor took it only, never the path.
+  "file-opened-in-editor",
+  // Another window (a Chat answer) handed the Workbench a draft for a new task; the composer took
+  // it alone or after the person's own words. Whether it appended only, never the text.
+  "task-seeded",
+  // The person took the Jira Pod the composer offered for an issue the task names. Whether a link
+  // named the Pod's site or a bare key matched the only ready Pod; never the key or the site.
+  "jira-issue-pod-chosen",
+  // A changed line's number in a Workbench diff added a reference to the composer's draft. The
+  // surface and the line's side only; never the path, the line or the text.
+  "diff-line-referenced",
   // An unpaired window held one of its secondary notices: the run status sentence names the
   // missing pairing once instead of every surface reporting its own failure. Closed notice only
   // (#3880).
@@ -2696,6 +2712,7 @@ export const CLIENT_CODING_WORKBENCH_DIFF_SURFACES = [
   "changeset-review",
   "run-changes",
   "answer-diff",
+  "tool-diff",
 ] as const;
 export type ClientCodingWorkbenchDiffSurface =
   (typeof CLIENT_CODING_WORKBENCH_DIFF_SURFACES)[number];
@@ -2894,6 +2911,18 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly totalLineCount: number;
       readonly totalByteCount: number;
     }
+  | {
+      readonly interaction: "file-opened-in-editor";
+      readonly surface: ClientCodingWorkbenchDiffSurface;
+      readonly opened: boolean;
+    }
+  | { readonly interaction: "task-seeded"; readonly appended: boolean }
+  | { readonly interaction: "jira-issue-pod-chosen" }
+  | {
+      readonly interaction: "diff-line-referenced";
+      readonly surface: ClientCodingWorkbenchDiffSurface;
+      readonly side: "new" | "old";
+    }
   | { readonly interaction: "notice-held"; readonly notice: ClientCodingWorkbenchHeldNotice }
   | {
       readonly interaction: "run-identity-observed";
@@ -3011,6 +3040,16 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_DIFF_LINE_COUNT_MAX),
     totalByteCount: (value) =>
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_DIFF_BYTE_COUNT_MAX),
+  },
+  "file-opened-in-editor": {
+    surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
+    opened: (value) => typeof value === "boolean",
+  },
+  "task-seeded": { appended: (value) => typeof value === "boolean" },
+  "jira-issue-pod-chosen": {},
+  "diff-line-referenced": {
+    surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
+    side: (value) => value === "new" || value === "old",
   },
   "notice-held": { notice: (value) => isSetMember(value, CODING_WORKBENCH_HELD_NOTICE_SET) },
   "run-identity-observed": {
@@ -3213,6 +3252,120 @@ export function isCredentialCustodyState(value: unknown): value is CredentialCus
   return (CREDENTIAL_CUSTODY_STATES as readonly unknown[]).includes(value);
 }
 
+/**
+ * How many Chats and how many Coding Workbenches may be open at the same time: one value for both
+ * (owner decision 2026-12-12). The server reads it from {@link PARALLEL_SESSION_LIMIT_ENV}, sizes
+ * its Workbench runtime pool and Chat stream bulkhead with it, and reports it on `/api/health` so
+ * the workspace enforces the same number.
+ */
+export const PARALLEL_SESSION_LIMIT_ENV = "KEIKO_PARALLEL_SESSION_LIMIT";
+export const DEFAULT_PARALLEL_SESSION_LIMIT = 5;
+/** Upper bound until per-run resource limits exist; a larger configured value is clamped. */
+export const MAX_PARALLEL_SESSION_LIMIT = 16;
+
+export function isParallelSessionLimit(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= MAX_PARALLEL_SESSION_LIMIT
+  );
+}
+
+/** The configured limit: a decimal integer from 1, clamped to the maximum; otherwise the default. */
+export function parseParallelSessionLimit(raw: string | undefined): number {
+  if (raw === undefined || !/^\s*\d{1,6}\s*$/u.test(raw)) return DEFAULT_PARALLEL_SESSION_LIMIT;
+  const parsed = Number.parseInt(raw, 10);
+  if (parsed < 1) return DEFAULT_PARALLEL_SESSION_LIMIT;
+  return Math.min(parsed, MAX_PARALLEL_SESSION_LIMIT);
+}
+
+/**
+ * Which Coding Workbench a request belongs to: slot 0 is the first Workbench, each further one owns
+ * the next slot below the parallel-session limit. The Workbench names its slot in this header, or in
+ * the query parameter where a request cannot carry a header (an event stream). A request without
+ * either belongs to slot 0, as every request did before parallel Workbenches.
+ */
+export const WORKBENCH_SLOT_HEADER = "x-keiko-workbench-slot";
+export const WORKBENCH_SLOT_QUERY_PARAM = "workbenchSlot";
+
+/** A slot named on a request: a decimal integer from 0 below the maximum limit, else `undefined`. */
+export function parseWorkbenchSlot(raw: string | null | undefined): number | undefined {
+  if (raw === undefined || raw === null || !/^\d{1,2}$/u.test(raw)) return undefined;
+  const slot = Number.parseInt(raw, 10);
+  return slot < MAX_PARALLEL_SESSION_LIMIT ? slot : undefined;
+}
+
+/**
+ * The speeds at which the Chat and the Coding Workbench colour their model speed indicator (owner
+ * decision 2026-12-12): at or above `fastTokensPerSecond` the model answers briskly (green), below
+ * `slowTokensPerSecond` slowly (red), and moderately in between (yellow). An installation sets them
+ * with `KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND` and `KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND`.
+ */
+export interface ModelSpeedThresholds {
+  readonly fastTokensPerSecond: number;
+  readonly slowTokensPerSecond: number;
+}
+
+export const DEFAULT_MODEL_SPEED_THRESHOLDS: ModelSpeedThresholds = Object.freeze({
+  fastTokensPerSecond: 20,
+  slowTokensPerSecond: 5,
+});
+
+/** The highest speed a threshold may name; a larger value is a configuration mistake. */
+export const MODEL_SPEED_THRESHOLD_MAX_TOKENS_PER_SECOND = 10_000;
+
+function isSpeedThreshold(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= MODEL_SPEED_THRESHOLD_MAX_TOKENS_PER_SECOND
+  );
+}
+
+/** Two positive speeds, the slow one below the fast one, and nothing else. */
+export function isModelSpeedThresholds(value: unknown): value is ModelSpeedThresholds {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    Object.keys(record).length === 2 &&
+    isSpeedThreshold(record.fastTokensPerSecond) &&
+    isSpeedThreshold(record.slowTokensPerSecond) &&
+    record.slowTokensPerSecond < record.fastTokensPerSecond
+  );
+}
+
+/**
+ * The thresholds an installation configured, or the defaults with the reason they apply: an unset
+ * pair is `default`, a value that is not a valid pair is `invalid` (the defaults then apply too, as
+ * for every other numeric `KEIKO_*` setting, so a typo never hides the indicator).
+ */
+// A plain decimal such as "20" or "2.5"; hex, exponents and blanks are not thresholds.
+function decimal(value: string): number {
+  return /^\d{1,5}(?:\.\d{1,3})?$/u.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+}
+
+export function modelSpeedThresholdsFrom(
+  fast: string | undefined,
+  slow: string | undefined,
+): {
+  readonly thresholds: ModelSpeedThresholds;
+  readonly source: "configured" | "default" | "invalid";
+} {
+  if (fast === undefined && slow === undefined)
+    return { thresholds: DEFAULT_MODEL_SPEED_THRESHOLDS, source: "default" };
+  const candidate = {
+    fastTokensPerSecond:
+      fast === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.fastTokensPerSecond : decimal(fast),
+    slowTokensPerSecond:
+      slow === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.slowTokensPerSecond : decimal(slow),
+  };
+  return isModelSpeedThresholds(candidate)
+    ? { thresholds: candidate, source: "configured" }
+    : { thresholds: DEFAULT_MODEL_SPEED_THRESHOLDS, source: "invalid" };
+}
+
 /** The `GET /api/health` body. Readiness projections are additive; `status` stays server liveness. */
 export interface HealthResponse {
   readonly status: "ok";
@@ -3233,6 +3386,10 @@ export interface HealthResponse {
   readonly instanceId?: string;
   /** Credential custody on Windows; see {@link CredentialCustodyState}. */
   readonly credentialCustody?: CredentialCustodyState;
+  /** How many Chats and Coding Workbenches may be open at once; see {@link isParallelSessionLimit}. */
+  readonly parallelSessionLimit?: number;
+  /** The model speed indicator's thresholds; see {@link ModelSpeedThresholds}. */
+  readonly modelSpeed?: ModelSpeedThresholds;
 }
 
 const READINESS_STATE_SET: ReadonlySet<string> = new Set(ACTIVITY_LOG_READINESS_STATES);

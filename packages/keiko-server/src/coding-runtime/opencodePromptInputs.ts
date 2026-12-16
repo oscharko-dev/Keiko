@@ -15,6 +15,7 @@ import {
   type CodingWorkbenchRuntimePromptInputs,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
+import { turnStartingSend } from "./opencodeTurnSends.js";
 import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
 import {
   activityLogErrorKindOr,
@@ -716,6 +717,8 @@ export interface PromptInputsRun {
   promptFileBytes?: number | undefined;
   /** The media the run's model declares it accepts (#3906 AC1); none when absent. */
   readonly media?: PromptMediaInputs | undefined;
+  /** The run's turn-starting sends in flight (`opencodeTurnSends.ts`). */
+  turnSendsInFlight?: Set<Promise<void>> | undefined;
 }
 
 export interface OpenCodePromptInputsRunPort {
@@ -1081,11 +1084,15 @@ function bindDelivery(
 async function sendDelivery(context: DeliveryContext, attempt: DeliveryAttempt): Promise<boolean> {
   const { run, text, inputs, delivery, binding } = attempt;
   try {
-    await run.client.prompt(run.sessionId, text, undefined, undefined, {
-      id: binding.messageId,
-      delivery,
-      ...runtimePromptInputs(inputs),
-    });
+    // A delivery may start a turn when the one it joins just ended, so Stop waits for it too.
+    await turnStartingSend(
+      run,
+      run.client.prompt(run.sessionId, text, undefined, undefined, {
+        id: binding.messageId,
+        delivery,
+        ...runtimePromptInputs(inputs),
+      }),
+    );
   } catch (error) {
     return recordDeliveryFailure(context, attempt, error);
   }

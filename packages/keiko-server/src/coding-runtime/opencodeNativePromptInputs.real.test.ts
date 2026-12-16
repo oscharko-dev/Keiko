@@ -37,7 +37,6 @@ import {
 } from "./productionCodingRuntimePorts.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import { createOpenCodeNativeMessageIdMinter } from "./opencodeNativeMessageId.js";
 import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
 import {
@@ -50,6 +49,7 @@ import {
   type OpenCodeV2InboxEntry,
 } from "./opencodeV2HttpClient.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of the prompt inputs a native run takes beyond its text (#3897, ADR-0137
@@ -374,7 +374,7 @@ async function withRun(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     const events: string[] = [];

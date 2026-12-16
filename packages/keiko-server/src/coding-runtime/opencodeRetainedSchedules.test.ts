@@ -1,5 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import {
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -24,7 +35,18 @@ import {
   createRetainedSessionStore,
   retainedSessionKey,
   type RetainedSessionStore,
+  type RetainedWakePredecessor,
 } from "./opencodeSessionRetention.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    fsyncSync: vi.fn(actual.fsyncSync),
+    renameSync: vi.fn(actual.renameSync),
+    rmSync: vi.fn(actual.rmSync),
+  };
+});
 
 /**
  * #4271, #4546 (ADR-0137 D10): the scheduled wakes a retained session carries, as rows of the
@@ -38,6 +60,7 @@ const VERSION = OPENCODE_PINNED_VERSION;
 const NOW = 1_800_000_000_000;
 const WORKSPACE_KEY = createHash("sha256").update("workspace").digest("hex");
 const TASK = "task-1";
+const directorySyncAvailable = process.platform !== "win32";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -176,10 +199,12 @@ function retain(
   f: Fixture,
   sourceDatabase: string,
   scheduleConsentMode?: CodingWorkbenchMode,
+  wakePredecessor?: RetainedWakePredecessor,
+  taskId = TASK,
 ): ReturnType<RetainedSessionStore["retain"]> {
   return f.store.retain({
     binding: {
-      taskId: TASK,
+      taskId,
       workspaceKey: WORKSPACE_KEY,
       runtimeVersion: VERSION,
       maxInputTokens: 24_000,
@@ -188,7 +213,33 @@ function retain(
     directory: WORKSPACE,
     sourceDatabase,
     ...(scheduleConsentMode === undefined ? {} : { scheduleConsentMode }),
+    ...(wakePredecessor === undefined ? {} : { wakePredecessor }),
   });
+}
+
+function wakeCopy(
+  f: Fixture,
+  destination = "wake-copy.db",
+  taskId = TASK,
+): {
+  readonly path: string;
+  readonly fence: () => RetainedWakePredecessor;
+} {
+  const path = join(f.root, destination);
+  const checkout = f.store.checkout({
+    binding: {
+      taskId,
+      workspaceKey: WORKSPACE_KEY,
+      runtimeVersion: VERSION,
+      maxInputTokens: 24_000,
+    },
+    directory: WORKSPACE,
+    destinationDatabase: path,
+    purpose: "schedule-wake",
+  });
+  if (!checkout.ok || checkout.fenceWakePredecessor === undefined)
+    throw new Error("scheduled checkout did not supply the predecessor guard");
+  return { path, fence: checkout.fenceWakePredecessor };
 }
 
 function manifest(f: Fixture): Record<string, unknown> {
@@ -210,6 +261,471 @@ function retainedRows(f: Fixture, sql: string): readonly Record<string, unknown>
     database.close();
   }
 }
+
+describe("fencing a scheduled wake's exact predecessor", () => {
+  function hiddenPredecessor(root: string): string {
+    const name = readdirSync(root).find(
+      (dir) => dir.startsWith(".wake-fenced-") || dir.startsWith(".replaced-"),
+    );
+    if (name === undefined) throw new Error("a wake did not move its predecessor aside");
+    return join(root, name);
+  }
+
+  it("keeps a predecessor ineligible after the directory move is rolled back", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const copy = wakeCopy(f);
+
+    copy.fence();
+    // Model a crash that leaves the synced manifest and loses the directory rename.
+    renameSync(hiddenPredecessor(root), join(root, retainedSessionKey(TASK)));
+    // A prior checkout's stale guard must not compensate a marker written by another handoff.
+    expect(copy.fence).toThrow("retained-wake-manifest-changed");
+
+    const reopened = createRetainedSessionStore({ root, now: () => NOW });
+    expect(reopened.listTaskIds()).toEqual([]);
+    expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
+    expect(reopened.editEntry(TASK, () => undefined)).toEqual({
+      ok: false,
+      reason: "integrity-failed",
+    });
+    expect(() => wakeCopy({ ...f, store: reopened }, "after-rollback.db")).toThrow(
+      "scheduled checkout did not supply the predecessor guard",
+    );
+    reopened.remove(TASK, { preserveFencedWake: true });
+    expect(reopened.prune().entryCount).toBe(1);
+    expect(existsSync(join(root, retainedSessionKey(TASK), "opencode.db"))).toBe(true);
+  });
+
+  it("restores the original when the marker cannot be synced before moving the directory", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const original = manifest(f);
+    const copy = wakeCopy(f);
+    const sync = vi
+      .spyOn(fs, "fsyncSync")
+      .mockClear()
+      .mockImplementationOnce(() => {
+        expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
+        throw new Error("test manifest sync failure");
+      });
+    try {
+      expect(copy.fence).toThrow("test manifest sync failure");
+      expect(sync).toHaveBeenCalledTimes(2);
+    } finally {
+      sync.mockRestore();
+    }
+    expect(readdirSync(root)).toEqual([retainedSessionKey(TASK)]);
+    expect(manifest(f)).toEqual(original);
+  });
+
+  it("prunes only the fenced copy with a verified successor, including on repeated pruning", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    const unrelated = "task-unrelated";
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const copy = wakeCopy(f);
+    const predecessor = copy.fence();
+    const hidden = hiddenPredecessor(root);
+
+    const otherSource = f.source([schedule("aut_other")]);
+    expect(retain(f, otherSource, "governed-assist", undefined, unrelated)).toMatchObject({
+      ok: true,
+    });
+    wakeCopy(f, "unrelated-wake.db", unrelated).fence();
+    const otherName = readdirSync(root).find((name) =>
+      name.endsWith(retainedSessionKey(unrelated)),
+    );
+    if (otherName === undefined) throw new Error("Missing unrelated fenced predecessor");
+
+    expect(retain(f, copy.path, "autonomous-delivery", predecessor)).toMatchObject({ ok: true });
+    const entryCount = directorySyncAvailable ? 2 : 3;
+    expect(f.store.prune().entryCount).toBe(entryCount);
+    expect(f.store.prune().entryCount).toBe(entryCount);
+    expect(existsSync(hidden)).toBe(!directorySyncAvailable);
+    expect(existsSync(join(root, otherName, "opencode.db"))).toBe(true);
+    expect(f.store.listTaskIds()).toEqual([TASK]);
+  });
+
+  it.skipIf(process.platform === "win32").each([
+    [1, "database"],
+    [2, "manifest"],
+    [3, "canonical directory"],
+    [4, "retention root"],
+  ] as const)(
+    "keeps the original when fsync %s fails at the successor's %s",
+    async (callToFail, _location) => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+      const wake = wakeCopy(f);
+      const predecessor = wake.fence();
+      const fence = hiddenPredecessor(root);
+      const original = readFileSync(join(fence, "opencode.db"));
+      const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+      let calls = 0;
+      const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd): void => {
+        calls += 1;
+        if (calls === callToFail)
+          throw Object.assign(new Error("test fsync failure"), { code: "EIO" });
+        actual.fsyncSync(fd);
+      });
+      try {
+        expect(retain(f, wake.path, "governed-assist", predecessor)).toMatchObject({
+          ok: true,
+          entryCount: 2,
+          blockedCount: 1,
+        });
+        expect(calls).toBe(callToFail);
+        expect(readFileSync(join(fence, "opencode.db"))).toEqual(original);
+        expect(f.store.listTaskIds()).toEqual([TASK]);
+      } finally {
+        sync.mockRestore();
+      }
+
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune().entryCount).toBe(1);
+      expect(existsSync(fence)).toBe(false);
+    },
+  );
+
+  it.skipIf(!directorySyncAvailable)(
+    "publishes a different task while the older successor cannot be synced",
+    () => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+      const wake = wakeCopy(f);
+      const predecessor = wake.fence();
+      const fence = hiddenPredecessor(root);
+      const original = readFileSync(join(fence, "opencode.db"));
+      const other = "task-unrelated";
+      const fresh = f.source([schedule("aut_new")]);
+      const sync = vi.spyOn(fs, "fsyncSync").mockImplementation(() => {
+        throw Object.assign(new Error("test durability failure"), { code: "EIO" });
+      });
+      try {
+        expect(retain(f, wake.path, "governed-assist", predecessor)).toMatchObject({
+          ok: true,
+          entryCount: 2,
+          blockedCount: 1,
+        });
+        expect(retain(f, fresh, "governed-assist", undefined, other)).toMatchObject({
+          ok: true,
+          entryCount: 3,
+          blockedCount: 1,
+        });
+        expect(readFileSync(join(fence, "opencode.db"))).toEqual(original);
+        expect([...f.store.listTaskIds()].sort()).toEqual([TASK, other].sort());
+        expect(listRetainedSchedules(f.store, other, VERSION)?.schedules).toMatchObject([
+          { id: "aut_new", consentMode: "governed-assist" },
+        ]);
+      } finally {
+        sync.mockRestore();
+      }
+
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune()).toMatchObject({ entryCount: 2, blocked: 0 });
+      expect(existsSync(fence)).toBe(false);
+    },
+  );
+
+  it("leaves a fence to the normal limits when directory durability is unavailable", async () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+    const wake = wakeCopy(f);
+    const predecessor = wake.fence();
+    const fence = hiddenPredecessor(root);
+    f.clock.value += 1;
+
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd): void => {
+      if (fstatSync(fd).isDirectory())
+        throw Object.assign(new Error("test unsupported directory sync"), { code: "EINVAL" });
+      actual.fsyncSync(fd);
+    });
+    try {
+      expect(retain(f, wake.path, "governed-assist", predecessor)).toMatchObject({
+        ok: true,
+        entryCount: 2,
+      });
+      expect(existsSync(fence)).toBe(true);
+    } finally {
+      sync.mockRestore();
+    }
+
+    const expired = createRetainedSessionStore({
+      root,
+      now: () => NOW + 2,
+      limits: { maxAgeMs: 1 },
+    });
+    expect(expired.prune()).toMatchObject({ expired: 1, entryCount: 1 });
+    expect(existsSync(fence)).toBe(false);
+    expect(expired.listTaskIds()).toEqual([TASK]);
+  });
+
+  it.skipIf(!directorySyncAvailable)(
+    "keeps proof through an ordinary successor edit and prunes the exact fence after restart",
+    async () => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+      const wake = wakeCopy(f);
+      const predecessor = wake.fence();
+      const fence = hiddenPredecessor(root);
+      const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+      const remove = vi.spyOn(fs, "rmSync").mockImplementation((path, options): void => {
+        if (path === fence) throw new Error("test interruption after publication");
+        actual.rmSync(path, options);
+      });
+      try {
+        expect(() => retain(f, wake.path, "governed-assist", predecessor)).toThrow(
+          "test interruption after publication",
+        );
+        expect(
+          f.store.editEntry(TASK, (database) =>
+            database.prepare("UPDATE automation SET status = 'paused'").run(),
+          ),
+        ).toMatchObject({ ok: true });
+        expect(existsSync(fence)).toBe(true);
+      } finally {
+        remove.mockRestore();
+      }
+
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune().entryCount).toBe(1);
+      expect(existsSync(fence)).toBe(false);
+      expect(listRetainedSchedules(restarted, TASK, VERSION)?.schedules).toMatchObject([
+        { id: "aut_a", status: "paused" },
+      ]);
+    },
+  );
+
+  it("makes an interrupted handoff ineligible after reopening and pruning", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const copy = wakeCopy(f);
+
+    copy.fence();
+
+    const reopened = createRetainedSessionStore({ root: join(f.root, "retained"), now: () => NOW });
+    expect(reopened.listTaskIds()).toEqual([]);
+    expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
+    expect(reopened.editEntry(TASK, () => undefined)).toEqual({
+      ok: false,
+      reason: "no-retained-state",
+    });
+    expect(() => wakeCopy({ ...f, store: reopened }, "after-interruption.db")).toThrow(
+      "scheduled checkout did not supply the predecessor guard",
+    );
+    expect(reopened.prune().entryCount).toBe(1);
+    const hidden = hiddenPredecessor(join(f.root, "retained"));
+    expect(existsSync(join(hidden, "opencode.db"))).toBe(true);
+    expect(listRetainedSchedules(reopened, TASK, VERSION)).toBeUndefined();
+  });
+
+  it.each(["aside", "canonical", "legacy aside"] as const)(
+    "keeps an older %s fence when a fresh session publishes and wakes",
+    (layout) => {
+      const f = fixture();
+      const root = join(f.root, "retained");
+      const key = retainedSessionKey(TASK);
+      expect(retain(f, f.source([schedule("aut_old")]), "supervised-coding").ok).toBe(true);
+      wakeCopy(f).fence();
+      const original = hiddenPredecessor(root);
+      const database = readFileSync(join(original, "opencode.db"));
+      if (layout === "canonical") renameSync(original, join(root, key));
+      const legacy = join(root, `.wake-fenced-${key}`);
+      if (layout === "legacy aside" && original !== legacy) renameSync(original, legacy);
+
+      const reopened = { ...f, store: createRetainedSessionStore({ root, now: () => NOW }) };
+      expect(listRetainedSchedules(reopened.store, TASK, VERSION)).toBeUndefined();
+      expect(retain(reopened, f.source([schedule("aut_next")]), "governed-assist").ok).toBe(true);
+      const retainedFence = hiddenPredecessor(root);
+      expect(readFileSync(join(retainedFence, "opencode.db"))).toEqual(database);
+      expect(listRetainedSchedules(reopened.store, TASK, VERSION)?.schedules).toMatchObject([
+        { id: "aut_next", consentMode: "governed-assist" },
+      ]);
+
+      const next = wakeCopy(reopened, "fresh-wake.db");
+      const predecessor = next.fence();
+      expect(reopened.store.prune().entryCount).toBe(2);
+      expect(retain(reopened, next.path, "governed-assist", predecessor).ok).toBe(true);
+      const restarted = createRetainedSessionStore({ root, now: () => NOW });
+      expect(restarted.prune().entryCount).toBe(directorySyncAvailable ? 2 : 3);
+      expect(readFileSync(join(retainedFence, "opencode.db"))).toEqual(database);
+      expect(listRetainedSchedules(restarted, TASK, VERSION)?.schedules).toMatchObject([
+        { id: "aut_next", consentMode: "governed-assist" },
+      ]);
+      restarted.remove(TASK);
+      expect(readdirSync(root)).toEqual([]);
+    },
+  );
+
+  it.each(["explicitly", "during orphan pruning"] as const)(
+    "removes a fenced predecessor when its task is removed %s",
+    (method) => {
+      const f = fixture();
+      expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+        ok: true,
+      });
+      wakeCopy(f).fence();
+
+      if (method === "explicitly") {
+        f.store.remove(TASK);
+      } else {
+        expect(f.store.prune((taskId) => taskId !== TASK)).toMatchObject({
+          entryCount: 0,
+          orphaned: 1,
+        });
+      }
+      expect(readdirSync(join(f.root, "retained"))).toEqual([]);
+    },
+  );
+
+  it("explicitly removes every exact fence of the task and leaves other directories alone", () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    const unrelated = "different-task";
+    expect(retain(f, f.source([schedule("aut_old")]), "governed-assist").ok).toBe(true);
+    wakeCopy(f, "old-wake.db").fence();
+    expect(retain(f, f.source([schedule("aut_next")]), "governed-assist").ok).toBe(true);
+    wakeCopy(f, "new-wake.db").fence();
+    expect(
+      retain(f, f.source([schedule("aut_elsewhere")]), "governed-assist", undefined, unrelated).ok,
+    ).toBe(true);
+    wakeCopy(f, "unrelated-wake.db", unrelated).fence();
+    expect(f.store.prune().entryCount).toBe(3);
+
+    const other = readdirSync(root).find((name) => name.endsWith(retainedSessionKey(unrelated)));
+    const unrecognized = `.wake-fenced-unrecognized-${retainedSessionKey(TASK)}`;
+    mkdirSync(join(root, unrecognized));
+    f.store.remove(TASK);
+
+    expect(readdirSync(root).sort()).toEqual([other, unrecognized].sort());
+  });
+
+  it("keeps a canonical fence attributable if publishing a successor fails", async () => {
+    const f = fixture();
+    const root = join(f.root, "retained");
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    wakeCopy(f).fence();
+    const key = retainedSessionKey(TASK);
+    const canonical = join(root, key);
+    renameSync(hiddenPredecessor(root), canonical);
+    const source = f.source([schedule("aut_next")]);
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const swap = vi.spyOn(fs, "renameSync").mockImplementation((from, to): void => {
+      if (String(from).startsWith(join(root, ".staging-")) && to === canonical) {
+        throw new Error("test successor publish failure");
+      }
+      actual.renameSync(from, to);
+    });
+    try {
+      expect(() => retain(f, source, "governed-assist")).toThrow("test successor publish failure");
+    } finally {
+      swap.mockRestore();
+    }
+
+    expect(f.store.prune().entryCount).toBe(1);
+    expect(existsSync(join(hiddenPredecessor(root), "opencode.db"))).toBe(true);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
+  });
+
+  it("restores the original manifest and its schedule after a definitive refusal", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const original = manifest(f);
+    const predecessor = wakeCopy(f).fence();
+
+    predecessor.restore();
+
+    expect(manifest(f)).toEqual(original);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_a", status: "active", runCount: 0, consentMode: "supervised-coding" },
+    ]);
+  });
+
+  it("revokes the receipt after definitive refusal even when the same original is fenced again", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding").ok).toBe(true);
+    const first = wakeCopy(f, "first-wake.db");
+    const refused = first.fence();
+    refused.restore();
+    const next = wakeCopy(f, "next-wake.db");
+    const released = next.fence();
+
+    expect(retain(f, first.path, "governed-assist", refused)).toEqual({
+      ok: false,
+      reason: "session-mismatch",
+    });
+    expect(f.store.prune().entryCount).toBe(1);
+    expect(f.store.listTaskIds()).toEqual([]);
+    expect(retain(f, next.path, "governed-assist", released).ok).toBe(true);
+    expect(f.store.listTaskIds()).toEqual([TASK]);
+  });
+
+  it("refuses to take or restore a predecessor across a newer entry", () => {
+    const f = fixture();
+    expect(retain(f, f.source([schedule("aut_a")]), "supervised-coding")).toMatchObject({
+      ok: true,
+    });
+    const stale = wakeCopy(f).fence;
+    const copy = wakeCopy(f, "second-copy.db");
+    const pending = copy.fence();
+    expect(retain(f, f.source([schedule("aut_b")]), "governed-assist")).toMatchObject({ ok: true });
+
+    expect(stale).toThrow("retained-wake-predecessor-changed");
+    expect(pending.restore).toThrow("retained-wake-entry-occupied");
+    expect(() => retain(f, copy.path, "autonomous-delivery", pending)).toThrow(
+      "retained-wake-entry-occupied",
+    );
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_b", consentMode: "governed-assist" },
+    ]);
+  });
+
+  it("carries prior schedule consent into the audited successor", () => {
+    const f = fixture();
+    const source = f.source([schedule("aut_a"), schedule("aut_missing")]);
+    expect(retain(f, source, "supervised-coding")).toMatchObject({ ok: true });
+    writeFileSync(
+      join(f.root, "retained", retainedSessionKey(TASK), "manifest.json"),
+      JSON.stringify({ ...manifest(f), scheduleModes: { aut_a: "supervised-coding" } }),
+    );
+    const { path, fence } = wakeCopy(f);
+    const wakePredecessor = fence();
+    const database = new DatabaseSync(path);
+    try {
+      expect(
+        database.prepare("UPDATE automation SET run_count = 1 WHERE id = 'aut_a'").run().changes,
+      ).toBe(1);
+    } finally {
+      database.close();
+    }
+
+    expect(retain(f, path, "autonomous-delivery", wakePredecessor)).toMatchObject({ ok: true });
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_a", runCount: 1, consentMode: "supervised-coding" },
+      { id: "aut_missing", runCount: 0, consentMode: "governed-assist" },
+    ]);
+  });
+});
 
 describe("retaining a session's schedules", () => {
   it("admits the session's own schedules and records the run's mode in the ledger", () => {
@@ -368,7 +884,7 @@ describe("listing a task's retained schedules", () => {
       "supervised-coding",
     );
 
-    const listed = listRetainedSchedules(f.store, TASK);
+    const listed = listRetainedSchedules(f.store, TASK, VERSION);
 
     expect(listed).toEqual({
       taskId: TASK,
@@ -416,7 +932,7 @@ describe("listing a task's retained schedules", () => {
       }),
     );
 
-    expect(listRetainedSchedules(f.store, TASK)?.schedules).toEqual([
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toEqual([
       {
         id: "sch_old",
         status: "removed",
@@ -435,14 +951,44 @@ describe("listing a task's retained schedules", () => {
       },
     ]);
     // The copy's own rows (`aut_a`) are never read under another runtime: only the ledger shows.
-    expect(JSON.stringify(listRetainedSchedules(f.store, TASK))).not.toContain("aut_a");
-    expect(JSON.stringify(listRetainedSchedules(f.store, TASK))).not.toContain(PROMPT);
-    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW)).toEqual(
-      controlRetainedSchedule(f.store, TASK, "aut_missing", "delete", NOW),
+    expect(JSON.stringify(listRetainedSchedules(f.store, TASK, VERSION))).not.toContain("aut_a");
+    expect(JSON.stringify(listRetainedSchedules(f.store, TASK, VERSION))).not.toContain(PROMPT);
+    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW, VERSION)).toEqual(
+      controlRetainedSchedule(f.store, TASK, "aut_missing", "delete", NOW, VERSION),
     );
-    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW)).toMatchObject({
-      ok: false,
-    });
+    expect(controlRetainedSchedule(f.store, TASK, "sch_old", "delete", NOW, VERSION)).toMatchObject(
+      {
+        ok: false,
+      },
+    );
+  });
+
+  // #4698 review: after a signed runtime B replaced the compiled runtime A (same contracts), an
+  // entry retained by A is refused by the checkout, so none of its schedules may be due or change.
+  it("treats an entry of another activated version as another runtime, whatever contracts it shares", () => {
+    const f = fixture();
+    retain(f, f.source([schedule("aut_a")]), "supervised-coding");
+    const signedB = `${VERSION}-signed-b`;
+
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toMatchObject([
+      { id: "aut_a", status: "active" },
+    ]);
+    for (const runtimeVersion of [signedB, undefined]) {
+      expect(listRetainedSchedules(f.store, TASK, runtimeVersion)?.schedules).toEqual([
+        {
+          id: "aut_a",
+          status: "removed",
+          cadence: "other",
+          runCount: 0,
+          failures: 0,
+          consentMode: "supervised-coding",
+        },
+      ]);
+      expect(
+        controlRetainedSchedule(f.store, TASK, "aut_a", "pause", NOW, runtimeVersion),
+      ).toMatchObject({ ok: false, reason: "not-found" });
+    }
+    expect(retainedScheduleCount(f.store, TASK)).toBe(1);
   });
 
   it("lists nothing as removed for an entry of a previous runtime without a schedule ledger", () => {
@@ -452,7 +998,7 @@ describe("listing a task's retained schedules", () => {
     const { scheduleModes: _dropped, ...rest } = manifest(f);
     writeFileSync(path, JSON.stringify({ ...rest, runtimeVersion: "2.2.5" }));
 
-    expect(listRetainedSchedules(f.store, TASK)?.schedules).toEqual([]);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toEqual([]);
   });
 
   it("lists a current entry from its rows, never a ledger id without a row as removed", () => {
@@ -468,17 +1014,17 @@ describe("listing a task's retained schedules", () => {
       }),
     );
 
-    const listed = listRetainedSchedules(f.store, TASK)?.schedules ?? [];
+    const listed = listRetainedSchedules(f.store, TASK, VERSION)?.schedules ?? [];
     expect(listed.map((entry) => [entry.id, entry.status])).toEqual([["aut_a", "active"]]);
   });
 
   it("returns nothing for a task without an entry, and no schedule for one without a ledger", () => {
     const f = fixture();
-    expect(listRetainedSchedules(f.store, TASK)).toBeUndefined();
+    expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
     expect(retainedScheduleCount(f.store, TASK)).toBe(0);
 
     retain(f, f.source([]));
-    expect(listRetainedSchedules(f.store, TASK)?.schedules).toEqual([]);
+    expect(listRetainedSchedules(f.store, TASK, VERSION)?.schedules).toEqual([]);
     expect(retainedScheduleCount(f.store, TASK)).toBe(0);
   });
 
@@ -490,7 +1036,7 @@ describe("listing a task's retained schedules", () => {
     bytes[bytes.length - 1] = (bytes.at(-1) ?? 0) ^ 0xff;
     writeFileSync(database, bytes);
 
-    expect(listRetainedSchedules(f.store, TASK)).toBeUndefined();
+    expect(listRetainedSchedules(f.store, TASK, VERSION)).toBeUndefined();
   });
 
   it("names the task ids whose entries are whole", () => {
@@ -509,7 +1055,7 @@ describe("controlling a retained schedule", () => {
     id: string,
     action: "pause" | "resume" | "delete",
   ): ReturnType<typeof controlRetainedSchedule> {
-    return controlRetainedSchedule(f.store, TASK, id, action, f.clock.value);
+    return controlRetainedSchedule(f.store, TASK, id, action, f.clock.value, VERSION);
   }
 
   it("pauses an active schedule and resumes it with its failures and retry cleared", () => {

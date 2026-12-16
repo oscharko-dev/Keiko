@@ -7,6 +7,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchRuntimeApprovalDecisionRequest,
   CodingWorkbenchRuntimeApprovalReviewChannelPayload,
   CodingWorkbenchRuntimeFollowUpRequest,
@@ -35,6 +36,9 @@ import {
   validateCodingWorkbenchRuntimeQuestionsChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
+  CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
+  parseCodingWorkbenchRunMemoriesChannelPayload,
+  unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
@@ -44,6 +48,7 @@ import {
   validateCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeSnapshot,
   validateCodingWorkbenchRuntimeSseEvent,
+  type CodingWorkbenchRunMemoriesChannelPayload,
   type CodingWorkbenchRuntimeCommandsChannelPayload,
   type CodingWorkbenchRuntimeInboxChannelPayload,
   type CodingWorkbenchRuntimeInboxRequest,
@@ -71,50 +76,37 @@ import {
 import type { ClientCodingRuntimeCall } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ApiError } from "./api";
 import { bffFetchJson, bffRequestErrorKind, newClientCorrelationId } from "./http";
+import { withWorkbenchSlot } from "./workbench-slot";
 import {
   repairLocalCodingAppSessionWithEvidence,
   reportCodingAppSessionUnpairedRead,
 } from "./coding-app-session-client";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { reportCodingWorkbenchRequestTimeout } from "./coding-workbench-request-timeout";
-import { createSameOriginApiEventSource } from "./safe-event-source";
 import { runtimeIssueFailure, runtimeModelRefusal } from "./coding-workbench-issue-errors";
 import { secureRandomId } from "./secure-random";
 
 const RUNTIME_ROOT = "/api/coding-workbench/runtime";
 
-// A request the BFF accepts but never answers would hold the serialized mutation queue and the run
-// refresh join forever, taking away Stop/Approve/Deny (stability audit item 1). Every call kind has
-// its own client-side deadline, set from what was measured (issue #4109: real Gemma through LiteLLM
-// under shared load, warm models, n = 3..6 per call). A timeout is reported with its call kind and
-// deadline (`client.coding-workbench.request-timed-out`), so each bound can be judged from the log.
-//
-// - status and snapshot reads: p50 3.5 ms / p95 6 ms mid-turn (idle p95 4 ms). 10 s is about 1,700x
-//   the measured p95: a read that has not answered by then is hung, not slow.
-// - Stop: p50 1,568 ms / p95 2,558 ms (it waits for the runtime to settle). 15 s is about 6x the
-//   measured p95, and short enough that a hung Stop gives control back before a minute passes.
-// - start: p50 4,029 ms / p95 4,591 ms for a WARM model. A cold model load and a cold OpenCode start
-//   are not measured and a Start can wait on workspace preparation, so it keeps the longest bound
-//   (180 s, about 39x the warm p95) rather than being cut off while it is making progress.
-// - every other mutation (approve, deny, takeover, retry, recovery acknowledgement, pause, resume,
-//   follow-up, undo, inbox, research revoke, question answers) is NOT measured, so it keeps the 60 s
-//   bound it always had until a measurement justifies a tighter one.
+// Reads and controls have measured client deadlines (#4109). Status and snapshot reads measured
+// 6 ms at p95 and Stop measured 2,558 ms. Unmeasured run controls keep their existing 60 s bound.
+// Start and recovery Retry may wait for gateway readiness. Their caller can cancel that wait
+// while the server owns readiness and native startup deadlines (ADR-0137, ADR-0187).
 const RUNTIME_STATUS_TIMEOUT_MS = 10_000;
 const RUNTIME_STOP_TIMEOUT_MS = 15_000;
 const RUNTIME_MUTATION_TIMEOUT_MS = 60_000;
-const RUNTIME_START_TIMEOUT_MS = 180_000;
 
 // Exhaustive over the closed report vocabulary: a new call kind cannot ship without a decision on
 // its deadline.
-const RUNTIME_CALL_DEADLINE_MS: Readonly<Record<ClientCodingRuntimeCall, number>> = {
+const RUNTIME_CALL_DEADLINE_MS: Readonly<Record<ClientCodingRuntimeCall, number | null>> = {
   status: RUNTIME_STATUS_TIMEOUT_MS,
   readiness: RUNTIME_STATUS_TIMEOUT_MS,
   snapshot: RUNTIME_STATUS_TIMEOUT_MS,
-  start: RUNTIME_START_TIMEOUT_MS,
+  start: null,
   stop: RUNTIME_STOP_TIMEOUT_MS,
   approval: RUNTIME_MUTATION_TIMEOUT_MS,
   takeover: RUNTIME_MUTATION_TIMEOUT_MS,
-  retry: RUNTIME_MUTATION_TIMEOUT_MS,
+  retry: null,
   "recovery-ack": RUNTIME_MUTATION_TIMEOUT_MS,
   pause: RUNTIME_MUTATION_TIMEOUT_MS,
   resume: RUNTIME_MUTATION_TIMEOUT_MS,
@@ -155,13 +147,14 @@ export function isCodingWorkbenchPreempted(error: unknown): error is CodingWorkb
  * response could carry an id) is still reported under the id the BFF would have logged it by. Only
  * the call's own deadline is a timeout: a caller's abort, a preemption and a server refusal are not.
  */
-async function sendBounded<T>(
+async function sendRuntimeRequest<T>(
   call: ClientCodingRuntimeCall,
   callerSignal: AbortSignal | undefined,
-  send: (signal: AbortSignal, correlationId: string) => Promise<T>,
+  send: (signal: AbortSignal | null, correlationId: string) => Promise<T>,
   correlationId: string = newClientCorrelationId(),
 ): Promise<T> {
   const deadlineMs = RUNTIME_CALL_DEADLINE_MS[call];
+  if (deadlineMs === null) return send(callerSignal ?? null, correlationId);
   const deadline = AbortSignal.timeout(deadlineMs);
   const signal = callerSignal === undefined ? deadline : AbortSignal.any([callerSignal, deadline]);
   try {
@@ -186,20 +179,45 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly correlationId?: string;
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
+}
+
+/** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
+function runtimeWidenedSelectionField(
+  value: unknown,
+): CodingWorkbenchRetryWidenedField | undefined {
+  if (typeof value !== "object" || value === null || !("widenedSelectionField" in value))
+    return undefined;
+  const field = value.widenedSelectionField;
+  return CODING_WORKBENCH_RETRY_WIDENED_FIELDS.find((known) => known === field);
+}
+
+/** The closed refusal facts a refused runtime request may name; each crosses only when known. */
+function runtimeRefusalFacts(
+  error: ApiError,
+): Pick<
+  CodingWorkbenchRuntimeApiError,
+  "issueBindingFailure" | "modelRefusalReason" | "widenedSelectionField"
+> {
+  const issueBindingFailure = runtimeIssueFailure(error);
+  const modelRefusalReason = runtimeModelRefusal(error);
+  const widenedSelectionField = runtimeWidenedSelectionField(error);
+  return {
+    ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
+    ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+    ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+  };
 }
 
 export function codingWorkbenchRuntimeApiError(error: unknown): CodingWorkbenchRuntimeApiError {
   if (error instanceof ApiError) {
-    const issueBindingFailure = runtimeIssueFailure(error);
-    const modelRefusalReason = runtimeModelRefusal(error);
     return {
       code: error.code,
       message: error.message,
       retryable:
         error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500,
       ...(error.correlationId === undefined ? {} : { correlationId: error.correlationId }),
-      ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
-      ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
+      ...runtimeRefusalFacts(error),
     };
   }
   if (isDeadlineError(error)) {
@@ -362,6 +380,8 @@ function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
   if (failure !== undefined) Object.assign(error, { issueBindingFailure: failure });
   const modelRefusalReason = runtimeModelRefusal(envelope);
   if (modelRefusalReason !== undefined) Object.assign(error, { modelRefusalReason });
+  const widenedSelectionField = runtimeWidenedSelectionField(envelope);
+  if (widenedSelectionField !== undefined) Object.assign(error, { widenedSelectionField });
   if (
     typeof envelope === "object" &&
     envelope !== null &&
@@ -372,24 +392,35 @@ function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
   }
 }
 
+interface PostSnapshotOptions {
+  /** The Workbench the request belongs to; slot 0 sends none. */
+  readonly workbenchSlot?: number | undefined;
+  /** The caller repairs its own marked session refusal, so the shared client must not. */
+  readonly ownsSessionRepair?: boolean;
+}
+
 function postSnapshot<T>(
   call: ClientCodingRuntimeCall,
   path: string,
   body: T,
   signal?: AbortSignal,
   repairedCorrelationId?: string,
-  ownsSessionRepair = false,
+  options: PostSnapshotOptions = {},
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const { workbenchSlot, ownsSessionRepair = false } = options;
   // A replay after a repair, and a Start that repairs its own marked refusal, never let the shared
   // client start a second repair of the same refusal (#4673).
   const repairSession = repairedCorrelationId === undefined && !ownsSessionRepair;
-  return sendBounded(
+  return sendRuntimeRequest(
     call,
     signal,
-    (deadline, correlationId) =>
+    (requestSignal, correlationId) =>
       bffFetchJson(
         path,
-        { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: deadline },
+        withWorkbenchSlot(
+          { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: requestSignal },
+          workbenchSlot,
+        ),
         {
           validator: snapshotValidator,
           enrichError: enrichRuntimeIssueFailure,
@@ -418,6 +449,7 @@ async function retryStartAfterSessionRepair(
   input: CodingWorkbenchRuntimeStartRequest,
   denied: ApiError,
   signal: AbortSignal | undefined,
+  workbenchSlot: number | undefined,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   const repair = await repairLocalCodingAppSessionWithEvidence(signal);
   signal?.throwIfAborted();
@@ -445,6 +477,7 @@ async function retryStartAfterSessionRepair(
       input,
       signal,
       correlationId,
+      { workbenchSlot },
     );
     report("replayed");
     return snapshot;
@@ -482,24 +515,34 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 // Bounded like the status read (U-45): the read used to carry no deadline and shared one in-flight
 // request, so a first read that never settled stood in for every later one. A read with its own
 // signal is never shared, which is what keeps one hung request from answering the rest.
+// Readiness, status and start are the runtime calls that name no run, so they carry the Workbench
+// slot in a header (owner decision 2026-12-12). Run routes address the durable run ID.
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeReadiness> {
   const query = new URLSearchParams({ requestedMode });
-  return sendBounded("readiness", undefined, (signal, correlationId) =>
+  return sendRuntimeRequest("readiness", undefined, (signal, correlationId) =>
     bffFetchJson(
       `${RUNTIME_ROOT}/readiness?${query.toString()}`,
-      { cache: "no-store", signal },
+      withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: readinessValidator, correlationId },
     ),
   );
 }
 
-export function getCodingWorkbenchRuntimeStatus(): Promise<CodingWorkbenchRuntimeSnapshot> {
-  return sendBounded("status", undefined, (signal, correlationId) =>
+export function getCodingWorkbenchRuntimeStatus(
+  workbenchSlot?: number,
+  admissionRequestId?: string,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const query =
+    admissionRequestId === undefined
+      ? ""
+      : `?${new URLSearchParams({ admission: admissionRequestId }).toString()}`;
+  return sendRuntimeRequest("status", undefined, (signal, correlationId) =>
     bffFetchJson(
-      `${RUNTIME_ROOT}/status`,
-      { cache: "no-store", signal },
+      `${RUNTIME_ROOT}/status${query}`,
+      withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: snapshotValidator, correlationId },
     ),
   );
@@ -508,7 +551,7 @@ export function getCodingWorkbenchRuntimeStatus(): Promise<CodingWorkbenchRuntim
 export function getCodingWorkbenchRuntimeSnapshot(
   runId: string,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
-  return sendBounded("snapshot", undefined, (signal, correlationId) =>
+  return sendRuntimeRequest("snapshot", undefined, (signal, correlationId) =>
     bffFetchJson(
       runPath(runId),
       { cache: "no-store", signal },
@@ -518,7 +561,7 @@ export function getCodingWorkbenchRuntimeSnapshot(
 }
 
 // `signal` is the queue's preemption signal: Stop aborts the wait of a mutation it takes the place
-// of (#4109). Every mutation below takes one and joins it to its own deadline.
+// of (#4109). Bounded controls also observe their client deadline.
 /** A run-scoped lifecycle POST: every one validates and returns the run's snapshot. */
 function runSnapshotPost<Body>(
   call: ClientCodingRuntimeCall,
@@ -530,13 +573,17 @@ function runSnapshotPost<Body>(
 export async function startCodingWorkbenchRuntime(
   input: CodingWorkbenchRuntimeStartRequest,
   signal?: AbortSignal,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   try {
     // Start owns the repair of its marked pre-body refusal: one repair, then at most one replay.
-    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal, undefined, true);
+    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal, undefined, {
+      workbenchSlot,
+      ownsSessionRepair: true,
+    });
   } catch (error) {
     if (!isPreBodyStartDenial(error)) throw error;
-    return retryStartAfterSessionRepair(input, error, signal);
+    return retryStartAfterSessionRepair(input, error, signal, workbenchSlot);
   }
 }
 
@@ -643,6 +690,26 @@ export function fetchCodingWorkbenchRuntimeMcp(
       validator: (path, value) =>
         parsedOrRefused(path, parseCodingWorkbenchRuntimeMcpChannelPayload(value)),
       unpairedProjection: () => unpairedObserved(unpairedCodingWorkbenchRuntimeMcpChannelPayload()),
+    },
+  );
+}
+
+/**
+ * The memories a run used, start context and mid-run recalls, over the authenticated app-session
+ * channel (MemoriaViva in the Workbench). An unpaired window receives `{ session: "unpaired" }`.
+ */
+export function fetchCodingWorkbenchRunMemories(
+  runId: string,
+  init?: { readonly signal?: AbortSignal | undefined },
+): Promise<CodingWorkbenchRunMemoriesChannelPayload> {
+  return bffFetchJson(
+    runPath(runId, "/memories"),
+    { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
+    {
+      validator: (path, value) =>
+        parsedOrRefused(path, parseCodingWorkbenchRunMemoriesChannelPayload(value)),
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRunMemoriesChannelPayload()),
     },
   );
 }
@@ -839,23 +906,6 @@ export const answerCodingWorkbenchRuntimeQuestion =
 
 export const rejectCodingWorkbenchRuntimeQuestion =
   runSnapshotPost<CodingWorkbenchRuntimeQuestionRejectBody>("question-reject", "/questions/reject");
-
-export function createCodingWorkbenchRuntimeEventSource(
-  runId: string,
-  cursor?: string,
-): EventSource {
-  const suffix =
-    cursor === undefined || cursor.length === 0
-      ? "/events"
-      : `/events?cursor=${encodeURIComponent(cursor)}`;
-  const source = createSameOriginApiEventSource(runPath(runId, suffix));
-  if (source !== null) return source;
-  throw new ApiError(
-    "CODING_RUNTIME_STREAM_UNAVAILABLE",
-    "The runtime event stream is unavailable in this browser context.",
-    0,
-  );
-}
 
 export function parseCodingWorkbenchRuntimeEvent(data: string): CodingWorkbenchRuntimeSseEvent {
   let value: unknown;

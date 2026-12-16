@@ -92,6 +92,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Prove a relayed tree end to end
         run: node scripts/testing/test-windows-relay-confinement.mjs --helper relay-out/keiko-runtime-supervisor.exe
+      - name: Prove run resource bounds with the release-built supervisor
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node node_modules/@typescript/native/bin/tsc -b packages/keiko-mcp/tsconfig.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node native/runtime-supervisor/test-protocol.mjs --helper relay-out/keiko-runtime-supervisor.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relay-runtime-supervisor-windows-x64

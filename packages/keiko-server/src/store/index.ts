@@ -36,6 +36,7 @@ export {
   type UiStoreErrorCode,
   invalidPath,
   invalidRequest,
+  jiraPodRefusal,
   notFound,
   pathNotDirectory,
   pathNotFound,

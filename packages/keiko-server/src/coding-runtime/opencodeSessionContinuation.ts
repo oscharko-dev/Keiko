@@ -2,24 +2,32 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
 import { isCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 
 import {
+  memoryContinuationRefusal,
+  NO_MEMORY_PROVENANCE,
   recordSessionContinuity,
   type CodingSessionContinuity,
   type ContinuityIntent,
+  type ContinuityOutcome,
   type ContinuityReason,
+  blockedWakeMayRetry,
   type ForkBoundary,
+  type RetainedMemoryProvenance,
   type SessionContinuityRecord,
 } from "./codingSessionContinuity.js";
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
 import { NATIVE_SESSION_ANCESTRY_MAX_DEPTH } from "./opencodeNativeSessionTree.js";
 import { holdSchedulerLease, removeInheritedSchedules } from "./opencodeScheduleLease.js";
+import type { ScheduledWakeHandoff } from "./opencodeScheduledWakeTurn.js";
 import type {
   CheckoutResult,
   RetainedSessionBinding,
   RetainedSessionSource,
   RetainedSessionStore,
+  RetainedWakePredecessor,
 } from "./opencodeSessionRetention.js";
 import type { OpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
 import { codingRuntimeFactDigest } from "./runtimeAuthorityService.js";
@@ -51,6 +59,11 @@ export interface SessionContinuationContext {
    * only a task retained in the run's own workspace.
    */
   readonly forkSource?: (() => RetainedSessionSource | undefined) | undefined;
+  /**
+   * The scopes the run may use memory in, as its start decided; none when it may not. A retained
+   * session's memory text continues only if it still holds within them (#4698 review).
+   */
+  readonly memoryScopes?: readonly MemoryScope[] | undefined;
 }
 
 export interface ContinuedRunLocation {
@@ -73,6 +86,7 @@ export interface RunContinuation {
   baselineIds?: ReadonlySet<string> | undefined;
   /** The fork source's location, where the retained session still is until it is moved. */
   readonly sourceDirectory?: string | undefined;
+  readonly fenceWakePredecessor?: () => RetainedWakePredecessor;
 }
 
 const BENIGN_REASONS: ReadonlySet<ContinuityReason> = new Set([
@@ -80,6 +94,8 @@ const BENIGN_REASONS: ReadonlySet<ContinuityReason> = new Set([
   "disabled",
   "not-native-profile",
   "no-retained-state",
+  "memory-withdrawn",
+  "memory-provenance-unknown",
 ]);
 
 export function runtimeDatabasePath(runRoot: string): string {
@@ -141,18 +157,46 @@ export function seedContinuation(
   context: SessionContinuationContext,
   location: ContinuedRunLocation,
 ): RunContinuation | undefined {
+  const continuation = seedOrFallBack(context, location);
+  if (continuation === undefined && context.service.outcome(location.runId)?.kind === "blocked")
+    throw new ScheduledWakeBlockedError();
+  return continuation;
+}
+
+/**
+ * A scheduled wake posts no prompt and needs its retained session's schedules: one whose session
+ * cannot be continued does not start fresh. Its run fails before the runtime launches, and the
+ * task's retained entry with its schedules stays for the person to decide (#4698 review).
+ */
+export class ScheduledWakeBlockedError extends Error {
+  public constructor() {
+    super("scheduled-wake-blocked");
+    this.name = "ScheduledWakeBlockedError";
+  }
+}
+
+function isScheduledWake(intent: ContinuityIntent | undefined): boolean {
+  return intent?.kind === "resume" && intent.scheduled === true;
+}
+
+function seedOrFallBack(
+  context: SessionContinuationContext,
+  location: ContinuedRunLocation,
+): RunContinuation | undefined {
   const intent = context.service.take(location.runId);
   if (intent === undefined) return undefined;
-  if (context.freshReasoningHistory === true) {
-    recordFallBack(context, location, intent, "reasoning-history-unavailable");
-    return undefined;
-  }
-  const taskId = intent.kind === "resume" ? intent.taskId : intent.sourceTaskId;
+  // Retention switched off is the configuration's own choice and is named first; a model profile
+  // whose reasoning history cannot be replayed comes next, with its own truthful notice (#4698).
   const store = context.service.store;
   if (store === undefined) {
     recordFallBack(context, location, intent, "disabled");
     return undefined;
   }
+  if (context.freshReasoningHistory === true) {
+    recordFallBack(context, location, intent, "reasoning-history-unavailable");
+    return undefined;
+  }
+  const taskId = intent.kind === "resume" ? intent.taskId : intent.sourceTaskId;
   let checkout: CheckoutResult;
   try {
     checkout = store.checkout(checkoutInput(context, location, intent, taskId));
@@ -165,15 +209,9 @@ export function seedContinuation(
     recordFallBack(context, location, intent, checkout.reason);
     return undefined;
   }
-  try {
-    holdRetainedSchedules(runtimeDatabasePath(location.runRoot), intent);
-  } catch (error) {
-    // A copy whose schedules Keiko cannot hold could fire one at the runtime's boot: it never runs.
-    rmSync(runtimeDatabasePath(location.runRoot), { force: true });
-    recordFallBack(context, location, intent, "copy-failed", error);
-    return undefined;
-  }
-  const { sessionId, databaseBytes, messageCount, ageMs, sourceDirectory } = checkout;
+  if (!admitSeededCopy(context, location, intent, checkout.memoryProvenance)) return undefined;
+  const { sessionId, databaseBytes, messageCount, ageMs, sourceDirectory, fenceWakePredecessor } =
+    checkout;
   return {
     intent,
     taskId,
@@ -182,7 +220,63 @@ export function seedContinuation(
     messageCount,
     ageMs,
     ...(sourceDirectory === undefined ? {} : { sourceDirectory }),
+    ...(fenceWakePredecessor === undefined ? {} : { fenceWakePredecessor }),
   };
+}
+
+/**
+ * Whether the seeded copy may open: its memory text still holds and its schedules are held. From
+ * then on the run's session holds that memory text, so Memory names it as the run's own (#4698
+ * review). A refused copy is removed with its recorded reason.
+ */
+function admitSeededCopy(
+  context: SessionContinuationContext,
+  location: ContinuedRunLocation,
+  intent: ContinuityIntent,
+  provenance: RetainedMemoryProvenance | undefined,
+): boolean {
+  const memoryProvenance = continuableMemory(context, location, intent, provenance);
+  if (memoryProvenance === undefined) return false;
+  try {
+    holdRetainedSchedules(runtimeDatabasePath(location.runRoot), intent);
+  } catch (error) {
+    // A copy whose schedules Keiko cannot hold could fire one at the runtime's boot: it never runs.
+    rmSync(runtimeDatabasePath(location.runRoot), { force: true });
+    recordFallBack(context, location, intent, "copy-failed", error);
+    return false;
+  }
+  // A fork copies its source's whole provenance before the runtime chooses the fork's boundary:
+  // the whole source decides whether the copy may open, but the run only possibly holds it.
+  context.service
+    .memory()
+    ?.inherit(
+      location.runId,
+      context.memoryScopes ?? [],
+      memoryProvenance,
+      intent.kind === "fork" ? "possible" : "certain",
+    );
+  return true;
+}
+
+/**
+ * OpenCode sends a session's earlier tool results and context to the model again, and its history
+ * cannot be scrubbed through public surfaces. So a retained session whose memory text no longer
+ * holds for this run (forgotten, edited, expired, moved, Memory off or not chosen for this run), or
+ * whose memory text Keiko cannot name, is not continued: the copy is removed and the run starts with
+ * a fresh session and the task's history context, and the person is told why (#4698 review).
+ */
+function continuableMemory(
+  context: SessionContinuationContext,
+  location: ContinuedRunLocation,
+  intent: ContinuityIntent,
+  provenance: RetainedMemoryProvenance | undefined,
+): RetainedMemoryProvenance | undefined {
+  const memory = context.service.memory();
+  const refusal = memoryContinuationRefusal(memory, provenance, context.memoryScopes ?? []);
+  if (refusal === undefined && provenance !== undefined) return provenance;
+  rmSync(runtimeDatabasePath(location.runRoot), { force: true });
+  recordFallBack(context, location, intent, refusal ?? "memory-provenance-unknown");
+  return undefined;
 }
 
 /**
@@ -202,13 +296,21 @@ function checkoutInput(
   taskId: string,
 ): Parameters<RetainedSessionStore["checkout"]>[0] {
   const source = intent.kind === "fork" ? context.forkSource?.() : undefined;
+  const purpose = checkoutPurpose(intent);
   return {
     binding: bindingOf(context, location, taskId),
     directory: location.workspaceRoot,
     destinationDatabase: runtimeDatabasePath(location.runRoot),
-    ...(intent.kind === "fork" ? { purpose: "fork" as const } : {}),
+    ...(purpose === undefined ? {} : { purpose }),
     ...(source === undefined ? {} : { source }),
   };
+}
+
+function checkoutPurpose(
+  intent: ContinuityIntent,
+): Parameters<RetainedSessionStore["checkout"]>[0]["purpose"] {
+  if (intent.kind === "fork") return "fork";
+  return isScheduledWake(intent) ? "schedule-wake" : undefined;
 }
 
 function recordFallBack(
@@ -218,8 +320,9 @@ function recordFallBack(
   reason: ContinuityReason,
   error?: unknown,
 ): void {
-  context.service.settle(location.runId, { kind: "fresh", reason });
-  const outcome = freshOutcome(reason);
+  const blocked = isScheduledWake(intent);
+  context.service.settle(location.runId, { kind: blocked ? "blocked" : "fresh", reason });
+  const outcome = blocked && !blockedWakeMayRetry(reason) ? "blocked" : freshOutcome(reason);
   recordSessionContinuity(context.activityLog, {
     ...lineOf(context, location, intent),
     outcome,
@@ -529,14 +632,20 @@ export interface SettledContinuedRun {
   readonly runRoot: string;
   readonly workspaceRoot: string;
   readonly sessionId: string | undefined;
+  readonly continuationIntent?: ContinuityIntent | undefined;
+  readonly scheduledWakeHandoff?: ScheduledWakeHandoff | undefined;
   /** The run's effective mode when it settled: the consent its new schedules are recorded with. */
   readonly mode?: string | undefined;
 }
 
+type SessionRetentionLogContext = Pick<SessionContinuityRecord, "runId" | "action" | "taskId">;
+
 /**
  * After the runtime is reaped, submits a terminal run's database to the existing strict audit.
  * Failed and cancelled turns may retain safe native history, without retaining authority or
- * pending effects. Every refusal removes the stale entry and falls back to Coding History.
+ * pending effects. The previous entry stays until a continuation has successfully started.
+ * A scheduled wake keeps its predecessor fenced through disposal. Only a verified successor in
+ * the retained store supersedes that copy.
  * Unsettled runs never retain. Never throws: a failure is one `failed` line with its cause.
  */
 export function retainSettledRun(
@@ -551,19 +660,46 @@ export function retainSettledRun(
     action: "retain" as const,
     ...(taskId === undefined ? {} : { taskId }),
   };
-  const reason = skipReason(store, run, taskId, terminalStatus);
+  const outcome = context.service.outcome(run.runId);
+  const reason = retainSkipReason(store, run, taskId, terminalStatus, outcome);
   if (reason === undefined && store !== undefined && taskId !== undefined) {
     attemptRetain(context, store, run, taskId, line);
     return;
   }
-  // An entry always describes the latest settled state of its task: a run that leaves none removes
-  // the previous one, unless retention is off and there is none to remove.
-  if (store !== undefined && taskId !== undefined) removeEntry(context, store, taskId, line);
+  // An unstarted continuation only touched a private copy. A wake that reached handoff
+  // already moved the predecessor aside and must leave any later entry alone.
+  if (store !== undefined && taskId !== undefined && !preservePriorEntry(run, reason, outcome))
+    removeEntry(context, store, taskId, line);
   recordSessionContinuity(context.activityLog, {
     ...line,
-    outcome: "skipped",
+    outcome: reason === "wake-handoff-uncertain" ? "refused" : "skipped",
     reason: reason ?? "no-task",
   });
+}
+
+function preservePriorEntry(
+  run: SettledContinuedRun,
+  reason: ContinuityReason | undefined,
+  outcome: ContinuityOutcome | undefined,
+): boolean {
+  return (
+    reason === "wake-blocked" ||
+    run.scheduledWakeHandoff !== undefined ||
+    (run.sessionId === undefined &&
+      (run.continuationIntent !== undefined || outcome?.kind === "fresh"))
+  );
+}
+
+/**
+ * The memory text the retained session may hold, as Memory names it for the run: what its seeded
+ * database held and what the run received since. Without a memory vault no memory text can have
+ * reached the run.
+ */
+function retainedMemoryProvenance(
+  context: SessionContinuationContext,
+  run: SettledContinuedRun,
+): RetainedMemoryProvenance {
+  return context.service.memory()?.provenanceOf(run.runId) ?? NO_MEMORY_PROVENANCE;
 }
 
 /** Removes a task's entry; a removal that fails is one `failed` line, never a failed disposal. */
@@ -571,10 +707,10 @@ function removeEntry(
   context: SessionContinuationContext,
   store: NonNullable<CodingSessionContinuity["store"]>,
   taskId: string,
-  line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
+  line: SessionRetentionLogContext,
 ): void {
   try {
-    store.remove(taskId);
+    store.remove(taskId, { preserveFencedWake: true });
   } catch (error) {
     recordSessionContinuity(context.activityLog, {
       ...line,
@@ -583,6 +719,24 @@ function removeEntry(
       error,
     });
   }
+}
+
+/** An unstarted wake kept the original. An uncertain wake must leave the predecessor fenced. */
+function retainSkipReason(
+  store: CodingSessionContinuity["store"],
+  run: SettledContinuedRun,
+  taskId: string | undefined,
+  terminalStatus: string | undefined,
+  outcome: ContinuityOutcome | undefined,
+): ContinuityReason | undefined {
+  if (run.scheduledWakeHandoff?.disposition === "uncertain") return "wake-handoff-uncertain";
+  if (
+    outcome?.kind === "blocked" ||
+    (isScheduledWake(run.continuationIntent) && run.scheduledWakeHandoff === undefined)
+  ) {
+    return "wake-blocked";
+  }
+  return skipReason(store, run, taskId, terminalStatus);
 }
 
 function skipReason(
@@ -603,25 +757,40 @@ function skipReason(
   return taskId === undefined ? "no-task" : undefined;
 }
 
+/** What a settled run hands the store: its binding, its database and the memory text it holds. */
+function retainInput(
+  context: SessionContinuationContext,
+  run: SettledContinuedRun,
+  taskId: string,
+): Parameters<NonNullable<CodingSessionContinuity["store"]>["retain"]>[0] {
+  const handoff = run.scheduledWakeHandoff;
+  const wakePredecessor = handoff?.disposition === "released" ? handoff.predecessor : undefined;
+  return {
+    binding: bindingOf(
+      context,
+      { runId: run.runId, runRoot: run.runRoot, workspaceRoot: run.workspaceRoot },
+      taskId,
+    ),
+    sessionId: run.sessionId ?? "",
+    directory: run.workspaceRoot,
+    sourceDatabase: runtimeDatabasePath(run.runRoot),
+    retainedByRunId: run.runId,
+    ...(wakePredecessor === undefined ? {} : { wakePredecessor }),
+    ...(isCodingWorkbenchMode(run.mode) ? { scheduleConsentMode: run.mode } : {}),
+    memoryProvenance: retainedMemoryProvenance(context, run),
+  };
+}
+
 function attemptRetain(
   context: SessionContinuationContext,
   store: NonNullable<CodingSessionContinuity["store"]>,
   run: SettledContinuedRun,
   taskId: string,
-  line: Pick<SessionContinuityRecord, "runId" | "action" | "taskId">,
+  line: SessionRetentionLogContext,
 ): void {
+  const mayRemove = run.scheduledWakeHandoff === undefined;
   try {
-    const result = store.retain({
-      binding: bindingOf(
-        context,
-        { runId: run.runId, runRoot: run.runRoot, workspaceRoot: run.workspaceRoot },
-        taskId,
-      ),
-      sessionId: run.sessionId ?? "",
-      directory: run.workspaceRoot,
-      sourceDatabase: runtimeDatabasePath(run.runRoot),
-      ...(isCodingWorkbenchMode(run.mode) ? { scheduleConsentMode: run.mode } : {}),
-    });
+    const result = store.retain(retainInput(context, run, taskId));
     if (result.ok) {
       recordSessionContinuity(context.activityLog, {
         ...line,
@@ -635,7 +804,7 @@ function attemptRetain(
       });
       return;
     }
-    removeEntry(context, store, taskId, line);
+    if (mayRemove) removeEntry(context, store, taskId, line);
     recordSessionContinuity(context.activityLog, {
       ...line,
       outcome: "refused",
@@ -643,9 +812,8 @@ function attemptRetain(
       ...(result.check === undefined ? {} : { auditCheck: result.check }),
     });
   } catch (error) {
-    // The copy or the audit failed on the filesystem or in the database: the previous entry no
-    // longer describes the task, so it goes, and the line carries the failure.
-    removeEntry(context, store, taskId, line);
+    // A wake's fenced predecessor remains until verified replacement or normal store pruning.
+    if (mayRemove) removeEntry(context, store, taskId, line);
     recordSessionContinuity(context.activityLog, {
       ...line,
       outcome: "failed",

@@ -1,0 +1,152 @@
+# Keiko runs one pinned OpenCode (docs/coding-runtime/opencode-upgrade.md). Nothing told anyone when
+# upstream published a newer release, so an upgrade started only when someone happened to look.
+#
+# This lane is that question, once a week. Detection only, never a bump: a bump needs fixtures
+# captured from the real binary on macOS, so the lane files or updates one tracking issue carrying
+# the read-only upgrade report (scripts/opencode-upgrade-report.mjs), and the first run after the
+# pin caught up closes it again. A source that could not answer fails the lane without filing
+# anything. Every value it reads is public already: the upstream repository's releases and tags.
+name: OpenCode release watch
+
+on:
+  schedule:
+    - cron: "20 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: opencode-release-watch
+  cancel-in-progress: false
+
+jobs:
+  # Read-only phase: the comparison needs only the pin file and the upstream release list; the
+  # monorepo is installed and built only when a newer release needs its detailed report.
+  report:
+    name: Report a newer upstream OpenCode release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.watch.outputs.status }}
+      version: ${{ steps.watch.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Compare the pin with the newest upstream release
+        id: watch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          answer="$(node scripts/opencode-release-watch.mjs)"
+          case "${answer}" in
+            current) echo "status=current" >> "${GITHUB_OUTPUT}" ;;
+            newer=*)
+              echo "status=newer" >> "${GITHUB_OUTPUT}"
+              echo "version=${answer#newer=}" >> "${GITHUB_OUTPUT}"
+              ;;
+            *) echo "unexpected watch answer" >&2; exit 1 ;;
+          esac
+          echo "OpenCode release watch: ${answer}" >> "${GITHUB_STEP_SUMMARY}"
+      - name: Install dependencies
+        if: steps.watch.outputs.status == 'newer'
+        run: npm ci --ignore-scripts
+      # The detailed report reuses the server's own protocol projection and inventory diffs.
+      - name: Build packages
+        if: steps.watch.outputs.status == 'newer'
+        run: npm run build:packages
+      - name: Write the upgrade report
+        if: steps.watch.outputs.status == 'newer'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.watch.outputs.version }}
+        run: |
+          set -eo pipefail
+          mkdir -p "${RUNNER_TEMP}/watch"
+          node scripts/opencode-upgrade-report.mjs --to "${VERSION}" > "${RUNNER_TEMP}/report.md"
+          # An issue body holds at most 65536 characters. The report is cut at a line boundary below
+          # that, and every "@" from upstream release notes is broken with a zero-width space so a
+          # heading cannot mention anyone. The marker goes first, so a cut fence cannot hide it.
+          LC_ALL=C awk -v max=55000 '{ n += length($0) + 1; if (n > max) { cut = 1; exit } print }
+            END { if (cut) print "\n(The report is cut here; run it locally for the full text.)" }' \
+            "${RUNNER_TEMP}/report.md" | sed 's/@/@\xE2\x80\x8B/g' > "${RUNNER_TEMP}/report-head.md"
+          {
+            echo "<!-- keiko-opencode-upgrade-available -->"
+            echo "OpenCode ${VERSION} is published upstream and Keiko still pins an earlier release."
+            echo
+            echo "Upgrade in its own pull request, following docs/coding-runtime/opencode-upgrade.md."
+            echo "The read-only upgrade report for this release follows."
+            echo
+            cat "${RUNNER_TEMP}/report-head.md"
+          } > "${RUNNER_TEMP}/watch/body.md"
+      - name: Keep the issue body for the publish job
+        if: steps.watch.outputs.status == 'newer'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opencode-release-watch-body
+          path: ${{ runner.temp }}/watch/body.md
+          retention-days: 1
+          if-no-files-found: error
+
+  # The tracking issue is repository-wide, so only a run on the default branch holds the token that
+  # may file, edit or close it; GitHub evaluates that condition before the job gets any token. A
+  # run dispatched on another ref only reports. The report reaches this job as data, never as code.
+  publish:
+    name: File, update or close the upgrade issue
+    needs: report
+    # A schedule always runs on the default branch, and its event carries no repository object; a
+    # dispatch names the ref it ran on.
+    if: >-
+      github.event_name == 'schedule' ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Fetch the issue body
+        if: needs.report.outputs.status == 'newer'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: opencode-release-watch-body
+          path: ${{ runner.temp }}/watch
+      - name: File or update the upgrade issue
+        if: needs.report.outputs.status == 'newer'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ needs.report.outputs.version }}
+        run: |
+          set -eo pipefail
+          # One lookup binds every write to the issue this workflow owns (its own account, the marker
+          # as the body's first line) and fails on ambiguity (scripts/opencode-release-watch-issue.mjs).
+          node scripts/opencode-release-watch-issue.mjs upsert \
+            --title "OpenCode ${VERSION} is available" --body-file "${RUNNER_TEMP}/watch/body.md"
+      - name: Close the upgrade issue once the pin caught up
+        if: needs.report.outputs.status == 'current'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -eo pipefail
+          node scripts/opencode-release-watch-issue.mjs close \
+            --comment "The pin now carries the newest upstream OpenCode release."

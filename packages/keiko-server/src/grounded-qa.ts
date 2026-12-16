@@ -38,7 +38,8 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
-import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
+import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
 import {
   parseExpectedSkillSelectionRevision,
@@ -275,6 +276,7 @@ import {
 } from "./memory-conversation-context.js";
 import {
   CONVERSATION_REMEMBER_REFUSED_NOTICE,
+  escapeConversationMemoryFenceMarkers,
   renderConversationMemoryContextBlock,
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
@@ -1759,6 +1761,7 @@ function createGatewayAnswerer(
     pendingSynthesisUsage: synthesis.pendingUsage,
     takeFailedSynthesisUsage: synthesis.takeUsage,
     reservedSynthesisOutputTokens: synthesis.reservedOutputTokens,
+    logicalSynthesisOutputTokens: synthesis.logicalOutputTokens,
     answer: (question, pack, options) => gatewayGroundedAnswer(ctx, question, pack, options ?? {}),
     repair: (question, pack, original, options) =>
       gatewayGroundedAnswer(
@@ -2038,7 +2041,7 @@ function resolveGroundedAnswerModel(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   return withConversationReadinessAdmission(
-    withChatContentPolicy(deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(deps, resolvedModel)),
     modelId,
     readinessAdmission,
     deps,
@@ -2823,7 +2826,7 @@ function resolveMultiSourceSeam(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   const model = withConversationReadinessAdmission(
-    withChatContentPolicy(deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(deps, resolvedModel)),
     modelId,
     readinessAdmission,
     deps,
@@ -3397,7 +3400,9 @@ function groundedAnswerContent(
   const notice = rememberNotice === undefined ? [] : [rememberNotice];
   const blocks = [...profile, ...notice, ...recalled];
   if (blocks.length === 0) return content;
-  return ["User question:", content, "", blocks.join("\n\n")].join("\n");
+  // The person's question never opens Keiko's memory or profile fences (#4698 review).
+  const question = escapeConversationMemoryFenceMarkers(content);
+  return ["User question:", question, "", blocks.join("\n\n")].join("\n");
 }
 
 function groundedMemoryPreparationFailure(
@@ -4062,7 +4067,9 @@ export async function handleGroundedAsk(
   multiSource?: MultiSourceSeam,
   hybrid?: HybridSeam,
 ): Promise<RouteResult> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  // Every grounded answer resolves its model through `modelPortFactory`, so the window's status
+  // key reaches the synthesis and repair calls of every grounded path (Codex review #4).
+  const deps = bufferedChatRequestDeps(ctx, requestDeps);
   const cancellation = createChatApprovalRequest(ctx, deps, "grounded request cancelled");
   try {
     const prepared = await prepareGroundedAsk(ctx, deps, cancellation.signal);

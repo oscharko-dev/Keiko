@@ -155,7 +155,9 @@ describe("the admitted web search integration (#3903 AC3)", () => {
     await expect(search.search("run-1", "governed search", undefined)).resolves.toMatchObject({
       reason: "ungranted",
     });
-    expect(calls).toHaveLength(1);
+    expect(calls).toMatchObject([
+      { options: { log: sink, logContext: { correlationId: "run-1" } } },
+    ]);
     const [call] = calls;
     expect(new URL(call?.url ?? "").origin).toBe("https://search.example.test");
     expect(new URL(call?.url ?? "").searchParams.get("exaApiKey")).toBe("operator-key");
@@ -180,6 +182,49 @@ describe("the admitted web search integration (#3903 AC3)", () => {
     const lines = sink.lines().join("\n");
     for (const secret of ["governed search", "operator-key", "search.example.test", "First result"])
       expect(lines).not.toContain(secret);
+  });
+
+  it("keeps a grant bound to a search the run's pause held for as long as it was held, once", async () => {
+    let nowMs = 0;
+    const { fetchImpl } = fixture(answer(TEXT));
+    const search = createNativeWebSearch({
+      config: { endpoint: new URL("https://search.example.test/mcp"), apiKey: "operator-key" },
+      activityLog: createBufferedServerLogSink(),
+      fetchImpl,
+      now: () => nowMs,
+    });
+    search.grant("run-1", "held search");
+    nowMs = 2 * 60 * 60_000;
+    // Unheld, the grant ran out long ago.
+    await expect(search.search("run-1", "held search", undefined)).resolves.toMatchObject({
+      reason: "ungranted",
+    });
+    search.grant("run-1", "held search");
+    nowMs += 2 * 60 * 60_000;
+    // Held by the pause for those two hours, the search keeps its grant, and spends it.
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ status: "completed" });
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ reason: "ungranted" });
+    // A sibling grant and an unheld search of the same run while the call is held do not prune
+    // the held call's grant: after Resume every held call wakes together.
+    search.grant("run-1", "held search");
+    nowMs += 2 * 60 * 60_000;
+    search.grant("run-1", "sibling search");
+    await expect(search.search("run-1", "sibling search", undefined)).resolves.toMatchObject({
+      status: "completed",
+    });
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ status: "completed" });
+    // A hold shorter than the time since the grant ran out does not revive it.
+    search.grant("run-1", "held search");
+    nowMs += 3 * 60 * 60_000;
+    await expect(
+      search.search("run-1", "held search", undefined, 2 * 60 * 60_000),
+    ).resolves.toMatchObject({ reason: "ungranted" });
   });
 
   it("hands back a provider's echo of the key without it, and records that it did", async () => {

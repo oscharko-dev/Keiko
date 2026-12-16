@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  evaluateWindowsDirectorySecurityDescriptor,
   evaluateWindowsSecurityDescriptor,
   parseSidBytes,
   WINDOWS_WRITE_ACCESS_MASK,
@@ -12,6 +13,7 @@ const USER = "S-1-5-21-1-2-3-1001";
 const OTHER_USER = "S-1-5-21-1-2-3-1003";
 const SYSTEM = "S-1-5-18";
 const ADMINISTRATORS = "S-1-5-32-544";
+const TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 const EVERYONE = "S-1-1-0";
 const AUTHENTICATED_USERS = "S-1-5-11";
 const CREATOR_OWNER = "S-1-3-0";
@@ -513,5 +515,94 @@ describe("evaluateWindowsSecurityDescriptor — confidentiality policy (foreign 
     expect(secret(descriptor({ owner: OTHER_USER }))).toEqual(refusedWith("foreign-owner"));
     expect(secret(descriptor({ dacl: null }))).toEqual(refusedWith("null-dacl"));
     expect(secret(CAPTURED_DEFAULT_TEMP)).toEqual(refusedWith("foreign-write"));
+  });
+});
+
+describe("an existing Windows execution-copy ancestor", () => {
+  it("recognizes the Windows servicing owner only for an ancestor", () => {
+    const ancestor = descriptor({
+      owner: TRUSTED_INSTALLER,
+      dacl: acl([...standardAces(), allowAce(TRUSTED_INSTALLER, FULL_CONTROL)]),
+    });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(ancestor, STANDARD_USER, "directory-ancestor"),
+    ).toEqual(OWNER_PRIVATE);
+    for (const policy of ["none", "read"] as const) {
+      expect(evaluateWindowsSecurityDescriptor(ancestor, STANDARD_USER, policy)).toEqual(
+        refusedWith("foreign-owner"),
+      );
+    }
+  });
+
+  it("refuses a different owner with the same otherwise permissible grants", () => {
+    const ancestor = descriptor({ owner: OTHER_USER });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(ancestor, STANDARD_USER, "directory-ancestor"),
+    ).toEqual(refusedWith("foreign-owner"));
+  });
+
+  it("allows traversal and creating a sibling directory, with a built-in trusted owner", () => {
+    const ancestor = descriptor({
+      owner: SYSTEM,
+      dacl: acl([...standardAces(), allowAce(AUTHENTICATED_USERS, READ_EXECUTE | 0x00000004)]),
+    });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(ancestor, STANDARD_USER, "directory-ancestor"),
+    ).toEqual(OWNER_PRIVATE);
+    expect(evaluateWindowsSecurityDescriptor(ancestor, STANDARD_USER, "none")).toEqual(
+      refusedWith("foreign-write"),
+    );
+  });
+
+  it.each([
+    0x00000002, // FILE_WRITE_DATA
+    0x00000040, // FILE_DELETE_CHILD
+    0x00000100, // FILE_WRITE_ATTRIBUTES
+    0x00010000, // DELETE
+    0x00040000, // WRITE_DAC
+    0x00080000, // WRITE_OWNER
+    0x40000000, // GENERIC_WRITE
+  ])("refuses a foreign mutation or replacement right (%i) on an existing ancestor", (mask) => {
+    const ancestor = descriptor({
+      owner: SYSTEM,
+      dacl: acl([...standardAces(), allowAce(AUTHENTICATED_USERS, mask)]),
+    });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(ancestor, STANDARD_USER, "directory-ancestor"),
+    ).toEqual(refusedWith("foreign-write"));
+  });
+});
+
+describe("the Windows account profile used as an execution copy parent", () => {
+  it("allows foreign traversal and the inherit-only owner of new children", () => {
+    const profile = descriptor({
+      dacl: acl([
+        ...standardAces(),
+        allowAce(EVERYONE, READ_EXECUTE),
+        allowAce(CREATOR_OWNER, FULL_CONTROL, INHERIT_ONLY),
+      ]),
+    });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(profile, STANDARD_USER, "directory-parent"),
+    ).toEqual(OWNER_PRIVATE);
+    expect(evaluateWindowsSecurityDescriptor(profile, STANDARD_USER, "none")).toEqual(
+      refusedWith("foreign-access"),
+    );
+  });
+
+  it.each([0, INHERIT_ONLY])("refuses foreign delete-child access (%i)", (flags) => {
+    const profile = descriptor({ dacl: acl([...standardAces(), allowAce(EVERYONE, 0x40, flags)]) });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(profile, STANDARD_USER, "directory-parent"),
+    ).toEqual(refusedWith("foreign-write"));
+  });
+
+  it("does not accept a creator-owner ACE that applies directly to the directory", () => {
+    const profile = descriptor({
+      dacl: acl([...standardAces(), allowAce(CREATOR_OWNER, FULL_CONTROL)]),
+    });
+    expect(
+      evaluateWindowsDirectorySecurityDescriptor(profile, STANDARD_USER, "directory-parent"),
+    ).toEqual(refusedWith("foreign-write"));
   });
 });

@@ -13,6 +13,7 @@ import {
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import { redactSecretLiterals } from "@oscharko-dev/keiko-security";
+import { CODING_RUN_PAUSE_HOLD_MAX_MS } from "./codingRunPauseHold.js";
 
 /**
  * The search integration the original `websearch` (T15) reaches in a native run (#3903 AC3, #3907
@@ -73,11 +74,16 @@ export interface NativeWebSearch {
   readonly admitted: boolean;
   /** Records that the run's policy allowed this exact query. */
   readonly grant: (runId: string, query: string) => void;
-  /** Searches once for a query the run was granted; the grant is spent either way. */
+  /**
+   * Searches once for a query the run was granted; the grant is spent either way. `heldMs` is how
+   * long the run's pause held the search after its grant (#4698 review): the grant stays bound to
+   * that held invocation for as long, so Resume never meets a grant the pause let run out.
+   */
   readonly search: (
     runId: string,
     query: string,
     signal: AbortSignal | undefined,
+    heldMs?: number,
   ) => Promise<NativeWebSearchOutcome>;
 }
 
@@ -395,6 +401,8 @@ async function performSearch(
       egress: egressFor(config, deps.egress?.()),
       timeoutMs: TIMEOUT_MS,
       maxResponseBytes: MAX_RESPONSE_BYTES,
+      log: deps.activityLog,
+      logContext: { correlationId: request.runId },
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
     const bytes = await readBytesCapped(response, MAX_RESPONSE_BYTES);
@@ -420,14 +428,21 @@ async function performSearch(
 export function createNativeWebSearch(deps: NativeWebSearchDeps): NativeWebSearch {
   const now = deps.now ?? Date.now;
   const grants = new Map<string, Grant[]>();
+  // Housekeeping only: a grant stays on record while a call held by the run's pause may still
+  // redeem it (#4698 review); whether it is still VALID is decided per call in `take`, against the
+  // server-measured time that call was held. The count bound per run applies as before.
   const live = (runId: string): Grant[] =>
-    (grants.get(runId) ?? []).filter((grant) => grant.expiresAtMs > now());
-  const take = (runId: string, query: string): boolean => {
+    (grants.get(runId) ?? []).filter(
+      (grant) => grant.expiresAtMs + CODING_RUN_PAUSE_HOLD_MAX_MS > now(),
+    );
+  const take = (runId: string, query: string, heldMs: number): boolean => {
     const digest = queryDigest(query);
-    const current = live(runId);
-    const index = current.findIndex((grant) => grant.digest === digest);
+    const current = grants.get(runId) ?? [];
+    const index = current.findIndex(
+      (grant) => grant.digest === digest && grant.expiresAtMs + Math.max(0, heldMs) > now(),
+    );
     if (index !== -1) current.splice(index, 1);
-    grants.set(runId, current);
+    grants.set(runId, live(runId));
     return index !== -1;
   };
   return {
@@ -438,10 +453,10 @@ export function createNativeWebSearch(deps: NativeWebSearchDeps): NativeWebSearc
       current.push({ digest: queryDigest(query), expiresAtMs: now() + GRANT_TTL_MS });
       grants.set(runId, current.slice(-MAX_GRANTS_PER_RUN));
     },
-    search: (runId, query, signal): Promise<NativeWebSearchOutcome> => {
+    search: (runId, query, signal, heldMs = 0): Promise<NativeWebSearchOutcome> => {
       const startedAt = now();
       const config = deps.config;
-      if (config !== undefined && take(runId, query))
+      if (config !== undefined && take(runId, query, heldMs))
         return performSearch(deps, config, { runId, query, signal, startedAt });
       const outcome: NativeWebSearchOutcome = {
         status: "refused",
@@ -483,10 +498,11 @@ export async function answerNativeWebSearch(
   request: NativeWebSearchRequest,
   runLive: boolean,
   signal: AbortSignal | undefined,
+  heldMs = 0,
 ): Promise<{ readonly status: number; readonly body: string }> {
   if (search === undefined || !runLive)
     return { status: 403, body: JSON.stringify({ status: "refused", reason: "unconfigured" }) };
-  const outcome = await search.search(request.runId, request.query, signal);
+  const outcome = await search.search(request.runId, request.query, signal, heldMs);
   if (outcome.status === "completed")
     return { status: 200, body: JSON.stringify({ results: outcome.results }) };
   return {

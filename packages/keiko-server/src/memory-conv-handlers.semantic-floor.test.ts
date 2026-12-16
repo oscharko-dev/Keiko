@@ -2,6 +2,7 @@
 // with the semantic scores it judges, and hands none without scores.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { statesOneFact } from "./memory-same-fact.js";
 import { mkdirSync, mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -134,5 +135,17 @@ describe("POST /api/memory/context semantic floor (#4228)", () => {
     expect(result.status).toBe(200);
     expect("semanticMinScore" in lastRequest()).toBe(false);
     expect("semanticById" in lastRequest()).toBe(false);
+  });
+
+  // #4698: the diversity vectors reach retrieval only together with the one same-fact rule.
+  it("passes the same-fact rule with the diversity vectors", async () => {
+    const { deps, body } = setup();
+    signalsMock.mockResolvedValue({
+      strengthById: new Map(),
+      embeddingById: new Map([["m-1" as unknown as MemoryId, Float32Array.from([1, 0])]]),
+    });
+    await handleMemoryRetrieveContext(context(body), deps);
+    expect(lastRequest().sameFact).toBe(statesOneFact);
+    expect(lastRequest().embeddingById?.size).toBe(1);
   });
 });

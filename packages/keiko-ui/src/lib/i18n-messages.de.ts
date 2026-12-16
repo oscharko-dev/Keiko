@@ -245,6 +245,7 @@ export const DE_MESSAGES = {
   "window.type.runtime.title": "Laufzeit",
   "window.type.runtime.desc": "Laufzeit, Git, Aufgaben und Audit",
   "window.type.coding.title": "Coding Workbench",
+  "window.type.coding.numbered": "Coding Workbench {number}",
   "window.type.coding.desc": "Coding-Agenten steuern",
   "window.type.containerStatus.title": "Container",
   "window.type.containerStatus.desc": "Status und Diagnose der Container-Engine",
@@ -464,6 +465,11 @@ export const DE_MESSAGES = {
     "Die Jira-Verbindung hat sich geändert, nachdem dieser Chat seinen Jira Pod gewählt hat. Wähle den Jira Pod erneut.",
   "chat.error.jiraPodConnectionChanged.remediation":
     "Öffne das Menü Konnektoren über der Unterhaltung, schalte den Jira Pod erneut ein und sende deine Nachricht dann erneut.",
+  "chat.error.jiraPodUnsupportedVersion.title": "Diese Jira-Version wird nicht unterstützt",
+  "chat.error.jiraPodUnsupportedVersion.message":
+    "Der Jira Pod läuft mit einer Version, mit der Keiko nicht arbeiten kann: Keiko benötigt Jira Data Center 10.3.0 oder neuer.",
+  "chat.error.jiraPodUnsupportedVersion.remediation":
+    "Aktualisiere Jira oder wähle einen anderen Jira Pod.",
   "chat.error.gatewayTimeout.title": "Das Modell-Gateway hat nicht rechtzeitig geantwortet",
   "chat.error.gatewayTimeout.message":
     "Das Modell-Gateway hat die Anfrage nicht innerhalb von Keikos Wartezeit abgeschlossen. Keiko wartet bei einem langsamen Gateway minutenlang; das bedeutet in der Regel, dass das Gateway oder das Modell hängt – nicht, dass die Anfrage zu groß war.",

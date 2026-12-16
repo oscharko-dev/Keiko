@@ -70,6 +70,13 @@ export interface GroundedSynthesisCallBudget {
   readonly remaining: () => number;
   readonly tryReserve: () => boolean;
   readonly pendingUsage: () => GroundedAnswerUsage;
+  /**
+   * Output the turn's synthesis grant has spent so far, across taken answers: physical output less
+   * attempts that left the grant (a provider retry of the same logical attempt, a confirmed tool
+   * round). Gates a later call of the same turn (the citation repair, Codex review #8); the usage
+   * evidence keeps the physical totals.
+   */
+  readonly logicalOutputTokens: () => number;
   readonly recordUsage: (usage: GroundedAnswerUsage) => void;
   /**
    * A confirmed Jira/MCP tool round is orchestration of the Chat tool turn (#4175): its usage stays
@@ -96,6 +103,9 @@ export function createGroundedSynthesisCallBudget(): GroundedSynthesisCallBudget
   let reservedOutput = 0;
   let usage: GroundedAnswerUsage = { promptTokens: 0, completionTokens: 0 };
   let toolRounds: GroundedAnswerUsage = { promptTokens: 0, completionTokens: 0 };
+  let takenLogicalOutput = 0;
+  const pendingLogicalOutput = (): number =>
+    Math.max(0, usage.completionTokens - toolRounds.completionTokens);
   return {
     completed: (): number => completed,
     recordCompleted(): void {
@@ -116,8 +126,9 @@ export function createGroundedSynthesisCallBudget(): GroundedSynthesisCallBudget
     },
     pendingUsage: (): GroundedAnswerUsage => ({
       promptTokens: Math.max(0, usage.promptTokens - toolRounds.promptTokens),
-      completionTokens: Math.max(0, usage.completionTokens - toolRounds.completionTokens),
+      completionTokens: pendingLogicalOutput(),
     }),
+    logicalOutputTokens: (): number => takenLogicalOutput + pendingLogicalOutput(),
     recordUsage(next): void {
       usage = addUsage(usage, next);
     },
@@ -125,6 +136,7 @@ export function createGroundedSynthesisCallBudget(): GroundedSynthesisCallBudget
       toolRounds = addUsage(toolRounds, next);
     },
     takeUsage(): GroundedAnswerUsage {
+      takenLogicalOutput += pendingLogicalOutput();
       const pending = usage;
       usage = { promptTokens: 0, completionTokens: 0 };
       toolRounds = { promptTokens: 0, completionTokens: 0 };
@@ -171,7 +183,12 @@ export function createGroundedSynthesisAttemptAdmission(
     // That attempt is turn orchestration, bounded by the Chat tool turn's own envelope like a
     // confirmed tool round, so it stops counting against the synthesis grant before the correction
     // is admitted; its physical usage stays in the reported total.
-    if (input.correctsUnusableAttempt === true) latest?.releaseUnusableAttempt();
+    // A provider retry (owner decision 2026-12-12, slow gateways) is the same logical synthesis
+    // attempt as the one that failed before content: the grant counts logical attempts, so a
+    // gateway riding out an outage never spends the second synthesis call on transport retries.
+    // The failed attempt's physical usage stays in the reported total.
+    if (input.correctsUnusableAttempt === true || input.retriesFailedAttempt === true)
+      latest?.releaseUnusableAttempt();
     const pending = budget.pendingUsage();
     // Prompt totals remain usage evidence; each request receives the same input window.
     if (

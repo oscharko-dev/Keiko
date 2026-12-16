@@ -12,7 +12,7 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { canonicalise } from "@oscharko-dev/keiko-security";
-import type { ActiveWorkspaceView } from "../task-workspace/types.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { githubIssueReaderRepositoryId } from "../coding-context/githubIssueReaderAuthorization.js";
@@ -35,6 +35,7 @@ export interface CodingRuntimeIssueIntake {
     readonly repositoryRoot: string;
     readonly issueRef: string;
     readonly correlationId: string;
+    readonly signal?: AbortSignal | undefined;
   }) => Promise<
     | {
         readonly ok: true;
@@ -49,6 +50,7 @@ export interface CodingRuntimeIssueIntake {
     readonly binding: CodingWorkbenchIssueBinding;
     readonly effectiveMode: CodingWorkbenchMode;
     readonly correlationId: string;
+    readonly signal?: AbortSignal | undefined;
   }) => Promise<{ readonly ok: true; readonly attachment: CodingRuntimeIssueAttachment } | Failure>;
 }
 
@@ -68,8 +70,9 @@ export type CodingRuntimeIssueAdmission =
 
 interface AdmissionInput {
   readonly request: CodingWorkbenchRuntimeStartRequest;
-  readonly active: ActiveWorkspaceView;
+  readonly active: BoundWorkspaceView;
   readonly runId: string;
+  readonly signal?: AbortSignal | undefined;
   readonly priorBinding?: CodingWorkbenchIssueBinding | undefined;
   readonly priorContextBinding?: CodingWorkbenchIssueBinding | undefined;
   readonly intake?: CodingRuntimeIssueIntake | undefined;
@@ -273,6 +276,7 @@ function buildAttachment(
     binding,
     effectiveMode: effectiveModeOf(input),
     correlationId: input.runId,
+    signal: input.signal,
   });
 }
 
@@ -301,8 +305,18 @@ async function reattachDurableIssue(
       attachment: context.attachment,
     };
   } catch (error) {
-    return refused(input, "reattach", "issue-unavailable", error);
+    return refusedIssueRead(input, "reattach", error);
   }
+}
+
+function refusedIssueRead(
+  input: AdmissionInput,
+  stage: Stage,
+  error: unknown,
+): CodingRuntimeIssueAdmission {
+  return input.signal?.aborted === true
+    ? refused(input, stage, "cancelled")
+    : refused(input, stage, "issue-unavailable", error);
 }
 
 export async function admitCodingRuntimeIssue(
@@ -320,6 +334,7 @@ export async function admitCodingRuntimeIssue(
       repositoryRoot: input.active.instance.repositoryRoot,
       issueRef: input.request.issueRef,
       correlationId: input.runId,
+      signal: input.signal,
     });
     if (!resolution.ok) return refused(input, stage, resolution.failure);
     const invalid = bindingFailure(input, resolution.binding);
@@ -335,6 +350,6 @@ export async function admitCodingRuntimeIssue(
       attachment: context.attachment,
     };
   } catch (error) {
-    return refused(input, stage, "issue-unavailable", error);
+    return refusedIssueRead(input, stage, error);
   }
 }

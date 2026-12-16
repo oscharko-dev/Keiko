@@ -217,10 +217,10 @@ is the only promotion path and preserves the current complete install on failure
 Sidecar execution authority is owned by the Coding Workbench runtime manager under ADR-0124: the
 manager launches only manifest-verified sidecar payloads from the attested managed install root.
 
-The schema-v2 OpenCode approval binds version `2.4.2` to commit
-`fc31a485317970bcf6be7b431a9830aaef875731` and HTTP/SSE compatibility to the raw bytes of
+The schema-v2 OpenCode approval binds version `2.5.1` to commit
+`d98c6c183c72d0f9aa66108721b2a27c04936df2` and HTTP/SSE compatibility to the raw bytes of
 `packages/protocol/openapi.json` at that commit (SHA-256
-`ad2b140ce534035fb7f36ac516c443b69cc453512d9ab1c4fc388499af5ca376`). Reformatted JSON does not
+`c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24`). Reformatted JSON does not
 satisfy this provenance. Codex is not an approved payload or support claim: pending redistribution
 or subscription-auth approval yields `redistribution-unapproved`, with no global-install fallback.
 
@@ -329,7 +329,12 @@ separate `receipt.json`. It checks the package name, version, architecture, nine
 original six plus the pinned ripgrep executable, its MIT text and its component SBOM; ten on
 Windows, which adds `runtime/native/keiko-runtime-supervisor.exe`), executable permissions (macOS
 only: a Windows package carries none), helper, supervisor, OpenCode and ripgrep bytes, licenses and
-SBOMs before sealing the artifacts.
+SBOMs before sealing the artifacts. A package signed for a newer OpenCode release (#4679,
+[opencode-upgrade.md](../coding-runtime/opencode-upgrade.md)) carries
+`runtime/opencode-runtime-approval.json` as its one extra file; `--pack` and `--verify` then run
+the shipping build's own admission (`judgeNpmLaneRuntimePackage`) on it, take the OpenCode identity
+from the signed approval that held, keep every helper pin compiled, and record the signing key as
+`signedApproval.keyId` in the receipt. An approval that does not hold refuses the candidate.
 It verifies the actual archive's ordinary-file inventory, permissions and bounded file bodies
 without extracting files into the filesystem. Changing both a tarball and its receipt's integrity
 cannot authorize unapproved bytes. The artifact directory must be empty; prepared candidates are
@@ -422,6 +427,28 @@ same tarballs and byte-identical receipts on 2026-11-26. All three were publishe
 2026-11-26 from the transport prerelease `coding-runtime-1.1.9`, each npm `dist.integrity` equal to
 the SHA-512 of its pinned tarball. The root `optionalDependencies` declare 1.1.9 for
 `darwin-arm64`, `darwin-x64` and `win32-x64` from Keiko 1.5.9 on.
+
+**1.1.10 carries OpenCode 2.5.1 for every target (#4698, #4679).** Besides the upgrade, the
+Windows package carries the resource-bounded relay supervisor from #4688 (`b5a1fc8c…`, 257,024
+bytes, CI run 49164660964), replacing the 1.1.9 supervisor `88dfffdc…`; the helper (`8699612e…`)
+and the step Node.js (`761112ae…`) are unchanged from 1.1.9, and every native file is checked
+against `npmLaneRuntimeApprovals.ts` before it is staged. Each pinned entry in
+`docs/release/coding-runtime-npm-packages.json` records the `compiledPinSha256` taken from the
+builder's `--pack` output, so the register names the compiled runtime pin it was qualified under.
+Two independent builds of each target on a macOS host (Node.js 26.13.1, npm 11.20.0) produced the
+same tarballs and byte-identical receipts on 2026-12-15, and `--verify` passed on each. The immutable
+`coding-runtime-1.1.10` prerelease preserves those artifacts. Version 1.1.11 supersedes it for npm
+publication after #4698.
+
+**1.1.11 carries OpenCode 2.5.1 for every target (#4698).** The Windows package carries the
+supervisor that requires host admission for verification steps (`aea85853…`, 258,048 bytes).
+The `relay-confinement` job built it from `27cc4f19f` in CI run 49596134207, artifact 16906092916.
+The secure-read helper, patched step Node.js, ripgrep and both macOS runtime payloads retain their
+approved bytes. Two independent candidate preparations produced byte-identical tarballs and receipts
+for every target. The release owner publishes 1.1.11 on npm from `dev` after #4698 merges. The manifest
+and lockfile selection then follows in #4707 after npm reports the registered integrity. Until that
+follow-up, the root `optionalDependencies` keep 1.1.9 and the release gate
+`selectedCodingRuntimeFailures` blocks a product release.
 
 _Reproducing the pinned bytes._ The reviewed 1.1.7 candidate has 10 files, every file mode 0644
 (`--pack` fixes the modes of a `windows-x64` package by target, so a POSIX host cannot change the
@@ -575,9 +602,26 @@ publishes only reviewed bytes.
 
 1. Pin the release. A reviewed change adds the version to
    `docs/release/coding-runtime-npm-packages.json`: for each target, the package name, the OpenCode
-   version it carries (`opencodeVersion`), the tarball name, its size, SHA-256 and npm integrity, all
-   from the `--pack` receipt. Only a change merged to `dev` extends this file. The publisher refuses a
-   tarball whose verified receipt names another OpenCode than its pin.
+   version it carries (`opencodeVersion`), its `provenance` (`compiled`, or `signed` when the receipt
+   names a `signedApproval`), the tarball name, its size, SHA-256 and npm integrity, all from the
+   `--pack` receipt. A `compiled` entry also records `compiledPinSha256`, which `--pack` prints: the
+   identity of the helper, supervisor, step Node.js, OpenCode payload and ripgrep pins the package
+   was built against. The publisher refuses a receipt built against other pins, and a product
+   release selects the package only when it equals the pins its own build compiles in. A `signed` entry also names `shippingCommit`, the Keiko release commit whose
+   checkout qualified, signed and packed it; every target of one version shares one provenance and
+   one shipping commit. Only a change merged to `dev` extends this file. The publisher refuses a
+   tarball whose verified receipt names another OpenCode than its pin or another provenance than
+   its entry. A signed version is verified by its shipping build, and only in the workflow's
+   `verify` job, which holds no OIDC token: it checks `shippingCommit` out beside `dev`
+   (`git worktree`, `npm ci --ignore-scripts`, `npm run build:packages`) and runs
+   `--verify-only … --shipping-root <dir> --evidence-out <file>`; the publisher requires that
+   checkout to be exactly that commit, unmodified and an ancestor of `dev`, runs that build's
+   verifier, and writes body-free evidence (per target the pinned tarball SHA-256 and the judged
+   receipt's SHA-256). The `publish` job, the only one with OIDC, imports no shipping code: it
+   downloads the tarballs again and publishes with `--evidence <file>` only when each tarball is
+   the pinned one, each receipt is the one the verify job judged, and the receipt's signing key is
+   one `dev` still trusts. Locally, `--verify-only <version> <asset-dir> --shipping-root <dir>`
+   runs the same checks.
 2. Attach the bytes. Create the GitHub prerelease `coding-runtime-<version>` (never marked latest)
    and upload the tarball of every target of the version and its receipt, each receipt renamed to
    `<tarball without .tgz>.receipt.json` (the name the publisher's `receiptAssetName` resolves).

@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import type { DevLaneSecureReadBinding } from "./devLanePortableCodingRuntime.js";
 import {
   createSecureWorkspaceTextReadPort,
+  type SecureWorkspaceTextReadDeps,
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import type {
@@ -15,7 +16,7 @@ import { createNodeSecureWorkspaceReadProcessFactory } from "./secureWorkspaceTe
 
 export interface DevLaneSecureWorkspaceTextReadInput {
   readonly binding: DevLaneSecureReadBinding;
-  readonly resolveWorkspaceRoot: () => string | undefined | Promise<string | undefined>;
+  readonly resolveWorkspaceRoot: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"];
   /** Fixed server-owned working directory for the one-shot helper, never the workspace root. */
   readonly safeCwd: string;
   /** Test seam mirroring `SecureWorkspaceTextReadDeps.platform`; production omits it. */

@@ -7,6 +7,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
+import { CODING_MCP_RELAY_MAX_BINDINGS } from "./codingRunCeilings.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
 import { bindNativeMcpRelays, recoverNativeMcpRun } from "./opencodeNativeMcpRelay.js";
 
@@ -79,6 +80,46 @@ describe("a native run's MCP relay bindings (#3903 AC3)", () => {
       }),
     ]);
     expect(JSON.stringify(records)).not.toContain(SECRET);
+  });
+
+  // #4698 review: a run's relays are reserved as one; a relay without room for all of them refuses
+  // the launch as retryable instead of starting the run with part of its tools.
+  it("refuses the launch, retryable and binding nothing, when the relay lacks room for every server", () => {
+    const relay = createMcpCredentialRelay();
+    for (let index = 0; index < CODING_MCP_RELAY_MAX_BINDINGS - 1; index += 1)
+      expect(
+        relay.bind({ runId: "run-other", url: "https://mcp.test/", headers: {}, secrets: [] }),
+      ).toBeDefined();
+    const { sink: activityLog, records } = sink();
+    const bind = (): unknown =>
+      bindNativeMcpRelays({
+        servers: [
+          credentialed("wiki", "KEIKO_MCP_SECRET_WIKI"),
+          credentialed("crm", "KEIKO_MCP_SECRET_CRM"),
+        ],
+        mode: "autonomous-delivery",
+        runId: "run-relay",
+        relay: {
+          relay,
+          origin: ORIGIN,
+          secrets: { KEIKO_MCP_SECRET_WIKI: SECRET, KEIKO_MCP_SECRET_CRM: SECRET },
+        },
+        activityLog,
+      });
+    expect(bind).toThrow(
+      expect.objectContaining({
+        failureCode: "host-unavailable",
+        retryable: true,
+        reason: "mcp-relay-capacity",
+      }),
+    );
+    // Nothing of the run was bound: the one free place is still free.
+    expect(
+      relay.bind({ runId: "run-other", url: "https://mcp.test/", headers: {}, secrets: [] }),
+    ).toBeDefined();
+    expect(lines(records)).toEqual([
+      expect.objectContaining({ outcome: "refused", refusedServerCount: 2, relayedServerCount: 0 }),
+    ]);
   });
 
   it("binds nothing below Full access, and refuses every server without a relay", () => {
@@ -169,6 +210,7 @@ it("routes local and token-backed servers through the shared manager and revokes
     headers: { "content-type": "application/json" },
     body: new TextEncoder().encode("{}"),
     signal: new AbortController().signal,
+    correlationId: "shared-run",
   };
   await bound?.target.upstream?.(bound.target.url, request);
   expect(serve).toHaveBeenCalledOnce();
@@ -238,6 +280,7 @@ it("withdraws all native relay capabilities once before requesting uncertain-wri
     headers: {},
     body: new TextEncoder().encode("{}"),
     signal: new AbortController().signal,
+    correlationId: "shared-run",
   });
   expect(recover).toHaveBeenCalledOnce();
   expect(bound?.signal.aborted).toBe(true);
@@ -334,4 +377,55 @@ describe("pre-warming the shared connection at bind (finding 12)", () => {
     );
     expect(JSON.stringify(records)).not.toContain("synthetic spawn failure");
   });
+});
+
+// #4698 review: a managed server's receipts commit only once the native response finished sending,
+// so the relay hands that signal through to the managed call's context.
+it("hands the response-sent signal of a relayed request to the managed call", async () => {
+  const relay = createMcpCredentialRelay();
+  const generation = new AbortController();
+  let seen: ((listener: (sent: boolean) => void) => void) | undefined;
+  let seenBeforeSend: ((check: () => boolean) => void) | undefined;
+  const bindings = bindNativeMcpRelays({
+    servers: [credentialed("synthetic", "KEIKO_MCP_SECRET_SYNTHETIC")],
+    mode: "autonomous-delivery",
+    runId: "settle-run",
+    activityLog: sink().sink,
+    relay: {
+      relay,
+      origin: ORIGIN,
+      secrets: {},
+      managed: {
+        generation: () => generation.signal,
+        serve: (_name, _request, context): Promise<Response> => {
+          seen = context.onResponseSettled;
+          seenBeforeSend = context.onBeforeSend;
+          return Promise.resolve(new Response("{}"));
+        },
+      },
+    },
+  });
+  const endpoint = bindings.get("synthetic");
+  if (endpoint === undefined) throw new TypeError("missing synthetic binding");
+  const id = new URL(endpoint.url).pathname.split("/").at(-1) ?? "";
+  const bound = relay.authenticate(id, endpoint.capability);
+  const told: boolean[] = [];
+  const onResponseSettled = (listener: (sent: boolean) => void): void => {
+    listener(true);
+  };
+  const onBeforeSend = (): void => undefined;
+  await bound?.target.upstream?.(bound.target.url, {
+    method: "POST",
+    headers: {},
+    body: new TextEncoder().encode("{}"),
+    signal: new AbortController().signal,
+    correlationId: "settle-run",
+    onResponseSettled,
+    onBeforeSend,
+  });
+  expect(seen).toBe(onResponseSettled);
+  // The final-send hold reaches the managed call too, so a recall can hold its answer to it.
+  expect(seenBeforeSend).toBe(onBeforeSend);
+  seen?.((sent) => told.push(sent));
+  expect(told).toEqual([true]);
 });

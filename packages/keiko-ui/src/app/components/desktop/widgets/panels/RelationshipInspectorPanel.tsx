@@ -1,5 +1,7 @@
 "use client";
 
+import { formatDate } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -276,6 +278,7 @@ function ActivitySection({
   readonly densityMode: DensityMode;
 }): ReactNode {
   const tUi = useTranslate();
+  const locale = useLocale();
   const t = useTranslate();
   const trackingLabel = t("relationships.tracking.label");
   const trackingEvictedLong = t("relationships.tracking.evicted.long");
@@ -339,7 +342,7 @@ function ActivitySection({
                   dateTime={new Date(t.occurredAt).toISOString()}
                   style={{ color: "var(--fg-faint)" }}
                 >
-                  {new Date(t.occurredAt).toLocaleString()}
+                  {formatDate(t.occurredAt, locale)}
                 </time>
               </div>
             ))}
@@ -393,6 +396,7 @@ function AuditSection({
   readonly hasMore: boolean;
 }): ReactNode {
   const tUi = useTranslate();
+  const locale = useLocale();
   return (
     <>
       <SectionLabel>{tUi("relationshipPanel.ui.auditHistory")}</SectionLabel>
@@ -430,7 +434,7 @@ function AuditSection({
                 dateTime={new Date(row.occurredAt).toISOString()}
                 style={{ color: "var(--fg-faint)", fontSize: 11 }}
               >
-                {new Date(row.occurredAt).toLocaleString()}
+                {formatDate(row.occurredAt, locale)}
               </time>
             </div>
           ))}

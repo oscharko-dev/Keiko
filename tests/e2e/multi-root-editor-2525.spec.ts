@@ -113,7 +113,10 @@ async function addSecondRoot(page: Page, actorRoot: string, projectPath: string)
 
 async function openFileFromRoot(page: Page, group: Locator, path: string): Promise<void> {
   await group.locator(`[role="treeitem"].tr-file[data-path=${JSON.stringify(path)}]`).click();
-  await group.getByRole("button", { name: "Open in editor" }).click();
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
   await expect(page.locator(`${EDITOR_SELECTORS.workspace}:visible`)).toHaveCount(1);
 }
 

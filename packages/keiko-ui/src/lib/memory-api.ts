@@ -6,6 +6,7 @@
 import { measureMemoryWindowAction } from "./memory-window-diagnostics";
 import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
+import type { LiveCodingSessionMemoryHold } from "./live-coding-session";
 import type {
   MemoryEnablementWire,
   MemoryJournalForgetterSurfaceWire,
@@ -27,13 +28,16 @@ export function fetchMemoryEnablement(signal: AbortSignal): Promise<MemoryEnable
   return bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", { signal });
 }
 
-export function writeMemoryEnablement(
+export async function writeMemoryEnablement(
   update: UpdateMemoryEnablementWire,
 ): Promise<MemoryEnablementWire> {
-  return bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", {
+  const result = await bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", {
     method: "PUT",
     body: JSON.stringify(update),
   });
+  // Switching memory on or off changes what every memory view may show.
+  notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -61,6 +65,8 @@ export interface MemoryDeleteResponse {
   readonly memoryId: string;
   readonly memoryIds: readonly string[];
   readonly count: number;
+  /** A Coding run that is still live holds, or may hold, this memory until it ends. */
+  readonly liveCodingSessionKeeps?: LiveCodingSessionMemoryHold;
 }
 
 export interface MemoryListFilters {
@@ -174,15 +180,21 @@ export async function fetchMemory(
 
 export interface EditMemoryInput {
   readonly expectedUpdatedAt?: number;
+  readonly expectedStatus?: "accepted";
   readonly body?: string;
   readonly sensitivity?: MemorySensitivity;
   readonly tags?: readonly string[];
+}
+
+function notifyMemoryMutation(id: MemoryId, kind: "updated" | "edited", origin?: symbol): void {
+  notifyMemoryVaultViewChange({ kind, ids: [id], ...(origin === undefined ? {} : { origin }) });
 }
 
 export async function correctMemory(
   id: MemoryId,
   input: EditMemoryInput & { readonly body: string },
   fetchImpl = fetchJson<{ readonly correction: MemoryWindowRecord }>,
+  origin?: symbol,
 ): Promise<MemoryDetailResponse> {
   const { correction } = await measureMemoryWindowAction("entry corrected", () =>
     fetchImpl(`/api/memory/${encodeURIComponent(id)}/correct`, {
@@ -190,7 +202,7 @@ export async function correctMemory(
       body: JSON.stringify(input),
     }),
   );
-  notifyMemoryVaultViewChange({ kind: "edited", ids: [id] });
+  notifyMemoryMutation(id, "edited", origin);
   return { memory: correction };
 }
 
@@ -198,6 +210,7 @@ export async function editMemory(
   id: MemoryId,
   input: EditMemoryInput,
   fetchImpl = fetchJson<MemoryDetailResponse>,
+  origin?: symbol,
 ): Promise<MemoryDetailResponse> {
   const result = await measureMemoryWindowAction("entry corrected", () =>
     fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
@@ -207,7 +220,7 @@ export async function editMemory(
   );
   if (result?.memory !== undefined) {
     const kind = input.body !== undefined ? "edited" : "updated";
-    notifyMemoryVaultViewChange({ kind, ids: [id] });
+    notifyMemoryMutation(id, kind, origin);
   }
   return result;
 }
@@ -219,6 +232,7 @@ export async function editMemory(
 export async function pinMemory(
   id: MemoryId,
   fetchImpl = fetchJson<MemoryDetailResponse>,
+  origin?: symbol,
 ): Promise<MemoryDetailResponse> {
   const response = await measureMemoryWindowAction("entry pinned", () =>
     fetchImpl(`/api/memory/${encodeURIComponent(id)}/pin`, {
@@ -226,13 +240,14 @@ export async function pinMemory(
       body: "{}",
     }),
   );
-  notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
+  notifyMemoryMutation(id, "updated", origin);
   return response;
 }
 
 export async function unpinMemory(
   id: MemoryId,
   fetchImpl = fetchJson<MemoryDetailResponse>,
+  origin?: symbol,
 ): Promise<MemoryDetailResponse> {
   const response = await measureMemoryWindowAction("entry unpinned", () =>
     fetchImpl(`/api/memory/${encodeURIComponent(id)}/unpin`, {
@@ -240,7 +255,7 @@ export async function unpinMemory(
       body: "{}",
     }),
   );
-  notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
+  notifyMemoryMutation(id, "updated", origin);
   return response;
 }
 

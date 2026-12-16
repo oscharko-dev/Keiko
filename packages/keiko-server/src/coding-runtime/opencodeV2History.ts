@@ -60,9 +60,17 @@ import { keikoContinuationOrigin } from "./opencodeTurnOrigin.js";
 const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_NAMES);
 
 /** The native profile (#3897) reports OpenCode's own tool ids, bounded by shape, not by list. */
-function historyToolAdmitted(name: string, profile: OpenCodeToolProfile): boolean {
-  if (profile === "native") return isAdmissibleOpenCodeToolName(name);
-  return HISTORY_TOOLS.has(name) || (profile === "code-mode" && name === "execute");
+/** The tool facts a history projection reads every tool row with. */
+interface HistoryTools {
+  readonly profile: OpenCodeToolProfile;
+  readonly mappedMcpToolNames: ReadonlySet<string>;
+  readonly memoryRecallRows: "managed" | "configured";
+}
+
+function historyToolAdmitted(name: string, tools: HistoryTools): boolean {
+  if (tools.profile === "native") return isAdmissibleOpenCodeToolName(name);
+  if (HISTORY_TOOLS.has(name)) return true;
+  return tools.profile === "code-mode" ? name === "execute" : tools.mappedMcpToolNames.has(name);
 }
 const NATIVE_RETRY_FIELDS: ReadonlySet<string> = new Set(["attempt", "at", "error"]);
 
@@ -177,6 +185,14 @@ const NATIVE_QUESTION_OPERATION = defineActivityLogOperation({
 
 interface HistoryActivity {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  readonly mappedMcpToolNames?: Iterable<string> | undefined;
+  /**
+   * Whether a `keiko-memory_` tool row is Keiko's own recall (#4698 review): its row then shows the
+   * closed status and the memory count only, never the recalled text, which the person reads through
+   * the run's revalidated Memory view alone. `configured` when the run selected a server of its own
+   * under that name, whose rows keep the ordinary presentation. Absent reads as `managed`.
+   */
+  readonly memoryRecallRows?: "managed" | "configured" | undefined;
   readonly captureMessages?: ((messages: readonly CodingHistoryMessage[]) => boolean) | undefined;
   readonly runId: string;
   readonly activityLog: ServerLogSink | undefined;
@@ -683,18 +699,20 @@ function toolOccurredAt(part: Readonly<Record<string, unknown>>): string {
 function toolState(
   part: Readonly<Record<string, unknown>>,
   messageId: string,
-  profile: OpenCodeToolProfile,
+  tools: HistoryTools,
 ): CodingSafeActivitySignal & { kind: "tool" } {
   const state = record(part.state);
   if (state === undefined) throw new Error("opencode-v2-tool-state-invalid");
   const { id, name } = toolIdentity(part);
   assertToolInput(part, state);
-  if (!historyToolAdmitted(name, profile)) throw new Error("opencode-v2-tool-invalid");
+  if (!historyToolAdmitted(name, tools)) throw new Error("opencode-v2-tool-invalid");
   const exit = name === "shell" ? shellExitEvidence(state) : {};
   const displayState = displayToolState(name, state);
   // What the row shows beside its state: the command, the error, the output's ends and the origin
   // of a failure (owner order 2026-11-25). Credential floor only; never logged or stored.
-  const detail = openCodeToolDetail(name, part, state, displayState);
+  const detail = openCodeToolDetail(name, part, state, displayState, {
+    managedMemoryRecall: tools.memoryRecallRows === "managed",
+  });
   // #4546: an edit the runtime refused because the file is not UTF-8 names that closed reason in
   // place of the runtime's own error text, which repeats it with the file's path.
   const presentation = nativeEditNotUtf8(name, state) ? notUtf8Refusal(detail) : detail;
@@ -817,7 +835,7 @@ function assistantCandidates(
   message: Readonly<Record<string, unknown>>,
   parentMessageId: string,
   live: OpenCodeV2LiveText,
-  toolProfile: OpenCodeToolProfile,
+  tools: HistoryTools,
 ): readonly Candidate[] {
   const id = messageId(message);
   const occurredAt = eventTime(message);
@@ -838,7 +856,7 @@ function assistantCandidates(
   const ordinals: PartOrdinals = { text: 0, reasoning: 0 };
   for (const [index, value] of message.content.entries()) {
     result.push(
-      ...assistantPartCandidates(value, id, index, occurredAt, { live, ordinals, toolProfile }),
+      ...assistantPartCandidates(value, id, index, occurredAt, { live, ordinals, tools }),
     );
   }
   return result;
@@ -914,7 +932,7 @@ interface PartOrdinals {
 }
 
 interface LivePartContext {
-  readonly toolProfile: OpenCodeToolProfile;
+  readonly tools: HistoryTools;
   readonly live: OpenCodeV2LiveText;
   readonly ordinals: PartOrdinals;
 }
@@ -1016,7 +1034,7 @@ function assistantPartCandidates(
     return reasoningPartCandidates(part.text, messageId, index, occurredAt, context);
   }
   if (part?.type !== "tool") return [];
-  const signal = toolState(part, messageId, context.toolProfile);
+  const signal = toolState(part, messageId, context.tools);
   return [
     {
       ...candidate(
@@ -1116,7 +1134,7 @@ function messageCandidates(
   message: Readonly<Record<string, unknown>>,
   parentMessageId: string | undefined,
   live: OpenCodeV2LiveText,
-  toolProfile: OpenCodeToolProfile,
+  tools: HistoryTools,
   children: BackgroundChildren,
   userDisplay?: string,
 ): readonly Candidate[] {
@@ -1125,7 +1143,7 @@ function messageCandidates(
   const occurredAt = eventTime(message);
   if (message.type === "assistant") {
     if (parentMessageId === undefined) throw new Error("opencode-v2-parent-message-missing");
-    return assistantCandidates(message, parentMessageId, live, toolProfile);
+    return assistantCandidates(message, parentMessageId, live, tools);
   }
   if (message.type === "user" && typeof message.text === "string") {
     return [
@@ -1470,14 +1488,14 @@ function assistantCandidatesReusing(
   message: Readonly<Record<string, unknown>>,
   parentMessageId: string | undefined,
   live: OpenCodeV2LiveText,
-  toolProfile: OpenCodeToolProfile,
+  tools: HistoryTools,
   children: BackgroundChildren,
   reuse: MessageReuse,
 ): readonly Candidate[] {
   const id = message.id;
   // An unreadable identity takes the ordinary path and its ordinary error.
   if (typeof id !== "string")
-    return messageCandidates(message, parentMessageId, live, toolProfile, children);
+    return messageCandidates(message, parentMessageId, live, tools, children);
   reuse.seen.add(id);
   const previous = reuse.memo.get(id);
   const settled = !live.tracks(id);
@@ -1490,7 +1508,7 @@ function assistantCandidatesReusing(
     reuse.reused += 1;
     return previous.candidates;
   }
-  const candidates = messageCandidates(message, parentMessageId, live, toolProfile, children);
+  const candidates = messageCandidates(message, parentMessageId, live, tools, children);
   reuse.projected += 1;
   // A message live text is still being fed into is decided by that text too, so it is not retained;
   // one whose live text retired during this call projected to what its history alone shows.
@@ -1557,7 +1575,7 @@ interface ScannedCandidates {
 interface ScanContext {
   readonly live: OpenCodeV2LiveText;
   readonly known: ReadonlyMap<string, KnownCandidate>;
-  readonly toolProfile: OpenCodeToolProfile;
+  readonly tools: HistoryTools;
   readonly activity?: HistoryActivity | undefined;
   readonly reuse?: MessageReuse | undefined;
   readonly silentChildren?: ReadonlySet<string> | undefined;
@@ -1583,18 +1601,18 @@ function scanMessage(
   message: Readonly<Record<string, unknown>>,
   context: ScanContext,
 ): void {
-  const { live, known, toolProfile, reuse } = context;
+  const { live, known, tools, reuse } = context;
   if (message.type === "user") cursor.parentMessageId = messageId(message);
   observeBackgroundChildren(message, cursor.children);
   const { parentMessageId, children } = cursor;
   cursor.candidates.push(
     ...(reuse !== undefined && message.type === "assistant"
-      ? assistantCandidatesReusing(message, parentMessageId, live, toolProfile, children, reuse)
+      ? assistantCandidatesReusing(message, parentMessageId, live, tools, children, reuse)
       : messageCandidates(
           message,
           parentMessageId,
           live,
-          toolProfile,
+          tools,
           children,
           userDisplayFor(message, context),
         )),
@@ -1923,7 +1941,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
   private tail: TailState | undefined;
   private pending: PendingProjection | undefined;
   private pendingStart = -1;
-  private readonly toolProfile: OpenCodeToolProfile;
+  private readonly tools: HistoryTools;
   private readonly ledger: ConversationLedger;
   private readonly activeSignals = new Map<string, CodingSafeActivitySignal>();
   private readonly live = createOpenCodeV2LiveText();
@@ -1948,8 +1966,12 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
     private readonly activity: HistoryActivity | undefined,
     options: OpenCodeV2HistoryProjectionOptions | undefined,
   ) {
-    this.toolProfile = activity?.toolProfile ?? "direct";
-    openCodeVisibleToolNames(this.toolProfile);
+    this.tools = {
+      profile: activity?.toolProfile ?? "direct",
+      mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
+      memoryRecallRows: activity?.memoryRecallRows ?? "managed",
+    };
+    openCodeVisibleToolNames(this.tools.profile);
     this.ledger = new ConversationLedger(activity?.captureMessages);
     this.reuse = options?.reuseMessages === false ? undefined : newMessageReuse();
     const tail = tailSettings(options);
@@ -2054,7 +2076,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
     return {
       live: this.live,
       known: this.known,
-      toolProfile: this.toolProfile,
+      tools: this.tools,
       activity: this.activity,
       reuse: this.reuse,
       silentChildren: window?.silentChildren,

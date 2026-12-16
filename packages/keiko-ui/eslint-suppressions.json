@@ -470,7 +470,7 @@
       "count": 3
     },
     "max-lines-per-function": {
-      "count": 8
+      "count": 6
     }
   },
   "src/app/components/desktop/hooks/workspaceClipboard.ts": {
@@ -1012,7 +1012,7 @@
       "count": 2
     },
     "max-lines-per-function": {
-      "count": 3
+      "count": 2
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/HistoryPane.tsx": {

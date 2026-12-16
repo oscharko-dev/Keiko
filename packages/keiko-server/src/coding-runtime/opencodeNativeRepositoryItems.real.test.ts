@@ -1,3 +1,4 @@
+import type { CodingRunLiveness } from "./codingRunLiveness.js";
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -56,11 +57,11 @@ import {
   MCP_RELAY_PATH_PREFIX,
   serveMcpRelayRequest,
   type McpRelayMethod,
+  type McpRelayPauseEntry,
 } from "../mcp/mcpCredentialRelay.js";
 import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
 import { createRemoteSkillsPort } from "./opencodeRemoteSkills.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
@@ -72,6 +73,20 @@ import type {
   SecureWorkspaceTextReadResult,
 } from "./secureWorkspaceTextRead.js";
 import type { SecureWorkspaceNativeDirEntry } from "./secureWorkspaceTextReadProtocol.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+
+// The relay fixtures' runs are never paused: every exchange passes the run's gate at once.
+const NEVER_PAUSED: McpRelayPauseEntry = () => ({
+  generation: 1,
+  ready: () => Promise.resolve(true),
+  queued: () => false,
+  wait: () => Promise.resolve("not-held"),
+  waitSend: () => Promise.resolve("resumed"),
+  heldMs: () => 0,
+  holdsNow: () => false,
+  whileUnread: (_request, waits) => waits(),
+  release: () => undefined,
+});
 
 /**
  * Original-runtime proof of the repository items a native run admits (#3903, ADR-0137, parity rows
@@ -680,7 +695,7 @@ async function withRun(options: RunOptions, body: (run: Run) => Promise<void>): 
   try {
     const endpoint = await childEndpoint(started.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: started.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     const events: string[] = [];
@@ -1741,6 +1756,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             mcp: admission.grants,
             mcpOAuth: admission.oauth,
             client: run.client,
+            mcpAuthorizationLifetime: new AbortController(),
           };
           const database = join(run.fixture.state, "state", "opencode.db");
           const port = createOpenCodeMcpAuthorizationRunPort({
@@ -1791,6 +1807,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             mcp: admission.grants,
             mcpOAuth: admission.oauth,
             client: run.client,
+            mcpAuthorizationLifetime: new AbortController(),
           };
           await seedMcpCredentials(mcpRun, run.client, store, evidence);
           const port = createOpenCodeMcpAuthorizationRunPort({
@@ -1830,6 +1847,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             mcp: admission.grants,
             mcpOAuth: admission.oauth,
             client: run.client,
+            mcpAuthorizationLifetime: new AbortController(),
           };
           const port = createOpenCodeMcpAuthorizationRunPort({
             readyRun: () => mcpRun,
@@ -1917,6 +1935,12 @@ async function startRelayListener(
       { relayId, method: request.method as McpRelayMethod },
       {
         relay,
+        enterPause: NEVER_PAUSED,
+        watchRun: (): CodingRunLiveness => ({
+          admits: (): boolean => true,
+          signal: new AbortController().signal,
+          release: (): void => undefined,
+        }),
         upstream: (url, init) =>
           fetch(url, {
             method: init.method,
@@ -1998,6 +2022,7 @@ describe("pinned native OpenCode MCP static credentials", () => {
               mcp: admission.grants,
               mcpOAuth: admission.oauth,
               client: run.client,
+              mcpAuthorizationLifetime: new AbortController(),
             }),
             activityLog: evidence,
           });

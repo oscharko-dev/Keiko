@@ -6,11 +6,21 @@ import {
 } from "./text-to-speech-adapter.js";
 import { OutboundHttpEgressError } from "./http.js";
 import { GATEWAY_VOICE_TIMEOUT_FLOOR_MS } from "./resilience.js";
-import type { ModelGatewayLogEvent } from "./observability.js";
+import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+
+// The sink also receives the transport lines of the request (`http.gateway.*`); these tests pin the
+// adapter's own.
+function adapterLines(events: ModelGatewayLogEvent[]): ModelGatewayLogSink {
+  return {
+    write: (event): void => {
+      if (!event.op.startsWith("http.gateway.")) events.push(event);
+    },
+  };
+}
 
 // A recognizable audio byte marker so a test can assert the adapter returns the provider body verbatim
 // without depending on real audio.
@@ -50,6 +60,25 @@ function bodyText(init: RequestInit): string {
 }
 
 describe("requestTextToSpeech", () => {
+  it("logs a failed request under the caller's correlation id", async () => {
+    const events: ModelGatewayLogEvent[] = [];
+    await requestTextToSpeech({
+      endpoint: ENDPOINT,
+      apiKey: SECRET_API_KEY,
+      modelId: "voice-model",
+      input: "Hello",
+      voice: "alloy",
+      timeoutMs: 1_000,
+      correlationId: "voice-0002",
+      log: { write: (event) => events.push(event) },
+      fetchImpl: mockFetch(() => Promise.reject(new TypeError("fetch failed"))),
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({ op: "http.gateway.fetch.failed", correlationId: "voice-0002" }),
+    );
+    expect(JSON.stringify(events)).not.toContain(SECRET_API_KEY);
+  });
+
   it("POSTs JSON to /audio/speech with model, input, voice, instructions, response_format, and auth header", async () => {
     let seenUrl = "";
     let seenMethod = "";
@@ -264,11 +293,7 @@ describe("requestTextToSpeech", () => {
       voice: "configured-voice",
       responseFormat: "opus",
       correlationId: "corr-tts-mime",
-      log: {
-        write(event): void {
-          events.push(event);
-        },
-      },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => audioResponse(oggAudio, "audio/mpeg")),
     });
     expect(outcome.ok).toBe(true);
@@ -363,11 +388,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       responseFormat: "pcm",
-      log: {
-        write: (event): void => {
-          events.push(event);
-        },
-      },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => audioResponse(new Uint8Array(bytes), "audio/pcm")),
     });
     expect(outcome.ok).toBe(true);
@@ -394,11 +415,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       responseFormat: "opus",
-      log: {
-        write(event): void {
-          events.push(event);
-        },
-      },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => audioResponse(new Uint8Array(bytes), "audio/mpeg")),
     });
 
@@ -427,7 +444,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       responseFormat: "pcm",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => audioResponse(new Uint8Array(bytes), "audio/pcm")),
     });
     expect(outcome.ok).toBe(true);
@@ -607,7 +624,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       correlationId: "corr-tts-timeout",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => {
         throw new DOMException("timed out", "TimeoutError");
       }),
@@ -639,7 +656,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       correlationId: "corr-tts-rate-limit",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => new Response("", { status: 429 })),
     });
     expect(outcome).toEqual({ ok: false, kind: "rate-limited" });
@@ -669,7 +686,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       correlationId: "corr-tts-empty-audio",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => audioResponse(new Uint8Array(0))),
     });
     expect(outcome).toEqual({ ok: false, kind: "empty-audio" });
@@ -701,7 +718,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       correlationId: "corr-tts-stream-timeout",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => {
         throw new DOMException("timed out", "TimeoutError");
       }),
@@ -735,7 +752,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       correlationId: "corr-tts-stream-rate-limit",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => new Response("", { status: 429 })),
     });
     expect(outcome).toEqual({ ok: false, kind: "rate-limited" });
@@ -758,7 +775,7 @@ describe("requestTextToSpeech", () => {
       input: ANSWER,
       voice: "configured-voice",
       correlationId: "corr-tts-stream-ok",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => audioResponse(AUDIO_BYTES)),
     });
     expect(outcome.ok).toBe(true);
@@ -855,11 +872,7 @@ describe("requestTextToSpeechStream", () => {
       voice: "configured-voice",
       responseFormat: "opus",
       correlationId: "corr-tts-stream-mime",
-      log: {
-        write(event): void {
-          events.push(event);
-        },
-      },
+      log: adapterLines(events),
       fetchImpl: mockFetch(
         () => new Response(stream, { headers: { "content-type": "audio/mpeg" } }),
       ),
@@ -920,11 +933,7 @@ describe("requestTextToSpeechStream", () => {
       input: ANSWER,
       voice: "configured-voice",
       correlationId: "corr-tts-stream-prefix",
-      log: {
-        write(event): void {
-          events.push(event);
-        },
-      },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => new Response(stream, { status: 200 })),
     });
 

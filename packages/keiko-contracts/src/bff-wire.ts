@@ -49,6 +49,7 @@ import type {
 import type { HtmlManualSourceKind } from "./html-manual-source.js";
 import type { KnowledgePodRetrievalActivity } from "./local-knowledge-retrieval-activity.js";
 import type { MemorySensitivity, MemorySourceKind, MemoryStatus } from "./memory-contracts.js";
+import type { MemoryRenderedVersion } from "./memory-workflow-port.js";
 import type {
   MemoryForget,
   MemoryProposal,
@@ -1342,12 +1343,19 @@ export interface ConversationMemoryContextEntryWire {
    * under the memory for a question about what held before. The answer marker shows `bodyExcerpt`.
    */
   readonly earlierValues?: readonly string[] | undefined;
+  /**
+   * The version the entry was rendered from (#4698 review): every send boundary of the answer
+   * admits the memory only while the record and each rendered earlier value still read as it.
+   */
+  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** One fact of the standing profile (#4228): supplied with every answer, not marked per answer. */
 export interface ConversationStandingProfileEntryWire {
   readonly memoryId: string;
   readonly text: string;
+  /** The version the line was rendered from (#4698 review), as for a recalled entry. */
+  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** An entry as shown by the personal memory window before question-specific recall. */
@@ -1393,6 +1401,12 @@ export interface ConversationMemoryContextWire {
   readonly profileRetrievedCount?: number;
 }
 
+/**
+ * Whether a Coding run that is still live holds a forgotten memory's text: `certain` when its
+ * provenance names the memory, `possible` when that provenance cannot name all its memory text.
+ */
+export type LiveCodingSessionMemoryHold = "certain" | "possible";
+
 export type ConversationMemoryActionWire =
   | {
       readonly kind: "candidate";
@@ -1417,6 +1431,9 @@ export type ConversationMemoryActionWire =
       readonly requiresConfirmation: boolean;
       // True when the server has already forgotten the memory, so nothing is left to confirm.
       readonly forgotten?: boolean;
+      // Set when a Coding run that is still live holds, or may hold, the memory: its running session
+      // keeps that text until it ends, and the task's next continuation starts fresh (#4698 review).
+      readonly liveCodingSessionKeeps?: LiveCodingSessionMemoryHold;
     }
   | {
       readonly kind: "rejected";
@@ -1468,6 +1485,8 @@ export const DESKTOP_CHAT_STREAM_EVENT_TYPES = [
   "tool-read-consent",
   "tool-write-approval",
   "tool-exchange",
+  "model-status",
+  "model-progress",
 ] as const;
 export type DesktopChatStreamEventType = (typeof DESKTOP_CHAT_STREAM_EVENT_TYPES)[number];
 
@@ -1497,6 +1516,44 @@ export interface DesktopChatStreamErrorEvent {
     // and existing frames that omit it are unaffected.
     readonly correlationId?: string;
   };
+}
+
+/**
+ * What the gateway is doing for a turn that has not answered yet (owner decision 2026-12-12): the
+ * model's gateway is overloaded or unavailable and Keiko keeps retrying (`retrying`), or the
+ * gateway answered again after such a phase (`recovered`). A closed word only, never a provider
+ * status or message, so the Chat can say calmly that Keiko waits instead of looking stuck.
+ */
+export const DESKTOP_CHAT_MODEL_STATUS_STATES = ["retrying", "recovered"] as const;
+export type DesktopChatModelStatusState = (typeof DESKTOP_CHAT_MODEL_STATUS_STATES)[number];
+
+/**
+ * What a buffered Chat send or regeneration is doing while its request is open (Codex review
+ * 2026-12-12): `retrying` while the gateway is overloaded or unavailable and Keiko keeps retrying,
+ * `waiting` otherwise. The streamed turn hears the same through its `model-status` frames.
+ */
+export interface DesktopChatModelStatusView {
+  readonly state: "retrying" | "waiting";
+}
+
+export interface DesktopChatStreamModelStatusEvent {
+  readonly event: "model-status";
+  readonly data: { readonly state: DesktopChatModelStatusState };
+}
+
+/** The largest model step number and character count a `model-progress` frame carries. */
+export const DESKTOP_CHAT_MODEL_PROGRESS_MAX = 1_000_000_000;
+
+/**
+ * How far the model has got in the turn's current step (Codex review 2026-12-12): `step` counts the
+ * turn's model calls from 1 (each tool round is one), `chars` the characters the model produced in
+ * that step so far, answer and reasoning alike. Counts only, never text, sent at most twice a
+ * second, so the Chat's speed indicator measures the model and not the redaction's paragraph
+ * buffering or a tool round that publishes its answer only at its end.
+ */
+export interface DesktopChatStreamModelProgressEvent {
+  readonly event: "model-progress";
+  readonly data: { readonly step: number; readonly chars: number };
 }
 
 export interface DesktopChatStreamCancelledEvent {
@@ -1534,7 +1591,9 @@ export type DesktopChatStreamEvent =
   | DesktopChatStreamCancelledEvent
   | DesktopChatStreamReadConsentEvent
   | DesktopChatStreamWriteApprovalEvent
-  | DesktopChatStreamToolExchangeEvent;
+  | DesktopChatStreamToolExchangeEvent
+  | DesktopChatStreamModelStatusEvent
+  | DesktopChatStreamModelProgressEvent;
 
 export type DesktopChatStreamTerminalEvent = Extract<
   DesktopChatStreamEvent,
@@ -1792,14 +1851,21 @@ export interface ChatDraftUpdate {
 }
 
 /**
- * The Coding Workbench window id that keys its private composer draft (ADR-0114 D1). The desktop
- * shell's `coding` window type is a singleton, so its window id is the type itself; the key is a
- * closed token, never a path or free text.
+ * The Coding Workbench window id that keys its private composer draft (ADR-0114 D1). The first
+ * Workbench's window id is the type itself; each further Workbench (owner decision 2026-12-12) is
+ * `coding-slot-<n>` for its slot. The key is a closed token, never a path or free text.
  */
 export const CODING_WORKBENCH_DRAFT_WINDOW_ID = "coding";
 
+/** The window id of the Coding Workbench that owns `slot`. */
+export function codingWorkbenchWindowId(slot: number): string {
+  return slot === 0 ? CODING_WORKBENCH_DRAFT_WINDOW_ID : `coding-slot-${String(slot)}`;
+}
+
+const FURTHER_WORKBENCH_WINDOW_ID = /^coding-slot-(?:[1-9]|1[0-5])$/u;
+
 export function isCodingWorkbenchDraftWindowId(value: string): boolean {
-  return value === CODING_WORKBENCH_DRAFT_WINDOW_ID;
+  return value === CODING_WORKBENCH_DRAFT_WINDOW_ID || FURTHER_WORKBENCH_WINDOW_ID.test(value);
 }
 export const MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS = 256;
 export const GROUNDING_SCOPE_IDENTITY_PATTERN = /^gsi-v1:[0-9a-f]{64}$/u;
@@ -2671,6 +2737,7 @@ export const CHAT_PATH_ERROR_CODES = [
   "JIRA_POD_UNAVAILABLE",
   "JIRA_POD_VERIFICATION_REQUIRED",
   "JIRA_POD_CONNECTION_CHANGED",
+  "JIRA_POD_UNSUPPORTED_VERSION",
   "KNOWLEDGE_POD_UNAVAILABLE",
   "KNOWLEDGE_STORE_UNAVAILABLE",
   // Approving, rejecting and answering a Jira action.

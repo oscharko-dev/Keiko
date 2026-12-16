@@ -1,5 +1,7 @@
 "use client";
 
+import { formatDate } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   BrowserApprovalDescriptor,
@@ -148,6 +150,7 @@ function PendingRequest({
   readonly decision: BrowserDecision;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const [compared, setCompared] = useState(false);
   return (
     <li>
@@ -157,9 +160,7 @@ function PendingRequest({
       <p className={styles.cmpMetadata}>
         {t("browserApproval.fingerprint", { fingerprint: request.publicKeyFingerprint })}
       </p>
-      <p>
-        {t("browserApproval.expires", { time: new Date(request.expiresAtMs).toLocaleString() })}
-      </p>
+      <p>{t("browserApproval.expires", { time: formatDate(request.expiresAtMs, locale) })}</p>
       <label className={styles.cmpRemember}>
         <input
           type="checkbox"
@@ -199,6 +200,7 @@ function ApprovedBrowser({
   readonly decision: BrowserDecision;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   return (
     <li>
       <strong>
@@ -207,12 +209,8 @@ function ApprovedBrowser({
       <p className={styles.cmpMetadata}>
         {t("browserApproval.fingerprint", { fingerprint: approval.publicKeyFingerprint })}
       </p>
-      <p>
-        {t("browserApproval.expires", { time: new Date(approval.expiresAtMs).toLocaleString() })}
-      </p>
-      <p>
-        {t("browserApproval.lastUsed", { time: new Date(approval.lastUsedAtMs).toLocaleString() })}
-      </p>
+      <p>{t("browserApproval.expires", { time: formatDate(approval.expiresAtMs, locale) })}</p>
+      <p>{t("browserApproval.lastUsed", { time: formatDate(approval.lastUsedAtMs, locale) })}</p>
       <button
         type="button"
         disabled={decision.busy}

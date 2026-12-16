@@ -24,6 +24,8 @@ import {
   isStableVersion,
   validateGitHubRelease,
 } from "./update-preflight-registry.js";
+import { processServerLogSink } from "./process-log-sink.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 
 const RELEASE_OWNER = "oscharko-dev";
 const RELEASE_REPO = "keiko";
@@ -170,7 +172,10 @@ function malformedOutcome(): PortableGitHubReleaseOutcome {
   };
 }
 
-async function fetchLatestRelease(deps: UiHandlerDeps): Promise<LatestReleaseFetch> {
+async function fetchLatestRelease(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): Promise<LatestReleaseFetch> {
   const deadlineAt = Date.now() + PORTABLE_RELEASE_DEADLINE_MS;
   const response = await fetchWithPortableRetry(
     () =>
@@ -178,6 +183,8 @@ async function fetchLatestRelease(deps: UiHandlerDeps): Promise<LatestReleaseFet
         method: "GET",
         headers: { Accept: "application/vnd.github+json", "User-Agent": "Keiko" },
         fetchImpl: deps.gatewayReadinessFetch,
+        log: deps.activityLog ?? processServerLogSink(),
+        logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
         timeoutMs: Math.max(1, Math.min(UPDATE_PREFLIGHT_TIMEOUT_MS, deadlineAt - Date.now())),
         maxResponseBytes: MAX_RELEASE_METADATA_BYTES,
         egress: currentGatewayEgressConfig(deps),
@@ -219,7 +226,7 @@ export async function fetchPortableGitHubReleaseAssets(
 ): Promise<PortableGitHubReleaseOutcome> {
   let result: LatestReleaseFetch;
   try {
-    result = await fetchLatestRelease(deps);
+    result = await fetchLatestRelease(deps, correlationId);
   } catch (error) {
     recordPortableFetchFailure(
       deps.activityLog,

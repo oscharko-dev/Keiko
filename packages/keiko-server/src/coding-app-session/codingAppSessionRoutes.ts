@@ -6,6 +6,7 @@
 // read authority the channel enforces on top. Every read fails closed to the byte-identical
 // content-free projection — never a 401/403 that would reveal whether protected content exists.
 
+import { resolveAppSessionReadAuthority } from "./appSessionReadAuthority.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   activityLogEvent,
@@ -24,6 +25,7 @@ import {
 import type { UiHandlerDeps } from "../deps.js";
 import type {
   CodingAppSessionAnswerRequest,
+  CodingAppSessionChannel,
   CodingAppSessionToolDetailRequest,
 } from "./sessionChannel.js";
 import {
@@ -665,15 +667,20 @@ export function handleCodingAppSessionChannelSnapshot(
 const ANSWER_QUERY_KEYS: ReadonlySet<string> = new Set(["runId", "messageId", "part", "offset"]);
 const ANSWER_OFFSET = /^(?:0|[1-9]\d{0,8})$/u;
 
+function uniqueQueryValue(params: URLSearchParams, key: string): string | undefined {
+  const [value, duplicate] = params.getAll(key);
+  return duplicate === undefined ? value : undefined;
+}
+
 /** The answer a request names, or undefined for any other query shape. */
 function answerRequest(url: URL): CodingAppSessionAnswerRequest | undefined {
   const params = url.searchParams;
   if ([...params.keys()].some((key) => !ANSWER_QUERY_KEYS.has(key))) return undefined;
-  const runId = params.get("runId");
+  const runId = uniqueQueryValue(params, "runId");
   const messageId = params.get("messageId");
   const offset = params.get("offset");
   const part = params.get("part") ?? "answer";
-  if (runId === null || messageId === null || offset === null) return undefined;
+  if (runId === undefined || messageId === null || offset === null) return undefined;
   if (!isCodingSafeActivityIdentifier(runId) || !isCodingSafeActivityIdentifier(messageId)) {
     return undefined;
   }
@@ -685,16 +692,26 @@ function isTextPart(value: string): value is CodingSafeActivityTextPart {
   return (CODING_SAFE_ACTIVITY_TEXT_PARTS as readonly string[]).includes(value);
 }
 
-function answerResponse(
+type RunContent = Pick<CodingAppSessionChannel, "answerPage" | "toolDetail">;
+
+function readRunContent<Request extends { readonly runId: string }, Response>(
   deps: UiHandlerDeps,
   req: IncomingMessage,
-  request: CodingAppSessionAnswerRequest | undefined,
-): CodingAppSessionAnswerResponse {
-  const channel = deps.codingAppSessionChannel;
-  if (channel === undefined || request === undefined) {
-    return contentFreeCodingAppSessionAnswerResponse();
-  }
-  return channel.answerPage(readSessionCookie(req), request, {
+  request: Request | undefined,
+  unavailable: () => Response,
+  select: (
+    channel: RunContent,
+  ) => (
+    cookie: string | undefined,
+    request: Request,
+    observation: { correlationId: string },
+  ) => Response,
+): Response {
+  if (request === undefined || resolveAppSessionReadAuthority(deps, req) === undefined)
+    return unavailable();
+  const channel = deps.resolveCodingRun?.(request.runId)?.content;
+  if (channel === undefined) return unavailable();
+  return select(channel).call(channel, readSessionCookie(req), request, {
     correlationId: resolveCorrelationId(req),
   });
 }
@@ -709,7 +726,13 @@ export function handleCodingAppSessionAnswerPage(
   deps: UiHandlerDeps,
 ): RouteResult {
   const request = answerRequest(ctx.url);
-  const response = answerResponse(deps, ctx.req, request);
+  const response = readRunContent(
+    deps,
+    ctx.req,
+    request,
+    contentFreeCodingAppSessionAnswerResponse,
+    (channel) => channel.answerPage,
+  );
   writeAnswerPageLine(deps, response.page, request, ctx.correlationId);
   return { status: 200, body: response };
 }
@@ -768,28 +791,13 @@ const TOOL_DETAIL_QUERY_KEYS: ReadonlySet<string> = new Set(["runId", "callId"])
 function toolDetailRequest(url: URL): CodingAppSessionToolDetailRequest | undefined {
   const params = url.searchParams;
   if ([...params.keys()].some((key) => !TOOL_DETAIL_QUERY_KEYS.has(key))) return undefined;
-  if (params.getAll("runId").length !== 1 || params.getAll("callId").length !== 1) return undefined;
-  const runId = params.get("runId");
-  const callId = params.get("callId");
-  if (runId === null || callId === null) return undefined;
+  const runId = uniqueQueryValue(params, "runId");
+  const callId = uniqueQueryValue(params, "callId");
+  if (runId === undefined || callId === undefined) return undefined;
   if (!isCodingSafeActivityIdentifier(runId) || !isCodingSafeActivityIdentifier(callId)) {
     return undefined;
   }
   return { runId, callId };
-}
-
-function toolDetailResponse(
-  deps: UiHandlerDeps,
-  req: IncomingMessage,
-  request: CodingAppSessionToolDetailRequest | undefined,
-): CodingAppSessionToolDetailResponse {
-  const channel = deps.codingAppSessionChannel;
-  if (channel === undefined || request === undefined) {
-    return contentFreeCodingAppSessionToolDetailResponse();
-  }
-  return channel.toolDetail(readSessionCookie(req), request, {
-    correlationId: resolveCorrelationId(req),
-  });
 }
 
 /**
@@ -801,7 +809,13 @@ export function handleCodingAppSessionToolDetail(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): RouteResult {
-  const response = toolDetailResponse(deps, ctx.req, toolDetailRequest(ctx.url));
+  const response = readRunContent(
+    deps,
+    ctx.req,
+    toolDetailRequest(ctx.url),
+    contentFreeCodingAppSessionToolDetailResponse,
+    (channel) => channel.toolDetail,
+  );
   writeToolDetailLine(deps, response.detail, ctx.correlationId);
   return { status: 200, body: response };
 }

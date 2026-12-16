@@ -1,6 +1,12 @@
 import { jiraToolLogFields } from "../atlassian/jiraOperationLogFields.js";
 import { recordJiraOperationActivity } from "../atlassian/jiraOperationActivity.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
+import {
+  CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
+} from "./launchFailure.js";
 import {
   JIRA_MANAGED_READ_TOOLS,
   JIRA_MUTATION_OPERATIONS,
@@ -172,9 +178,143 @@ export function selectedRunMcpServers(
   registry: McpServerRegistry | undefined,
   selection: readonly string[] | undefined,
 ): McpServerRegistry | undefined {
-  if (registry === undefined || selection === undefined) return registry;
-  const chosen = new Set(selection);
-  return (correlationId) => registry(correlationId).filter((server) => chosen.has(server.name));
+  if (registry === undefined) return undefined;
+  return (correlationId) => admittedRunMcpServers(registry(correlationId), selection);
+}
+
+/**
+ * The ONE rule for which configured servers a run admits (#4698 review): enabled, and selected when
+ * the human selected. A disabled server is never bound, so it owns no name for a run either.
+ */
+export function admittedRunMcpServers(
+  definitions: readonly McpServerDefinition[],
+  selection: readonly string[] | undefined,
+): readonly McpServerDefinition[] {
+  const chosen = selection === undefined ? undefined : new Set(selection);
+  return definitions.filter(
+    (server) => server.enabled && (chosen === undefined || chosen.has(server.name)),
+  );
+}
+
+/**
+ * The content-free identity of one configured server's definition as a run admitted it (#4698
+ * review): a digest of the whole definition, so a server changed under the same name (endpoint,
+ * command, headers, tool scope) no longer counts as the one admitted.
+ */
+export function mcpServerDefinitionSha256(definition: McpServerDefinition): string {
+  return sha256Hex(canonicalise({ schema: "coding-runtime-mcp-server-v1", server: definition }));
+}
+
+/**
+ * What a run was admitted with beyond its selection's names, content-free (#4698 review): each
+ * configured MCP server's definition digest and, for a bound Jira Pod, its credential identity
+ * digest. A Retry checks the predecessor's against the current ones, so it never binds a server or
+ * an account the predecessor's consent did not cover.
+ */
+export interface CodingRunAdmittedIdentities {
+  readonly mcpServers: Readonly<Record<string, string>>;
+  readonly jiraPod?: string | undefined;
+}
+
+/**
+ * What a Retry knows of its predecessor's admission (#4698 review): the recorded identities, or
+ * `"unrecorded"` for a predecessor whose row holds none (written before schema V100, or gone). An
+ * unrecorded predecessor proves nothing, so its Retry inherits no grant and no server identity:
+ * a Jira administration grant is refused and every configured MCP server it would admit is refused.
+ * A Retry states no selection, so the only way forward is a new task, whose ordinary start asks
+ * for fresh consent. A new start has no predecessor at all.
+ */
+export type CodingRunRetryPredecessor = CodingRunAdmittedIdentities | "unrecorded";
+
+/** The content-free identity of a bound Jira Pod credential (Pod, generation, verification). */
+export function codingJiraPodBindingSha256(binding: CodingJiraPodBinding): string {
+  return sha256Hex(
+    canonicalise({
+      schema: "coding-runtime-jira-pod-v1",
+      podId: binding.podId,
+      authenticationGeneration: binding.authenticationGeneration,
+      verificationRevision: binding.verificationRevision,
+    }),
+  );
+}
+
+/**
+ * A Retry may inherit a Jira administration grant only for the very credential identity its
+ * predecessor was admitted with (#4698 review): a Pod whose token was replaced or re-verified for
+ * another account needs a fresh selection. A predecessor that recorded no identity proves none.
+ */
+export function retryKeepsJiraAdministration(
+  predecessor: CodingRunRetryPredecessor,
+  binding: CodingJiraPodBinding,
+): boolean {
+  if (predecessor === "unrecorded") return false;
+  return predecessor.jiraPod === codingJiraPodBindingSha256(binding);
+}
+
+/** Each admitted configured server's identity by name: what a run records and a Retry checks. */
+export function admittedRunMcpServerIdentities(
+  admitted: readonly McpServerDefinition[],
+): Readonly<Record<string, string>> {
+  return Object.fromEntries(
+    admitted.map((server) => [server.name, mcpServerDefinitionSha256(server)] as const),
+  );
+}
+
+/**
+ * Why a start cannot keep its configured MCP servers: `missing` names servers chosen by name that
+ * are absent or disabled now (restoring them mends it); `changed` names servers a Retry cannot prove
+ * unchanged since its predecessor admitted them (only a new task mends it). Both sorted.
+ */
+export interface UnavailableRunMcpServers {
+  readonly missing: readonly string[];
+  readonly changed: readonly string[];
+}
+
+/**
+ * The ONE refusal rule for a start's configured MCP servers (#4698 review). A server chosen by
+ * name must be admitted as chosen: present and enabled now and, when the start retries a run,
+ * unchanged since that run admitted it. A Retry of a predecessor that recorded nothing
+ * (`"unrecorded"`) can prove no server, so every server it would admit, by name or as every enabled
+ * one, is `changed`. `selection` absent offers every enabled server, so nothing was chosen by name;
+ * `[]` chooses none. `predecessor` absent is a new start. Both lists empty, the start keeps them.
+ */
+export function unavailableRunMcpServers(
+  definitions: readonly McpServerDefinition[],
+  selection: readonly string[] | undefined,
+  predecessor: Readonly<Record<string, string>> | "unrecorded" | undefined,
+): UnavailableRunMcpServers {
+  if (predecessor === "unrecorded") {
+    const wanted =
+      selection ?? admittedRunMcpServers(definitions, undefined).map(({ name }) => name);
+    return { missing: [], changed: sortedNames(wanted) };
+  }
+  if (selection === undefined) return { missing: [], changed: [] };
+  const admitted = new Map(
+    admittedRunMcpServers(definitions, selection).map((server) => [server.name, server] as const),
+  );
+  const missing = selection.filter((name) => !admitted.has(name));
+  const changed = selection.filter((name) => {
+    const server = admitted.get(name);
+    if (server === undefined || predecessor === undefined) return false;
+    return predecessor[name] !== mcpServerDefinitionSha256(server);
+  });
+  return { missing: sortedNames(missing), changed: sortedNames(changed) };
+}
+
+/** Refuses a named selection the launch cannot keep; an absent snapshot represents no servers. */
+export function requireRunMcpServers(
+  definitions: readonly McpServerDefinition[] | undefined,
+  selection: readonly string[] | undefined,
+  predecessor: CodingRunRetryPredecessor | undefined,
+): void {
+  const identities = predecessor === "unrecorded" ? predecessor : predecessor?.mcpServers;
+  const { missing, changed } = unavailableRunMcpServers(definitions ?? [], selection, identities);
+  if (changed.length > 0) throw new CodingRuntimeRetryBindingChangedError();
+  if (missing.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
+}
+
+function sortedNames(names: readonly string[]): readonly string[] {
+  return [...new Set(names)].sort(compareStrings);
 }
 
 /**

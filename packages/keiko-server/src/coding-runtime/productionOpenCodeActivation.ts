@@ -76,7 +76,10 @@ import type {
 import { createPackagedSecureWorkspaceTextReadPort } from "./packagedSecureWorkspaceTextRead.js";
 import type { ProductionCodingRuntimeResolverInput } from "./productionCodingRuntimeResolver.js";
 import { portableInstallLayoutPresent } from "./productionPortableCodingRuntime.js";
-import type { SecureWorkspaceTextReadPort } from "./secureWorkspaceTextRead.js";
+import type {
+  SecureWorkspaceTextReadDeps,
+  SecureWorkspaceTextReadPort,
+} from "./secureWorkspaceTextRead.js";
 
 type ProductionOpenCodePorts = Pick<
   ProductionCodingRuntimeResolverInput,
@@ -159,6 +162,7 @@ const CODING_RUNTIME_DEV_LANE_REFUSED_OPERATION = defineActivityLogOperation({
         "native-helper-directory-untrusted",
         "secure-read-helper-missing",
         "secure-read-helper-stale",
+        "payload-not-executable",
       ],
     },
   },
@@ -234,6 +238,8 @@ export interface ProductionOpenCodeActivationInput {
   /** The Jira Pods a Coding run may be started with (owner decision 2026-10-30). */
   readonly codingJiraPods?: ProductionOpenCodeBackendInput["codingJiraPods"];
   readonly codingGitHubPods?: ProductionOpenCodeBackendInput["codingGitHubPods"];
+  readonly codingKnowledgePods?: ProductionOpenCodeBackendInput["codingKnowledgePods"];
+  readonly codingMemoryRecall?: ProductionOpenCodeBackendInput["codingMemoryRecall"];
   readonly env: NodeJS.ProcessEnv;
   /** Host identity injection for deterministic tests; production omits both. */
   readonly platform?: NodeJS.Platform | undefined;
@@ -243,7 +249,10 @@ export interface ProductionOpenCodeActivationInput {
   readonly gatewayReadiness: Pick<
     OpenCodeGatewayReadinessRegistry,
     "waitForObservedRequest" | "verifyObserved" | "clear" | "toolProfile" | "bindContinuationRoute"
-  >;
+  > &
+    Partial<
+      Pick<OpenCodeGatewayReadinessRegistry, "bindMappedMcpTools" | "mappedMcpReadinessRejected">
+    >;
   readonly resolveGatewayRunMetadata?:
     ((modelId: string) => CodingWorkbenchSidecarGatewayRunMetadata | undefined) | undefined;
   readonly requiresCompleteReasoningHistory?: ProductionOpenCodeBackendInput["requiresCompleteReasoningHistory"];
@@ -251,12 +260,18 @@ export interface ProductionOpenCodeActivationInput {
   readonly gatewayCodingModelIds?: (() => readonly string[]) | undefined;
   /** Explicit test/composition override; packaged production constructs its own verified port. */
   readonly secureWorkspaceTextRead?: SecureWorkspaceTextReadPort | undefined;
-  /** Live active-task-workspace root resolution for the dev-lane secure-read port. */
-  readonly resolveWorkspaceRoot?:
-    (() => string | undefined | Promise<string | undefined>) | undefined;
+  /** Live run-workspace proof for the secure-read port. */
+  readonly resolveWorkspaceRoot?: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"] | undefined;
   readonly editorAgentClient?:
     ProductionCodingRuntimeResolverInput["editorAgentClient"] | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
+  /** The Coding Workbench slot this runtime serves; its Editor bridge calls name it (default 0). */
+  readonly workbenchSlot?: number | undefined;
+  /**
+   * The installation discovery every Workbench slot of one server shares (Codex review of #4681):
+   * absent, this activation discovers the runtime itself. Each launch still verifies the runtime.
+   */
+  readonly runtimeDiscovery?: OpenCodeRuntimeDiscovery | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** Body-free lifecycle evidence for the chosen dev-lane outcome. */
   readonly activityLog?: ServerLogSink | undefined;
@@ -311,21 +326,6 @@ export function productionOpenCodeLoopbackEndpoints(
         toolFacadeUrl: `${runtime}/api/coding-sidecar/tool`,
         bffOrigin,
       };
-}
-
-const MEMOIZED_RUNS_MAX = 8;
-
-/** One value per run id, the few most recent runs only. */
-function memoizedPerRun<Value>(load: (runId: string) => Value): (runId: string) => Value {
-  const loaded = new Map<string, Value>();
-  return (runId) => {
-    const held = loaded.get(runId);
-    if (held !== undefined) return held;
-    const value = load(runId);
-    if (loaded.size >= MEMOIZED_RUNS_MAX) loaded.delete(loaded.keys().next().value ?? "");
-    loaded.set(runId, value);
-    return value;
-  };
 }
 
 // The operator's decisions on the workspace's Markdown items (#3903) and its AGENTS.md (#3900 AC3).
@@ -385,6 +385,8 @@ function nativeMcpBackendInputs(
     ...(input.mcpConnections ? { mcpConnections: input.mcpConnections } : {}),
     ...(input.codingJiraPods ? { codingJiraPods: input.codingJiraPods } : {}),
     ...(input.codingGitHubPods ? { codingGitHubPods: input.codingGitHubPods } : {}),
+    ...(input.codingKnowledgePods ? { codingKnowledgePods: input.codingKnowledgePods } : {}),
+    ...(input.codingMemoryRecall ? { codingMemoryRecall: input.codingMemoryRecall } : {}),
   };
 }
 
@@ -430,16 +432,14 @@ function activatedPorts(
       // #3903 AC2: the operator's digest-pinned plugins, read at each native run's prepare.
       operatorPluginRegistry: () => loadOperatorPluginRegistry(input.runtimeStateDir),
       ...mcpOAuthPorts(input),
-      // #3903 (C04): the operator's MCP server registry, read once for each native run at its
-      // launch; the run's sandbox and its runtime binding see the same load.
-      mcpServers: memoizedPerRun(
-        (correlationId: string): readonly McpServerDefinition[] =>
-          loadMcpServerRegistry({
-            stateDir: input.runtimeStateDir,
-            activityLog: input.activityLog ?? processServerLogSink(),
-            correlationId,
-          }).servers,
-      ),
+      // #3903 (C04): the operator's MCP server registry. The backend reads it once per run at start
+      // admission into the run's request, so every launch step sees that one snapshot (#4698).
+      mcpServers: (correlationId: string): readonly McpServerDefinition[] =>
+        loadMcpServerRegistry({
+          stateDir: input.runtimeStateDir,
+          activityLog: input.activityLog ?? processServerLogSink(),
+          correlationId,
+        }).servers,
       gatewayUrl: endpoints.gatewayUrl,
       resolveGatewayRunMetadata:
         input.resolveGatewayRunMetadata ??
@@ -477,7 +477,7 @@ export function resolveProductionOpenCodeActivation(
   if (codingSidecarDisabledByPolicy(input.env)) {
     return { unavailableReason: "runtime-disabled" };
   }
-  const runtime = resolveRuntime(input);
+  const runtime = (input.runtimeDiscovery ?? resolveRuntime)(input);
   if (runtime.unavailableReason !== undefined) {
     return { unavailableReason: runtime.unavailableReason };
   }
@@ -548,12 +548,28 @@ type ResolvedRuntime =
       readonly unavailableReason: CodingWorkbenchRuntimeUnavailableReason;
     };
 
-function resolveRuntime(
-  input: Pick<
-    ProductionOpenCodeActivationInput,
-    "env" | "platform" | "arch" | "diagnostics" | "activityLog"
-  >,
-): ResolvedRuntime {
+type RuntimeDiscoveryHost = Pick<
+  ProductionOpenCodeActivationInput,
+  "env" | "platform" | "arch" | "diagnostics" | "activityLog"
+>;
+
+/** Finds the installed OpenCode runtime, or the content-free reason there is none. */
+export type OpenCodeRuntimeDiscovery = (host: RuntimeDiscoveryHost) => ResolvedRuntime;
+
+/**
+ * One installation discovery for every Workbench slot of a server: the first slot discovers (and
+ * verifies the runtime's files), the others reuse that read-only answer instead of hashing the same
+ * executable again on the synchronous startup path. Launch-time checks stay per run.
+ */
+export function createSharedOpenCodeRuntimeDiscovery(): OpenCodeRuntimeDiscovery {
+  let discovered: ResolvedRuntime | undefined;
+  return (host) => {
+    discovered ??= resolveRuntime(host);
+    return discovered;
+  };
+}
+
+function resolveRuntime(input: RuntimeDiscoveryHost): ResolvedRuntime {
   const host = {
     env: input.env,
     platform: input.platform,
@@ -679,6 +695,8 @@ const DEV_LANE_REFUSAL_REASONS: Readonly<
   // #4359: an earlier OpenCode's package is refused, and the person is told to update Keiko.
   "payload-outdated": "runtime-outdated",
   "native-helper-directory-untrusted": "payload-tampered",
+  // The bytes are the approved ones but cannot start: not a release mismatch, a damaged install.
+  "payload-not-executable": "payload-tampered",
 });
 
 function devLaneRefusalReason(

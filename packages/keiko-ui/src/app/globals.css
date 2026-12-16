@@ -10518,6 +10518,11 @@ html[data-keiko-gateway-setup-open="true"] {
   gap: 10px;
 }
 
+/* The wait sentence's status region stays in the row while empty; it adds no gap then. */
+.chatw-wait-status:empty + .grounded-cancel-btn {
+  margin-inline-start: -10px;
+}
+
 /* Cancel button rendered next to the TypingBubble during an in-flight grounded request.
    Min 24×24 per WCAG 2.2 AA (2.5.8 target size). Uses accent palette matching connector btns. */
 .grounded-cancel-btn {

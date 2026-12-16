@@ -1,3 +1,4 @@
+import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   VerificationReport,
@@ -77,6 +78,8 @@ export type VerifiedCommitMessageVerdict = GitCommitMessageValidation & {
 
 export interface VerifiedCommitServiceOptions {
   readonly context: () => VerifiedCommitRunContext | undefined;
+  /** Holds this run's physical checkout until its HEAD effect and receipt have settled. */
+  readonly reserveCheckoutMutation?: ReserveCodingCheckout | undefined;
   /**
    * Trusted live mode decision. This is necessary but never sufficient: callers must also supply
    * the exact coding-tool mutation guard, which revalidates the complete Authority Envelope.

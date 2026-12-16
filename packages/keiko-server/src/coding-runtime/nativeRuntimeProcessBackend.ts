@@ -1,7 +1,19 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  type BigIntStats,
+  type Stats,
+} from "node:fs";
+import { lstat, open, rm, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -65,9 +77,16 @@ import type {
   PreparedRuntimeSandboxLaunch,
   RuntimeProcessBackend,
   RuntimeProcessTree,
+  RuntimeSpawnAdmission,
   RuntimeSupervisorLaunchRequest,
   RuntimeTreeSignal,
 } from "./runtimeProcessSupervisor.js";
+
+import {
+  prepareWindowsHelperCopyCustody,
+  windowsHelperCopyCustody,
+  type WindowsHelperCopyCustody,
+} from "./windowsHelperCopyCustody.js";
 
 export type { NativeRuntimeHelperProcess } from "./nativeRuntimeProcessTree.js";
 
@@ -128,9 +147,11 @@ export function createNativeRuntimeProcessBackend(
 
 class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   public readonly identity;
+  public readonly spawnOwnedTreeAsync?: NonNullable<RuntimeProcessBackend["spawnOwnedTreeAsync"]>;
 
   public constructor(private readonly options: ValidatedBackendOptions) {
     this.identity = Object.freeze({ ...options.identity });
+    if (this.identity.platform === "win32") this.spawnOwnedTreeAsync = this.spawnWindowsOwnedTree;
   }
 
   public spawnOwnedTree(
@@ -147,9 +168,34 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     }
   }
 
+  private readonly spawnWindowsOwnedTree = async (
+    request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
+    admission: RuntimeSpawnAdmission,
+  ): Promise<RuntimeProcessTree> => {
+    let prepared: PreparedNativeHelper | undefined;
+    try {
+      const { helperPath, expectedHelperSha256 } = this.options;
+      const copy =
+        expectedHelperSha256 === undefined
+          ? undefined
+          : await prepareVerifiedHelperExecutionCopy(helperPath, expectedHelperSha256, {
+              signal: admission.signal,
+              correlationId: request.runId,
+            });
+      prepared = preparedNativeHelper(copy, request.runId, admission);
+      return this.spawnConfined(request, sandbox, prepared);
+    } catch (error) {
+      prepared?.discard();
+      recordNativeConfinementFailure(this.options.activityLog, request.runId, error);
+      throw error;
+    }
+  };
+
   private spawnConfined(
     request: RuntimeSupervisorLaunchRequest,
     sandbox?: PreparedRuntimeSandboxLaunch,
+    prepared?: PreparedNativeHelper,
   ): RuntimeProcessTree {
     assertNativeGatewaySupported(this.options.gatewayConfinement, request, this.options);
     if (sandbox === undefined && this.options.gatewayConfinement === undefined) {
@@ -169,18 +215,13 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         request,
         paths,
         sandbox,
+        prepared,
       );
     const gateway = prepareNativeGatewayLaunch(this.options, request, paths);
     const effectiveSandbox = gateway?.decision ?? sandbox;
     const recoveryHandle = request.recoveryHandle;
     const packet = effectiveLaunchPacket(request, paths, effectiveSandbox);
-    const child = spawnVerifiedHelper(
-      this.options.helperPath,
-      this.options.expectedHelperSha256,
-      this.options.spawnHelper,
-      [],
-      request.runId,
-    );
+    const child = this.spawnDirectHelper(request.runId, prepared);
     const tree = new NativeRuntimeTree(recoveryHandle, child, this.identity.platform);
     child.controlInput.write(packet);
     if (gateway !== undefined)
@@ -192,6 +233,18 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
         gateway.git,
       );
     return tree;
+  }
+
+  private spawnDirectHelper(
+    runId: string,
+    prepared?: PreparedNativeHelper,
+  ): NativeRuntimeHelperProcess {
+    const { helperPath, expectedHelperSha256, spawnHelper } = this.options;
+    if (prepared?.copy !== undefined) {
+      return spawnHelperCopy(prepared.copy, spawnHelper, [], runId, prepared);
+    }
+    prepared?.beforeSpawn();
+    return spawnVerifiedHelper(helperPath, expectedHelperSha256, spawnHelper, [], runId);
   }
 
   public signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {
@@ -210,12 +263,36 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   }
 }
 
+interface PreparedNativeHelper {
+  readonly copy: VerifiedHelperExecutionCopy | undefined;
+  readonly beforeSpawn: () => void;
+  readonly discard: () => void;
+}
+
+function preparedNativeHelper(
+  copy: VerifiedHelperExecutionCopy | undefined,
+  runId: string,
+  admission: RuntimeSpawnAdmission,
+): PreparedNativeHelper {
+  return {
+    copy,
+    beforeSpawn: (): void => {
+      admission.signal.throwIfAborted();
+      admission.beforeSpawn();
+    },
+    discard: onFirstCall((): void => {
+      if (copy !== undefined) discardRuntimeHelperCopy(copy, runId);
+    }),
+  };
+}
+
 function spawnWindowsGateway(
   options: ValidatedBackendOptions,
   policy: RuntimeGatewayConfinement,
   request: RuntimeSupervisorLaunchRequest,
   paths: ValidatedLaunchPacketPaths,
   sandbox?: PreparedRuntimeSandboxLaunch,
+  prepared?: PreparedNativeHelper,
 ): NativeRuntimeTree {
   if (
     sandbox?.attestation.backend !== "windows-wfp" ||
@@ -224,22 +301,15 @@ function spawnWindowsGateway(
     sandbox.args.some((arg, index) => arg !== request.args[index])
   )
     invalidRequest();
-  const pin = options.expectedHelperSha256 ?? invalidRequest();
-  // The supervisor reads these in order: the launch, the tree's filesystem grants, then the open.
-  const packet = Buffer.concat([
-    encodeLaunchPacket(request, paths),
-    encodeWindowsGatewayGrants(resolvedWindowsFilesystemGrants(options.windowsFilesystemGrants)),
-    encodeWindowsGatewayOpen(policy, request.recoveryHandle),
-  ]);
   // #4068 (ADR-0043 D21): the verified supervisor confines the tree itself, as the signed-in user,
   // in an AppContainer without any network capability; its only way out is the supervisor's
   // per-run pipe to the gateway port the open names. No installed broker and no elevation.
-  const child = spawnVerifiedHelper(
-    options.helperPath,
-    pin,
-    options.spawnHelper,
-    ["--relay-supervised"],
-    request.runId,
+  const { child, packet, grants } = launchWindowsRelaySupervisor(
+    options,
+    policy,
+    request,
+    paths,
+    prepared,
   );
   const tree = new NativeRuntimeTree(request.recoveryHandle, child, "win32", {
     launchSweep: (sweep): void => {
@@ -250,13 +320,55 @@ function spawnWindowsGateway(
     },
   });
   child.controlInput.write(packet);
-  recordWindowsGatewayConfinementSpawned(
-    options.activityLog,
-    request.runId,
-    policy,
-    options.windowsFilesystemGrants,
-  );
+  recordWindowsGatewayConfinementSpawned(options.activityLog, request.runId, policy, grants);
   return tree;
+}
+
+function launchWindowsRelaySupervisor(
+  options: ValidatedBackendOptions,
+  policy: RuntimeGatewayConfinement,
+  request: RuntimeSupervisorLaunchRequest,
+  paths: ValidatedLaunchPacketPaths,
+  prepared?: PreparedNativeHelper,
+): {
+  readonly child: NativeRuntimeHelperProcess;
+  readonly packet: Buffer;
+  readonly grants: readonly WindowsFilesystemGrant[];
+} {
+  const pin = options.expectedHelperSha256 ?? invalidRequest();
+  const copy =
+    prepared === undefined
+      ? verifiedHelperExecutionCopy(options.helperPath, pin, { correlationId: request.runId })
+      : (prepared.copy ?? invalidRequest());
+  let packet: Buffer;
+  let grants: readonly WindowsFilesystemGrant[];
+  try {
+    // The AppContainer executes this copy as its first image. Only the tree SID gets read and
+    // execute access, confined to the fresh directory that contains the verified executable.
+    grants = resolvedWindowsFilesystemGrants([
+      ...options.windowsFilesystemGrants,
+      { path: dirname(copy.path), access: "read", principal: "tree" },
+    ]);
+    packet = Buffer.concat([
+      encodeLaunchPacket(request, paths),
+      encodeWindowsGatewayGrants(grants),
+      encodeWindowsGatewayOpen(policy, request.recoveryHandle),
+    ]);
+  } catch (error) {
+    if (prepared === undefined) discardRuntimeHelperCopy(copy, request.runId);
+    throw error;
+  }
+  return {
+    child: spawnHelperCopy(
+      copy,
+      options.spawnHelper,
+      ["--relay-supervised"],
+      request.runId,
+      prepared,
+    ),
+    packet,
+    grants,
+  };
 }
 
 function effectiveLaunchPacket(
@@ -589,16 +701,35 @@ function spawnVerifiedHelper(
 ): NativeRuntimeHelperProcess {
   if (expectedHelperSha256 === undefined)
     return spawnHelper(helperPath, args, nativeSpawnOptions(helperPath));
-  const executionCopy = verifiedHelperExecutionCopy(helperPath, expectedHelperSha256);
+  const executionCopy = verifiedHelperExecutionCopy(helperPath, expectedHelperSha256, {
+    correlationId: runId,
+  });
+  return spawnHelperCopy(executionCopy, spawnHelper, args, runId);
+}
+
+function discardRuntimeHelperCopy(executionCopy: VerifiedHelperExecutionCopy, runId: string): void {
+  void discardVerifiedHelperCopy(executionCopy, {
+    ...NATIVE_HELPER_COPY_CLEANUP_FAILURE,
+    correlationId: runId,
+  });
+}
+
+function spawnHelperCopy(
+  executionCopy: VerifiedHelperExecutionCopy,
+  spawnHelper: NativeRuntimeHelperSpawn,
+  args: readonly string[],
+  runId: string,
+  prepared?: PreparedNativeHelper,
+): NativeRuntimeHelperProcess {
   // One removal, also when exit and error both fire: two would race on the same folder, and a
   // copy that stays would be recorded twice. A copy that stays is recorded under the run's id.
-  const discard = onFirstCall((): void => {
-    void discardVerifiedHelperCopy(executionCopy, {
-      ...NATIVE_HELPER_COPY_CLEANUP_FAILURE,
-      correlationId: runId,
+  const discard =
+    prepared?.discard ??
+    onFirstCall((): void => {
+      discardRuntimeHelperCopy(executionCopy, runId);
     });
-  });
   try {
+    prepared?.beforeSpawn();
     const child = spawnHelper(executionCopy.path, args, nativeSpawnOptions(executionCopy.path));
     child.onExit(discard);
     child.onError(discard);
@@ -627,7 +758,10 @@ const MAX_CACHED_HELPER_BYTES = 64 * 1024 * 1024;
 let verifiedHelperBytes: VerifiedHelperBytes | undefined;
 
 function helperSignature(path: string): string {
-  const stat = statSync(path);
+  return helperStatSignature(statSync(path));
+}
+
+function helperStatSignature(stat: Stats): string {
   return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
 }
 
@@ -641,7 +775,20 @@ function verifiedHelperContent(helperPath: string, expectedHelperSha256: string)
   ) {
     return cached.bytes;
   }
-  const bytes = readFileSync(helperPath);
+  return cacheVerifiedHelperContent(
+    helperPath,
+    expectedHelperSha256,
+    signature,
+    readFileSync(helperPath),
+  );
+}
+
+function cacheVerifiedHelperContent(
+  helperPath: string,
+  expectedHelperSha256: string,
+  signature: string,
+  bytes: Buffer,
+): Buffer {
   const actual = createHash("sha256").update(bytes).digest("hex");
   if (actual !== expectedHelperSha256) throw new Error("native-runtime-helper-digest-mismatch");
   verifiedHelperBytes =
@@ -651,23 +798,220 @@ function verifiedHelperContent(helperPath: string, expectedHelperSha256: string)
   return bytes;
 }
 
+interface HelperExecutionCopyOptions extends HelperCopyRemovalDeps {
+  readonly correlationId?: string | undefined;
+}
+
+interface AsyncHelperExecutionCopyOptions extends HelperExecutionCopyOptions {
+  readonly signal: AbortSignal;
+  readonly maxSourceBytes?: number;
+}
+
+async function readVerifiedHelperSource(
+  path: string,
+  expectedSha256: string,
+  { signal, maxSourceBytes = MAX_CACHED_HELPER_BYTES }: AsyncHelperExecutionCopyOptions,
+): Promise<Buffer> {
+  const entry = await lstat(path, { bigint: true });
+  if (!entry.isFile() || entry.nlink !== 1n) return invalidRequest();
+  signal.throwIfAborted();
+  const handle = await open(path, "r");
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (
+      !opened.isFile() ||
+      opened.nlink !== 1n ||
+      opened.dev !== entry.dev ||
+      opened.ino !== entry.ino
+    )
+      return invalidRequest();
+    const stat = await handle.stat();
+    if (stat.size > maxSourceBytes) return invalidRequest();
+    const signature = helperStatSignature(stat);
+    const bytes = await readBoundedHelperBytes(handle, stat.size, signal);
+    if (signature !== helperStatSignature(await handle.stat())) return invalidRequest();
+    return cacheVerifiedHelperContent(path, expectedSha256, signature, bytes);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readBoundedHelperBytes(
+  handle: FileHandle,
+  size: number,
+  signal: AbortSignal,
+): Promise<Buffer> {
+  const bytes = Buffer.alloc(size + 1);
+  let offset = 0;
+  while (offset < bytes.length) {
+    signal.throwIfAborted();
+    const read = await handle.read(bytes, offset, bytes.length - offset, offset);
+    if (read.bytesRead === 0) break;
+    offset += read.bytesRead;
+  }
+  if (offset !== size) return invalidRequest();
+  return bytes.subarray(0, size);
+}
+
+interface HelperCopyDirectory {
+  readonly path: string;
+  readonly identity: BigIntStats;
+}
+
+function ownedHelperCopyDirectoryExists(directory: HelperCopyDirectory): boolean {
+  const stat = lstatSync(directory.path, { bigint: true, throwIfNoEntry: false });
+  if (stat === undefined) return false;
+  if (
+    !stat.isDirectory() ||
+    stat.dev !== directory.identity.dev ||
+    stat.ino !== directory.identity.ino
+  ) {
+    throw Object.assign(new Error("native-runtime-helper-copy-directory-replaced"), {
+      code: "native-helper-copy-directory-replaced",
+    });
+  }
+  return true;
+}
+
+function removeOwnedHelperCopyDirectory(
+  directory: HelperCopyDirectory,
+  options: HelperCopyRemovalDeps,
+): Promise<void> {
+  const remove = options.remove ?? removeDirectory;
+  return removeHelperCopyDirectory(directory.path, {
+    ...options,
+    remove: async (path): Promise<void> => {
+      if (ownedHelperCopyDirectoryExists(directory)) await remove(path);
+    },
+  });
+}
+
+function discardUnpublishedHelperCopy(
+  directory: HelperCopyDirectory,
+  copy: VerifiedHelperExecutionCopy,
+  correlationId: string | undefined,
+): void {
+  try {
+    if (ownedHelperCopyDirectoryExists(directory))
+      rmSync(directory.path, { recursive: true, force: true });
+  } catch (error) {
+    // Keep the preparation refusal primary. The normal bounded cleanup also checks the identity.
+    if (transientRemovalFailure(error)) {
+      void discardVerifiedHelperCopy(copy, {
+        ...NATIVE_HELPER_COPY_CLEANUP_FAILURE,
+        correlationId,
+      });
+      return;
+    }
+    emitServerDiagnostic(
+      undefined,
+      serverDiagnosticFromError({
+        ...NATIVE_HELPER_COPY_CLEANUP_FAILURE,
+        correlationId: correlationId ?? randomUUID(),
+        error,
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+  }
+}
+
+function writeWindowsHelperCopy(
+  custody: WindowsHelperCopyCustody,
+  directory: HelperCopyDirectory,
+  path: string,
+  bytes: Buffer,
+): void {
+  custody.protect(directory);
+  const fd = openSync(path, "wx", 0o700);
+  try {
+    writeFileSync(fd, bytes);
+    custody.attest(directory, path, fstatSync(fd, { bigint: true }));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+async function writeWindowsHelperCopyAsync(
+  custody: WindowsHelperCopyCustody<Promise<void>>,
+  directory: HelperCopyDirectory,
+  path: string,
+  bytes: Buffer,
+  signal: AbortSignal,
+): Promise<void> {
+  await custody.protect(directory);
+  signal.throwIfAborted();
+  const handle = await open(path, "wx", 0o700);
+  try {
+    await handle.writeFile(bytes, { signal });
+    signal.throwIfAborted();
+    await custody.attest(directory, path, await handle.stat({ bigint: true }));
+  } finally {
+    await handle.close();
+  }
+}
+
+function allocateHelperCopy(
+  root: string,
+  helperPath: string,
+  options: HelperExecutionCopyOptions,
+): {
+  readonly directory: HelperCopyDirectory;
+  readonly copy: VerifiedHelperExecutionCopy;
+} {
+  const path = mkdtempSync(join(root, "keiko-native-runtime-"));
+  const directory = { path, identity: lstatSync(path, { bigint: true }) };
+  let removal: Promise<void> | undefined;
+  return {
+    directory,
+    copy: {
+      path: join(path, basename(helperPath)),
+      cleanup: (): Promise<void> =>
+        (removal ??= removeOwnedHelperCopyDirectory(directory, options)),
+    },
+  };
+}
+
 /** A private copy of the helper written from bytes whose SHA-256 matches `expectedHelperSha256`. */
 export function verifiedHelperExecutionCopy(
   helperPath: string,
   expectedHelperSha256: string,
-  removal: HelperCopyRemovalDeps = {},
+  options: HelperExecutionCopyOptions = {},
 ): VerifiedHelperExecutionCopy {
   const bytes = verifiedHelperContent(helperPath, expectedHelperSha256);
-  const directory = mkdtempSync(join(tmpdir(), "keiko-native-runtime-"));
-  const path = join(directory, basename(helperPath));
+  const custody =
+    process.platform === "win32" ? windowsHelperCopyCustody(options.correlationId) : undefined;
+  const { directory, copy } = allocateHelperCopy(custody?.root ?? tmpdir(), helperPath, options);
   try {
-    writeFileSync(path, bytes, { flag: "wx", mode: 0o700 });
-    return {
-      path,
-      cleanup: (): Promise<void> => removeHelperCopyDirectory(directory, removal),
-    };
+    if (custody === undefined) writeFileSync(copy.path, bytes, { flag: "wx", mode: 0o700 });
+    else writeWindowsHelperCopy(custody, directory, copy.path, bytes);
+    return copy;
   } catch (error) {
-    rmSync(directory, { recursive: true, force: true });
+    discardUnpublishedHelperCopy(directory, copy, options.correlationId);
+    throw error;
+  }
+}
+
+/** Waits for Windows custody inside the launcher's existing startup budget. */
+export async function prepareVerifiedHelperExecutionCopy(
+  helperPath: string,
+  expectedHelperSha256: string,
+  options: AsyncHelperExecutionCopyOptions,
+): Promise<VerifiedHelperExecutionCopy> {
+  const { correlationId, signal } = options;
+  signal.throwIfAborted();
+  if (process.platform !== "win32") {
+    return verifiedHelperExecutionCopy(helperPath, expectedHelperSha256, options);
+  }
+  const bytes = await readVerifiedHelperSource(helperPath, expectedHelperSha256, options);
+  const custody = await prepareWindowsHelperCopyCustody(signal, correlationId);
+  signal.throwIfAborted();
+  const { directory, copy } = allocateHelperCopy(custody.root, helperPath, options);
+  try {
+    await writeWindowsHelperCopyAsync(custody, directory, copy.path, bytes, signal);
+    signal.throwIfAborted();
+    return copy;
+  } catch (error) {
+    await discardVerifiedHelperCopy(copy, { ...NATIVE_HELPER_COPY_CLEANUP_FAILURE, correlationId });
     throw error;
   }
 }

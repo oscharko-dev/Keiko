@@ -50,6 +50,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.new": "New task",
+  "codingWorkbench.newWorkbench": "Open another Workbench",
+  "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} is not available",
+  "codingWorkbench.slotUnavailable.body":
+    "Keiko currently allows fewer Coding Workbenches at once than this layout holds. Close this window and continue in another Workbench.",
   "codingWorkbench.history.retry": "Try again",
   "codingWorkbench.history.noBranch": "Folder",
   "codingWorkbench.history.search": "Search coding tasks",
@@ -91,6 +95,18 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.importError": "The task could not be imported. Try again.",
   "codingWorkbench.history.completedNotice":
     "This task is completed. Your next message reopens it and continues this conversation.",
+  "codingWorkbench.runContext.freshSession.previous-session-not-kept":
+    "This run started a fresh session because the previous run's session was not kept. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.runtime-changed":
+    "This run started a fresh session because the coding runtime or model changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.workspace-changed":
+    "This run started a fresh session because the workspace changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.previous-session-unusable":
+    "This run started a fresh session because the previous run's session could not be reopened. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.memory-changed":
+    "This run started a fresh session because a memory the previous session used was forgotten, changed or is not used in this run. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.model-keeps-no-history":
+    "This run started a fresh session because the selected model's reasoning cannot be carried into a continued session. It continues from the task's history, and every change in the workspace stays.",
   "codingWorkbench.history.importedNotice":
     "“{title}” was imported from a file. Your next message continues it as a new task that keeps this conversation and does not change “{title}”.",
   "codingWorkbench.history.finish": "Complete task",
@@ -475,17 +491,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The agent analyzes and writes a plan without changing workspace files.",
   "codingWorkbench.composer.agent.custom.description":
     "A primary agent this repository defines; it works within the selected mode.",
-  "codingWorkbench.composer.projectMemory.label": "MemoriaViva",
-  "codingWorkbench.composer.projectMemory.help":
-    "MemoriaViva uses only the active project memory in Coding Workbench.",
-  "codingWorkbench.composer.projectMemory.help.enabled":
-    "Project Memory is active for the next coding run.",
-  "codingWorkbench.composer.projectMemory.help.disabled":
-    "Project Memory is disabled for the next coding run.",
-  "codingWorkbench.composer.projectMemory.enable": "Enable project memory for this run",
-  "codingWorkbench.composer.projectMemory.disable": "Disable project memory for this run",
   "codingWorkbench.composer.help":
     "Pause the run to send this follow-up. Queuing is unavailable for this run.",
+  "codingWorkbench.composer.taskSeedWaiting":
+    "A task from Chat is waiting for this window. This window still shows a run; press New task to put the task into the composer.",
+  "codingWorkbench.composer.taskSeedUnread":
+    "A task from Chat is waiting for this window. It goes into the composer once this window has read its coding run; returning to this window reads it again.",
   "codingWorkbench.composer.activeRunElsewhere":
     "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",
   "codingWorkbench.composer.workspaceMismatch":
@@ -563,11 +574,13 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeAction": "Remove repository…",
   "codingWorkbench.repository.removeTitle": "Remove {name} from Keiko?",
   "codingWorkbench.repository.removeBody":
-    "Keiko forgets this repository and permanently deletes its chats. This cannot be undone. The folder and its files stay on your disk.",
+    "Keiko takes this repository off its list and permanently deletes its chats. This cannot be undone. The folder and its files stay on your disk.",
   "codingWorkbench.repository.removeWithTasksBody":
     "This repository still has Coding tasks. Removing it also permanently deletes them from Coding History, together with its chats. This cannot be undone. The folder and its files stay on your disk.",
   "codingWorkbench.repository.removeUnavailableNote":
     "Keiko cannot find this folder right now. If it is on a drive that is not connected, connect it first. If you moved the folder, add it from its new place with “Open folder…”: its chats stay with this entry, and removing the entry deletes them for good.",
+  "codingWorkbench.repository.removeMemoryNote":
+    "What Keiko remembers about this repository stays stored. Add the folder again from the same place, and Keiko uses it again.",
   "codingWorkbench.repository.removeConfirm": "Remove",
   "codingWorkbench.repository.removeWithTasksConfirm": "Remove with Coding tasks",
   "codingWorkbench.repository.removeWithTasksCheck": "Also delete its Coding tasks for good",
@@ -816,6 +829,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diffWindow.notice":
     "This diff is large: {rows} lines in {files} files, {size} in total. Only one file and up to {page} of its lines are shown at a time, and nothing is left out. Choose a file or a page to read the rest.",
   "codingWorkbench.diffWindow.files": "Files in this diff",
+  "codingWorkbench.diff.openInEditor": "Open {path} in the Editor",
   "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} lines",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binary file",
   "codingWorkbench.diffWindow.position": "File {file} of {files}, lines {from} to {to} of {rows}",
@@ -1163,6 +1177,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The approval no longer matches this proposal. Request a fresh review.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
+  "codingWorkbench.commitResult.reason.checkout-busy":
+    "Another Coding run or Git operation is using this checkout. Finish it or acknowledge its recovery, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Run the required verification before proposing this commit.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1365,10 +1381,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.summaryNoAction":
     "Keiko's activity record shows no action had started. Check your workspace if you are unsure, then retry as a fresh run.",
   "codingWorkbench.recovery.retry": "Retry as a fresh run",
+  "codingWorkbench.recovery.retryPending": "Starting a fresh run…",
+  "codingWorkbench.recovery.cancelRetry": "Cancel retry",
   "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
+  "codingWorkbench.recovery.retryUnavailable":
+    "This run cannot be retried: Keiko can no longer read what it was started with. Start a new task instead.",
   "codingWorkbench.recovery.retryHint":
-    "To try the task again as a fresh run, describe it in the box below. Or start a new task.",
+    "To try the task again as a fresh run, describe it in the box below. A retry uses the connectors and Memory choice this run started with; to choose others, start a new task.",
   "codingWorkbench.header.notReady": "Not ready to start",
   "codingWorkbench.header.readyEvaluation": "Start — unverified evaluation runtime",
   "codingWorkbench.runState.idle": "Ready to start",
@@ -1384,6 +1404,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.cancelled": "Stopped",
   "codingWorkbench.runState.taken-over": "Taken over",
   "codingWorkbench.runState.recovery-required": "Recovery required",
+  "codingWorkbench.runStatus.memoryWait.memory-pressure": "Waiting for more free memory.",
+  "codingWorkbench.runStatus.memoryWait.in-flight-starts":
+    "Waiting for other runs to finish starting.",
+  "codingWorkbench.runStatus.memoryWait.observation-unavailable":
+    "Available memory could not be measured. Waiting to retry.",
   "codingWorkbench.runStatus.elapsed": "Elapsed {duration}",
   "codingWorkbench.runStatus.duration": "Took {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",
@@ -1393,6 +1418,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.nativeRetry": "OpenCode attempt {attempt} scheduled for {scheduledAt}",
   "codingWorkbench.runStatus.phase.subagents": "Waiting for {count} subagents",
   "codingWorkbench.runStatus.phase.subagents.one": "Waiting for 1 subagent",
+  "codingWorkbench.runStatus.phase.mcp": "Waiting for {count} MCP servers to start",
+  "codingWorkbench.runStatus.phase.mcp.one": "Waiting for 1 MCP server to start",
   "codingWorkbench.runStatus.phase.gateway": "Model gateway unavailable, retrying",
   "codingWorkbench.runStatus.phase.verifier": "Running a verifier",
   "codingWorkbench.runStatus.phase.tool": "Running a tool",
@@ -1459,6 +1486,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure-redacted": "Failure reported",
   "codingWorkbench.event.native-retry-changed": "OpenCode retry state updated",
   "codingWorkbench.event.native-subagents-changed": "Subagent activity updated",
+  "codingWorkbench.event.native-mcp-starting-changed": "MCP server start updated",
   "codingWorkbench.event.native-agent-models-refused": "Agent model settings not used",
   "codingWorkbench.event.agentModelsRefused":
     "{count} agent model settings in the configuration were not used: either an agent name is invalid, or a setting names a model that Keiko's gateway does not serve. Those agents keep the model another setting or the run gives them.",
@@ -1499,6 +1527,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This step could not be completed. Try again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":
     "The run used up its time limit, how long one run may work, so it ended before the task was done. This is a limit, not an error. Your changes so far stay in the task workspace: start the task again as a new run, which gets a fresh time limit, or split the task into smaller ones. The limit is set with KEIKO_CODING_RUNTIME_MAX_DURATION_MINUTES, up to 480 minutes, which is also the default. Keiko reads the setting only when it starts: restart Keiko after changing it.",
+  "codingWorkbench.event.failure.native-memory-bound":
+    "Keiko ended the run because its processes reached the memory limit.",
+  "codingWorkbench.event.failure.native-process-bound":
+    "Keiko ended the run because it reached the maximum number of running processes.",
+  "codingWorkbench.event.failure.native-resource-monitor-unavailable":
+    "Keiko could not verify resource monitoring for this run.",
   "codingWorkbench.event.failure.output-limit-reached":
     "The model used up the output allowance of one step, usually by thinking at length, before it answered or used a tool, so Keiko ended the run. Your changes so far stay in the task workspace. Start the task again or split it into smaller steps. If it happens again, choose another model or ask your administrator to raise the model's output limit.",
   "codingWorkbench.event.failure.output-exhausted-repeated":
@@ -1531,7 +1565,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.turnFailure.empty-answer":
     "The model finished this turn without any text or tool call. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
   "codingWorkbench.event.turnFailure.invalid-tool-call":
-    "The model called a tool with arguments that do not match the tool, on every attempt. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
+    "The model made no valid tool call on any attempt: it either sent arguments that do not match the tool or wrote the call as plain text. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
   "codingWorkbench.event.turnCause.provider-failed":
     "The model gateway did not complete this step.",
   "codingWorkbench.event.turnCause.stream-incomplete":
@@ -1565,6 +1599,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.readBytes": "Read: {bytes} bytes",
   "codingWorkbench.activity.readFacts": "Read: {bytes} bytes · Whole file: {lines} lines",
   "codingWorkbench.activity.returnedPaths": "Returned paths: {count}",
+  "codingWorkbench.activity.memoryRecallCount": "Memories returned: {count}.",
+  "codingWorkbench.activity.memoryRecallNone": "No memory was returned.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "The file was left unchanged because it is not saved as UTF-8 text.",
   "codingWorkbench.activity.editRefusal.DIRTY":
@@ -1663,6 +1699,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.attachments": "Sent with this message",
   "codingWorkbench.activity.subagentReport": "Report",
   "codingWorkbench.activity.output": "Output",
+  "codingWorkbench.activity.changeStat": "Lines added: {added}, removed: {removed}",
+  "codingWorkbench.activity.diffRegion": "Diff of this file change",
   "codingWorkbench.activity.hiddenLines": "{count} lines hidden",
   "codingWorkbench.activity.hiddenLines.one": "1 line hidden",
   "codingWorkbench.activity.linesShortened": "Long lines were shortened.",
@@ -1748,6 +1786,21 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.skills.retry": "Try again",
   "codingWorkbench.skills.reason.budgetExhausted": "Budget exhausted",
   "codingWorkbench.mcp.summary": "MCP servers ({count})",
+  "codingWorkbench.memories.summary": "Memories used ({count})",
+  "codingWorkbench.memories.help":
+    "This run used these MemoriaViva memories. Change or forget one in MemoriaViva.",
+  "codingWorkbench.memories.summaryPartial": "Memories used ({count}+)",
+  "codingWorkbench.memories.partial": "{count} confirmed. The list may be incomplete.",
+  "codingWorkbench.memories.unavailable": "Keiko cannot tell whether this run used memories.",
+  "codingWorkbench.memories.unlisted":
+    "This run may have used memories that this list cannot show.",
+  "codingWorkbench.memories.noneListed": "No memory used by this run is listed now.",
+  "codingWorkbench.memories.summaryChecking": "Memories used",
+  "codingWorkbench.memories.checking": "Checking which memories this run used…",
+  "codingWorkbench.memories.withdrawn":
+    "A memory this run used is no longer listed. It was forgotten or changed, or Memory was switched off.",
+  "codingWorkbench.memories.viaStart": "At the start",
+  "codingWorkbench.memories.viaRecall": "Asked during the run",
   "codingWorkbench.mcp.status.connected": "Connected",
   "codingWorkbench.mcp.status.needsAuthorization": "Needs authorization",
   "codingWorkbench.mcp.status.failed": "Not connected",
@@ -1791,6 +1844,26 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The bound repository could not be qualified for a coding run ({code}). Choose the repository again with Browse… so its real path is bound, then start again.",
   "codingWorkbench.alert.startRefusedSelectionMismatch":
     "The repository you see is not the one Keiko had open for this start, so nothing was started and nothing was changed ({code}). Keiko will try to open the repository shown now. Check its name, and press Start again once it is open.",
+  "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
+    "Nothing was started ({code}). A selected Knowledge Pod is no longer available. Open the Pods menu to refresh it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedJiraPodUnavailable":
+    "Nothing was started ({code}). The selected Jira Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedGitHubPodUnavailable":
+    "Nothing was started ({code}). The selected GitHub Pod is not ready or no longer available. Open the Pods menu to check it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedPodRuntime":
+    "Nothing was started ({code}). This coding runtime cannot use Pods. Switch the Pods off for this task, then start again.",
+  "codingWorkbench.alert.startRefusedRetryWidened":
+    "Nothing was started ({code}). This Retry asks for a broader access mode than the interrupted run was last allowed. Retry in that mode or a narrower one, or start a new task.",
+  "codingWorkbench.alert.startRefusedRetryPredecessorUnreadable":
+    "Nothing was started ({code}). Keiko can no longer read what the interrupted run was started with, so it cannot be retried. Start a new task instead.",
+  "codingWorkbench.alert.startRefusedRetryBindingUnavailable":
+    "Nothing was started ({code}). A Pod or MCP server this run started with is not available as it was. Restore it (Pods in Knowledge Pods, MCP servers in Settings) and retry, or start a new task to choose others.",
+  "codingWorkbench.alert.startRefusedRetryBindingChanged":
+    "Nothing was started ({code}). A Pod or MCP server this run started with has changed or can no longer be used as it was, so this run cannot be retried. Start a new task to choose again.",
+  "codingWorkbench.alert.startRefusedMcpServerUnavailable":
+    "Nothing was started ({code}). An MCP server selected for this task is not available as it was chosen: it was turned off, removed or changed in Settings. Open Connectors, remove it or choose it again, then start again.",
+  "codingWorkbench.alert.startRefusedMcpServerNameReserved":
+    "Nothing was started ({code}). An MCP server selected for this task uses a name Keiko keeps for its own tools (keiko-memory, keiko-knowledge, keiko-github). Rename that server in Settings, then start again.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":
     "This window is out of date and did not say which repository it shows, so nothing was started and nothing was changed ({code}). Reload this window, then press Start again.",
   "codingWorkbench.alert.startRefusedBranchChanged":
@@ -1837,6 +1910,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.error.multiple-issues":
     "This prompt names several issues. Choose one primary issue for this task and send it again.",
   "codingWorkbench.issue.retry": "Try again",
+  "codingWorkbench.diff.commentOnLine.added": "Comment on line {line} of {path}",
+  "codingWorkbench.diff.commentOnLine.removed": "Comment on removed line {line} of {path}",
+  "codingWorkbench.diff.lineReference.added": "{code}",
+  "codingWorkbench.diff.lineReference.removed": "{code} (removed line {line})",
+  "codingWorkbench.diff.lineReference.toolAdded": "{code} (from a tool call's change)",
+  "codingWorkbench.diff.lineReference.toolRemoved":
+    "{code} (removed line {line}, from a tool call's change)",
+  "codingWorkbench.jiraIssue.hint":
+    "This task names Jira issue {key}. The Jira Pod “{pod}” can let the agent read it.",
+  "codingWorkbench.jiraIssue.use": "Use this Jira Pod",
   "codingWorkbench.issue.cancel": "Cancel",
   "codingWorkbench.issue.accepted": "Issue {issue} · base {baseRef}",
   "codingWorkbench.issue.error.invalid-reference":

@@ -29,6 +29,11 @@ import {
 } from "./routes.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
+  logWorkbenchSlotRefused,
+  usesRunOrTaskScope,
+  selectWorkbenchRequest,
+} from "./workbench-selection.js";
+import {
   configureActivityLogRouteRedactor,
   MAX_LOG_STRING_LENGTH,
   REDACTED_PATH,
@@ -44,7 +49,7 @@ import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
-import type { RuntimeLoopbackListener } from "./runtime-loopback.js";
+import { applyRequestReceiveDeadline, type RuntimeLoopbackListener } from "./runtime-loopback.js";
 
 configureActivityLogRouteRedactor(ROUTE_TEMPLATE_REDACTOR_ID, redactRoutePath);
 
@@ -327,8 +332,30 @@ async function dispatchApi(
     );
     return;
   }
-  const ctx: RouteContext = { req, res, params: match.params, url, correlationId };
-  const outcome = await match.definition.handler(ctx, handlerDeps);
+  await runRoute(handlerDeps, { req, res, params: match.params, url, correlationId }, match);
+}
+
+async function runRoute(
+  handlerDeps: UiHandlerDeps,
+  ctx: RouteContext,
+  match: Exclude<ReturnType<typeof matchListenerRoute>, undefined | "method-not-allowed">,
+): Promise<void> {
+  const { req, res } = ctx;
+  const selection =
+    match.definition.authority === "runtime" || usesRunOrTaskScope(match.definition.pattern)
+      ? { kind: "selected" as const, deps: handlerDeps }
+      : selectWorkbenchRequest(handlerDeps, req);
+  if (selection.kind === "unavailable") {
+    logWorkbenchSlotRefused(selection.reason, ctx.correlationId);
+    writeJson(
+      req,
+      res,
+      409,
+      errorBody("WORKBENCH_SLOT_UNAVAILABLE", "This Coding Workbench is not available."),
+    );
+    return;
+  }
+  const outcome = await match.definition.handler(ctx, selection.deps);
   if (outcome === STREAMING) {
     return;
   }
@@ -767,6 +794,10 @@ function raiseOnOwner(server: Server): (error: Error) => void {
   };
 }
 
+function uiSurface(deps: UiServerDeps): ListenerSurface {
+  return { port: () => deps.port, runtimeOnly: false };
+}
+
 export function createUiServer(deps: UiServerDeps): Server {
   const handlerDeps = deps.handlerDeps ?? fallbackDeps();
   const { voiceControl, liveDictation } = createVoicePlanes(
@@ -789,7 +820,8 @@ export function createUiServer(deps: UiServerDeps): Server {
         },
       );
     };
-  const server = createServer(serve({ port: () => deps.port, runtimeOnly: false }));
+  // The UI listener can serve the runtime's routes too, so it receives under the same one rule.
+  const server = applyRequestReceiveDeadline(createServer(serve(uiSurface(deps))));
   const runtimeLoopback = deps.runtimeLoopback;
   runtimeLoopback?.attach(
     serve({ port: () => runtimeLoopback.port, runtimeOnly: true }),

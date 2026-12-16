@@ -2,7 +2,7 @@
 // state in plain words (when and where it was learned, the person's own words on request, no ids,
 // scopes, confidence or model details).
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import {
   type ClientDiagnosticWriter,
 } from "@/lib/client-diagnostics";
 import { MemoryDetail } from "./MemoryDetail";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { deferred } from "./__tests__/test-support";
 import {
   correctMemory,
@@ -19,6 +20,7 @@ import {
   editMemory,
   type MemoryDetailResponse,
 } from "@/lib/memory-api";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
 
@@ -55,16 +57,34 @@ vi.mock("next/link", () => ({
 // ---------------------------------------------------------------------------
 
 const memoryActions = vi.hoisted(() => ({
-  onRecordChange: undefined as ((updated: MemoryRecord | null) => void) | undefined,
+  onRecordChange: undefined as
+    | ((
+        updated: MemoryRecord | null,
+        liveCodingSessionKeeps?: "certain" | "possible",
+        startedEpoch?: number,
+      ) => void)
+    | undefined,
+  textHidden: undefined as boolean | undefined,
+  viewEpoch: undefined as (() => number) | undefined,
 }));
 
 vi.mock("./MemoryActions", () => ({
   MemoryActions: ({
     onRecordChange,
+    textHidden,
+    viewEpoch,
   }: {
-    onRecordChange: (updated: MemoryRecord | null) => void;
+    textHidden?: boolean;
+    viewEpoch?: () => number;
+    onRecordChange: (
+      updated: MemoryRecord | null,
+      liveCodingSessionKeeps?: "certain" | "possible",
+      startedEpoch?: number,
+    ) => void;
   }) => {
     memoryActions.onRecordChange = onRecordChange;
+    memoryActions.textHidden = textHidden;
+    memoryActions.viewEpoch = viewEpoch;
     return <div data-testid="memory-actions" />;
   },
 }));
@@ -182,9 +202,10 @@ describe("MemoryDetail — loading state", () => {
   it("renders role=status with 'Loading memory...' while fetchImpl is pending", () => {
     render(<MemoryDetail id="mem-001" fetchMemoryImpl={() => neverResolves()} />);
 
-    const status = screen.getByRole("status");
+    const status = screen
+      .getAllByRole("status")
+      .find((node) => node.textContent === "Loading memory...");
     expect(status).toBeInTheDocument();
-    expect(status).toHaveTextContent("Loading memory...");
   });
 
   it("does NOT render role=alert or MemoryActions while still loading", () => {
@@ -263,6 +284,201 @@ describe("MemoryDetail — live vault state", () => {
 
     expect(screen.getByText(successor.body)).toBeInTheDocument();
     expect(screen.queryByText(original.body)).not.toBeInTheDocument();
+  });
+
+  // #4698 review: a running Coding task keeps what it already received, so the removal never
+  // promises more than holds.
+  it.each([
+    ["certain", "A running coding task already received this memory."],
+    ["possible", "A running coding task may have received this memory."],
+    [undefined, undefined],
+  ] as const)(
+    "says after a deletion whether a running Coding task keeps the memory (held: %s)",
+    async (held, sentence) => {
+      const record = makeRecord();
+      render(<MemoryDetail id={record.id} fetchMemoryImpl={async () => ({ memory: record })} />);
+      await screen.findByText(record.body);
+      // The region is there before the deletion, so its outcome is announced (#4698 review).
+      const status = screen.getAllByRole("status").find((node) => node.textContent === "");
+      expect(status).toBeDefined();
+
+      act(() => {
+        memoryActions.onRecordChange?.(null, held);
+      });
+
+      expect(status).toHaveTextContent("The memory is deleted. No new chat or task will use it.");
+      if (sentence === undefined) expect(status).not.toHaveTextContent(/coding task/u);
+      else {
+        // The warning is its own paragraph after the storage confirmation.
+        const warning = within(status!).getByText(new RegExp(`^${sentence}`, "u"));
+        expect(warning.tagName).toBe("P");
+        expect(warning).toHaveTextContent("Stop the task in its Workbench");
+      }
+    },
+  );
+
+  // #4698 review: a record another tab deleted reads as removed, never as a failed load.
+  it("shows a record another tab deleted as removed after the cross-tab reload", async () => {
+    const record = makeRecord({ body: "Removed in another tab" });
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockRejectedValueOnce(new ApiError("MEMORY_NOT_FOUND", "not found", 404));
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      expect(await screen.findByText("Memory removed")).toBeInTheDocument();
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("memory-actions")).not.toBeInTheDocument();
+  });
+
+  it("does not carry a deletion's running-task warning over to a record removed later elsewhere", async () => {
+    const first = makeRecord({ body: "Deleted here" });
+    const second = makeRecord({ id: makeMemoryId("mem-002"), body: "Deleted in another tab" });
+    const load = vi.fn((id: MemoryId) =>
+      id === second.id && load.mock.calls.length > 2
+        ? Promise.reject(new ApiError("MEMORY_NOT_FOUND", "not found", 404))
+        : Promise.resolve({ memory: id === second.id ? second : first }),
+    );
+    const { rerender } = render(<MemoryDetail id={first.id} fetchMemoryImpl={load} />);
+    await screen.findByText(first.body);
+    act(() => {
+      memoryActions.onRecordChange?.(null, "certain");
+    });
+    expect(await screen.findByText(/coding task/u)).toBeInTheDocument();
+
+    rerender(<MemoryDetail id={second.id} fetchMemoryImpl={load} />);
+    await screen.findByText(second.body);
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      expect(await screen.findByText("Memory removed")).toBeInTheDocument();
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText(/coding task/u)).not.toBeInTheDocument();
+  });
+
+  it("keeps stale text hidden behind the error when the cross-tab reload fails, until Retry reads it", async () => {
+    const record = makeRecord({ body: "Before the other tab" });
+    const changed = { ...record, body: "After the other tab", updatedAt: record.updatedAt + 1 };
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "unavailable", 503))
+      .mockResolvedValueOnce({ memory: changed });
+    const user = userEvent.setup();
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+    } finally {
+      otherTab.close();
+    }
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(screen.getByText("Memory content is unavailable")).toBeInTheDocument();
+    // The actions show and edit no text the detail itself hides.
+    expect(memoryActions.textHidden).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(changed.body)).toBeInTheDocument();
+    expect(memoryActions.textHidden).toBe(false);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reads again instead of showing a write a newer invalidation superseded (#4698)", async () => {
+    const record = makeRecord({ body: "Before the other tab" });
+    const changed = { ...record, body: "After the other tab", updatedAt: record.updatedAt + 1 };
+    const verify = deferred<MemoryDetailResponse>();
+    const reread = deferred<MemoryDetailResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockReturnValueOnce(verify.promise)
+      .mockReturnValueOnce(reread.promise);
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    const startedEpoch = memoryActions.viewEpoch?.();
+    const otherTab = new BroadcastChannel("keiko-memory-vault-view");
+    try {
+      otherTab.postMessage("invalidated");
+      await waitFor(() => expect(memoryActions.textHidden).toBe(true));
+    } finally {
+      otherTab.close();
+    }
+    act(() => {
+      // A save that started before the other tab's change returns afterwards.
+      memoryActions.onRecordChange?.(record, undefined, startedEpoch);
+    });
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(memoryActions.textHidden).toBe(true);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      verify.resolve({ memory: record });
+      reread.resolve({ memory: changed });
+      await reread.promise;
+    });
+    expect(await screen.findByText(changed.body)).toBeInTheDocument();
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+  });
+
+  it("reads a successor fresh when its save was superseded by a newer invalidation (#4698)", async () => {
+    const record = makeRecord({ body: "Before the correction" });
+    const successor = makeRecord({ id: makeMemoryId("mem-009"), body: "Corrected elsewhere too" });
+    const fresh = deferred<MemoryDetailResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockResolvedValueOnce({ memory: record })
+      .mockReturnValueOnce(fresh.promise);
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    const startedEpoch = memoryActions.viewEpoch?.();
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    act(() => {
+      memoryActions.onRecordChange?.(
+        { ...successor, body: "Saved under the old view" },
+        undefined,
+        startedEpoch,
+      );
+    });
+    await waitFor(() => expect(load).toHaveBeenLastCalledWith(successor.id));
+    expect(screen.queryByText("Saved under the old view")).not.toBeInTheDocument();
+    await act(async () => {
+      fresh.resolve({ memory: successor });
+      await fresh.promise;
+    });
+    expect(await screen.findByText(successor.body)).toBeInTheDocument();
+  });
+
+  it("keeps the text hidden when the read after a Memory setting change fails (#4698)", async () => {
+    const record = makeRecord({ body: "Shown before the setting change" });
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: record })
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "unavailable", 503))
+      .mockResolvedValueOnce({ memory: record });
+    const user = userEvent.setup();
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} />);
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(memoryActions.textHidden).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
   });
 
   it("does not restore a confirmed deletion when a prior detail read settles", async () => {

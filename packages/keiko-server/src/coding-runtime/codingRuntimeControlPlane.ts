@@ -1,7 +1,11 @@
+import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
+import type { CodingRunPauseEnter } from "./codingRunPauseHold.js";
+import type { CodingRunLivenessWatch } from "./codingRunLiveness.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
-import { CodingScheduledWakes } from "./codingScheduledWakes.js";
+import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
 import type { RetainedSessionStore } from "./opencodeSessionRetention.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { UiStore } from "../store/types.js";
 import type {
   CodingWorkbenchMode,
@@ -45,7 +49,9 @@ import type { ToolBridgeApprovalRejection } from "./opencodeV2ApprovalRequests.j
 import type { CodingSafeActivityProjection } from "./codingSafeActivityProjection.js";
 import type { CodingRuntimeIssueIntake } from "./codingRuntimeIssueIntake.js";
 import type { CodingRuntimeEditOutcomeObserver } from "./codingToolFacadePorts.js";
+import type { CodingSafeActivityRunScope } from "./codingSafeActivityRunDirectory.js";
 import type { SemanticSearchProvider } from "@oscharko-dev/keiko-workspace";
+import { workbenchCheckoutHeld } from "../workbench-checkout.js";
 
 /**
  * One opened repository semantic index, and the handle that closes it again (#3416). Structurally
@@ -126,6 +132,12 @@ export interface CodingRuntimeHost {
         ) => unknown;
         readonly admitModelCall?:
           ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
+        /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+        readonly enterPause?: CodingRunPauseEnter | undefined;
+        /** The same gate by run id, for the MCP relay's run-bound binding (#4698 review). */
+        readonly enterRunPause?: McpRelayPauseEntry | undefined;
+        /** Whether a run's authority still stands behind its relayed work (#4698 review). */
+        readonly watchRun?: CodingRunLivenessWatch | undefined;
         readonly unavailableOptionalTools?:
           ((runId: string) => ReadonlySet<OpenCodeOptionalToolName> | undefined) | undefined;
       }
@@ -177,12 +189,11 @@ export interface CodingRuntimeHost {
       }
     | undefined;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;
-  // ADR-0043 D11-D14 (#3390): the currently active run's governed tool bridge, dispatched
-  // directly by the BFF's `/api/coding-sidecar/tool` route instead of a second loopback listener
-  // the Seatbelt egress profile denies. `resolve` returns `undefined` when no run is active; at
-  // most one run's bridge is ever current (the singleton-run governance gate).
+  readonly scopeSafeActivityProjection?: (() => CodingSafeActivityRunScope) | undefined;
+  // ADR-0043 D11-D14 (#3390): the authenticated run's governed tool bridge, served on the BFF's
+  // attested runtime listener. The unqualified/fixture path may have no bridge.
   readonly toolFacadeBridge?:
-    { readonly resolve: () => CodingRuntimeToolFacadeBridge | undefined } | undefined;
+    { readonly resolve: (runId?: string) => CodingRuntimeToolFacadeBridge | undefined } | undefined;
 }
 
 /**
@@ -199,6 +210,8 @@ export interface CodingRuntimeToolFacadeBridge {
     readonly headers: Headers;
     readonly body: string;
     readonly signal?: AbortSignal;
+    /** How long the run's pause held this call at the route (#4698 review). */
+    readonly heldMs?: number;
   }): Promise<{
     readonly status: number;
     readonly body: string;
@@ -213,11 +226,30 @@ export interface CodingRuntimeControlPlaneInput {
   /** The activated runtime's version facts, for the run's start line (#4359). */
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly historyStore?: UiStore | undefined;
+  readonly verificationDebt?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["verificationDebt"];
+  readonly settledFacts?: Parameters<typeof createCodingRuntimeOrchestrator>[0]["settledFacts"];
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
   /** The server's native session continuity service, shared with the runtime host. */
   readonly sessionContinuity?: CodingSessionContinuity | undefined;
   readonly issueIntake?: CodingRuntimeIssueIntake | undefined;
   readonly deploymentCeiling?: CodingWorkbenchMode | undefined;
   readonly snapshots: CodingRuntimeSnapshotStore;
+  readonly claimContinuingTask?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["claimContinuingTask"];
+  readonly claimRecoveryRetry?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["claimRecoveryRetry"];
+  readonly reserveStartingWorkspace?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["reserveStartingWorkspace"];
+  /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
+  readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
+  readonly startupReconciled?: boolean | undefined;
+  readonly isDetachedRecovery?: ((runId: string) => boolean) | undefined;
+  readonly externalWakes?: boolean | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
   readonly workspaceLifecycle: WorkspaceLifecycleService;
   readonly serverPrincipal: () => string | undefined;
@@ -229,9 +261,28 @@ export interface CodingRuntimeControlPlaneInput {
    */
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly activityLog?: ServerLogSink | undefined;
+  readonly eventHub?: CodingRuntimeEventHub | undefined;
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
   readonly repositoryInstructions?:
     Pick<CodingRuntimeRepositoryInstructionsPort, "loadForRun"> | undefined;
+  /**
+   * The Coding Workbench slot this control plane serves (owner decision 2026-12-12); 0 when absent.
+   * Process-wide duties -- the orphaned run-state sweep and the scheduled wakes of retained
+   * sessions -- belong to slot 0 alone, so they run once however many Workbenches are open.
+   */
+  readonly workbenchSlot?: number | undefined;
+  /**
+   * The tasks the other Workbenches hold live or are starting: neither a start nor slot 0's
+   * scheduled wake begins one of them here, which would run one task in two Workbenches at once.
+   */
+  readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
+  /**
+   * The live schedule rows of the other Workbench whose run holds the task (live or for undo);
+   * `undefined` when none does. Slot 0's schedule listing reads them, so a task held elsewhere never
+   * shows the older retained copy.
+   */
+  readonly liveSchedulesElsewhere?:
+    ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
 }
 
 export interface CodingRuntimeControlPlane {
@@ -263,9 +314,9 @@ interface RuntimeEventReceiver {
 export function createCodingRuntimeControlPlane(
   input: CodingRuntimeControlPlaneInput,
 ): CodingRuntimeControlPlane {
-  const eventHub = new CodingRuntimeEventHub(
-    input.diagnostics ? { diagnostics: input.diagnostics } : {},
-  );
+  const eventHub =
+    input.eventHub ??
+    new CodingRuntimeEventHub(input.diagnostics ? { diagnostics: input.diagnostics } : {});
   const receiver: RuntimeEventReceiver = {};
   const manager =
     input.runtimeHost?.createManager((event) => {
@@ -285,21 +336,34 @@ export function createCodingRuntimeControlPlane(
   };
   attachVerifiedHeadNotifier(input.runtimeHost, orchestrator);
   attachEditOutcomeObserver(input.runtimeHost, orchestrator);
-  orchestrator.startupReconcileNow();
-  // A run keeps its state while its snapshot is unsettled: live, or recovery-required and not yet
-  // acknowledged. Everything else belongs to no run that could still use it.
-  sweepOrphanedRunState(input);
-  const scheduledWakes = scheduledWakesField(input, orchestrator);
+  initializeRuntimeRecovery(input, orchestrator);
+  const scheduledWakes = processWideDuties(input, orchestrator);
   return {
     orchestrator,
     eventHub,
     ...scheduledWakes,
     runtimeHostQualified: input.runtimeHost !== undefined,
-    ...(input.runtimeHost?.safeActivityProjection
-      ? { safeActivityProjection: input.runtimeHost.safeActivityProjection }
-      : {}),
     ...runtimeHostCapabilities(input.runtimeHost),
   };
+}
+
+function initializeRuntimeRecovery(
+  input: CodingRuntimeControlPlaneInput,
+  orchestrator: CodingRuntimeOrchestrator,
+): void {
+  if (input.startupReconciled !== true) orchestrator.startupReconcileNow(input.startupSnapshots);
+}
+
+// The process bootstrap sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
+// snapshot is unsettled: live, or recovery-required and not yet acknowledged. Everything else
+// belongs to no run that could still use it.
+function processWideDuties(
+  input: CodingRuntimeControlPlaneInput,
+  orchestrator: CodingRuntimeOrchestrator,
+): Pick<CodingRuntimeControlPlane, "codingScheduledWakes"> {
+  if (input.startupReconciled === true || (input.workbenchSlot ?? 0) !== 0) return {};
+  sweepOrphanedRunState(input);
+  return input.externalWakes === true ? {} : scheduledWakesField(input, orchestrator);
 }
 
 /**
@@ -314,12 +378,40 @@ function scheduledWakesField(
   if (input.runtimeHost === undefined || store === undefined) return {};
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => store,
-    host: orchestrator.scheduledWakeHost(),
+    runtimeVersion: input.runtimeVersion?.opencode,
+    host: wakeHostBesideOtherWorkbenches(orchestrator.scheduledWakeHost(), input),
     activityLog: input.activityLog,
   });
   orchestrator.attachScheduledWakes(wakes);
   wakes.start();
   return { codingScheduledWakes: wakes };
+}
+
+export function wakeHostBesideOtherWorkbenches(
+  own: ScheduledWakeHost,
+  input: CodingRuntimeControlPlaneInput,
+): ScheduledWakeHost {
+  const elsewhere = input.liveTaskIdsElsewhere;
+  const schedulesElsewhere = input.liveSchedulesElsewhere;
+  if (elsewhere === undefined && schedulesElsewhere === undefined) return own;
+  // The holding run's live rows, in whichever Workbench holds the task; the retained copy only
+  // when no run holds it. Wakes still start from slot 0 alone.
+  const liveSchedules =
+    schedulesElsewhere === undefined
+      ? own.liveSchedules
+      : (taskId: string): readonly RetainedSchedule[] | undefined =>
+          own.liveSchedules?.(taskId) ?? schedulesElsewhere(taskId);
+  return {
+    ...own,
+    liveSchedules,
+    ...(elsewhere === undefined
+      ? {}
+      : {
+          taskAdmitted: (taskId: string): boolean =>
+            own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
+          taskHeldElsewhere: (taskId: string): boolean => elsewhere().includes(taskId),
+        }),
+  };
 }
 
 function sweepOrphanedRunState(input: CodingRuntimeControlPlaneInput): void {
@@ -329,12 +421,22 @@ function sweepOrphanedRunState(input: CodingRuntimeControlPlaneInput): void {
   });
 }
 
-function controlPlaneHistory(
+function runContinuityDependencies(
   input: CodingRuntimeControlPlaneInput,
-): CodingRuntimeHistory | undefined {
-  return input.historyStore === undefined
-    ? undefined
-    : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog);
+): Pick<
+  Parameters<typeof createCodingRuntimeOrchestrator>[0],
+  "history" | "sessionContinuity" | "verificationDebt" | "settledFacts" | "retireRunControl"
+> {
+  return {
+    history:
+      input.historyStore === undefined
+        ? undefined
+        : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog),
+    sessionContinuity: input.sessionContinuity,
+    verificationDebt: input.verificationDebt,
+    settledFacts: input.settledFacts,
+    retireRunControl: input.retireRunControl,
+  };
 }
 
 // What the run host knows about the composed run: its effort roll-up and whether the tool profile
@@ -361,23 +463,21 @@ function createControlPlaneOrchestrator(
   launchResolver: CodingRuntimeLaunchResolver,
 ): CodingRuntimeOrchestrator {
   return createCodingRuntimeOrchestrator({
-    history: controlPlaneHistory(input),
-    sessionContinuity: input.sessionContinuity,
+    ...runContinuityDependencies(input),
     issueIntake: input.issueIntake,
     deploymentCeiling: input.deploymentCeiling,
     manager,
     approvalAuthority,
     eventHub,
     snapshots: input.snapshots,
+    isDetachedRecovery: input.isDetachedRecovery,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
     launchResolver,
     taskDispatcher: input.runtimeHost?.taskDispatcher ?? unavailableTaskDispatcher(),
     permissionPort: input.runtimeHost?.permissionPort ?? unavailablePermissionPort(),
     questionPort: input.runtimeHost?.questionPort ?? unavailableQuestionPort(),
-    ...(input.runtimeHost?.safeActivityProjection
-      ? { safeActivityProjection: input.runtimeHost.safeActivityProjection }
-      : {}),
+    safeActivityProjection: input.runtimeHost?.safeActivityProjection,
     serverPrincipal: input.serverPrincipal,
     ...(input.runtimeHost?.researchGrants
       ? { researchGrants: input.runtimeHost.researchGrants }
@@ -400,7 +500,34 @@ function createControlPlaneOrchestrator(
     ...hostRunFacts(input.runtimeHost),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
     ...(input.activityLog ? { activityLog: input.activityLog } : {}),
+    ...parallelWorkbenchGuards(input),
   });
+}
+
+// What keeps parallel Workbenches apart: one task in one Workbench, no start during a branch switch.
+function parallelWorkbenchGuards(
+  input: CodingRuntimeControlPlaneInput,
+): Pick<
+  Parameters<typeof createCodingRuntimeOrchestrator>[0],
+  | "taskHeldElsewhere"
+  | "checkoutHeld"
+  | "claimContinuingTask"
+  | "claimRecoveryRetry"
+  | "reserveStartingWorkspace"
+> {
+  return {
+    taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
+    checkoutHeld: workbenchCheckoutHeld,
+    claimContinuingTask: input.claimContinuingTask,
+    claimRecoveryRetry: input.claimRecoveryRetry,
+    reserveStartingWorkspace: input.reserveStartingWorkspace,
+  };
+}
+
+function taskHeldElsewhereOf(
+  elsewhere: (() => readonly string[]) | undefined,
+): ((taskId: string) => boolean) | undefined {
+  return elsewhere === undefined ? undefined : (taskId): boolean => elsewhere().includes(taskId);
 }
 
 /**
@@ -487,6 +614,7 @@ function unavailablePermissionPort(): CodingRuntimePermissionPort {
 // (AGENTS.md §6's complexity <=10 ceiling), so the ONE decision — "was it supplied?" — is a single
 // loop over the closed key list instead of N branches.
 const RUNTIME_HOST_CAPABILITY_KEYS = [
+  "safeActivityProjection",
   "cancellationRegistry",
   "runtimeCapabilityAuthenticator",
   "gitDeliveryAuthority",
@@ -515,11 +643,10 @@ function runtimeHostCapabilities(
 }
 
 function unavailableLaunchResolver(): CodingRuntimeLaunchResolver {
-  return {
-    resolve: (): never => {
-      throw new CodingRuntimeLaunchRejectedError("host-unavailable");
-    },
+  const unavailable = (): never => {
+    throw new CodingRuntimeLaunchRejectedError("host-unavailable");
   };
+  return { prepare: unavailable, resolve: unavailable };
 }
 
 function unavailableApprovalAuthority(): CodingRuntimeApprovalAuthority {

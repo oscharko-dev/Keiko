@@ -8,7 +8,7 @@ import {
 // dangling-pointer self-heal, and list-by-repository — all over the real stores + a fake #445
 // provisioning service so the lifecycle walk delegation is exercised without real git worktrees.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,8 @@ import type {
   WorkspaceLifecycleService,
   WorkspaceProvisioningService,
 } from "./types.js";
-import { createWorkspaceMutexRegistry } from "./mutex.js";
+import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
+import { activityAwareWorkspaceLifecycle } from "../workspace-activity-purge.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { type ServerLogEvent, type ServerLogSink } from "../observability/index.js";
 import { runWithWorkspaceLifecycleFailureLogging } from "./activity-log.js";
@@ -94,17 +95,22 @@ function fakeProvisioning(
 ): WorkspaceProvisioningService {
   return {
     provision: () => Promise.reject(new Error("provision not used in lifecycle tests")),
-    activate: ({ workspaceId }): Promise<WorkspaceActivateResult> => {
+    activate: ({ workspaceId, commitActivation }): Promise<WorkspaceActivateResult> => {
       const inst = store.getById(workspaceId);
       if (inst === undefined) {
         return Promise.reject(new TaskWorkspaceError("WORKSPACE_NOT_FOUND", "not found"));
       }
-      const next = store.upsert({
-        ...inst,
-        lifecycleState: "active",
-        updatedAt: "2026-06-26T01:00:00.000Z",
-      });
-      return Promise.resolve({ instance: next, binding: buildBinding(next) });
+      const activate = (): WorkspaceActivateResult => {
+        const next = store.upsert({
+          ...inst,
+          lifecycleState: "active",
+          updatedAt: "2026-06-26T01:00:00.000Z",
+        });
+        return { instance: next, binding: buildBinding(next) };
+      };
+      return Promise.resolve(
+        commitActivation === undefined ? activate() : commitActivation(inst, activate),
+      );
     },
     getInstance: (id) => store.getById(id),
     ...(ensureIdentity === "omit" ? {} : { ensureIdentity }),
@@ -439,6 +445,76 @@ describe("setActive (atomic switch)", () => {
       "INVALID_REQUEST",
     );
     expect(pointerStore.get()).toBeUndefined();
+  });
+});
+
+// Parallel Coding Workbenches (owner decision 2026-12-12): the server's write guard runs inside the
+// lifecycle right before each write, after its last await, so a refusal changes nothing.
+describe("the workspace write guard inside the lifecycle", () => {
+  const refusing = (): never => {
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
+  };
+
+  it("refuses an activation before it walks the workspace or moves the pointer", async () => {
+    const inst = store.upsert(instance("a", { lifecycleState: "paused" }));
+    const admit = vi.fn(refusing);
+    await rejectsWithCode(
+      () =>
+        service.setActive({
+          workspaceId: inst.workspaceId,
+          requestedBy: "op",
+          acquireLock: false,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({ kind: "pointer" });
+    expect(store.getById(inst.workspaceId)?.lifecycleState).toBe("paused");
+    expect(pointerStore.get()).toBeUndefined();
+  });
+
+  it("checks again right before the pointer write, after the activation's awaits", async () => {
+    const a = store.upsert(instance("a"));
+    const b = store.upsert(instance("b"));
+    await service.setActive({ workspaceId: a.workspaceId, requestedBy: "op", acquireLock: false });
+    let calls = 0;
+    const admit = vi.fn(() => {
+      calls += 1;
+      if (calls > 1) refusing();
+    });
+    await rejectsWithCode(
+      () =>
+        service.setActive({
+          workspaceId: b.workspaceId,
+          requestedBy: "op",
+          acquireLock: false,
+          admit,
+        }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(pointerStore.get()?.workspaceId).toBe(a.workspaceId);
+    expect(store.getById(b.workspaceId)).toEqual(b);
+  });
+
+  it("refuses a pause of a workspace a run uses and keeps it active and selected", async () => {
+    const inst = store.upsert(instance("a"));
+    await service.setActive({
+      workspaceId: inst.workspaceId,
+      requestedBy: "op",
+      acquireLock: false,
+    });
+    const admit = vi.fn(refusing);
+    await rejectsWithCode(
+      () => service.pause({ workspaceId: inst.workspaceId, requestedBy: "op", admit }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: inst.workspaceId,
+    });
+    expect(store.getById(inst.workspaceId)?.lifecycleState).toBe("active");
+    expect(pointerStore.get()?.workspaceId).toBe(inst.workspaceId);
   });
 });
 
@@ -907,6 +983,44 @@ describe("identity proof before bindings and readiness", () => {
     },
   );
 
+  // Parallel Coding Workbenches (2026-12-12): the write guard runs before the identity proof could
+  // flag the row, so a workspace a run uses keeps its whole row; an idle one still gets the drift row.
+  it("guards a handoff before its identity proof could rewrite the row of a workspace a run uses", async () => {
+    const refusing = lifecycleWith(
+      fakeProvisioning(),
+      undefined,
+      capturingEvidence(),
+      () => "changed",
+    );
+    const inst = store.upsert(instance("a"));
+    const before = store.getById(inst.workspaceId);
+    const admit = vi.fn((): never => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(
+      () => refusing.prepareHandoff({ workspaceId: inst.workspaceId, requestedBy: "op", admit }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: inst.workspaceId,
+    });
+    expect(store.getById(inst.workspaceId)).toEqual(before);
+
+    const admitIdle = vi.fn();
+    await rejectsWithCode(
+      () =>
+        refusing.prepareHandoff({
+          workspaceId: inst.workspaceId,
+          requestedBy: "op",
+          admit: admitIdle,
+        }),
+      "POINTER_DRIFT",
+    );
+    expect(admitIdle).toHaveBeenCalledTimes(1);
+    expect(store.getById(inst.workspaceId)?.driftMarkers).toEqual(["gitdir-mismatch"]);
+  });
+
   // A proof that could not run is answered as the classified, retryable IDENTITY_PROOF_FAILED: the
   // read does not pretend the application is unbound (the pointer stays), and a readiness transition
   // neither flags nor moves the row (Cursor review on f50133b95).
@@ -1004,5 +1118,90 @@ describe("identity proof before bindings and readiness", () => {
     const result = await pausing.pause({ workspaceId: inst.workspaceId, requestedBy: "op" });
 
     expect(result.instance.lifecycleState).toBe("paused");
+  });
+});
+
+// A Workbench's safe activity ends exactly when its binding changes, attributed to the one write that
+// committed the change (the pointer store reports it inside that write), whichever path made it.
+describe("ending a Workbench's safe activity on a binding change", () => {
+  function purging(): {
+    readonly purgeAll: ReturnType<typeof vi.fn>;
+    readonly lifecycle: WorkspaceLifecycleService;
+  } {
+    const purgeAll = vi.fn();
+    const lifecycle = activityAwareWorkspaceLifecycle(service, { purgeAll } as never);
+    if (lifecycle === undefined) throw new Error("fixture has a lifecycle");
+    return { purgeAll, lifecycle };
+  }
+  const select = (lifecycle: WorkspaceLifecycleService, workspaceId: string): Promise<unknown> =>
+    lifecycle.setActive({ workspaceId, requestedBy: "op", acquireLock: false });
+
+  it("ends it on a switch, and not on a re-selection or a failed activation", async () => {
+    const a = store.upsert(instance("purge-a"));
+    const b = store.upsert(instance("purge-b"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    await select(lifecycle, a.workspaceId);
+    await rejectsWithCode(
+      () => select(lifecycle, "ws_missingxxxxxxxxxxxxxxxx"),
+      "WORKSPACE_NOT_FOUND",
+    );
+    expect(purgeAll).not.toHaveBeenCalled();
+    await select(lifecycle, b.workspaceId);
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+    expect(purgeAll).toHaveBeenCalledWith("workspace-switch");
+  });
+
+  it("ends it when a pause unbinds the selected workspace or the pointer clears, not for another", async () => {
+    const a = store.upsert(instance("purge-pa"));
+    const b = store.upsert(instance("purge-pb"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    await lifecycle.pause({ workspaceId: b.workspaceId, requestedBy: "op" });
+    expect(purgeAll).not.toHaveBeenCalled();
+    await lifecycle.pause({ workspaceId: a.workspaceId, requestedBy: "op" });
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends it once when the pointer clears, and not when an unbound pointer clears again", async () => {
+    const a = store.upsert(instance("purge-clear"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    lifecycle.clearActive();
+    lifecycle.clearActive();
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not attribute a concurrent switch to a delayed pause of another workspace", async () => {
+    const a = store.upsert(instance("race-a"));
+    const b = store.upsert(instance("race-b"));
+    const c = store.upsert(instance("race-c"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    let release = (): void => undefined;
+    const held = __twMutex.runExclusive(
+      [workspaceKey(b.workspaceId)],
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pause = lifecycle.pause({ workspaceId: b.workspaceId, requestedBy: "op" });
+    await select(lifecycle, c.workspaceId);
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+    release();
+    await held;
+    await pause;
+    expect(pointerStore.get()?.workspaceId).toBe(c.workspaceId);
+    expect(purgeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends it when the selected workspace's pointer goes with its removed instance", async () => {
+    const a = store.upsert(instance("purge-gone"));
+    await select(service, a.workspaceId);
+    const { purgeAll, lifecycle } = purging();
+    store.delete(a.workspaceId);
+    expect(lifecycle.activeWorkspaceId()).toBeUndefined();
+    expect(purgeAll).toHaveBeenCalledTimes(1);
   });
 });

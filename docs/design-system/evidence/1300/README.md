@@ -827,6 +827,24 @@ reference pages `agent`, `panels` and `theme` moved by a few pixels of line heig
 unchanged. The chat and quality captures record 35 more text characters, the screen-reader text
 "Open run …" that #4675 added to the run list.
 
+## Integration PR #4681: package.json and globals.css changed — 2026-12-13
+
+PR #4681 adds a spec to the root `test:e2e:workspace-surfaces` script and a `.chatw-wait-status` spacing
+rule to `globals.css`, so two declared inputs and the pinned stylesheet digest change. All four
+producers were rerun in the Linux gates container (arm64, Node 26.13.1, npm 11.20.0, the locked
+Playwright 1.64.1 Chromium) on a clean checkout of `471204b57149ade0d799557cdaf64528c81d1afc`, and each
+passed. Component and editor fidelity recorded zero gated differences over 427 and 160 probes. The
+browser replay captured all 108 scenarios without page errors, unexpected API requests, missing
+selectors, crashes, visible error notices or unavailable workspace trust, the editor captured all 14
+reference pages, and the seven accessibility modes reported zero serious or critical violations and
+zero unresolved incomplete findings.
+
+The generated JSON and the 120 PNGs that differ were committed as produced. The visible change is the
+left rail: New chat and Coding Workbench sit together in a framed group, and an open chat shows its
+count. The chat and quality captures record 20 more text characters, that count and its label "1 of 5
+chats open". The editor reference pages moved by a few pixels of line height; their sources are
+unchanged.
+
 ## Help screenshot commands — 2026-12-12 (#4652)
 
 `package.json` gained the `generate:help-screenshots` and `check:help-screenshots` scripts. All four
@@ -851,3 +869,24 @@ producer changed. The checked-in PNGs retain their original capture provenance.
 All four original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of
 the signed head the records name, after the help answers were merged with the wrapping Settings
 tabs. No fixture or producer changed. The checked-in PNGs retain their original capture provenance.
+
+## Window help merged with the parallel Workbenches — 2026-12-13 (#4656)
+
+The window help branch was merged with `dev` after #4681, so `globals.css` and `package.json` now
+carry the changes of both. All four original producers passed in the Linux gates image (Node 26.13.1)
+on a clean checkout of the signed head the records name. No fixture or producer changed. The
+checked-in PNGs are those of #4681 and predate the help button.
+
+## Window help merged with the run-scoped host — 2026-12-14 (#4656)
+
+After the merge with #4688 all four original producers passed again in the Linux gates image (Node
+26.13.1) on a clean checkout of the signed head the records name. No stylesheet, fixture or producer
+changed. The checked-in PNGs retain their original capture provenance.
+
+## Help guides without screenshots — 2026-12-16 (#4709)
+
+`package.json` lost the `check:help-screenshots` script, because the guides are text only now. This
+run also covers the merge with #4698. All four original producers passed in the Linux gates image
+(Node 26.13.1) on a clean checkout of the signed head the records name. No stylesheet of the shared
+shell, fixture or producer changed with #4709. The checked-in PNGs retain their original capture
+provenance.

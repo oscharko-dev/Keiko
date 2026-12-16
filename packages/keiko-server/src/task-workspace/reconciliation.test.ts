@@ -41,6 +41,7 @@ import {
 } from "./active-store.js";
 import { createWorkspaceProvisioningService } from "./provisioning.js";
 import { createWorkspaceReconciliationService } from "./reconciliation.js";
+import { TaskWorkspaceError } from "./errors.js";
 import type { WorkspaceProvisioningService, WorkspaceReconciliationService } from "./types.js";
 import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
 
@@ -416,6 +417,144 @@ describe("restart restoration (AC1)", () => {
     });
   });
 
+  // 2026-12-14 lab: a reload while a run worked in its worktree reported the bound workspace
+  // `recovery-required`, and the Workbench showed two false errors over a healthy run.
+  describe("a pointer onto a workspace a live run holds", () => {
+    function runHolds(
+      workspaceId: string,
+    ): (write: { readonly kind: string; readonly workspaceId?: string }) => void {
+      return (write) => {
+        if (write.workspaceId === workspaceId) {
+          throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+        }
+      };
+    }
+
+    // The write guard of a server where no run holds anything.
+    function admitsEveryWrite(): undefined {
+      return undefined;
+    }
+
+    async function boundTask(taskId: string): Promise<WorkspaceInstance> {
+      const instance = await provisionTask(taskId);
+      pointerStore.set({
+        workspaceId: instance.workspaceId,
+        setBy: "u",
+        atIso: "2026-01-01T00:00:00Z",
+      });
+      return instance;
+    }
+
+    it("restores the binding while the run lives (reload during the run)", async () => {
+      const instance = await boundTask("t-live");
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0001",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "run-owned",
+      );
+      expect(report.activeRestoration).toEqual({
+        kind: "restored",
+        workspaceId: instance.workspaceId,
+      });
+      expect(pointerStore.get()?.workspaceId).toBe(instance.workspaceId);
+    });
+
+    it("verifies the binding again once the run has settled (reload after the run)", async () => {
+      const instance = await boundTask("t-settled");
+      await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0002",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0003",
+        undefined,
+        admitsEveryWrite,
+      );
+      expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "healthy",
+      );
+      expect(report.activeRestoration).toEqual({
+        kind: "restored",
+        workspaceId: instance.workspaceId,
+      });
+    });
+
+    it("still reports a real recovery when no run holds the workspace", async () => {
+      const instance = await boundTask("t-gone");
+      rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0004",
+        undefined,
+        admitsEveryWrite,
+      );
+      expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "missing",
+      );
+      expect(report.activeRestoration).toEqual({
+        kind: "recovery-required",
+        workspaceId: instance.workspaceId,
+      });
+    });
+
+    // A broken binding is never hidden behind the run that holds it: the live verdict is reported
+    // as observed, and nothing is written under the run.
+    it("reports a worktree gone under a live run as missing, not run-owned, and writes nothing", async () => {
+      const instance = await boundTask("t-gone-under-run");
+      const before = store.getById(instance.workspaceId);
+      rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0006",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "missing",
+      );
+      expect(report.activeRestoration).toEqual({
+        kind: "recovery-required",
+        workspaceId: instance.workspaceId,
+      });
+      expect(store.getById(instance.workspaceId)).toEqual(before);
+    });
+
+    it("keeps a run's own uncommitted work run-owned", async () => {
+      const instance = await boundTask("t-dirty-under-run");
+      writeFileSync(join(instance.managedWorktreePath, "run-edit.txt"), "edit\n");
+      const report = await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0007",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      expect(report.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "run-owned",
+      );
+    });
+
+    it("never reports run-owned from the read-only report, which runs no guard", async () => {
+      const instance = await boundTask("t-read");
+      await reconciliation().reconcile(
+        repoRoot,
+        "run-owned-0005",
+        undefined,
+        runHolds(instance.workspaceId),
+      );
+      const read = reconciliation().report(repoRoot);
+      expect(read.entries.find((e) => e.workspaceId === instance.workspaceId)?.status).toBe(
+        "healthy",
+      );
+    });
+  });
+
   it("never silently chooses among ambiguous active workspaces (stop condition)", async () => {
     const a = await provisionTask("task-a");
     const b = await provisionTask("task-b");
@@ -442,6 +581,44 @@ describe("external change surfaced as explicit recoverable state (AC2)", () => {
     expect(persisted?.health).toBe("missing");
     expect(persisted?.driftMarkers).toContain("worktree-missing");
     expect(evidence.some((e) => e.json.includes('"operation": "reconcile"'))).toBe(true);
+  });
+
+  // Parallel Coding Workbenches (2026-12-12): a requested pass runs the server's write guard per row
+  // after its facts are gathered; a row a Workbench's run uses is left as the run admitted it and
+  // reported `run-owned` (2026-12-14 lab: busy is a state, not an unverifiable row).
+  it("reports run-owned and leaves unchanged the row of a workspace a run uses when the write guard refuses", async () => {
+    const used = await provisionTask("t-used");
+    const idle = await provisionTask("t-idle");
+    rmSync(idle.managedWorktreePath, { recursive: true, force: true });
+    const before = store.getById(used.workspaceId);
+    const activityLog = createBufferedServerLogSink();
+    const admit = vi.fn((write: { readonly kind: string; readonly workspaceId?: string }) => {
+      if (write.workspaceId === used.workspaceId) {
+        throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+      }
+    });
+    const report = await reconciliation(activityLog).reconcile(
+      undefined,
+      "guarded-pass-0001",
+      undefined,
+      admit,
+    );
+    expect(store.getById(used.workspaceId)).toEqual(before);
+    expect(report.entries.find((e) => e.workspaceId === used.workspaceId)).toMatchObject({
+      status: "run-owned",
+      health: before?.health,
+      repairable: false,
+      operatorActionRequired: false,
+    });
+    expect(store.getById(idle.workspaceId)?.lifecycleState).toBe("recovery-required");
+    const line = activityLog.events.find(
+      (event) => event.correlationId === "guarded-pass-0001" && event.extra?.outcome === "blocked",
+    );
+    expect(line?.extra).toMatchObject({
+      operation: "reconcile",
+      outcome: "blocked",
+      workspaceId: used.workspaceId,
+    });
   });
 
   it("flags an out-of-root (unmanaged) persisted path as unmanaged-path + recovery-required", async () => {
@@ -974,6 +1151,8 @@ describe("dangling active pointer", () => {
       clear: () => {
         clearCount += 1;
       },
+      onBindingChange: (): (() => void) => () => undefined,
+      transaction: (write) => write(),
     };
     const svc = createWorkspaceReconciliationService({
       store,
@@ -1042,6 +1221,8 @@ describe("dangling active pointer", () => {
         clear: () => {
           clearCount += 1;
         },
+        onBindingChange: (): (() => void) => () => undefined,
+        transaction: (write) => write(),
       },
       evidenceStore: capturingEvidence(),
       managedRoot,

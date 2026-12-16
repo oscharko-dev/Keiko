@@ -63,6 +63,19 @@ export interface PreparedRuntimeSandboxLaunch {
   readonly attestation: LongLivedRuntimeSandboxAttestation;
 }
 
+export type NativeRuntimeResourceLimitReason =
+  "native-memory-bound" | "native-process-bound" | "native-resource-monitor-unavailable";
+
+export function isNativeRuntimeResourceLimitReason(
+  value: string,
+): value is NativeRuntimeResourceLimitReason {
+  return (
+    value === "native-memory-bound" ||
+    value === "native-process-bound" ||
+    value === "native-resource-monitor-unavailable"
+  );
+}
+
 export interface RuntimeProcessTree {
   readonly treeId: string;
   readonly stdout: Readable;
@@ -72,9 +85,17 @@ export interface RuntimeProcessTree {
   onTreeExit(callback: (code: number | null) => void): void;
   /** A closed reason the backend gave for ending the tree before it ran, when it gave one. */
   failureReason?(): string | undefined;
+  /** A resource failure reported through the supervisor's private control path. */
+  resourceLimitReason?(): NativeRuntimeResourceLimitReason | undefined;
 }
 
 export type RuntimeTreeSignal = "force" | "graceful";
+
+/** Server-owned permission to finish preparation and spawn, checked in the last synchronous step. */
+export interface RuntimeSpawnAdmission {
+  readonly signal: AbortSignal;
+  readonly beforeSpawn: () => void;
+}
 
 export interface RuntimeProcessBackend {
   readonly identity: Pick<RuntimeQualificationIdentity, "platform" | "arch" | "backend">;
@@ -83,6 +104,11 @@ export interface RuntimeProcessBackend {
     request: RuntimeSupervisorLaunchRequest,
     sandbox?: PreparedRuntimeSandboxLaunch,
   ): RuntimeProcessTree;
+  spawnOwnedTreeAsync?(
+    request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
+    admission: RuntimeSpawnAdmission,
+  ): Promise<RuntimeProcessTree>;
   signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void;
   waitForCompleteTreeExit(tree: RuntimeProcessTree, timeoutMs: number): Promise<boolean>;
   reconcileTreeExit(tree: RuntimeProcessTree): Promise<boolean>;
@@ -143,6 +169,10 @@ export interface RuntimeProcessSupervisor {
   readonly supportsStdinLifetime?: true | undefined;
   preflight(request: RuntimeSupervisorLaunchRequest): RuntimeSupervisorPreflightResult;
   spawnOwnedTree(request: RuntimeSupervisorLaunchRequest): RuntimeSupervisorSpawnResult;
+  spawnOwnedTreeAsync?(
+    request: RuntimeSupervisorLaunchRequest,
+    admission: RuntimeSpawnAdmission,
+  ): Promise<RuntimeSupervisorSpawnResult>;
   terminate(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void;
   waitForCompleteTreeExit(
     tree: RuntimeProcessTree,
@@ -153,6 +183,8 @@ export interface RuntimeProcessSupervisor {
 
 export interface RuntimeProcessSupervisorDeps {
   readonly backend: RuntimeProcessBackend;
+  /** Production supplies the authority's run id before authorizing a native tree. */
+  readonly runId?: string | undefined;
   readonly qualifications?: readonly RuntimeQualificationIdentity[] | undefined;
   readonly planSandbox?:
     ((request: LongLivedRuntimeSandboxRequest) => LongLivedRuntimeSandboxDecision) | undefined;
@@ -168,14 +200,19 @@ export function createRuntimeProcessSupervisor(
     deps.qualifications ?? [],
     deps.planSandbox ?? defaultSandboxPlanner,
     deps.activityLog,
+    deps.runId,
   );
 }
 
 class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
+  public readonly spawnOwnedTreeAsync?: NonNullable<
+    RuntimeProcessSupervisor["spawnOwnedTreeAsync"]
+  >;
   private readonly ownedTrees = new Set<RuntimeProcessTree>();
   private readonly ownedRunIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly ownedTreeBindingIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly reapedReceipts = new WeakMap<RuntimeProcessTree, RuntimeReapReceipt>();
+  private spawning = false;
 
   public constructor(
     private readonly backend: RuntimeProcessBackend,
@@ -184,13 +221,24 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       request: LongLivedRuntimeSandboxRequest,
     ) => LongLivedRuntimeSandboxDecision,
     private readonly activityLog: ServerLogSink | undefined,
-  ) {}
+    private readonly boundRunId: string | undefined,
+  ) {
+    const spawnAsync = backend.spawnOwnedTreeAsync?.bind(backend);
+    if (spawnAsync !== undefined) {
+      this.spawnOwnedTreeAsync = (request, admission): Promise<RuntimeSupervisorSpawnResult> =>
+        this.spawnPreparedTree(request, admission, spawnAsync);
+    }
+  }
 
   public get supportsStdinLifetime(): true | undefined {
     return this.backend.supportsStdinLifetime;
   }
 
   public preflight(request: RuntimeSupervisorLaunchRequest): RuntimeSupervisorPreflightResult {
+    if (!this.matchesRun(request.runId)) {
+      this.recordTreeRefusal("validation-failed");
+      return { ok: false, failureCode: "runtime-unqualified" };
+    }
     if (!profileIsClosed(request.launchProfile)) {
       return { ok: false, failureCode: "runtime-profile-open" };
     }
@@ -217,21 +265,77 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       : { ok: false, failureCode: "runtime-egress-unenforceable" };
   }
 
+  private matchesRun(runId: string): boolean {
+    return this.boundRunId === undefined || runId === this.boundRunId;
+  }
+
   public spawnOwnedTree(request: RuntimeSupervisorLaunchRequest): RuntimeSupervisorSpawnResult {
-    const preflight = this.preflight(request);
+    const preflight = this.spawnPreflight(request);
     if (!preflight.ok) return preflight;
+    this.spawning = true;
     try {
       const tree = this.backend.spawnOwnedTree(request, preflight.sandbox);
-      this.ownedTrees.add(tree);
-      this.ownedRunIds.set(tree, request.runId);
-      this.ownedTreeBindingIds.set(tree, request.treeBindingId);
-      return { ok: true, tree, sandboxAttestation: preflight.sandbox.attestation };
+      return this.recordOwnedTree(request, tree, preflight.sandbox);
     } catch (error) {
-      // The closed `spawn-failed` code is all the caller gets; the cause stays on the log: the error
-      // class and Keiko frames, never its message (audit 2026-10, finding 12).
       recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
       return { ok: false, failureCode: "spawn-failed" };
+    } finally {
+      this.spawning = false;
     }
+  }
+
+  private async spawnPreparedTree(
+    request: RuntimeSupervisorLaunchRequest,
+    admission: RuntimeSpawnAdmission,
+    spawnAsync: NonNullable<RuntimeProcessBackend["spawnOwnedTreeAsync"]>,
+  ): Promise<RuntimeSupervisorSpawnResult> {
+    const preflight = this.spawnPreflight(request);
+    if (!preflight.ok) return preflight;
+    this.spawning = true;
+    try {
+      const tree = await spawnAsync(request, preflight.sandbox, admission);
+      return this.recordOwnedTree(request, tree, preflight.sandbox);
+    } catch (error) {
+      recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
+      return { ok: false, failureCode: "spawn-failed" };
+    } finally {
+      this.spawning = false;
+    }
+  }
+
+  private spawnPreflight(
+    request: RuntimeSupervisorLaunchRequest,
+  ):
+    | RuntimeSupervisorPreflightResult
+    | { readonly ok: false; readonly failureCode: "spawn-failed" } {
+    const preflight = this.preflight(request);
+    if (!preflight.ok) return preflight;
+    if (this.spawning || (this.boundRunId !== undefined && this.ownedTrees.size !== 0)) {
+      this.recordTreeRefusal("conflict");
+      return { ok: false, failureCode: "spawn-failed" };
+    }
+    return preflight;
+  }
+
+  private recordOwnedTree(
+    request: RuntimeSupervisorLaunchRequest,
+    tree: RuntimeProcessTree,
+    sandbox: PreparedRuntimeSandboxLaunch,
+  ): RuntimeSupervisorSpawnResult {
+    this.ownedTrees.add(tree);
+    this.ownedRunIds.set(tree, request.runId);
+    this.ownedTreeBindingIds.set(tree, request.treeBindingId);
+    return { ok: true, tree, sandboxAttestation: sandbox.attestation };
+  }
+
+  private recordTreeRefusal(errorKind: "validation-failed" | "conflict"): void {
+    (this.activityLog ?? processServerLogSink()).write(
+      activityLogEvent(
+        RUNTIME_CONFINEMENT_FAILED_OPERATION,
+        { level: "error", correlationId: correlationIdOrUnknown(this.boundRunId), errorKind },
+        { launchPhase: "tree-ownership" },
+      ),
+    );
   }
 
   public terminate(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {

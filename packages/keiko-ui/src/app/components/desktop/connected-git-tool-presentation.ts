@@ -169,6 +169,7 @@ const REASON_GROUPS = {
   "chat.git.reason.diverged": ["not-fast-forward", "conflicts"],
   // A local race (a branch ref moved while Git worked, a held ref lock), not a diverged remote.
   "chat.git.reason.branchChanged": ["conflict"],
+  "gitClientWindow.ui.repositoryBusy": ["checkout-busy"],
   "chat.git.reason.pullFirst": ["non-fast-forward", "fetch-first"],
   "chat.git.reason.permissionDenied": ["permission-denied"],
   "chat.git.reason.operationInProgress": ["operation-in-progress"],

@@ -9,6 +9,11 @@ import {
 } from "../../../../tests/support/buffered-server-log.js";
 import type { GitProcessResult } from "../gitRoutes.js";
 import { HumanWriteGateTimeoutError } from "../coding-runtime/nativeWriteGate.js";
+import {
+  holdWorkbenchCheckout,
+  registerWorkbenchRunCheckouts,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
 import { PULL_REQUEST_SWITCH_TIMEOUT_MS, switchToPullRequestBranch } from "./pullRequestSwitch.js";
 
 const gate = vi.hoisted(() => ({ refuse: false }));
@@ -72,6 +77,62 @@ function settledLine(): Record<string, unknown> | undefined {
 describe("the pull request switch", () => {
   it("is not held to a short time: a large checkout may take many minutes", () => {
     expect(PULL_REQUEST_SWITCH_TIMEOUT_MS).toBeGreaterThanOrEqual(10 * 60_000);
+  });
+
+  it("does not switch a checkout held by a Workbench run", async () => {
+    const run = vi.fn(() => Promise.resolve(git({})));
+    const held = { ...request(run), reserveCheckoutMutation: (): undefined => undefined };
+    await expect(switchToPullRequestBranch(held)).resolves.toEqual({
+      outcome: "blocked",
+      reason: "checkout-busy",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(sink.events.at(-1)).toMatchObject({
+      op: "git.delivery.dispatch.no-spawn",
+      correlationId: "corr-switch",
+      extra: { operation: "branch-switch", reason: "checkout-busy" },
+    });
+  });
+
+  it("does not start a switch whose turn stopped before acquiring the write gate", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const run = vi.fn(() => Promise.resolve(git({})));
+    const aborted = { ...request(run), signal: stop.signal };
+    await expect(switchToPullRequestBranch(aborted)).resolves.toEqual({
+      outcome: "blocked",
+      reason: "turn-aborted",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(sink.events.at(-1)).toMatchObject({
+      op: "git.delivery.dispatch.no-spawn",
+      correlationId: "corr-switch",
+      extra: { operation: "branch-switch", reason: "cancelled" },
+    });
+  });
+
+  it("refuses a switch when authority was lost during the last checkout proof", async () => {
+    const run = vi.fn(() => Promise.resolve(git({})));
+    let active = true;
+    const revoked = {
+      ...request(run),
+      current: (): boolean => active,
+      checkCheckout: (): Promise<undefined> => {
+        active = false;
+        return Promise.resolve(undefined);
+      },
+    };
+    await expect(switchToPullRequestBranch(revoked)).resolves.toEqual({
+      outcome: "blocked",
+      reason: "authority-denied",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(sink.events.at(-1)).toMatchObject({
+      op: "git.delivery.dispatch.no-spawn",
+      errorKind: "authority-denied",
+      correlationId: "corr-switch",
+      extra: { operation: "branch-switch" },
+    });
   });
 
   it("records a completed switch with its duration and exit code", async () => {
@@ -141,7 +202,7 @@ describe("the pull request switch", () => {
     gate.refuse = true;
     const run = vi.fn(() => Promise.resolve(git({})));
     const result = await switchToPullRequestBranch(request(run));
-    expect(result).toEqual({ outcome: "failed", reason: "git-error" });
+    expect(result).toEqual({ outcome: "blocked", reason: "checkout-busy" });
     expect(run).not.toHaveBeenCalled();
     expect(settledLine()).toMatchObject({ status: "failed", reason: "write-gate-timeout" });
     // The gate's own refusal line, the way the governed writes report it.
@@ -163,5 +224,48 @@ describe("the pull request switch", () => {
       SHA,
     ]);
     expect(HumanWriteGateTimeoutError).toBeDefined();
+  });
+});
+
+// Parallel Coding Workbenches (owner decision 2026-12-12) may share this checkout: the switch moves
+// its HEAD, so it runs under the one shared-checkout claim.
+describe("the pull request switch and the shared checkout", () => {
+  it("is refused as a conflict, without running Git, while another branch change holds it", async () => {
+    const release = holdWorkbenchCheckout("/work/repository");
+    const run = vi.fn(() => Promise.resolve(git({})));
+    try {
+      const result = await switchToPullRequestBranch(request(run));
+      expect(result).toEqual({ outcome: "failed", reason: "conflict" });
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      release?.();
+    }
+  });
+
+  it("is refused as a conflict while a Workbench's run uses the checkout", async () => {
+    const unregister = registerWorkbenchRunCheckouts(
+      (candidate) => candidate === "/work/repository",
+    );
+    const run = vi.fn(() => Promise.resolve(git({})));
+    try {
+      const result = await switchToPullRequestBranch(request(run));
+      expect(result).toEqual({ outcome: "failed", reason: "conflict" });
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("holds the claim while Git runs and gives it back afterwards", async () => {
+    let heldDuringRun = false;
+    const result = await switchToPullRequestBranch(
+      request(() => {
+        heldDuringRun = workbenchCheckoutHeld("/work/repository");
+        return Promise.resolve(git({}));
+      }),
+    );
+    expect(result).toEqual({ outcome: "completed" });
+    expect(heldDuringRun).toBe(true);
+    expect(workbenchCheckoutHeld("/work/repository")).toBe(false);
   });
 });

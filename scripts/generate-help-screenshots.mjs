@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// Regenerates every shipped help screenshot and its manifest (Issue #4652).
+// Captures every window picture for the illustrated handbook (Issues #4652 and #4711). The product
+// ships no picture, so the output folder is not committed and no gate reads it (#4709).
 //
 // The images are always captured inside the pinned Linux gates image, on every operating system: the
-// fonts and the anti-aliasing of the host would otherwise end up in the guides.
-import { existsSync, writeFileSync } from "node:fs";
+// fonts and the anti-aliasing of the host would otherwise end up in the pictures.
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { buildHelpManifest, HELP_MANIFEST_PATH } from "./lib/help-screenshot-manifest.mjs";
-import { measureHelpScreenshotSources } from "./lib/help-screenshot-sources.mjs";
 import { spawnHostExecutable } from "./lib/host-command.mjs";
 
+export const HELP_OUTPUT_ROOT = "tests/e2e/help-screenshots/output";
 const COMPOSE = ["compose", "-f", "docker/gates/docker-compose.yml"];
 
 function run(command, args, options) {
@@ -42,26 +42,18 @@ export function checkoutFiles(repoRoot) {
 }
 
 export function generateHelpScreenshots(repoRoot, capture = docker) {
-  const before = measureHelpScreenshotSources(repoRoot);
   capture(repoRoot, ["build", "gates"]);
   capture(
     repoRoot,
     ["run", "--rm", "--no-TTY", "gates", "./docker/gates/run-help-screenshots.sh"],
     checkoutFiles(repoRoot).join("\0"),
   );
-  const after = measureHelpScreenshotSources(repoRoot);
-  if (JSON.stringify(before) !== JSON.stringify(after)) {
-    throw new Error("A source changed while the screenshots were produced. Run the command again.");
-  }
-  const manifest = buildHelpManifest(repoRoot, after);
-  writeFileSync(join(repoRoot, HELP_MANIFEST_PATH), `${JSON.stringify(manifest, null, 2)}\n`);
-  return manifest;
 }
 
 if (
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
-  const { images } = generateHelpScreenshots(process.cwd());
-  console.log(`Help screenshots: ${String(images.length)} images produced.`);
+  generateHelpScreenshots(process.cwd());
+  console.log(`Help screenshots: written to ${HELP_OUTPUT_ROOT}/.`);
 }

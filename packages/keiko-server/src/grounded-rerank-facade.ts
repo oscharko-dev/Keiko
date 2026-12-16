@@ -288,9 +288,7 @@ function buildRerankRequest(
     // Wired so a failing reranker leaves `http.gateway.fetch.failed` / TLS-trust lines in the
     // Activity Log instead of counting them as `port-unwired` loss.
     log: input.deps.activityLog ?? processServerLogSink(),
-    ...(input.correlationId === undefined
-      ? {}
-      : { logContext: { correlationId: input.correlationId } }),
+    logContext: { correlationId: input.correlationId ?? UNKNOWN_CORRELATION_ID },
   };
 }
 

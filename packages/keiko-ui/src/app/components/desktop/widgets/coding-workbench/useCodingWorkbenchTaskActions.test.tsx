@@ -140,6 +140,18 @@ describe("starting a task", () => {
     expect(vi.mocked(bare.actions.start).mock.calls[0]?.[1]).not.toHaveProperty("jiraPodId");
   });
 
+  it("sends the Knowledge Pods switched on with the start, and no key when none was", async () => {
+    const knowledgeScopes = [{ kind: "capsule" as const, capsuleId: "specs" }];
+    const picked = setup({ knowledgeScopes });
+    const bare = setup();
+    act(() => picked.result.current.composer.onStart("implement the requirement"));
+    act(() => bare.result.current.composer.onStart("implement the requirement"));
+    await waitFor(() => expect(picked.actions.start).toHaveBeenCalledOnce());
+    await waitFor(() => expect(bare.actions.start).toHaveBeenCalledOnce());
+    expect(vi.mocked(picked.actions.start).mock.calls[0]?.[1]).toMatchObject({ knowledgeScopes });
+    expect(vi.mocked(bare.actions.start).mock.calls[0]?.[1]).not.toHaveProperty("knowledgeScopes");
+  });
+
   it("sends the MCP servers selected in the composer with the start, and no key when none was", async () => {
     const narrowed = setup({ mcpServers: ["alpha", "wiki"] });
     const none = setup({ mcpServers: [] });
@@ -359,5 +371,27 @@ describe("sending to a paused run and to a running turn", () => {
     const resumable = setup({ resumeMode: "supervised-coding" });
     act(() => resumable.result.current.composer.onResume());
     expect(resumable.actions.resume).toHaveBeenCalledExactlyOnceWith("supervised-coding");
+  });
+});
+
+describe("the run context a start carries", () => {
+  it("is exactly the composer's selection", async () => {
+    const knowledgeScopes = [{ kind: "capsule", capsuleId: "cap-1" }] as const;
+    const { result, actions } = setup({
+      projectMemoryEnabled: false,
+      jiraPodId: "jira-1",
+      knowledgeScopes,
+      mcpServers: ["docs"],
+    });
+    act(() => {
+      result.current.composer.onStart("do it", undefined);
+    });
+    await waitFor(() => expect(actions.start).toHaveBeenCalledOnce());
+    expect(vi.mocked(actions.start).mock.calls[0]?.[1]).toMatchObject({
+      projectMemoryEnabled: false,
+      jiraPodId: "jira-1",
+      knowledgeScopes,
+      mcpServers: ["docs"],
+    });
   });
 });

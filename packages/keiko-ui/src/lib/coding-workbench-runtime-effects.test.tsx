@@ -1,4 +1,4 @@
-import { StrictMode, useReducer } from "react";
+import { StrictMode, useCallback, useReducer, useState } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,6 +37,9 @@ import {
   STREAM_WAITING_THRESHOLD_MS,
 } from "./browser-stream-capacity";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
+import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
+import { serveWorkbenchStreamConnections } from "../test-utils/workbench-stream-connection-fixture";
+import { resetWorkbenchStreamMultiplexerForTests } from "./workbench-stream-multiplexer";
 import { fetchCodingWorkbenchSidecarGatewayProfile } from "./coding-workbench-provider-api";
 
 // This suite drives the document-local admission path: the stream opens synchronously. Origin-wide
@@ -262,6 +265,77 @@ describe("useCodingWorkbenchRuntimeRefreshEffects", () => {
     // The fresh answer is not anchored: nothing reads again.
     rerender({ state: stateFor("succeeded", false) });
     expect(refreshRuntime).toHaveBeenCalledOnce();
+  });
+
+  // Activity Log 2026-12-12: five open windows sent 2,863 readiness reads in 12 s. Their own runs had
+  // ended while the server still answered with the posture of another live run, and each read cleared
+  // the value that the next answer set again.
+  it("spaces out its readiness reads while the answer stays anchored to another live run", async () => {
+    vi.useFakeTimers();
+    // One act per second, so React commits each answer before the next wait is due.
+    const pass = async (seconds: number): Promise<void> => {
+      for (let second = 0; second < seconds; second += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(1_000));
+      }
+    };
+    try {
+      let serverAnchored = true;
+      let reads = 0;
+      const refreshRun = vi.fn(async () => undefined);
+      const { result } = renderHook(() => {
+        const [runtime, setRuntime] = useState<{ status: string; value: unknown }>({
+          status: "ready",
+          value: { liveRunAnchored: true },
+        });
+        // As the real read does: loading drops the value, the answer sets it.
+        const refreshRuntime = useCallback(async (): Promise<void> => {
+          reads += 1;
+          // A regression would otherwise never let this test end.
+          if (reads > 200) return;
+          setRuntime({ status: "loading", value: null });
+          await Promise.resolve();
+          setRuntime({
+            status: "ready",
+            value: { liveRunAnchored: serverAnchored ? true : undefined },
+          });
+        }, []);
+        const refreshSource = useCallback(async () => undefined, []);
+        useCodingWorkbenchRuntimeRefreshEffects({
+          state: {
+            ...createInitialCodingWorkbenchRuntimeState(),
+            runtime: { ...runtime, error: null } as never,
+            run: {
+              status: "ready",
+              value: { runId: "run-1", state: "succeeded" },
+              error: null,
+            } as never,
+          },
+          refreshSource,
+          refreshRuntime,
+          refreshRun,
+          intent: { current: { pickedModelId: null } },
+        });
+        return runtime;
+      });
+      await pass(1);
+      // The mount's own read and the one immediate re-read.
+      expect(reads).toBe(2);
+      refreshRun.mockClear();
+      await pass(60);
+      // 2 s, 8 s and 30 s after the previous answer, never faster.
+      expect(reads).toBe(5);
+      // The finished run stays on screen: nothing reads the other run in its place.
+      expect(refreshRun).not.toHaveBeenCalled();
+      // The other run ends: the next answer is current, and the reads end with it.
+      serverAnchored = false;
+      await pass(30);
+      expect(reads).toBe(6);
+      expect(result.current.value).toEqual({ liveRunAnchored: undefined });
+      await pass(120);
+      expect(reads).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // U-37: every retry attempt, the recovery and the exhaustion leave closed, body-free evidence, and
@@ -802,19 +876,6 @@ it("forwards only the actual validated catalog parent into the profile refresh",
 // Stability audit item 12: an interrupted EventSource that the browser is already reconnecting must
 // not raise the assertive "event stream could not be refreshed" failure.
 describe("useCodingWorkbenchRuntimeStream reconnect reporting", () => {
-  class StubEventSource {
-    public static instances: StubEventSource[] = [];
-    public onopen: ((event: Event) => void) | null = null;
-    public onerror: ((event: Event) => void) | null = null;
-    public readyState = 0;
-    public readonly close = vi.fn();
-    public constructor(public readonly url: string) {
-      StubEventSource.instances.push(this);
-    }
-    public addEventListener = vi.fn();
-    public removeEventListener = vi.fn();
-  }
-
   function mountStream(): { readonly dispatch: ReturnType<typeof vi.fn> } {
     const dispatch = vi.fn();
     const stateRef = { current: createInitialCodingWorkbenchRuntimeState() };
@@ -831,46 +892,52 @@ describe("useCodingWorkbenchRuntimeStream reconnect reporting", () => {
     return { dispatch };
   }
 
-  it("projects a browser auto-reconnect as a status and a closed source as a failure", () => {
-    StubEventSource.instances = [];
-    vi.stubGlobal("EventSource", StubEventSource);
+  it("projects a dropped connection as a reconnect status and a refused stream as a failure", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: createOriginLocksFixture(),
+    });
+    resetBrowserStreamCapacityForTests();
+    const served = serveWorkbenchStreamConnections();
+    const advance = async (ms: number): Promise<void> => {
+      await act(async () => {
+        for (let tick = 0; tick < 6; tick += 1) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
     try {
       const { dispatch } = mountStream();
-      const source = StubEventSource.instances[0];
-      expect(source).toBeDefined();
-
-      source!.readyState = 0;
-      source!.onerror?.(new Event("error"));
+      await advance(0);
+      served[0]?.send("run:run-1", ": open\n\n");
+      await advance(0);
+      served[0]?.drop();
+      await advance(0);
       expect(dispatch).toHaveBeenCalledWith({ kind: "stream-reconnecting" });
       expect(dispatch).not.toHaveBeenCalledWith(
         expect.objectContaining({ kind: "resource-failed", resource: "stream" }),
       );
 
-      source!.readyState = 2;
-      source!.onerror?.(new Event("error"));
+      await advance(1_000);
+      served[1]?.end("run:run-1", { status: 404 });
+      await advance(0);
       expect(dispatch).toHaveBeenCalledWith(
         expect.objectContaining({ kind: "resource-failed", resource: "stream" }),
       );
     } finally {
-      vi.unstubAllGlobals();
+      resetWorkbenchStreamMultiplexerForTests();
+      resetBrowserStreamCapacityForTests();
+      Reflect.deleteProperty(navigator, "locks");
+      vi.useRealTimers();
     }
   });
 });
 
 describe("useCodingWorkbenchRuntimeStream capacity wait reporting", () => {
-  class QuietEventSource {
-    public onopen: ((event: Event) => void) | null = null;
-    public onerror: ((event: Event) => void) | null = null;
-    public readyState = 0;
-    public readonly close = vi.fn();
-    public addEventListener = vi.fn();
-    public removeEventListener = vi.fn();
-  }
-
   it("projects a long wait for a free connection as a status and clears it once admitted", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("EventSource", QuietEventSource);
     resetBrowserStreamCapacityForTests();
+    serveWorkbenchStreamConnections();
     const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
     try {
       const dispatch = vi.fn();
@@ -909,6 +976,7 @@ describe("useCodingWorkbenchRuntimeStream capacity wait reporting", () => {
       });
     } finally {
       held.forEach((admission) => admission.release());
+      resetWorkbenchStreamMultiplexerForTests();
       resetBrowserStreamCapacityForTests();
       vi.unstubAllGlobals();
       vi.useRealTimers();

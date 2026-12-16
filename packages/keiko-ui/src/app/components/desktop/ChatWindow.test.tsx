@@ -38,6 +38,7 @@ import {
   normalizeMemoryBudgetInput,
   rootDisplayName,
 } from "./ChatWindow";
+import { CodingTaskHandoffProvider } from "./codingTaskHandoff";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -4036,6 +4037,43 @@ describe("ChatWindow memory controls", () => {
     expect(screen.getByText("Suggested update: Test runner is vitest.")).toBeInTheDocument();
   });
 
+  // #4698 review: a confirmed Forget says when a running Coding task keeps the memory.
+  it.each([
+    ["certain", "already received"],
+    ["possible", "may have received"],
+  ] as const)(
+    "announces after a confirmed forget that a running Coding task %s the memory",
+    async (held, verb) => {
+      const forgetMemoryAction = vi.fn().mockResolvedValue(held);
+      const user = userEvent.setup();
+      renderWindow(
+        makeSession({
+          activeChat: makeChat(),
+          latestMemory: {
+            context: {
+              enabled: true,
+              text: "- pref: strict TypeScript",
+              memories: [],
+              budget: { tokens: 1200, used: 180 },
+            },
+            actions: [{ kind: "forget", memoryId: "mem-forget-held", requiresConfirmation: true }],
+          },
+          forgetMemoryAction,
+        }),
+      );
+
+      await user.click(screen.getByRole("button", { name: /no memories included/i }));
+      await user.click(screen.getByRole("button", { name: /review forget/i }));
+      await user.type(screen.getByLabelText(/type forget/i), "FORGET");
+      await user.click(screen.getByRole("button", { name: /forget permanently/i }));
+      expect(
+        await screen.findByText(
+          `MemoriaViva forget action completed. A running coding task ${verb} this memory. Until its run ends, it ${verb === "already received" ? "can" : "may"} still use that text in its next model requests. Stop the task in its Workbench if it must not use it.`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("requires inline confirmation before executing a forget action", async () => {
     const forgetMemoryAction = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -4110,10 +4148,10 @@ describe("ChatWindow memory controls", () => {
   // `busy` directly, so a duplicate invocation from any path is a no-op.
   it("disables the confirm button and ignores a duplicate click while a forget action is in flight", async () => {
     const user = userEvent.setup();
-    let resolveForget: (() => void) | undefined;
+    let resolveForget: ((hold: "certain" | "possible" | undefined) => void) | undefined;
     const forgetMemoryAction = vi.fn(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise<"certain" | "possible" | undefined>((resolve) => {
           resolveForget = resolve;
         }),
     );
@@ -4150,7 +4188,7 @@ describe("ChatWindow memory controls", () => {
     await user.click(confirmButton);
     expect(forgetMemoryAction).toHaveBeenCalledTimes(1);
 
-    resolveForget?.();
+    resolveForget?.(undefined);
     // A successful forget resets confirmForget, which swaps the confirm/cancel pair back out
     // for the plain "review forget" button — confirming the guarded action actually completed
     // rather than merely remaining disabled. Queried fresh by role/name (not the captured
@@ -6449,6 +6487,26 @@ describe("ChatWindow MemoryActionCard rejected kind (#28)", () => {
       "Forgotten.",
     ],
     [
+      {
+        kind: "forget",
+        memoryId: "m1",
+        requiresConfirmation: false,
+        forgotten: true,
+        liveCodingSessionKeeps: "certain",
+      },
+      "A running coding task already received this memory. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+    ],
+    [
+      {
+        kind: "forget",
+        memoryId: "m1",
+        requiresConfirmation: false,
+        forgotten: true,
+        liveCodingSessionKeeps: "possible",
+      },
+      "A running coding task may have received this memory. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+    ],
+    [
       { kind: "rejected", reason: "ambiguous-forget", explicitStatement: true },
       "Which memory do you mean?",
     ],
@@ -7197,6 +7255,47 @@ describe("Keiko's note under an answer that claimed an effect its turn did not b
       if (clipboardDescriptor === undefined) Reflect.deleteProperty(navigator, "clipboard");
       else Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
     }
+  });
+});
+
+describe("Keiko's note travels with an answer handed to a coding task", () => {
+  // #4698 review: the handoff carries the same answer-plus-note text a Copy does.
+  it("hands the answer and Keiko's note to the coding task together", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const start = vi.fn();
+    const claim = "I created the Epic REQ-1 for you.";
+    render(
+      <I18nProvider>
+        <CodingTaskHandoffProvider value={start}>
+          <ChatSessionProvider
+            value={makeSession({
+              activeChat: makeChat(),
+              messages: [
+                makeMessage({
+                  id: "u-claim",
+                  content: "Create the epic",
+                  toolTranscript: {
+                    schemaVersion: 1,
+                    exchanges: [],
+                    claimNotice: "no-jira-create",
+                  },
+                }),
+                makeMessage({ id: "a-claim", role: "assistant", content: claim, timestamp: 2 }),
+              ],
+            })}
+          >
+            <ChatWindow />
+          </ChatSessionProvider>
+        </CodingTaskHandoffProvider>
+      </I18nProvider>,
+    );
+    const catalog = OPTIONAL_WIDGET_EN_MESSAGES as Readonly<Record<string, string>>;
+    const note = `${catalog["chat.claimNotice.label"] ?? ""}: ${catalog["chat.claimNotice.noJiraCreate"] ?? ""}`;
+    await screen.findByText(note);
+    const label = catalog["chat.answer.startCodingTask"] ?? "";
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(start.mock.calls).toEqual([[`${claim}\n\n${note}`]]);
   });
 });
 

@@ -8,10 +8,10 @@ import {
   pairedBrowserStorageState,
 } from "../support/paired-browser-config.js";
 
-// Issue #4652 - the producer of the shipped help screenshots. It is a generator, not a test suite:
-// `npm run generate:help-screenshots` starts it inside the pinned Linux gates image, and
-// `npm run check:help-screenshots` is the gate that proves its output is current. It therefore lives
-// outside tests/e2e/config/, whose files must each belong to a `test:e2e:*` lane.
+// Issue #4652 - the producer of the window pictures for the handbook (#4711). It is a generator, not a
+// test suite: `npm run generate:help-screenshots` starts it inside the pinned Linux gates image. No
+// gate reads its output, which is not committed (#4709). It therefore lives outside
+// tests/e2e/config/, whose files must each belong to a `test:e2e:*` lane.
 
 const root = process.cwd();
 const port = Number(process.env.KEIKO_E2E_UI_PORT ?? "32465");

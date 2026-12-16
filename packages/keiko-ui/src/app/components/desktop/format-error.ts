@@ -201,6 +201,11 @@ export const GATEWAY_ERROR_KEYS: Readonly<Record<string, GatewayErrorKeys>> = {
     message: "chat.error.jiraPodConnectionChanged.message",
     remediation: "chat.error.jiraPodConnectionChanged.remediation",
   },
+  JIRA_POD_UNSUPPORTED_VERSION: {
+    title: "chat.error.jiraPodUnsupportedVersion.title",
+    message: "chat.error.jiraPodUnsupportedVersion.message",
+    remediation: "chat.error.jiraPodUnsupportedVersion.remediation",
+  },
   GATEWAY_TIMEOUT: {
     title: "chat.error.gatewayTimeout.title",
     message: "chat.error.gatewayTimeout.message",
@@ -367,6 +372,7 @@ export const CHAT_ERROR_CODE_TABLE: Readonly<Record<ChatPathErrorCode, ErrorCode
   JIRA_POD_UNAVAILABLE: OWN,
   JIRA_POD_VERIFICATION_REQUIRED: OWN,
   JIRA_POD_CONNECTION_CHANGED: OWN,
+  JIRA_POD_UNSUPPORTED_VERSION: OWN,
   KNOWLEDGE_POD_UNAVAILABLE: OWN,
   KNOWLEDGE_STORE_UNAVAILABLE: OWN,
   GROUNDING_SCOPE_CHANGED: OWN,

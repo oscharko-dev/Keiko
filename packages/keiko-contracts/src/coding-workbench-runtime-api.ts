@@ -50,7 +50,7 @@ import {
   type CodingWorkbenchVerificationGapDetail,
 } from "./coding-workbench-runtime-constants.js";
 import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from "./gateway.js";
-import { isChatJiraPodId } from "./bff-wire.js";
+import { isChatJiraPodId, MAX_LOCAL_KNOWLEDGE_SOURCES } from "./bff-wire.js";
 import { isMcpServerName, MCP_SERVER_MAX } from "./mcp-servers.js";
 export {
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
@@ -771,6 +771,14 @@ export interface CodingWorkbenchRuntimeReadiness {
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
   /**
+   * Whether the composed Keiko sidecar runtime serves Jira, GitHub and Knowledge Pods to a run
+   * (#4698 review): only OpenCode's native tools carry them, and a Codex subscription run never does. Absent or false reads as no Pods: the browser offers none and
+   * the server refuses a selected Pod as `pod-runtime-unsupported`.
+   */
+  readonly podTools?: boolean | undefined;
+  /** A qualified backend needs explicit configured MCP picks, with none selected by default. */
+  readonly configuredMcpSelection?: "explicit" | undefined;
+  /**
    * The version facts of the activated runtime (#3904 AC4), only when it is available. Absent reads
    * as not reported, never as the pinned version: a server that cannot name the runtime it
    * verified must not let the browser claim one.
@@ -864,6 +872,12 @@ export interface CodingWorkbenchRuntimeForkRequest {
 
 export interface CodingWorkbenchExpectedWorkspace {
   readonly root: string;
+  /**
+   * The branch the Workbench showed the checkout on (#4681): another Workbench may switch a shared
+   * Local checkout, so the server refuses the start with `workspace-selection-mismatch` when its
+   * binding now names another branch. Absent when the window knows no bound branch.
+   */
+  readonly branch?: string | undefined;
 }
 
 const CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES = 4096;
@@ -873,17 +887,144 @@ function validateExpectedWorkspace(value: unknown, errors: string[]): void {
     errors.push("expectedWorkspace must be an object");
     return;
   }
-  errors.push(...exactKeys(value, ["root"], "expectedWorkspace"));
-  const root = value.root;
-  if (
-    typeof root !== "string" ||
-    root.trim() === "" ||
-    root.includes("\0") ||
-    new TextEncoder().encode(root).length > CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES
-  ) {
+  errors.push(...exactKeys(value, ["root", "branch"], "expectedWorkspace"));
+  if (!isBoundedExpectedText(value.root)) {
     errors.push("expectedWorkspace.root must be a bounded, non-empty path");
   }
+  if (value.branch !== undefined && !isBoundedExpectedText(value.branch)) {
+    errors.push("expectedWorkspace.branch must be a bounded, non-empty name");
+  }
 }
+
+function isBoundedExpectedText(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    !value.includes("\0") &&
+    new TextEncoder().encode(value).length <= CODING_WORKBENCH_EXPECTED_WORKSPACE_ROOT_MAX_BYTES
+  );
+}
+
+/** A local Knowledge Pod a Coding run may read: one capsule or one capsule set, by id. */
+export type CodingWorkbenchKnowledgeScope =
+  | { readonly kind: "capsule"; readonly capsuleId: string }
+  | { readonly kind: "capsule-set"; readonly capsuleSetId: string };
+
+/** At most as many Knowledge Pods as a Chat may connect. */
+export const CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX = MAX_LOCAL_KNOWLEDGE_SOURCES;
+
+/** How a run came to use a memory: in its start context, or by asking MemoriaViva mid-run. */
+export type CodingWorkbenchRunMemoryVia = "start" | "recall";
+
+/** One memory a Coding run used, as the person reads it now; deleted memories drop out. */
+export interface CodingWorkbenchRunMemoryEntry {
+  readonly memoryId: string;
+  readonly bodyExcerpt: string;
+  readonly via: CodingWorkbenchRunMemoryVia;
+}
+
+/**
+ * `GET /api/coding-workbench/runtime/runs/:runId/memories` over the AUTHENTICATED app-session
+ * channel. `session` reflects only the caller's own cookie, never whether a run or a memory exists,
+ * so an unpaired caller gets one constant content-free payload (ADR-0141 D6).
+ */
+export interface CodingWorkbenchRunMemoriesChannelPayload {
+  readonly session: "active" | "unpaired";
+  readonly memories?: readonly CodingWorkbenchRunMemoryEntry[] | undefined;
+  /** True when the run used more memories than the list keeps: the list is not the whole count. */
+  readonly partial?: true | undefined;
+  /**
+   * True when Keiko no longer knows which memories the run used (it ran before a restart, or its
+   * record gave way): an empty list then never reads as "the run used no memory". Only beside an
+   * empty list.
+   */
+  readonly unavailable?: true | undefined;
+}
+
+/**
+ * The memories a run used as the server reads them now, whether the list is cut, and whether the
+ * server still knows the run's memory use at all.
+ */
+export interface CodingWorkbenchRunMemoriesUsed {
+  readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
+  readonly partial: boolean;
+  readonly unavailable: boolean;
+}
+
+/** The managed MCP server through which a run recalls MemoriaViva mid-run. */
+export const CODING_MEMORY_RECALL_SERVER_NAME = "keiko-memory";
+
+export function unpairedCodingWorkbenchRunMemoriesChannelPayload(): CodingWorkbenchRunMemoriesChannelPayload {
+  return { session: "unpaired" };
+}
+
+const RUN_MEMORY_VIAS: ReadonlySet<unknown> = new Set<CodingWorkbenchRunMemoryVia>([
+  "start",
+  "recall",
+]);
+
+function isRunMemoryEntry(value: unknown): value is CodingWorkbenchRunMemoryEntry {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    Object.keys(entry).length === 3 &&
+    typeof entry.memoryId === "string" &&
+    entry.memoryId.length > 0 &&
+    typeof entry.bodyExcerpt === "string" &&
+    RUN_MEMORY_VIAS.has(entry.via)
+  );
+}
+
+/** Reads a channel payload; an `unpaired` one never carries memories. */
+export function parseCodingWorkbenchRunMemoriesChannelPayload(
+  value: unknown,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const payload = value as Record<string, unknown>;
+  if (payload.session === "unpaired") return unpairedRunMemoriesPayload(payload);
+  if (payload.session !== "active") return undefined;
+  return activeRunMemoriesPayload(payload);
+}
+
+function unpairedRunMemoriesPayload(
+  payload: Record<string, unknown>,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  return payload.memories === undefined &&
+    payload.partial === undefined &&
+    payload.unavailable === undefined
+    ? { session: "unpaired" }
+    : undefined;
+}
+
+// `partial` and `unavailable` are only ever `true`, and only beside a list they qualify:
+// `unavailable` only beside an empty list and never with `partial`.
+function activeRunMemoriesPayload(
+  payload: Record<string, unknown>,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  const { memories, partial, unavailable } = payload;
+  if (!isAbsentOrTrue(partial) || !isAbsentOrTrue(unavailable)) return undefined;
+  if (memories === undefined) {
+    return partial === undefined && unavailable === undefined ? { session: "active" } : undefined;
+  }
+  if (!Array.isArray(memories) || !memories.every(isRunMemoryEntry)) return undefined;
+  if (unavailable === true) return unavailableRunMemoriesPayload(memories, partial);
+  return { session: "active", memories, ...(partial === true ? { partial: true } : {}) };
+}
+
+function isAbsentOrTrue(flag: unknown): boolean {
+  return flag === undefined || flag === true;
+}
+
+function unavailableRunMemoriesPayload(
+  memories: readonly CodingWorkbenchRunMemoryEntry[],
+  partial: unknown,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  return memories.length === 0 && partial === undefined
+    ? { session: "active", memories: [], unavailable: true }
+    : undefined;
+}
+
+const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;
 
 export interface CodingWorkbenchRuntimeStartRequest {
   readonly requestId: string;
@@ -960,6 +1101,13 @@ export interface CodingWorkbenchRuntimeStartRequest {
   /** Human selection of a repository-scoped GitHub Pod for this native run. */
   readonly githubPodId?: string | undefined;
   /**
+   * The Knowledge Pods the human picked for this native run. The selection is the run's read grant
+   * for exactly these local capsules or capsule sets: the server checks each still exists before the
+   * start confirmation is consumed and offers the run Keiko's read-only Knowledge tools through the
+   * managed MCP relay. Absent or [] keeps the run exactly as before. Ids only, never content.
+   */
+  readonly knowledgeScopes?: readonly CodingWorkbenchKnowledgeScope[] | undefined;
+  /**
    * Additional human-selected connector grants for this start. Currently only
    * issue-tracker.admin is accepted, and only with jiraPodId. Absent or [] adds nothing;
    * the server still derives ordinary scopes from the selected mode and verified Pod.
@@ -967,8 +1115,9 @@ export interface CodingWorkbenchRuntimeStartRequest {
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   /**
    * The centrally configured MCP servers the human selected for this run (owner decision
-   * 2026-11-02). Absent offers every enabled server; an empty list offers none. The selection only
-   * narrows the operator's registry, never widens it; an unknown or disabled name offers nothing.
+   * 2026-11-02). An empty list offers none. An omitted list offers every enabled server when the
+   * runtime permits implicit selection. An explicit-only runtime requires names. The selection
+   * narrows the operator's registry. An unknown or disabled name offers nothing.
    */
   readonly mcpServers?: readonly string[] | undefined;
 }
@@ -1320,9 +1469,6 @@ export function validateCodingWorkbenchRuntimeInboxChannelPayload(
   return result(value, errors);
 }
 
-/** The retry route has the same fresh, transient intent shape as start. */
-export type CodingWorkbenchRuntimeRetryRequest = CodingWorkbenchRuntimeStartRequest;
-
 export interface CodingWorkbenchRuntimeStopRequest {
   readonly requestId: string;
 }
@@ -1437,6 +1583,40 @@ export type CodingWorkbenchContextUsage =
       readonly updatedAt: string;
     };
 
+const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
+  "memory-pressure",
+  "in-flight-starts",
+  "observation-unavailable",
+] as const;
+export type CodingWorkbenchStartupMemoryWaitReason =
+  (typeof CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS)[number];
+
+/**
+ * Why a run that asked to continue its task's runtime session started a fresh one instead: the
+ * task's Coding History is its context, and every change in the workspace stays. A closed,
+ * content-free class of the server's continuity reason; absent when the session continued, when
+ * nothing was asked, or when retention is switched off by configuration.
+ */
+export const CODING_WORKBENCH_FRESH_SESSION_REASONS = [
+  "previous-session-not-kept",
+  "runtime-changed",
+  "workspace-changed",
+  "previous-session-unusable",
+  "memory-changed",
+  "model-keeps-no-history",
+] as const;
+export type CodingWorkbenchFreshSessionReason =
+  (typeof CODING_WORKBENCH_FRESH_SESSION_REASONS)[number];
+
+/**
+ * Why a recovered run offers no Retry (#4698 review): `start-selection-unreadable` says the stored
+ * selection it was admitted with cannot be read, so a Retry has nothing to inherit and could only
+ * guess; the Workbench offers a new task instead. Closed and content-free.
+ */
+export const CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS = ["start-selection-unreadable"] as const;
+export type CodingWorkbenchRetryUnavailableReason =
+  (typeof CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS)[number];
+
 /**
  * Content-free status projection. `runId` is intentionally optional for unbound availability
  * states; task/workspace/authority/process/model content never crosses this boundary.
@@ -1446,6 +1626,10 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly state: CodingWorkbenchRuntimeStateName;
   readonly revision: number;
   readonly updatedAt: string;
+  /** Present only on the owning paired browser's status read for its pending admission. */
+  readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
+  /** Set when the run asked to continue its task's session and started a fresh one instead. */
+  readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -1512,9 +1696,42 @@ export interface CodingWorkbenchRuntimeSnapshot {
    */
   readonly descriptionStatus?: WorkbenchDescriptionStatus | undefined;
   readonly conversationId?: string | undefined;
+  /**
+   * The task workspace the server bound this run to at its start: the same opaque id the task
+   * workspace API reports. A window freezes a run's root only from a binding with this id, so a
+   * run never opens files in another task's checkout (#4698).
+   */
+  readonly workspaceId?: string | undefined;
+  /**
+   * The selection the run was admitted with, which a Retry inherits whole (#4698). Absent for a run
+   * admitted before selections were frozen; such a run offers no Retry.
+   */
+  readonly startSelection?: CodingWorkbenchRunStartSelection | undefined;
+  /** Present when this run cannot be retried; the Workbench offers a new task instead. */
+  readonly retryUnavailable?: CodingWorkbenchRetryUnavailableReason | undefined;
+  /**
+   * The mode this run was last allowed (a Resume may have narrowed it): the most a Retry may ask
+   * for (#4698 lab audit). The server states it for every run, `governed-assist` for a run recorded
+   * before the mode was (`lastAllowedCodingRunMode`).
+   */
+  readonly allowedMode?: CodingWorkbenchMode | undefined;
 }
 
 export type CodingWorkbenchRuntimeStatus = CodingWorkbenchRuntimeSnapshot;
+
+/**
+ * The ONE answer to "which mode was this run last allowed" (#4698 lab audit): the mode its launch
+ * granted, narrowed by any accepted Resume. A run recorded before that record existed proves no
+ * granted mode, and its stored request cannot establish one once the ceiling may have changed, so
+ * it is capped at the narrowest mode, `governed-assist` (#4698 review). The Retry cap, the scheduled
+ * wake, a Resume, the readiness answer for a live run and the Workbench Retry all read it, so none
+ * reports or starts broader than the run held.
+ */
+export function lastAllowedCodingRunMode(
+  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode">,
+): CodingWorkbenchMode {
+  return snapshot.allowedMode ?? "governed-assist";
+}
 
 export type CodingWorkbenchRuntimeSseEventKind = "status" | "runtime-event";
 
@@ -1571,6 +1788,8 @@ export type CodingWorkbenchRuntimeSseEvent =
       readonly nativeRetry?: CodingWorkbenchNativeRetry | null | undefined;
       /** Required only on native-subagents-changed (U-52): the run's active subagent sessions. */
       readonly activeSubagentCount?: number | undefined;
+      /** Required only on native-mcp-starting-changed: selected MCP servers still starting. */
+      readonly startingMcpServerCount?: number | undefined;
       /** Required only on native-agent-models-refused (U-53): repository agent models not used. */
       readonly refusedAgentModelCount?: number | undefined;
     };
@@ -1700,6 +1919,7 @@ export function parseCodingWorkbenchRuntimeStartRequest(
   if (value.githubPodId !== undefined && !isChatJiraPodId(value.githubPodId))
     errors.push("githubPodId is invalid");
   validateStartConnectorScopes(value.connectorScopes, value.jiraPodId, errors);
+  validateKnowledgeScopes(value.knowledgeScopes, errors);
   validateMcpServerSelection(value.mcpServers, errors);
   validateStartPromptInputs(value, errors);
   if (
@@ -1733,6 +1953,7 @@ const START_REQUEST_KEYS: readonly string[] = [
   "fork",
   "jiraPodId",
   "githubPodId",
+  "knowledgeScopes",
   "connectorScopes",
   "mcpServers",
 ];
@@ -1741,6 +1962,41 @@ const START_REQUEST_KEYS: readonly string[] = [
 // server against the caller's own, ready Pods, never by this shape.
 function validateJiraPodId(value: unknown, errors: string[]): void {
   if (value !== undefined && !isChatJiraPodId(value)) errors.push("jiraPodId is invalid");
+}
+
+function knowledgeScopeId(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= KNOWLEDGE_SCOPE_ID_MAX_CHARS &&
+    value.trim() === value
+    ? value
+    : undefined;
+}
+
+// Each selection kind names exactly one id field next to `kind`.
+const KNOWLEDGE_SCOPE_ID_FIELD = { capsule: "capsuleId", "capsule-set": "capsuleSetId" } as const;
+
+/** The canonical key of one Knowledge Pod selection, or `undefined` for a malformed entry. */
+export function codingWorkbenchKnowledgeScopeKey(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const entry = value as Record<string, unknown>;
+  const kind = entry.kind;
+  if (kind !== "capsule" && kind !== "capsule-set") return undefined;
+  const field = KNOWLEDGE_SCOPE_ID_FIELD[kind];
+  if (Object.keys(entry).length !== 2 || !(field in entry)) return undefined;
+  const id = knowledgeScopeId(entry[field]);
+  return id === undefined ? undefined : `${kind}:${id}`;
+}
+
+function validateKnowledgeScopes(value: unknown, errors: string[]): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX) {
+    errors.push("knowledgeScopes is invalid");
+    return;
+  }
+  const keys = value.map(codingWorkbenchKnowledgeScopeKey);
+  if (keys.includes(undefined) || new Set(keys).size !== keys.length)
+    errors.push("knowledgeScopes is invalid");
 }
 
 /** Start selections cannot invent scopes; Jira grants require an explicit Pod selection. */
@@ -1802,12 +2058,154 @@ function validateStartPromptInputs(value: Record<string, unknown>, errors: strin
   validateForkRequest(value, errors);
 }
 
-// A retry uses the identical request shape as the initial start; the distinct name documents the
-// retry call site's intent to readers without duplicating the validation logic.
+/** The MCP servers a run may reach: every enabled one, or exactly the listed names. */
+export type CodingWorkbenchMcpServerSelection = "all-enabled" | readonly string[];
+
+/**
+ * What a run was admitted with that a person consented to: Project Memory and the Pods, Knowledge
+ * scopes, connector scopes and MCP servers it may reach (#4698). Every field is stated and nothing
+ * means something by being absent: `null` is no Pod, `[]` no scope, `"all-enabled"` every enabled
+ * MCP server. Frozen at admission and persisted with the run, projected on its snapshot so the
+ * Workbench shows it, and stated whole by a Workbench Retry.
+ */
+export interface CodingWorkbenchRunStartSelection {
+  readonly projectMemory: CodingWorkbenchRuntimeProjectMemoryRequest;
+  readonly jiraPodId: string | null;
+  readonly githubPodId: string | null;
+  readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[];
+  readonly connectorScopes: readonly CodingWorkbenchConnectorScope[];
+  readonly mcpServers: CodingWorkbenchMcpServerSelection;
+}
+
+/** The selection fields, in order: every field a start states and a Retry never does. */
+export const CODING_WORKBENCH_RUN_SELECTION_FIELDS = [
+  "projectMemory",
+  "jiraPodId",
+  "githubPodId",
+  "knowledgeScopes",
+  "connectorScopes",
+  "mcpServers",
+] as const;
+export type CodingWorkbenchRunSelectionField =
+  (typeof CODING_WORKBENCH_RUN_SELECTION_FIELDS)[number];
+
+/**
+ * What a refused Retry can name: `requestedMode`, when the Retry asks for a broader autonomy mode
+ * than its predecessor was last allowed (#4698 review). A Retry states no selection, so no
+ * selection field can widen.
+ */
+export const CODING_WORKBENCH_RETRY_WIDENED_FIELDS = ["requestedMode"] as const;
+export type CodingWorkbenchRetryWidenedField =
+  (typeof CODING_WORKBENCH_RETRY_WIDENED_FIELDS)[number];
+
+/** The selection an admitted start request froze; an absent start field is its stated default. */
+export function codingWorkbenchRunStartSelection(
+  request: CodingWorkbenchRuntimeStartRequest,
+): CodingWorkbenchRunStartSelection {
+  return {
+    projectMemory: { enabled: request.projectMemory?.enabled !== false },
+    jiraPodId: request.jiraPodId ?? null,
+    githubPodId: request.githubPodId ?? null,
+    knowledgeScopes: request.knowledgeScopes ?? [],
+    connectorScopes: request.connectorScopes ?? [],
+    mcpServers: request.mcpServers ?? "all-enabled",
+  };
+}
+
+/** The start request fields that admit exactly `selection`. */
+export function codingWorkbenchRunSelectionFields(
+  selection: CodingWorkbenchRunStartSelection,
+): Pick<CodingWorkbenchRuntimeStartRequest, CodingWorkbenchRunSelectionField> {
+  return {
+    projectMemory: { enabled: selection.projectMemory.enabled },
+    ...(selection.jiraPodId === null ? {} : { jiraPodId: selection.jiraPodId }),
+    ...(selection.githubPodId === null ? {} : { githubPodId: selection.githubPodId }),
+    ...(selection.knowledgeScopes.length === 0
+      ? {}
+      : { knowledgeScopes: selection.knowledgeScopes }),
+    ...(selection.connectorScopes.length === 0
+      ? {}
+      : { connectorScopes: selection.connectorScopes }),
+    ...(selection.mcpServers === "all-enabled" ? {} : { mcpServers: selection.mcpServers }),
+  };
+}
+
+function validateNullablePodId(value: unknown, path: string, errors: string[]): void {
+  if (value !== null && !isChatJiraPodId(value)) errors.push(`${path} is invalid`);
+}
+
+/** Validates an explicit selection with the very field rules a start request passes. */
+export function parseCodingWorkbenchRunStartSelection(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingWorkbenchRunStartSelection> {
+  if (!isRecord(value)) return invalid("start selection must be an object");
+  const errors = exactKeys(value, CODING_WORKBENCH_RUN_SELECTION_FIELDS, "startSelection");
+  for (const key of CODING_WORKBENCH_RUN_SELECTION_FIELDS) {
+    if (value[key] === undefined) errors.push(`startSelection.${key} is required`);
+  }
+  if (errors.length > 0) return { ok: false, errors };
+  validateProjectMemoryRequest(value.projectMemory, errors);
+  validateNullablePodId(value.jiraPodId, "jiraPodId", errors);
+  validateNullablePodId(value.githubPodId, "githubPodId", errors);
+  validateStartConnectorScopes(value.connectorScopes, value.jiraPodId ?? undefined, errors);
+  validateKnowledgeScopes(value.knowledgeScopes, errors);
+  if (value.mcpServers !== "all-enabled") validateMcpServerSelection(value.mcpServers, errors);
+  return result(value, errors);
+}
+
+/**
+ * A Retry body: the start's fresh intent and mode, and no selection field at all. A Retry inherits
+ * its predecessor's frozen selection whole, as that run was admitted (#4698 review); a different
+ * selection is a new task's decision.
+ */
+export type CodingWorkbenchRuntimeRetryRequest = Omit<
+  CodingWorkbenchRuntimeStartRequest,
+  CodingWorkbenchRunSelectionField
+>;
+
+/**
+ * The shape of a Retry body: a start request that states none of the selection fields. A selection
+ * field, or any other key a start does not know, is refused as invalid. Nothing is ever read from a
+ * field's absence.
+ */
 export function parseCodingWorkbenchRuntimeRetryRequest(
   value: unknown,
 ): CodingWorkbenchValidationResult<CodingWorkbenchRuntimeStartRequest> {
+  if (!isRecord(value)) return invalid("retry request must be an object");
+  const stated = CODING_WORKBENCH_RUN_SELECTION_FIELDS.filter((key) => value[key] !== undefined);
+  if (stated.length > 0) {
+    return invalid(`a retry inherits its selection and states none: ${stated.join(", ")}`);
+  }
   return parseCodingWorkbenchRuntimeStartRequest(value);
+}
+
+/** How a Retry body resolves against its predecessor's frozen selection. */
+export type CodingWorkbenchRuntimeRetryResolution =
+  | { readonly ok: true; readonly value: CodingWorkbenchRuntimeStartRequest }
+  | { readonly ok: false; readonly kind: "invalid"; readonly errors: readonly string[] }
+  | {
+      readonly ok: false;
+      readonly kind: "selection-widened";
+      readonly field: CodingWorkbenchRetryWidenedField;
+    };
+
+/**
+ * A recovery Retry starts from the predecessor's frozen selection, inherited whole. The autonomy
+ * mode may keep or narrow the mode its predecessor was last allowed, never broaden it; a broader
+ * mode is a new task's decision (#4698 review). A predecessor without a readable frozen selection
+ * is refused before this, by the server, as having nothing to inherit.
+ */
+export function resolveCodingWorkbenchRuntimeRetryRequest(
+  value: unknown,
+  frozen: CodingWorkbenchRunStartSelection,
+  predecessorMode: CodingWorkbenchMode,
+): CodingWorkbenchRuntimeRetryResolution {
+  const parsed = parseCodingWorkbenchRuntimeRetryRequest(value);
+  if (!parsed.ok) return { ok: false, kind: "invalid", errors: parsed.errors };
+  const request = parsed.value;
+  if (isCodingWorkbenchModeWidening(predecessorMode, request.requestedMode))
+    return { ok: false, kind: "selection-widened", field: "requestedMode" };
+  return { ok: true, value: { ...request, ...codingWorkbenchRunSelectionFields(frozen) } };
 }
 
 export function parseCodingWorkbenchRuntimeFollowUpRequest(
@@ -1861,6 +2259,12 @@ export function parseCodingWorkbenchRuntimeReadinessRequest(
     errors.push("requestedMode is invalid");
   }
   return result(value, errors);
+}
+
+export function isCodingWorkbenchRuntimeRequestId(value: unknown): value is string {
+  const errors: string[] = [];
+  validateRequestId(value, errors);
+  return errors.length === 0;
 }
 
 export function parseCodingWorkbenchRuntimeStopRequest(
@@ -1986,6 +2390,8 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "state",
   "revision",
   "updatedAt",
+  "startupMemoryWait",
+  "freshSessionReason",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2008,7 +2414,34 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "ciReadiness",
   "descriptionStatus",
   "conversationId",
+  "workspaceId",
+  "startSelection",
+  "retryUnavailable",
+  "allowedMode",
 ] as const;
+
+/** The snapshot's closed reason fields: each absent or one of its own vocabulary. */
+function validateSnapshotReasons(value: Record<string, unknown>, errors: string[]): void {
+  validateOptionalEnum(
+    value.startupMemoryWait,
+    CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS,
+    "startupMemoryWait",
+    errors,
+  );
+  validateOptionalEnum(
+    value.freshSessionReason,
+    CODING_WORKBENCH_FRESH_SESSION_REASONS,
+    "freshSessionReason",
+    errors,
+  );
+  validateOptionalEnum(
+    value.retryUnavailable,
+    CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS,
+    "retryUnavailable",
+    errors,
+  );
+  validateOptionalEnum(value.allowedMode, CODING_WORKBENCH_MODES, "allowedMode", errors);
+}
 
 export function validateCodingWorkbenchRuntimeSnapshot(
   value: unknown,
@@ -2016,8 +2449,15 @@ export function validateCodingWorkbenchRuntimeSnapshot(
   if (!isRecord(value)) return invalid("runtime snapshot must be an object");
   const errors = exactKeys(value, CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS, "runtimeSnapshot");
   validateSnapshotFields(value, errors);
+  validateSnapshotReasons(value, errors);
   if (value.conversationId !== undefined)
     validateSafeId(value.conversationId, "conversationId", errors, 128);
+  if (value.workspaceId !== undefined)
+    validateSafeId(value.workspaceId, "workspaceId", errors, 128);
+  if (value.startSelection !== undefined) {
+    const selection = parseCodingWorkbenchRunStartSelection(value.startSelection);
+    if (!selection.ok) errors.push(...selection.errors);
+  }
   validateContextUsage(value.contextUsage, errors);
   validateIssueBinding(value.issueBinding, errors);
   validateSnapshotVerifiedCommit(value, errors);
@@ -2320,6 +2760,8 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "selectableAgents",
   "promptInputs",
   "toolProfile",
+  "podTools",
+  "configuredMcpSelection",
   "runtimeVersion",
   "executionLocations",
 ] as const;
@@ -2343,6 +2785,15 @@ export function validateCodingWorkbenchRuntimeReadiness(
     value.toolProfile,
     CODING_WORKBENCH_RUNTIME_TOOL_PROFILES,
     "toolProfile",
+    errors,
+  );
+  if (value.podTools !== undefined && typeof value.podTools !== "boolean") {
+    errors.push("podTools is invalid");
+  }
+  validateOptionalEnum(
+    value.configuredMcpSelection,
+    ["explicit"],
+    "configuredMcpSelection",
     errors,
   );
   validateRuntimeVersion(value, errors);

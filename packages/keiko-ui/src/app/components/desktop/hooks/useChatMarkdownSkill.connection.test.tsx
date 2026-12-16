@@ -19,7 +19,7 @@ import {
   fetchMarkdownSkillSelection,
   changeMarkdownSkillSelection,
 } from "@/lib/markdown-skills-api";
-import { MarkdownSkillControl } from "../skills/MarkdownSkillControl";
+import { MarkdownSkillControl, MarkdownSkillNotice } from "../skills/MarkdownSkillControl";
 import {
   chatSkillBlocksSend,
   expectedMarkdownSkillSelection,
@@ -51,7 +51,13 @@ const accessRefused = (): ApiError => new ApiError("NOT_FOUND", "Skill not found
 
 function Harness(): ReactNode {
   const skill = useChatMarkdownSkill("chat-a");
-  return <MarkdownSkillControl skill={skill} disabled={false} />;
+  // The chat renders the control in its bar and the notice under its input.
+  return (
+    <>
+      <MarkdownSkillControl skill={skill} disabled={false} />
+      <MarkdownSkillNotice skill={skill} />
+    </>
+  );
 }
 
 beforeEach(() => {
@@ -174,6 +180,32 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
     vi.mocked(fetchMarkdownSkillSelection).mockRejectedValue(accessRefused());
     render(<Harness />);
     expect(await screen.findByRole("alert")).toHaveTextContent(CONNECTION_HINT);
+  });
+
+  it("keeps the reconnect hint out of the control itself, so the composer bar never wraps", async () => {
+    vi.mocked(fetchMarkdownSkillSelection).mockRejectedValue(accessRefused());
+    function ControlAndNotice(): ReactNode {
+      const skill = useChatMarkdownSkill("chat-a");
+      return (
+        <>
+          <div data-testid="bar">
+            <MarkdownSkillControl skill={skill} disabled={false} />
+          </div>
+          <div data-testid="notices">
+            <MarkdownSkillNotice skill={skill} />
+          </div>
+        </>
+      );
+    }
+    render(<ControlAndNotice />);
+    // Positive control: the hook reached the reconnect state and the hint is on screen…
+    expect(await screen.findByRole("alert")).toHaveTextContent(CONNECTION_HINT);
+    expect(screen.getByTestId("notices")).toHaveTextContent(CONNECTION_HINT);
+    // …but only under the input, never inside the control in the bar.
+    expect(screen.getByTestId("bar")).not.toHaveTextContent(CONNECTION_HINT);
+    expect(screen.getByTestId("bar")).toContainElement(
+      screen.getByRole("button", { name: "Skills" }),
+    );
   });
 
   it("keeps the generic request error hidden when a concealed read has an active connection", async () => {

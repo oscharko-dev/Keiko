@@ -14,6 +14,7 @@ import type {
   CodingWorkbenchCodexSubscriptionProfile,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
+  CodingWorkbenchRetryWidenedField,
   CodingWorkbenchModelSource,
   CodingWorkbenchRuntimePreference,
   CodingWorkbenchRuntimePromptInputs,
@@ -49,6 +50,8 @@ export interface CodingWorkbenchClientError {
   readonly correlationId?: string;
   /** Why a refused start refused the chosen model, when the server named it (#3603). */
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  /** The selection field a refused recovery Retry would have widened (#4698). */
+  readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
 }
 
 export interface CodingWorkbenchResourceState<T> {
@@ -162,6 +165,16 @@ export interface CodingWorkbenchMutationState {
   };
 }
 
+export function pendingCodingWorkbenchAdmission(
+  mutation: CodingWorkbenchMutationState,
+): string | undefined {
+  return mutation.status === "pending" && (mutation.kind === "start" || mutation.kind === "retry")
+    ? (mutation.requestId ?? undefined)
+    : undefined;
+}
+
+export type CodingWorkbenchMcpSelectionPolicy = "pending" | "implicit" | "explicit";
+
 export interface CodingWorkbenchRuntimeState {
   readonly requestedMode: CodingWorkbenchMode;
   /**
@@ -179,6 +192,13 @@ export interface CodingWorkbenchRuntimeState {
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];
   /** The tool profile the server's last readiness read reported; null until one did (#4068 W12). */
   readonly toolProfile: CodingWorkbenchRuntimeToolProfile | null;
+  /**
+   * Whether the server's last readiness read said its runtime serves Pods (#4698 review); null until
+   * one did. Only `true` offers Pods: the start would refuse them anywhere else.
+   */
+  readonly podTools: boolean | null;
+  /** The last readiness selection policy, kept while readiness is re-read. */
+  readonly configuredMcpSelection: CodingWorkbenchMcpSelectionPolicy;
   /** The run whose identity this window already adopted, so later snapshots cannot undo a choice. */
   readonly identityAdoptedRunId: string | null;
   /**
@@ -240,7 +260,11 @@ export type CodingWorkbenchRuntimeStateAction =
       readonly kind: "workspace-set";
       readonly workspace: CodingWorkbenchWorkspaceProjection | null;
     }
-  | { readonly kind: "run-set"; readonly snapshot: CodingWorkbenchRuntimeSnapshot }
+  | {
+      readonly kind: "run-set";
+      readonly snapshot: CodingWorkbenchRuntimeSnapshot;
+      readonly admissionRequestId?: string | undefined;
+    }
   | { readonly kind: "stream-set"; readonly stream: CodingWorkbenchStreamProjection }
   | { readonly kind: "stream-reconnecting" }
   | {
@@ -307,6 +331,8 @@ export function createInitialCodingWorkbenchRuntimeState(
     agent: DEFAULT_CODING_WORKBENCH_AGENT,
     selectableAgents: [DEFAULT_CODING_WORKBENCH_AGENT],
     toolProfile: null,
+    podTools: null,
+    configuredMcpSelection: "pending",
     identityAdoptedRunId: null,
     promptInputs: NO_CODING_WORKBENCH_PROMPT_INPUTS,
     runtimePreference,
@@ -369,6 +395,36 @@ function isStreamableSnapshot(snapshot: CodingWorkbenchRuntimeSnapshot | null): 
 
 function isUnboundIdle(snapshot: CodingWorkbenchRuntimeSnapshot): boolean {
   return snapshot.runId === undefined && snapshot.state === "idle";
+}
+
+function withoutStartupMemoryWait(
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+): CodingWorkbenchRuntimeSnapshot {
+  if (snapshot.startupMemoryWait === undefined) return snapshot;
+  const { startupMemoryWait, ...run } = snapshot;
+  return run;
+}
+
+function acceptStatusRead(
+  state: CodingWorkbenchRuntimeState,
+  { snapshot, admissionRequestId }: Extract<CodingWorkbenchRuntimeStateAction, { kind: "run-set" }>,
+): CodingWorkbenchRuntimeState {
+  if (admissionRequestId === undefined)
+    return acceptSnapshot(state, withoutStartupMemoryWait(snapshot));
+  if (admissionRequestId !== pendingCodingWorkbenchAdmission(state.mutation)) return state;
+  if (state.mutation.kind !== "retry") return acceptSnapshot(state, snapshot);
+
+  // Retry is run-addressed and can use another admission lane. Its status poll only updates the
+  // wait on the local predecessor. The mutation response acknowledges the durable successor.
+  const predecessor = state.run.value;
+  if (predecessor?.state !== "recovery-required") return state;
+  const memoryWait = snapshot.startupMemoryWait;
+  if (memoryWait === predecessor.startupMemoryWait) return state;
+  const value =
+    memoryWait === undefined
+      ? withoutStartupMemoryWait(predecessor)
+      : { ...predecessor, startupMemoryWait: memoryWait };
+  return { ...state, run: { ...state.run, value } };
 }
 
 function shouldRetainTerminalRun(
@@ -553,6 +609,8 @@ function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRu
       authorityReady &&
       pairingReady &&
       isAcknowledgedRecoveryRequired(state) &&
+      // A run whose start selection cannot be read has nothing to inherit (#4698 review).
+      state.run.value?.retryUnavailable === undefined &&
       mutationIdle,
   };
 }
@@ -589,6 +647,24 @@ export function offeredCodingWorkbenchPromptInputs(
   return state.runtimePreference === "managed-gateway"
     ? state.promptInputs
     : NO_CODING_WORKBENCH_PROMPT_INPUTS;
+}
+
+/**
+ * Whether the browser may offer Pods right now (#4698 review). Only the managed gateway runs
+ * OpenCode, and its readiness says whether that runtime serves Pods; a Codex subscription run has
+ * no Pod tools, and the server refuses a Pod for it. Null until readiness said.
+ */
+export function offeredCodingWorkbenchPodTools(
+  state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "podTools">,
+): boolean | null {
+  return state.runtimePreference === "managed-gateway" ? state.podTools : false;
+}
+
+/** Configured MCP selection follows the managed runtime's advertised policy. */
+export function offeredCodingWorkbenchMcpSelection(
+  state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "configuredMcpSelection">,
+): CodingWorkbenchMcpSelectionPolicy {
+  return state.runtimePreference === "managed-gateway" ? state.configuredMcpSelection : "implicit";
 }
 
 /**
@@ -836,6 +912,10 @@ const runtimeActionHandlers = {
           runtime: ready(action.readiness),
           selectableAgents: action.readiness.selectableAgents,
           toolProfile: action.readiness.toolProfile ?? null,
+          podTools: action.readiness.podTools ?? false,
+          configuredMcpSelection: action.readiness.runtimeAvailable
+            ? (action.readiness.configuredMcpSelection ?? "implicit")
+            : "pending",
           promptInputs: action.readiness.promptInputs ?? NO_CODING_WORKBENCH_PROMPT_INPUTS,
         }),
       ),
@@ -845,7 +925,7 @@ const runtimeActionHandlers = {
       ...state,
       workspace: action.workspace ? ready(action.workspace) : emptyResource("empty"),
     }),
-  "run-set": (state, action): CodingWorkbenchRuntimeState => acceptSnapshot(state, action.snapshot),
+  "run-set": acceptStatusRead,
   "stream-set": (state, action): CodingWorkbenchRuntimeState =>
     acceptStreamProjection(state, action.stream),
   "stream-reconnecting": (state): CodingWorkbenchRuntimeState => markStreamReconnecting(state),
@@ -863,6 +943,10 @@ const runtimeActionHandlers = {
   "mutation-start": (state, action): CodingWorkbenchRuntimeState =>
     projectReadiness({
       ...state,
+      run:
+        state.run.value?.startupMemoryWait === undefined
+          ? state.run
+          : { ...state.run, value: withoutStartupMemoryWait(state.run.value) },
       mutation: {
         status: "pending",
         kind: action.mutation,

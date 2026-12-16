@@ -35,6 +35,8 @@ export interface CodingWorkbenchRepositoryTrustBinding {
 export interface CodingWorkbenchRunWorkspace {
   /** The active task-worktree root the run was submitted against: the editor-bridge root. */
   readonly root: string | null;
+  /** The task workspace whose binding names `root`; a run adopts a root only under its own id. */
+  readonly workspaceId: string | null;
   /** The repository branch selected when the run was submitted. */
   readonly baseBranch: string | null;
   /** The task branch of the instance the run was submitted against. */
@@ -47,6 +49,8 @@ export interface CodingWorkbenchRunWorkspace {
 
 export interface UseCodingWorkbenchRunWorkspaceInput {
   readonly runId: string | undefined;
+  /** The task workspace the server bound the run to (the run snapshot's `workspaceId`). */
+  readonly runWorkspaceId: string | undefined;
   /** The shell's live workspace identity — the singleton pointer the operator may move. */
   readonly live: CodingWorkbenchRunWorkspace;
   /** True while the live binding is unsettled: loading, switching, or unreadable. */
@@ -64,6 +68,7 @@ export interface CodingWorkbenchRunWorkspaceBinding {
 
 const UNBOUND: CodingWorkbenchRunWorkspace = {
   root: null,
+  workspaceId: null,
   baseBranch: null,
   taskBranch: null,
   workspace: null,
@@ -134,7 +139,8 @@ function nextBoundRun(
     return { runId, workspace: armedWorkspace(submission, runId, input) };
   }
   if (current.workspace.root === null && !bindingPending && live.root !== null) {
-    return { runId, workspace: live };
+    const adopted = ownWorkspace(live, input.runWorkspaceId);
+    return adopted === UNBOUND ? current : { runId, workspace: adopted };
   }
   return current;
 }
@@ -144,8 +150,25 @@ function armedWorkspace(
   runId: string,
   input: UseCodingWorkbenchRunWorkspaceInput,
 ): CodingWorkbenchRunWorkspace {
-  if (submission !== null && submission.precedingRunId !== runId) return submission.workspace;
-  return input.bindingPending ? UNBOUND : input.live;
+  if (submission !== null && submission.precedingRunId !== runId) {
+    return ownWorkspace(submission.workspace, input.runWorkspaceId);
+  }
+  return input.bindingPending ? UNBOUND : ownWorkspace(input.live, input.runWorkspaceId);
+}
+
+/**
+ * A candidate identity counts for a run only when its binding is the workspace the server bound
+ * that run to (#4698): a run adopted later, or a rootless one filled from the live pointer, could
+ * otherwise freeze the next task's checkout and open a same-named file there. Until the run's own
+ * workspace can be identified the run stays unbound, so its Editor action stays unavailable.
+ */
+function ownWorkspace(
+  candidate: CodingWorkbenchRunWorkspace,
+  runWorkspaceId: string | undefined,
+): CodingWorkbenchRunWorkspace {
+  return runWorkspaceId !== undefined && candidate.workspaceId === runWorkspaceId
+    ? candidate
+    : UNBOUND;
 }
 
 /**

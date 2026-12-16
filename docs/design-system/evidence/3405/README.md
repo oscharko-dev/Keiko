@@ -1302,6 +1302,32 @@ with Node 26.13.1, from a clean clone of this branch. `11-progress-state.png` an
 `13-reconnecting-state-mocked.png` changed bytes and were inspected; the Editor bundle record did
 not change.
 
+Parallel Coding Workbenches and the Chat cap (PR #4681) changed `api.ts` (every Workbench request
+names its slot) and the optional message catalogs (the type-limit notice and the rail launcher
+counts moved there). Because the main server now answers its workspace routes only to a
+launcher-paired browser (#4673), the suite's configuration pairs one browser in its global setup and
+the two capture contexts carry that session. On 2026-12-12 (UTC) the eight cases outside the
+`@real-bff-outage` journey passed in 2.2 minutes in a Linux container with Node 26.15.0, and
+`npm run check:update-ui-evidence` passes. Only the three records were kept, now binding the
+changed harness inputs too; the 14 committed screenshots and the updater assertions retain their
+existing values. After `dev` (which changed `api.ts` as well) was merged into the branch, the same eight
+cases passed again in 2.7 minutes and the three records were regenerated the same way.
+## Browser re-pairing after an outage — 2026-12-13 (#4682)
+
+The real BFF outage journey pairs its browser before reading protected state and redeems a new
+launcher attestation in the same tab after restart. The Update window reloads authorized status
+after pairing and discards results from older reads. All nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The three generated records bind that run, and the Editor B1, B2 and
+B3 budget checks passed against the committed bundle record. The same nine cases and all three
+Editor checks passed again after the manual-install state handling was consolidated.
+
+## Git Client Pull preview binding — 2026-12-13 (#4682)
+
+The shared UI API now carries the reviewed Pull target to Execute. All nine updater Chromium
+cases passed again in the Linux gates image with Node 26.13.1. The generated records bind the
+updated API source. Editor B1, B2 and B3 passed against the committed bundle record.
+
+
 ## Window help merged with dev — 2026-12-12 (#4650)
 
 The first-load message catalogs gained the Help window's name and title and gave the
@@ -1379,3 +1405,24 @@ failed. The nine Chromium cases passed in the Linux gates image with Node 26.13.
 were renewed from a clean clone of `1f62b94aa`; the Editor bundle record now counts the six files the
 static export gained. A pixel comparison of the 14 captures with the committed ones showed no
 visible change, so the committed ones were kept.
+
+## Window help merged with the parallel Workbenches — 2026-12-13 (#4656)
+
+The window help branch was merged with `dev` after #4681; the suite now uses the paired browser
+configuration of #4681. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
+The three records were renewed from a clean clone of `ed064b61c`. A pixel comparison of the 14
+captures with the committed ones showed no visible change, so the committed ones were kept.
+
+## Window help merged with the run-scoped host — 2026-12-14 (#4656)
+
+The window help branch was merged with `dev` after #4688. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The three records were renewed from a clean clone of `ed13e8015`. A
+pixel comparison of the 14 captures with the committed ones showed no visible change, so the
+committed ones were kept.
+
+## Help guides without screenshots — 2026-12-16 (#4709)
+
+The optional widget catalogs lost the captions of the help screenshots, and four guide steps now say
+in words what their picture showed. The nine Chromium cases passed in the Linux gates image with Node
+26.13.1. The three records were renewed from a clean clone of `88758bd84`, which also contains the
+merge with #4698. The committed captures were kept.

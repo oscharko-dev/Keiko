@@ -86,10 +86,13 @@ export function modelCatalog(): { models: ModelCapability[] } {
   return { models: [model] };
 }
 
+/** The one task workspace of the fixture: the live binding and every run snapshot name it. */
+const FIXTURE_WORKSPACE_ID = "workspace-2257";
+
 function workspace(): ActiveWorkspaceFixture {
   const instance: WorkspaceInstance = {
     schemaVersion: "1",
-    workspaceId: "workspace-2257",
+    workspaceId: FIXTURE_WORKSPACE_ID,
     taskId: "task-2257",
     repositoryId: "repository-2257",
     repositoryRoot: "/workspace",
@@ -108,7 +111,7 @@ function workspace(): ActiveWorkspaceFixture {
   };
   const binding: WorkspaceBinding = {
     schemaVersion: "1",
-    workspaceId: "workspace-2257",
+    workspaceId: FIXTURE_WORKSPACE_ID,
     taskId: "task-2257",
     activeRoot: "/workspace/.keiko/worktrees/task-2257",
     boundSurfaces: ["editor", "terminal", "git-delivery"],
@@ -118,7 +121,7 @@ function workspace(): ActiveWorkspaceFixture {
   return {
     instance,
     binding,
-    pointer: { workspaceId: "workspace-2257", setBy: "e2e", setAt: AT, updatedAt: AT },
+    pointer: { workspaceId: FIXTURE_WORKSPACE_ID, setBy: "e2e", setAt: AT, updatedAt: AT },
   };
 }
 
@@ -195,7 +198,29 @@ export function codexSetupPlan(
   return plan;
 }
 
-export function eventStream(count: number, retryMs = 60_000): string {
+// The run's starting MCP server count (slow MCP servers, 2026-12-12), as the server publishes it.
+function startingMcpEvent(sequence: number, startingMcpServerCount: number): string {
+  const event: CodingWorkbenchRuntimeSseEvent = {
+    schemaVersion: "1",
+    cursor: `cursor-${String(sequence)}`,
+    sequence,
+    occurredAt: AT,
+    kind: "runtime-event",
+    runId: FIXTURE_RUN_ID,
+    state: "running",
+    revision: sequence,
+    eventKind: "native-mcp-starting-changed",
+    startingMcpServerCount,
+  };
+  expect(validateCodingWorkbenchRuntimeSseEvent(event).ok).toBe(true);
+  return `event: runtime-event\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+export function eventStream(
+  count: number,
+  retryMs = 60_000,
+  startingMcpServerCount?: number,
+): string {
   const events = Array.from({ length: count }, (_, index) => {
     const sequence = index + 1;
     const event: CodingWorkbenchRuntimeSseEvent = {
@@ -212,7 +237,9 @@ export function eventStream(count: number, retryMs = 60_000): string {
     expect(validateCodingWorkbenchRuntimeSseEvent(event).ok).toBe(true);
     return `event: runtime-event\ndata: ${JSON.stringify(event)}\n\n`;
   }).join("");
-  return `retry: ${String(retryMs)}\n\n${events}`;
+  const starting =
+    startingMcpServerCount === undefined ? "" : startingMcpEvent(count + 1, startingMcpServerCount);
+  return `retry: ${String(retryMs)}\n\n${events}${starting}`;
 }
 
 export function snapshot(fixture: RuntimeFixtureState): CodingWorkbenchRuntimeSnapshot {
@@ -227,6 +254,9 @@ export function snapshot(fixture: RuntimeFixtureState): CodingWorkbenchRuntimeSn
       : {
           runId: FIXTURE_RUN_ID,
           requestedMode: "governed-assist",
+          // The task workspace the server bound the run to, as every run snapshot names it
+          // (#4698): the window freezes the run's root only from the binding with this id.
+          workspaceId: FIXTURE_WORKSPACE_ID,
           // Bound identically to `pushDeliveryRecord()`'s binding below: the client cross-checks a
           // pending push/PR delivery review against this snapshot field
           // (`deliveryMatchesPermission` in CodingWorkbenchCommitReview.tsx) before it will treat

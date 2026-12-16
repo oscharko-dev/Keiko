@@ -1,11 +1,13 @@
 "use client";
 
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
+import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
   applyChatReadConsent,
   applyChatToolExchange,
   applyChatWriteApproval,
 } from "@/lib/chat-tool-events";
+import { watchBufferedModelStatusLazily } from "@/lib/chat-buffered-model-status-lazy";
 import { watchChatToolConsent } from "@/lib/chat-tool-consent";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import {
@@ -50,6 +52,7 @@ import {
 } from "@/lib/chat-session-error";
 import type { ConversationAttachmentDescriptorWire, MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
+  type DesktopChatStreamModelProgressEvent,
   type GatewayModelsResponseWire,
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
   MAX_DESKTOP_CHAT_INPUT_BYTES,
@@ -67,21 +70,17 @@ import {
   createProject,
   fetchChatMessages,
   fetchChats,
-  fetchEvidenceManifest,
-  fetchRunReport,
   fetchModels,
   fetchProjects,
-  patchChatMessage,
   projectResponseWarningMessage,
   resetModelRequestCache,
   regenerateDesktopChat,
   sendDesktopChat,
   sendDesktopChatStream,
-  uploadConversationAttachment,
-  deleteConversationAttachment,
   updateChat,
 } from "@/lib/api";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
+
 import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
 import {
   GATEWAY_CONFIG_UPDATED_EVENT,
@@ -105,7 +104,6 @@ import type { ClientModelCatalogEvidence } from "@oscharko-dev/keiko-contracts/r
 import { sha256Hex } from "./canonical-voice-hasher-runtime";
 import { bffRequestErrorKind } from "@/lib/http";
 import type { ActivityLogErrorKind } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import type { RunSummaryFallbackKind, TerminalRunSummary } from "@/lib/run-summary";
 import type {
   Chat,
   ChatMessage,
@@ -121,11 +119,26 @@ import { electConversationDefault, isConversationEligibleModel } from "@/lib/typ
 import { formatUserError } from "../format-error";
 import { canonicalVoiceSha256Hex } from "./canonical-voice-hasher";
 import type { PendingDocument } from "./documentContext";
+import { sleepUnlessAborted } from "./abortable-sleep";
+export { RUN_SUMMARY_SYNC_INTERVAL_MS } from "./abortable-sleep";
+import type { PendingAttachmentPreparation } from "./chat-attachment-upload";
+import type {
+  CanonicalVoiceDeliveryRuntime,
+  CanonicalVoiceQueueDelivery,
+} from "./canonical-voice-queue-delivery";
+import {
+  CANONICAL_VOICE_RECONCILE_INTERVAL_MS,
+  canonicalVoiceOutcomeIsPersisted,
+  canonicalVoiceOutcomeIsTerminal,
+} from "./canonical-voice-outcome";
 import {
   currentConversationMemoryModeRevision,
   removeConversationMemorySettings,
   useConversationMemorySettings,
 } from "./memorySettings";
+
+/** Counts only: the model step of a live streamed turn and the characters it produced so far. */
+export type ChatModelProgressView = DesktopChatStreamModelProgressEvent["data"];
 
 // ─── Attachment types (Issue #147) ────────────────────────────────────────────
 //
@@ -231,46 +244,8 @@ function revokeAttachmentPreview(attachment: PendingAttachment): void {
   }
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 32_768;
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCodePoint(...bytes.subarray(offset, offset + chunkSize));
-  }
-  return btoa(binary);
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function imageUploadProjection(file: File): Promise<{
-  readonly sha256: string;
-  readonly contentBase64: string;
-}> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return { sha256: bytesToHex(digest), contentBase64: bytesToBase64(bytes) };
-}
-
 type PendingAttachmentValidation =
   | { readonly ok: true; readonly kind: PendingAttachmentKind }
-  | { readonly ok: false; readonly reason: AttachmentRejectionReason };
-
-interface PendingImageUpload {
-  readonly attachmentRef: string;
-  readonly expiresAt: number;
-  readonly sha256: string;
-  readonly projectPath: string;
-  readonly chatId: string;
-}
-
-type PendingAttachmentPreparation =
-  | {
-      readonly ok: true;
-      readonly previewUrl?: string;
-      readonly upload?: PendingImageUpload;
-    }
   | { readonly ok: false; readonly reason: AttachmentRejectionReason };
 
 function validatePendingAttachment(
@@ -288,67 +263,30 @@ function validatePendingAttachment(
   return { ok: true, kind };
 }
 
+/**
+ * Stages an image for its chat without putting the upload code into the first-load shell: it loads
+ * with the first attachment (Issue #1207 initial-page budget). A module that cannot load refuses the
+ * attachment exactly as a refused upload does.
+ */
 async function preparePendingAttachment(
   file: File,
   kind: PendingAttachmentKind,
   activeChat: Chat | undefined,
 ): Promise<PendingAttachmentPreparation> {
   if (kind === "document") return { ok: true };
-  let previewUrl: string;
   try {
-    previewUrl = URL.createObjectURL(file);
+    const upload = await import("./chat-attachment-upload");
+    return await upload.preparePendingImage(file, activeChat);
   } catch {
-    return { ok: false, reason: "unsupported-type" };
-  }
-  if (activeChat === undefined) {
-    URL.revokeObjectURL(previewUrl);
-    return { ok: false, reason: "delivery-refused" };
-  }
-  try {
-    const projection = await imageUploadProjection(file);
-    const uploaded = await uploadConversationAttachment({
-      projectPath: activeChat.projectPath,
-      chatId: activeChat.id,
-      mimeType: file.type,
-      sizeBytes: file.size,
-      sha256: projection.sha256,
-      contentBase64: projection.contentBase64,
-    });
-    return {
-      ok: true,
-      previewUrl,
-      upload: {
-        attachmentRef: uploaded.attachmentRef,
-        expiresAt: uploaded.expiresAt,
-        sha256: projection.sha256,
-        projectPath: activeChat.projectPath,
-        chatId: activeChat.id,
-      },
-    };
-  } catch {
-    URL.revokeObjectURL(previewUrl);
     return { ok: false, reason: "delivery-refused" };
   }
 }
 
+/** Deletes a staged image on the server; its code loads with the first deletion (see above). */
 async function deletePendingImage(attachment: PendingAttachment): Promise<void> {
-  if (
-    attachment.kind !== "image" ||
-    attachment.attachmentRef === undefined ||
-    attachment.sha256 === undefined ||
-    attachment.projectPath === undefined ||
-    attachment.chatId === undefined
-  ) {
-    return;
-  }
-  await deleteConversationAttachment({
-    attachmentRef: attachment.attachmentRef,
-    projectPath: attachment.projectPath,
-    chatId: attachment.chatId,
-    mimeType: attachment.mimeType,
-    sizeBytes: attachment.sizeBytes,
-    sha256: attachment.sha256,
-  });
+  if (attachment.kind !== "image" || attachment.attachmentRef === undefined) return;
+  const upload = await import("./chat-attachment-upload");
+  await upload.deletePendingImage(attachment);
 }
 
 const DEFAULT_CHAT_TITLE = "New chat";
@@ -357,17 +295,11 @@ const NO_CONVERSATION_MODEL_MESSAGE =
 const DEFAULT_CONVERSATION_MEMORY_USER_ID = "local-operator";
 const CHAT_UPSERT_EVENT = "keiko:chat-upsert";
 const CHAT_DELETE_EVENT = "keiko:chat-delete";
-export const RUN_SUMMARY_SYNC_INTERVAL_MS = 1_000;
-const RUN_SUMMARY_SYNC_MAX_ATTEMPTS = 120;
-const RUN_SUMMARY_SYNC_MAX_INTERVAL_MS = 15_000;
 const CANONICAL_VOICE_QUEUE_REGULAR_MAX_ITEMS = 128;
 const CANONICAL_VOICE_QUEUE_MAX_ITEMS = CANONICAL_VOICE_QUEUE_REGULAR_MAX_ITEMS + 1;
 const CANONICAL_VOICE_QUEUE_MAX_BYTES =
   CANONICAL_VOICE_QUEUE_MAX_ITEMS * MAX_DESKTOP_CHAT_INPUT_BYTES;
-const CANONICAL_VOICE_IN_PROGRESS_MAX_POLLS = 3;
-const CANONICAL_VOICE_ADMISSION_MAX_ATTEMPTS = 3;
 const CANONICAL_USER_RECONCILIATION_TIMEOUT_MS = 5_000;
-const CANONICAL_VOICE_RECONCILE_INTERVAL_MS = 1_500;
 const CANONICAL_VOICE_QUEUE_ERROR =
   "The spoken-turn queue is full. Wait for the pending turns to finish, then try again.";
 const CANONICAL_VOICE_PENDING_ERROR =
@@ -450,6 +382,8 @@ export type SendStatus =
   | "idle"
   | "queued"
   | "contacting"
+  // The turn waits for a free browser connection while other Chats and Workbenches stream (#4681).
+  | "waiting-for-connection"
   | "awaiting-decision"
   | "streaming"
   | "completed"
@@ -1314,7 +1248,7 @@ type EnqueueCanonicalVoiceTurn = (
   input: CanonicalVoiceTurnInput,
 ) => Promise<SendMessageOutcome> | undefined;
 
-interface CanonicalVoiceQueueItem {
+export interface CanonicalVoiceQueueItem {
   readonly key: string;
   readonly content: string;
   readonly contentDigest: string;
@@ -1612,7 +1546,7 @@ function completedSendOutcome(
       };
 }
 
-interface SendMessage {
+export interface SendMessage {
   (options: SendMessageOptions & { readonly reportOutcome: true }): Promise<SendMessageOutcome>;
   (options?: SendMessageOptions): Promise<void>;
 }
@@ -1646,115 +1580,25 @@ function selectCanonicalVoiceDeliveryRuntime(
   return fallback === undefined ? undefined : { owner: fallbackOwner, registration: fallback };
 }
 
-interface CanonicalVoiceDeliveryRuntime {
-  readonly signal: AbortSignal;
-  readonly waitForSendSlot: () => Promise<void>;
-  readonly send: SendMessage;
-  readonly onDeliveryDelayed: () => void;
-  readonly onUserPersisted: () => void;
-}
-
-type CanonicalVoiceQueueDelivery =
-  | { readonly kind: "terminal"; readonly outcome: SendMessageOutcome }
-  | { readonly kind: "suspended" }
-  | { readonly kind: "aborted" };
-
-function canonicalVoiceOutcomeIsPersisted(outcome: SendMessageOutcome): boolean {
-  return (
-    outcome.status === "completed" ||
-    outcome.status === "in-progress" ||
-    (outcome.status === "failed" && outcome.userPersisted === true) ||
-    (outcome.status === "cancelled" && outcome.userPersisted)
-  );
-}
-
-function canonicalVoiceOutcomeIsTerminal(outcome: SendMessageOutcome): boolean {
-  return (
-    outcome.status === "completed" ||
-    // ADR-0154 D1/D4 keep a persisted cancellation terminal. A deliberate interruption is terminal
-    // as well, with or without a persisted user row: the dialog generation has moved on, so a resend
-    // could only produce an answer the user never hears (#2842).
-    (outcome.status === "cancelled" && (outcome.userPersisted || outcome.interrupted === true)) ||
-    (outcome.status === "failed" && outcome.retryable === false && outcome.suspend !== true)
-  );
-}
-
-async function requestCanonicalVoiceQueueOutcome(
-  item: CanonicalVoiceQueueItem,
-  runtime: CanonicalVoiceDeliveryRuntime,
-): Promise<SendMessageOutcome | undefined> {
-  try {
-    await runtime.waitForSendSlot();
-    if (runtime.signal.aborted) return undefined;
-    return await runtime.send({
-      text: item.content,
-      reportOutcome: true,
-      clientTurnId: item.clientTurnId,
-      ...(item.correlationId === undefined ? {} : { correlationId: item.correlationId }),
-      canonicalVoiceTarget: item.target,
-      optimisticMessage: item.optimistic,
-      forceBuffered: true,
-    });
-  } catch {
-    return undefined;
-  }
-}
-
-async function waitForCanonicalVoiceRetry(signal: AbortSignal): Promise<boolean> {
-  try {
-    await abortableSleep(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, signal);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-interface CanonicalVoiceDeliveryProgress {
-  admissionAttempts: number;
-  inProgressPolls: number;
-}
-
-function interpretCanonicalVoiceQueueOutcome(
-  outcome: SendMessageOutcome,
-  runtime: CanonicalVoiceDeliveryRuntime,
-  progress: CanonicalVoiceDeliveryProgress,
-): CanonicalVoiceQueueDelivery | undefined {
-  if (canonicalVoiceOutcomeIsPersisted(outcome)) runtime.onUserPersisted();
-  if (canonicalVoiceOutcomeIsTerminal(outcome)) return { kind: "terminal", outcome };
-  if (outcome.status === "failed" && outcome.suspend === true) {
-    runtime.onDeliveryDelayed();
-    return { kind: "suspended" };
-  }
-  if (outcome.status !== "in-progress") {
-    progress.admissionAttempts += 1;
-    return undefined;
-  }
-  progress.inProgressPolls += 1;
-  if (progress.inProgressPolls < CANONICAL_VOICE_IN_PROGRESS_MAX_POLLS) return undefined;
-  runtime.onDeliveryDelayed();
-  return { kind: "suspended" };
-}
-
-async function deliverCanonicalVoiceQueueItem(
+// The queued Voice delivery loop loads on the first spoken turn; a chunk that cannot load delays
+// the turn (the same visible state as an exhausted delivery window) instead of losing it.
+async function deliverCanonicalVoiceQueueItemLazily(
   item: CanonicalVoiceQueueItem,
   runtime: CanonicalVoiceDeliveryRuntime,
 ): Promise<CanonicalVoiceQueueDelivery> {
-  const progress: CanonicalVoiceDeliveryProgress = { admissionAttempts: 0, inProgressPolls: 0 };
-  while (!runtime.signal.aborted) {
-    const outcome = await requestCanonicalVoiceQueueOutcome(item, runtime);
-    if (outcome !== undefined) {
-      const delivery = interpretCanonicalVoiceQueueOutcome(outcome, runtime, progress);
-      if (delivery !== undefined) return delivery;
-    } else if (!runtime.signal.aborted) {
-      progress.admissionAttempts += 1;
-    }
-    if (progress.admissionAttempts >= CANONICAL_VOICE_ADMISSION_MAX_ATTEMPTS) {
-      runtime.onDeliveryDelayed();
-      return { kind: "suspended" };
-    }
-    if (!(await waitForCanonicalVoiceRetry(runtime.signal))) break;
+  let delivery: typeof import("./canonical-voice-queue-delivery");
+  try {
+    delivery = await import("./canonical-voice-queue-delivery");
+  } catch (error) {
+    reportClientDiagnostic(clientErrorSummary(error), {
+      kind: "other",
+      errorKind: "unavailable",
+      errorEvidence: clientErrorEvidence(error),
+    });
+    runtime.onDeliveryDelayed();
+    return { kind: "suspended" };
   }
-  return { kind: "aborted" };
+  return delivery.deliverCanonicalVoiceQueueItem(item, runtime);
 }
 
 async function reconcileCanonicalVoiceTargetRuntimes(
@@ -1788,6 +1632,16 @@ export interface UseChatSessionResult {
   // Live assistant text for the active streaming turn. Kept outside `messages`
   // so token deltas do not rewrite or scan the full conversation history.
   readonly streamingAssistantMessage?: ChatMessage | undefined;
+  /**
+   * True while the gateway rides out an overloaded model service for the turn that waits for its
+   * first answer text (owner decision 2026-12-12): the Chat says calmly that Keiko keeps trying.
+   */
+  readonly modelServiceRetrying?: boolean | undefined;
+  /**
+   * How far the model got in the live streamed turn's current step (counts only, Codex review
+   * 2026-12-12): the speed indicator measures it instead of the text the Chat shows.
+   */
+  readonly modelProgress?: ChatModelProgressView | undefined;
   models: ModelCapability[];
   /** True when the server catalog contains configured models, even if none is conversation-ready. */
   readonly configuredModelsAvailable?: boolean | undefined;
@@ -1887,7 +1741,10 @@ export interface UseChatSessionResult {
   readonly setMemoryBudgetTokens: (next: number) => void;
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly clearLatestMemory: () => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  /** True when a running Coding task keeps what it already received from the memory. */
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
 }
 
 function acknowledgedGroundedRefreshChat(
@@ -2556,39 +2413,7 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-// GEN-PERF-CHAT-011 — an abort-aware sleep: resolves after `ms`, or rejects immediately if the
-// signal aborts (or is already aborted), so a parked poll loop stops at the sleep edge instead of
-// burning the full delay before its next abort check.
-class PollAbortError extends Error {
-  public constructor() {
-    super("run-summary poll aborted");
-    this.name = "PollAbortError";
-  }
-}
-
-function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  if (signal?.aborted === true) return Promise.reject(new PollAbortError());
-  return new Promise<void>((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      globalThis.clearTimeout(timer);
-      reject(new PollAbortError());
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-function runSummarySyncDelayMs(attempt: number): number {
-  return Math.min(
-    RUN_SUMMARY_SYNC_INTERVAL_MS * 2 ** Math.min(attempt, 4),
-    RUN_SUMMARY_SYNC_MAX_INTERVAL_MS,
-  );
-}
-
-interface RunSummarySyncResult {
+export interface RunSummarySyncResult {
   readonly chatId: string;
   readonly messageId: string;
   readonly message: ChatMessage;
@@ -2607,20 +2432,32 @@ function runSummarySharedSyncKey(chat: Chat, projectPath: string, message: ChatM
   return `${chat.id}:${projectPath}:${message.id}:${message.runId ?? ""}`;
 }
 
-// GEN-PERF-CHAT-011 — outcome of a single poll attempt: a terminal summary was found, the run is
-// still in flight (keep polling), or the fetch failed in a way that should stop the poll
-// outright. Splitting this out of pollRunSummaryPatch keeps each fetch/fallback path
-// independently readable (Sonar S3776).
-type RunSummaryAttemptResult =
-  | { readonly kind: "summary"; readonly summary: TerminalRunSummary }
-  | { readonly kind: "retry" }
-  | { readonly kind: "abort" };
+/**
+ * Polls a run until its summary settles and patches it onto the message. The poll and its
+ * formatters load with the first run that needs one, so their code stays out of the first-load
+ * shell (Issue #1207 initial-page budget).
+ */
+async function pollRunSummaryPatch(
+  chat: Chat,
+  projectPath: string,
+  message: ChatMessage,
+  signal?: AbortSignal,
+): Promise<RunSummarySyncResult | undefined> {
+  if (message.runId === undefined) return undefined;
+  const poll = await loadRunSummaryPoll();
+  if (poll === undefined) return undefined;
+  return poll.pollRunSummaryPatch(
+    chat,
+    projectPath,
+    message,
+    runSummaryFallbackKind(message),
+    signal,
+  );
+}
 
-type RunSummaryFormatters = typeof import("@/lib/run-summary");
-
-async function loadRunSummaryFormatters(): Promise<RunSummaryFormatters | undefined> {
+async function loadRunSummaryPoll(): Promise<typeof import("./run-summary-poll") | undefined> {
   try {
-    return await import("@/lib/run-summary");
+    return await import("./run-summary-poll");
   } catch (error) {
     reportClientDiagnostic("Run summary formatting could not load.", {
       correlationId: correlationIdOf(error),
@@ -2629,91 +2466,6 @@ async function loadRunSummaryFormatters(): Promise<RunSummaryFormatters | undefi
     });
     return undefined;
   }
-}
-
-async function runSummaryFromManifestFallback(
-  runId: string,
-  fallbackKind: RunSummaryFallbackKind,
-  formatters: RunSummaryFormatters,
-): Promise<RunSummaryAttemptResult> {
-  try {
-    const response = await fetchEvidenceManifest(runId);
-    const manifestSummary = formatters.formatRunSummaryFromManifest(
-      response.manifest,
-      fallbackKind,
-    );
-    const workflowStatus =
-      manifestSummary.workflowStatus === "failed" || manifestSummary.workflowStatus === "cancelled"
-        ? manifestSummary.workflowStatus
-        : "completed";
-    return {
-      kind: "summary",
-      summary: { workflowStatus, shortResult: manifestSummary.shortResult },
-    };
-  } catch {
-    // Evidence may not exist yet while the worker is still settling; keep polling.
-    return { kind: "retry" };
-  }
-}
-
-async function attemptRunSummaryFetch(
-  runId: string,
-  fallbackKind: RunSummaryFallbackKind,
-  formatters: RunSummaryFormatters,
-): Promise<RunSummaryAttemptResult> {
-  try {
-    const response = await fetchRunReport(runId);
-    const outcome = formatters.classifyRunReport(response.report, fallbackKind);
-    return outcome.kind === "terminal"
-      ? { kind: "summary", summary: outcome.summary }
-      : { kind: "retry" };
-  } catch (error_) {
-    if (!(error_ instanceof ApiError) || error_.status !== 404) return { kind: "abort" };
-    return runSummaryFromManifestFallback(runId, fallbackKind, formatters);
-  }
-}
-
-async function pollRunSummaryPatch(
-  chat: Chat,
-  projectPath: string,
-  message: ChatMessage,
-  signal?: AbortSignal,
-): Promise<RunSummarySyncResult | undefined> {
-  const runId = message.runId;
-  if (runId === undefined) return undefined;
-  const formatters = await loadRunSummaryFormatters();
-  if (formatters === undefined) return undefined;
-  const fallbackKind = runSummaryFallbackKind(message);
-
-  for (let attempt = 0; attempt < RUN_SUMMARY_SYNC_MAX_ATTEMPTS; attempt += 1) {
-    // GEN-PERF-CHAT-011 — abort at the fetch edge: once the owning hook unmounts, stop issuing
-    // network requests instead of running out the remaining attempts.
-    if (signal?.aborted === true) return undefined;
-
-    const attemptResult = await attemptRunSummaryFetch(runId, fallbackKind, formatters);
-    if (attemptResult.kind === "abort") return undefined;
-
-    if (attemptResult.kind === "summary") {
-      const patched = await patchChatMessage(
-        message.id,
-        chat.id,
-        projectPath,
-        attemptResult.summary,
-      );
-      return { chatId: chat.id, messageId: message.id, message: patched.message };
-    }
-
-    if (attempt < RUN_SUMMARY_SYNC_MAX_ATTEMPTS - 1) {
-      try {
-        await abortableSleep(runSummarySyncDelayMs(attempt), signal);
-      } catch {
-        // GEN-PERF-CHAT-011 — aborted mid-wait: park the loop instead of spinning to max attempts.
-        return undefined;
-      }
-    }
-  }
-
-  return undefined;
 }
 
 function releaseRunSummarySubscriber(entry: SharedRunSummarySync, signal: AbortSignal): void {
@@ -3417,8 +3169,8 @@ async function canonicalReconciliationPayload(input: {
     )
   ) {
     try {
-      await abortableSleep(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, input.signal);
-      if (!input.current()) return payload;
+      const waited = await sleepUnlessAborted(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, input.signal);
+      if (!waited || !input.current()) return payload;
       payload = await read();
     } catch (error) {
       if (!input.signal.aborted && input.current())
@@ -3798,6 +3550,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const [streamingAssistantMessage, setStreamingAssistantMessage] = useState<
     ChatMessage | undefined
   >();
+  const [modelServiceRetrying, setModelServiceRetrying] = useState(false);
+  const [modelProgress, setModelProgress] = useState<ChatModelProgressView | undefined>(undefined);
   const draftRevisionRef = useRef(0);
   const onDraftReplaced = useCallback((): void => {
     draftRevisionRef.current += 1;
@@ -4159,19 +3913,23 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [memoryBudgetTokens, memoryEnabled, memoryMode],
   );
 
-  const forgetMemoryAction = useCallback(async (memoryId: string): Promise<void> => {
-    await forgetMemory(memoryId as MemoryId);
-    setLatestMemory((previous) =>
-      previous === undefined
-        ? previous
-        : {
-            ...previous,
-            actions: previous.actions.filter(
-              (action) => !(action.kind === "forget" && action.memoryId === memoryId),
-            ),
-          },
-    );
-  }, []);
+  const forgetMemoryAction = useCallback(
+    async (memoryId: string): Promise<LiveCodingSessionMemoryHold | undefined> => {
+      const forgotten = await forgetMemory(memoryId as MemoryId);
+      setLatestMemory((previous) =>
+        previous === undefined
+          ? previous
+          : {
+              ...previous,
+              actions: previous.actions.filter(
+                (action) => !(action.kind === "forget" && action.memoryId === memoryId),
+              ),
+            },
+      );
+      return forgotten.liveCodingSessionKeeps;
+    },
+    [],
+  );
 
   // Single update site so the ref + state never drift. The ref is the source
   // for concurrent-call gating; the state is the source for renders.
@@ -4179,6 +3937,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const wasInFlight = isInFlight(sendStatusRef.current);
     sendStatusRef.current = next;
     setSendStatus(next);
+    // A retry notice belongs to the request that saw it; no later request inherits it.
+    if (!isInFlight(next)) {
+      setModelServiceRetrying(false);
+      setModelProgress(undefined);
+    }
     if (!wasInFlight || isInFlight(next)) return;
     for (const release of sendSlotWaitersRef.current) release();
     sendSlotWaitersRef.current.clear();
@@ -4901,6 +4664,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       context: StreamFailureContext,
     ): import("@/lib/api").StreamHandlers => {
       let statusFlippedToStreaming = false;
+      setModelServiceRetrying(false);
+      setModelProgress(undefined);
       // GEN-PERF-CHAT-007 — coalesce streamed token deltas. Each onToken appends to a buffer and
       // schedules (at most) one requestAnimationFrame; the frame applies the whole accumulated
       // buffer in ONE setStreamingAssistantMessage. This collapses a burst of N tokens landing in
@@ -4931,6 +4696,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         onStarted: (correlationId): void => {
           context.kind = "sse-error";
           context.correlationId = correlationId;
+        },
+        onConnectionWaiting: (waiting): void => {
+          updateOwnedSendStatus(signal, waiting ? "waiting-for-connection" : "contacting");
+        },
+        onModelStatus: (modelStatus): void => {
+          if (isSupersededOrAborted(chatId, signal)) return;
+          setModelServiceRetrying(modelStatus === "retrying");
+        },
+        onModelProgress: (progress): void => {
+          if (isSupersededOrAborted(chatId, signal)) return;
+          setModelProgress(progress);
         },
         onWriteApproval: (event): void => {
           if (isSupersededOrAborted(chatId, signal) || event.approval.chatId !== chatId) return;
@@ -5122,7 +4898,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       request: Pick<SendAttemptRequest, "chat" | "clientTurnId" | "signal" | "optimisticId">,
     ): (() => void) => {
       const clientTurnId = request.clientTurnId;
-      return watchChatToolConsent(
+      const stopModelStatusWatch = watchBufferedModelStatusLazily(request.signal, (retrying) => {
+        if (!isSupersededOrAborted(request.chat.id, request.signal))
+          setModelServiceRetrying(retrying);
+      });
+      const stopConsentWatch = watchChatToolConsent(
         request.chat,
         request.chat.projectPath,
         clientTurnId === undefined
@@ -5145,6 +4925,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           );
         },
       );
+      return (): void => {
+        stopModelStatusWatch();
+        stopConsentWatch();
+      };
     },
     [updateOwnedSendStatus],
   );
@@ -5975,7 +5759,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         abort: abortItem,
       };
       try {
-        const delivery = await deliverCanonicalVoiceQueueItem(item, {
+        const delivery = await deliverCanonicalVoiceQueueItemLazily(item, {
           signal: itemController.signal,
           send: sender,
           waitForSendSlot: () =>
@@ -6306,6 +6090,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
+      const stopModelStatusWatch = watchBufferedModelStatusLazily(controller.signal, (retrying) => {
+        if (latestSendSignalRef.current === controller.signal) setModelServiceRetrying(retrying);
+      });
       try {
         updateOwnedSendStatus(controller.signal, "contacting");
         const result = await regenerateDesktopChat(
@@ -6350,6 +6137,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (latestSendSignalRef.current === controller.signal) setError(errorMessage(error_));
         updateOwnedSendStatus(controller.signal, "failed");
       } finally {
+        stopModelStatusWatch();
         if (sendControllerRef.current === controller) {
           sendControllerRef.current = null;
           sendControllerOwnerRef.current = null;
@@ -6411,6 +6199,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       chats: state.chats,
       messages: state.messages,
       streamingAssistantMessage,
+      modelServiceRetrying: modelServiceRetrying && sendStatus === "contacting",
+      modelProgress: isInFlight(sendStatus) ? modelProgress : undefined,
       models: state.models,
       configuredModelsAvailable: state.configuredModelsAvailable,
       configuredModelIds: state.configuredModelIds,
@@ -6471,6 +6261,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       state.chats,
       state.messages,
       streamingAssistantMessage,
+      modelServiceRetrying,
+      modelProgress,
       state.models,
       state.configuredModelsAvailable,
       state.configuredModelIds,

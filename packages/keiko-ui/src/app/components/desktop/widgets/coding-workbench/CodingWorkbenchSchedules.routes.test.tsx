@@ -4,6 +4,7 @@ import type {
   CodingWorkbenchSchedule,
   CodingWorkbenchScheduleAction,
 } from "@oscharko-dev/keiko-contracts";
+import { formatDate } from "@/lib/format";
 import { bffFetchJson } from "@/lib/http";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { CODING_SCHEDULES_ROOT as ROOT } from "@/lib/coding-schedules-api";
@@ -80,7 +81,7 @@ describe("CodingWorkbenchSchedules against the server's schedule routes", () => 
 
     const row = (await screen.findAllByRole("listitem"))[0];
     if (row === undefined) throw new Error("the automation is not listed");
-    expect(row).toHaveTextContent(`Check the build again · next ${new Date(DUE).toLocaleString()}`);
+    expect(row).toHaveTextContent(`Check the build again · next ${formatDate(DUE, "en")}`);
     expect(server.requests[0]).toEqual({
       path: `${ROOT}?taskId=task-7`,
       method: "GET",

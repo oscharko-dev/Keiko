@@ -4,6 +4,7 @@ import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { ApiError } from "@/lib/api";
+import { notifyProjectRemoved } from "../../hooks/useChatSession";
 
 import {
   branchOptions,
@@ -569,6 +570,20 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     expect(interactions()).toEqual([
       { interaction: "repository-reconnected", outcome: "superseded" },
     ]);
+  });
+
+  it("keeps a removed registration out of the selection when a reconnect answer arrives late", async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    reconnectRepository.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const onSelect = vi.fn();
+    const { result } = renderHook(() => useRepositoryReconnect([drifted], vi.fn(), onSelect));
+    act(() => result.current.choose(drifted.path));
+    expect(reconnectRepository).toHaveBeenCalledExactlyOnceWith(drifted.path);
+    act(() => notifyProjectRemoved(drifted.path));
+    expect(result.current.reconnecting).toBe(false);
+    await act(async () => finish({ project: project(drifted.path) }));
+    expect(result.current.reconnecting).toBe(false);
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("remembers whether the failed attempt came from the picker or from the button", async () => {

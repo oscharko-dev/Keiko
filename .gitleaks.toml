@@ -347,9 +347,19 @@ regexTarget = "line"
 regexes = ['''^\n?const T[O]KEN = "vault-custodied-s[e]cret-[0-9a-f]{16}";[ \t]*$''']
 
 [[allowlists]]
-description = "PR #4696 / issue #4652: the manifest of the generated help screenshots records the SHA-256 of every source file a screenshot was captured from. Where a file name contains a word such as token, key or auth, the generic-api-key rule mistakes the public source digest for a credential. Matches only a complete line that maps a repository source path to one 64-hex digest, in this one generated file; `check:help-screenshots` recomputes every digest, so no other value can stay there. No commit scope: the file is regenerated with every change to a guided window, and the squash merge must pass too."
+description = "PR #4696 / issues #4652 and #4709: the manifest of the generated help screenshots recorded the SHA-256 of every source file a screenshot was captured from. Where a file name contains a word such as token, key or auth, the generic-api-key rule mistakes the public source digest for a credential. The file is deleted (#4709); only the listed commits of this pull request still add it. Matches only a complete line that maps a repository source path to one 64-hex digest, in that one file and those commits."
 condition = "AND"
 paths = ['''^packages/keiko-ui/public/help/manifest\.json$''']
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?[ \t]*"(?:design-system|packages|scripts|tests)/[\w@./\[\]-]+\.(?:css|json|mjs|ts|tsx)": "[0-9a-f]{64}",?[ \t]*$''']
+commits = ["b415efd4eabb19ccdf8bab76b4209f3109f25cb6", "f82dd39e1ac3116e87a340e391007dda92cb12ad", "328577ed63a3f655debba2b1878f34a8c6e2ea5c", "ed064b61c29d6bafb0093c1ce622022ec77844df", "ed13e8015127719914e2f97d6b2d40c2ff281989"]
+
+[[allowlists]]
+description = "PR #4681 (integrating #4689): the buffered Chat model-status tests named their per-request status keys with fixed UUIDs in this immutable checkpoint. A status key is a random request identifier the browser polls, not a credential; the generic-api-key rule matches the key name and the UUID's entropy. Later commits draw the keys from randomUUID() at runtime. Only UUID-shaped status-key lines at these two test paths in this one commit are exempt; the pattern names the shape, never a value."
+condition = "AND"
+commits = ["ca1b9022acc2cf6316d614dc65735964d653a2c1"]
+paths = ['''^packages/keiko-server/src/(desktop-chat-handlers|grounded-synthesis-retry-ceiling\.public-handler)\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*const (statusKey|ownKey|otherKey) = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";[ \t]*$''']

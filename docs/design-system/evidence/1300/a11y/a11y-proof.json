@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "904770800285cb6059af4a276e885e04ebba3f480bb9e5f9c6fac6390d2edce4"
+      "sha256": "ac4aa7518a33a3e6d50227d317b6ee08b49aea27a2b338c90c1dbfa1974679ce"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -65,11 +65,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "02acfde52a9b67e9c3abb2fb90e28368b26828ba57c0f4bf9028aa60538cac0e"
+      "sha256": "21aef2a0e0a6fe1f76a35da9a1f6a797d3a68e11b3fab084c844b8eb26ab8d1e"
     },
     {
       "path": "package.json",
-      "sha256": "b65d27a5c9dd3be23b3a323f38a9457c22088fe0dad4cfe3faf7d0091acf9e2d"
+      "sha256": "2d5e740889390675ad46b611aa7f07c2248c793021d1f114b675ce6aad6eb0a0"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "620a1576c58c24bc21673512969c56a215ad6d6c5c7564077787000cb278c126"
+      "sha256": "c84ccd34629dc5856ee36d2d7670c86b0b7815e530134bf80bb0d2c91f88f50f"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
@@ -128,10 +128,10 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "e5dac60925e2bdadf9d1e2f5eee15971fbd144b4a55c9ae331ebb487157c4c47",
+  "postCssSha256": "e7da2de809f0085694168b3d198eab4978d3ce9d276390af3e0dd40fe08c0bf1",
   "run": {
-    "generatedAt": "2026-12-13T16:56:50.588Z",
-    "repoHeadSha": "0d0410a8c8ed5dfd90d21914536fed4f6311862c"
+    "generatedAt": "2026-12-16T13:08:09.600Z",
+    "repoHeadSha": "88758bd8425ded1fd09803f41136e7fabb14059e"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

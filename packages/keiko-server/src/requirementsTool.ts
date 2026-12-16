@@ -50,8 +50,8 @@ import {
   type ChangesBaselineSource,
   type ChangesCounts,
 } from "./requirement-changes.js";
+import { knowledgeReaderScopes } from "./knowledge-document-source.js";
 import {
-  chatKnowledgeScopes,
   collectForTurn,
   contentRedact,
   decodeCursor,
@@ -65,6 +65,7 @@ import {
   type LocatedRequirementUnit,
   type RequirementCollection,
   type RequirementFilter,
+  type RequirementScopeQuery,
 } from "./requirement-inventory.js";
 import {
   logRequirementRead,
@@ -638,6 +639,11 @@ function serve(
 
 export interface RequirementsToolContext extends ManagedMcpInvocationContext {
   readonly chatId: string;
+  /**
+   * A Coding run's own Knowledge Pod selection; when present it replaces the Chat's connected
+   * Knowledge Pods as the read scope (a Coding run has no Chat).
+   */
+  readonly knowledgeScopes?: readonly RequirementScopeQuery[];
   readonly userMessageId?: string | undefined;
   /** Server-private turn meter; semantic review cannot make an unbudgeted model call. */
   readonly meterModel?: (model: ModelPort) => ModelPort;
@@ -700,7 +706,7 @@ function execute(
   reports: JiraReportStore | undefined,
 ): ManagedMcpToolResult {
   const parsed = parseArguments(args);
-  const scopes = chatKnowledgeScopes(deps.store.findChatById(context.chatId));
+  const scopes = knowledgeReaderScopes(deps, context);
   if (scopes.length === 0) {
     const served = failure("no-knowledge-pod");
     log(context, parsed, served);
@@ -793,7 +799,7 @@ export function chatReportRequirementIds(
   deps: UiHandlerDeps,
   context: RequirementsToolContext,
 ): JiraReportRequirementIds {
-  const scopes = chatKnowledgeScopes(deps.store.findChatById(context.chatId));
+  const scopes = knowledgeReaderScopes(deps, context);
   if (scopes.length === 0) return { ok: false, message: NO_POD_FOR_REPORT };
   let session: ReturnType<typeof openKnowledgeStoreForDeps> | undefined;
   try {

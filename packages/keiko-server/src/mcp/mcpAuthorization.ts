@@ -20,6 +20,7 @@ import {
 } from "./mcpOAuthCredentialStore.js";
 import type { McpSettingsStore } from "./mcpSettingsStore.js";
 import { recordMcpAuthorization } from "./mcpAuthorizationActivity.js";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { emitServerDiagnostic, contentFreeErrorClass } from "../diagnostics-log.js";
 
 interface Options extends McpOAuthCredentialStoreInput {
@@ -140,6 +141,7 @@ function oauthFetch(
   server: McpServerDefinition,
   signal: AbortSignal,
   current: () => boolean,
+  correlationId: () => string,
 ): typeof fetch {
   return async (input, init): Promise<Response> => {
     requireCurrent(signal, current);
@@ -155,6 +157,8 @@ function oauthFetch(
       redirect: "manual",
       timeoutMs: 10_000,
       maxResponseBytes: 65536,
+      log: options.log,
+      logContext: { correlationId: correlationId() },
       signal: AbortSignal.any([signal, request.signal]),
       egress: {
         ...options.egress(),
@@ -206,6 +210,8 @@ function authorizationCode(query: URLSearchParams): string | undefined {
 class AuthorizationOwner implements McpAuthorization {
   readonly #attempts = new Map<string, Attempt>();
   readonly #clients = new Map<string, { signal: AbortSignal; client: McpOAuthClient }>();
+  /** The operation that started each client's token refresh; callers that join it share it. */
+  readonly #refreshers = new WeakMap<McpOAuthClient, string>();
   readonly #lifetime = new AbortController();
   readonly #starting = new Set<string>();
   constructor(private readonly options: Options) {}
@@ -252,23 +258,31 @@ class AuthorizationOwner implements McpAuthorization {
     current: () => boolean,
   ): McpOAuthClient {
     remote(server);
-    return createMcpOAuthClient({
+    const client = createMcpOAuthClient({
       url: server.transport.url,
       oauth: server.transport.oauth,
       persistence: persistence(this.options, server),
       beforeEffect: current,
-      fetch: oauthFetch(this.options, server, signal, current),
+      // One client serves every later refresh, so its requests name the operation that started one.
+      fetch: oauthFetch(
+        this.options,
+        server,
+        signal,
+        current,
+        () => this.#refreshers.get(client) ?? UNKNOWN_CORRELATION_ID,
+      ),
     });
+    return client;
   }
   private credentialView(
     server: McpServerDefinition,
-    correlationId = "mcp-authorization",
+    correlationId = UNKNOWN_CORRELATION_ID,
   ): McpOAuthClient {
     return server.enabled
       ? this.client(server, correlationId)
       : this.restoredClient(server, this.#lifetime.signal, () => false);
   }
-  authorized(server: McpServerDefinition, correlationId = "mcp-authorization"): boolean {
+  authorized(server: McpServerDefinition, correlationId = UNKNOWN_CORRELATION_ID): boolean {
     try {
       return this.credentialView(server, correlationId).authorized();
     } catch {
@@ -289,7 +303,7 @@ class AuthorizationOwner implements McpAuthorization {
     const client = this.client(server, correlationId);
     const evidenceId = `con_${randomBytes(24).toString("hex")}`;
     try {
-      const token = await client.token();
+      const token = await client.token(() => this.#refreshers.set(client, correlationId));
       recordMcpAuthorization(this.options.log, correlationId, evidenceId, "credential-ready");
       return token;
     } catch (error) {
@@ -438,7 +452,7 @@ class AuthorizationOwner implements McpAuthorization {
       oauth: server.transport.oauth,
       persistence: staged,
       beforeEffect: admitted,
-      fetch: oauthFetch(this.options, server, signal, admitted),
+      fetch: oauthFetch(this.options, server, signal, admitted, () => correlationId),
     });
     const attempt: Attempt = {
       correlationId,

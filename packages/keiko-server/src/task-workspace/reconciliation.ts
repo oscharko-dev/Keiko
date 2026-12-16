@@ -34,6 +34,7 @@ import type {
   WorkspaceReconciliationFacts,
   WorkspaceReconciliationOutcome,
   WorkspaceReconciliationReport,
+  WorkspaceReconciliationStatus,
 } from "@oscharko-dev/keiko-contracts";
 import {
   TASK_WORKSPACE_SCHEMA_VERSION,
@@ -50,6 +51,7 @@ import { lockIsLive, resolveLockTtl } from "./locks.js";
 import { workspaceKey } from "./mutex.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import {
+  logWorkspaceLifecycle,
   logWorkspaceLifecycleFailure,
   recordWorkspaceLifecycle,
   runWithWorkspaceLifecycleFailureLogging,
@@ -59,6 +61,7 @@ import { buildWorkspaceEvent, WORKSPACE_LIFECYCLE_EVIDENCE_KIND } from "./eviden
 import type {
   WorkspaceReconciliationService,
   WorkspaceReconciliationServiceDeps,
+  WorkspaceWriteAdmission,
 } from "./types.js";
 
 interface ReconcileCtx {
@@ -72,6 +75,11 @@ interface ReconcileCtx {
   // Present only when a detached operation was spawned by another operation, such as startup
   // reconciliation spawned by server bootstrap. It never leaks onto request-driven reconciliations.
   readonly parentCorrelationId?: string | undefined;
+  // The server's write guard (parallel Workbenches, 2026-12-12), when the pass runs on request.
+  readonly admit?: WorkspaceWriteAdmission | undefined;
+  // The rows of THIS live pass a running Coding run holds: left as the run admitted them and
+  // reported `run-owned`, never carried forward as unverifiable.
+  readonly runOwned?: Set<string>;
 }
 
 // The result of reconciling a single instance: the freshly persisted record plus the pure outcome.
@@ -461,6 +469,9 @@ export async function reconcileSingleInstance(
   nowMs: number,
   actor?: string,
   correlationId?: string,
+  // The caller's write guard: runs after the last await, right before the reconciled row is stored,
+  // and refuses by throwing, so a refused caller leaves the row exactly as it was.
+  admitWrite?: () => void,
 ): Promise<ReconcileInstanceResult> {
   assertManagedWorkspaceInstance(instance);
   const ctx: ReconcileCtx = {
@@ -474,6 +485,7 @@ export async function reconcileSingleInstance(
     ctx.correlationId,
   );
   const gathered = await gatherFacts(ctx, adapter, worktrees, instance, nowMs, actor);
+  admitWrite?.();
   return reconcileWithContext(ctx, gathered, instance, nowMs, correlationId);
 }
 
@@ -527,8 +539,12 @@ async function consultRepository(
   }
 }
 
-function entryFromInstance(instance: WorkspaceInstance): WorkspaceReconciliationEntry {
+function entryFromInstance(
+  instance: WorkspaceInstance,
+  runOwned = false,
+): WorkspaceReconciliationEntry {
   return deriveReconciliationEntry({
+    ...(runOwned ? { runOwned } : {}),
     workspaceId: instance.workspaceId,
     taskId: instance.taskId,
     lifecycleState: instance.lifecycleState,
@@ -573,7 +589,9 @@ function buildReport(
   nowMs: number,
   clearDangling: boolean,
 ): WorkspaceReconciliationReport {
-  const entries = instances.map(entryFromInstance);
+  const entries = instances.map((instance) =>
+    entryFromInstance(instance, ctx.runOwned?.has(instance.workspaceId) === true),
+  );
   const pointer = ctx.deps.activePointerStore.get();
   const restoration = resolveActiveRestoration(
     pointer?.workspaceId,
@@ -606,10 +624,11 @@ function instancesFor(
 // worktree list is NOT fetched here — see the per-instance comment below for why it moved inside the
 // lock.
 async function reconcileImpl(
-  ctx: ReconcileCtx,
+  operationCtx: ReconcileCtx,
   repositoryRoot: string | undefined,
   correlationId: string | undefined,
 ): Promise<WorkspaceReconciliationReport> {
+  const ctx = { ...operationCtx, runOwned: new Set<string>() };
   const instances = instancesFor(ctx.deps, repositoryRoot);
   const byRepo = new Map<string, WorkspaceInstance[]>();
   for (const instance of instances) {
@@ -626,7 +645,14 @@ async function reconcileImpl(
       reconciled.push(...group.map(carriedForward));
       continue;
     }
-    reconciled.push(...(await reconcileRepositoryGroup(ctx, adapter, group, correlationId)));
+    reconciled.push(
+      ...(await /* NOSONAR typescript:S9382 -- one repository at a time bounds the git spawns. */ reconcileRepositoryGroup(
+        ctx,
+        adapter,
+        group,
+        correlationId,
+      )),
+    );
   }
   return buildReport(ctx, reconciled, ctx.deps.now(), true);
 }
@@ -701,13 +727,14 @@ async function reconcileRepositoryGroup(
     // its whole operation and re-enters reconcileSingleInstance inside it (locking there would
     // self-deadlock), and that path already fetches its worktree list fresh immediately before use with
     // no intervening await, so it has no equivalent staleness gap to close.
-    const result = await reconcileOneOrCarryForward(
-      ctx,
-      adapter,
-      reachability,
-      instance,
-      correlationId,
-    );
+    const result =
+      await /* NOSONAR typescript:S9382 -- rows run in order: the reachability latch reads the previous row. */ reconcileOneOrCarryForward(
+        ctx,
+        adapter,
+        reachability,
+        instance,
+        correlationId,
+      );
     if (result !== undefined) reconciled.push(result);
   }
   return reconciled;
@@ -811,10 +838,74 @@ async function reconcileOneOrCarryForward(
           // honestly: the carried entry reports health `unknown` — this pass could not verify the
           // row — without persisting a drift that was not observed (#3376 review).
           if (gathered === undefined) return carriedForward(fresh);
+          // A row a Workbench's run uses is not rewritten under it: it stays as the run admitted it
+          // and the report says the run holds it. Busy is a state, not an unverifiable row.
+          if (!writeAdmitted(ctx, fresh, nowMs)) return runHeldRow(ctx, fresh, gathered);
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
       ),
   );
+}
+
+// What a live run's own work can do to its worktree: move HEAD, leave uncommitted changes, hold a
+// lock. A row a live run holds that the live facts classify only this way is `run-owned`.
+const RUN_OWNED_LIVE_STATUSES: ReadonlySet<WorkspaceReconciliationStatus> = new Set([
+  "healthy",
+  "drifted",
+  "locked",
+]);
+
+/**
+ * The report row of a workspace a live run holds: nothing is written under the run. A live
+ * verdict a run's work cannot explain (the worktree gone, an escaped path, a broken pointer) is
+ * reported as observed, so `run-owned` never hides a broken binding; anything else is the run's
+ * state and the row stands as the run admitted it.
+ */
+function runHeldRow(
+  ctx: ReconcileCtx,
+  fresh: WorkspaceInstance,
+  gathered: FactsAndHead,
+): WorkspaceInstance {
+  const live = classifyWorkspaceReconciliation(gathered.facts);
+  if (RUN_OWNED_LIVE_STATUSES.has(live.status)) {
+    ctx.runOwned?.add(fresh.workspaceId);
+    return fresh;
+  }
+  return {
+    ...fresh,
+    health: reconciliationHealth(live.status),
+    driftMarkers: live.driftMarkers,
+    recoveryHints: live.recoveryHints,
+  };
+}
+
+/**
+ * Whether the server's write guard admits storing this row's classification. The guard runs after
+ * the fact gathering's last await, in the same synchronous turn as the write. A refusal (a
+ * Workbench's run uses the workspace) is a fact about this row, logged once, never a failed pass;
+ * any other error still fails the row.
+ */
+function writeAdmitted(ctx: ReconcileCtx, instance: WorkspaceInstance, nowMs: number): boolean {
+  if (ctx.admit === undefined) return true;
+  try {
+    ctx.admit({ kind: "workspace-transition", workspaceId: instance.workspaceId });
+    return true;
+  } catch (error) {
+    if (!(error instanceof TaskWorkspaceError) || error.code !== "RUN_ACTIVE") throw error;
+    logWorkspaceLifecycle(ctx.deps, {
+      operation: "reconcile",
+      outcome: "blocked",
+      workspaceId: instance.workspaceId,
+      taskId: instance.taskId,
+      correlationId: ctx.correlationId,
+      parentCorrelationId: ctx.parentCorrelationId,
+      attempt: 1,
+      durationMs: Math.max(0, ctx.deps.now() - nowMs),
+      worktreeCount: 1,
+      errorCode: error.code,
+    });
+    return false;
+  }
 }
 
 // The live facts of one row, or `undefined` once the failure to gather them is on the log: a
@@ -872,11 +963,13 @@ export function createWorkspaceReconciliationService(
   const ctxFor = (
     correlationId: string | undefined,
     parentCorrelationId?: string,
+    admit?: WorkspaceWriteAdmission,
   ): ReconcileCtx => ({
     deps,
     lockTtlMs,
     correlationId: correlationIdOrUnknown(correlationId),
     ...(parentCorrelationId === undefined ? {} : { parentCorrelationId }),
+    ...(admit === undefined ? {} : { admit }),
   });
   return {
     // Pure read over persisted rows — no child process, so no termination evidence to join.
@@ -886,7 +979,12 @@ export function createWorkspaceReconciliationService(
       repositoryRoot?: string,
       correlationId?: string,
       parentCorrelationId?: string,
+      admit?: WorkspaceWriteAdmission,
     ): Promise<WorkspaceReconciliationReport> =>
-      reconcileImpl(ctxFor(correlationId, parentCorrelationId), repositoryRoot, correlationId),
+      reconcileImpl(
+        ctxFor(correlationId, parentCorrelationId, admit),
+        repositoryRoot,
+        correlationId,
+      ),
   };
 }

@@ -33,7 +33,12 @@ import {
   type TurnIndexMoves,
   type TurnIndexRecord,
 } from "./opencodeTurnIndex.js";
-import { HumanWriteGateTimeoutError, NativeWriteGateTimeoutError } from "./nativeWriteGate.js";
+import {
+  beginNativeRunRevert,
+  nativePeerOwnsFiles,
+  HumanWriteGateTimeoutError,
+  NativeWriteGateTimeoutError,
+} from "./nativeWriteGate.js";
 import { keikoContinuationOrigin } from "./opencodeTurnOrigin.js";
 import {
   fileSignatureSync,
@@ -302,7 +307,10 @@ export interface OpenCodeRevertRunPort {
     action: CodingWorkbenchRuntimeRevertAction,
     correlationId?: string,
   ) => Promise<CodingRuntimeRevertResult>;
-  readonly revertState: (runId: string) => Promise<CodingRuntimeRevertState | undefined>;
+  readonly revertState: (
+    runId: string,
+    ended?: () => boolean,
+  ) => Promise<CodingRuntimeRevertState | undefined>;
   /**
    * Makes an undo the human left staged final (`session.revert.commit`) when the post-completion
    * undo window closes (#3904 AC3), so the session that is retained matches the workspace. The run
@@ -315,7 +323,7 @@ export interface OpenCodeRevertRunPort {
 export function createOpenCodeRevertRunPort(ports: OpenCodeRevertPorts): OpenCodeRevertRunPort {
   return {
     revertTurn: (runId, action, correlationId) => revertTurn(ports, runId, action, correlationId),
-    revertState: (runId) => revertState(ports, runId),
+    revertState: (runId, ended) => revertState(ports, runId, ended),
     commitStagedRevert: (runId) => commitStagedRevert(ports, runId),
   };
 }
@@ -367,6 +375,9 @@ async function revertTurn(
   const run = ports.readyRun(runId);
   if (run === undefined)
     return recordRevertRefusal(ports, runId, action, "run-unavailable", correlationId);
+  const finish = beginNativeRunRevert(run);
+  if (finish === undefined)
+    return recordRevertRefusal(ports, runId, action, "workspace-changed", correlationId);
   try {
     const outcome =
       action === "undo"
@@ -390,6 +401,8 @@ async function revertTurn(
     if (ports.readyRun(runId) !== run)
       return recordRevertRefusal(ports, runId, action, "run-unavailable", correlationId);
     return recordRevertRefusal(ports, runId, action, "revert-failed", correlationId, error);
+  } finally {
+    finish();
   }
 }
 
@@ -419,20 +432,34 @@ type RevertOutcome = AppliedRevert | RefusedRevert;
 // What the files show about an uncertain record: its write happened, did not, or cannot be told.
 type UncertainSettlement = "applied" | "not-applied" | "unknown";
 
+async function stagedUndoRefusal(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  correlationId: string,
+): Promise<RefusedRevert | undefined> {
+  // An uncertain record is settled from the files first; only a record that is gone lets the undo go on.
+  const held = run.revert?.uncertain;
+  if (held !== undefined && (await settleUncertainRevert(ports, run, correlationId)) === "unknown")
+    return {
+      ok: false,
+      reason: "outcome-uncertain",
+      uncertainReason: held.reason,
+    };
+  return run.revert === undefined ? undefined : { ok: false, reason: "already-staged" };
+}
+
 async function undoLastTurn(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
   correlationId: string,
 ): Promise<RevertOutcome> {
-  // An uncertain record is settled from the files first; only a record that is gone lets the undo go on.
-  const held = run.revert?.uncertain;
-  if (held !== undefined && (await settleUncertainRevert(ports, run, correlationId)) === "unknown")
-    return { ok: false, reason: "outcome-uncertain", uncertainReason: held.reason };
-  if (run.revert !== undefined) return { ok: false, reason: "already-staged" };
+  const staged = await stagedUndoRefusal(ports, run, correlationId);
+  if (staged !== undefined) return staged;
   // Every check precedes the interrupt: a request that cannot succeed never ends a working turn.
   const range = newestTurnRange(await run.client.messages(run.sessionId));
   const boundary = range?.from;
   const changed = await changedFiles(run, range);
+  if (nativePeerOwnsFiles(run, changed)) return { ok: false, reason: "workspace-changed" };
   // A turn that only staged or unstaged files changed no worktree file but is still undoable.
   if (changed.length === 0 && (await indexUntouched(ports, run)))
     return { ok: false, reason: "nothing-to-undo" };
@@ -490,6 +517,7 @@ async function stageTurnRevert(
   // native-write gate, with the proven contents read again right before the request and the files
   // read once more afterwards to settle the outcome.
   const guarded = await guardedNativeWrite({
+    owner: run,
     root: run.workspaceRoot,
     files: turn.files,
     before: turn.proven,
@@ -763,6 +791,7 @@ async function restoreUndo(
 ): Promise<RevertOutcome> {
   const staged = run.revert;
   if (staged === undefined) return { ok: false, reason: "nothing-staged" };
+  if (nativePeerOwnsFiles(run, staged.files)) return { ok: false, reason: "workspace-changed" };
   const fromUncertain = await restoreFromUncertain(ports, run, staged, correlationId);
   if (fromUncertain !== undefined) return fromUncertain;
   // `clear` writes the turn's files back over whatever is there now, so it only runs while the
@@ -827,6 +856,7 @@ async function clearOrRollBack(
   correlationId: string,
 ): Promise<{ readonly ok: true; readonly settlement: RevertSettlement } | RefusedRevert> {
   const guarded = await guardedNativeWrite({
+    owner: run,
     root: run.workspaceRoot,
     files: staged.files,
     before: staged.witness ?? new Map<string, string>(),
@@ -885,6 +915,7 @@ async function settleUncertainRevert(
   const staged = run.revert;
   const uncertain = staged?.uncertain;
   if (staged === undefined || uncertain === undefined) return "unknown";
+  if (nativePeerOwnsFiles(run, staged.files)) return "unknown";
   let now: readonly (string | undefined)[];
   try {
     now = await signatures(run.workspaceRoot, staged.files);
@@ -939,6 +970,7 @@ async function clearRuntimeStage(
   correlationId: string,
 ): Promise<boolean> {
   const guarded = await guardedNativeWrite({
+    owner: run,
     root: run.workspaceRoot,
     files: staged.files,
     before: staged.redo ?? new Map<string, string>(),
@@ -1105,6 +1137,7 @@ function heldRevertState(
 async function revertState(
   ports: OpenCodeRevertPorts,
   runId: string,
+  ended: () => boolean = (): boolean => false,
 ): Promise<CodingRuntimeRevertState | undefined> {
   const run = ports.readyRun(runId);
   if (run === undefined) return undefined;
@@ -1124,14 +1157,27 @@ async function revertState(
       ...(incomplete ? { indexIncomplete: true } : {}),
     };
   } catch (error) {
-    // A read the run's teardown overtook (a server stop disposes the runtime under it) ends like a
-    // read of a run that is gone: no counts and no failure, since nothing was reverted (#4119). So
-    // does a read the stop's interrupt of the still streaming session overtook, before the disposal
-    // (#3907).
-    if (ports.readyRun(runId) !== run || interruptOvertook(run, interrupts)) return undefined;
+    if (readOvertaken(ports, run, interrupts, ended)) return undefined;
     recordRevertRefusal(ports, runId, "state", "revert-failed", undefined, error);
     return undefined;
   }
+}
+
+/**
+ * Whether the run's end overtook a state read. A read the teardown overtook (a server stop disposes
+ * the runtime under it) ends like a read of a run that is gone: no counts and no failure, since
+ * nothing was reverted (#4119). So does a read the stop's interrupt of the still streaming session
+ * overtook, before the disposal (#3907). A person's Stop ends the process some 50 ms before the run
+ * counts as gone here, and each Stop left a false warning (Activity Log, 2026-12-12): `ended`
+ * already knows then.
+ */
+function readOvertaken(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  interrupts: number,
+  ended: () => boolean,
+): boolean {
+  return ended() || ports.readyRun(run.runId) !== run || interruptOvertook(run, interrupts);
 }
 
 /** Whether an interrupt was running, or began and ended, since the run's `interruptSeq` was `seen`. */

@@ -67,6 +67,10 @@ export interface GatewayPromptAssembly {
   readonly messages: import("./conversation-gateway.js").GatewayConversationMessage[];
   readonly compaction: ConversationCompactionOutcome["compaction"];
   readonly diagnostics: import("@oscharko-dev/keiko-contracts").ContextAssemblyDiagnostics;
+  /** The recalled memories the messages carry: the allocator may have left some out (#4698). */
+  readonly memoryEntries: readonly ConversationMemoryContextEntryWire[];
+  /** Whether the messages carry the turn's continuity context (the standing profile with it). */
+  readonly continuityIncluded: boolean;
 }
 
 interface PromptAssemblyInput {
@@ -488,6 +492,9 @@ function assembleGatewayPromptCandidate(
   return {
     messages,
     compaction: historyOutcome.compaction,
+    memoryEntries: input.memoryEntries,
+    continuityIncluded:
+      input.continuityContextText !== undefined && historyOutcome.messages[0]?.role === "system",
     ...(input.protectedSkill === undefined
       ? {}
       : { protectedSkill: markdownSkillPromptUsage(input.protectedSkill, input.profile) }),

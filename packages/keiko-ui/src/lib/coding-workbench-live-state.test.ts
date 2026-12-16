@@ -159,6 +159,37 @@ function startableStateWithSource(
 }
 
 describe("Coding Workbench live state", () => {
+  it("only overlays an exact queued Retry reason on its acknowledged predecessor", () => {
+    const predecessor = snapshot({
+      state: "recovery-required",
+      recoveryAcknowledged: true,
+      pendingPermission: undefined,
+    });
+    const initial = codingWorkbenchRuntimeReducer(readyState(), {
+      kind: "run-set",
+      snapshot: predecessor,
+    });
+    const pending = codingWorkbenchRuntimeReducer(initial, {
+      kind: "mutation-start",
+      mutation: "retry",
+      requestId: "retry-1",
+    });
+    const peer = snapshot({ runId: "run-peer", state: "running", pendingPermission: undefined });
+    const read = {
+      kind: "run-set",
+      admissionRequestId: "retry-1",
+      snapshot: { ...peer, startupMemoryWait: "in-flight-starts" },
+    } as const;
+    expect(
+      codingWorkbenchRuntimeReducer(pending, { ...read, admissionRequestId: "expired-retry" }),
+    ).toBe(pending);
+    const waiting = codingWorkbenchRuntimeReducer(pending, read);
+    expect(waiting.run.value).toEqual({ ...predecessor, startupMemoryWait: "in-flight-starts" });
+    expect(codingWorkbenchRuntimeReducer(waiting, { ...read, snapshot: peer }).run.value).toEqual(
+      predecessor,
+    );
+  });
+
   it("keeps Start disabled until workspace and a startable run snapshot are both ready", () => {
     expect(readyState(true).canStart).toBe(false);
     expect(readyState(false).canStart).toBe(false);
@@ -420,6 +451,19 @@ describe("Coding Workbench live state", () => {
       }),
     });
     expect(acknowledged.canRetry).toBe(true);
+    // #4698 review: a run whose start selection cannot be read offers no Retry.
+    const unreadable = codingWorkbenchRuntimeReducer(acknowledged, {
+      kind: "run-set",
+      snapshot: snapshot({
+        state: "recovery-required",
+        revision: 8,
+        failureCode: "recovery-required",
+        recoveryAcknowledged: true,
+        pendingPermission: undefined,
+        retryUnavailable: "start-selection-unreadable",
+      }),
+    });
+    expect(unreadable.canRetry).toBe(false);
     // #3390: the composer's single "Start coding run" action — not only the recovery panel's
     // separate Retry button — must become reachable once the server has recorded the
     // acknowledgement, or an operator who used the primary control after a restart sends no

@@ -275,6 +275,9 @@ describe("handleMemoryRetrieveContext", () => {
     expect(block.memories[0]?.confidence).toBe(0.9);
     expect(block.memories[0]?.status).toBe("accepted");
     expect(block.memories[0]?.capturedAt).toBeGreaterThan(0);
+    // The rendered version is the send boundaries' own and never reaches a browser (#4698 review).
+    expect(block.memories[0]).not.toHaveProperty("bodySha256");
+    expect(block.memories[0]).not.toHaveProperty("earlierValueVersions");
     expect(block.text.length).toBeGreaterThan(0);
     expect(body.included).toHaveLength(1);
   });
@@ -466,6 +469,30 @@ describe("handleMemoryRetrieveContext", () => {
     expect(window).toHaveLength(2);
     expect(port.listByScope(scope, { maxResults: 500, includeSuperseded: true })).toHaveLength(500);
     expect(port.getMemory?.(brandedMemoryId("history-0"))?.status).toBe("superseded");
+  });
+
+  // #4698 review: validity is judged before the bound, at the caller's clock; expired rows come
+  // only from their own window, so they never crowd a valid fact out of the live one.
+  it("reads valid and expired rows in separate windows at the caller's clock", () => {
+    const vault = makeVault();
+    const scope: MemoryRecord["scope"] = {
+      kind: "user",
+      userId: brandedMemoryUserId("local-operator"),
+    };
+    const base = insertAcceptedMemory(vault, { body: "The one live fact.", scope });
+    const end = base.validity.validFrom + 5_000;
+    const ended = { ...base.validity, validUntil: end };
+    vault.insertMemory({ ...base, id: brandedMemoryId("ended"), validity: ended });
+    const port = vaultAsQueryPort(vault);
+
+    const ids = (options: Parameters<typeof port.listByScope>[1]): readonly string[] =>
+      port.listByScope(scope, options).map((record) => record.id);
+    expect([...ids({ nowMs: end - 1 })].sort()).toEqual([base.id, "ended"].sort());
+    expect(ids({ nowMs: end })).toEqual([base.id]);
+    expect(ids({ nowMs: end, expiredOnly: true })).toEqual(["ended"]);
+    expect([...ids({ nowMs: end, includeExpired: true })].sort()).toEqual(
+      [base.id, "ended"].sort(),
+    );
   });
 
   // Every status recall can never supply stays out of the window, not only history (#4223, lab

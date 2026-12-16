@@ -18,7 +18,7 @@ import { createServer as createNetServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
-import { pairBrowserPage } from "./support/browser-pairing.js";
+import { pairBrowserPage, redeemLauncherPairingInPage } from "./support/browser-pairing.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
 
 // Issue #3405 (Epic #3403) - current browser qualification for the governed update UI. The test
@@ -855,7 +855,11 @@ async function seedStartupOnly(
       if (nextHighContrast) document.documentElement.dataset.hc = "more";
       else document.documentElement.removeAttribute("data-hc");
     },
-    await workspaceStorageArgs(page, { nextTheme: theme, nextHighContrast: highContrast }),
+    await workspaceStorageArgs(
+      page,
+      { nextTheme: theme, nextHighContrast: highContrast },
+      APP_ORIGIN,
+    ),
   );
 }
 
@@ -1209,6 +1213,15 @@ async function captureContext(
   };
 }
 
+// #4673: the fixture's workspace routes answer only a launcher-paired browser, so every context of
+// the main server carries the session the config's global setup paired.
+function pairedStorageState(): string {
+  const state = test.info().project.use.storageState;
+  if (typeof state !== "string")
+    throw new Error("The update UI suite needs a paired browser state.");
+  return state;
+}
+
 async function openModePage(
   browser: Browser,
   mode: ModeCaptureCase,
@@ -1216,6 +1229,7 @@ async function openModePage(
 ): Promise<{ readonly page: Page; readonly ledger: UpdateRouteLedger }> {
   const context = await browser.newContext({
     bypassCSP: true,
+    storageState: pairedStorageState(),
     viewport: mode.viewport ?? { width: 1440, height: 980 },
   });
   const page = await context.newPage();
@@ -1390,6 +1404,7 @@ async function startupCaptureRecord(page: Page): Promise<CaptureRecord> {
 async function recordStartupEvidence(browser: Browser, evidence: EvidenceState): Promise<void> {
   const context = await browser.newContext({
     bypassCSP: true,
+    storageState: pairedStorageState(),
     viewport: { width: 1280, height: 900 },
   });
   const page = await context.newPage();
@@ -1953,7 +1968,7 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
     expect(runOutageLifecycle(harness, "restart")).toContain("Starting Keiko UI");
     // A restart ends every browser session; `--no-open` withholds the launcher's handoff, so the
     // open page is paired again as that handoff would pair it, without a reload (#4673).
-    await pairBrowserPage(page, harness.launcherSecret, harness.origin);
+    await redeemLauncherPairingInPage(page, harness.launcherSecret, harness.origin);
     await expect
       .poll(() => updateStatus(page, harness.origin))
       .toMatchObject({

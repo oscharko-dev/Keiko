@@ -45,6 +45,7 @@ import {
   DEFAULT_STALE_CONFIDENCE_THRESHOLD,
   retrieveMemoryContext,
   type MemoryQueryPort,
+  type MemoryRetrievalRequest,
   type MemoryRetrievalResult,
   type RankingFusionMode,
 } from "@oscharko-dev/keiko-memory-retrieval";
@@ -61,6 +62,7 @@ import {
 } from "@oscharko-dev/keiko-memory-capture";
 
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import { statesOneFact } from "./memory-same-fact.js";
 import { emitServerDiagnostic } from "./diagnostics-log.js";
 import { configuredEmbeddingProviders } from "./local-knowledge-handlers.js";
 import {
@@ -228,9 +230,11 @@ function gatherCandidateMetadata(
   for (const scope of scopes) {
     throwIfAborted(signal);
     for (const record of vault.listMemoryMetadataByScope(scope, {
-      includeExpired: true,
-      // Only an accepted record is a candidate (see below); asking for it at the query keeps
-      // history from taking a place in the bounded read window.
+      // Only an accepted record valid at `nowMs` is a candidate (see below); asking for it at the
+      // query keeps history, expired and not-yet-valid rows from taking a place in the bounded
+      // read window.
+      includeExpired: false,
+      nowMs,
       status: ["accepted"],
       limit: DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
     })) {
@@ -657,4 +661,26 @@ export function retrieveMemoryWithZeroBudget(
 ): MemoryRetrievalResult {
   warnSemanticRetrievalDisabled(deps, "no-budget", 0);
   return retrieveMemoryContext({ scopes, nowMs, budgetTokens: 0 }, port);
+}
+
+/**
+ * The retrieval request fields every recall path takes from its signals, in one place (#4698): the
+ * semantic floor travels with the semantic scores it judges, and the diversity vectors with the one
+ * same-fact rule that decides a duplicate among them. Fields are passed only when present, so a vault
+ * with no embeddings or access history ranks byte-identically.
+ */
+export function retrievalRequestSignals(
+  signals: ConversationRetrievalSignals,
+): Partial<MemoryRetrievalRequest> {
+  return {
+    ...(signals.semanticById !== undefined ? { semanticById: signals.semanticById } : {}),
+    ...(signals.semanticMinScore !== undefined
+      ? { semanticMinScore: signals.semanticMinScore }
+      : {}),
+    ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
+    ...(signals.embeddingById.size > 0
+      ? { embeddingById: signals.embeddingById, sameFact: statesOneFact }
+      : {}),
+    ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
+  };
 }

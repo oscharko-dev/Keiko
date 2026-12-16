@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
 import { genericDescriptionArtifact } from "../app/components/desktop/widgets/coding-workbench/_workbenchDescriptionStatusTestSupport";
 import {
@@ -8,7 +9,6 @@ import {
   codingWorkbenchFailureStatus,
   codingWorkbenchRuntimeActionError,
   codingWorkbenchRuntimeApiError,
-  createCodingWorkbenchRuntimeEventSource,
   decideCodingWorkbenchRuntimeApproval,
   getCodingWorkbenchRuntimeReadiness,
   getCodingWorkbenchRuntimeDescriptionDraft,
@@ -69,6 +69,48 @@ describe("Coding Workbench runtime API", () => {
     vi.unstubAllGlobals();
     resetClientDiagnosticWriter();
   });
+
+  it.each(["start", "retry"] as const)(
+    "admits exactly one %s when readiness completes beyond the old browser deadline",
+    async (call) => {
+      vi.useFakeTimers();
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((delay): AbortSignal => {
+        const deadline = new AbortController();
+        setTimeout(
+          () => deadline.abort(new DOMException("Deadline expired", "TimeoutError")),
+          delay,
+        );
+        return deadline.signal;
+      });
+      try {
+        const admitted = vi.fn(() => jsonResponse(snapshot()));
+        const fetchMock = vi.fn(async (_path: string, init: RequestInit): Promise<Response> => {
+          await new Promise<void>((ready) => setTimeout(ready, 180_001));
+          init.signal?.throwIfAborted();
+          return admitted();
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const request = {
+          requestId: "slow-readiness",
+          requestedMode: "supervised-coding",
+          taskIntent: "verify readiness",
+          expectedWorkspace: { root: EXPECTED_ROOT },
+        } as const;
+        const response =
+          call === "start"
+            ? startCodingWorkbenchRuntime(request)
+            : retryCodingWorkbenchRuntime("previous-run", request);
+        const result = response.catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(180_001);
+        await expect(result).resolves.toMatchObject({ runId: "run-1" });
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(admitted).toHaveBeenCalledOnce();
+      } finally {
+        timeout.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("repairs a restarted app session and retries only a start rejected before its body was read", async () => {
     const reports: { message: string; meta: unknown }[] = [];
@@ -442,6 +484,45 @@ describe("Coding Workbench runtime API", () => {
     expect(projected.code).toBe("CODING_RUNTIME_MODEL_UNAVAILABLE");
     expect(projected.modelRefusalReason).toBe(kept);
     if (kept === undefined) expect(projected).not.toHaveProperty("modelRefusalReason");
+  });
+
+  it.each([
+    ["requestedMode", "requestedMode"],
+    ["mcpServers", undefined],
+    [42, undefined],
+  ] as const)("keeps only a known widened field %s from a refused Retry", async (sent, kept) => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse(
+        {
+          error: {
+            code: "CODING_RUNTIME_RETRY_SELECTION_WIDENED",
+            message: "Runtime request was rejected.",
+          },
+          widenedSelectionField: sent,
+        },
+        409,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    let failure: unknown;
+    try {
+      await retryCodingWorkbenchRuntime("previous-run", {
+        requestId: "retry-needs-narrower-mode",
+        taskIntent: "retry the task",
+        requestedMode: "autonomous-delivery",
+        expectedWorkspace: { root: EXPECTED_ROOT },
+      });
+    } catch (error) {
+      failure = error;
+    }
+    const projected = codingWorkbenchRuntimeApiError(failure);
+    expect(projected.code).toBe("CODING_RUNTIME_RETRY_SELECTION_WIDENED");
+    if (kept === undefined) {
+      expect(projected).not.toHaveProperty("widenedSelectionField");
+    } else {
+      expect(projected.widenedSelectionField).toBe(kept);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("reads only the server-owned readiness projection and rejects a forged effective mode", async () => {
@@ -846,28 +927,57 @@ describe("Coding Workbench runtime API endpoints", () => {
       expect.objectContaining({ code: "CODING_RUNTIME_STREAM_INVALID", status: 502 }),
     );
   });
+});
 
-  it("opens the run event stream same-origin and fails closed without EventSource", () => {
-    class FakeEventSource {
-      public readonly url: string;
-      public constructor(url: string) {
-        this.url = url;
-      }
-    }
-    vi.stubGlobal("EventSource", FakeEventSource);
-    const source = createCodingWorkbenchRuntimeEventSource("run-1");
-    expect(source).toBeInstanceOf(FakeEventSource);
-    expect((source as unknown as FakeEventSource).url).toBe(
-      "/api/coding-workbench/runtime/runs/run-1/events",
-    );
-    const resumed = createCodingWorkbenchRuntimeEventSource("run-1", "run-1:42");
-    expect((resumed as unknown as FakeEventSource).url).toBe(
-      "/api/coding-workbench/runtime/runs/run-1/events?cursor=run-1%3A42",
-    );
+describe("Coding Workbench slot on the calls that name no run (2026-12-12)", () => {
+  const slotOf = (init: RequestInit | undefined): string | null =>
+    new Headers(init?.headers).get(WORKBENCH_SLOT_HEADER);
 
-    vi.unstubAllGlobals();
-    expect(() => createCodingWorkbenchRuntimeEventSource("run-1")).toThrowError(
-      expect.objectContaining({ code: "CODING_RUNTIME_STREAM_UNAVAILABLE" }),
+  it("names a further Workbench on the start and its replay, never in the path", async () => {
+    const denied = jsonResponse(
+      {
+        error: {
+          code: "CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED",
+          message: "Runtime request was rejected.",
+        },
+        preBodySessionDenied: true,
+      },
+      403,
     );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(denied)
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse(snapshot()));
+    vi.stubGlobal("fetch", fetchMock);
+    const input = {
+      requestId: "start-in-slot-3",
+      taskIntent: "add a bounded test",
+      requestedMode: "supervised-coding",
+      expectedWorkspace: { root: EXPECTED_ROOT },
+    } as const;
+
+    await startCodingWorkbenchRuntime(input, undefined, 3);
+
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls.map(([path]) => path)).toEqual([
+      "/api/coding-workbench/runtime/runs",
+      "/api/coding-workbench/app-session/local-session",
+      "/api/coding-workbench/runtime/runs",
+    ]);
+    expect(calls.map(([, init]) => slotOf(init))).toEqual(["3", null, "3"]);
+  });
+
+  it("names the slot on the status read and leaves the first Workbench's read unchanged", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(snapshot())));
+    vi.stubGlobal("fetch", fetchMock);
+    await getCodingWorkbenchRuntimeStatus(2);
+    await getCodingWorkbenchRuntimeStatus();
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([path]) => path)).toEqual([
+      "/api/coding-workbench/runtime/status",
+      "/api/coding-workbench/runtime/status",
+    ]);
+    expect(calls.map(([, init]) => slotOf(init))).toEqual(["2", null]);
   });
 });

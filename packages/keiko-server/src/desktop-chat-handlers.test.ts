@@ -1,6 +1,7 @@
 // Desktop canvas chat routes: real UI chat persistence with an injected ModelPort, keeping provider
 // credentials behind the existing gateway seam and avoiding network calls in tests.
 
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,6 +66,7 @@ import {
   type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { initializeConfiguredConversationReadiness } from "./gateway-readiness.js";
+import { readBufferedChatModelStatus } from "./chat-buffered-model-status.js";
 import {
   canonicalChatTurnGroundingScopeIdentity,
   canonicalChatTurnIdentityContent,
@@ -182,6 +184,9 @@ function scriptedOliverProfileMemoryModel(): ModelPort {
     },
   };
 }
+
+// A prompt window that holds the turn and a short memory, not a long one (#4698 review).
+const TIGHT_PROMPT_TOKENS = 450;
 
 // #4213: learning runs in a pass after a pause; these journeys learn right after the turn.
 const LEARN_AFTER_EACH_TURN = { KEIKO_MEMORY_LEARNING_IDLE_MS: "0" } as const;
@@ -420,6 +425,42 @@ function listAllMemories(
   return vault.listMemoriesAcrossScopes(vault.listMemoryScopes(), options);
 }
 
+function statusKeyHeaders(statusKey: string | undefined): Record<string, string> {
+  return statusKey === undefined ? {} : { "x-keiko-chat-status-key": statusKey };
+}
+
+function sendBuffered(chatId: string, statusKey?: string): Promise<Response> {
+  return browser.fetch(`${base()}/api/desktop/chat`, {
+    method: "POST",
+    headers: { ...POST_JSON_HEADERS, ...statusKeyHeaders(statusKey) },
+    body: JSON.stringify({ chatId, projectPath: projectDir, modelId: CHAT_MODEL, content: "Hi" }),
+  });
+}
+
+function regenerateBuffered(chatId: string, statusKey?: string): Promise<Response> {
+  const message = {
+    chatId,
+    timestamp: 1,
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+  };
+  store.createMessage({ ...message, role: "user", content: "original question" });
+  const assistant = store.createMessage({ ...message, role: "assistant", content: "stale" });
+  return browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+    method: "POST",
+    headers: { ...POST_JSON_HEADERS, ...statusKeyHeaders(statusKey) },
+    body: JSON.stringify({
+      chatId,
+      projectPath: projectDir,
+      modelId: CHAT_MODEL,
+      assistantMessageId: assistant.id,
+    }),
+  });
+}
+
 async function restartWithDeps(
   handlerDeps: UiHandlerDeps,
   channel = browser.channel,
@@ -597,6 +638,57 @@ describe("desktop chat routes", () => {
     }
     clock = 35 * 60_000;
     expect(channel.verifySession(paired.cookieToken)).toMatchObject({ lastSeenAtMs: clock });
+  });
+
+  it("tells only the paired Chat window whether a buffered turn waits through an outage", async () => {
+    const registry = createSessionRegistry({ now: () => 0 });
+    const channel = createCodingAppSessionChannel({
+      registry,
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const paired = channel.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new TypeError("Fixture pairing failed.");
+    const cookie = serializeSessionCookies(paired.cookieToken, {
+      secure: false,
+      maxAgeSeconds: 43_200,
+    })
+      .find((value) => value.includes("Path=/api/desktop/chat;"))
+      ?.split(";")[0];
+    if (cookie === undefined) throw new TypeError("Missing desktop cookie projection.");
+    const read = (
+      query: string,
+      headers: Record<string, string> = { Cookie: cookie },
+    ): Promise<Response> => fetch(`${base()}/api/desktop/chat/model-status${query}`, { headers });
+    let during: unknown;
+    const statusKey = randomUUID();
+    await restartWithDeps(
+      deps({
+        async call(request): Promise<NormalizedResponse> {
+          request.retryObserver?.({
+            kind: "scheduled",
+            attempt: 1,
+            retryPolicy: "outage-window",
+          });
+          during = await (await read(`?statusKey=${statusKey}`)).json();
+          request.retryObserver?.({ kind: "settled", outcome: "answered" });
+          return fakeModel("recovered").call(request, new AbortController().signal);
+        },
+      }),
+      channel,
+    );
+    const chat = store.createChat(projectDir, "Buffered status", CHAT_MODEL);
+    const sent = await fetch(`${base()}/api/desktop/chat`, {
+      method: "POST",
+      headers: { ...POST_JSON_HEADERS, Cookie: cookie, "x-keiko-chat-status-key": statusKey },
+      body: JSON.stringify({ chatId: chat.id, projectPath: projectDir, content: "Hello." }),
+    });
+    expect(sent.status).toBe(200);
+    expect(during).toEqual({ state: "retrying" });
+    expect(await (await read(`?statusKey=${statusKey}`)).json()).toEqual({ state: "waiting" });
+    // A browser without the paired session is refused before any status is read (#4673).
+    expect((await read(`?statusKey=${statusKey}`, {})).status).toBe(401);
+    expect((await read("")).status).toBe(400);
+    expect((await read("?statusKey=short")).status).toBe(400);
   });
 
   it("creates a GPTOSS chat scoped to a validated local project", async () => {
@@ -1519,6 +1611,89 @@ describe("desktop chat routes", () => {
     expect(persistedRoles).toEqual(expect.arrayContaining(["user", "assistant"]));
   });
 
+  // Owner decision 2026-12-12 (lab finding): a buffered Chat send waits out a gateway outage like
+  // a streamed turn and a Coding run, instead of giving up after a few attempts.
+  it("asks the gateway to ride out an outage for a buffered send", async () => {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
+    });
+    const created = (await createRes.json()) as { chat: { id: string } };
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: created.chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "Say hello",
+      }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(seenRequests).toHaveLength(1);
+    expect(seenRequests[0]?.outagePolicy).toBe("outage-window");
+  });
+
+  // Codex review 2026-12-12: a buffered send cannot hear the outage on its own request, so the
+  // request records it under its status key while the gateway retries, and a settled call clears
+  // it. Codex review #11: a second request for the same chat has its own key and never reads the
+  // first request's retry.
+  it.each(["send", "regenerate"] as const)(
+    "shows the Chat window that a buffered %s waits through an overloaded gateway",
+    async (path) => {
+      const seen: string[][] = [];
+      const ownKey = randomUUID();
+      const otherKey = randomUUID();
+      const states = (): string[] => [
+        readBufferedChatModelStatus(store, ownKey).state,
+        readBufferedChatModelStatus(store, otherKey).state,
+      ];
+      await restartWithDeps(
+        deps({
+          call(request): Promise<NormalizedResponse> {
+            seenRequests.push(request);
+            seen.push(states());
+            request.retryObserver?.({
+              kind: "scheduled",
+              attempt: 1,
+              retryPolicy: "outage-window",
+            });
+            seen.push(states());
+            request.retryObserver?.({ kind: "settled", outcome: "answered" });
+            seen.push(states());
+            return fakeModel("recovered answer").call(request, new AbortController().signal);
+          },
+        }),
+      );
+      const chat = store.createChat(projectDir, "buffered wait", CHAT_MODEL);
+      const response = await (path === "send"
+        ? sendBuffered(chat.id, ownKey)
+        : regenerateBuffered(chat.id, ownKey));
+      expect(response.status).toBe(200);
+      expect(seen).toEqual([
+        ["waiting", "waiting"],
+        ["retrying", "waiting"],
+        ["waiting", "waiting"],
+      ]);
+    },
+  );
+
+  it("records no status for a buffered request that names no status key", async () => {
+    await restartWithDeps(
+      deps({
+        call(request): Promise<NormalizedResponse> {
+          seenRequests.push(request);
+          return fakeModel("plain answer").call(request, new AbortController().signal);
+        },
+      }),
+    );
+    const chat = store.createChat(projectDir, "no status key", CHAT_MODEL);
+    expect((await sendBuffered(chat.id)).status).toBe(200);
+    expect(seenRequests.at(-1)?.retryObserver).toBeUndefined();
+    expect(seenRequests.at(-1)?.outagePolicy).toBe("outage-window");
+  });
+
   // ADR-0173 D5 (BFF -> gateway correlation threading): the client-supplied request correlation id
   // must reach the Gateway double's GatewayCallRequest.logContext, not just the response header, so
   // a gateway retry/circuit-breaker line for this call joins the same trail as the HTTP request.
@@ -2273,6 +2448,186 @@ describe("desktop chat routes", () => {
       supersedesResponseVersion: 1,
     });
     expect(store.listMessages(chat.id).map((message) => message.id)).toContain(assistant.id);
+  });
+
+  // #4698 review: a slow gateway resends a regenerated answer's prompt on every outage retry. A
+  // memory the person forgets while the answer waits leaves the next attempt.
+  it("leaves a memory forgotten while a regenerated answer waits out of the next attempt", async () => {
+    const memoryDir = join(tmp, "memory-vault-regenerate-refresh");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    const fact = "Use pnpm instead of npm for installs.";
+    const recalled = insertAcceptedMemory(
+      memoryVault,
+      fact,
+      { kind: "user", userId: makeMemoryUserId("local-operator") },
+      "semantic-fact",
+    );
+    const sent: string[] = [];
+    const answering = fakeModel("Regenerated after the wait.");
+    const model: ModelPort = {
+      call(request, signal): Promise<NormalizedResponse> {
+        // Stands in for the gateway: two attempts of one call, the person forgets in between.
+        const refresh =
+          request.refreshAttemptMessages ??
+          ((messages): GatewayCallRequest["messages"] => messages);
+        sent.push(JSON.stringify(refresh(request.messages)));
+        memoryVault.updateMemory(recalled.id, { status: "forgotten" }, Date.now());
+        const retried = refresh(request.messages);
+        sent.push(JSON.stringify(retried));
+        return answering.call({ ...request, messages: retried }, signal);
+      },
+    };
+    await restartWithDeps(deps(model, { memoryVault }));
+    const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+    const message = (role: "user" | "assistant", content: string, timestamp: number): ChatMessage =>
+      store.createMessage({
+        chatId: chat.id,
+        role,
+        content,
+        timestamp,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+    message("user", "What should I use for installs?", 1);
+    const assistant = message("assistant", "stale answer", 2);
+
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        assistantMessageId: assistant.id,
+        memory: { enabled: true, budgetTokens: 900, context: {} },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = JSON.stringify(await res.json());
+    expect(body).toContain("Regenerated after the wait.");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain(fact);
+    expect(sent[1]).not.toContain(fact);
+    // The answer's disclosure follows what the later attempt could still send.
+    expect(body).not.toContain(fact);
+    memoryVault.close();
+  });
+
+  // #4698 review: on a tight prompt the allocator leaves memories out; a regenerated answer names
+  // and credits only the memories its prompt carried.
+  it("names only the memories a regenerated answer's tight prompt carried", async () => {
+    const memoryDir = join(tmp, "memory-vault-regenerate-tight");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    const short = "Use pnpm for installs in this repository.";
+    const long = `Installs in this repository follow ${"the long install checklist ".repeat(60)}`;
+    const kept = insertAcceptedMemory(memoryVault, short);
+    // Memory ids come from the clock: the second needs a later millisecond.
+    await vi.waitFor(() => {
+      expect(Date.now()).toBeGreaterThan(kept.createdAt);
+    });
+    const dropped = insertAcceptedMemory(memoryVault, long);
+    const sent: string[] = [];
+    const answering = fakeModel("Regenerated on a tight prompt.");
+    const model: ModelPort = {
+      call(request, signal): Promise<NormalizedResponse> {
+        sent.push(JSON.stringify(request.messages));
+        return answering.call(request, signal);
+      },
+    };
+    const tight = deriveContextProfile({
+      maxInputTokens: TIGHT_PROMPT_TOKENS,
+      reservedOutputTokens: 0,
+      safetyMarginTokens: 0,
+    });
+    await restartWithDeps(deps(model, { memoryVault, contextProfile: tight }));
+    const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+    const message = (role: "user" | "assistant", content: string, timestamp: number): ChatMessage =>
+      store.createMessage({
+        chatId: chat.id,
+        role,
+        content,
+        timestamp,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+    message("user", "What should I use for installs in this repository?", 1);
+    const assistant = message("assistant", "stale answer", 2);
+
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        assistantMessageId: assistant.id,
+        memory: { enabled: true, budgetTokens: 4000, context: {} },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = JSON.stringify(await res.json());
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(short);
+    expect(sent[0]).not.toContain("the long install checklist the long");
+    expect(body).toContain(kept.id);
+    expect(body).not.toContain(dropped.id);
+    expect(body).not.toContain("bodySha256");
+    memoryVault.close();
+  });
+
+  // #4698 review: a committed regenerated answer records the memory it used, like any answer.
+  it("records the memory a committed regenerated answer used", async () => {
+    const memoryDir = join(tmp, "memory-vault-regenerate-use");
+    mkdirSync(memoryDir);
+    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
+    const body = "Use pnpm for installs in this repository.";
+    const recalled = insertAcceptedMemory(memoryVault, body);
+    await restartWithDeps(deps(fakeModel(`As you noted: ${body}`), { memoryVault }));
+    const chat = store.createChat(projectDir, "t", CHAT_MODEL);
+    const message = (role: "user" | "assistant", content: string, timestamp: number): ChatMessage =>
+      store.createMessage({
+        chatId: chat.id,
+        role,
+        content,
+        timestamp,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+    message("user", "What should I use for installs in this repository?", 1);
+    const assistant = message("assistant", "stale answer", 2);
+    expect(memoryVault.getAccessStats([recalled.id]).get(recalled.id)?.lastUsedAt ?? 0).toBe(0);
+
+    const res = await browser.fetch(`${base()}/api/desktop/chat/regenerate`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        assistantMessageId: assistant.id,
+        memory: { enabled: true, budgetTokens: 4000, context: {} },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(await res.json())).toContain(recalled.id);
+    expect(memoryVault.getAccessStats([recalled.id]).get(recalled.id)?.lastUsedAt).toBeGreaterThan(
+      0,
+    );
+    memoryVault.close();
   });
 
   // ADR-0173 D5: the regenerate path builds a fresh model.call site distinct from the send path
@@ -3172,6 +3527,10 @@ describe("desktop chat routes", () => {
 
     expect(sendRes.status).toBe(200);
     expect(seenRequests[0]?.messages.at(-1)?.content).toContain("All projects use pnpm");
+    // The answer names the memory without the version it was rendered from (#4698 review).
+    const sent = (await sendRes.json()) as { memory: { context: { memories: object[] } } };
+    expect(sent.memory.context.memories).toHaveLength(1);
+    expect(sent.memory.context.memories[0]).not.toHaveProperty("version");
     memoryVault.close();
   });
 

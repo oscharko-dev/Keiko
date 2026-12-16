@@ -1,12 +1,11 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { DE_MESSAGES } from "@/lib/i18n-messages.de";
 import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
 import {
   OPTIONAL_WIDGET_EN_MESSAGES as en,
   type OptionalWidgetMessageKey,
 } from "@/lib/i18n-messages.optional.en";
+import settingsMessages from "../widgets/panels/settings-i18n.messages.json";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { helpContent } from "./helpContent";
 import {
@@ -17,21 +16,8 @@ import {
   isHelpTopic,
   type HelpTopic,
 } from "./helpTopics";
-import {
-  HELP_FIGURE_LOCALES,
-  HELP_FIGURES,
-  helpFigurePath,
-  type HelpFigureSpec,
-} from "./helpFigures";
 
-const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../public");
 const WINDOW_TYPES = Object.keys(WIN_TYPES) as WindowType[];
-
-// A PNG stores its pixel size in the IHDR chunk: width at byte 16, height at byte 20.
-function pngSize(bytes: Buffer): { readonly width: number; readonly height: number } {
-  expect(bytes.subarray(1, 4).toString("ascii")).toBe("PNG");
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-}
 
 function guideKeys(topic: HelpTopic): readonly OptionalWidgetMessageKey[] {
   const content = helpContent(topic);
@@ -40,11 +26,7 @@ function guideKeys(topic: HelpTopic): readonly OptionalWidgetMessageKey[] {
     ...content.pointKeys,
     content.titleKey,
     content.leadKey,
-    ...content.steps.flatMap((step) => [
-      step.titleKey,
-      step.bodyKey,
-      ...(step.figure === undefined ? [] : [step.figure.captionKey]),
-    ]),
+    ...content.steps.flatMap((step) => [step.titleKey, step.bodyKey]),
     content.noteKey,
   ];
 }
@@ -115,20 +97,42 @@ describe("help guides", () => {
       expect(isHelpTopic(value)).toBe(false);
     },
   );
+});
 
-  it.each(HELP_TOPICS)("shows every declared %s figure at its own step", (topic) => {
-    const shown = helpContent(topic).steps.flatMap((step, index) =>
-      step.figure === undefined ? [] : [{ step: index + 1, figure: step.figure }],
-    );
-    const declared: readonly HelpFigureSpec[] = HELP_FIGURES[topic];
-    expect(shown.length).toBeGreaterThan(0);
-    expect(shown.map(({ step }) => step)).toEqual(declared.map(({ step }) => step));
-    for (const { step, figure } of shown) {
-      for (const locale of HELP_FIGURE_LOCALES) {
-        expect(figure.src[locale]).toBe(helpFigurePath(topic, step, locale));
-        const bytes = readFileSync(`${PUBLIC_DIR}${figure.src[locale]}`);
-        expect(pngSize(bytes)).toEqual({ width: figure.width, height: figure.height });
-      }
-    }
+describe("help texts in both languages (#4651)", () => {
+  const keys = (Object.keys(en) as OptionalWidgetMessageKey[]).filter((key) =>
+    key.startsWith("help."),
+  );
+  const offending = (
+    breaksRule: (key: OptionalWidgetMessageKey) => boolean,
+  ): readonly OptionalWidgetMessageKey[] => keys.filter(breaksRule);
+
+  it("reads the guides and everything around them", () => {
+    expect(keys.length).toBeGreaterThan(HELP_TOPICS.flatMap(guideKeys).length);
+  });
+
+  it("translates every text instead of repeating the English one", () => {
+    expect(offending((key) => de[key] === en[key])).toEqual([]);
+  });
+
+  it("fills the same values into both languages", () => {
+    const values = (text: string): string => (text.match(/\{\w+\}/gu) ?? []).sort().join();
+    expect(offending((key) => values(de[key]) !== values(en[key]))).toEqual([]);
+  });
+
+  it("addresses the German reader informally, as the rest of Keiko does", () => {
+    expect(offending((key) => /\b(?:Sie|Ihnen|Ihr\w*)\b/u.test(de[key]))).toEqual([]);
+  });
+
+  // Only a control whose own label says Arbeitsbereich is named as it reads on the screen.
+  it("calls the workspace by one name in German", () => {
+    const labels = [
+      de["figmaSnapshotWindow.screenCard.addToWorkspace"],
+      DE_MESSAGES["window.type.workspaceTrust.title"],
+      settingsMessages["settings.wallpaper.title"].de,
+    ];
+    const prose = (key: OptionalWidgetMessageKey): string =>
+      labels.reduce((text, label) => text.replaceAll(label, ""), de[key]);
+    expect(offending((key) => prose(key).includes("Arbeitsbereich"))).toEqual([]);
   });
 });

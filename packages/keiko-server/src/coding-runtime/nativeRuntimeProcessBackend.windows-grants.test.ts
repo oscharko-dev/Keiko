@@ -3,12 +3,12 @@
 // the supervisor created the tree's AppContainer SID; these cases pin the host side of that contract.
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createRuntimeGatewayConfinement,
@@ -33,6 +33,7 @@ import {
   encodeLaunchPacket,
   encodeWindowsGatewayGrants,
   encodeWindowsGatewayOpen,
+  WINDOWS_FILESYSTEM_GRANTS_MAX,
   type WindowsFilesystemGrant,
 } from "./nativeRuntimeProcessProtocol.js";
 import {
@@ -40,6 +41,11 @@ import {
   type PreparedRuntimeSandboxLaunch,
   type RuntimeSupervisorLaunchRequest,
 } from "./runtimeProcessSupervisor.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, mkdtempSync: vi.fn(actual.mkdtempSync) };
+});
 
 const CAPABILITY = `keiko.workspace.${"0123456789abcdef".repeat(2)}`;
 const roots: string[] = [];
@@ -150,7 +156,96 @@ function launch(runtime: string, workspace: string): RuntimeSupervisorLaunchRequ
 }
 
 describe("a confined Windows launch", () => {
-  it("sends the launch, then the tree's grants at their real paths, then the open frame", () => {
+  it("releases the prepared execution copy when admission closes before spawn", async () => {
+    const paths = fixture();
+    const request = launch(paths.runtime, paths.workspace);
+    const spawnHelper = vi.fn(() => new FakeHelper());
+    const backend = createNativeRuntimeProcessBackend({
+      helperPath: paths.helper,
+      useWindowsRelayConfinement: true,
+      expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+      runtimeRoots: [dirname(paths.runtime)],
+      workspaceRoot: paths.workspace,
+      gatewayConfinement: createRuntimeGatewayConfinement({
+        gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+        runId: request.runId,
+        treeBindingId: request.treeBindingId,
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+      }),
+      spawnHelper,
+    });
+    const supervisor = createRuntimeProcessSupervisor({
+      backend,
+      qualifications: [request.qualification],
+      planSandbox: planWindowsGatewayRuntimeSandbox,
+    });
+    const preflight = supervisor.preflight(request);
+    if (!preflight.ok) throw new Error("expected an admitted test launch");
+    const allocate = vi.mocked(mkdtempSync).mockClear();
+    const beforeSpawn = vi.fn((): never => {
+      throw new Error("test-admission-closed");
+    });
+    const result = backend.spawnOwnedTreeAsync?.(request, preflight.sandbox, {
+      signal: new AbortController().signal,
+      beforeSpawn,
+    });
+    expect(result).toBeInstanceOf(Promise);
+    await expect(result).rejects.toThrow("test-admission-closed");
+    const directory: unknown = allocate.mock.results[0]?.value;
+    if (typeof directory !== "string") throw new Error("expected the execution copy directory");
+    roots.push(directory);
+    expect(beforeSpawn).toHaveBeenCalledOnce();
+    expect(spawnHelper).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(existsSync(directory)).toBe(false);
+    });
+  });
+
+  it("discards the exact execution copy without launching when the grant frame refuses", async () => {
+    const paths = fixture();
+    const request = launch(paths.runtime, paths.workspace);
+    const policy = createRuntimeGatewayConfinement({
+      gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+      runId: request.runId,
+      treeBindingId: request.treeBindingId,
+      envelopeDigest: "b".repeat(64),
+      runtimeArtifactDigest: "c".repeat(64),
+      modelProfileDigest: "d".repeat(64),
+    });
+    const spawnHelper = vi.fn(() => new FakeHelper());
+    const supervisor = createRuntimeProcessSupervisor({
+      backend: createNativeRuntimeProcessBackend({
+        helperPath: paths.helper,
+        useWindowsRelayConfinement: true,
+        expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+        runtimeRoots: [dirname(paths.runtime)],
+        workspaceRoot: paths.workspace,
+        gatewayConfinement: policy,
+        windowsFilesystemGrants: Array.from({ length: WINDOWS_FILESYSTEM_GRANTS_MAX }, () => ({
+          path: paths.state,
+          access: "read" as const,
+          principal: "tree" as const,
+        })),
+        spawnHelper,
+      }),
+      qualifications: [request.qualification],
+      planSandbox: planWindowsGatewayRuntimeSandbox,
+    });
+    const allocate = vi.mocked(mkdtempSync).mockClear();
+    expect(supervisor.spawnOwnedTree(request)).toMatchObject({ ok: false });
+    expect(spawnHelper).not.toHaveBeenCalled();
+    expect(allocate).toHaveBeenCalledTimes(1);
+    const directory: unknown = allocate.mock.results[0]?.value;
+    if (typeof directory !== "string") throw new Error("expected the execution copy directory");
+    roots.push(directory);
+    await vi.waitFor(() => {
+      expect(existsSync(directory)).toBe(false);
+    });
+  });
+
+  it("sends the launch, tree grants and exact verified copy read grant, then the open frame", () => {
     const paths = fixture();
     const helper = new FakeHelper();
     const packets: Buffer[] = [];
@@ -183,6 +278,7 @@ describe("a confined Windows launch", () => {
     };
     const request = launch(paths.runtime, paths.workspace);
     const activityLog = createBufferedServerLogSink();
+    let launchedHelperPath: string | undefined;
     const supervisor = createRuntimeProcessSupervisor({
       backend: createNativeRuntimeProcessBackend({
         helperPath: paths.helper,
@@ -193,13 +289,18 @@ describe("a confined Windows launch", () => {
         gatewayConfinement: policy,
         windowsFilesystemGrants: [runtimeGrant, stateGrant, worktreeGrant],
         activityLog,
-        spawnHelper: () => helper,
+        spawnHelper: (path): FakeHelper => {
+          launchedHelperPath = path;
+          return helper;
+        },
       }),
       qualifications: [request.qualification],
       planSandbox: planWindowsGatewayRuntimeSandbox,
     });
 
     expect(supervisor.spawnOwnedTree(request)).toMatchObject({ ok: true });
+    if (launchedHelperPath === undefined) throw new Error("expected to spawn the verified copy");
+    expect(launchedHelperPath).not.toBe(paths.helper);
     expect(Buffer.concat(packets)).toEqual(
       Buffer.concat([
         encodeLaunchPacket(request, { executable: paths.runtime, cwd: paths.workspace }),
@@ -207,6 +308,7 @@ describe("a confined Windows launch", () => {
           { ...runtimeGrant, path: realpathSync(join(paths.runtime, "..")) },
           stateGrant,
           worktreeGrant,
+          { path: realpathSync(dirname(launchedHelperPath)), access: "read", principal: "tree" },
         ]),
         encodeWindowsGatewayOpen(policy, request.recoveryHandle),
       ]),
@@ -223,7 +325,7 @@ describe("a confined Windows launch", () => {
       correlationId: "run-4068",
       backend: "windows-appcontainer",
       childExecutablePolicy: "appcontainer-inherited",
-      windowsTreeGrantCount: 2,
+      windowsTreeGrantCount: 3,
       windowsWorktreeAccess: "capability-read",
     });
     const serialized = JSON.stringify(activityLog.events);

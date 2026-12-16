@@ -11,6 +11,8 @@
 //   # Relevant memories
 //   - (top signal: pinned memory) the body excerpt
 //   - (top signal: recent update) another body excerpt
+//       a second line of that excerpt, indented
+//     - earlier value, since replaced: a value it replaced
 //
 // Empty ranked input -> empty text (no header, no bullet). A "no memory" prompt header
 // would be hallucination — better to emit nothing and let the caller decide what to
@@ -20,10 +22,13 @@ import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memor
 
 import type {
   AssembledContext,
+  EarlierMemoryValue,
   IncludedMemory,
   MemoryContextBlockEntry,
+  MemoryValueVersion,
   OmittedMemory,
 } from "./types.js";
+import { memorySourceSha256, memorySourceText } from "./source-digest.js";
 
 export const TOKEN_PER_WORD_RATIO = 1.3;
 
@@ -86,7 +91,7 @@ export interface AssembleContextOptions {
   readonly budgetTokens: number;
   readonly maxIncluded: number;
   /** The superseded values a record replaced, nearest first; asked only for records considered. */
-  readonly earlierValuesOf?: (record: MemoryRecord) => readonly string[];
+  readonly earlierValuesOf?: (record: MemoryRecord) => readonly EarlierMemoryValue[];
 }
 
 // One earlier value is a past statement of the same fact, so a short excerpt carries it.
@@ -168,17 +173,31 @@ function clippedWords(words: readonly string[], count: number): string {
 /**
  * The prompt lines of one memory: its excerpt, then each value it replaced, indented under it and
  * labelled as replaced so a model answers with the current value and can still say what held before.
+ * Every line after the first is indented, a multi-line excerpt's own lines too, so one entry always
+ * reads as its `- ` line plus indented lines and the entries of a block split without ambiguity
+ * (`isMemoryContextContinuationLine`, #4698 review).
  */
 export function renderMemoryContextEntry(entry: {
   readonly inclusionReason: string;
   readonly bodyExcerpt: string;
   readonly earlierValues?: readonly string[] | undefined;
 }): string {
-  const lines = [`- (${entry.inclusionReason}) ${entry.bodyExcerpt}`];
+  const lines = [`- (${entry.inclusionReason}) ${indentedLines(entry.bodyExcerpt)}`];
   for (const value of entry.earlierValues ?? []) {
-    lines.push(`  - ${EARLIER_VALUE_LABEL} ${value}`);
+    lines.push(`  - ${EARLIER_VALUE_LABEL} ${indentedLines(value)}`);
   }
   return lines.join("\n");
+}
+
+const CONTINUATION_INDENT = "    ";
+
+function indentedLines(text: string): string {
+  return text.split(/\r?\n/u).join(`\n${CONTINUATION_INDENT}`);
+}
+
+/** Whether a line of a rendered memory block continues the entry above it rather than starting one. */
+export function isMemoryContextContinuationLine(line: string): boolean {
+  return line.startsWith("  ");
 }
 
 function renderText(entries: readonly MemoryContextBlockEntry[]): string {
@@ -209,6 +228,7 @@ function entryForRank(
     confidence: record.provenance.confidence,
     status: record.status,
     capturedAt: record.provenance.capturedAt,
+    bodySha256: memorySourceSha256(record),
   };
 }
 
@@ -219,8 +239,9 @@ function fitEntryToBudget(
   budgetTokens: number,
   perEntry: number,
 ): MemoryContextBlockEntry | undefined {
-  const words = wordsOf(record.body);
-  const initialExcerpt = clipToTokenBudget(record.body, perEntry);
+  const text = memorySourceText(record);
+  const words = wordsOf(text);
+  const initialExcerpt = clipToTokenBudget(text, perEntry);
   // An empty excerpt from a non-empty body means the per-entry allowance could not hold a single
   // word. Admitting it would put a memory with no text into the block, so fall through to the
   // search below, which sizes the excerpt against the real budget rather than the per-entry share.
@@ -259,11 +280,15 @@ interface HistorySlot {
 // The entries with `values` as the earlier values of the slot's entry, when that still fits.
 function fittingHistory(
   slot: HistorySlot,
-  values: readonly string[],
+  values: readonly RenderedEarlierValue[],
 ): readonly MemoryContextBlockEntry[] | undefined {
   const entry = slot.entries[slot.index];
   if (entry === undefined) return undefined;
-  const changed = { ...entry, earlierValues: values };
+  const changed = {
+    ...entry,
+    earlierValues: values.map((value) => value.excerpt),
+    earlierValueVersions: values.map((value) => value.version),
+  };
   const candidate = slot.entries.map((other, position) =>
     position === slot.index ? changed : other,
   );
@@ -271,23 +296,36 @@ function fittingHistory(
   return cost > slot.budgetTokens || cost - slot.others > slot.allowance ? undefined : candidate;
 }
 
+// An earlier value as one entry renders it: its excerpt and the record it was rendered from.
+interface RenderedEarlierValue {
+  readonly excerpt: string;
+  readonly version: MemoryValueVersion;
+}
+
 // The longest excerpt of `value`, at most EARLIER_VALUE_TOKENS, that still fits after `kept`.
 function longestFittingValue(
   slot: HistorySlot,
-  kept: readonly string[],
-  value: string,
-): { readonly excerpt: string; readonly entries: readonly MemoryContextBlockEntry[] } | undefined {
-  let best: { excerpt: string; entries: readonly MemoryContextBlockEntry[] } | undefined;
+  kept: readonly RenderedEarlierValue[],
+  value: EarlierMemoryValue,
+):
+  | {
+      readonly rendered: RenderedEarlierValue;
+      readonly entries: readonly MemoryContextBlockEntry[];
+    }
+  | undefined {
+  const version = { memoryId: value.memoryId, bodySha256: value.sourceSha256 };
+  let best:
+    { rendered: RenderedEarlierValue; entries: readonly MemoryContextBlockEntry[] } | undefined;
   let lo = 1;
   let hi = EARLIER_VALUE_TOKENS;
   while (lo <= hi) {
     const mid = Math.floor((lo + hi) / 2);
-    const excerpt = clipToTokenBudget(value, mid);
-    const entries = excerpt === "" ? undefined : fittingHistory(slot, [...kept, excerpt]);
+    const rendered = { excerpt: clipToTokenBudget(value.body, mid), version };
+    const entries = rendered.excerpt === "" ? undefined : fittingHistory(slot, [...kept, rendered]);
     if (entries === undefined) {
       hi = mid - 1;
     } else {
-      best = { excerpt, entries };
+      best = { rendered, entries };
       lo = mid + 1;
     }
   }
@@ -301,17 +339,17 @@ function longestFittingValue(
 function withEarlierValues(
   entries: readonly MemoryContextBlockEntry[],
   index: number,
-  earlier: readonly string[],
+  earlier: readonly EarlierMemoryValue[],
   limits: { readonly allowance: number; readonly budgetTokens: number },
 ): readonly MemoryContextBlockEntry[] {
   const others = renderedCost(entries.filter((_, position) => position !== index));
   const slot: HistorySlot = { entries, index, others, ...limits };
   let best = entries;
-  const kept: string[] = [];
+  const kept: RenderedEarlierValue[] = [];
   for (const value of earlier) {
     const fitted = longestFittingValue(slot, kept, value);
     if (fitted === undefined) break;
-    kept.push(fitted.excerpt);
+    kept.push(fitted.rendered);
     best = fitted.entries;
   }
   return best;
@@ -320,7 +358,10 @@ function withEarlierValues(
 // The fitted entries with each one's earlier values added in rank order from the remaining budget.
 function withHistory(
   entries: readonly MemoryContextBlockEntry[],
-  history: readonly { readonly earlier: readonly string[]; readonly allowance: number }[],
+  history: readonly {
+    readonly earlier: readonly EarlierMemoryValue[];
+    readonly allowance: number;
+  }[],
   budgetTokens: number,
 ): readonly MemoryContextBlockEntry[] {
   let out = entries;
@@ -346,7 +387,8 @@ function greedyAssemble(
   const included: IncludedMemory[] = [];
   const entries: MemoryContextBlockEntry[] = [];
   const omitted: OmittedMemory[] = [];
-  const history: { readonly earlier: readonly string[]; readonly allowance: number }[] = [];
+  const history: { readonly earlier: readonly EarlierMemoryValue[]; readonly allowance: number }[] =
+    [];
   let used = 0;
   // Per-entry token allowance: divide the budget across however many candidates can actually be
   // considered, bounded by the cap — not the configured ceiling alone. A per-entry clip still

@@ -409,8 +409,8 @@ function dispatchReadinessChatCompletion(
     ...(request.signal === undefined ? {} : { signal: request.signal }),
     ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
     ...(config.egress !== undefined ? { egress: config.egress } : {}),
-    ...(request.log === undefined ? {} : { log: request.log }),
-    ...(correlationId === undefined ? {} : { logContext: { correlationId } }),
+    log: resolveLogSink(request.log),
+    logContext: { correlationId },
   });
 }
 
@@ -528,8 +528,8 @@ export async function discoverGatewayContextWindow(
     ...(request.signal === undefined ? {} : { signal: request.signal }),
     maxResponseBytes: READINESS_REJECTION_MAX_BYTES,
     ...(config.egress === undefined ? {} : { egress: config.egress }),
-    ...(request.log === undefined ? {} : { log: request.log }),
-    ...(correlationId === undefined ? {} : { logContext: { correlationId } }),
+    log: resolveLogSink(request.log),
+    logContext: { correlationId },
   });
   if (answer.ok) {
     await answer.body?.cancel();

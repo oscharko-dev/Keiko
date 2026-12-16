@@ -1,4 +1,5 @@
 import { autonomyOptions } from "../../autonomyOptions";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCallback,
   useEffect,
@@ -37,7 +38,7 @@ import {
 } from "./useCodingWorkbenchAttachments";
 import { CodingWorkbenchAgentToggle } from "./CodingWorkbenchAgentToggle";
 import { FileReferenceChips, FileReferencePopover } from "./CodingWorkbenchFileReferences";
-import promptStyles from "./CodingWorkbenchPromptInputs.module.css";
+import composerParts from "../../composer/composerParts.module.css";
 import { SkillMentionPopover, SlashCommandPopover } from "./CodingWorkbenchComposerMenu";
 import { useComposerMentions, type ComposerMentions } from "./useComposerMentions";
 import { useCodingWorkbenchCommands } from "@/lib/useCodingWorkbenchCommands";
@@ -84,9 +85,12 @@ import type { CodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
 
+// The model picker trigger: the global look plus the chip's own unbounded width.
+const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CodingWorkbenchIcon = Icons.codingWorkbench;
-const MinimizeIcon = Icons.minimize;
+const PauseIcon = Icons.pause;
 const FwdIcon = Icons.fwd;
 const ArrowUpIcon = Icons.arrowUp;
 const CubeIcon = Icons.cube;
@@ -185,6 +189,8 @@ export interface ComposerHandle {
    * cannot go yet (files still being prepared, too many), which the composer then names.
    */
   readonly retryReferences: () => readonly CodingWorkbenchPromptReference[] | undefined;
+  /** Moves the focus into the draft, the caret after its last character. */
+  readonly focus: () => void;
 }
 
 interface TaskStartSectionProps {
@@ -204,10 +210,6 @@ interface TaskStartSectionProps {
   /** A start is on its way and has no run yet, so it can still be given up. */
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
-  /** Retained so `ProjectMemoryToggle` can be re-mounted (currently hidden per owner directive)
-   * without a signature change; the composer's context row is not rendered at all right now. */
-  readonly projectMemoryEnabled: boolean;
-  readonly onProjectMemoryEnabledChange: (enabled: boolean) => void;
   readonly autonomyMode: CodingWorkbenchMode | null;
   readonly autonomyLabel: string;
   /**
@@ -581,7 +583,7 @@ function useComposerSubmit(
       true,
       setBlockedSubmitAttempted,
     );
-  useComposerHandle(input.composerHandle, submit, retryReferences);
+  useComposerHandle(input.composerHandle, submit, retryReferences, textareaRef);
   const feedbackShown = feedbackReason !== null;
   useEffect(() => {
     if (!feedbackShown) setBlockedSubmitAttempted(false);
@@ -732,10 +734,20 @@ function useComposerHandle(
   handle: RefObject<ComposerHandle | null> | undefined,
   submit: () => void,
   retryReferences: ComposerHandle["retryReferences"],
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
 ): void {
   useEffect(() => {
     if (handle === undefined) return undefined;
-    handle.current = { submit, retryReferences };
+    // After the next paint, so the caret lands after text the same gesture added to the draft.
+    const focus = (): void => {
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (textarea === null) return;
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      });
+    };
+    handle.current = { submit, retryReferences, focus };
     return (): void => {
       handle.current = null;
     };
@@ -807,22 +819,23 @@ function useTaskComposerController(
 
 export function TaskStartSection(input: TaskStartSectionProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   const controller = useTaskComposerController(input, t);
   return (
     <form
       // As wide as the stream above it (no 760 px cap): the context line, the status line and the
       // composer share one left edge (#4586).
       className="composer composer-compact"
-      aria-labelledby="coding-workbench-task-title"
+      aria-labelledby={wid("coding-workbench-task-title")}
       onSubmit={(event): void => {
         event.preventDefault();
         controller.submit();
       }}
     >
-      <h3 className="sr-only" id="coding-workbench-task-title">
+      <h3 className="sr-only" id={wid("coding-workbench-task-title")}>
         {t("codingWorkbench.task.title")}
       </h3>
-      <label className="sr-only" htmlFor="coding-workbench-task-intent">
+      <label className="sr-only" htmlFor={wid("coding-workbench-task-intent")}>
         {t("codingWorkbench.task.instructions")}
       </label>
       <TaskComposerBox input={input} controller={controller} t={t} />
@@ -831,45 +844,15 @@ export function TaskStartSection(input: TaskStartSectionProps): ReactNode {
 }
 
 // The composer keeps its input controls separate from the window's repository and branch selectors.
-// The MemoriaViva toggle remains hidden.
-// `ProjectMemoryToggle` is kept below (unused) so re-enabling MemoriaViva is a one-line change: add
-// a wrapper that renders `<ProjectMemoryToggle input={input} t={t} />` above `TaskComposerBox`.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- retained for MemoriaViva re-enable
-function ProjectMemoryToggle({ input, t }: ControlProps): ReactNode {
-  const enabled = input.projectMemoryEnabled;
-  return (
-    <button
-      className={`${styles.composerContextChip} ${styles.composerMemoryChip}`}
-      type="button"
-      data-enabled={enabled ? "true" : "false"}
-      aria-pressed={enabled}
-      aria-label={t(
-        enabled
-          ? "codingWorkbench.composer.projectMemory.disable"
-          : "codingWorkbench.composer.projectMemory.enable",
-      )}
-      title={t(
-        enabled
-          ? "codingWorkbench.composer.projectMemory.help.enabled"
-          : "codingWorkbench.composer.projectMemory.help.disabled",
-      )}
-      disabled={input.configurationLocked}
-      onClick={(): void => input.onProjectMemoryEnabledChange(!enabled)}
-    >
-      <BrainIcon size={14} />
-      <span>{t("codingWorkbench.composer.projectMemory.label")}</span>
-    </button>
-  );
-}
-
 function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode {
+  const wid = useWorkbenchDomId();
   const followUpHelpId = useId();
   const showFollowUpHelp =
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
     <div className="cmp-box">
       <ComposerShell
-        id="coding-workbench-task-intent"
+        id={wid("coding-workbench-task-intent")}
         value={input.taskIntent}
         placeholder={t(
           input.runId === undefined && input.continuesConversation !== true
@@ -896,7 +879,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
         belowInput={
           <>
             {showFollowUpHelp ? (
-              <output className={promptStyles.cmpNotice} id={followUpHelpId}>
+              <output className={composerParts.cmpComposerNotice} id={followUpHelpId}>
                 {t("codingWorkbench.composer.help")}
               </output>
             ) : null}
@@ -938,7 +921,10 @@ function DeliveryNotice({ input, t }: ControlProps): ReactNode {
   if (notice === undefined || notice === null) return null;
   if (notice !== "failed" && input.runState !== "running") return null;
   return (
-    <output className={promptStyles.cmpNotice} data-state={notice === "failed" ? "failed" : "info"}>
+    <output
+      className={composerParts.cmpComposerNotice}
+      data-state={notice === "failed" ? "failed" : "info"}
+    >
       {t(`codingWorkbench.composer.delivery.${notice}`)}
     </output>
   );
@@ -966,7 +952,12 @@ function SubmitBlockedFeedback({
 }): ReactNode {
   if (controller.submitFeedback === null) return null;
   return (
-    <p className={styles.composerSubmitNotice} id={controller.submitFeedbackId} role="alert">
+    <p
+      className={composerParts.cmpComposerNotice}
+      data-state="failed"
+      id={controller.submitFeedbackId}
+      role="alert"
+    >
       {controller.submitFeedback}
     </p>
   );
@@ -975,13 +966,18 @@ function SubmitBlockedFeedback({
 function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode {
   return (
     <div className="cmp-bar cmp-bar-compact">
-      <ComposerConfigurationControls input={input} t={t} />
+      <ComposerConfigurationControls
+        input={input}
+        t={t}
+        leading={
+          <WorkbenchAttachButton attachments={controller.attachments} model={controller.model} />
+        }
+      />
       <VoiceDictationWaveform
         controller={controller.dictation}
         visible={controller.dictationVisible}
       />
       <div className="cmp-bar-main">
-        <WorkbenchAttachButton attachments={controller.attachments} model={controller.model} />
         <DictationControl controller={controller} />
         <ComposerControls input={input} controller={controller} t={t} />
       </div>
@@ -1023,7 +1019,12 @@ function useCustomPrimaryAgents(
   return wanted ? listing.primaryAgents : NO_CUSTOM_AGENTS;
 }
 
-function ComposerConfigurationControls({ input, t }: ControlProps): ReactNode {
+// Attach leads the row in both composers, before the model chip (components.html#composer).
+function ComposerConfigurationControls({
+  input,
+  t,
+  leading,
+}: ControlProps & { readonly leading: ReactNode }): ReactNode {
   const customAgents = useCustomPrimaryAgents(input);
   const selected = input.models.find((model) => model.id === input.selectedModelId);
   const efforts = selected?.reasoningEfforts ?? [];
@@ -1033,6 +1034,7 @@ function ComposerConfigurationControls({ input, t }: ControlProps): ReactNode {
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
     <div className={`cmp-bar-model ${styles.composerConfiguration}`}>
+      {leading}
       <CodingModelControl input={input} t={t} />
       <ReasoningControl input={input} efforts={efforts} t={t} />
       <AuthorityControl input={input} t={t} />
@@ -1049,7 +1051,7 @@ function ComposerConfigurationControls({ input, t }: ControlProps): ReactNode {
 }
 
 // #3873 live review: the chip ellipsized "gemma-4-31b-it" to "gemma-4-…" and named itself only
-// "Coding model". It now grows with the identifier up to a bound (CodingWorkbenchWindow.module.css),
+// "Coding model". It now grows with the identifier up to a bound (composer/composerParts.module.css),
 // and its accessible name and tooltip always carry the full identifier of the selected model.
 function modelChipNaming(
   input: TaskStartSectionProps,
@@ -1068,9 +1070,9 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
   const options = input.models.map((model) => ({ value: model.id, label: model.id }));
   const naming = modelChipNaming(input, t);
   return (
-    <div className={`cmp-model mono ${styles.modelControl}`}>
+    <div className={`cmp-model mono ${composerParts.cmpModelChip ?? ""}`}>
       <KeikoSelect
-        triggerClassName="cmp-model-select"
+        triggerClassName={MODEL_CHIP_SELECT_CLASS}
         triggerTitle={naming.title}
         value={input.selectedModelId ?? ""}
         placeholder={t("codingWorkbench.composer.model.none")}
@@ -1299,7 +1301,7 @@ function RunningControl({ input, controller, t }: ComposerViewProps): ReactNode 
         disabled={input.mutationPending}
         onClick={input.actions.onPause}
       >
-        <MinimizeIcon size={16} />
+        <PauseIcon size={16} />
       </button>
       {controller.deliveryEnabled ? (
         <DeliveryControls input={input} controller={controller} t={t} />

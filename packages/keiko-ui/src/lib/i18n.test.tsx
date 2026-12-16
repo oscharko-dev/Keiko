@@ -151,6 +151,12 @@ describe("translate", () => {
     expect(translateOptionalWidget("en", "gitDelivery.blockReason.authority-denied")).toBe(
       "Runtime authority no longer permits this action",
     );
+    expect(translateOptionalWidget("de", "gitDelivery.blockReason.checkout-busy")).toBe(
+      "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
+    );
+    expect(translateOptionalWidget("en", "gitDelivery.blockReason.checkout-busy")).toBe(
+      "Another operation is using this checkout. Try again shortly.",
+    );
     expect(translateOptionalWidget("de", "promptEnhancer.action.enhance")).toBe(
       "Prompt verbessern",
     );

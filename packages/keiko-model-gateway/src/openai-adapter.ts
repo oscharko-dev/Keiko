@@ -1,4 +1,5 @@
 import type { GatewayCallRequest } from "./gateway.js";
+import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
   callerAdmittedRequest,
@@ -6,6 +7,8 @@ import {
   settleCallerAttempt,
   settleFailedCallerAttempt,
   CallerAttemptAdmissionError,
+  transportAttemptAdmission,
+  type TransportAttemptRequest,
 } from "./gateway-attempt-admission.js";
 // Zero-dependency OpenAI-compatible HTTP adapter built on globalThis.fetch and
 // AbortSignal. fetch, clock, request-id, and cost class are injected so tests run
@@ -218,11 +221,17 @@ interface ChatCompatibilityMemo {
 
 let chatCompatibilityEndpoints = new WeakMap<object, Map<string, ChatCompatibilityMemo>>();
 
+// Codex review #16: the stream shape one logical call was told by name to drop. Recorded before
+// the corrected request is sent, so an outage retry of the same call (after a 503 or a reset before
+// headers) never sends the rejected shape again; the endpoint memo still keeps only an accepted one.
+const callChatCompatibility = new WeakMap<object, ChatCompatibilityMode>();
+
 // #3639: the output-token field a deployment turned out to accept when its name led to the other
 // one (a GPT-5 deployment named "prod-chat" gets max_tokens by default and rejects it). Scoped and
 // bounded like the stream memo; an operator's explicit outputTokenParameter always wins.
-// The field one logical call's retry showed not to be the cause of a rejection; keyed by the call's
-// request object, which every compatibility retry of that call shares.
+// The field one logical call switched to after the provider refused the other by name; keyed by
+// the call's compatibility scope (one per gateway call), else its request object, which every
+// compatibility and outage retry of that call shares.
 const callOutputTokenFields = new WeakMap<object, OutputTokenField>();
 
 let outputTokenFieldEndpoints = new WeakMap<object, Map<string, OutputTokenField>>();
@@ -457,7 +466,21 @@ export interface AdapterDeps {
   readonly costClass: CostClass;
   /** Stable, credential-scoped provider identity before per-call timeout copies are made. */
   readonly compatibilityMemoScope?: object | undefined;
+  /**
+   * One gateway call's own scope, shared by every attempt of that call (its outage retries too):
+   * a request-shape correction the call proved (the output-token field the provider named as
+   * unsupported) holds for the rest of the call, never for another call. Absent, the scope is the
+   * request object of one attempt.
+   */
+  readonly compatibilityCallScope?: object | undefined;
   readonly now?: (() => number) | undefined;
+  /**
+   * The clock a tool offer's lifetime is read on: the gateway call's own, which leaves out the time
+   * a caller held the call's sends (#4698 review). Absent, `now`. A held call has no second offer
+   * deadline on purpose: the run's fixed wall-clock envelope, pause included, is the one bound on
+   * how long a held call may last (owner decision 2026-12-14).
+   */
+  readonly catalogNow?: (() => number) | undefined;
   // Activity-log sink (ADR-0019: a local port, see `observability.ts`). Unset means no-op.
   readonly log?: ModelGatewayLogSink | undefined;
   // The enclosing operation's correlation id, stamped on every line this adapter produces —
@@ -702,7 +725,7 @@ function chatCompletionsUrl(config: ModelProviderConfig): string {
 
 // Always returns the array shape: the plain-string case is handled at the call site so this
 // helper itself never mixes return types (sonarjs/function-return-type).
-type ProviderGatewayRequest = GatewayCallRequest & {
+type ProviderGatewayRequest = TransportAttemptRequest & {
   readonly tools?: readonly ToolDefinition[] | undefined;
 };
 
@@ -1449,10 +1472,19 @@ function contextOverflowError(
   return error;
 }
 
-const MODEL_REFUSAL_SIGNAL = /content[_ -]?filter|refus|safety|policy/;
+const MODEL_REFUSAL_SIGNAL = /content[_ -]?filter|refus|safety|polic(?:y|ies)/;
 
 function isModelRefusal(payload: unknown): boolean {
   return MODEL_REFUSAL_SIGNAL.test(errorSignal(payload));
+}
+
+// Only a client-side rejection can be the model or its filter refusing. A server failure, a
+// timeout or a rate limit whose body happens to say "connection refused" or "policy" stays the
+// retryable failure its status names (lab finding 2026-12-12).
+function isProviderRefusal(status: number, payload: unknown): boolean {
+  return (
+    status >= 400 && status < 500 && status !== 408 && status !== 429 && isModelRefusal(payload)
+  );
 }
 
 // Exported for readiness-probe.ts (#3641): the raw readiness/setup probe shares this exact
@@ -1590,7 +1622,7 @@ function mapProviderFailure(
   if (isContextOverflow(status, payload)) {
     throw contextOverflowError(modelId, secrets, payload);
   }
-  if (isModelRefusal(payload)) {
+  if (isProviderRefusal(status, payload)) {
     throw new ModelRefusalError(`provider refused the request for '${modelId}'`, secrets);
   }
   if (status === 401 || status === 403) {
@@ -1641,7 +1673,19 @@ const STREAMED_FAILURE_SIGNALS: readonly (readonly [readonly RegExp[], number])[
   [CONTEXT_OVERFLOW_SIGNALS, 400],
   [[/invalid[_ -]?api[_ -]?key|authentication/], 401],
   [[/permission/], 403],
+  // A rate limit stays retryable even when its text names a "policy".
   [[/rate[_ -]?limit|too many requests/], 429],
+  // A filter, safety or policy refusal names its class and is final; "connection refused" is no
+  // refusal (Codex review 2026-12-12: a statusless policy rejection must not enter the retry loop).
+  [
+    [
+      // Letter boundaries, not word boundaries: a structured code joins words with "_"
+      // (`safety_violation`, `model_refusal`), which `\b` does not separate (CodeRabbit review).
+      /content[_ -]?filter|(?<![a-z])safety(?![a-z])|(?<![a-z])refusal(?![a-z])/,
+      /content[_ -]?policy|policy[_ -]?violation|violates?\b.{0,48}\bpolic(?:y|ies)\b|usage[_ -]?polic/,
+    ],
+    400,
+  ],
   [[/invalid[_ -]?request/], 400],
 ];
 
@@ -1657,6 +1701,25 @@ function streamedFailureStatus(chunk: unknown, error: Record<string, unknown>): 
       patterns.some((pattern) => pattern.test(signal)),
     )?.[1] ?? 502
   );
+}
+
+interface LateSendShape {
+  readonly config: ModelProviderConfig;
+  readonly url: string;
+  readonly stream: boolean;
+  readonly includeUsage: boolean;
+  readonly readBounds: ReturnType<typeof dispatchedReadBounds>;
+}
+
+interface LateSend {
+  readonly body: () => string;
+  /** Whether `error` is the caller's own refusal raised at the last preparation. */
+  readonly refused: (error: unknown) => boolean;
+  readonly reservation: () => ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
+  /** The send's reservation, taken now when the transport failed before the body was prepared. */
+  readonly reservedForFailure: () => ReturnType<
+    NonNullable<GatewayCallRequest["attemptAdmission"]>
+  >;
 }
 
 function apiKeyHeaders(config: ModelProviderConfig): Record<string, string> {
@@ -1714,7 +1777,37 @@ function* textChunksOf(
   }
 }
 
+// The attempt's running count of streamed characters, told to a caller that asked to hear it
+// (`GatewayCallRequest.generationObserver`): counted before redaction holds text back, so the count
+// follows the model, not the publication. Counts only.
+function observeGeneration(
+  request: GatewayCallRequest,
+  chunk: unknown,
+  acc: StreamAccumulator,
+): void {
+  const observer = request.generationObserver;
+  if (observer === undefined) return;
+  const added =
+    (reasoningFromChunk(chunk)?.length ?? 0) +
+    (deltaFromChunk(chunk)?.length ?? 0) +
+    toolCallArgumentChars(chunk);
+  if (added === 0) return;
+  acc.generatedChars += added;
+  observer(acc.generatedChars);
+}
+
+function toolCallArgumentChars(chunk: unknown): number {
+  let chars = 0;
+  for (const raw of toolCallDeltasFromChunk(chunk) ?? []) {
+    if (isRecord(raw) && isRecord(raw.function) && typeof raw.function.arguments === "string")
+      chars += raw.function.arguments.length;
+  }
+  return chars;
+}
+
 interface StreamAccumulator {
+  // Characters the provider streamed in this attempt (answer, reasoning, tool-call arguments).
+  generatedChars: number;
   content: string;
   // #3878: the raw reasoning, assembled like the content so the answer normalizes it once.
   reasoning: string;
@@ -1731,6 +1824,7 @@ interface StreamAccumulator {
 
 function newStreamAccumulator(): StreamAccumulator {
   return {
+    generatedChars: 0,
     content: "",
     reasoning: "",
     refusal: "",
@@ -1998,10 +2092,12 @@ function streamTextLanes(read: StreamRead, report: StreamReport): StreamTextLane
 export class OpenAiAdapter implements ProviderAdapter {
   readonly attemptAdmissionBoundary = "transport";
   private readonly now: () => number;
+  private readonly catalogNow: () => number;
   private readonly log: ModelGatewayLogSink;
 
   constructor(private readonly deps: AdapterDeps) {
     this.now = deps.now ?? Date.now;
+    this.catalogNow = deps.catalogNow ?? this.now;
     this.log = withCorrelationId(
       resolveLogSink(deps.log),
       deps.logContext?.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
@@ -2026,7 +2122,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.now, this.log);
+    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
     const toolRequest = {
       ...request,
       tools: catalog.tools.length === 0 ? undefined : catalog.tools,
@@ -2081,7 +2177,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.now, this.log);
+    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
     const dispatched = await this.dispatchCompatibleStream(
       { ...request, tools: catalog.tools.length === 0 ? undefined : catalog.tools },
       config,
@@ -2139,6 +2235,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     report: StreamReport,
   ): AsyncGenerator<StreamTextChunk> {
     const lanes = streamTextLanes(read, report);
+    // Each attempt counts from 0, and says so before its first event: a caller that sums the
+    // attempts of one call sees the boundary even when the retry's first count is not smaller.
+    read.request.generationObserver?.(0);
     const silenceMs = read.bounds?.silenceMs ?? STREAM_IDLE_TIMEOUT_MS;
     const completion = { sawDone: false };
     try {
@@ -2150,6 +2249,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         throwOnStreamedFailure(chunk, read.config.modelId, read.secrets);
         yield* textChunksOf(chunk, lanes, acc, report);
         applyChunkMetadata(chunk, acc, report);
+        observeGeneration(read.request, chunk, acc);
         report.providerUsage = providerReportedUsageOf(acc.usage) ?? report.providerUsage;
       }
       // An explicit provider refusal must retain its refusal class even if the stream then closes.
@@ -2375,6 +2475,11 @@ export class OpenAiAdapter implements ProviderAdapter {
     return new TransportError(`stream read failed for '${config.modelId}'`, secrets);
   }
 
+  // Every HTTP request this adapter sends is one physical send, a compatibility re-dispatch and a
+  // CA-bundle fallback included: each passes the caller's gate and message refresh at the
+  // transport's last body preparation, after DNS and any proxy tunnel. A gate already held here
+  // ends the attempt before the transport is entered, and one that closes later ends it at that
+  // preparation, before any byte of it is written; the gateway waits and admits it again.
   private async dispatch(
     request: ProviderGatewayRequest,
     config: ModelProviderConfig,
@@ -2383,28 +2488,42 @@ export class OpenAiAdapter implements ProviderAdapter {
     bounds?: StreamReadBounds,
     includeUsage = true,
   ): Promise<DispatchedResponse> {
+    if (request.sendGate?.held() === true) throw new SendHeldError();
+    return await this.sendHttp(request, config, secrets, stream, bounds, includeUsage);
+  }
+
+  private async sendHttp(
+    request: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+    stream: boolean,
+    bounds: StreamReadBounds | undefined,
+    includeUsage: boolean,
+  ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
-    const reservation = this.transportReservation(request, config);
-    const { body, deadline } = this.prepareHttpDispatch(
-      this.withRememberedReasoningOmission(request, config, url),
+    const readBounds = dispatchedReadBounds(stream, bounds);
+    const late = this.lateSend(this.withRememberedReasoningOmission(request, config, url), {
       config,
-      reservation,
       url,
       stream,
-      bounds,
       includeUsage,
-    );
+      readBounds,
+    });
+    const deadline = requestDeadline(config.timeoutMs, readBounds, request.cancellationSignal);
     try {
       const response = await gatewayFetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json", ...apiKeyHeaders(config) },
-        body,
+        prepareHeaders: () =>
+          new Headers({ "content-type": "application/json", ...apiKeyHeaders(config) }),
+        prepareAttemptBody: late.body,
         signal: deadline.signal,
         fetchImpl: this.deps.fetchImpl,
         log: this.log,
+        logContext: { correlationId: logCorrelationId(this.log) },
         ...(config.egress !== undefined ? { egress: config.egress } : {}),
       });
       deadline.responseStarted();
+      const reservation = late.reservation();
       return {
         response,
         reservation,
@@ -2419,39 +2538,78 @@ export class OpenAiAdapter implements ProviderAdapter {
       };
     } catch (error) {
       deadline.dispose();
-      const failure = this.mapDispatchError(error, config, deadline.signal, secrets);
-      settleFailedCallerAttempt(reservation, failure, true);
-      throw failure;
+      throw this.failedSend(error, late, config, deadline.signal, secrets);
     }
   }
 
-  private prepareHttpDispatch(
-    request: ProviderGatewayRequest,
+  // A send the caller's policy stopped at its last preparation never left: it keeps its own error
+  // (a held gate reruns the attempt; a refused refresh or grant fails it) and nothing was sent.
+  private failedSend(
+    error: unknown,
+    late: LateSend,
     config: ModelProviderConfig,
-    reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>,
-    url: string,
-    stream: boolean,
-    bounds: StreamReadBounds | undefined,
-    includeUsage: boolean,
-  ): { readonly body: string; readonly deadline: RequestDeadline } {
-    try {
-      request = callerAdmittedRequest(request, reservation);
-      const body = JSON.stringify(
-        stream ? buildStreamBody(request, config, includeUsage) : buildBody(request, config),
-      );
-      const readBounds = dispatchedReadBounds(stream, bounds);
-      logChatDispatch(
-        this.log,
-        chatDispatchFields(url, request, config, body, stream, includeUsage, readBounds),
-      );
-      return {
-        body,
-        deadline: requestDeadline(config.timeoutMs, readBounds, request.cancellationSignal),
-      };
-    } catch (error_) {
-      settleCallerAttempt(reservation, undefined, false, "none");
-      throw error_;
+    signal: AbortSignal,
+    secrets: readonly string[],
+  ): unknown {
+    if (late.refused(error)) {
+      settleFailedCallerAttempt(late.reservation(), error, false);
+      return error;
     }
+    const failure = this.mapDispatchError(error, config, signal, secrets);
+    // A transport failure before the body's preparation still reached for
+    // the provider: it is reserved and settled as dispatched, so the breaker counts it as before.
+    settleFailedCallerAttempt(late.reservedForFailure(), failure, true);
+    return failure;
+  }
+
+  /**
+   * One physical send's body, decided on the connected transport: the caller's gate and message
+   * refresh, then its attempt grant sized from the prompt as it is sent. A failed TLS handshake
+   * never prepares the body.
+   */
+  private lateSend(request: ProviderGatewayRequest, shape: LateSendShape): LateSend {
+    const bodyOf = (sent: GatewayCallRequest): string =>
+      JSON.stringify(
+        shape.stream
+          ? buildStreamBody(sent, shape.config, shape.includeUsage)
+          : buildBody(sent, shape.config),
+      );
+    const planned = bodyOf(request);
+    // The dispatch line stands before the transport is entered and records the planned body; the
+    // final preparation applies the caller's refresh (which only removes withdrawn context) and
+    // its output grant to what is actually sent.
+    logChatDispatch(
+      this.log,
+      chatDispatchFields(
+        shape.url,
+        request,
+        shape.config,
+        planned,
+        shape.stream,
+        shape.includeUsage,
+        shape.readBounds,
+      ),
+    );
+    let reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
+    const raised = new Set<unknown>();
+    const prepare = (): string => {
+      const sent = physicalSendRequest(request);
+      reservation ??= this.transportReservation(sent, shape.config);
+      return bodyOf(callerAdmittedRequest(sent, reservation));
+    };
+    return {
+      body: (): string => {
+        try {
+          return prepare();
+        } catch (error) {
+          raised.add(error);
+          throw error;
+        }
+      },
+      refused: (error) => raised.has(error),
+      reservation: () => reservation,
+      reservedForFailure: () => (reservation ??= this.transportReservation(request, shape.config)),
+    };
   }
 
   private transportReservation(
@@ -2459,13 +2617,16 @@ export class OpenAiAdapter implements ProviderAdapter {
     config: ModelProviderConfig,
   ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> {
     const admit = request.attemptAdmission;
-    if (admit === undefined) return undefined;
-    const reservation = admit({
+    const transportAdmit = request[transportAttemptAdmission];
+    if (admit === undefined && transportAdmit === undefined) return undefined;
+    const input = {
       promptTokens: countGatewayPromptTokens(request, undefined, {
         reasoningHistoryField: config.reasoningHistoryField,
       }),
       maxOutputTokens: dispatchedMaxOutputTokens(request, config) ?? 0,
-    });
+    };
+    const reservation =
+      transportAdmit === undefined ? admit?.(input) : transportAdmit(input, request.messages);
     if (reservation === undefined)
       throw new CallerAttemptAdmissionError(
         "Caller synthesis attempt grant exhausted before HTTP dispatch",
@@ -2491,7 +2652,9 @@ export class OpenAiAdapter implements ProviderAdapter {
       memoScope,
       url,
     };
-    const mode = chatCompatibilityMode(memoScope, url, this.now);
+    const mode =
+      callChatCompatibility.get(this.deps.compatibilityCallScope ?? request) ??
+      chatCompatibilityMode(memoScope, url, this.now);
     if (mode === "whole-body") {
       return this.dispatchWithReasoningFallback(request, config, () =>
         this.dispatchWithOutputTokenFallback(request, config, (field) =>
@@ -2536,6 +2699,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       failed.dispose();
     }
     this.logChatCompatibilityRetry(url, config, failed.response.status, "stream_options");
+    callChatCompatibility.set(this.deps.compatibilityCallScope ?? request, "omit-usage");
     // A deployment can reject the output-token field only once the stream shape is accepted, so the
     // field fallback wraps every compatibility dispatch, not only the first (PR #3625 review).
     return this.dispatchWithOutputTokenFallback(request, config, (field) =>
@@ -2591,6 +2755,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       failed.dispose();
     }
     this.logChatCompatibilityRetry(url, config, failed.response.status, "stream");
+    callChatCompatibility.set(this.deps.compatibilityCallScope ?? request, "whole-body");
     const retry = await this.dispatchWithOutputTokenFallback(request, config, (field) =>
       this.dispatchWithinBudget(context, { stream: false, includeUsage: true, field }),
     );
@@ -2609,10 +2774,12 @@ export class OpenAiAdapter implements ProviderAdapter {
       this.deps.compatibilityMemoScope ?? config,
       chatCompletionsUrl(config),
     );
+    // The call's own correction wins over the endpoint memo: the deployment behind a remembered
+    // field can have changed, and this call has just been told by name which field it refuses.
     return (
       config.outputTokenParameter ??
+      callOutputTokenFields.get(this.deps.compatibilityCallScope ?? request) ??
       remembered ??
-      callOutputTokenFields.get(request) ??
       sentOutputTokenField(request, config)
     );
   }
@@ -2637,25 +2804,31 @@ export class OpenAiAdapter implements ProviderAdapter {
     const url = chatCompletionsUrl(config);
     const other = OTHER_OUTPUT_TOKEN_FIELD[field];
     this.logChatCompatibilityRetry(url, config, first.response.status, field);
+    // Recorded before the other field is sent (Codex review #9): the provider refused `field` by
+    // name, so this logical call's next attempt starts from `other` even when the corrected request
+    // resets before its headers or answers 503. Not remembered for the endpoint, so no other
+    // rejection can poison later requests; that memo keeps only a field that was accepted.
+    const callScope = this.deps.compatibilityCallScope ?? request;
+    callOutputTokenFields.set(callScope, other);
     const retry = await send(other);
     if (retry.response.ok) {
       rememberOutputTokenField(this.deps.compatibilityMemoScope ?? config, url, other);
-    } else if (await this.rejectedForAnotherParameter(retry, other, config, secrets)) {
-      // Not remembered for the endpoint (no other rejection may poison later requests), but this
-      // logical call's next compatibility retry starts from the field that was not the cause.
-      callOutputTokenFields.set(request, other);
+    } else if (!(await this.failedForAnotherReason(retry, other, config, secrets))) {
+      // The provider refuses the other field by name as well: the call pins neither.
+      callOutputTokenFields.delete(callScope);
     }
     return retry;
   }
 
-  // A failed retry that does not reject the field it sent (a reasoning or stream-shape rejection).
-  private async rejectedForAnotherParameter(
+  // A failed retry that does not reject the field it sent: a reasoning or stream-shape rejection,
+  // or a failure of the provider itself (an overload, a gateway timeout).
+  private async failedForAnotherReason(
     retry: DispatchedResponse,
     field: OutputTokenField,
     config: ModelProviderConfig,
     secrets: readonly string[],
   ): Promise<boolean> {
-    if (!isStrictChatShapeRejection(retry.response.status)) return false;
+    if (!isStrictChatShapeRejection(retry.response.status)) return true;
     const payload = await this.readErrorBody(retry.response.clone(), config, secrets, retry.signal);
     return !rejectsOutputTokenField(payload, field);
   }

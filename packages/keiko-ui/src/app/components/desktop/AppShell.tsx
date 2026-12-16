@@ -10,7 +10,11 @@ import {
   withGroundingScopeRefresh,
   updateGroundingScopes,
 } from "@/lib/chat-grounding-mutation";
-import type { ClientFilesScopeDecision } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  isParallelSessionLimit,
+  type ClientFilesScopeDecision,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import dynamic, { type DynamicOptionsLoadingProps } from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -18,9 +22,12 @@ import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
 // raised during hydration or an early boot crash is delivered rather than only buffered.
 import "@/lib/install-client-diagnostics";
-import { GlobalSupportReportAction } from "./SupportReportButton";
-import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
-import { useBackendHealth } from "./hooks/useBackendHealth";
+import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
+import { useWindowTypeLimitNotice, type WindowTypeLimitNoticeState } from "./WindowTypeLimitNotice";
+import {
+  ModelSpeedThresholdsContext,
+  modelSpeedThresholdsOf,
+} from "./model-speed/ModelSpeedThresholdsContext";
 import { AppShellBoundary } from "./AppShellBoundary";
 import { AppBootPlaceholder } from "./AppBootPlaceholder";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
@@ -40,6 +47,8 @@ import { type Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkspace } from "./hooks/useWorkspace";
+import { NEW_WORKBENCH_CFG_KEY } from "./hooks/codingWorkbenchSlots";
+import type { RailOpenCount } from "./LeftRail";
 import {
   appendConnectorScope,
   appendConnectedScope,
@@ -318,6 +327,13 @@ export function LeftRailLoading({ error }: Readonly<DynamicOptionsLoadingProps>)
   return <div className="rail rail-left" aria-hidden="true" />;
 }
 
+// Owner decision 2026-12-12: the type-limit notice is reached only once a limit refused a window,
+// so it stays out of the first-load chunk like the dialogs above (Issue #1207 initial-page budget).
+const WindowTypeLimitNotice = dynamic(
+  () => import("./WindowTypeLimitNoticeView").then((mod) => mod.WindowTypeLimitNotice),
+  { ssr: false },
+);
+
 // Preserve the navigation's layout slot while the client shell loads its existing controls.
 // A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
 const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail), {
@@ -333,6 +349,14 @@ const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail),
 const NewWindowDialog = dynamic(
   () => import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
   { ssr: false, loading: () => null },
+);
+
+// The readiness notice and the global failure's report action speak only once something failed, so
+// they and their Support report code load after the first page (Issue #1207 initial-page budget).
+// A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
+const ShellFailureNotices = dynamic(
+  () => import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices),
+  { ssr: false },
 );
 
 function unavailableStartupNotice(
@@ -396,6 +420,20 @@ function deriveOpenTools(wins: readonly AppWindow[] | null): ReadonlySet<string>
     if (WIN_TYPES[w.type].tool === true) out.add(w.type);
   }
   return out;
+}
+
+/** How many Chat and Coding Workbench windows are open, for the Left Rail's launcher badges. */
+function railOpenCounts(
+  wins: readonly AppWindow[] | null,
+  limit: number,
+): { readonly chat: RailOpenCount; readonly coding: RailOpenCount } {
+  let chat = 0;
+  let coding = 0;
+  for (const win of wins ?? []) {
+    if (win.type === "chat") chat += 1;
+    else if (win.type === "coding") coding += 1;
+  }
+  return { chat: { open: chat, limit }, coding: { open: coding, limit } };
 }
 
 function dispatchWorkspaceSearchFocus(): void {
@@ -1684,6 +1722,12 @@ export function opensDirectlyFromPalette(type: WindowType): boolean {
   return type === "connector";
 }
 
+/** The server's parallel-session limit once `/api/health` answered with a valid one, else 5. */
+function parallelSessionLimitOf(health: BackendHealth): number {
+  const limit = health.state === "loaded" ? health.health.parallelSessionLimit : undefined;
+  return isParallelSessionLimit(limit) ? limit : DEFAULT_PARALLEL_SESSION_LIMIT;
+}
+
 function focusCreatedWindow(id: string): void {
   requestAnimationFrame(() => {
     const el = document.querySelector<HTMLElement>(`[data-window-id="${id}"]`);
@@ -2823,8 +2867,29 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
+  const backendHealth = useBackendHealth();
+  // Memoized on the two numbers, so a health poll that changes nothing re-renders no indicator.
+  const configuredSpeed = modelSpeedThresholdsOf(
+    backendHealth.state === "loaded" ? backendHealth.health.modelSpeed : undefined,
+  );
+  const { fastTokensPerSecond, slowTokensPerSecond } = configuredSpeed;
+  const modelSpeedThresholds = useMemo(
+    () => ({ fastTokensPerSecond, slowTokensPerSecond }),
+    [fastTokensPerSecond, slowTokensPerSecond],
+  );
+  const parallelSessionLimit = parallelSessionLimitOf(backendHealth);
+  // The notice is built from the workspace it reports on, so the refusal reaches it through a ref.
+  const reportWindowTypeLimitRef = useRef<WindowTypeLimitNoticeState["report"] | null>(null);
+  const reportWindowTypeLimit = useCallback(
+    (type: WindowType, limit: number, cfg?: AppWindow["cfg"]): void => {
+      reportWindowTypeLimitRef.current?.(type, limit, cfg);
+    },
+    [],
+  );
   const ws = useWorkspace(wsRef, {
     cameraSmoothness,
+    parallelSessionLimit,
+    onWindowTypeLimitReached: reportWindowTypeLimit,
     onScopeBind: handleScopeBind,
     onScopeUnbind: handleScopeUnbind,
     onConnectorBind: handleConnectorBind,
@@ -2833,6 +2898,8 @@ function AppShellInner(): ReactNode {
     onGitChangeUnbind: handleGitChangeUnbind,
     onWindowLimitReached: reportWindowLimit,
   });
+  const windowTypeLimit = useWindowTypeLimitNotice(ws.api, ws.wins);
+  reportWindowTypeLimitRef.current = windowTypeLimit.report;
   wsWinsForBindingRef.current = ws.wins;
   wsConnectionsForBindingRef.current = ws.conns;
   const forgetUnownedFilesConnection = useCallback((): void => {
@@ -2986,7 +3053,6 @@ function AppShellInner(): ReactNode {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [commandPaletteOpener, setCommandPaletteOpener] = useState<HTMLElement | null>(null);
   const [windowPaletteOpen, setWindowPaletteOpen] = useState(false);
-  const backendHealth = useBackendHealth();
   const [editorHosts, setEditorHosts] = useState<ReadonlyMap<string, EditorPaletteHost>>(
     () => new Map(),
   );
@@ -3198,6 +3264,17 @@ function AppShellInner(): ReactNode {
     [viewZoom, canFitView, ws.api],
   );
   const onOpenFiles = useCallback((): void => pick("files"), [pick]);
+  // The rail's Workbench launcher opens one more Workbench per click, like New chat: the first in
+  // slot 0, each further one in the lowest free slot, and past the limit the type-limit notice.
+  const onNewWorkbench = useCallback((): void => {
+    const createdId = ws.api.add("coding", { [NEW_WORKBENCH_CFG_KEY]: true });
+    if (createdId !== null) focusCreatedWindow(createdId);
+  }, [ws.api]);
+  const railCounts = useMemo(
+    () => railOpenCounts(ws.wins, parallelSessionLimit),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chromeWindowsSignature covers the window types the counts read; geometry-only frames must keep the counts' identity
+    [chromeWindowsSignature, parallelSessionLimit],
+  );
 
   // uiux-fix F008 C220 — some tool surfaces used to be full pages. Once the workspace is hydrated,
   // open their singleton window via the existing tool seam (idempotent: only when not already open)
@@ -3286,117 +3363,124 @@ function AppShellInner(): ReactNode {
   }, [modalOpen]);
 
   return (
-    <ActiveWorkspaceProvider value={activeWorkspace}>
-      <ChatSessionProvider value={session}>
-        <EditorPaletteHostRegistryProvider register={registerEditorHost}>
-          <EditorShellActionsProvider value={editorShellActions}>
-            <WorkspaceReplaceBufferProvider>
-              <WsContext.Provider value={wsContextValue}>
-                {/* GEN-UI-A11Y-004 — one always-mounted app-level live-region pair. The AnnouncerProvider
+    <ModelSpeedThresholdsContext.Provider value={modelSpeedThresholds}>
+      <ActiveWorkspaceProvider value={activeWorkspace}>
+        <ChatSessionProvider value={session}>
+          <EditorPaletteHostRegistryProvider register={registerEditorHost}>
+            <EditorShellActionsProvider value={editorShellActions}>
+              <WorkspaceReplaceBufferProvider>
+                <WsContext.Provider value={wsContextValue}>
+                  {/* GEN-UI-A11Y-004 — one always-mounted app-level live-region pair. The AnnouncerProvider
             renders its role="status"/role="alert" regions as siblings of `.app`, OUTSIDE the window
             layer, so they never unmount and any surface can post an outcome via useAnnouncer(). */}
-                <AnnouncerProvider>
-                  <div ref={backgroundRef} className="app">
-                    {/* WCAG 2.4.1 — bypass blocks: the first focusable element jumps keyboard
+                  <AnnouncerProvider>
+                    <div ref={backgroundRef} className="app">
+                      {/* WCAG 2.4.1 — bypass blocks: the first focusable element jumps keyboard
               users past the header/rail straight to the workspace (design/accessibility.html §04). */}
-                    <a className="skip-link" href="#main">
-                      {t("app.skipToContent")}
-                    </a>
-                    {/* WCAG 2.4.6 — visually-hidden page heading for screen readers */}
-                    <h1 className="visually-hidden">{t("app.workspaceHeading")}</h1>
-                    <Header
-                      notice={BROWSER_APPROVAL_NOTICE}
-                      workspaceZoom={workspaceZoom}
-                      layoutLocked={ws.layoutLocked}
-                      onToggleLayoutLock={ws.api.toggleLayoutLock}
-                      onTileAll={ws.api.tileAll}
-                      onSplitFront={ws.api.splitFront}
-                      onCascade={ws.api.cascade}
-                    />
-                    <div className="mid">
-                      {needsGatewaySetup ? null : (
-                        <LeftRail
-                          openTools={openTools}
-                          onTool={onTool}
-                          onNewChat={onNewChat}
-                          onOpenFiles={onOpenFiles}
-                          theme={theme}
-                          onToggleTheme={toggleTheme}
-                        />
-                      )}
-                      <div className="stage" id="main" tabIndex={-1}>
-                        <Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat}>
-                          <UpdateStartupNotice
-                            ready={updateStartupReady}
-                            openUpdates={openUpdatesFromStartup}
+                      <a className="skip-link" href="#main">
+                        {t("app.skipToContent")}
+                      </a>
+                      {/* WCAG 2.4.6 — visually-hidden page heading for screen readers */}
+                      <h1 className="visually-hidden">{t("app.workspaceHeading")}</h1>
+                      <Header
+                        notice={BROWSER_APPROVAL_NOTICE}
+                        workspaceZoom={workspaceZoom}
+                        layoutLocked={ws.layoutLocked}
+                        onToggleLayoutLock={ws.api.toggleLayoutLock}
+                        onTileAll={ws.api.tileAll}
+                        onSplitFront={ws.api.splitFront}
+                        onCascade={ws.api.cascade}
+                      />
+                      <div className="mid">
+                        {needsGatewaySetup ? null : (
+                          <LeftRail
+                            openTools={openTools}
+                            onTool={onTool}
+                            onNewChat={onNewChat}
+                            onNewWorkbench={onNewWorkbench}
+                            onOpenFiles={onOpenFiles}
+                            chatCount={railCounts.chat}
+                            workbenchCount={railCounts.coding}
+                            theme={theme}
+                            onToggleTheme={toggleTheme}
                           />
-                        </Workspace>
-                        {/* Release 0.2.0 — rejected connect gesture (source limit reached). Mirrors the
+                        )}
+                        <div className="stage" id="main" tabIndex={-1}>
+                          <Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat}>
+                            <UpdateStartupNotice
+                              ready={updateStartupReady}
+                              openUpdates={openUpdatesFromStartup}
+                            />
+                          </Workspace>
+                          {/* Release 0.2.0 — rejected connect gesture (source limit reached). Mirrors the
                   AttachmentStrip rejection-alert pattern: local state + role="alert", inline. */}
-                        <div className={styles.cmpSourceAlertStack}>
-                          <DiagnosticReadinessNotice health={backendHealth} />
-                          <GlobalSupportReportAction />
-                          {sourceConnectionNotice !== null && (
-                            <div className="source-limit-alert" role="alert">
-                              <span>{sourceConnectionNotice}</span>
-                              {unownedFilesConnectionId !== null && (
-                                <button type="button" onClick={forgetUnownedFilesConnection}>
-                                  {t("chat.grounding.forgetConnection")}
+                          <div className={styles.cmpSourceAlertStack}>
+                            {windowTypeLimit.refused === null ? null : (
+                              <WindowTypeLimitNotice state={windowTypeLimit} wins={ws.wins} />
+                            )}
+                            <ShellFailureNotices health={backendHealth} />
+                            {sourceConnectionNotice !== null && (
+                              <div className="source-limit-alert" role="alert">
+                                <span>{sourceConnectionNotice}</span>
+                                {unownedFilesConnectionId !== null && (
+                                  <button type="button" onClick={forgetUnownedFilesConnection}>
+                                    {t("chat.grounding.forgetConnection")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="source-limit-alert-dismiss"
+                                  aria-label={t("workspace.notice.dismiss")}
+                                  onClick={() => setSourceConnectionNotice(null)}
+                                >
+                                  ×
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className="source-limit-alert-dismiss"
-                                aria-label={t("workspace.notice.dismiss")}
-                                onClick={() => setSourceConnectionNotice(null)}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          )}
+                              </div>
+                            )}
+                          </div>
                         </div>
+                        {needsGatewaySetup ? null : (
+                          <RightRail openTools={openTools} onTool={onTool} />
+                        )}
                       </div>
-                      {needsGatewaySetup ? null : (
-                        <RightRail openTools={openTools} onTool={onTool} />
-                      )}
+                      <Footer
+                        winCount={winCount}
+                        windows={footerWindows}
+                        windowPaletteOpen={windowPaletteOpen}
+                        onToggleWindowPalette={toggleWindowPalette}
+                        onSelectWindow={selectFooterWindow}
+                        onCloseWindowPalette={closeWindowPalette}
+                        statusRef={setStatusRef}
+                        backendHealth={backendHealth}
+                      />
                     </div>
-                    <Footer
-                      winCount={winCount}
-                      windows={footerWindows}
-                      windowPaletteOpen={windowPaletteOpen}
-                      onToggleWindowPalette={toggleWindowPalette}
-                      onSelectWindow={selectFooterWindow}
-                      onCloseWindowPalette={closeWindowPalette}
-                      statusRef={setStatusRef}
-                      backendHealth={backendHealth}
-                    />
-                  </div>
-                  {pending !== null && (
-                    <NewWindowDialog
-                      type={pending}
-                      types={WIN_TYPES}
-                      opener={newWindowOpener}
-                      onConfirm={confirmNew}
-                      onClose={closeDialog}
-                    />
-                  )}
-                  {commandPaletteOpen ? (
-                    <CommandPalette
-                      appCommands={commands}
-                      editorHost={activeEditorHost}
-                      shortcutLabels={shellShortcutState.labels}
-                      opener={commandPaletteOpener}
-                      onClose={closeCommands}
-                    />
-                  ) : null}
-                  {needsGatewaySetup ? <GatewaySetupDialog /> : null}
-                </AnnouncerProvider>
-              </WsContext.Provider>
-            </WorkspaceReplaceBufferProvider>
-          </EditorShellActionsProvider>
-        </EditorPaletteHostRegistryProvider>
-      </ChatSessionProvider>
-    </ActiveWorkspaceProvider>
+                    {pending !== null && (
+                      <NewWindowDialog
+                        type={pending}
+                        types={WIN_TYPES}
+                        opener={newWindowOpener}
+                        onConfirm={confirmNew}
+                        onClose={closeDialog}
+                      />
+                    )}
+                    {commandPaletteOpen ? (
+                      <CommandPalette
+                        appCommands={commands}
+                        editorHost={activeEditorHost}
+                        shortcutLabels={shellShortcutState.labels}
+                        opener={commandPaletteOpener}
+                        onClose={closeCommands}
+                      />
+                    ) : null}
+                    {needsGatewaySetup ? <GatewaySetupDialog /> : null}
+                  </AnnouncerProvider>
+                </WsContext.Provider>
+              </WorkspaceReplaceBufferProvider>
+            </EditorShellActionsProvider>
+          </EditorPaletteHostRegistryProvider>
+        </ChatSessionProvider>
+      </ActiveWorkspaceProvider>
+    </ModelSpeedThresholdsContext.Provider>
   );
 }
 

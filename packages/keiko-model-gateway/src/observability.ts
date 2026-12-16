@@ -37,6 +37,7 @@ import {
 } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
+import { SendHeldError } from "./gateway-physical-send.js";
 export type ModelGatewayLogLevel = "debug" | "info" | "warn" | "error";
 
 // A narrowing of the server's category union. Kept to the three surfaces this package owns so a
@@ -391,6 +392,8 @@ export function activityLogErrorKind(error: unknown): ActivityLogErrorKind {
   if (error instanceof ProviderEmptyAnswerError || error instanceof ProviderOutputExhaustedError) {
     return "validation-failed";
   }
+  // A caller's paused run held the send at its last preparation: nothing left, never a fault.
+  if (error instanceof SendHeldError) return "cancelled";
   const kind = logErrorKind(error).toLowerCase();
   if (kind === "gateway_attempt_admission_denied") return "authority-denied";
   const matched = ACTIVITY_LOG_ERROR_KIND_RULES.find(({ pattern }) => pattern.test(kind));

@@ -15,6 +15,11 @@ export interface AppWindow {
   readonly cfg: Record<string, WindowCfgValue>;
   readonly max: boolean;
   readonly minimized?: boolean;
+  /**
+   * Set only in the persisted layout: a Chat over the parallel-session limit that waits off the
+   * canvas until the limit leaves room again (see hooks/workspaceParking.ts).
+   */
+  readonly parked?: boolean;
   readonly prev?: {
     readonly x: number;
     readonly y: number;

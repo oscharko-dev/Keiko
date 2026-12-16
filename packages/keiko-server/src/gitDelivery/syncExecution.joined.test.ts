@@ -12,7 +12,8 @@ import {
 } from "@oscharko-dev/keiko-git";
 import { openNativeWriteGateEntries } from "../coding-runtime/nativeWriteGate.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
-import { runSyncExecute } from "./syncExecution.js";
+import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
+import { buildSyncPreview, runSyncExecute } from "./syncExecution.js";
 import { JOIN_TIMEOUT_MS } from "./syncIntegration.js";
 import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
@@ -91,6 +92,38 @@ function diverge(f: Repositories, incomingFiles: Readonly<Record<string, string>
   git(f.root, "commit", "--quiet", "-m", "Local");
 }
 
+it.each(["branch", "upstream"] as const)(
+  "refuses a Pull whose %s changed before it could reserve the checkout",
+  async (change) => {
+    const f = repositories();
+    const preview = await buildSyncPreview("pull", f.root, undefined);
+    if (change === "branch") {
+      git(f.root, "switch", "--quiet", "--track", "-c", "topic", "origin/main");
+    } else {
+      git(f.root, "update-ref", "refs/remotes/origin/topic", "HEAD");
+      git(f.root, "branch", "--set-upstream-to", "origin/topic");
+    }
+    const head = git(f.root, "rev-parse", "HEAD");
+    const admission = createCodingRunAdmission();
+    const beforeRemoteDispatch = vi.fn(() => true);
+    const result = await runSyncExecute(
+      "pull",
+      f.root,
+      undefined,
+      {
+        beforeRemoteDispatch,
+        reserveCheckoutMutation: (workspaceRoot): (() => void) | undefined =>
+          admission.reserveBranchChange({ workspaceRoot, runId: "pull" }),
+      },
+      preview,
+    );
+    expect(result.outcome).toBe("checkout-busy");
+    expect(beforeRemoteDispatch).not.toHaveBeenCalled();
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(head);
+    expect(admission.branchChangeInProgress(f.root)).toBe(false);
+  },
+);
+
 describe("a merge or rebase pull that joined", () => {
   it.each(["merge", "rebase"] as const)(
     "is not an authentication failure because a %s names `publickey` in its files",
@@ -162,7 +195,7 @@ describe("a merge or rebase pull that joined", () => {
 // The undo of a strategy pull that stopped in the middle of a merge runs inside the hold the pull
 // took, so a runtime write never starts between the stop and the undo (#4659 review).
 describe("the undo of a stopped pull", () => {
-  it("runs inside the workspace write gate the pull holds", async () => {
+  it("runs inside the workspace write gate and checkout reservation the pull holds", async () => {
     const f = repositories();
     write(f.incoming, "conflict.txt", "theirs\n");
     git(f.incoming, "add", "--all");
@@ -172,18 +205,29 @@ describe("the undo of a stopped pull", () => {
     git(f.root, "add", "--all");
     git(f.root, "commit", "--quiet", "-m", "Local");
     const gateOpenDuring: Record<string, boolean> = {};
+    const admission = createCodingRunAdmission();
+    const reserveCheckoutMutation = (workspaceRoot: string): (() => void) | undefined =>
+      admission.reserveBranchChange({ runId: "", workspaceRoot });
     const runner: GitProcessRunner = (args, options) => {
       const command = gitSubcommand(args) ?? "";
-      if (args.includes("--abort")) gateOpenDuring.abort = openNativeWriteGateEntries() > 0;
+      if (args.includes("--abort")) {
+        gateOpenDuring.abort = openNativeWriteGateEntries() > 0;
+        gateOpenDuring.checkout = admission.branchChangeInProgress(f.root);
+      }
       if (["merge", "rebase", "diff", "ls-files", "update-ref"].includes(command))
         return gitWorktreeWriteRunner(args, options);
       return ["fetch", "ls-remote"].includes(command)
         ? defaultGitNetworkProcessRunner(args, options)
         : defaultGitProcessRunner(args, options);
     };
-    const result = await runSyncExecute("pull", f.root, undefined, { ...pin(f, "merge"), runner });
+    const result = await runSyncExecute("pull", f.root, undefined, {
+      ...pin(f, "merge"),
+      runner,
+      reserveCheckoutMutation,
+    });
     expect(result.conflict).toMatchObject({ restored: true, files: ["conflict.txt"] });
-    expect(gateOpenDuring).toEqual({ abort: true });
+    expect(gateOpenDuring).toEqual({ abort: true, checkout: true });
+    expect(admission.branchChangeInProgress(f.root)).toBe(false);
   });
 });
 

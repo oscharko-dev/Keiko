@@ -64,8 +64,7 @@ export interface PendingCodingJiraInput {
 }
 interface Dependencies {
   readonly store: Pick<UiHandlerDeps["store"], "codingHistory">;
-  readonly codingRuntimeOrchestrator?:
-    Pick<NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>, "refreshHistory"> | undefined;
+  readonly refreshCodingHistoryForRun?: ((runId: string) => Promise<void>) | undefined;
   readonly atlassianConnectorCredentials?:
     | Pick<
         AtlassianConnectorCredentialDeps,
@@ -262,9 +261,8 @@ function pendingState(
         return refuse();
       transcript.humanInput(started, view, input.context.correlationId);
       pending.requestId = view.requestId;
-      // The real graph is late-bound by installCodingJiraPods. Persist first; notify without
-      // changing the authority snapshot which current() compares during submit and consume.
-      void input.deps.codingRuntimeOrchestrator?.refreshHistory(binding.authority.runId);
+      // Publish after persistence so the owning run's refreshed view includes this input.
+      void input.deps.refreshCodingHistoryForRun?.(binding.authority.runId);
     },
   };
   return pending;

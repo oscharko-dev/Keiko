@@ -1,6 +1,12 @@
 "use client";
 
+import { formatClockTime, formatDate } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { isToolCallingVerificationFresh } from "@oscharko-dev/keiko-contracts/runtime/gateway";
+import {
+  LIVE_CODING_SESSION_WARNING_CLASS,
+  LiveCodingSessionWarning,
+} from "./LiveCodingSessionWarning";
 import { ChatConnectorsControl } from "./ChatConnectorsControl";
 import {
   ConnectorWindowsProvider,
@@ -96,10 +102,18 @@ import {
   expectedMarkdownSkillSelection,
   type ChatMarkdownSkill,
 } from "./hooks/useChatMarkdownSkill";
-import { MarkdownSkillControl } from "./skills/MarkdownSkillControl";
+import { MarkdownSkillControl, MarkdownSkillNotice } from "./skills/MarkdownSkillControl";
+import composerParts from "./composer/composerParts.module.css";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
+import {
+  ChatModelProgressNotice,
+  ModelSpeedIndicator,
+  ToolWaitNotice,
+} from "./model-speed/ModelSpeedIndicator";
+import { useChatModelProgress } from "./model-speed/useChatModelProgress";
 import { AnswerCopyButton } from "./AnswerCopyButton";
+import { StartCodingTaskButton } from "./codingTaskHandoff";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
 import {
@@ -212,6 +226,10 @@ import {
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
 import { sourceKindLabel } from "@/lib/memory-source-label";
+import {
+  liveCodingSessionSentenceKey,
+  type LiveCodingSessionMemoryHold,
+} from "@/lib/live-coding-session";
 import { formatUserError } from "./format-error";
 import type {
   CapsuleListEntry,
@@ -244,6 +262,9 @@ import type {
 } from "@/lib/types";
 import { isConversationEligibleModel } from "@/lib/types";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
+
+// The model picker trigger: the global look plus the chip's own unbounded width.
+const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ChevronIcon = Icons.chevron;
@@ -400,13 +421,13 @@ const CHAT_TURN_CONTENT_VISIBILITY_STYLE: CSSProperties = {
   containIntrinsicSize: `auto ${String(CHAT_TURN_ESTIMATED_BLOCK_SIZE_PX)}px`,
 };
 
-function timeLabel(timestamp: number): string {
+function timeLabel(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = formatClockTime(timestamp, locale);
   // uiux-fix F041 (C176) — chats persist across days/weeks: a bare "14:32" from
   // last week is indistinguishable from today's, so older messages carry a date.
   if (date.toDateString() === new Date().toDateString()) return time;
-  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  return `${date.toLocaleDateString(locale, { month: "short", day: "numeric" })}, ${time}`;
 }
 
 // Issue #153 — system messages that carry a workflow runId are rendered inline as
@@ -567,6 +588,16 @@ export function speakableAnswerText(message: ChatMessage): string {
 // as written, a literal tag included.
 function carriesOwnAssessment(message: ChatMessage): boolean {
   return message.groundedAnswer !== undefined && message.content.includes("<assessment>");
+}
+
+/**
+ * The answer as it leaves the Chat, by Copy or into a coding task (#4698 review): Keiko's note
+ * about a claim the answer makes always travels with it, so the next reader and the next run see
+ * the same correction the person saw.
+ */
+function answerWithClaimNotice(message: ChatMessage, claimNoticeText: string | undefined): string {
+  const text = answerReadingText(message);
+  return claimNoticeText === undefined ? text : `${text}\n\n${claimNoticeText}`;
 }
 
 /** The answer as reading text for copying and speech: a grounded answer's assessment tags go. */
@@ -1073,13 +1104,13 @@ function ChatBubbleFooterActions({
         />
       ) : null}
       <MessageCopyButton
-        content={
-          claimNoticeText === undefined
-            ? answerReadingText(message)
-            : `${answerReadingText(message)}\n\n${claimNoticeText}`
-        }
+        content={answerWithClaimNotice(message, claimNoticeText)}
         citationCeiling={groundedCitationCeiling(message.groundedAnswer)}
         grounded={message.groundedAnswer !== undefined}
+      />
+      <StartCodingTaskButton
+        text={answerWithClaimNotice(message, claimNoticeText)}
+        label={t("chat.answer.startCodingTask")}
       />
       {canCollapse ? (
         <button
@@ -1198,6 +1229,7 @@ function ChatBubbleImpl({
   readonly layout?: "stack" | "turn";
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   // GEN-PERF-CHAT-002 — settled bubbles only need activeChat (a low-frequency field). Reading it
   // from the catalog context (whose useMemo excludes draft/streamingAssistantMessage/sendStatus)
   // instead of the full-state context stops every settled bubble from re-rendering on each
@@ -1304,11 +1336,8 @@ function ChatBubbleImpl({
         {/* uiux-fix F041 (C176) — full date+time stays reachable via title.
             uiux-fix F042 (C208) — footer row: timestamp left, assistant-only actions right. */}
         <div className="chat-msg-foot">
-          <div
-            className="chat-msg-time"
-            title={new Date(displayedMessage.timestamp).toLocaleString()}
-          >
-            {timeLabel(displayedMessage.timestamp)}
+          <div className="chat-msg-time" title={formatDate(displayedMessage.timestamp, locale)}>
+            {timeLabel(displayedMessage.timestamp, locale)}
           </div>
           <ChatBubbleFooterActions
             isUser={isUser}
@@ -1423,7 +1452,6 @@ function ConversationThreadImpl({
   registerQuestionAnchor,
   focusedMessageId,
 }: ConversationThreadProps): ReactNode {
-  const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const turns = useMemo(() => conversationTurns(messages), [messages]);
   const turnWindow = useMemo(
@@ -1554,26 +1582,111 @@ function ConversationThreadImpl({
           </div>
         </div>
       ) : null}
-      {sending && sendStatus !== "streaming" ? (
-        <div className="chat-turn chat-turn-pending">
-          <div className="chat-turn-cell chat-turn-prompt" />
-          <div className="chat-turn-cell chat-turn-answer">
-            <div className="chatw-typing-row">
-              {sendStatus === "awaiting-decision" ? null : <TypingBubble />}
-              {hasGroundingScope(activeChat) ? (
-                <button
-                  type="button"
-                  className="grounded-cancel-btn"
-                  aria-label={t("chat.grounded.cancel")}
-                  onClick={onCancelGrounded}
-                >
-                  {t("common.cancel")}
-                </button>
-              ) : null}
-            </div>
-          </div>
+      <ChatPendingTurn
+        sending={sending}
+        sendStatus={sendStatus}
+        activeChat={activeChat}
+        messages={messages}
+        streamingAssistantMessage={streamingAssistantMessage}
+        onCancelGrounded={onCancelGrounded}
+      />
+    </div>
+  );
+}
+
+// The live turn's own rows: the typing row with its calm wait notices, then the speed indicator
+// while the answer streams (owner decision 2026-12-12). Its once-a-second clock re-renders only
+// these rows, never the conversation above them.
+function ChatPendingTurn({
+  sending,
+  sendStatus,
+  activeChat,
+  messages,
+  streamingAssistantMessage,
+  onCancelGrounded,
+}: {
+  readonly sending: boolean;
+  readonly sendStatus: SendStatus;
+  readonly activeChat: Chat | undefined;
+  readonly messages: readonly ChatMessage[];
+  readonly streamingAssistantMessage: ChatMessage | undefined;
+  readonly onCancelGrounded: () => void;
+}): ReactNode {
+  const session = useChatSessionContext();
+  const modelServiceRetrying = session.modelServiceRetrying === true;
+  const progress = useChatModelProgress({
+    live: sending,
+    measuring: sendStatus === "contacting" || sendStatus === "streaming",
+    chatKey: `${activeChat?.id ?? "new"}:${String(messages.length)}`,
+    messages,
+    streamingAssistantMessage,
+    progress: session.modelProgress,
+  });
+  const { modelSpeed, toolWait, runningTool } = progress;
+  const tool =
+    runningTool === undefined ? null : <ToolWaitNotice view={toolWait} tool={runningTool} />;
+  if (sendStatus === "streaming")
+    return (
+      <div className="chat-turn chat-turn-pending">
+        <div className="chat-turn-cell chat-turn-prompt" />
+        <div className={`chat-turn-cell chat-turn-answer ${styles.cmpModelSpeedRow}`}>
+          {tool === null ? (
+            <ModelSpeedIndicator view={modelSpeed} />
+          ) : (
+            <WaitStatusRegion>{tool}</WaitStatusRegion>
+          )}
         </div>
-      ) : null}
+      </div>
+    );
+  if (!sending) return null;
+  return (
+    <ChatTypingRow
+      typing={sendStatus !== "awaiting-decision"}
+      notice={tool ?? <ChatModelProgressNotice view={modelSpeed} retrying={modelServiceRetrying} />}
+      onCancelGrounded={hasGroundingScope(activeChat) ? onCancelGrounded : undefined}
+    />
+  );
+}
+
+// The calm wait sentences appear seconds after the row: a polite status region that is already in
+// the page when they do, so a screen reader announces them (their per-second clock is hidden).
+function WaitStatusRegion({ children }: { readonly children: ReactNode }): ReactNode {
+  return (
+    <span className="chatw-wait-status" role="status" aria-live="polite">
+      {children}
+    </span>
+  );
+}
+
+function ChatTypingRow({
+  typing,
+  notice,
+  onCancelGrounded,
+}: {
+  readonly typing: boolean;
+  readonly notice: ReactNode;
+  readonly onCancelGrounded: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="chat-turn chat-turn-pending">
+      <div className="chat-turn-cell chat-turn-prompt" />
+      <div className="chat-turn-cell chat-turn-answer">
+        <div className="chatw-typing-row">
+          {typing ? <TypingBubble /> : null}
+          <WaitStatusRegion>{notice}</WaitStatusRegion>
+          {onCancelGrounded === undefined ? null : (
+            <button
+              type="button"
+              className="grounded-cancel-btn"
+              aria-label={t("chat.grounded.cancel")}
+              onClick={onCancelGrounded}
+            >
+              {t("common.cancel")}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -2382,19 +2495,17 @@ function ComposerContextControls({
     <div className="cmp-bar-model">
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       <div
-        className={`cmp-model mono ui-tip${controlsNarrow ? " cmp-model-compact" : " cmp-pill-standard"}`}
+        className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
         data-tip={controlsNarrow ? compactModelTip : undefined}
       >
         <KeikoSelect
-          triggerClassName="cmp-model-select"
+          triggerClassName={MODEL_CHIP_SELECT_CLASS}
           value={selectValue}
           ariaLabel={t("chat.model.menuTitle")}
           ariaDescribedBy={selectDescribedBy}
           disabled={loading}
           placeholder={status ?? t("chat.model.menuTitle")}
-          leadingVisual={
-            <CubeIcon size={controlsNarrow ? 16 : 13} style={{ color: "var(--accent)" }} />
-          }
+          leadingVisual={<CubeIcon size={controlsNarrow ? 16 : 14} />}
           menuTitle={t("chat.model.menuTitle")}
           menuPlacement="up"
           attached={false}
@@ -2418,7 +2529,6 @@ function ComposerContextControls({
           }}
         />
       </div>
-      <ModelCheckNotice model={selectedModelCapability} />
       <ChatContextMeterContainer session={session} />
       <ChatSkillControl session={session} />
       <ComposerConnectorsControl session={session} />
@@ -2433,43 +2543,64 @@ function ModelCheckNotice({ model }: { readonly model: ModelCapability | undefin
   if (model === undefined) return null;
   if (model.conversationCheckPending === true)
     return (
-      <output className={styles.cmpModelCheck}>
+      <output className={composerParts.cmpComposerNotice}>
         {t("chat.model.checking", { model: model.id })}
       </output>
     );
   if (model.conversationReady !== false) return null;
   return (
-    <output className={`${styles.cmpModelCheck} ${styles.cmpModelCheckFailed}`}>
+    <output className={composerParts.cmpComposerNotice} data-state="danger">
       {t("chat.model.notReady", { model: model.id })}
     </output>
   );
 }
 
-function ComposerConnectorsControl({ session }: { readonly session: ChatSessionApi }): ReactNode {
-  const windows = useConnectorWindows();
+// A GitHub Pod needs a model that calls tools; the composer says so under the input.
+function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const chat = session.activeChat;
-  if (chat === undefined) return null;
+  if (chat?.githubPodBinding === undefined) return null;
   const model = session.models.find(({ id }) => id === session.selectedModel);
-  const githubUnavailable =
-    chat.githubPodBinding !== undefined &&
-    model !== undefined &&
-    (model.toolCalling !== true || !isToolCallingVerificationFresh(model.toolCallingVerification));
+  if (model === undefined) return null;
+  if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
+    return null;
+  return (
+    <output className={composerParts.cmpComposerNotice} data-state="failed">
+      {t("chat.connectors.githubModelUnavailable")}
+    </output>
+  );
+}
+
+// What the composer's controls have to say stands in one line each under the input, never in the
+// control bar, so the bar keeps its single row (the same rule the Coding Workbench follows).
+function ComposerControlNotices({
+  session,
+  selectedModelCapability,
+}: {
+  readonly session: ChatSessionApi;
+  readonly selectedModelCapability: ModelCapability | undefined;
+}): ReactNode {
   return (
     <>
-      <ChatConnectorsControl
-        key={chat.id}
-        chat={chat}
-        onChatChanged={session.replaceChat}
-        onManageServers={windows?.manageServers}
-        onManagePods={windows?.managePods}
-      />
-      {githubUnavailable ? (
-        <output className={styles.cmpModelCheck}>
-          {t("chat.connectors.githubModelUnavailable")}
-        </output>
-      ) : null}
+      <ModelCheckNotice model={selectedModelCapability} />
+      <GitHubModelNotice session={session} />
+      <MarkdownSkillNotice skill={session.markdownSkill} />
     </>
+  );
+}
+
+function ComposerConnectorsControl({ session }: { readonly session: ChatSessionApi }): ReactNode {
+  const windows = useConnectorWindows();
+  const chat = session.activeChat;
+  if (chat === undefined) return null;
+  return (
+    <ChatConnectorsControl
+      key={chat.id}
+      chat={chat}
+      onChatChanged={session.replaceChat}
+      onManageServers={windows?.manageServers}
+      onManagePods={windows?.managePods}
+    />
   );
 }
 
@@ -2904,6 +3035,8 @@ export function sendStatusLabel(status: SendStatus): string {
       return "Submitting your message…";
     case "contacting":
       return "Preparing response…";
+    case "waiting-for-connection":
+      return "Waiting for a free connection…";
     case "awaiting-decision":
       return "Waiting for your decision";
     case "streaming":
@@ -2925,6 +3058,8 @@ function sendLifecycleStatusLabel(status: SendStatus, t: I18nTranslate): string 
       return t("chat.send.statusQueued");
     case "contacting":
       return t("chat.send.statusContacting");
+    case "waiting-for-connection":
+      return t("chat.send.statusWaitingForConnection");
     case "awaiting-decision":
       return t("chat.send.statusAwaitingDecision");
     case "streaming":
@@ -4231,9 +4366,14 @@ function ComposerCoreImpl({
                 attachments={pendingAttachments}
                 onRemove={removePendingAttachment}
               />
+              <ComposerControlNotices
+                session={session}
+                selectedModelCapability={selectedModelCapability}
+              />
               {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
               <AttachRejectionAlert
                 {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
+                className={composerParts.cmpComposerNotice}
               />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
@@ -5037,8 +5177,9 @@ function GroundedAnswerPanelImpl({
 }
 
 // Shared shape of MemoryActionCard's async action runner, threaded into each per-kind card below.
+// A callback may resolve to a sentence that the settled message adds to its success message.
 type MemoryActionRunner = (
-  actionCallback: () => Promise<void>,
+  actionCallback: () => Promise<string | undefined | void>,
   successMessage: string,
   errorMessage: string,
 ) => void;
@@ -5064,6 +5205,16 @@ function MemoryActionCandidateCard({
       <p>{action.body}</p>
     </article>
   );
+}
+
+/** The sentence a Forget adds when a running Coding task holds, or may hold, the memory. */
+function LiveCodingSessionSentence({
+  hold,
+}: {
+  readonly hold: LiveCodingSessionMemoryHold | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return <LiveCodingSessionWarning hold={hold} translate={t} />;
 }
 
 // Extracted from MemoryActionCard (SonarCloud S3776) — the "update" kind's card.
@@ -5183,7 +5334,9 @@ function MemoryActionForgetCard({
   readonly busy: boolean;
   readonly error: string | undefined;
   readonly runAction: MemoryActionRunner;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly clearError: () => void;
 }): ReactNode {
   const t = useTranslate();
@@ -5194,9 +5347,11 @@ function MemoryActionForgetCard({
     if (action.requiresConfirmation && forgetConfirmText !== "FORGET") return;
     runAction(
       () =>
-        forgetMemoryAction(action.memoryId).then(() => {
+        forgetMemoryAction(action.memoryId).then((hold) => {
           setConfirmForget(false);
           setForgetConfirmText("");
+          const sentence = liveCodingSessionSentenceKey(hold);
+          return sentence === undefined ? undefined : t(sentence);
         }),
       t("chat.memory.forgetCompleted"),
       t("chat.memory.forgetError"),
@@ -5289,19 +5444,23 @@ function memoryRefusalSentenceKey(reason: string): MemoryRefusalSentenceKey {
   return MEMORY_REFUSAL_SENTENCE_KEYS[reason] ?? "chat.memory.refusal.notSaved";
 }
 
-function memoryStatementSentenceKey(
+function memoryStatementSentenceKeys(
   action: ConversationMemoryActionWire,
-): MemoryRefusalSentenceKey | undefined {
+): readonly MemoryRefusalSentenceKey[] {
   if (action.kind === "forget" && action.forgotten === true) {
-    return "chat.memory.forgottenStatement";
+    // A running Coding task keeps what it already received: the Forget never promises more.
+    const sentence = liveCodingSessionSentenceKey(action.liveCodingSessionKeeps);
+    return sentence === undefined
+      ? ["chat.memory.forgottenStatement"]
+      : ["chat.memory.forgottenStatement", sentence];
   }
   if (action.kind === "rejected" && action.explicitStatement === true) {
-    return memoryRefusalSentenceKey(action.reason);
+    return [memoryRefusalSentenceKey(action.reason)];
   }
   if (action.kind === "candidate" && action.status === "accepted" && action.explicitStatement) {
-    return "chat.memory.rememberedStatement";
+    return ["chat.memory.rememberedStatement"];
   }
-  return undefined;
+  return [];
 }
 
 // What a clear "Merke dir" or "Vergiss das" did. The person said it in the chat, so the answer is
@@ -5312,14 +5471,20 @@ function MemoryStatementResults({
   readonly actions: readonly ConversationMemoryActionWire[];
 }): ReactNode {
   const t = useTranslate();
-  const keys = [...new Set(actions.map((action) => memoryStatementSentenceKey(action)))].filter(
-    (key) => key !== undefined,
-  );
+  const keys = [...new Set(actions.flatMap((action) => memoryStatementSentenceKeys(action)))];
   if (keys.length === 0) return null;
   return (
     <section className="chat-memory-panel" aria-label={t("chat.memory.panel")}>
       {keys.map((key) => (
-        <p key={key} className="chat-memory-summary">
+        <p
+          key={key}
+          className={
+            // The live-task warning reads as body text that follows the reader's size.
+            key.startsWith("memory.liveCodingSession")
+              ? `chat-memory-summary ${LIVE_CODING_SESSION_WARNING_CLASS}`
+              : "chat-memory-summary"
+          }
+        >
           <output>{t(key)}</output>
         </p>
       ))}
@@ -5333,7 +5498,9 @@ function MemoryActionCard({
   onActionSettled,
 }: {
   readonly action: ConversationMemoryActionWire;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly onActionSettled: (message: string) => void;
 }): ReactNode {
   const t = useTranslate();
@@ -5346,8 +5513,10 @@ function MemoryActionCard({
       setBusy(true);
       setError(undefined);
       actionCallback()
-        .then(() => {
-          onActionSettled(successMessage);
+        .then((addition) => {
+          onActionSettled(
+            typeof addition === "string" ? `${successMessage} ${addition}` : successMessage,
+          );
         })
         .catch((error) => {
           setError(error instanceof Error ? error.message : errorMessage);
@@ -5366,6 +5535,7 @@ function MemoryActionCard({
     return (
       <article className="chat-memory-action">
         <p>{t("chat.memory.forgottenStatement")}</p>
+        <LiveCodingSessionSentence hold={action.liveCodingSessionKeeps} />
       </article>
     );
   }
@@ -5735,7 +5905,9 @@ function MemoryPanelImpl({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly disclosure: MemoryDisclosureState;
 }): ReactNode {
   const t = useTranslate();
@@ -5867,7 +6039,9 @@ function ChatWindowStatusHeader({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
+  readonly forgetMemoryAction: (
+    memoryId: string,
+  ) => Promise<LiveCodingSessionMemoryHold | undefined>;
   readonly memoryDisclosure: MemoryDisclosureState;
   readonly noEligibleModels: boolean;
   readonly loading: boolean;
@@ -6246,6 +6420,7 @@ export function ChatWindow({
   previewWindows,
   onOpenRunResult,
 }: ChatWindowProps): ReactNode {
+  const locale = useLocale();
   const session = useChatSessionContext();
   const composerInputRef = useRef<ComposerInputHandle>(null);
   const optionalT = useOptionalWidgetTranslate();
@@ -6368,9 +6543,9 @@ export function ChatWindow({
         id: message.id,
         index: index + 1,
         preview: questionMapPreview(message.content),
-        time: timeLabel(message.timestamp),
+        time: timeLabel(message.timestamp, locale),
       }));
-  }, [visible]);
+  }, [visible, locale]);
   const showQuestionMap = questionMapItems.length >= 2;
   const registerQuestionAnchor = useCallback(
     (messageId: string, node: HTMLDivElement | null): void => {

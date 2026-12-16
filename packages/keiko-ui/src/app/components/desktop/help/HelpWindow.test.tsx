@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
+import { I18N_STORAGE_KEY, I18nProvider, useSetLocale } from "@/lib/i18n";
 import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import { localizedWindowTitle } from "../windows/WindowsRegistry";
 import { helpContent } from "./helpContent";
@@ -12,12 +12,27 @@ const en = (
   key: Parameters<typeof translateOptionalWidget>[1],
   values?: Record<string, string | number>,
 ): string => translateOptionalWidget("en", key, values);
+const de: typeof en = (key, values) => translateOptionalWidget("de", key, values);
 const title = (topic: HelpTopic): string => localizedWindowTitle(en, topic);
 
 afterEach(() => {
   vi.restoreAllMocks();
   window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
+
+function LanguageSwitch(): React.ReactNode {
+  const setLocale = useSetLocale();
+  return (
+    <>
+      <button type="button" onClick={() => setLocale("de")}>
+        Deutsch
+      </button>
+      <button type="button" onClick={() => setLocale("en")}>
+        English
+      </button>
+    </>
+  );
+}
 
 function renderGuide(topic: unknown): {
   readonly onTopicChange: ReturnType<typeof vi.fn>;
@@ -38,10 +53,12 @@ function renderGuide(topic: unknown): {
 }
 
 describe("HelpWindow", () => {
-  it("shows the German screenshots to a person who reads Keiko in German", async () => {
-    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+  // Switching the language reaches an open guide, also one Keiko is reading from (#4651).
+  it("changes the texts of an open guide with the language", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
     render(
       <I18nProvider>
+        <LanguageSwitch />
         <HelpWindow
           topic="chat"
           onTopicChange={vi.fn()}
@@ -50,34 +67,43 @@ describe("HelpWindow", () => {
         />
       </I18nProvider>,
     );
+    const { titleKey } = helpContent("chat");
+    const heading = screen.getByRole("heading", { level: 1, name: en(titleKey) });
+    fireEvent.click(screen.getByRole("button", { name: en("help.orb.open") }));
+    const panel = screen.getByRole("dialog", { name: /^Keiko reads: / });
+    fireEvent.click(screen.getByRole("button", { name: "Deutsch" }));
     await waitFor(() => {
-      const sources = screen.getAllByRole("img").map((image) => image.getAttribute("src"));
-      expect(sources).toEqual(["/help/de/chat-step1.png", "/help/de/chat-step4.png"]);
+      expect(heading).toHaveTextContent(de(titleKey));
     });
+    expect(panel).toHaveAccessibleName(de("help.orb.panel", { title: de(titleKey) }));
+
+    fireEvent.click(screen.getByRole("button", { name: "English" }));
+    await waitFor(() => {
+      expect(heading).toHaveTextContent(en(titleKey));
+    });
+    // The window and the reading stayed open all along.
+    expect(heading).toBeInTheDocument();
+    expect(panel).toBeInTheDocument();
   });
 
-  it.each(HELP_TOPICS)("renders the %s guide with its steps and screenshots", (topic) => {
-    renderGuide(topic);
-    const content = helpContent(topic);
-    expect(screen.getByRole("heading", { level: 1, name: en(content.titleKey) })).toBeVisible();
-    expect(screen.getByText(en("help.guide.eyebrow", { label: title(topic) }))).toBeVisible();
-    // A figure carries the number of the step it illustrates.
-    const figures = content.steps.flatMap((step, index) =>
-      step.figure === undefined ? [] : [{ ...step.figure, number: index + 1 }],
-    );
-    const images = screen.queryAllByRole("img");
-    expect(images.map((image) => image.getAttribute("src"))).toEqual(figures.map((f) => f.src.en));
-    figures.forEach((figure, index) => {
-      expect(images[index]).toHaveAttribute("width", String(figure.width));
-      expect(images[index]).toHaveAttribute("height", String(figure.height));
-      expect(
-        screen.getByText(
-          en("help.guide.figure", { number: figure.number, caption: en(figure.captionKey) }),
+  it.each(HELP_TOPICS)(
+    "renders the %s guide as text, without a picture or an empty place for one",
+    (topic) => {
+      renderGuide(topic);
+      const content = helpContent(topic);
+      expect(screen.getByRole("heading", { level: 1, name: en(content.titleKey) })).toBeVisible();
+      expect(screen.getByText(en("help.guide.eyebrow", { label: title(topic) }))).toBeVisible();
+      const list = screen.getByRole("list");
+      const steps = within(list).getAllByRole("listitem");
+      expect(steps.map((step) => step.textContent)).toEqual(
+        content.steps.map(
+          (step, index) => `${String(index + 1)}${en(step.titleKey)}${en(step.bodyKey)}`,
         ),
-      ).toBeVisible();
-    });
-    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(content.steps.length);
-  });
+      );
+      expect(list.querySelector("img, figure, figcaption, picture")).toBeNull();
+      expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(content.steps.length);
+    },
+  );
 
   it("offers every other guide and switches to the one picked", () => {
     const { onTopicChange } = renderGuide("localKnowledge");

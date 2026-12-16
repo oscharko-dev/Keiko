@@ -1035,13 +1035,13 @@ describe("CodingWorkbenchTimeline", () => {
       callId: string,
     ): AvailableCodingSafeActivityFeed["turns"][number]["tools"][number] => ({
       callId,
-      tool: callId.startsWith("read") ? "read" : "edit",
+      tool: callId.startsWith("read") ? "read" : "glob",
       state: "succeeded",
       occurredAt: AT,
     });
     const refused = feed.turns[0]?.tools.find((tool) => tool.callId === "git-verification-missing");
     if (refused === undefined) throw new Error("fixture lacks the refused commit");
-    const tools = [plain("read-1"), plain("edit-1"), refused, plain("read-2"), plain("edit-2")];
+    const tools = [plain("read-1"), plain("glob-1"), refused, plain("read-2"), plain("glob-2")];
     const { container } = render(
       <Timeline
         active={false}
@@ -1152,6 +1152,41 @@ describe("CodingWorkbenchTimeline", () => {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
     }
   });
+
+  // #4698 review: a managed recall row names how many memories came back, never their text.
+  it.each([
+    [3, "Memories returned: 3."],
+    [0, "No memory was returned."],
+  ])(
+    "names a managed recall's memory count (%i) as history, with no promised list",
+    (count, text) => {
+      const feed = feedWithPresentedTools();
+      const recall = {
+        callId: "recall-1",
+        tool: "keiko-memory_memory.recall",
+        state: "succeeded" as const,
+        occurredAt: AT,
+        presentation: { memoryRecallCount: count },
+      };
+      const { container } = render(
+        <Timeline
+          active={false}
+          events={[]}
+          activity={activityLike({
+            ...feed,
+            turns: [{ turnId: "turn-recall", messages: [], tools: [recall], truncated: false }],
+          })}
+          questions={IDLE_QUESTIONS}
+        />,
+      );
+      const group = container.querySelector<HTMLDetailsElement>(`.${styles.cmpToolGroup}`);
+      if (group !== null) fireEvent.click(group.querySelector("summary")!);
+      const row = container.querySelector("details:not([open])");
+      if (row !== null) fireEvent.click(row.querySelector("summary")!);
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(screen.queryByText(/Memories used/)).toBeNull();
+    },
+  );
 
   it("keeps each presented call visible with precise canonical facts", () => {
     const { container } = render(
@@ -3646,6 +3681,29 @@ describe("Timeline — error report on a failed run", () => {
     expect(container).toHaveTextContent(/used up the output allowance of one step/iu);
     expect(container).not.toHaveTextContent(/internal error|again, after/iu);
     expect(screen.getByRole("button", { name: "Create error report" })).toBeInTheDocument();
+  });
+
+  it("shows a native resource failure through the accessible settled-run timeline", async () => {
+    const settled: CodingWorkbenchRuntimeSseEvent = {
+      ...event(5),
+      kind: "status",
+      runId: RUN_ID,
+      state: "failed",
+      failureCode: "native-memory-bound",
+    };
+    const { container } = render(
+      <Timeline
+        events={[settled]}
+        activity={activityLike(bareFeed())}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(container).toHaveTextContent(/reached the memory limit/iu);
+    expect(container).not.toHaveTextContent("native-memory-bound");
+    const violations = (await axe(container)).violations;
+    expect(
+      violations.filter(({ impact }) => impact === "serious" || impact === "critical"),
+    ).toEqual([]);
   });
 
   it("shows no report on a turn failure that names its own mapped cause", () => {

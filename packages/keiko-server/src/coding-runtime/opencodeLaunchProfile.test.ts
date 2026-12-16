@@ -1,3 +1,4 @@
+import { CODING_RUN_PAUSE_HOLD_MAX_MS } from "./codingRunPauseHold.js";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -135,8 +136,9 @@ describe("OpenCode launch profile", () => {
     });
     const settings = record(provider.settings);
     expect(settings.baseURL).toBe("{env:KEIKO_MODEL_GATEWAY_URL}");
-    // Owner decision 2026-11-24: the runtime defaults (300 s headers, 900 s chunks) are raised.
-    expect(settings.headerTimeout).toBe(30 * 60_000);
+    // Owner decision 2026-11-24: the runtime defaults (300 s headers, 900 s chunks) are raised; the
+    // header wait also outlasts the longest pause hold (#4698 R10).
+    expect(settings.headerTimeout).toBe(30 * 60_000 + CODING_RUN_PAUSE_HOLD_MAX_MS);
     expect(settings.chunkTimeout).toBe(30 * 60_000);
     expect(provider.headers).toEqual({
       Authorization: "Bearer {env:KEIKO_MODEL_GATEWAY_CAPABILITY}",
@@ -192,6 +194,28 @@ describe("OpenCode launch profile", () => {
     expect(JSON.parse(profile.config)).toMatchObject({
       references: { "external-1": { path: "/Users/owner/reference/docs" } },
     });
+  });
+
+  it("keeps the mapped profile and carries only exact MCP actions in the private launch binding", () => {
+    const relay = "http://127.0.0.1:1984/api/coding-sidecar/mcp/qualification";
+    const profile = buildOpenCodeLaunchProfile({
+      executable: "/managed/opencode",
+      stateRoot: "/private/run",
+      ...CONTEXT_INPUT,
+      toolProfile: "direct",
+      mcp: { servers: { docs: { type: "remote", url: relay } } },
+      mappedMcpActions: ["docs_probe"],
+    });
+    if (!profile.ok) throw new Error("expected mapped launch profile");
+    expect(JSON.parse(profile.config)).not.toHaveProperty("mcp");
+    expect(profile.config).not.toContain(relay);
+    const binding = record(JSON.parse(profile.env.OPENCODE_CONFIG_CONTENT ?? "{}"));
+    expect(binding.mcp).toMatchObject({ servers: { docs: { type: "remote", url: relay } } });
+    const rules = v2Rules(binding);
+    expect(finalPermissionAction(rules, "docs_probe")).toBe("allow");
+    expect(finalPermissionAction(rules, "docs_unselected")).toBe("deny");
+    expect(finalPermissionAction(rules, "bash")).toBe("deny");
+    expect(finalPermissionAction(rules, "keiko_workspace_read")).toBe("allow");
   });
 
   it("emits the standalone-equivalent native configuration with the project layer off", () => {
@@ -1083,20 +1107,29 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
   const CLOSED_SWITCHES = [
     "all_flags",
     "artifacts",
+    "browser_stream_tunnel",
+    "codemode_agents",
+    "codemode_repl",
     "codemode_vm",
     "compaction_jobs",
     "console_watches",
+    "env_secrets",
     "full_codemode",
     "home_memory",
+    "identities",
     "image_generate",
+    "litellm",
     "location_idle_timeout",
+    "machine_relays",
     "machines",
+    "mcp_apps",
     "mcp_skills",
     "media_blob",
+    "model_promotions",
     "model_speeds",
     "opencode_api",
     "project_overlay",
-    "recommended_api",
+    "rich_media",
     "sqlite_fts",
     "video_generate",
   ] as const;
@@ -1136,6 +1169,17 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
     }
   });
 
+  it("withholds every built-in plugin 2.4.3 to 2.5.1 added unless an owner admits it (#4679)", () => {
+    for (const plugin of [
+      "opencode.tool.cancel",
+      "opencode.tool.classify",
+      "opencode.tool.codemode-agents",
+      "opencode.tool.env-secret",
+    ]) {
+      for (const profile of PROFILES) expect(composed(profile).plugins).toContain(`-${plugin}`);
+    }
+  });
+
   it.each(PROFILES)(
     "states every experimental switch and drops the removed ones (%s)",
     (profile) => {
@@ -1144,6 +1188,8 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
       expect(experimental).not.toHaveProperty("schedules");
       expect(experimental).not.toHaveProperty("background_compaction");
       expect(experimental).not.toHaveProperty("part_rows");
+      // 2.5.1 (#4679) removed the switch; a stale key is no statement about the producer.
+      expect(experimental).not.toHaveProperty("recommended_api");
       expect(experimental.todo).toBe(profile === "native" ? true : undefined);
     },
   );

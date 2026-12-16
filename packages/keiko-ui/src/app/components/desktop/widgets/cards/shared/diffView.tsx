@@ -9,7 +9,7 @@ import type { OptionalWidgetTranslate as I18nTranslate } from "@/lib/optional-wi
 //
 // Behavior is preserved verbatim from ReviewWidget's prior local definitions; only the home moved.
 
-import { useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { reportClientDiagnostic } from "../../../../../../lib/client-diagnostics";
 
 import type { ChangedFile } from "../../../../../../lib/types";
@@ -25,6 +25,8 @@ import {
   type DiffViewLabels,
 } from "./diffLineContent";
 import selectableTextStyles from "./selectableText.module.css";
+import openFileStyles from "./diffOpenFile.module.css";
+import lineCommentStyles from "./diffLineComment.module.css";
 export type { DiffViewLabels } from "./diffLineContent";
 import type {
   GitEditorDiffFile as DiffFile,
@@ -53,6 +55,54 @@ interface DiffLineViewProps {
   readonly spans?: readonly ChangedSpan[] | undefined;
 }
 
+/** Where a changed line's comment goes, and how its button is named; bound to one file's path. */
+export interface DiffLineComment {
+  readonly comment: (path: string, side: DiffLineSide, line: number) => void;
+  readonly label: (path: string, side: DiffLineSide, line: number) => string;
+}
+
+/** A changed line by the side it is on: an added line by its new number, a removed one by its old. */
+export type DiffLineSide = "new" | "old";
+
+const DiffLineCommentContext = createContext<{
+  /** The file's current path: an added line's number counts in it. */
+  readonly path: string;
+  /** The path before a rename (else the current one): a removed line's number counts in it. */
+  readonly oldPath: string;
+  readonly target: DiffLineComment;
+} | null>(null);
+
+function LineNumber({
+  side,
+  line,
+}: {
+  readonly side: DiffLineSide;
+  readonly line: DiffLine;
+}): ReactNode {
+  const scope = useContext(DiffLineCommentContext);
+  const number = side === "new" ? line.newLine : line.oldLine;
+  const commentable = (side === "new" ? "add" : "del") === line.kind;
+  const className = `rv-num-${side} rv-num ${CHROME_CLASS}`;
+  if (scope === null || typeof number !== "number" || !commentable) {
+    return <span className={className}>{number ?? ""}</span>;
+  }
+  const path = side === "new" ? scope.path : scope.oldPath;
+  const label = scope.target.label(path, side, number);
+  return (
+    <span className={className}>
+      <button
+        type="button"
+        className={lineCommentStyles["cmp-diff-line-comment"]}
+        aria-label={label}
+        title={label}
+        onClick={() => scope.target.comment(path, side, number)}
+      >
+        {number}
+      </button>
+    </span>
+  );
+}
+
 function DiffLineView({ line, lang, kindLabel, labels, spans }: DiffLineViewProps): ReactNode {
   const sign = gutterSign(line.kind);
   const cls = line.kind === "ctx" ? "" : ` rv-${line.kind}`;
@@ -61,8 +111,8 @@ function DiffLineView({ line, lang, kindLabel, labels, spans }: DiffLineViewProp
       <span className={`rv-sr-only ${CHROME_CLASS}`}>
         {kindLabel ?? lineKindLabel(line.kind, labels)}
       </span>
-      <span className={`rv-num-old rv-num ${CHROME_CLASS}`}>{line.oldLine ?? ""}</span>
-      <span className={`rv-num-new rv-num ${CHROME_CLASS}`}>{line.newLine ?? ""}</span>
+      <LineNumber side="old" line={line} />
+      <LineNumber side="new" line={line} />
       <span className={`rv-gutter ${CHROME_CLASS}`} aria-hidden="true">
         {sign}
       </span>
@@ -163,6 +213,67 @@ interface DiffFileSectionProps {
   readonly showFileTruncated?: boolean;
   /** Layout and marking beyond the default; nothing changes for a surface that passes none. */
   readonly presentation?: DiffPresentation;
+  /**
+   * Opens the file in the Editor from its header, at the first changed line. A surface that passes
+   * none shows the path as text; a deleted file is never offered.
+   */
+  readonly openFile?: DiffOpenFile | undefined;
+  /**
+   * Lets the person refer to an added or removed line, from its line number, in what they write
+   * next. A surface that passes none shows plain line numbers; the unified layout only.
+   */
+  readonly commentLine?: DiffLineComment | undefined;
+}
+
+/** Where a diff's file header sends the person, and how the button names that. */
+export interface DiffOpenFile {
+  readonly open: (path: string, line: number | undefined) => void;
+  readonly label: (path: string) => string;
+}
+
+/**
+ * Where a hunk's first change stands on the file's new side: an added line's own number; for a
+ * removal, the surviving line that now follows the removed ones, else the one before them. None
+ * when the hunk leaves no line on the new side.
+ */
+function hunkChangedLine(lines: DiffHunk["lines"]): number | undefined {
+  const first = lines.findIndex((line) => line.kind === "add" || line.kind === "del");
+  if (first < 0) return undefined;
+  const after = lines.slice(first).find((line) => line.newLine !== null)?.newLine;
+  if (after !== null && after !== undefined) return after;
+  return lines.slice(0, first).findLast((line) => line.newLine !== null)?.newLine ?? undefined;
+}
+
+/** The file's first changed line on its new side, for the Editor; none for a file without one. */
+function firstChangedLine(file: DiffFile): number | undefined {
+  for (const hunk of file.hunks) {
+    const line = hunkChangedLine(hunk.lines);
+    if (line !== undefined && line >= 1) return line;
+  }
+  return undefined;
+}
+
+function DiffFilePath({
+  file,
+  openFile,
+}: {
+  readonly file: DiffFile;
+  readonly openFile: DiffOpenFile | undefined;
+}): ReactNode {
+  if (openFile === undefined || file.status === "deleted") {
+    return <span className="rv-path">{file.path}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className={`rv-path ${openFileStyles["cmp-diff-open-file"] ?? ""}`}
+      aria-label={openFile.label(file.path)}
+      title={openFile.label(file.path)}
+      onClick={() => openFile.open(file.path, firstChangedLine(file))}
+    >
+      {file.path}
+    </button>
+  );
 }
 
 // A surface that asks for it gets the syntax of the file's real language and plain text for a
@@ -192,8 +303,17 @@ export function DiffFileSection({
   windowHunks,
   showFileTruncated = true,
   presentation,
+  openFile,
+  commentLine,
 }: DiffFileSectionProps): ReactNode {
   const hunks = windowHunks ?? file.hunks;
+  const lineComments = useMemo(
+    () =>
+      commentLine === undefined
+        ? null
+        : { path: file.path, oldPath: file.oldPath ?? file.path, target: commentLine },
+    [commentLine, file.path, file.oldPath],
+  );
   const fileLabel = useTranslate(translate);
   const cf = changedFiles.find((c) => c.path === file.path);
   const ext = file.path.includes(".") ? (file.path.split(".").pop() ?? "code") : "code";
@@ -206,7 +326,7 @@ export function DiffFileSection({
       ref={sectionRef}
     >
       <h3 id={`${idPrefix}-${index}-h`} className="rv-file mono" data-diff-part="file">
-        <span className="rv-path">{file.path}</span>
+        <DiffFilePath file={file} openFile={openFile} />
         {file.oldPath !== undefined && (
           <span className="rv-oldpath">
             {labels?.previousPath(file.oldPath) ?? ` (was ${file.oldPath})`}
@@ -239,15 +359,19 @@ export function DiffFileSection({
             {labels?.binaryFile ?? "Binary file — no text diff to display."}
           </p>
         ) : (
-          hunks.map((hunk, hunkIndex) => (
-            <DiffHunkView
-              key={windowHunks === undefined ? hunk.header : `${hunk.header}:${String(hunkIndex)}`}
-              hunk={hunk}
-              lang={lang}
-              viewLabels={labels}
-              presentation={presentation}
-            />
-          ))
+          <DiffLineCommentContext.Provider value={lineComments}>
+            {hunks.map((hunk, hunkIndex) => (
+              <DiffHunkView
+                key={
+                  windowHunks === undefined ? hunk.header : `${hunk.header}:${String(hunkIndex)}`
+                }
+                hunk={hunk}
+                lang={lang}
+                viewLabels={labels}
+                presentation={presentation}
+              />
+            ))}
+          </DiffLineCommentContext.Provider>
         )}
         {showFileTruncated && file.truncated && !file.hunks.some((hunk) => hunk.truncated) ? (
           <output className="rv-truncated" style={NATIVE_BLOCK_STYLE}>

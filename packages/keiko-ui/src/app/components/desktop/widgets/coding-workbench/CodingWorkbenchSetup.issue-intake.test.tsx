@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceBinding, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchRuntimeActions } from "@/lib/useCodingWorkbenchRuntime";
 import {
+  codingWorkbenchRuntimeReducer,
   createInitialCodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeState,
 } from "@/lib/coding-workbench-live-state";
@@ -212,25 +213,24 @@ function boundWorkspace(
   return { activeBinding: binding, activeInstance: instance };
 }
 
-function liveState(runtimeAvailable = true): CodingWorkbenchRuntimeState {
+function liveState(): CodingWorkbenchRuntimeState {
+  const ready = codingWorkbenchRuntimeReducer(createInitialCodingWorkbenchRuntimeState(), {
+    kind: "runtime-set",
+    readiness: {
+      schemaVersion: "1",
+      requestedMode: "governed-assist",
+      deploymentCeiling: "supervised-coding",
+      effectiveMode: "governed-assist",
+      runtimeAvailable: true,
+      selectableAgents: ["build"],
+      runtimeEvidenceClass: "platform-qualified",
+    },
+  });
   return {
-    ...createInitialCodingWorkbenchRuntimeState(),
+    ...ready,
     // The window's run has been read and there is none: an automatic activation waits for that (U-3).
     run: { status: "ready", value: null, error: null },
     canStart: true,
-    runtime: {
-      status: "ready",
-      value: {
-        schemaVersion: "1",
-        requestedMode: "governed-assist",
-        deploymentCeiling: "supervised-coding",
-        effectiveMode: "governed-assist",
-        runtimeAvailable,
-        selectableAgents: ["build"],
-        ...(runtimeAvailable ? { runtimeEvidenceClass: "platform-qualified" } : {}),
-      },
-      error: null,
-    },
   };
 }
 
@@ -333,6 +333,8 @@ describe("Coding Workbench prompt issue intake", () => {
       expect(runtimeActions.start).toHaveBeenCalledWith(`Implement ${ISSUE_URL}`, {
         projectMemoryEnabled: true,
         expectedWorkspaceRoot: "/repos/keiko-checkout",
+        // The launch is bound to the branch the person saw on the checkout.
+        expectedWorkspaceBranch: "task/generic-task",
         conversationId: undefined,
         issue: {
           issueRef: ISSUE_URL.toLowerCase(),

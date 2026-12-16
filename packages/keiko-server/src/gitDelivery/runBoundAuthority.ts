@@ -38,7 +38,7 @@ export interface ActiveGitDeliveryRunAuthority {
 }
 
 export interface GitDeliveryRunAuthorityPort {
-  current(nowIso: string): ActiveGitDeliveryRunAuthority | undefined;
+  current(nowIso: string, runId?: string): ActiveGitDeliveryRunAuthority | undefined;
 }
 
 // #3399 (epic #3384 correction 4): the server-minted, bounded description authority that admits
@@ -57,6 +57,7 @@ export interface GitDeliveryDescriptionAuthorityScope {
   readonly remoteDigest: string;
   readonly pr: GitDeliveryDescriptionAuthorityPrIdentity | GitDeliveryDescriptionAuthorityBaseHead;
   readonly snapshotDigest: string;
+  readonly originatingRunId?: string;
 }
 /** Server-private mint request. The caller must supply the mode accepted for this exact action. */
 export interface GitDeliveryDescriptionAuthorityMintRequest {

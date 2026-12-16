@@ -1658,12 +1658,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-model-gateway/src/openai-embedding-adapter.ts",
-      "owner": "dispatch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-model-gateway/src/prDescription/render.ts",
       "owner": "validatedPrDescriptionLogoUrl",
       "kind": "unregistered-catch",
@@ -1742,12 +1736,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-model-gateway/src/speech-to-text-adapter.ts",
-      "owner": "dispatch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-model-gateway/src/text-to-speech-adapter.ts",
       "owner": "boundBodyStream",
       "kind": "unregistered-catch",
@@ -1762,12 +1750,6 @@
     {
       "path": "packages/keiko-model-gateway/src/text-to-speech-adapter.ts",
       "owner": "discardBody",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-model-gateway/src/text-to-speech-adapter.ts",
-      "owner": "dispatch",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -2895,12 +2877,6 @@
     },
     {
       "path": "packages/keiko-server/src/command-runner.ts",
-      "owner": "CommandRunnerManagerImpl.emit",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/command-runner.ts",
       "owner": "CommandRunnerManagerImpl.invoke",
       "kind": "unregistered-catch",
       "count": 1
@@ -2932,12 +2908,6 @@
     {
       "path": "packages/keiko-server/src/deps.ts",
       "owner": "dapWorkspaceContext",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/deps.ts",
-      "owner": "dispose",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -3903,12 +3873,6 @@
     },
     {
       "path": "packages/keiko-server/src/editor/verificationRunner.ts",
-      "owner": "VerificationRunnerManagerImpl.emit",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/verificationRunner.ts",
       "owner": "VerificationRunnerManagerImpl.executeAndReport",
       "kind": "unregistered-catch",
       "count": 2
@@ -4792,12 +4756,6 @@
     {
       "path": "packages/keiko-server/src/manual/manual-crawl-fetcher.ts",
       "owner": "validateHttpTarget",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/memory-audit-handler.ts",
-      "owner": "parseAuditEvents",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -6837,31 +6795,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "attemptRunSummaryFetch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "pollRunSummaryPatch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
       "owner": "preparePendingAttachment",
-      "kind": "unregistered-catch",
-      "count": 2
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "requestCanonicalVoiceQueueOutcome",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "runSummaryFromManifestFallback",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -6870,12 +6804,6 @@
       "owner": "useChatSession",
       "kind": "unregistered-catch",
       "count": 7
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "waitForCanonicalVoiceRetry",
-      "kind": "unregistered-catch",
-      "count": 1
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useRealtimeVoice.ts",
@@ -7384,12 +7312,6 @@
     {
       "path": "packages/keiko-ui/src/lib/editor-root-sessions.ts",
       "owner": "sanitizeEditorRootSessionsJson",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/lib/format.ts",
-      "owner": "formatDate",
       "kind": "unregistered-catch",
       "count": 1
     },

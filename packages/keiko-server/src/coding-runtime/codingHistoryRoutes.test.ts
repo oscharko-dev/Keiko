@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import {
   CODING_TASK_IMPORT_MAX_BYTES,
@@ -28,6 +29,7 @@ import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js"
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { TaskWorkspaceError } from "../task-workspace/errors.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
+import { createCodingRunAdmission } from "./codingRunAdmission.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import { privateJiraCustodyFixture } from "../../../../tests/support/jira-private-custody-fixture.js";
 import { currentCodingJiraInput, type PendingCodingJiraInput } from "./codingJiraHumanInput.js";
@@ -50,7 +52,6 @@ let cookie: string;
 const CONFIGURED_KEY = "configured-provider-credential-0123456789";
 let deps: UiHandlerDeps;
 let history: CodingRuntimeHistory;
-const live = vi.fn(() => false);
 const executing = vi.fn(() => false);
 
 beforeEach(() => {
@@ -75,13 +76,13 @@ beforeEach(() => {
   const paired = channel.pair(fakePairingRequestBody());
   if (!paired.paired) throw new Error("Pairing failed");
   cookie = `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`;
-  live.mockReturnValue(false);
   executing.mockReturnValue(false);
   deps = {
     codingAppSessionChannel: channel,
+    codingHistory: history,
+    codingHistoryCompletionBlocked: (): boolean => executing(),
     codingRuntimeOrchestrator: {
       getHistory: () => history,
-      hasLiveRun: live,
       hasExecutingRun: executing,
     },
     env: { KEIKO_DEFAULT_API_KEY: CONFIGURED_KEY },
@@ -105,6 +106,17 @@ function context(body = "{}", taskId = id, paired = true): RouteContext {
     params: { id: taskId },
     url: new URL("http://localhost/api/coding-workbench/history"),
     correlationId: "history-route-test",
+  };
+}
+
+function withHistory(
+  routeDeps: UiHandlerDeps,
+  operator: string,
+  log?: ServerLogSink,
+): UiHandlerDeps {
+  return {
+    ...routeDeps,
+    codingHistory: new CodingRuntimeHistory(store, () => operator, log),
   };
 }
 
@@ -145,15 +157,28 @@ describe("paired coding history routes", () => {
       status: 200,
       body: { task: { id, title: "Generate tests" }, messages: [] },
     });
-    history = new CodingRuntimeHistory(store, () => "different-operator", undefined);
-    expect(listCodingHistory(context(), deps)).toMatchObject({ status: 200, body: { tasks: [] } });
-    expect(readCodingHistory(context(), deps).status).toBe(404);
+    const differentOperator = withHistory(deps, "different-operator");
+    expect(listCodingHistory(context(), differentOperator)).toMatchObject({
+      status: 200,
+      body: { tasks: [] },
+    });
+    expect(readCodingHistory(context(), differentOperator).status).toBe(404);
+  });
+
+  it("does not fall back to the primary orchestrator history when no run resolver is available", () => {
+    const list = vi.spyOn(history, "list");
+    const legacyOnly = {
+      ...deps,
+      codingHistory: undefined,
+      resolveCodingRun: (): undefined => undefined,
+    };
+
+    expect(listCodingHistory(context(), legacyOnly).status).toBe(404);
+    expect(list).not.toHaveBeenCalled();
   });
 
   it("returns unavailable when composition or the task is missing", async () => {
-    expect(
-      listCodingHistory(context(), { ...deps, codingRuntimeOrchestrator: undefined }).status,
-    ).toBe(404);
+    expect(listCodingHistory(context(), { ...deps, codingHistory: undefined }).status).toBe(404);
     expect(readCodingHistory(context("{}", "unknown"), deps).status).toBe(404);
     expect(readCodingHistory({ ...context(), params: {} }, deps).status).toBe(404);
     expect((await updateCodingHistory({ ...context(), params: {} }, deps)).status).toBe(404);
@@ -161,19 +186,21 @@ describe("paired coding history routes", () => {
 
   it("logs each history refusal under the request's correlation id with a closed kind", async () => {
     const sink = createBufferedServerLogSink();
-    history = new CodingRuntimeHistory(store, () => "operator", sink);
+    const loggingDeps = withHistory(deps, "operator", sink);
     const refusals = (): Record<string, unknown>[] =>
       sink.events
         .filter((event) => event.correlationId === "history-route-test")
         .map((event) => JSON.parse(formatActivityLogProofLine(event)) as Record<string, unknown>);
 
-    expect(readCodingHistory(context("{}", "unknown"), deps).status).toBe(404);
-    expect(await updateCodingHistory(context('{"title":"x"}', "unknown"), deps)).toMatchObject({
-      status: 404,
-    });
+    expect(readCodingHistory(context("{}", "unknown"), loggingDeps).status).toBe(404);
+    expect(
+      await updateCodingHistory(context('{"title":"x"}', "unknown"), loggingDeps),
+    ).toMatchObject({ status: 404 });
     executing.mockReturnValue(true);
-    expect((await updateCodingHistory(context('{"status":"completed"}'), deps)).status).toBe(409);
-    expect((await updateCodingHistory(context('{"extra":true}'), deps)).status).toBe(400);
+    expect((await updateCodingHistory(context('{"status":"completed"}'), loggingDeps)).status).toBe(
+      409,
+    );
+    expect((await updateCodingHistory(context('{"extra":true}'), loggingDeps)).status).toBe(400);
 
     expect(refusals().map((line) => [line.op, line.errorKind])).toEqual([
       ["coding-runtime.history", "unavailable"],
@@ -185,10 +212,12 @@ describe("paired coding history routes", () => {
 
   it("writes no history line for a caller that is not paired yet (#4068 W9)", async () => {
     const sink = createBufferedServerLogSink();
-    history = new CodingRuntimeHistory(store, () => "operator", sink);
-    expect(listCodingHistory(context("{}", id, false), deps).status).toBe(404);
-    expect(readCodingHistory(context("{}", id, false), deps).status).toBe(404);
-    expect((await updateCodingHistory(context('{"title":"x"}', id, false), deps)).status).toBe(404);
+    const loggingDeps = withHistory(deps, "operator", sink);
+    expect(listCodingHistory(context("{}", id, false), loggingDeps).status).toBe(404);
+    expect(readCodingHistory(context("{}", id, false), loggingDeps).status).toBe(404);
+    expect(
+      (await updateCodingHistory(context('{"title":"x"}', id, false), loggingDeps)).status,
+    ).toBe(404);
     expect(sink.events.filter((event) => event.op === "coding-runtime.history")).toEqual([]);
   });
 
@@ -201,7 +230,6 @@ describe("paired coding history routes", () => {
   });
 
   it("completes a task while the current run only awaits recovery acknowledgement", async () => {
-    live.mockReturnValue(true);
     executing.mockReturnValue(false);
     expect(await updateCodingHistory(context('{"status":"completed"}'), deps)).toMatchObject({
       status: 200,
@@ -210,7 +238,6 @@ describe("paired coding history routes", () => {
   });
 
   it("blocks completion while execution is live without blocking a rename", async () => {
-    live.mockReturnValue(true);
     executing.mockReturnValue(true);
     expect(await updateCodingHistory(context('{"status":"completed"}'), deps)).toMatchObject({
       status: 409,
@@ -220,6 +247,40 @@ describe("paired coding history routes", () => {
     expect((await updateCodingHistory(context('{"title":"Still running"}'), deps)).status).toBe(
       200,
     );
+  });
+
+  it("completes an idle task while an unrelated Workbench run is executing", async () => {
+    executing.mockReturnValue(true);
+    const taskDeps = { ...deps, codingHistoryCompletionBlocked: (): boolean => false };
+
+    expect(await updateCodingHistory(context('{"status":"completed"}'), taskDeps)).toMatchObject({
+      status: 200,
+      body: { task: { id, status: "completed" } },
+    });
+  });
+
+  it("checks a task claim acquired while the completion request is reading its body", async () => {
+    const admission = createCodingRunAdmission();
+    const taskDeps = {
+      ...deps,
+      codingHistoryCompletionBlocked: (taskId: string): boolean =>
+        admission.owner(taskId) !== undefined,
+    };
+    const completing = updateCodingHistory(context('{"status":"completed"}'), taskDeps);
+    const release = admission.claim(id, "secondary-starting-run");
+    if (release === undefined) throw new Error("Missing task admission");
+    try {
+      expect(await completing).toMatchObject({
+        status: 409,
+        body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+      });
+      expect(history.detail(id, "verify")?.task.status).toBe("active");
+    } finally {
+      release();
+    }
+    expect(await updateCodingHistory(context('{"status":"completed"}'), taskDeps)).toMatchObject({
+      status: 200,
+    });
   });
 
   it.each([
@@ -453,12 +514,15 @@ describe("paired coding history export", () => {
     );
   }
 
-  function exported(format?: string): {
+  function exported(
+    format?: string,
+    routeDeps = deps,
+  ): {
     readonly status: number;
     readonly body: Record<string, unknown>;
     readonly headers?: Readonly<Record<string, string | readonly string[]>> | undefined;
   } {
-    const result = exportCodingHistory(exportContext(format), deps);
+    const result = exportCodingHistory(exportContext(format), routeDeps);
     return { ...result, body: result.body as Record<string, unknown> };
   }
 
@@ -468,7 +532,7 @@ describe("paired coding history export", () => {
     const unknown = exportCodingHistory(exportContext("json", "unknown"), deps);
     const noRuntime = exportCodingHistory(exportContext("json"), {
       ...deps,
-      codingRuntimeOrchestrator: undefined,
+      codingHistory: undefined,
     });
     expect([unpaired.status, unknown.status, noRuntime.status]).toEqual([404, 404, 404]);
     expect(new Set([unpaired, unknown, noRuntime].map((r) => JSON.stringify(r.body))).size).toBe(1);
@@ -477,8 +541,8 @@ describe("paired coding history export", () => {
 
   it("never exports another operator's task", () => {
     seed();
-    history = new CodingRuntimeHistory(store, () => "different-operator", undefined);
-    expect(exported("json").status).toBe(404);
+    const differentOperator = withHistory(deps, "different-operator");
+    expect(exported("json", differentOperator).status).toBe(404);
   });
 
   it("returns the versioned JSON file with redacted text and the build's version facts", () => {
@@ -550,9 +614,9 @@ describe("paired coding history export", () => {
   it("records the request, its outcome and the counts under the request's correlation", () => {
     seed();
     const sink = createBufferedServerLogSink();
-    history = new CodingRuntimeHistory(store, () => "operator", sink);
-    expect(exported("markdown").status).toBe(200);
-    expect(exported("docx").status).toBe(400);
+    const loggingDeps = withHistory(deps, "operator", sink);
+    expect(exported("markdown", loggingDeps).status).toBe(200);
+    expect(exported("docx", loggingDeps).status).toBe(400);
     const lines = sink.events.map((event) =>
       expectActivityLogProof(
         "coding-runtime.history.export.emitted-line",
@@ -638,7 +702,7 @@ describe("paired coding history import", () => {
     const unpaired = await importCodingHistory(importContext(exportedFile(), false), importDeps);
     const noRuntime = await importCodingHistory(importContext(exportedFile()), {
       ...importDeps,
-      codingRuntimeOrchestrator: undefined,
+      codingHistory: undefined,
     });
     const unknown = readCodingHistory(context("{}", "unknown"), deps);
     expect([unpaired.status, noRuntime.status]).toEqual([404, 404]);
@@ -758,9 +822,9 @@ describe("paired coding history import", () => {
       ],
     });
     const sink = createBufferedServerLogSink();
-    history = new CodingRuntimeHistory(store, () => "operator", sink);
-    expect((await importCodingHistory(importContext(file), importDeps)).status).toBe(201);
-    expect((await importCodingHistory(importContext("{"), importDeps)).status).toBe(400);
+    const loggingDeps = withHistory(importDeps, "operator", sink);
+    expect((await importCodingHistory(importContext(file), loggingDeps)).status).toBe(201);
+    expect((await importCodingHistory(importContext("{"), loggingDeps)).status).toBe(400);
     const lines = sink.events.map((event) =>
       expectActivityLogProof(
         "coding-runtime.history.import.emitted-line",

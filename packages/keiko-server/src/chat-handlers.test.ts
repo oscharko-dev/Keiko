@@ -234,6 +234,11 @@ function configureBreakerGateway(deps: UiHandlerDeps): void {
         },
       ],
       circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 1 },
+      // These tests pin one dispatch per request and the breaker shared across requests. A Chat
+      // send now rides out an outage (owner decision 2026-12-12); a window of 0, the documented
+      // operator setting for fail-fast, keeps each request to its own attempt here. The outage
+      // behaviour itself is pinned in gateway.peak-hour.test.ts and desktop-chat-handlers.test.ts.
+      codingOutageWindowMs: 0,
     }),
     true,
   );

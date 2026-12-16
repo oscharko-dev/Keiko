@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MODEL_REASONING_EFFORTS } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import {
+  capabilitiesForRun,
   createInMemoryRuntimeCapabilityStore,
   type RuntimeCapabilityBinding,
   type RuntimeCapabilityStore,
@@ -31,6 +32,32 @@ function issueCapability(store: RuntimeCapabilityStore, runId = "run-1"): string
 }
 
 describe("RuntimeCapabilityStore", () => {
+  it("routes five capabilities by run and frees a reaped run's capacity only", () => {
+    const directory = createInMemoryRuntimeCapabilityStore({ maxRecords: 5, nowMs: () => 1 });
+    const ids = ["run-1", "run-2", "run-3", "run-4", "run-5"];
+    const capabilities = ids.map((runId) =>
+      issueCapability(capabilitiesForRun(directory, runId), runId),
+    );
+    for (const [index, runId] of ids.entries()) {
+      const scoped = capabilitiesForRun(directory, runId);
+      for (const [capabilityIndex, value] of capabilities.entries()) {
+        expect(scoped.authenticate(value, 1)).toMatchObject(
+          capabilityIndex === index ? { ok: true, binding: { runId } } : { ok: false },
+        );
+      }
+    }
+    directory.revokeRun("run-1");
+    directory.forgetRun("run-1");
+    expect(directory.issue(binding("run-6"))).toMatchObject({ ok: true });
+    expect(capabilities.map((value) => directory.authenticate(value, 1).ok)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
   // The instant a run was admitted is part of what its capability proves (F73): a sidecar call
   // judges the model's tool-calling proof as of that instant, not as of the call.
   it("remembers when each capability was issued", () => {

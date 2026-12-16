@@ -127,7 +127,14 @@ const COMMAND_TERMINATED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["timeout", "abort", "output-cap", "spawn-callback-error", "child-process-error"],
+      values: [
+        "timeout",
+        "abort",
+        "output-cap",
+        "spawn-callback-error",
+        "child-process-error",
+        "supervisor-cleanup",
+      ],
     },
     childPid: { type: "integer", dataClass: "count", required: true },
     windowsTreeKill: {
@@ -191,7 +198,7 @@ export function logCommandTermination(
   sink.write(
     activityLogEvent(
       COMMAND_TERMINATED_OPERATION,
-      { correlationId },
+      { correlationId, ...(evidence.reason === "supervisor-cleanup" ? { level: "warn" } : {}) },
       {
         reason: evidence.reason,
         childPid: evidence.childPid,

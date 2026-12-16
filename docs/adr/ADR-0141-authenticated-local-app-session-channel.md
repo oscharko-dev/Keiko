@@ -496,8 +496,18 @@ No timer, polling or passive SSE renews it.
 
 A Coding Workbench run is one such explicit operation that outlives the request that admitted it
 (#3897): a model turn can stay quiet for longer than the idle window, and in the Keiko 1.3.0 test
-the window that started a run was unpaired mid-run (`coding-app-session.expired`, inactivity). When
-an admitted run mutation of the existing `mutation()` funnel answers with the run in `starting`,
+the window that started a run was unpaired mid-run (`coding-app-session.expired`, inactivity).
+An authenticated Start or Retry acquires an inactivity lease on the `coding-run-admission`
+surface after the bounded body read. The lease covers the request through preparation and host
+admission, including a wait for memory. Loss of the admitted proof generation cancels that wait.
+The host revalidates the proof immediately before launching the native runtime and again at the
+process spawn boundary after any asynchronous preparation. The lease extends neither the absolute
+lifetime nor the browser approval deadline. On success the run lease takes over before request
+protection releases. Client abandonment, a refused admission, and failed startup also release the
+request lease. A passive status read can show the current memory wait only when its paired session
+and admission request match the queue entry. The read does not renew the session.
+
+When an admitted run mutation of the existing `mutation()` funnel answers with the run in `starting`,
 `ready`, `running`, `awaiting-approval` or `stopping`, the requesting session holds the existing
 operation lease on the `coding-run` surface, correlated by the run id, once per session and run.
 A run-state observation every five seconds only releases that lease once the run has left those
@@ -510,10 +520,12 @@ mutation, the lease owner transfers its tracked credential by releasing the pres
 acquiring exactly one replacement lease. An unreadable
 run state counts as settled, each lease releases independently, and either failure records a
 body-free server diagnostic. The lease protects only inactivity, like every other: revocation, restart, capacity
-eviction and the absolute lifetime still end the session at once. Leases are bounded per composed
-channel (eight runs, four sessions per run); a session the registry revoked, evicted or expired
-gives up its place before that bound refuses another session, and graph disposal releases every one
-as `aborted`. The
+eviction and the absolute lifetime still end the session at once. The channel can hold a lease
+for every run at the supported parallel Workbench limit, including run-addressed Retry. Before
+refusing another run at capacity, the channel observes its held runs and releases settled leases.
+Each run can hold four browser sessions. A session the registry revoked, evicted or expired
+gives up its place before that bound refuses another session, and graph disposal releases every
+lease as `aborted`. The
 existing `coding-app-session.operation.state` acquisition and release lines record it.
 
 The same admitted-operation protection covers normal Chat regeneration and Git-description work.
@@ -806,6 +818,16 @@ authority and the remaining budget are facts of one invocation, not of the catal
 of this view and can never be spent by looking. An unpaired read returns the single
 `{ session: "unpaired" }` projection before run resolution, independent of run, catalog or skill
 existence, and `CodingWorkbenchRuntimeSnapshot` carries none of it.
+
+## Memories-used channel (MemoriaViva in the Workbench)
+
+The memories a run used are the person's own memory text, so they ride the authenticated channel
+only: `GET /runs/:runId/memories` answers the paired operator with each memory's id, a redacted
+excerpt and how it came (`start` context or `recall`), read now within the run's own scopes, so a
+memory forgotten or moved since is no longer listed; `partial` says the run used more than the list
+holds. The list comes from one shared ledger, so it stays readable for a retained run after its
+actor retired. An unpaired read returns the single `{ session: "unpaired" }` projection before run
+resolution, and neither the snapshot, the SSE projection nor the Activity Log carries memory text.
 
 ## Slash-command channel (ADR-0137 D10, C02)
 

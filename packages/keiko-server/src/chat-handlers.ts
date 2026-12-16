@@ -19,6 +19,8 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
+import { withChatOutageWindow, type ChatModelWaitPolicy } from "./chat-model-wait.js";
+import { bufferedChatRequestDeps, bufferedChatWaitPolicy } from "./chat-buffered-model-status.js";
 import { raceAbort } from "./abort-race.js";
 import {
   mappedConversationReadinessError,
@@ -26,7 +28,6 @@ import {
 } from "./conversation-readiness-admission.js";
 import { logChatCreationIntent } from "./store/chatCreationIntents.js";
 import { resolveRegisteredWorkspaceProjectPath } from "./workspace-root-identity.js";
-import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
 import {
   gitDescriptionSkillRefusal,
   parseExpectedSkillSelectionRevision,
@@ -113,6 +114,7 @@ import {
   standingProfileWithout,
   type StandingProfile,
 } from "@oscharko-dev/keiko-memory-retrieval";
+import { renderedVersionOf } from "./memory-admission.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import {
   isMaintenanceDue,
@@ -128,7 +130,7 @@ import {
   conversationFusionMode,
   retrieveMemoryWithZeroBudget,
   semanticRetrievalGateForText,
-  type ConversationRetrievalSignals,
+  retrievalRequestSignals,
 } from "./memory-retrieval-signals.js";
 import { memoriesUsedInAnswer } from "./memory-answer-use.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
@@ -227,7 +229,7 @@ import {
   memoryCapturePolicyForDeps,
   resolveMemoryCaptureAutonomyMode,
 } from "./memory-capture-policy.js";
-import { vaultAsQueryPort } from "./memory-conv-handlers.js";
+import { vaultAsQueryPort } from "./memory-query-port.js";
 import {
   conversationMemoryScopes,
   resolveConversationMemoryContext,
@@ -237,9 +239,12 @@ import { recordMemoryAudit } from "./memory-audit-handler.js";
 import { recordRefusedStatementCaptureDecision } from "./memory-capture-audit.js";
 import { markCommittedTurnForLearning } from "./memory-learning.js";
 import { memoryTurnEnabled } from "./memory-enablement.js";
+import { memoryAsAssembled } from "./memory-attempt-refresh.js";
 import {
   allowMemoryCaptureOutcome,
+  answerMemoryResult,
   emptyMemoryResult,
+  memoryAsDelivered,
   memoryForPromptAssembly,
   memoryOffRememberNoticeFor,
   memoryRequestForRecall,
@@ -1443,6 +1448,7 @@ function toMemoryResult(
         status: item.status,
         capturedAt: item.capturedAt,
         ...(item.earlierValues === undefined ? {} : { earlierValues: item.earlierValues }),
+        version: renderedVersionOf(item),
       })),
       budget: retrieval.budget,
     },
@@ -1533,22 +1539,6 @@ interface ChatMemoryRetrieval {
   readonly semanticFloor?: number;
 }
 
-// The retrieval request's signal fields. The semantic floor travels with the semantic scores it
-// judges and is absent without them, so the lexical fallback stays byte-identical.
-function retrievalSignalFields(
-  signals: ConversationRetrievalSignals,
-): Partial<Parameters<typeof retrieveMemoryContext>[0]> {
-  return {
-    ...(signals.semanticById !== undefined ? { semanticById: signals.semanticById } : {}),
-    ...(signals.semanticMinScore !== undefined
-      ? { semanticMinScore: signals.semanticMinScore }
-      : {}),
-    ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
-    ...(signals.embeddingById.size > 0 ? { embeddingById: signals.embeddingById } : {}),
-    ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
-  };
-}
-
 async function retrieveChatMemory(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -1579,7 +1569,7 @@ async function retrieveChatMemory(
       scopes,
       queryText: content,
       ...(budgetTokens !== undefined ? { budgetTokens } : {}),
-      ...retrievalSignalFields(signals),
+      ...retrievalRequestSignals(signals),
       fusion: conversationFusionMode(deps),
       // #4228: only memories the question is about. A profile fact the question names is
       // retrieved too and then leaves the profile for this answer (standingProfileWithout).
@@ -2110,7 +2100,8 @@ function finalizeGatewayAssembly(
       compaction: selected.compaction,
       correlationId,
     });
-  return { ...selected, memory };
+  // The answer's disclosure and use receipt start from what the assembled prompt carries.
+  return { ...selected, memory: memoryAsAssembled(memory, selected) };
 }
 
 // The standing profile rides with the system prompt, ahead of a rehydrated continuity context, so
@@ -2354,7 +2345,7 @@ function buildRegenerateGatewayAssembly(
   modelId: string,
   historyBeforeAssistant: readonly ChatMessage[],
   correlationId: string | undefined,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
   const user = [...historyBeforeAssistant].reverse().find((message) => message.role === "user");
   if (user === undefined)
     throw new UiStoreError("INTERNAL", "Regeneration user turn is missing.", 500);
@@ -2479,12 +2470,17 @@ function bufferedModelAtProviderBoundary(
   const model = deps.modelPortFactory(modelId);
   if (model === undefined)
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
-  // Every physical attempt, a gateway transport retry included, checks the session again.
-  return withChatTurnBrowserSessionAttempts(withChatContentPolicy(deps, model), deps, () => {
-    throw new ChatTurnSessionEndedRejection(
-      chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
-    );
-  });
+  // Every physical attempt, a gateway transport retry included, checks the session again; the
+  // outage window lets the turn ride out a gateway outage instead of failing it.
+  return withChatTurnBrowserSessionAttempts(
+    withChatOutageWindow(withChatContentPolicy(deps, model)),
+    deps,
+    () => {
+      throw new ChatTurnSessionEndedRejection(
+        chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
+      );
+    },
+  );
 }
 
 function desktopSkillCompactionReserve(
@@ -2825,8 +2821,10 @@ function settleProviderBoundaryRejection(
 }
 
 /** One Chat request's dependencies, bound to its paired browser session (#4673). */
-function chatTurnRequestDeps(requestDeps: UiHandlerDeps, req: IncomingMessage): UiHandlerDeps {
-  return withChatTurnBrowserSession(withMarkdownSkillRequestAuthority(requestDeps, req), req);
+// A buffered Chat turn's deps: its skill authority and model status (bufferedChatRequestDeps),
+// bound to the browser session that sent it.
+function chatTurnRequestDeps(requestDeps: UiHandlerDeps, ctx: RouteContext): UiHandlerDeps {
+  return withChatTurnBrowserSession(bufferedChatRequestDeps(ctx, requestDeps), ctx.req);
 }
 
 // One assembled attempt: plans the prompt from the CURRENT context profile, re-checks the provider
@@ -3018,7 +3016,7 @@ async function executePreparedBufferedModelTurn(
   return finalizeAndRecordBufferedTurn(
     deps,
     prepared,
-    assembly.memory,
+    memoryAsDelivered(deps, assembly.memory),
     { userMessage: outcome.admitted.userMessage, response },
     run.abortSignal,
     {
@@ -3277,6 +3275,7 @@ async function generateAdmittedGitChangeTurn(
   admission: AdmittedTurnHandle,
   signal: AbortSignal,
   correlationId: string,
+  waitPolicy: ChatModelWaitPolicy,
 ): Promise<Awaited<ReturnType<typeof generateGitChangeChatDescription>>> {
   const gatewayTurn = captureGatewayTurnSnapshot(
     deps,
@@ -3293,6 +3292,7 @@ async function generateAdmittedGitChangeTurn(
     signal,
     history: gatewayHistoryPrefix(gatewayTurn),
     latestIntent: prepared.request.content,
+    waitPolicy,
   });
 }
 
@@ -3372,11 +3372,17 @@ function gitDescriptionScopeFailure(
   return failure;
 }
 
+/**
+ * A Git-connected Chat turn writes the change description. It waits through a slow or briefly
+ * failing gateway like every Chat turn (owner decision 2026-12-12): `waitPolicy` carries the
+ * outage window and the turn's wait notice (a stream frame or the buffered request's status).
+ */
 export async function persistGitChangeDescriptionTurn(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
   abortSignal: AbortSignal,
+  waitPolicy: ChatModelWaitPolicy,
 ): Promise<RouteResult> {
   const scopeFailure = gitDescriptionScopeFailure(deps, prepared, ctx.correlationId);
   if (scopeFailure !== undefined) return scopeFailure;
@@ -3397,15 +3403,11 @@ export async function persistGitChangeDescriptionTurn(
       bufferedTurnCancellationResult(deps, prepared, abortSignal, admission) ??
       emptyMemoryResult(false);
     if (isRouteResult(memory)) return memory;
-    return await completeGitChangeDescriptionTurn(
-      ctx,
-      deps,
-      prepared,
-      scope,
-      admission,
+    return await completeGitChangeDescriptionTurn(ctx, deps, prepared, scope, admission, {
       memory,
       abortSignal,
-    );
+      waitPolicy,
+    });
   } finally {
     releaseSession();
   }
@@ -3417,9 +3419,13 @@ async function completeGitChangeDescriptionTurn(
   prepared: PreparedDesktopChatSend,
   scope: ChatGitChangeScope,
   admission: AdmittedTurnHandle,
-  memory: ConversationMemoryResultWire,
-  abortSignal: AbortSignal,
+  turnRun: {
+    readonly memory: ConversationMemoryResultWire;
+    readonly abortSignal: AbortSignal;
+    readonly waitPolicy: ChatModelWaitPolicy;
+  },
 ): Promise<RouteResult> {
+  const { memory, abortSignal } = turnRun;
   const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
   const generated = await generateAdmittedGitChangeTurn(
     deps,
@@ -3428,6 +3434,7 @@ async function completeGitChangeDescriptionTurn(
     admission,
     abortSignal,
     correlationId,
+    turnRun.waitPolicy,
   );
   if (generated.status === "unavailable") {
     return rejectUnavailableGitChangeGeneration(deps, prepared, admission, generated.reason);
@@ -4305,7 +4312,7 @@ export async function handleSendDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = chatTurnRequestDeps(requestDeps, ctx.req);
+  const deps = chatTurnRequestDeps(requestDeps, ctx);
   const cancellation = createChatApprovalRequest(ctx, deps, "desktop chat request cancelled");
   try {
     const parsed = await parseDesktopChatSend(ctx, deps, cancellation.signal);
@@ -4368,7 +4375,13 @@ function persistCurrentDesktopChat(
         ctx.req,
         request.admit,
       )
-    : persistGitChangeDescriptionTurn(ctx, deps, prepared, request.signal);
+    : persistGitChangeDescriptionTurn(
+        ctx,
+        deps,
+        prepared,
+        request.signal,
+        bufferedChatWaitPolicy(deps, ctx.req, ctx.correlationId),
+      );
 }
 
 function interruptedChatResponse(
@@ -4710,15 +4723,9 @@ export async function buildCanonicalTurnMemoryResult(
   // Grounded Q&A supplies only the user's question here so the assistant's newly generated answer
   // cannot bias memory recall for the same turn.
   const content = options.retrievalContent ?? canonicalTurnCombinedText(request.messages);
-  const memory =
-    memoryRequestForRecall(deps, request.memory) === undefined
-      ? emptyMemoryResult(false)
-      : (options.precomputedMemory ??
-        (await buildMemoryResult(
-          canonicalTurnAsSendRequest(request, content),
-          deps,
-          memoryContext,
-        )));
+  const memory = await answerMemoryResult(deps, request.memory, options.precomputedMemory, () =>
+    buildMemoryResult(canonicalTurnAsSendRequest(request, content), deps, memoryContext),
+  );
   const actions = await collectCanonicalTurnLocalMemoryActions(
     deps,
     request,
@@ -4850,11 +4857,12 @@ async function buildRegenerateContext(
     correlationId,
     { operation: "chat.regeneration.rejected", userMessageId: turn.user.id },
   );
-  const admittedMemory = memoryForPromptAssembly(deps, memory, correlationId);
+  // The assembly admits the memory and narrows it to what the prompt carries: the answer's memory
+  // comes only from it (#4698 review).
   const assembly = buildRegenerateGatewayAssembly(
     deps,
     executionRequest,
-    admittedMemory,
+    memory,
     modelId,
     turn.beforeAssistant,
     correlationId,
@@ -4862,7 +4870,7 @@ async function buildRegenerateContext(
   return {
     messages: assembly.messages,
     ...gatewayAssemblyOutputAllocation(assembly),
-    memory: admittedMemory,
+    memory: assembly.memory,
   };
 }
 
@@ -4893,9 +4901,13 @@ function validateRegenerateCommit(
 function commitRegeneratedChatTurn(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatRegenerate,
-  memory: ConversationMemoryResultWire,
-  response: NormalizedResponse,
+  delivered: {
+    readonly memory: ConversationMemoryResultWire;
+    readonly response: NormalizedResponse;
+    readonly correlationId: string | undefined;
+  },
 ): RouteResult {
+  const { memory, response } = delivered;
   const { chat, modelId, memoryRequest } = prepared;
   const redactedContent = currentContentRedactor(deps)(response.content) as string;
   assertUsableAssistantContent(redactedContent, modelId);
@@ -4907,6 +4919,16 @@ function commitRegeneratedChatTurn(
     Date.now(),
   );
   const updatedChat = commitChatAfterTurn(deps, chat, memoryRequest, modelId);
+  // The replacement answer's memory use counts like any committed answer's (#4698 review): the
+  // same guarded post-commit effect, on the memory it was actually sent.
+  runPostCommitMemoryEffect(
+    deps,
+    delivered.correlationId ?? UNKNOWN_CORRELATION_ID,
+    "chat.regeneration.memory.answer-use",
+    () => {
+      recordConversationMemoryUse(deps, memory, redactedContent, prepared.memoryContext);
+    },
+  );
   return {
     status: 200,
     body: {
@@ -4961,7 +4983,7 @@ async function assembleAndCallRegeneration(
     }),
     signal,
   );
-  return { response, memory: admittedMemory };
+  return { response, memory: memoryAsDelivered(deps, admittedMemory) };
 }
 
 async function persistRegeneratedChatTurn(
@@ -4985,7 +5007,11 @@ async function persistRegeneratedChatTurn(
     );
     if (isRouteResult(response)) return response;
     if (requestSignalAborted(signal)) return requestCancelledResult();
-    return commitRegeneratedChatTurn(deps, prepared, response.memory, response.response);
+    return commitRegeneratedChatTurn(deps, prepared, {
+      memory: response.memory,
+      response: response.response,
+      correlationId,
+    });
   } catch (error) {
     return signal.aborted
       ? requestCancelledResult()
@@ -5008,7 +5034,7 @@ export async function handleRegenerateDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = chatTurnRequestDeps(requestDeps, ctx.req);
+  const deps = chatTurnRequestDeps(requestDeps, ctx);
   const cancellation = createRequestCancellation(ctx, "desktop regeneration cancelled");
   try {
     const prepared = await parseDesktopChatRegenerate(ctx, deps, cancellation.signal);

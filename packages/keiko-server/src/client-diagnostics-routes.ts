@@ -16,7 +16,7 @@
 //     arbitrary client sentence an opaque identifier; the raw message never enters the event.
 //
 // Rate limiting reuses `createInlineCompletionRateLimiter` (the editor's existing token-bucket
-// primitive — AGENTS.md §5 forbids a second one) as a single, process-wide bucket: a flapping tab
+// primitive — AGENTS.md §5 forbids a second one) as one process-wide bucket per budget: a flapping tab
 // or a hostile page must not be able to grow the activity log without bound. The response is 204
 // for accepted reports and drops without carried loss. Refused loss-bearing reports return 429
 // so the browser can retain their counts. Every dropped report is still counted, mirroring `server-log.ts`'s own
@@ -146,9 +146,9 @@ import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
 // 200-character message cap, never a channel for an attached body.
 const MAX_CLIENT_DIAGNOSTIC_BODY_BYTES = 4_096;
 
-// Process-wide, not per-connection (this endpoint identifies no session): 60 accepted reports per
-// rolling minute is generous for genuine crash/error reporting and bounds a flooding or hostile
-// page. `minIntervalMs: 0` disables the limiter's own burst/cooldown gate, so only the sliding
+// Process-wide, not per-connection (this endpoint identifies no session): the accepted reports per
+// rolling minute (`CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE`) are generous for genuine use and bound a
+// flooding or hostile page. `minIntervalMs: 0` disables the limiter's own burst/cooldown gate, so only the sliding
 // window cap below applies.
 //
 // Independent sliding windows: final loss flushes retain reserved admission when either
@@ -636,8 +636,8 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
 // Kebab-case persisted vocabulary for the `stage` field below. The registration generator's closed
 // value pattern refuses the space-separated wire ids (`ClientStageId`, e.g. "chat window chunk")
 // outright, and every other closed-enum field this module persists is already kebab-case
-// (`clientKind`, `action`, `disposition`, `outcome`). The `satisfies` clause keeps this map
-// exhaustive: a new `ClientStageId` the contracts leaf adds without a matching entry here fails
+// (`clientKind`, `action`, `disposition`, `outcome`). `clientStageActivityLogId` below keeps this
+// list exhaustive: a new `ClientStageId` the contracts leaf adds without a matching entry here fails
 // typecheck, not a gate.
 const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "window-chunk",
@@ -686,56 +686,20 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "window-help",
   "chat-connector-selection",
   "chat-connector-refresh",
+  "chat-window-limit",
+  "workbench-window-limit",
 ] as const;
 
-const CLIENT_STAGE_ACTIVITY_LOG_ID_BY_WIRE_ID = {
-  "window chunk": "window-chunk",
-  "chat window chunk": "chat-window-chunk",
-  "editor widget chunk": "editor-widget-chunk",
-  "files widget chunk": "files-widget-chunk",
-  "chat bind": "chat-bind",
-  "command palette": "command-palette",
-  "window palette": "window-palette",
-  "chat history deletion": "chat-history-deletion",
-  "chat memory profile disclosure": "chat-memory-profile-disclosure",
-  "memory window opened": "memory-window-opened",
-  "memory search changed": "memory-search-changed",
-  "memory entry corrected": "memory-entry-corrected",
-  "memory entry deleted": "memory-entry-deleted",
-  "memory entries cleared": "memory-entries-cleared",
-  "memory evidence shown": "memory-evidence-shown",
-  "memory entry pinned": "memory-entry-pinned",
-  "memory entry unpinned": "memory-entry-unpinned",
-  "memory earlier entries opened": "memory-earlier-entries-opened",
-  "memory page extended": "memory-page-extended",
-  "memory journal opened": "memory-journal-opened",
-  "memory entry opened": "memory-entry-opened",
-  "memory clear requested": "memory-clear-requested",
-  "memory clear cancelled": "memory-clear-cancelled",
-  "memory vault view change": "memory-vault-view-change",
-  "files directory load": "files-directory-load",
-  "files source preview": "files-source-preview",
-  "files source reveal": "files-source-reveal",
-  "files directory navigation": "files-directory-navigation",
-  "files project selection": "files-project-selection",
-  "editor project selection": "editor-project-selection",
-  "editor watch recovery": "editor-watch-recovery",
-  "git sync outcome": "git-sync-outcome",
-  "git conflict controls blocked": "git-conflict-controls-blocked",
-  "gateway catalog adoption": "gateway-catalog-adoption",
-  "gateway profile refresh": "gateway-profile-refresh",
-  "model selection availability": "model-selection-availability",
-  "markdown copy feedback": "markdown-copy-feedback",
-  "transcript navigation": "transcript-navigation",
-  "modal focus restoration": "modal-focus-restoration",
-  "browser approval": "browser-approval",
-  "knowledge pod selection": "knowledge-pod-selection",
-  "jira human input": "jira-human-input",
-  "jira starter draft": "jira-starter-draft",
-  "window help": "window-help",
-  "chat connector selection": "chat-connector-selection",
-  "chat connector refresh": "chat-connector-refresh",
-} as const satisfies Record<ClientStageId, (typeof CLIENT_STAGE_ACTIVITY_LOG_IDS)[number]>;
+type ClientStageActivityLogId = (typeof CLIENT_STAGE_ACTIVITY_LOG_IDS)[number];
+type KebabStageId<S extends string> = S extends `${infer Head} ${infer Tail}`
+  ? `${Head}-${KebabStageId<Tail>}`
+  : S;
+// A stage's persisted id is its wire id in kebab case ("chat window chunk" -> "chat-window-chunk").
+// Exhaustive at compile time: the kebab form of a new `ClientStageId` that the list above lacks is
+// not assignable to this return type, so typecheck fails, exactly as the former map's did.
+function clientStageActivityLogId(stage: ClientStageId): ClientStageActivityLogId {
+  return stage.replaceAll(" ", "-") as KebabStageId<ClientStageId>;
+}
 
 // KEIKO-3557: routine desktop-window stage evidence (`useWindowStageEvidence`, keiko-ui) rides its
 // own lifecycle operations instead of the failure-shaped `CLIENT_DIAGNOSTIC_OPERATION` above — a
@@ -1951,17 +1915,29 @@ const CLIENT_SELECT_DISMISSED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-// One declaration for production and the test reset below — duplicating these three literals let
-// them drift, so the test reset silently exercised a limiter with different bounds than production.
-const CLIENT_DIAGNOSTIC_RATE_LIMIT_CONFIG = {
-  minIntervalMs: 0,
-  maxPerWindow: 60,
-  windowMs: 60_000,
+/** Accepted reports per rolling minute and budget, for the whole server process. */
+export const CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE = {
+  failure: 60,
+  // Two full pages. One page with five open Workbenches wants to send about 210 routine reports a
+  // minute and one person with a single run 85 (Activity Log, 2026-12-12); at 60 the log lost
+  // evidence in ordinary use. The browser sends at most 240 per page and fixed minute.
+  routine: 480,
+  loss: 60,
 } as const;
 
-let rateLimiter: InlineCompletionRateLimiter = createInlineCompletionRateLimiter(
-  CLIENT_DIAGNOSTIC_RATE_LIMIT_CONFIG,
-);
+// One declaration for production and the test reset below — duplicating these literals let them
+// drift, so the test reset silently exercised a limiter with different bounds than production.
+function createReportLimiters(): Record<ClientReportBudget, InlineCompletionRateLimiter> {
+  const limiter = (budget: ClientReportBudget): InlineCompletionRateLimiter =>
+    createInlineCompletionRateLimiter({
+      minIntervalMs: 0,
+      maxPerWindow: CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE[budget],
+      windowMs: 60_000,
+    });
+  return { failure: limiter("failure"), routine: limiter("routine"), loss: limiter("loss") };
+}
+
+let rateLimiters = createReportLimiters();
 
 const DROP_NOTICE_WINDOW_MS = 60_000;
 
@@ -2005,7 +1981,7 @@ let rejectionNotices = quietRejectionThrottles();
 
 /** Test-only: puts the shared rate limiter and notice counters back to a clean start. */
 export function resetClientDiagnosticsIngestStateForTests(): void {
-  rateLimiter = createInlineCompletionRateLimiter(CLIENT_DIAGNOSTIC_RATE_LIMIT_CONFIG);
+  rateLimiters = createReportLimiters();
   dropNotices = { failure: quietThrottle(), routine: quietThrottle(), loss: quietThrottle() };
   rejectionNotices = quietRejectionThrottles();
 }
@@ -2965,7 +2941,7 @@ function logClientStageStarted(
       CLIENT_STAGE_STARTED_OPERATION,
       clientDiagnosticCorrelation(request, correlationId),
       {
-        stage: CLIENT_STAGE_ACTIVITY_LOG_ID_BY_WIRE_ID[request.stage],
+        stage: clientStageActivityLogId(request.stage),
         ordinal: request.ordinal,
         ...chatHistoryDeletionActivityFields(request.deletion),
         ...(request.browserApproval === undefined
@@ -3029,7 +3005,7 @@ function logClientStageSettled(
       CLIENT_STAGE_SETTLED_OPERATION,
       { ...clientDiagnosticCorrelation(request, correlationId), durationMs: request.durationMs },
       {
-        stage: CLIENT_STAGE_ACTIVITY_LOG_ID_BY_WIRE_ID[request.stage],
+        stage: clientStageActivityLogId(request.stage),
         ordinal: request.ordinal,
         ...chatHistoryDeletionActivityFields(request.deletion),
         ...sourcePreviewActivityFields(request.preview),
@@ -3656,7 +3632,7 @@ export async function handleClientDiagnosticIngest(ctx: RouteContext): Promise<R
   }
   const now = Date.now();
   const budget = reportBudget(classified);
-  if (!rateLimiter.tryAcquire(CLIENT_DIAGNOSTIC_RATE_LIMIT_KEYS[budget], now)) {
+  if (!rateLimiters[budget].tryAcquire(CLIENT_DIAGNOSTIC_RATE_LIMIT_KEYS[budget], now)) {
     noticeRateLimitedDrop(budget, now, ctx.correlationId);
     // Do not acknowledge client-supplied loss we did not admit. The browser restores its
     // counters on a non-2xx response and can carry them on a later admitted report.

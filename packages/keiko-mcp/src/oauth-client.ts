@@ -33,7 +33,8 @@ export interface McpOAuthClient {
   readonly start: (redirectUrl: string, state: string) => Promise<string>;
   readonly complete: (code: string, issuer: string | undefined) => Promise<void>;
   /** Refresh before dispatch; a resource response never causes an automatic tool replay. */
-  readonly token: () => Promise<string>;
+  /** `onRefresh` runs when this call starts the shared refresh, not when it joins one. */
+  readonly token: (onRefresh?: () => void) => Promise<string>;
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -337,7 +338,7 @@ class OAuthSession implements OAuthClientProvider {
       this.redirectUrl = undefined;
     }
   }
-  async token(): Promise<string> {
+  async token(onRefresh?: () => void): Promise<string> {
     this.requireCurrent();
     if (this.#tokens === undefined || !this.authorized()) throw new ManagedMcpError("not-admitted");
     if (
@@ -346,11 +347,14 @@ class OAuthSession implements OAuthClientProvider {
       !this.#tokens.refresh_token
     )
       return this.#tokens.access_token;
-    this.#refresh ??= this.refresh()
-      .catch((error: unknown) => this.refreshFailure(error))
-      .finally(() => {
-        this.#refresh = undefined;
-      });
+    if (this.#refresh === undefined) {
+      onRefresh?.();
+      this.#refresh = this.refresh()
+        .catch((error: unknown) => this.refreshFailure(error))
+        .finally(() => {
+          this.#refresh = undefined;
+        });
+    }
     return this.#refresh;
   }
   private refreshFailure(error: unknown): never {

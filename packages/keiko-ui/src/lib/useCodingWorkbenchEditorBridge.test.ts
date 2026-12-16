@@ -126,7 +126,12 @@ afterEach(() => {
 describe("useCodingWorkbenchEditorBridge — registration", () => {
   it("registers a session bound to the workspace root while a run is active", async () => {
     renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     expect(postSnapshotSpy).toHaveBeenCalled();
@@ -135,14 +140,21 @@ describe("useCodingWorkbenchEditorBridge — registration", () => {
   });
 
   it("never registers a session when no workspace is bound", async () => {
-    renderHook(() => useCodingWorkbenchEditorBridge({ root: null, runId: "run-1", active: true }));
+    renderHook(() =>
+      useCodingWorkbenchEditorBridge({ root: null, runRoot: null, runId: "run-1", active: true }),
+    );
     await flushMicrotasks();
     expect(postSnapshotSpy).not.toHaveBeenCalled();
   });
 
   it("never registers a session when the run is not active", async () => {
     renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: false }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: false,
+      }),
     );
     await flushMicrotasks();
     expect(postSnapshotSpy).not.toHaveBeenCalled();
@@ -152,7 +164,12 @@ describe("useCodingWorkbenchEditorBridge — registration", () => {
 describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
   it("auto-confirms a changeset that does not require review, without exposing pendingReview", async () => {
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -177,7 +194,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
       "+new",
     ].join("\n");
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -207,7 +229,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     ].join("\n");
     expect(patch.length).toBeGreaterThan(1_000_000);
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -225,7 +252,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
 
   it("approve() posts a succeeded result and clears pendingReview", async () => {
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -247,7 +279,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
 
   it("deny() posts a failed result and clears pendingReview", async () => {
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -275,7 +312,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
       .mockRejectedValueOnce(new Error("BRIDGE_LEASE_INACTIVE"))
       .mockResolvedValue({ result: { status: "succeeded" } });
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -309,7 +351,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     // up once the bounded retry budget is spent.
     postResultSpy.mockRejectedValue(new Error("BRIDGE_LEASE_INACTIVE"));
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -348,7 +395,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
   it("marks the review deliveryFailed instead of silently clearing it when every attempt fails", async () => {
     postResultSpy.mockRejectedValue(new Error("BRIDGE_LEASE_INACTIVE"));
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -387,7 +439,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     refused.correlationId = "ui-correlation-7";
     postResultSpy.mockRejectedValue(refused);
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -434,7 +491,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
   it("retry() resubmits the same decision after a deliveryFailed review", async () => {
     postResultSpy.mockRejectedValue(new Error("BRIDGE_LEASE_INACTIVE"));
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -475,7 +537,12 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
         }),
     );
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     const source = latestSource();
@@ -505,14 +572,14 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
 describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
   it("keeps the session bound to the run's original root when the active workspace switches mid-run", async () => {
     const { rerender } = renderHook(
-      (props: { root: string; bindingPending: boolean }) =>
+      (props: { root: string }) =>
         useCodingWorkbenchEditorBridge({
           root: props.root,
           runId: "run-1",
           active: true,
-          bindingPending: props.bindingPending,
+          runRoot: "/repo/task-1",
         }),
-      { initialProps: { root: "/repo/task-1", bindingPending: false } },
+      { initialProps: { root: "/repo/task-1" } },
     );
     await flushMicrotasks();
     expect(postSnapshotSpy).toHaveBeenCalledTimes(1);
@@ -521,7 +588,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
 
     // The operator switches the desktop's active workspace to an unrelated repository while this
     // run is still live — an ordinary, reachable action nothing warns them not to take.
-    rerender({ root: "/repo/other-workspace", bindingPending: false });
+    rerender({ root: "/repo/other-workspace" });
     await flushMicrotasks();
     // The re-registration this new (unlocked) `root` would otherwise trigger is itself debounced
     // (EDITOR_SNAPSHOT_DEBOUNCE_MS, a REAL 300ms timer) — flushing only microtasks would let this
@@ -558,8 +625,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
           root: props.root,
           runId: props.runId,
           active: true,
-          bindingPending: false,
-          submittedRoot: "/repo/task-1",
+          runRoot: "/repo/task-1",
         }),
       { initialProps: { root: "/repo/task-1", runId: undefined as string | undefined } },
     );
@@ -592,8 +658,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
           root: props.root,
           runId: "run-1",
           active: true,
-          bindingPending: false,
-          submittedRoot: "/repo/task-1",
+          runRoot: "/repo/task-1",
         }),
       { initialProps: { root: "/repo/task-1" } },
     );
@@ -611,6 +676,23 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
     expect(result.current.pendingReview).not.toBeNull();
   });
 
+  // #4698 review: a recovered run whose own workspace is not yet identified used to arm from the
+  // live root, so the session served the workspace the person had selected since.
+  it("registers no session while the run's own root is unresolved, whatever the live root", async () => {
+    renderHook(() =>
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/other-workspace",
+        runRoot: null,
+        runId: "run-1",
+        active: true,
+      }),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(postSnapshotSpy).not.toHaveBeenCalled();
+  });
+
   it("re-registers a fresh session once a new run starts after a workspace switch", async () => {
     const { rerender } = renderHook(
       (props: { root: string; runId: string }) =>
@@ -618,7 +700,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
           root: props.root,
           runId: props.runId,
           active: true,
-          bindingPending: false,
+          runRoot: props.root,
         }),
       { initialProps: { root: "/repo/task-1", runId: "run-1" } },
     );
@@ -645,7 +727,12 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
 describe("useCodingWorkbenchEditorBridge — registration retry", () => {
   it("does not force a reconnect cycle while registration keeps succeeding", async () => {
     renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await flushMicrotasks();
     expect(createSourceSpy).toHaveBeenCalledTimes(1);
@@ -664,7 +751,12 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
       bridgeDecisionCapability: "A".repeat(43),
     });
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     // The first registration attempt fails and is surfaced.
     await waitFor(
@@ -708,7 +800,12 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
       .mockRejectedValueOnce(new Error("network unreachable"))
       .mockResolvedValue({ snapshot: null, bridgeDecisionCapability: "A".repeat(43) });
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     // A naive "retry exactly once" implementation would get stuck after the second failure and
     // never reach a third attempt. `bridgeUnavailable` dips transiently to `false` mid-cycle
@@ -755,6 +852,7 @@ describe("useCodingWorkbenchEditorBridge — settled review", () => {
       (props: { readonly active: boolean }) =>
         useCodingWorkbenchEditorBridge({
           root: "/repo/task-1",
+          runRoot: "/repo/task-1",
           runId: "run-1",
           active: props.active,
         }),
@@ -824,7 +922,12 @@ describe("useCodingWorkbenchEditorBridge — registration backoff", () => {
       return Promise.reject(leaseRefusal());
     });
     renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     // In steps, so React commits each failure's state and runs the retry effect it schedules.
     for (let elapsedMs = 0; elapsedMs < 110_000; elapsedMs += 50) {
@@ -876,7 +979,12 @@ describe("useCodingWorkbenchEditorBridge — registration backoff", () => {
     refused.correlationId = "corr-root-refused";
     postSnapshotSpy.mockRejectedValue(refused);
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     for (let elapsedMs = 0; elapsedMs < 110_000; elapsedMs += 50) {
       await act(async () => {
@@ -905,7 +1013,12 @@ describe("useCodingWorkbenchEditorBridge — registration backoff", () => {
   it("classifies a registration that never reached the server as unavailable", async () => {
     postSnapshotSpy.mockRejectedValue(new TypeError("Failed to fetch"));
     renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     await waitFor(() => {
       expect(reportDiagnosticSpy).toHaveBeenCalledWith(
@@ -926,7 +1039,12 @@ describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
   it("reports bridgeUnavailable while the run is active but registration keeps failing, and clears once it succeeds", async () => {
     postSnapshotSpy.mockRejectedValue(new Error("network unreachable"));
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: true }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: true,
+      }),
     );
     expect(result.current.bridgeUnavailable).toBe(false);
 
@@ -946,7 +1064,12 @@ describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
   it("never reports bridgeUnavailable while the run is not active", async () => {
     postSnapshotSpy.mockRejectedValue(new Error("network unreachable"));
     const { result } = renderHook(() =>
-      useCodingWorkbenchEditorBridge({ root: "/repo/task-1", runId: "run-1", active: false }),
+      useCodingWorkbenchEditorBridge({
+        root: "/repo/task-1",
+        runRoot: "/repo/task-1",
+        runId: "run-1",
+        active: false,
+      }),
     );
     await flushMicrotasks();
     expect(result.current.bridgeUnavailable).toBe(false);
@@ -956,7 +1079,12 @@ describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
     postSnapshotSpy.mockRejectedValue(new Error("network unreachable"));
     const { result, rerender } = renderHook(
       (props: { runId: string }) =>
-        useCodingWorkbenchEditorBridge({ root: "/repo/task-1", ...props, active: true }),
+        useCodingWorkbenchEditorBridge({
+          root: "/repo/task-1",
+          runRoot: "/repo/task-1",
+          ...props,
+          active: true,
+        }),
       { initialProps: { runId: "run-1" } },
     );
     await waitFor(() => {

@@ -187,6 +187,15 @@ export function factWords(text: string): readonly string[] {
   );
 }
 
+// The fact's words in their order, a repeated word included: `factWords` keeps only a word's first
+// occurrence, so it cannot tell "Anna likes Berta" from "Anna likes Berta and Berta likes Anna".
+export function factWordSequence(text: string): readonly string[] {
+  return keepingValueMarks(text)
+    .split(/\s+/u)
+    .flatMap((chunk) => tokenizeMemoryText(chunk))
+    .filter((word) => !FRAME_TOKENS.has(word) && !NEGATION_TOKENS.has(word));
+}
+
 export function isNumberWord(word: string): boolean {
   return NUMBER_RE.test(word);
 }

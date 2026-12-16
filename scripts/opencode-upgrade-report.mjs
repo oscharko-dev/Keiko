@@ -1,28 +1,34 @@
 // Read-only report of what an OpenCode upgrade changes for Keiko. It fetches the two tagged protocol
 // schemas, source trees and release notes, reuses the server's own projection and inventory diffs,
 // and prints the facts the upgrade runbook asks for, including the ready-to-paste pin entry.
-// It writes nothing and needs a prior `npm run build:packages`.
+// It writes nothing and needs a prior `npm run build:packages`. Whether upstream published a release
+// newer than the pin is answered by scripts/opencode-release-watch.mjs, which needs neither an install
+// nor a build.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { fileURLToPath, URL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-import { projectOpenCodeV2ProtocolSurface } from "../packages/keiko-server/dist/coding-runtime/opencodeProtocolSurface.js";
 import {
-  diffOpenCodeConfigurationPaths,
-  diffOpenCodeServiceOperations,
-  extractOpenCodeConfigurationPaths,
-  extractOpenCodeServiceOperations,
-} from "../packages/keiko-server/dist/coding-runtime/opencodeServiceInventory.js";
+  API_BASE,
+  PINS,
+  RAW_BASE,
+  VERSION_PATTERN,
+  compareVersions,
+  fetchJson,
+  fetchText,
+  request,
+} from "./lib/opencode-upstream.mjs";
 
-const PINS = JSON.parse(
-  readFileSync(
-    new URL("../packages/keiko-contracts/src/opencode-runtime-pins.json", import.meta.url),
-    "utf8",
-  ),
-);
-const API_BASE = `https://api.github.com/repos/${PINS.upstream.owner}/${PINS.upstream.repository}`;
-const RAW_BASE = `https://raw.githubusercontent.com/${PINS.upstream.owner}/${PINS.upstream.repository}`;
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
+export { RELEASE_PAGE_LIMIT, newerUpstreamRelease, watchAnswer } from "./lib/opencode-upstream.mjs";
+
+/** The server's own protocol projection and inventory diffs, from the built packages. */
+async function serverModules() {
+  const [surface, inventory] = await Promise.all([
+    import("../packages/keiko-server/dist/coding-runtime/opencodeProtocolSurface.js"),
+    import("../packages/keiko-server/dist/coding-runtime/opencodeServiceInventory.js"),
+  ]);
+  return { ...surface, ...inventory };
+}
+
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
 /** Source areas where a change usually needs a Keiko decision; everything else is listed by count. */
 const WATCHED_SOURCES = Object.freeze([
@@ -32,12 +38,6 @@ const WATCHED_SOURCES = Object.freeze([
   ["Provider plugins", /^packages\/core\/src\/plugin\/provider\/[^/]+(?:\/index)?\.ts$/u],
   ["Configuration schema", /^packages\/schema\/src\/config\/[^/]+\.ts$/u],
 ]);
-
-function compareVersions(left, right) {
-  const a = left.split(".").map(Number);
-  const b = right.split(".").map(Number);
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-}
 
 /** The versions after `from` up to and including `to`, oldest first. */
 export function versionsBetween(tags, from, to) {
@@ -245,25 +245,7 @@ export function renderUpgradeReport(input) {
   ].join("\n");
 }
 
-function requestHeaders(token) {
-  return {
-    Accept: "application/vnd.github+json",
-    ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
-  };
-}
-
-const request = (deps, url) => deps.fetchFn(url, { headers: requestHeaders(deps.token) });
-
-async function fetched(deps, url) {
-  const response = await request(deps, url);
-  if (!response.ok) throw new Error(`${url} answered ${String(response.status)}`);
-  return response;
-}
-
-const fetchJson = async (deps, url) => (await fetched(deps, url)).json();
-const fetchText = async (deps, url) => (await fetched(deps, url)).text();
-
-async function tagFacts(deps, version) {
+async function tagFacts(deps, version, server) {
   const tag = `v${version}`;
   const [schemaText, commit, tree] = await Promise.all([
     fetchText(deps, `${RAW_BASE}/${tag}/${PINS.upstream.schemaPath}`),
@@ -278,7 +260,7 @@ async function tagFacts(deps, version) {
     commit: commit.sha,
     rawSchemaSha256: createHash("sha256").update(schemaText).digest("hex"),
     document,
-    projection: projectOpenCodeV2ProtocolSurface(document),
+    projection: server.projectOpenCodeV2ProtocolSurface(document),
     files: tree.tree.filter((entry) => entry.type === "blob"),
   };
 }
@@ -304,9 +286,10 @@ export async function buildUpgradeReport(to, deps) {
     to,
   );
   if (!versions.includes(to)) throw new Error(`${to} is not a release after ${from}`);
+  const server = await serverModules();
   const [previous, next, notes] = await Promise.all([
-    tagFacts(deps, from),
-    tagFacts(deps, to),
+    tagFacts(deps, from, server),
+    tagFacts(deps, to, server),
     Promise.all(versions.map((version) => releaseNotes(deps, version))),
   ]);
   return renderUpgradeReport({
@@ -320,13 +303,13 @@ export async function buildUpgradeReport(to, deps) {
       rawSchemaSha256: next.rawSchemaSha256,
       protocolSurfaceSha256: next.projection.digest,
     },
-    operations: diffOpenCodeServiceOperations(
-      extractOpenCodeServiceOperations(previous.document),
-      extractOpenCodeServiceOperations(next.document),
+    operations: server.diffOpenCodeServiceOperations(
+      server.extractOpenCodeServiceOperations(previous.document),
+      server.extractOpenCodeServiceOperations(next.document),
     ),
-    configuration: diffOpenCodeConfigurationPaths(
-      extractOpenCodeConfigurationPaths(previous.document),
-      extractOpenCodeConfigurationPaths(next.document),
+    configuration: server.diffOpenCodeConfigurationPaths(
+      server.extractOpenCodeConfigurationPaths(previous.document),
+      server.extractOpenCodeConfigurationPaths(next.document),
     ),
     admitted: admittedSurfaceDiff(previous.projection, next.projection),
     tree: {
@@ -348,11 +331,11 @@ function parseTarget(argv) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    const report = await buildUpgradeReport(parseTarget(process.argv.slice(2)), {
+    const deps = {
       fetchFn: globalThis.fetch,
       token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-    });
-    process.stdout.write(report);
+    };
+    process.stdout.write(await buildUpgradeReport(parseTarget(process.argv.slice(2)), deps));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

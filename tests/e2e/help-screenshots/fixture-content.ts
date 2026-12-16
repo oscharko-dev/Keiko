@@ -1,4 +1,4 @@
-import type { HelpFigureLocale } from "../../../packages/keiko-ui/src/app/components/desktop/help/helpFigures.js";
+import type { HelpFigureLocale } from "./helpFigures.js";
 
 /**
  * Everything a person would have typed or received, per guide language. It is invented for the

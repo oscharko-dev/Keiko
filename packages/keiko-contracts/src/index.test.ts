@@ -650,8 +650,9 @@ describe("keiko-contracts package surface", () => {
     expect(mod.MEMORY_AUDIT_EVENT_KINDS).toContain("memory:retrieved");
     expect(mod.MEMORY_AUDIT_EVENT_KINDS).toContain("memory:workflow-used");
     expect(mod.MEMORY_AUDIT_EVENT_KINDS).toContain("memory:workflow-omitted");
+    expect(mod.MEMORY_AUDIT_EVENT_KINDS).toContain("memory:workflow-omitted-count");
     expect(mod.MEMORY_AUDIT_EVENT_KINDS).toContain("memory:workflow-write-candidate");
-    expect(mod.MEMORY_AUDIT_EVENT_KINDS).toHaveLength(13);
+    expect(mod.MEMORY_AUDIT_EVENT_KINDS).toHaveLength(14);
     const pin = <T>(_value?: T): T | undefined => undefined;
     type _MemoryAuditEvent = import("./index.js").MemoryAuditEvent;
     type _MemoryAuditEventKind = import("./index.js").MemoryAuditEventKind;
@@ -662,7 +663,7 @@ describe("keiko-contracts package surface", () => {
   it("memory audit event subpath is importable as @oscharko-dev/keiko-contracts/memory-audit-events (#214)", async () => {
     const subpath = await import("./memory-audit-events.js");
     expect(subpath.MEMORY_AUDIT_EVENT_SCHEMA_VERSION).toBe("1");
-    expect(subpath.MEMORY_AUDIT_EVENT_KINDS).toHaveLength(13);
+    expect(subpath.MEMORY_AUDIT_EVENT_KINDS).toHaveLength(14);
     expect(subpath.MEMORY_AUDIT_EVENT_SUMMARY_MAX_CHARS).toBe(240);
   });
 
@@ -960,7 +961,7 @@ describe("keiko-contracts package surface", () => {
     expect(GIT_DELIVERY_ACTION_KINDS).toHaveLength(13);
     expect(GIT_DELIVERY_RISK_CLASSES).toHaveLength(4);
     // Includes the server-owned continuity guard's typed authority-denied audit outcome.
-    expect(GIT_DELIVERY_BLOCK_REASONS).toHaveLength(9);
+    expect(GIT_DELIVERY_BLOCK_REASONS).toHaveLength(10);
     expect(GIT_DELIVERY_PROVIDER_CAPABILITIES).toHaveLength(5);
     expect(GIT_DELIVERY_RULE_DECISIONS).toHaveLength(4);
     expect(GIT_DELIVERY_CHECKS_OVERALL_STATUSES).toHaveLength(4);

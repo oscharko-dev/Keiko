@@ -871,6 +871,15 @@ async function runWorktreeMutation(
 // `git worktree add` mutates shared repository metadata even for distinct task branches. The advisory
 // cross-actor LOCK_CONTENTION check (assertProvisionable → assertNotLocked) stays INSIDE this section,
 // preserving the across-actor rejection while the mutex only serializes same-process callers.
+// The server's write guard for an existing row of the task (see WorkspaceProvisionRequest.admit).
+function admitExisting(
+  request: WorkspaceProvisionRequest,
+  existing: WorkspaceInstance | undefined,
+): void {
+  if (existing === undefined) return;
+  request.admit?.({ kind: "workspace-transition", workspaceId: existing.workspaceId });
+}
+
 async function provisionLocked(
   ctx: ProvisioningCtx,
   request: WorkspaceProvisionRequest,
@@ -881,6 +890,7 @@ async function provisionLocked(
 
   const nowMs = ctx.deps.now();
   const existing = ctx.deps.store.findByRepositoryAndTask(repo.repositoryId, request.taskId);
+  admitExisting(request, existing);
   const reused = reuseExistingOrUndefined(
     ctx,
     repo,
@@ -910,6 +920,8 @@ async function provisionLocked(
     throw error;
   }
 
+  // The provisionability check awaited: the guard runs again before the row moves.
+  admitExisting(request, existing);
   const lock = makeLock(ctx, request.requestedBy, "provisioning", nowMs);
   const provisioning = ctx.deps.store.upsert(freshInstance(repo, request, existing, lock, nowMs));
   return runWorktreeMutation(ctx, repo, request, provisioning);
@@ -1194,22 +1206,20 @@ function activateLocked(
   const nowMs = ctx.deps.now();
   assertActivatable(ctx, instance, request, nowMs);
   assertPersistedManagedPath(ctx, instance);
+  // The write guard, inside the critical section and before the first write (a drift flag included).
+  request.admit?.();
   if (!managedTargetExists(instance.managedWorktreePath)) {
     flagDrift(ctx, "activate", instance, nowMs, request.correlationId);
   }
   assertActivationIdentityCurrent(ctx, instance, nowMs, request.correlationId);
-  // Activating an existing workspace never registers its repository again (see the dep's contract).
-  ensureManagedWorkspaceIdentity(ctx, instance, false);
-  const owned = ownActivation(ctx, instance, request, nowMs);
-  const { next, type } = activateOrRefuse(ctx, owned, request, nowMs);
-  const lock = request.acquireLock ? owned.lock : null;
-  const persisted = ctx.deps.store.upsert({
-    ...next,
-    ...driftAfterLiveProof(next, next.lifecycleState, true),
-    lock,
-    lastVerifiedAt: isoFrom(nowMs),
-    updatedAt: isoFrom(nowMs),
-  });
+  const activate = (): PersistedActivation => persistActivation(ctx, instance, request, nowMs);
+  const {
+    instance: persisted,
+    binding,
+    type,
+  } = request.commitActivation === undefined
+    ? activate()
+    : request.commitActivation(instance, activate);
   emit(ctx, {
     operation: "activate",
     outcome: type === "resumed" ? "resumed" : "activated",
@@ -1220,10 +1230,34 @@ function activateLocked(
     correlationId: request.correlationId,
     ...(type === "resumed" ? { fromState: instance.lifecycleState } : {}),
     toState: "active",
-    ...(lock !== null ? { lockId: lock.lockId } : {}),
+    ...(persisted.lock !== null ? { lockId: persisted.lock.lockId } : {}),
     worktreeCount: 1,
   });
-  return { instance: persisted, binding: buildBinding(persisted) };
+  return { instance: persisted, binding };
+}
+
+interface PersistedActivation extends WorkspaceActivateResult {
+  readonly type: WorkspaceEventType;
+}
+
+function persistActivation(
+  ctx: ProvisioningCtx,
+  instance: WorkspaceInstance,
+  request: WorkspaceActivateRequest,
+  nowMs: number,
+): PersistedActivation {
+  // Activating an existing workspace never registers its repository again.
+  ensureManagedWorkspaceIdentity(ctx, instance, false);
+  const owned = ownActivation(ctx, instance, request, nowMs);
+  const { next, type } = activateOrRefuse(ctx, owned, request, nowMs);
+  const persisted = ctx.deps.store.upsert({
+    ...next,
+    ...driftAfterLiveProof(next, next.lifecycleState, true),
+    lock: request.acquireLock ? owned.lock : null,
+    lastVerifiedAt: isoFrom(nowMs),
+    updatedAt: isoFrom(nowMs),
+  });
+  return { instance: persisted, binding: buildBinding(persisted), type };
 }
 
 function activateImpl(

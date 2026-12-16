@@ -931,6 +931,27 @@ describe("revert state", () => {
     },
   );
 
+  it("is absent without a revert-failed warning when the run ended during the read", async () => {
+    const { port, log, client } = subject({ diffFails: true });
+    // The run is live when the read starts; the person's Stop ends it while the read runs.
+    const ended = (): boolean => client.sessionDiff.mock.calls.length > 0;
+
+    await expect(port.revertState(RUN_ID, ended)).resolves.toBeUndefined();
+
+    expect(client.sessionDiff).toHaveBeenCalledTimes(1);
+    expect(log.events).toEqual([]);
+  });
+
+  it("still warns when a read fails while the run is live", async () => {
+    const { port, log } = subject({ diffFails: true });
+
+    await expect(port.revertState(RUN_ID, () => false)).resolves.toBeUndefined();
+
+    expect(log.events).toMatchObject([
+      { level: "warn", op: "coding-runtime.revert.refused", extra: { operation: "state" } },
+    ]);
+  });
+
   it("still warns when a read fails on a run that was interrupted before the read began", async () => {
     const { port, log, run } = subject({ diffFails: true });
     run.interruptSeq = 2;

@@ -1,14 +1,23 @@
 import {
+  checkoutReservation,
+  type ProductionCheckoutMutationGuard,
+} from "../workbench-checkout.js";
+import {
   CodingRuntimeAgentUnsupportedError,
   CodingRuntimeGitHubPodRefusedError,
+  CodingRuntimeKnowledgePodRefusedError,
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
+  CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
+import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
+import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
-import { sha256Hex } from "@oscharko-dev/keiko-security";
-import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
+import { isAgentAdmitted, openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import { openCodeVisibleToolNames, type OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import {
@@ -27,6 +36,7 @@ import type { GitDeliveryDescriptionAuthorityMintRequest } from "../gitDelivery/
 import { createProductionCiObservationService } from "./productionCiObservationRuntime.js";
 import { createProductionCiRepairBudget } from "./productionCiRepairRuntime.js";
 import { admitModelCallWithCiRepair } from "./ciRepairModelCallAdmission.js";
+import { RuntimeRunAuthorities } from "./runtimeRunAuthorities.js";
 import type { CiRepairExecutionBudget } from "./codingRuntimeCiRepairController.js";
 import type { CiObservationService } from "../gitDelivery/ciObservationService.js";
 import {
@@ -49,6 +59,7 @@ import type {
   CodingWorkbenchOperatorDecision,
   CodingWorkbenchRuntimeEvent,
   CodingWorkbenchRuntimeIntent,
+  CodingWorkbenchRuntimeReadiness,
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
@@ -134,6 +145,7 @@ import {
   type ResolvedChildModelInput,
 } from "./productionManagedWorktreeTools.js";
 import type { OpenCodeOptionalToolName } from "./opencodeLaunchProfile.js";
+import { workspaceReadForRun } from "./secureWorkspaceTextRead.js";
 import {
   productionRuntimeAuthorityFacts,
   productionWorkspaceMatches,
@@ -143,6 +155,7 @@ import {
 } from "./productionRuntimeWorkspaceAuthority.js";
 import {
   CodingRuntimeAuthorityService,
+  runtimeCapabilityAdmissionFailure,
   type CodingRuntimeMintResult,
   type CodingRuntimeTrustedContext,
   type CodingRuntimeResolution,
@@ -154,6 +167,7 @@ import {
 import { createServerApprovedSkillCatalog, type SkillCatalog } from "./skillCatalog.js";
 import type { RepositorySemanticSearchResolver } from "./codingRuntimeControlPlane.js";
 import { operatorSkillProjection } from "./skillDiscovery.js";
+import type { RuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { PRODUCTION_SKILL_STATIC_FACTS } from "./productionAuxiliaryPorts.js";
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import type { WorkspaceScriptTrustService } from "../workspace-script-trust.js";
@@ -163,6 +177,14 @@ import {
   type CodingRuntimeContextUsageRegistry,
   type CodingRuntimeConversation,
 } from "./codingRuntimeContextUsage.js";
+import {
+  admittedRunMcpServerIdentities,
+  admittedRunMcpServers,
+  codingJiraPodBindingSha256,
+  requireRunMcpServers,
+  retryKeepsJiraAdministration,
+  type CodingJiraPodResolution,
+} from "./codingJiraPodBinding.js";
 import { observeGatewayPromptTokens } from "./codingRuntimeContextUsageObservation.js";
 import {
   createCodingRuntimeRunEffortRegistry,
@@ -220,15 +242,31 @@ export interface QualifiedProductionRuntimeRun {
 }
 
 export interface ProductionRuntimeBackendResolver {
+  /** Startup headroom shared by all runs of the native host. */
+  readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** The same configured MCP selection policy this backend enforces at start. */
+  readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;
+  readonly scopeSafeActivityProjection?: QualifiedProductionCodingRuntime["scopeSafeActivityProjection"];
   /**
    * Removes the per-run state directories of runs that are neither live nor recoverable, given the
    * server's own answer to which runs are. Called once at startup (audit 2026-10, finding 8).
    */
   readonly sweepOrphanedRunState?: ((isRetained: (runId: string) => boolean) => void) | undefined;
+  /**
+   * Admits the run's MCP servers at start, BEFORE the one-use confirmation is consumed (#4698): reads
+   * the operator's registry once into the request as an immutable snapshot that every later launch
+   * step reads, and refuses a start whose bound Pods would take the name of a configured server the
+   * run selected. The composed server list stays the backstop.
+   */
+  readonly admitMcpServers?:
+    | ((
+        request: ProductionRuntimeBackendInput["request"],
+      ) => ProductionRuntimeBackendInput["request"])
+    | undefined;
 }
 
 export interface ProductionCodingRuntimeResolverInput {
@@ -238,6 +276,10 @@ export interface ProductionCodingRuntimeResolverInput {
    */
   readonly jiraPods?: CodingJiraPods | undefined;
   readonly githubPods?: CodingGitHubPods | undefined;
+  /** The Knowledge Pods a native run may read; absent, a start that names one is refused. */
+  readonly knowledgePods?: CodingKnowledgePods | undefined;
+  /** MemoriaViva's mid-run recall for a native run; absent, a run gets its start context only. */
+  readonly memoryRecall?: CodingMemoryRecall | undefined;
   readonly verifiedCommit?: VerifiedCommitRuntimeDependencies;
   readonly draftDelivery?: DraftDeliveryDependencies;
   readonly workspaceAuthority: ProductionWorkspaceAuthorityInput;
@@ -247,6 +289,7 @@ export interface ProductionCodingRuntimeResolverInput {
    * `verifiedCommit.governedTaskBranch`; absent, a run cannot be given a task branch.
    */
   readonly governedTaskBranches?: GovernedTaskBranches | undefined;
+  readonly checkoutMutationGuard?: ProductionCheckoutMutationGuard | undefined;
   /** Moves a run's Coding History task onto the task branch the run adopted (#4491). */
   readonly followTaskBranchInHistory?: ((runId: string, branch: string) => void) | undefined;
   readonly backend: ProductionRuntimeBackendResolver;
@@ -357,11 +400,17 @@ export function createProductionCodingRuntimeResolver(
   };
 }
 
-/** Builds the exact server-private claim #2377 must issue through the central confirmation plane. */
+/**
+ * Builds the exact server-private claim #2377 must issue through the central confirmation plane.
+ * A native backend's MCP admission is applied as the launch applies it, so the claim binds the
+ * same configured servers the run will admit (#4698 review).
+ */
 export function resolveProductionRuntimeStartConfirmationClaim(
   workspaceAuthority: ProductionWorkspaceAuthorityInput,
-  request: ProductionRuntimeBackendInput["request"],
+  requested: ProductionRuntimeBackendInput["request"],
+  backend?: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
 ): ReturnType<typeof codingRuntimeStartConfirmationClaim> {
+  const request = backend?.admitMcpServers?.(requested) ?? requested;
   const context = resolveProductionRuntimeContext(workspaceAuthority, request);
   const now = workspaceAuthority.now?.() ?? new Date();
   return codingRuntimeStartConfirmationClaim(confirmationFacts(request, context), now.getTime());
@@ -413,16 +462,22 @@ function operatorSkillsFor(catalog: SkillCatalog): () => SkillDiscoveryResultV1 
 //   production. The caller's action-specific accepted mode reaches the owner here and is clamped by
 //   the deployment ceiling; an absent or invalid mode mints nothing.
 function deliveryAuthorityPorts(
-  authority: CodingRuntimeAuthorityService,
+  descriptionAuthority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   input: ProductionCodingRuntimeResolverInput,
 ): Pick<
   QualifiedProductionCodingRuntime,
   "gitDeliveryAuthority" | "gitDeliveryDescriptionAuthority" | "mintDescriptionAuthority"
 > {
   return {
-    gitDeliveryAuthority: authority.gitDeliveryAuthorityPort(),
-    gitDeliveryDescriptionAuthority: authority.gitDeliveryDescriptionAuthorityPort(),
-    mintDescriptionAuthority: mintDescriptionAuthorityFor(authority, input),
+    gitDeliveryAuthority: {
+      current: (nowIso, runId = authorities.soleRun()) =>
+        runId === undefined
+          ? undefined
+          : authorities.running(runId)?.gitDeliveryAuthorityPort().current(nowIso, runId),
+    },
+    gitDeliveryDescriptionAuthority: descriptionAuthority.gitDeliveryDescriptionAuthorityPort(),
+    mintDescriptionAuthority: mintDescriptionAuthorityFor(descriptionAuthority, input),
   };
 }
 
@@ -458,9 +513,9 @@ function lateBoundAttachers(
 function composeRuntime(
   input: ProductionCodingRuntimeResolverInput,
 ): QualifiedProductionCodingRuntime {
-  const authority = new CodingRuntimeAuthorityService(
-    input.authorityRegistry ?? editorAgentAuthorityRegistry,
-  );
+  const registry = input.authorityRegistry ?? editorAgentAuthorityRegistry;
+  const authorities = new RuntimeRunAuthorities(registry);
+  const descriptionAuthority = new CodingRuntimeAuthorityService(registry);
   const runs = new Map<string, ResolverRunRecord>();
   // Arity matches the declared slot deliberately (not just `() => undefined`): the placeholder
   // is itself a value of type `(event: CodingWorkbenchRuntimeEvent) => void`, so every call site
@@ -474,14 +529,16 @@ function composeRuntime(
   // mutable slot a run-bound closure reads through, filled in once by
   // `attachVerifiedHeadNotifier` right after the control plane builds its orchestrator.
   const verifiedHeadNotifier: { current: (runId: string) => void } = { current: () => undefined };
-  // ADR-0043 D11-D14 (#3390): at most one run's tool bridge is ever active (the singleton-run
-  // governance gate in codingRuntimeOrchestrator.ts), so "the current bridge" is one mutable slot
-  // -- the SAME idiom as `receiver`/`verifiedHeadNotifier` above -- set when a run's backend
-  // composes its bridge and cleared on that run's own disposal (guarded by identity so a
-  // late-settling dispose can never clear a NEWER run's bridge).
-  const toolFacadeBridge: { current: OpenCodeToolBridge | undefined } = { current: undefined };
-  const manager = createProductionRuntimeManager(runs, authority, () => runtimeNow(input));
   const shared = sharedRunComposition(input);
+  const manager = createProductionRuntimeManager(
+    runs,
+    (runId) => authorities.running(runId),
+    () => runtimeNow(input),
+    (runId) => {
+      releaseResolvedRuntime(authorities, shared, runId);
+    },
+    input.backend.startupMemoryAdmission,
+  );
   const { research, skillCatalog } = shared;
   return {
     createManager: (onRuntimeEvent): CodingRuntimeManager => {
@@ -490,16 +547,15 @@ function composeRuntime(
     },
     mintLaunch: composedMintLaunch(
       input,
-      authority,
+      authorities,
       runs,
       shared,
       (event): void => {
         receiver(event);
       },
       verifiedHeadNotifier,
-      toolFacadeBridge,
     ),
-    toolFacadeBridge: { resolve: (): OpenCodeToolBridge | undefined => toolFacadeBridge.current },
+    ...runtimeInteractionPorts(runs, input.diagnostics),
     // The approved `research` action mints its grant here — the one seam that sees both the
     // manager's approval issuance (approval digest + expiry) and the retained approved URL.
     approvalAuthority: researchIssuingApprovalAuthority(manager, research, () => runtimeNow(input)),
@@ -508,26 +564,55 @@ function composeRuntime(
     // The operator's view of the approved skills (#3417): the catalog's own readiness, never the
     // live authority or budget of a call, which belong to the invocation that asks them.
     approvedSkills: operatorSkillsFor(skillCatalog),
-    taskDispatcher: createProductionRuntimeTaskDispatcher(runs, input.diagnostics),
-    questionPort: createProductionRuntimeQuestionPort(runs),
-    permissionPort: createProductionRuntimePermissionPort(runs),
-    cancellationRegistry: { signalFor: (runId) => runs.get(runId)?.controller.signal },
     contextUsage: { read: shared.contextUsage.read },
     // The same verified secure-read helper every run's `keiko_workspace_read` goes through, so the
     // control plane's repository-instructions loader never opens a second filesystem path.
     secureWorkspaceTextRead: input.secureWorkspaceTextRead,
-    ...runBoundFacts(authority, input, shared),
-    runtimeCapabilityAuthenticator: runtimeCapabilityAuthenticatorFor(authority, runs, shared),
-    ...deliveryAuthorityPorts(authority, input),
+    ...runBoundFacts(authorities, input, shared),
+    runtimeCapabilityAuthenticator: runtimeCapabilityAuthenticatorFor(authorities, runs, shared),
+    ...deliveryAuthorityPorts(descriptionAuthority, authorities, input),
     ...lateBoundAttachers(verifiedHeadNotifier, shared),
     ...backendOptionalPorts(input.backend),
   };
 }
 
+function releaseResolvedRuntime(
+  authorities: RuntimeRunAuthorities,
+  shared: RunComposition,
+  runId: string,
+): void {
+  authorities.release(runId);
+  shared.contextUsage.releaseRun(runId);
+  shared.runEffort.releaseRun(runId);
+}
+
+function runtimeInteractionPorts(
+  runs: Map<string, ResolverRunRecord>,
+  diagnostics: ServerDiagnosticSink | undefined,
+): Pick<
+  QualifiedProductionCodingRuntime,
+  "toolFacadeBridge" | "taskDispatcher" | "questionPort" | "permissionPort" | "cancellationRegistry"
+> {
+  return {
+    toolFacadeBridge: {
+      resolve: (runId): OpenCodeToolBridge | undefined =>
+        runId === undefined ? undefined : runs.get(runId)?.toolBridge,
+    },
+    taskDispatcher: createProductionRuntimeTaskDispatcher(runs, diagnostics),
+    questionPort: createProductionRuntimeQuestionPort(runs),
+    permissionPort: createProductionRuntimePermissionPort(runs),
+    cancellationRegistry: { signalFor: (runId) => runs.get(runId)?.controller.signal },
+  };
+}
+
 function backendOptionalPorts(
   backend: ProductionRuntimeBackendResolver,
-): Pick<QualifiedProductionCodingRuntime, "safeActivityProjection" | "sweepOrphanedRunState"> {
+): Pick<
+  QualifiedProductionCodingRuntime,
+  "safeActivityProjection" | "scopeSafeActivityProjection" | "sweepOrphanedRunState"
+> {
   return {
+    scopeSafeActivityProjection: backend.scopeSafeActivityProjection,
     ...(backend.safeActivityProjection
       ? { safeActivityProjection: backend.safeActivityProjection }
       : {}),
@@ -542,7 +627,7 @@ function backendOptionalPorts(
 // run's effort roll-up from the shared run composition that counts it. Grouped here so
 // `composeRuntime` stays under AGENTS.md section 6's 50-line ceiling.
 function runBoundFacts(
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   input: ProductionCodingRuntimeResolverInput,
   { runEffort, toolProfile }: Pick<RunComposition, "runEffort" | "toolProfile">,
 ): Pick<
@@ -555,34 +640,23 @@ function runBoundFacts(
     // is the governed verifier.
     taskHasShellTool: toolProfile === "native",
     envelopeDurationExhausted: (runId) =>
-      authority.envelopeDurationExhausted(runId, runtimeNow(input).getTime()),
-    toolBudgetExhausted: (runId) => authority.toolBudgetExhausted(runId),
+      authorities.known(runId)?.envelopeDurationExhausted(runId, runtimeNow(input).getTime()) ===
+      true,
+    toolBudgetExhausted: (runId) => authorities.known(runId)?.toolBudgetExhausted(runId) === true,
   };
 }
 
-// Extracted so `composeRuntime` stays under AGENTS.md §6's 50-line ceiling: bundles the
-// verified-head and tool-facade-bridge notification slots onto `launchResolver`'s call, which
-// `composeRuntime` otherwise builds inline.
 function composedMintLaunch(
   input: ProductionCodingRuntimeResolverInput,
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   runs: Map<string, ResolverRunRecord>,
   shared: RunComposition,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
   verifiedHeadNotifier: { current: (runId: string) => void },
-  toolFacadeBridge: { current: OpenCodeToolBridge | undefined },
 ): QualifiedProductionCodingRuntime["mintLaunch"] {
-  return launchResolver(
-    input,
-    authority,
-    runs,
-    shared,
-    onRuntimeEvent,
-    (runId): void => {
-      verifiedHeadNotifier.current(runId);
-    },
-    toolFacadeBridge,
-  );
+  return launchResolver(input, authorities, runs, shared, onRuntimeEvent, (runId): void => {
+    verifiedHeadNotifier.current(runId);
+  });
 }
 
 // #3384 wave-3 W3-3 "needs": `settlePromptTokens` records a call's real reported usage; it is
@@ -624,19 +698,34 @@ type ResolverCapabilityAuthenticator = NonNullable<
   ) => ReadonlySet<OpenCodeOptionalToolName> | undefined;
 };
 
+function admitRunModelCall(
+  authorities: RuntimeRunAuthorities,
+  runs: ReadonlyMap<string, ResolverRunRecord>,
+  capability: string,
+): ReturnType<CodingRuntimeAuthorityService["admitModelCall"]> {
+  const authenticated = authorities.authenticate(capability, "model-gateway");
+  if (!authenticated.ok) return runtimeCapabilityAdmissionFailure(authenticated.reason);
+  const authority = authorities.running(authenticated.binding.runId);
+  if (authority === undefined) return { ok: false, reason: "authority-resolution-failed" };
+  return admitModelCallWithCiRepair(
+    authority,
+    (runId) => runs.get(runId)?.ciRepairBudget,
+    capability,
+  );
+}
+
 function runtimeCapabilityAuthenticatorFor(
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   runs: Map<string, ResolverRunRecord>,
   { runEffort, contextUsage }: Pick<RunComposition, "runEffort" | "contextUsage">,
 ): ResolverCapabilityAuthenticator {
   return {
-    authenticate: (capability, audience) => authority.authenticateCapability(capability, audience),
+    authenticate: (capability, audience) => authorities.authenticate(capability, audience),
+    enterPause: (capability, call) => authorities.enterPause(capability, call),
+    enterRunPause: (runId, call) => authorities.enterRunPause(runId, call),
+    watchRun: (runId) => authorities.watchRun(runId),
     admitModelCall: (capability, estimatedPromptTokens): ModelCallAdmission => {
-      const admitted = admitModelCallWithCiRepair(
-        authority,
-        (runId) => runs.get(runId)?.ciRepairBudget,
-        capability,
-      );
+      const admitted = admitRunModelCall(authorities, runs, capability);
       if (!admitted.ok) return admitted;
       const modelCallId = runEffort.modelCallReserved(admitted.runId, estimatedPromptTokens);
       return modelCallId === undefined ? admitted : { ...admitted, modelCallId };
@@ -647,7 +736,7 @@ function runtimeCapabilityAuthenticatorFor(
       actualPromptTokens,
       modelCallId,
     ): { readonly ok: boolean } => {
-      const authenticated = authority.authenticateCapability(capability, "model-gateway");
+      const authenticated = authorities.authenticate(capability, "model-gateway");
       if (!authenticated.ok) return { ok: false };
       runEffort.modelCallSettled(authenticated.binding.runId, modelCallId, actualPromptTokens);
       return { ok: true };
@@ -658,7 +747,7 @@ function runtimeCapabilityAuthenticatorFor(
       conversation,
       modelCallId,
     ): void => {
-      const authenticated = authority.authenticateCapability(capability, "model-gateway");
+      const authenticated = authorities.authenticate(capability, "model-gateway");
       if (!authenticated.ok) return;
       observeGatewayPromptTokens(
         contextUsage,
@@ -750,58 +839,66 @@ function launchContext(
     : preparation.consume(request);
 }
 
+/** The MCP snapshot is the backend's to take at admission, never a caller's to supply (#4698). */
+function unadmitted(
+  requested: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  const { mcpServerDefinitions: _supplied, ...request } = requested;
+  return request;
+}
+
 function launchResolver(
   input: ProductionCodingRuntimeResolverInput,
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   runs: Map<string, ResolverRunRecord>,
   shared: RunComposition,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
   notifyVerifiedHeadAdvanced: (runId: string) => void,
-  toolFacadeBridge: { current: OpenCodeToolBridge | undefined },
 ): QualifiedProductionCodingRuntime["mintLaunch"] {
   const preparation = repositoryPreparationFor(input);
   const prepare = launchPreparation(input, preparation);
-  return {
-    ...(prepare === undefined ? {} : { prepare }),
-    resolve: (requested): ReturnType<QualifiedProductionCodingRuntime["mintLaunch"]["resolve"]> => {
-      const context = launchContext(input, preparation, requested);
-      // Before the one-use confirmation is consumed or authority minted: a refused agent leaves
-      // nothing to undo, and the operator's confirmation stays valid for the corrected request.
-      refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
-      refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
-      // The Pod the human chose is checked here too, and its identity joins the confirmation claim.
-      const jira = withBoundJiraPod(input, requested, context, shared.toolProfile);
-      const request = withBoundGitHubPod(input, jira, context, shared.toolProfile);
-      const intent = startIntent(request, context);
-      const nowIso = runtimeNow(input).toISOString();
-      const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
+  const resolve: QualifiedProductionCodingRuntime["mintLaunch"]["resolve"] = (requested) => {
+    const context = launchContext(input, preparation, requested);
+    // Before the one-use confirmation is consumed or authority minted: a refused agent leaves
+    // nothing to undo, and the operator's confirmation stays valid for the corrected request.
+    refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
+    refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
+    // The Pods the human chose are checked here too, and their identity joins the confirmation.
+    const bound = withBoundPods(input, unadmitted(requested), context, shared.toolProfile);
+    const request = admittedMcpServerRequest(input.backend, bound);
+    const nowIso = runtimeNow(input).toISOString();
+    const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
+    const authority = authorities.begin(request.runId);
+    shared.contextUsage.beginRun(request.runId);
+    shared.runEffort.beginRun(request.runId);
+    try {
       const minted = authority.mintConfirmedStartForRun(
         request.runId,
-        intent,
+        startIntent(request, context),
         context,
         approvalDigest,
         nowIso,
       );
       if (!minted.ok) throw new Error(minted.reason);
-      try {
-        const record = createRunRecord({
-          input,
-          request,
-          context,
-          minted,
-          authority,
-          ...shared,
-          onRuntimeEvent,
-          notifyVerifiedHeadAdvanced,
-        });
-        runs.set(request.runId, withCurrentToolFacadeBridge(record, toolFacadeBridge));
-        return launchRequest(record, context, minted);
-      } catch (error) {
-        authority.abandonUnlaunched(request.runId, runtimeNow(input).toISOString());
-        throw error;
-      }
-    },
+      const record = createRunRecord({
+        input,
+        request,
+        context,
+        minted,
+        authority,
+        ...shared,
+        onRuntimeEvent,
+        notifyVerifiedHeadAdvanced,
+      });
+      runs.set(request.runId, record);
+      return launchRequest(record, context, minted, request);
+    } catch (error) {
+      authority.abandonUnlaunched(request.runId, runtimeNow(input).toISOString());
+      releaseResolvedRuntime(authorities, shared, request.runId);
+      throw error;
+    }
   };
+  return prepare === undefined ? { resolve } : { prepare, resolve };
 }
 
 /**
@@ -855,18 +952,39 @@ function withBoundJiraPod(
   toolProfile: OpenCodeToolProfile,
 ): ProductionRuntimeBackendInput["request"] {
   if (request.jiraPodId === undefined) return request;
-  const resolution =
-    context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native"
-      ? ({ ok: false, reason: "unsupported-runtime" } as const)
-      : (input.jiraPods?.resolve(request.jiraPodId) ??
-        ({ ok: false, reason: "unavailable" } as const));
+  const live: CodingJiraPodResolution = !runtimeServesPods(context.runtimeSource, toolProfile)
+    ? { ok: false, reason: "unsupported-runtime" }
+    : (input.jiraPods?.resolve(request.jiraPodId) ?? { ok: false, reason: "unavailable" });
+  const resolution = retryHeldJiraResolution(request, live);
   input.jiraPods?.recordBind(
     request.runId,
     resolution.ok ? { outcome: "bound" } : { outcome: "refused", reason: resolution.reason },
     context.connectorScopes,
   );
-  if (!resolution.ok) throw new CodingRuntimeJiraPodRefusedError(resolution.reason);
-  return { ...request, jiraPod: resolution.binding };
+  if (resolution.ok) return { ...request, jiraPod: resolution.binding };
+  // A live Pod the Retry still refuses is another credential identity: no restore mends that.
+  throw live.ok
+    ? new CodingRuntimeRetryBindingChangedError()
+    : new CodingRuntimeJiraPodRefusedError(resolution.reason);
+}
+
+/**
+ * A Retry that keeps its predecessor's Jira administration grant binds only the credential identity
+ * that predecessor was admitted with (#4698 review); another account, a replaced token or a
+ * predecessor that recorded no identity refuses the start as `pod-changed`, answered on the wire as
+ * `retry-binding-changed`: only a new task, with fresh consent, helps. Reads keep their ordinary
+ * live identity check.
+ */
+function retryHeldJiraResolution(
+  request: ProductionRuntimeBackendInput["request"],
+  resolution: CodingJiraPodResolution,
+): CodingJiraPodResolution {
+  const predecessor = request.retryPredecessorIdentities;
+  if (!resolution.ok || predecessor === undefined) return resolution;
+  if (request.connectorScopes?.includes("issue-tracker.admin") !== true) return resolution;
+  return retryKeepsJiraAdministration(predecessor, resolution.binding)
+    ? resolution
+    : { ok: false, reason: "pod-changed" };
 }
 
 function withBoundGitHubPod(
@@ -876,7 +994,7 @@ function withBoundGitHubPod(
   toolProfile: OpenCodeToolProfile,
 ): ProductionRuntimeBackendInput["request"] {
   if (request.githubPodId === undefined) return request;
-  if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") {
+  if (!runtimeServesPods(context.runtimeSource, toolProfile)) {
     input.githubPods?.recordBind(request.runId, "unsupported-runtime");
     throw new CodingRuntimeGitHubPodRefusedError("unsupported-runtime");
   }
@@ -886,6 +1004,53 @@ function withBoundGitHubPod(
     throw new CodingRuntimeGitHubPodRefusedError("unavailable");
   }
   return { ...request, githubPod: binding };
+}
+
+function withBoundPods(
+  input: ProductionCodingRuntimeResolverInput,
+  requested: ProductionRuntimeBackendInput["request"],
+  context: CodingRuntimeTrustedContext,
+  toolProfile: OpenCodeToolProfile,
+): ProductionRuntimeBackendInput["request"] {
+  const jira = withBoundJiraPod(input, requested, context, toolProfile);
+  const github = withBoundGitHubPod(input, jira, context, toolProfile);
+  const knowledge = withBoundKnowledgePod(input, github, context, toolProfile);
+  return withMemoryRecall(input, knowledge, context, toolProfile);
+}
+
+// Recall is an offer, never a selection: a runtime that cannot take it, or memory switched off
+// since the start, leaves the run with its start context and refuses nothing.
+function withMemoryRecall(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+  context: CodingRuntimeTrustedContext,
+  toolProfile: OpenCodeToolProfile,
+): ProductionRuntimeBackendInput["request"] {
+  const scopes = request.memoryRecallScopes ?? [];
+  if (scopes.length === 0) return request;
+  if (!runtimeServesPods(context.runtimeSource, toolProfile)) return request;
+  const binding = input.memoryRecall?.resolve(scopes);
+  return binding === undefined ? request : { ...request, memoryRecall: binding };
+}
+
+function withBoundKnowledgePod(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+  context: CodingRuntimeTrustedContext,
+  toolProfile: OpenCodeToolProfile,
+): ProductionRuntimeBackendInput["request"] {
+  const scopes = request.knowledgeScopes ?? [];
+  if (scopes.length === 0) return request;
+  if (!runtimeServesPods(context.runtimeSource, toolProfile)) {
+    input.knowledgePods?.recordBind(request.runId, "unsupported-runtime");
+    throw new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime");
+  }
+  const binding = input.knowledgePods?.resolve(request.runId, scopes);
+  if (binding === undefined) {
+    input.knowledgePods?.recordBind(request.runId, "pod-unavailable");
+    throw new CodingRuntimeKnowledgePodRefusedError("unavailable");
+  }
+  return { ...request, knowledgePod: binding };
 }
 
 function consumeStartConfirmation(
@@ -900,6 +1065,8 @@ function consumeStartConfirmation(
   if (!isConsumedRuntimeStartConfirmation(confirmation)) {
     if (request.githubPod !== undefined)
       input.githubPods?.recordBind(request.runId, "confirmation-unconfirmed");
+    if (request.knowledgePod !== undefined)
+      input.knowledgePods?.recordBind(request.runId, "confirmation-unconfirmed");
     throw new Error("runtime-start-unconfirmed");
   }
   return confirmation.approvalDigest;
@@ -935,10 +1102,45 @@ function confirmationFacts(
     ...(context.issueBinding === undefined
       ? {}
       : { issueBindingDigest: context.issueBinding.bindingDigest }),
-    ...(request.jiraPod === undefined ? {} : { jiraPod: request.jiraPod }),
-    ...(request.githubPod === undefined ? {} : { githubPod: request.githubPod }),
+    ...boundToolFacts(request),
     connectorScopes: context.connectorScopes,
   };
+}
+
+// The tool surfaces the run was bound to at start: its Pods and its configured MCP servers.
+function boundToolFacts(
+  request: ProductionRuntimeBackendInput["request"],
+): Pick<
+  Parameters<typeof codingRuntimeStartConfirmationClaim>[0],
+  "jiraPod" | "githubPod" | "knowledgePodDigest" | "mcpServersDigest"
+> {
+  return {
+    ...(request.jiraPod === undefined ? {} : { jiraPod: request.jiraPod }),
+    ...(request.githubPod === undefined ? {} : { githubPod: request.githubPod }),
+    ...(request.knowledgePod === undefined
+      ? {}
+      : { knowledgePodDigest: request.knowledgePod.digest }),
+    ...(request.mcpServerDefinitions === undefined
+      ? {}
+      : { mcpServersDigest: admittedMcpServersDigest(request) }),
+  };
+}
+
+/**
+ * The one identity of the configured MCP servers a run admits, bound into its start confirmation
+ * (#4698 review): the definitions the run's selection admits from its frozen snapshot, by name. It
+ * is a digest only; no definition or credential reference leaves in the claim.
+ */
+function admittedMcpServersDigest(
+  request: Pick<ProductionRuntimeBackendInput["request"], "mcpServerDefinitions" | "mcpServers">,
+): string {
+  const admitted = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
+  return sha256Hex(
+    canonicalise({
+      schema: "coding-runtime-mcp-servers-v1",
+      servers: [...admitted].sort((left, right) => compareStrings(left.name, right.name)),
+    }),
+  );
 }
 
 // The per-run governed tool surface: the invocation registry every tool call is recorded against,
@@ -971,23 +1173,6 @@ function codeTaskDeliveryPolicyAllows(
   return mode !== undefined && codingWorkbenchCodeTaskDeliveryEffectFor(mode, action) === "allowed";
 }
 
-function commitServiceFor(
-  input: ProductionCodingRuntimeResolverInput,
-  context: CodingRuntimeTrustedContext,
-  minted: MintedRuntime,
-  authority: CodingRuntimeAuthorityService,
-  signal: AbortSignal,
-): VerifiedCommitService | undefined {
-  return createProductionVerifiedCommitService(input.verifiedCommit, {
-    runId: minted.authorityRef.runId,
-    envelopeDigest: minted.authorityRef.envelopeDigest,
-    context,
-    signal,
-    stillAuthorized: () => runtimeMutationLive(input, context, minted, authority),
-    policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
-  });
-}
-
 function folderRuntimeServices(): RuntimeGitServices {
   return {
     ciRepairBudget: undefined,
@@ -1018,6 +1203,34 @@ function runtimeGitServices(
     : repositoryRuntimeServices(...args);
 }
 
+function repositoryRuntimeBinding(
+  input: ProductionCodingRuntimeResolverInput,
+  context: CodingRuntimeTrustedContext,
+  minted: MintedRuntime,
+  authority: CodingRuntimeAuthorityService,
+  signal: AbortSignal,
+): VerifiedCommitRuntimeBinding {
+  const { checkoutMutationGuard } = input;
+  const { runId } = minted.authorityRef;
+  const checkout =
+    checkoutMutationGuard === undefined
+      ? undefined
+      : checkoutReservation({
+          ...checkoutMutationGuard,
+          runId,
+          workspaceRoot: context.workspaceRoot,
+        });
+  return {
+    runId,
+    reserveCheckoutMutation: checkout?.reserve,
+    envelopeDigest: minted.authorityRef.envelopeDigest,
+    context,
+    signal,
+    stillAuthorized: (): boolean => runtimeMutationLive(input, context, minted, authority),
+    policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
+  };
+}
+
 function repositoryRuntimeServices(
   input: ProductionCodingRuntimeResolverInput,
   context: CodingRuntimeTrustedContext,
@@ -1027,15 +1240,11 @@ function repositoryRuntimeServices(
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
   notifyVerifiedHeadAdvanced: (runId: string) => void,
 ): RuntimeGitServices {
-  const binding: VerifiedCommitRuntimeBinding = {
-    runId: minted.authorityRef.runId,
-    envelopeDigest: minted.authorityRef.envelopeDigest,
-    context,
-    signal,
-    stillAuthorized: (): boolean => runtimeMutationLive(input, context, minted, authority),
-    policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
-  };
-  const verifiedCommitService = commitServiceFor(input, context, minted, authority, signal);
+  const binding = repositoryRuntimeBinding(input, context, minted, authority, signal);
+  const verifiedCommitService = createProductionVerifiedCommitService(
+    input.verifiedCommit,
+    binding,
+  );
   const { ciRepairBudget, ciObservationService } = runtimeCiServices(
     input,
     binding,
@@ -1085,7 +1294,7 @@ function runtimeGitServiceFor(
     () => authority.effectiveMode(),
     () => held.verifiedCommitService?.invalidate(),
     {
-      port: taskBranchPortFor(input, binding.context, authority),
+      port: taskBranchPortFor(input, binding, authority),
       invalidateDelivery: () => held.draftDeliveryService?.invalidate(),
     },
   );
@@ -1096,20 +1305,25 @@ function runtimeGitServiceFor(
 // `keiko_git_branch` refuses with `not-local-checkout`.
 function taskBranchPortFor(
   input: ProductionCodingRuntimeResolverInput,
-  context: CodingRuntimeTrustedContext,
+  binding: VerifiedCommitRuntimeBinding,
   authority: CodingRuntimeAuthorityService,
 ): RuntimeGitTaskBranchPort | undefined {
-  return input.governedTaskBranches === undefined
-    ? undefined
-    : createProductionTaskBranchPort({
-        workspaceId: context.workspaceId,
-        lifecycle: input.workspaceAuthority.workspaceLifecycle,
-        branches: input.governedTaskBranches,
-        authority,
-        ...(input.followTaskBranchInHistory === undefined
-          ? {}
-          : { followHistory: input.followTaskBranchInHistory }),
-      });
+  if (input.governedTaskBranches === undefined) return undefined;
+  const { runId, context } = binding;
+  const checkoutGuard = input.checkoutMutationGuard;
+  return createProductionTaskBranchPort({
+    workspaceId: context.workspaceId,
+    lifecycle: input.workspaceAuthority.workspaceLifecycle,
+    branches: input.governedTaskBranches,
+    authority,
+    ...(input.followTaskBranchInHistory === undefined
+      ? {}
+      : { followHistory: input.followTaskBranchInHistory }),
+    checkout:
+      checkoutGuard === undefined
+        ? undefined
+        : { ...checkoutGuard, runId, workspaceRoot: context.workspaceRoot },
+  });
 }
 
 function runtimeCiServices(
@@ -1298,13 +1512,14 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   const detachLease = attachedRuntimeMutationLease(input, surface, backend, request.runId);
   const finishJira = runPrivateFinalizer(input, request.runId);
   armRunExpiry(controller, deadlineMs, runtimeNow(input).getTime(), finishJira);
-  if (request.githubPod !== undefined) input.githubPods?.recordBind(request.runId, "completed");
+  recordConfirmedPodBindings(input, request);
   return {
     manager: backend.manager,
     ciRepairBudget: surface.ciRepairBudget,
     launch: backend.launch,
     turnPort: bindExplicitSkillTurns(backend.turnPort, surface.explicitSkills),
     controller,
+    startupAbandoned: request.abandoned,
     operationGuard: createProductionRuntimeOperationGuard(request.runId, () =>
       runtimeAuthorityLive(input, context, minted, authority),
     ),
@@ -1354,6 +1569,17 @@ function armRunExpiry(
   );
 }
 
+function recordConfirmedPodBindings(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+): void {
+  if (request.githubPod !== undefined) input.githubPods?.recordBind(request.runId, "completed");
+  const knowledge = request.knowledgePod;
+  if (knowledge !== undefined)
+    input.knowledgePods?.recordBind(request.runId, "completed", knowledge.scopes.length);
+  if (request.memoryRecall !== undefined) input.memoryRecall?.recordBind(request.runId);
+}
+
 function runPrivateFinalizer(
   input: ProductionCodingRuntimeResolverInput,
   runId: string,
@@ -1365,6 +1591,8 @@ function runPrivateFinalizer(
       const outcomes = await Promise.allSettled([
         input.jiraPods?.closeRun(runId),
         input.githubPods?.closeRun(runId),
+        input.knowledgePods?.closeRun(runId),
+        input.memoryRecall?.closeRun(runId),
       ]);
       for (const outcome of outcomes) {
         if (outcome.status === "rejected")
@@ -1394,26 +1622,6 @@ function attachedRuntimeMutationLease(
   }
 }
 
-// ADR-0043 D11-D14 (#3390): registers this run's tool bridge as "the current" one the BFF route
-// dispatches to, and wraps disposal so it clears itself -- identity-guarded so a disposal that
-// settles after a NEWER run has already composed its own bridge can never clear the newer one.
-// Kept outside `createRunRecord`/`createRunDisposer` (AGENTS.md §6's 50-line ceiling) since only
-// `launchResolver`'s `resolve` closure, where the record is about to be stored, needs it.
-function withCurrentToolFacadeBridge(
-  record: ResolverRunRecord,
-  toolFacadeBridge: { current: OpenCodeToolBridge | undefined },
-): ResolverRunRecord {
-  toolFacadeBridge.current = record.toolBridge;
-  const dispose = record.dispose;
-  return {
-    ...record,
-    dispose: async (): Promise<void> => {
-      if (toolFacadeBridge.current === record.toolBridge) toolFacadeBridge.current = undefined;
-      await dispose?.();
-    },
-  };
-}
-
 function runWorkspaceRootAccessResolver(
   input: ProductionCodingRuntimeResolverInput,
   context: CodingRuntimeTrustedContext,
@@ -1422,7 +1630,10 @@ function runWorkspaceRootAccessResolver(
     const access = input.resolveWorkspaceRootAccess(context.workspaceRoot);
     if (access?.canonicalRoot !== context.workspaceRoot) return undefined;
     if (access.kind === "managed-task") return access;
-    const active = input.workspaceAuthority.workspaceLifecycle.getActive();
+    const active = input.workspaceAuthority.workspaceLifecycle.getBoundWorkspace?.(
+      context.workspaceId,
+      context.runId,
+    );
     return active?.instance.executionLocation === "local" &&
       active.instance.workspaceId === context.workspaceId &&
       active.binding.activeRoot === context.workspaceRoot
@@ -1621,8 +1832,10 @@ function runtimeWorkspaceIsCurrent(
   return (): boolean => {
     try {
       return (
-        input.workspaceAuthority.workspaceLifecycle.getActive()?.instance.workspaceId ===
-        context.workspaceId
+        input.workspaceAuthority.workspaceLifecycle.getBoundWorkspace?.(
+          context.workspaceId,
+          context.runId,
+        )?.binding.activeRoot === context.workspaceRoot
       );
     } catch (error) {
       if (isIdentityProofFailure(error)) return false;
@@ -1767,6 +1980,18 @@ function runIdentityOptions(
   };
 }
 
+function runWorkspaceReadPort(
+  input: ProductionCodingRuntimeResolverInput,
+  minted: MintedRuntime,
+): Pick<ProductionManagedWorktreeToolInput, "secureWorkspaceTextRead"> {
+  return {
+    secureWorkspaceTextRead: workspaceReadForRun(
+      input.secureWorkspaceTextRead,
+      minted.authorityRef.runId,
+    ),
+  };
+}
+
 function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFacade {
   const {
     input,
@@ -1802,7 +2027,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     admitModelCall: managedModelCallAdmission(options),
     deploymentCeiling: context.deploymentCeiling,
     liveFacts: () => productionRuntimeAuthorityFacts(input.workspaceAuthority, context),
-    secureWorkspaceTextRead: input.secureWorkspaceTextRead,
+    ...runWorkspaceReadPort(input, minted),
     editorAgentClient: input.editorAgentClient,
     ...mutationPortOptions(options),
     invocationRegistry,
@@ -2238,13 +2463,43 @@ function validateBackendLaunch(launch: LaunchMaterial, context: CodingRuntimeTru
   }
 }
 
+/**
+ * A configured server chosen by name that the run cannot admit as chosen refuses the start before
+ * the one-use confirmation is consumed (#4698 review): a run never starts silently without it, and
+ * a Retry never binds a server changed under the same name. A runtime with no MCP surface offers
+ * an empty set, which cannot satisfy a named selection.
+ */
+function admittedMcpServerRequest(
+  backend: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
+  bound: ProductionRuntimeBackendInput["request"],
+): ProductionRuntimeBackendInput["request"] {
+  const request = backend.admitMcpServers?.(bound) ?? bound;
+  requireRunMcpServers(
+    request.mcpServerDefinitions,
+    request.mcpServers,
+    request.retryPredecessorIdentities,
+  );
+  return request;
+}
+
 function launchRequest(
   record: ResolverRunRecord,
   context: CodingRuntimeTrustedContext,
   minted: MintedRuntime,
+  request: ProductionRuntimeBackendInput["request"],
 ): ReturnType<QualifiedProductionCodingRuntime["mintLaunch"]["resolve"]> {
+  // A runtime with no MCP surface admits no configured server: its record says so explicitly, so a
+  // Retry inherits none rather than the request's names (#4698 review).
+  const admitted = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
   return {
     ...record.launch,
+    admittedMcpServers: admitted.map(({ name }) => name),
+    admittedIdentities: {
+      mcpServers: admittedRunMcpServerIdentities(admitted),
+      ...(request.jiraPod === undefined
+        ? {}
+        : { jiraPod: codingJiraPodBindingSha256(request.jiraPod) }),
+    },
     effectiveMode: minted.effectiveMode,
     taskRef: context.taskId,
     treeBindingId: minted.treeBindingId,

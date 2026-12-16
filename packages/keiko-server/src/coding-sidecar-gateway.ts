@@ -1,4 +1,5 @@
 import { requiresReasoningContinuation } from "./coding-reasoning-continuation.js";
+import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import {
   foldDiscardedAttempt,
   LiveTextHold,
@@ -55,6 +56,12 @@ import {
 import type { ModelTokenAccounting } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { gatewayRouteDeadlineMs } from "./gateway-route-deadline.js";
 import {
+  pausableRouteDeadline,
+  runPauseSendGate,
+  type HeldSendResources,
+  type PausableRouteDeadline,
+} from "./coding-sidecar-gateway-send-gate.js";
+import {
   estimateRoutePrompt,
   recordRoutePromptUsage,
   routePromptEstimateOf,
@@ -81,7 +88,6 @@ import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparator
 import { CODING_WORKBENCH_MINIMUM_CODING_CONTEXT_PROMPT_TOKENS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type {
   CodingWorkbenchGatewayEventKind,
-  CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchTurnFailureCode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
@@ -115,6 +121,18 @@ import {
   type OpenCodeToolProfile,
   type OpenCodeGatewayHandlerCoverage,
 } from "./coding-runtime/opencodeToolSchemas.js";
+import { isGatewayMappedMcpToolName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import { isAdmittedOpenCodeNativeToolContract } from "./coding-runtime/opencodeNativeTools.js";
+import {
+  pauseEndedSettled,
+  requestDisconnect,
+  type CodingRunPauseEnter,
+  type CodingRunPausePass,
+} from "./coding-runtime/codingRunPauseHold.js";
+import type {
+  CodingRunLiveness,
+  CodingRunLivenessWatch,
+} from "./coding-runtime/codingRunLiveness.js";
 import type { OpenCodeOptionalToolName } from "./coding-runtime/opencodeLaunchProfile.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
@@ -177,6 +195,9 @@ export const MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV = "KEIKO_CODING_SIDECAR_MAX_
 const DEFAULT_MAX_ACTIVE_CODING_GATEWAY_REQUESTS = 16;
 const HARD_MAX_ACTIVE_CODING_GATEWAY_REQUESTS = 64;
 let activeCodingGatewayRequests = 0;
+// Calls that gave their slot back while their run was paused and wait to take one again, in arrival
+// order; a freed slot is handed to the first of them in the same step (#4698 lab audit).
+const gatewaySlotWaiters: (() => void)[] = [];
 
 function maxActiveCodingGatewayRequests(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env[MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV];
@@ -191,6 +212,7 @@ function maxActiveCodingGatewayRequests(env: NodeJS.ProcessEnv = process.env): n
 // module instance, so a reset keeps cases order-independent.
 export function _resetActiveCodingGatewayRequestsForTests(): void {
   activeCodingGatewayRequests = 0;
+  gatewaySlotWaiters.length = 0;
 }
 
 /**
@@ -600,6 +622,7 @@ type CodingSidecarGatewayRejectionReason =
   | "spend-pricing-unavailable"
   | "spend-budget-exceeded"
   | "skill-unavailable"
+  | "pause-ended"
   | "unclassified-rejection";
 
 const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
@@ -650,6 +673,7 @@ const CODING_SIDECAR_GATEWAY_REJECTED_OPERATION = defineActivityLogOperation({
         "spend-pricing-unavailable",
         "spend-budget-exceeded",
         "skill-unavailable",
+        "pause-ended",
         "unclassified-rejection",
       ],
     },
@@ -987,9 +1011,9 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
     ...OUTPUT_REPAIR_FIELDS,
     // Live defect M-1: the model wrote its tool call as text and the gateway re-requested it. Present
     // only on a turn that needed the recovery: `retried-native` when a retry ended without markup,
-    // `retry-exhausted` when the retries were spent and the response passed through unchanged,
-    // `retry-skipped` when prose had already reached the runtime so a retry would have duplicated it
-    // (the response passes through), `retry-interrupted` when a retry failed or was cancelled. The
+    // `retry-exhausted` when the retries were spent, `retry-skipped` when prose had already reached
+    // the runtime so a retry would have duplicated it — both then fail as an invalid tool call, the
+    // prose already shown kept — and `retry-interrupted` when a retry failed or was cancelled. The
     // retry count is the number of extra model requests; the markup itself is never recorded.
     textualToolCallRecovery: {
       type: "string",
@@ -1034,29 +1058,30 @@ type GatewayRejectionEvidence = Partial<{
   readonly maxInputMessages: number;
 }>;
 
-function gatewayRejectionErrorKind(
-  reason: CodingSidecarGatewayRejectionReason,
-):
+type GatewayRejectionErrorKind =
   | "invalid-request"
   | "validation-failed"
   | "permission-denied"
   | "authority-denied"
-  | "unavailable" {
-  if (reason === "capability-missing" || reason === "capability-invalid") {
-    return "permission-denied";
-  }
-  if (
-    reason === "origin-not-allowed" ||
-    reason === "runtime-model-call-denied" ||
-    reason === "spend-budget-exceeded" ||
-    reason.startsWith("tool-contract-")
-  ) {
-    return "authority-denied";
-  }
-  if (reason.includes("unavailable") || reason === "spend-ledger-unavailable") {
-    return "unavailable";
-  }
-  return reason === "unclassified-rejection" ? "validation-failed" : "invalid-request";
+  | "unavailable";
+
+const GATEWAY_REJECTION_ERROR_KINDS: ReadonlyMap<string, GatewayRejectionErrorKind> = new Map([
+  ["capability-missing", "permission-denied"],
+  ["capability-invalid", "permission-denied"],
+  ["origin-not-allowed", "authority-denied"],
+  ["runtime-model-call-denied", "authority-denied"],
+  ["pause-ended", "authority-denied"],
+  ["spend-budget-exceeded", "authority-denied"],
+  ["unclassified-rejection", "validation-failed"],
+]);
+
+function gatewayRejectionErrorKind(
+  reason: CodingSidecarGatewayRejectionReason,
+): GatewayRejectionErrorKind {
+  const fixed = GATEWAY_REJECTION_ERROR_KINDS.get(reason);
+  if (fixed !== undefined) return fixed;
+  if (reason.startsWith("tool-contract-")) return "authority-denied";
+  return reason.includes("unavailable") ? "unavailable" : "invalid-request";
 }
 
 /** Body-free: `reason` is closed, `runId` and every `extra` field are counts/ids, never text. */
@@ -1204,6 +1229,16 @@ export interface OpenCodeGatewayReadinessRegistry {
   /** Captured from the server's launch geometry, including an explicitly ordinary route. */
   readonly bindContinuationRoute: (runId: string, digest: string | undefined) => void;
   readonly matchesContinuationRoute: (runId: string, digest: string | undefined) => boolean;
+  readonly bindMappedMcpTools?: (
+    runId: string,
+    serverAliases: readonly (readonly string[])[],
+  ) => void;
+  readonly mappedMcpTools?: (runId: string) => ReadonlySet<string> | undefined;
+  readonly mappedMcpReadiness?: (
+    runId: string,
+    tools: readonly ToolDefinition[] | undefined,
+  ) => boolean;
+  readonly mappedMcpReadinessRejected?: (runId: string) => boolean;
   readonly claim: (runId: string) => boolean;
   readonly verifyObserved: (runId: string) => void;
   readonly isVerified: (runId: string) => boolean;
@@ -1269,6 +1304,86 @@ function continuationRouteBinding(): {
   };
 }
 
+interface MappedMcpToolBinding {
+  readonly aliases: ReadonlySet<string>;
+  readonly serverAliases: readonly (readonly string[])[];
+}
+
+function mappedMcpOffersAllServers(
+  binding: MappedMcpToolBinding | undefined,
+  tools: readonly ToolDefinition[] | undefined,
+): boolean {
+  if (binding === undefined) return true;
+  const offered = new Set(tools?.map(({ name }) => name));
+  return binding.serverAliases.every((aliases) => aliases.some((alias) => offered.has(alias)));
+}
+
+function mappedMcpBinding(
+  profile: OpenCodeToolProfile,
+  isChallengeArmed: (runId: string) => boolean,
+): {
+  readonly methods: Pick<
+    OpenCodeGatewayReadinessRegistry,
+    "bindMappedMcpTools" | "mappedMcpTools" | "mappedMcpReadiness" | "mappedMcpReadinessRejected"
+  >;
+  readonly clear: (runId: string) => void;
+} {
+  const bindings = new Map<string, MappedMcpToolBinding>();
+  const rejected = new Set<string>();
+  const mappedNames = new Set(openCodeVisibleToolNames("direct"));
+  return {
+    methods: {
+      bindMappedMcpTools: (runId, serverAliases): void => {
+        const names = serverAliases.flat();
+        const aliases = new Set(names);
+        if (
+          profile !== "direct" ||
+          bindings.has(runId) ||
+          serverAliases.length === 0 ||
+          serverAliases.some((group) => group.length === 0) ||
+          names.some((name) => !isGatewayMappedMcpToolName(name) || mappedNames.has(name)) ||
+          aliases.size !== names.length
+        ) {
+          throw new TypeError("Invalid mapped MCP run binding.");
+        }
+        bindings.set(runId, { aliases, serverAliases: serverAliases.map((group) => [...group]) });
+      },
+      mappedMcpTools: (runId): ReadonlySet<string> | undefined => bindings.get(runId)?.aliases,
+      mappedMcpReadiness: (runId, tools): boolean => {
+        if (!isChallengeArmed(runId)) return true;
+        const ready = mappedMcpOffersAllServers(bindings.get(runId), tools);
+        if (ready) rejected.delete(runId);
+        else rejected.add(runId);
+        return ready;
+      },
+      mappedMcpReadinessRejected: (runId): boolean => rejected.has(runId),
+    },
+    clear: (runId): void => {
+      bindings.delete(runId);
+      rejected.delete(runId);
+    },
+  };
+}
+
+function gatewayRunBindings(
+  profile: OpenCodeToolProfile,
+  isChallengeArmed: (runId: string) => boolean,
+): {
+  readonly methods: ReturnType<typeof continuationRouteBinding>["methods"] &
+    ReturnType<typeof mappedMcpBinding>["methods"];
+  readonly clear: (runId: string) => void;
+} {
+  const routes = continuationRouteBinding();
+  const mcp = mappedMcpBinding(profile, isChallengeArmed);
+  return {
+    methods: { ...routes.methods, ...mcp.methods },
+    clear: (runId): void => {
+      routes.clear(runId);
+      mcp.clear(runId);
+    },
+  };
+}
+
 export function createOpenCodeGatewayReadinessRegistry(
   toolProfile: OpenCodeToolProfile = "direct",
 ): OpenCodeGatewayReadinessRegistry {
@@ -1277,14 +1392,14 @@ export function createOpenCodeGatewayReadinessRegistry(
   const armed = new Set<string>();
   const adoptionGapDiagnosed = new Set<string>();
   const waiters = new Map<string, (result: boolean) => void>();
-  const routeBinding = continuationRouteBinding();
+  const bindings = gatewayRunBindings(toolProfile, (runId) => armed.has(runId));
   const verifyObserved = (runId: string): void => {
     observed.add(runId);
     waiters.get(runId)?.(true);
   };
   return Object.freeze<OpenCodeGatewayReadinessRegistry>({
     toolProfile,
-    ...routeBinding.methods,
+    ...bindings.methods,
     claim: (runId): boolean => {
       if (!armed.delete(runId)) return false;
       verifyObserved(runId);
@@ -1311,7 +1426,7 @@ export function createOpenCodeGatewayReadinessRegistry(
     clear: (runId, preserveVerification = false): void => {
       if (!preserveVerification) {
         observed.delete(runId);
-        routeBinding.clear(runId);
+        bindings.clear(runId);
       }
       armed.delete(runId);
       adoptionGapDiagnosed.delete(runId);
@@ -1865,6 +1980,7 @@ function isMatchingModelAlias(
 /** The per-request facts the tool-catalog advertisement is minted from. */
 interface GatewayToolCatalogOffer {
   readonly toolProfile: OpenCodeToolProfile;
+  readonly mappedMcpTools?: ReadonlySet<string> | undefined;
   readonly coverage: OpenCodeGatewayHandlerCoverage | undefined;
   readonly offerLifetimeMs: number;
 }
@@ -1873,18 +1989,26 @@ function toolCatalogFor(
   tools: readonly ToolDefinition[] | undefined,
   offer: GatewayToolCatalogOffer,
 ): GatewayCallRequest["toolCatalog"] {
-  if (!isExactManagedToolSet(tools, offer.toolProfile)) return undefined;
+  if (!isExactManagedToolSet(tools, offer.toolProfile, offer.mappedMcpTools)) return undefined;
   // The native profile (#3897) forwards OpenCode's own admitted definitions as data; the mapped
   // profiles advertise the Keiko catalog projection.
   if (offer.toolProfile === "native" && tools !== undefined) {
     return createOpenCodeNativeToolAdvertisement(tools, Date.now(), offer.offerLifetimeMs);
   }
-  return createOpenCodeGatewayToolCatalogAdvertisement(
-    Date.now(),
+  const now = Date.now();
+  const mapped = createOpenCodeGatewayToolCatalogAdvertisement(
+    now,
     offer.coverage,
     offer.offerLifetimeMs,
     offer.toolProfile,
   );
+  const { mcp } = mappedMcpToolSplit(tools, offer.toolProfile, offer.mappedMcpTools);
+  return mcp.length === 0
+    ? mapped
+    : {
+        ...mapped,
+        runtimeMcpTools: createOpenCodeNativeToolAdvertisement(mcp, now, offer.offerLifetimeMs),
+      };
 }
 
 function toolRequestFields(
@@ -2503,12 +2627,11 @@ function budgetValidationError(
   return undefined;
 }
 
-async function readChatCompletionRequest(
-  ctx: RouteContext,
-  maxRequestBytes: number,
+// The body was read once at the route's intake, before the run's pause gate (#4698 review).
+function chatCompletionRequestOf(
+  body: Record<string, unknown> | RouteResult,
   parse: typeof parseChatRequest,
-): Promise<CodingSidecarGatewayChatCompletionRequest | RouteResult> {
-  const body = await readJsonObject(ctx.req, maxRequestBytes);
+): CodingSidecarGatewayChatCompletionRequest | RouteResult {
   if (isRouteResult(body)) {
     return body;
   }
@@ -2652,14 +2775,13 @@ function reportGatewayTurnFailure(
   },
 ): boolean {
   const { failureCode, runtimeRetry, error } = failure;
-  const snapshot = deps.codingRuntimeOrchestrator?.getSnapshot(runId);
-  if (snapshot?.state !== "running" && snapshot?.state !== "paused") return false;
+  const run = liveRunSnapshot(deps, runId);
+  if (run === undefined) return false;
   const providerUnavailable = failureCode === "provider-failed" && providerUnavailableFault(error);
-  const publicationReason = gatewayTurnFailurePublication(deps, runId, snapshot, failureCode, {
+  const publicationReason = gatewayTurnFailurePublication(deps, runId, run, failureCode, {
     providerUnavailable,
     gatewayCut: failure.gatewayCut === true,
   });
-  const run = { revision: snapshot.revision, state: snapshot.state };
   logGatewayTurnFailure(
     ctx,
     runId,
@@ -2702,7 +2824,7 @@ type GatewayFailurePublicationReason =
 function gatewayTurnFailurePublication(
   deps: UiHandlerDeps,
   runId: string,
-  snapshot: CodingWorkbenchRuntimeSnapshot,
+  snapshot: LiveRunSnapshot,
   failureCode: CodingWorkbenchTurnFailureCode,
   evidence: { readonly providerUnavailable: boolean; readonly gatewayCut: boolean },
 ): GatewayFailurePublicationReason {
@@ -2820,7 +2942,7 @@ interface LiveRunSnapshot {
 // The run's state while it can still show a status: running or paused. Any other run (stopping,
 // settled, unknown) has none, and the gateway's own retry line is its record.
 function liveRunSnapshot(deps: UiHandlerDeps, runId: string): LiveRunSnapshot | undefined {
-  const snapshot = deps.codingRuntimeOrchestrator?.getSnapshot(runId);
+  const snapshot = deps.resolveCodingRun?.(runId)?.orchestrator?.getSnapshot(runId);
   if (snapshot?.state !== "running" && snapshot?.state !== "paused") return undefined;
   return { state: snapshot.state, revision: snapshot.revision };
 }
@@ -3223,6 +3345,10 @@ function emitGatewayStreamFailureDiagnostic(
 
 interface RuntimeCapabilityAuthenticator {
   readonly authenticate: (capability: string, audience: "model-gateway" | "tool-facade") => unknown;
+  /** The run's ONE pause gate for its model, tool and relay calls (#4698 R10). */
+  readonly enterPause?: CodingRunPauseEnter | undefined;
+  /** Whether the run's authority still stands, for the call's waits (#4698 review). */
+  readonly watchRun?: CodingRunLivenessWatch | undefined;
   /** Admits one model call of the run (liveness and limits other than tokens); books nothing. */
   readonly admitModelCall?:
     ((capability: string, estimatedPromptTokens: number) => unknown) | undefined;
@@ -3333,22 +3459,41 @@ function bearerCapability(ctx: RouteContext): string | undefined {
   return capability.length > 0 ? capability : undefined;
 }
 
+function mappedMcpToolSplit(
+  tools: readonly ToolDefinition[] | undefined,
+  profile: OpenCodeToolProfile,
+  names: ReadonlySet<string> | undefined,
+): {
+  readonly managed: readonly ToolDefinition[] | undefined;
+  readonly mcp: readonly ToolDefinition[];
+} {
+  if (tools === undefined || profile !== "direct" || names === undefined)
+    return { managed: tools, mcp: [] };
+  return {
+    managed: tools.filter(({ name }) => !names.has(name)),
+    mcp: tools.filter(({ name }) => names.has(name)),
+  };
+}
+
 function isExactManagedToolSet(
   tools: readonly ToolDefinition[] | undefined,
   profile: OpenCodeToolProfile = "direct",
+  names?: ReadonlySet<string>,
 ): boolean {
-  return hasExactOpenCodeVisibleToolContract(tools, profile);
+  const { managed, mcp } = mappedMcpToolSplit(tools, profile, names);
+  return (
+    hasExactOpenCodeVisibleToolContract(managed, profile) &&
+    (mcp.length === 0 || isAdmittedOpenCodeNativeToolContract(mcp))
+  );
 }
 
 function isAdmittedManagedToolSet(
   tools: readonly ToolDefinition[] | undefined,
   registry: OpenCodeGatewayReadinessRegistry | undefined,
   runId: string,
+  exact: boolean,
 ): boolean {
-  return (
-    isExactManagedToolSet(tools, registry?.toolProfile ?? "direct") ||
-    (tools === undefined && registry?.isVerified(runId) === true)
-  );
+  return exact || (tools === undefined && registry?.isVerified(runId) === true);
 }
 
 function isRuntimeReadinessProbe(parsed: CodingSidecarGatewayChatCompletionRequest): boolean {
@@ -3742,6 +3887,8 @@ interface GatewayRequestCancellation {
   /** The route backstop armed for this request, recorded on the outcome line. */
   readonly deadlineMs: number;
   readonly transport: SidecarSseTransport;
+  /** The run's pause gate for every physical provider send of this call (#4698 lab audit). */
+  readonly sendGate: GatewayCallRequest["sendGate"];
   /** The source that aborted first, or undefined while nothing has aborted. */
   readonly cause: () => CodingSidecarGatewayCancellationCause | undefined;
   readonly dispose: () => void;
@@ -3789,6 +3936,22 @@ export function codingSidecarGatewayRequestDeadlineMs(
   );
 }
 
+/**
+ * The ONE budget of a sidecar model turn (#4698 review): textual recovery may ask again up to
+ * `TEXTUAL_TOOL_CALL_MAX_RETRIES` times under the same route, so the turn's backstop and its tool
+ * catalog offer cover every allowed attempt at its own full budget
+ * (`codingSidecarGatewayRequestDeadlineMs`), never one attempt shared by all. The run's own end
+ * still ends the turn at once, as a stop.
+ */
+export function codingSidecarGatewayTurnDeadlineMs(
+  config: GatewayConfig,
+  modelId: string,
+  maxOutputTokens?: number,
+): number {
+  const attemptMs = codingSidecarGatewayRequestDeadlineMs(config, modelId, maxOutputTokens);
+  return Math.min(MAX_TIMER_DELAY_MS, attemptMs * (1 + TEXTUAL_TOOL_CALL_MAX_RETRIES));
+}
+
 function gatewayRequestCancellation(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -3796,29 +3959,44 @@ function gatewayRequestCancellation(
   modelId: string,
   runId: string,
   maxOutputTokens: number,
+  pause: GatewayCallPause | undefined,
 ): GatewayRequestCancellation {
   const client = new AbortController();
+  // A pause that ends without Resume ends the call as the run stopping, never a failed turn.
+  const pauseEnded = new AbortController();
   const abortClient = (): void => {
     client.abort();
   };
   ctx.req.once("aborted", abortClient);
   ctx.res.once("close", abortClient);
-  const deadlineMs = codingSidecarGatewayRequestDeadlineMs(config, modelId, maxOutputTokens);
-  const deadline = AbortSignal.timeout(deadlineMs);
+  const deadlineMs = codingSidecarGatewayTurnDeadlineMs(config, modelId, maxOutputTokens);
+  const routeDeadline = pausableRouteDeadline(deadlineMs);
+  const deadline = routeDeadline.signal;
   const transport = sidecarSseTransport(ctx, deps);
   const runSignal = cancellationRegistry(deps)?.signalFor(runId);
-  const signals = [client.signal, deadline, transport.backpressure.signal, runSignal].filter(
-    (signal): signal is AbortSignal => signal !== undefined,
-  );
+  const signals = [
+    client.signal,
+    deadline,
+    transport.backpressure.signal,
+    runSignal,
+    pauseEnded.signal,
+  ].filter((signal): signal is AbortSignal => signal !== undefined);
   const signal = AbortSignal.any(signals);
   const sources = { client: client.signal, deadline, backpressure: transport.backpressure.signal };
   return {
     signal,
     deadlineMs,
     transport,
+    sendGate:
+      pause === undefined
+        ? undefined
+        : runPauseSendGate(pause.pass, heldCallResources(routeDeadline, pause.slot), () => {
+            pauseEnded.abort();
+          }),
     cause: (): CodingSidecarGatewayCancellationCause | undefined =>
       gatewayCancellationCause(signal, sources),
     dispose: (): void => {
+      routeDeadline.dispose();
       ctx.req.removeListener("aborted", abortClient);
       ctx.res.removeListener("close", abortClient);
     },
@@ -3827,6 +4005,7 @@ function gatewayRequestCancellation(
 
 interface GatewayChatDelivery {
   readonly toolProfile: OpenCodeToolProfile;
+  readonly mappedMcpTools?: ReadonlySet<string> | undefined;
   readonly modelAlias: string;
   readonly maxOutputTokens: number;
   readonly upstreamStreamingSupported: boolean;
@@ -3839,6 +4018,9 @@ interface GatewayChatDelivery {
   readonly offerLifetimeMs: number;
   // Narrows every physical attempt, a retry included, to the run's bound skill (#4025 AC5).
   readonly protectRequest?: ((request: GatewayCallRequest) => GatewayCallRequest) | undefined;
+  // The call's place at its run's pause gate and its gateway slot; while the run is paused every
+  // physical send waits, the slot given back.
+  readonly pause?: GatewayCallPause | undefined;
 }
 
 interface PinnedGatewayBinding {
@@ -3870,6 +4052,8 @@ interface TextualRecoveryState {
   readonly discarded: DiscardedAttempts;
   retries: number;
   outcome?: TextualToolCallRecoveryOutcome;
+  /** The final attempt once the retries were spent: never delivered, but measured and paid for. */
+  exhausted?: NormalizedResponse;
 }
 
 function textualRecoveryStateFor(
@@ -3895,7 +4079,9 @@ function textualRecoveryRecord(state: TextualRecoveryState): TextualRecoveryReco
 
 // The reservation of a call that failed or was cancelled: the attempts the recovery discarded were
 // paid for, so their prompt tokens settle with it (beside the estimate of the attempt that never
-// finished) and the usage line names them. A no-op once the reservation was settled.
+// finished) and the usage line names them. A recovery that spent its retries did finish its final
+// attempt: that attempt settles from its own measured usage, as a delivered answer would. A no-op
+// once the reservation was settled.
 function settleReservationAfterFailure(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -3903,6 +4089,13 @@ function settleReservationAfterFailure(
   reservation: PromptTokenReservation,
   state: TextualRecoveryState,
 ): void {
+  if (state.exhausted !== undefined) {
+    settleExhaustedRecovery(ctx, deps, runId, reservation, {
+      final: state.exhausted,
+      discarded: state.discarded,
+    });
+    return;
+  }
   const alreadySettled = reservation.settled;
   const { discarded } = state;
   const settlement = settlePromptTokenReservation(
@@ -3929,6 +4122,34 @@ function settleReservationAfterFailure(
   );
 }
 
+// The final attempt of an exhausted recovery settles exactly like a delivered answer: its measured
+// prompt and completion usage, with the earlier discarded attempts beside it.
+function settleExhaustedRecovery(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  runId: string,
+  reservation: PromptTokenReservation,
+  attempts: { readonly final: NormalizedResponse; readonly discarded: DiscardedAttempts },
+): void {
+  if (reservation.settled) return;
+  const final = withDiscardedAttempts(attempts.final, attempts.discarded);
+  const settlement = settlePromptTokenReservation(
+    deps,
+    reservation,
+    final.usage,
+    discardedPromptTokens(final),
+  );
+  const output = outputMetrics(final);
+  const usage = completionUsage(final, output.outputBytes, 0);
+  logGatewayCompletionUsage(
+    ctx,
+    runId,
+    { ...output, completionTokens: usage.completionTokens, ...answerShares(final) },
+    usage.source,
+    settlement,
+  );
+}
+
 function failedOutputMetrics(state: TextualRecoveryState): GatewayOutcomeMetrics {
   const textualRecovery = textualRecoveryRecord(state);
   return textualRecovery === undefined
@@ -3943,10 +4164,15 @@ function gatewayDispatchRequest(
   parsed: CodingSidecarGatewayChatCompletionRequest,
   runId: string,
   delivery: GatewayChatDelivery,
-  gateway: { readonly signal: AbortSignal; readonly observer: GatewayRetryObserver },
+  gateway: {
+    readonly signal: AbortSignal;
+    readonly observer: GatewayRetryObserver;
+    readonly sendGate: GatewayCallRequest["sendGate"];
+  },
 ): GatewayCallRequest {
   return {
     ...requestForGatewayDelivery(ctx, parsed, delivery, gateway.signal, gateway.observer, runId),
+    ...(gateway.sendGate === undefined ? {} : { sendGate: gateway.sendGate }),
     ...(requiresReasoningContinuation(binding.config, delivery.modelAlias)
       ? { reasoningStateSecrets: currentRedactionSecrets(deps) }
       : {}),
@@ -3973,6 +4199,7 @@ function requestForGatewayDelivery(
         coverage: delivery.toolCatalogCoverage,
         offerLifetimeMs: delivery.offerLifetimeMs,
         toolProfile: delivery.toolProfile,
+        mappedMcpTools: delivery.mappedMcpTools,
       },
     }),
     retryObserver,
@@ -3996,6 +4223,7 @@ async function executeGatewayChat(
     delivery.modelAlias,
     runId,
     delivery.maxOutputTokens,
+    delivery.pause,
   );
   try {
     return await dispatchGatewayChat(ctx, deps, binding, parsed, runId, delivery, cancellation);
@@ -4027,6 +4255,7 @@ async function dispatchGatewayChat(
       request: gatewayDispatchRequest(ctx, deps, binding, parsed, runId, delivery, {
         signal: cancellation.signal,
         observer: retries.observer,
+        sendGate: cancellation.sendGate,
       }),
       runId,
       cancellation,
@@ -4200,10 +4429,21 @@ function bufferedDeliveryRefusal(
 }
 
 /**
+ * A turn that still wrote its tool call as text after every corrective retry did not call a tool:
+ * the call fails as an invalid tool call, so the run never settles as succeeded on markup and the
+ * Workbench names the cause (lab run 2026-12-12). The markup itself is never forwarded or logged.
+ */
+function textualToolCallUnrecovered(): MalformedToolCallError {
+  return new MalformedToolCallError(
+    "model wrote its tool call as text after every corrective retry",
+  );
+}
+
+/**
  * One buffered model request, re-requested (at most `TEXTUAL_TOOL_CALL_MAX_RETRIES` times) while its
  * answer is a turn that wrote a tool call as text. Each retry resends the ORIGINAL request plus the
  * one fixed hint; the discarded answers never reach the runtime and their usage is counted beside
- * the final answer's. When the retries are spent the last answer passes through unchanged.
+ * the final answer's. When the retries are spent the call fails as an invalid tool call.
  */
 async function requestBufferedWithTextualRecovery(
   dispatch: GatewayChatDispatchContext,
@@ -4219,7 +4459,8 @@ async function requestBufferedWithTextualRecovery(
     }
     if (state.retries >= TEXTUAL_TOOL_CALL_MAX_RETRIES) {
       state.outcome = "retry-exhausted";
-      return recovered;
+      state.exhausted = response;
+      throw textualToolCallUnrecovered();
     }
     foldDiscardedAttempt(state.discarded, response);
     state.retries += 1;
@@ -4731,21 +4972,40 @@ async function settleTerminalResponse(
 }
 
 // A turn that wrote its tool call as text is asked for again, unless the retries are spent or text
-// already reached the runtime: a retry after forwarded prose would deliver that prose and then the
-// retry's output, so the response passes through instead (the safer of the two, `retry-skipped`).
+// already reached the runtime (a retry would then duplicate that prose): either way it then fails
+// as an invalid tool call (`retry-exhausted`, `retry-skipped`) and never passes through as an answer.
 async function settleTextualRecovery(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<"retry" | "deliver" | "stop"> {
-  const { state, proseForwarded } = session.recovery;
-  const textual = textualToolCallForm(response, state.tools) !== undefined;
-  if (textual && state.retries >= TEXTUAL_TOOL_CALL_MAX_RETRIES) state.outcome = "retry-exhausted";
-  else if (textual && proseForwarded) state.outcome = "retry-skipped";
-  else if (textual) {
-    await startTextualToolCallRetry(session, response);
+  const { state } = session.recovery;
+  if (textualToolCallForm(response, state.tools) !== undefined) {
+    await settleTextualAnswer(session, response);
     return "retry";
-  } else if (state.retries > 0) state.outcome = "retried-native";
+  }
+  if (state.retries > 0) state.outcome = "retried-native";
   return (await flushHeldText(session)) ? "deliver" : "stop";
+}
+
+// An answer that wrote its tool call as text: it is asked for again, or fails. A call that cannot be
+// asked for again — its retries are spent, or prose of this attempt already reached the runtime, so
+// a retry would duplicate it — fails as an invalid tool call, so a run never settles as a success on
+// a call that never ran. The prose already shown stays; markup still held is dropped, so the failure
+// path forwards nothing more of this attempt; its measured usage still settles there.
+async function settleTextualAnswer(
+  session: GatewayStreamSession,
+  response: NormalizedResponse,
+): Promise<void> {
+  const { state, proseForwarded } = session.recovery;
+  const retriesLeft = state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES;
+  if (retriesLeft && !proseForwarded) {
+    await startTextualToolCallRetry(session, response);
+    return;
+  }
+  state.outcome = retriesLeft ? "retry-skipped" : "retry-exhausted";
+  session.recovery.hold.restart(false);
+  state.exhausted = response;
+  throw textualToolCallUnrecovered();
 }
 
 // The held text turned out to be an ordinary answer: it reaches the runtime now, in one frame.
@@ -4766,7 +5026,8 @@ async function startTextualToolCallRetry(
   foldDiscardedAttempt(state.discarded, response);
   state.retries += 1;
   recovery.proseForwarded = false;
-  recovery.hold.restart(state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES);
+  // The last attempt is held too: markup it writes again must never reach the runtime as an answer.
+  recovery.hold.restart(true);
   await session.iterator.return?.();
   metrics.outputBytes = 0;
   metrics.completionTokens = 0;
@@ -5867,10 +6128,11 @@ function rejectUnmanagedGatewayToolContract(
   authentication: AuthenticatedGatewayRequest,
 ): RouteResult | undefined {
   const declaresTools = parsed.tools !== undefined && parsed.tools.length > 0;
-  if (
-    !declaresTools ||
-    isExactManagedToolSet(parsed.tools, gatewayReadinessRegistry(deps)?.toolProfile ?? "direct")
-  )
+  const registry = gatewayReadinessRegistry(deps);
+  const mapped = authentication.runtimeAuthenticated
+    ? registry?.mappedMcpTools?.(authentication.runId)
+    : undefined;
+  if (!declaresTools || isExactManagedToolSet(parsed.tools, registry?.toolProfile, mapped))
     return undefined;
   return refuseGatewayToolContract(ctx, deps, authentication.runId, parsed);
 }
@@ -5896,17 +6158,22 @@ function authenticatedGatewayAdmission(
   modelAlias: string,
 ): RuntimeGatewayAdmission {
   const registry = gatewayReadinessRegistry(deps);
-  const exact = isExactManagedToolSet(parsed.tools, registry?.toolProfile ?? "direct");
-  if (!isAdmittedManagedToolSet(parsed.tools, registry, authentication.runId)) {
+  const mappedMcp = registry?.mappedMcpTools?.(authentication.runId);
+  const exact = isExactManagedToolSet(parsed.tools, registry?.toolProfile, mappedMcp);
+  if (!isAdmittedManagedToolSet(parsed.tools, registry, authentication.runId, exact)) {
     return {
       kind: "handled",
       result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed),
     };
   }
-  if (exact && isRuntimeReadinessProbe(parsed) && registry?.claim(authentication.runId) === true) {
+  const readiness = exact
+    ? gatewayReadinessResponse(ctx, deps, parsed, authentication.runId, modelAlias)
+    : undefined;
+  if (readiness !== undefined) return { kind: "handled", result: readiness };
+  if (!mappedMcpRunVerified(registry, mappedMcp, authentication.runId)) {
     return {
       kind: "handled",
-      result: fixedReadinessResponse(ctx, deps, modelAlias, parsed.stream === true),
+      result: refuseGatewayToolContract(ctx, deps, authentication.runId, parsed),
     };
   }
   if (exact) registry?.verifyObserved(authentication.runId);
@@ -5914,30 +6181,325 @@ function authenticatedGatewayAdmission(
   return { kind: "proceed" };
 }
 
+function mappedMcpRunVerified(
+  registry: OpenCodeGatewayReadinessRegistry | undefined,
+  mappedMcp: ReadonlySet<string> | undefined,
+  runId: string,
+): boolean {
+  return mappedMcp === undefined || registry?.isVerified(runId) === true;
+}
+
+function gatewayReadinessResponse(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  parsed: CodingSidecarGatewayChatCompletionRequest,
+  runId: string,
+  modelAlias: string,
+): RouteResult | typeof STREAMING | undefined {
+  if (!isRuntimeReadinessProbe(parsed)) return undefined;
+  const registry = gatewayReadinessRegistry(deps);
+  if (registry?.mappedMcpReadiness?.(runId, parsed.tools) === false)
+    return refuseGatewayToolContract(ctx, deps, runId, parsed);
+  return registry?.claim(runId) === true
+    ? fixedReadinessResponse(ctx, deps, modelAlias, parsed.stream === true)
+    : undefined;
+}
+
 export async function handleCodingSidecarGatewayChatCompletions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult | typeof STREAMING> {
-  // KEIKO-0681: fail-closed concurrency bulkhead. Reject with a JSON 429 BEFORE any SSE header,
-  // BEFORE authentication, and BEFORE any upstream connection so a burst of requests cannot fan
-  // out unbounded upstream connections. Defense-in-depth on top of the singleton-run governance
-  // gate in codingRuntimeOrchestrator.ts.
-  if (activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()) {
-    return {
-      status: 429,
-      body: errorBody(
-        "TOO_MANY_CODING_GATEWAY_REQUESTS",
-        "Too many concurrent coding-sidecar gateway requests; retry shortly.",
-        ctx.correlationId,
-      ),
-    };
-  }
-  activeCodingGatewayRequests += 1;
+  // The caller's disconnect is one signal from the route's entry (#4698 review): a sidecar that
+  // left while its body was read is never held or served after Resume.
+  const disconnect = requestDisconnect(ctx.req, ctx.res);
+  const slot: GatewaySlot = { release: acquireGatewaySlot() };
+  let pass: CodingRunPausePass | undefined;
+  let liveness: CodingRunLiveness | undefined;
   try {
-    return await runHandleCodingSidecarGatewayChatCompletions(ctx, deps);
+    if (slot.release === undefined) return tooManyGatewayRequests(ctx);
+    const intake = await intakeGatewayRequest(ctx, deps, slot, disconnect.signal);
+    if (isRouteResult(intake)) return intake;
+    ({ pass, liveness } = intake);
+    const gated = await passGatewayPause(ctx, intake, slot);
+    if (isRouteResult(gated)) return gated;
+    const admitted = gated === "resumed" ? admitGatewayRoute(ctx, deps) : intake;
+    if (isRouteResult(admitted)) return admitted;
+    return await runHandleCodingSidecarGatewayChatCompletions(
+      ctx,
+      deps,
+      admitted,
+      intake.body,
+      pass === undefined ? undefined : { pass, slot },
+    );
   } finally {
-    activeCodingGatewayRequests -= 1;
+    pass?.release();
+    liveness?.release();
+    slot.release?.();
+    disconnect.detach();
   }
+}
+
+// KEIKO-0681: fail-closed concurrency bulkhead. Reject with a JSON 429 BEFORE any SSE header,
+// BEFORE authentication, and BEFORE any upstream connection so a burst of requests cannot fan out
+// unbounded upstream connections. It bounds the intake (authentication and the body read) and the
+// productive dispatch; a call its paused run holds gives its place back while it waits (#4698
+// review), bounded by the run's own pause gate instead.
+interface GatewaySlot {
+  release: (() => void) | undefined;
+}
+
+interface GatewayCallPause {
+  readonly pass: CodingRunPausePass;
+  readonly slot: GatewaySlot;
+}
+
+function acquireGatewaySlot(): (() => void) | undefined {
+  if (
+    gatewaySlotWaiters.length > 0 ||
+    activeCodingGatewayRequests >= maxActiveCodingGatewayRequests()
+  )
+    return undefined;
+  activeCodingGatewayRequests += 1;
+  return gatewaySlotRelease();
+}
+
+// A freed slot goes to exactly one call waiting to take one again, the longest waiting first.
+function gatewaySlotRelease(): () => void {
+  let held = true;
+  return (): void => {
+    if (!held) return;
+    held = false;
+    const next = gatewaySlotWaiters.shift();
+    if (next === undefined) activeCodingGatewayRequests -= 1;
+    else next();
+  };
+}
+
+/**
+ * Takes the slot again for a call its paused run held without one (#4698 lab audit): at once when
+ * one is free, otherwise in arrival order as slots free, never refused, so a held call never
+ * starves another run's calls and is never answered busy after Resume. `false` when the caller left.
+ */
+function retakeGatewaySlot(slot: GatewaySlot, signal: AbortSignal): Promise<boolean> {
+  if (slot.release !== undefined) return Promise.resolve(true);
+  slot.release = acquireGatewaySlot();
+  if (slot.release !== undefined) return Promise.resolve(true);
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const receive = (): void => {
+      signal.removeEventListener("abort", left);
+      slot.release = gatewaySlotRelease();
+      resolve(true);
+    };
+    const left = (): void => {
+      const index = gatewaySlotWaiters.indexOf(receive);
+      if (index !== -1) gatewaySlotWaiters.splice(index, 1);
+      resolve(false);
+    };
+    gatewaySlotWaiters.push(receive);
+    signal.addEventListener("abort", left, { once: true });
+  });
+}
+
+/** Gives the slot back while the call's run holds it; `retakeGatewaySlot` takes it again. */
+function leaveGatewaySlot(slot: GatewaySlot): void {
+  slot.release?.();
+  slot.release = undefined;
+}
+
+// What a held provider send gives back while it waits, in one place: the route's backstop deadline
+// stands still and the gateway slot goes to other calls; going on, the slot is taken again first.
+function heldCallResources(deadline: PausableRouteDeadline, slot: GatewaySlot): HeldSendResources {
+  return {
+    hold: () => {
+      const resumeDeadline = deadline.hold();
+      leaveGatewaySlot(slot);
+      return async (goingOn, signal): Promise<void> => {
+        try {
+          if (goingOn && !(await retakeGatewaySlot(slot, signal)))
+            throw new CancelledError("The call's caller left while it waited for a gateway slot.");
+        } finally {
+          resumeDeadline();
+        }
+      };
+    },
+  };
+}
+
+function tooManyGatewayRequests(ctx: RouteContext): RouteResult {
+  return {
+    status: 429,
+    headers: { "retry-after": "1" },
+    body: errorBody(
+      "TOO_MANY_CODING_GATEWAY_REQUESTS",
+      "Too many concurrent coding-sidecar gateway requests; retry shortly.",
+      ctx.correlationId,
+    ),
+  };
+}
+
+/** The run, its profile and its continuation route, as admitted now. */
+interface GatewayRouteAdmission {
+  readonly authentication: AuthenticatedGatewayRequest;
+  readonly runProfile: AvailableGatewayProfile;
+}
+
+interface GatewayIntake extends GatewayRouteAdmission {
+  readonly body: Record<string, unknown> | RouteResult;
+  readonly pass: CodingRunPausePass | undefined;
+  /** Whether the call waited for its place at the paused run's gate (it met the pause). */
+  readonly waited: boolean;
+  /** The caller's disconnect, joined by the run's end once the run is known (#4698 review). */
+  readonly signal: AbortSignal;
+  /** The caller's disconnect alone: what a pause that ended without Resume waits for. */
+  readonly disconnect: AbortSignal;
+  readonly liveness: CodingRunLiveness | undefined;
+}
+
+// A wait of an authenticated call (for a gate place, a pause, a gateway slot) ends when its caller
+// leaves or its run ends, whichever comes first (#4698 review).
+function runBoundSignal(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  signal: AbortSignal,
+): { readonly signal: AbortSignal; readonly liveness: CodingRunLiveness | undefined } {
+  const liveness = authentication.runtimeAuthenticated
+    ? runtimeCapabilityAuthenticator(deps)?.watchRun?.(authentication.runId)
+    : undefined;
+  return {
+    signal: liveness === undefined ? signal : AbortSignal.any([signal, liveness.signal]),
+    liveness,
+  };
+}
+
+function admitGatewayRoute(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): RouteResult | GatewayRouteAdmission {
+  const authentication = authenticateGatewayRequest(ctx, deps);
+  if (isRouteResult(authentication)) return authentication;
+  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
+  if (!isAvailableGatewayProfile(runProfile))
+    return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
+  const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
+  if (routeRefusal !== undefined) return routeRefusal;
+  return { authentication, runProfile };
+}
+
+// Only an authenticated request is read, and a run's call enters its pause gate BEFORE the body is
+// buffered, so a paused run parks a bounded number of requests (#4698 review).
+async function intakeGatewayRequest(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  slot: GatewaySlot,
+  signal: AbortSignal,
+): Promise<RouteResult | GatewayIntake> {
+  const admitted = admitGatewayRoute(ctx, deps);
+  if (isRouteResult(admitted)) return admitted;
+  const { authentication, runProfile } = admitted;
+  const entered = authentication.runtimeAuthenticated
+    ? runtimeCapabilityAuthenticator(deps)?.enterPause?.(authentication.capability, {
+        kind: "model",
+        correlationId: correlationIdOrUnknown(ctx.correlationId),
+      })
+    : undefined;
+  const bound = runBoundSignal(deps, authentication, signal);
+  let handedOver = false;
+  try {
+    const placed = await placedAtGate(ctx, entered, slot, {
+      signal: bound.signal,
+      disconnect: signal,
+      runId: authentication.runId,
+    });
+    if (isRouteResult(placed)) return placed;
+    const body = await readJsonObject(ctx.req, runProfile.result.runMetadata.maxRequestBytes);
+    handedOver = true;
+    return {
+      authentication,
+      runProfile,
+      body,
+      pass: entered,
+      waited: placed === "waited",
+      disconnect: signal,
+      ...bound,
+    };
+  } finally {
+    if (!handedOver) {
+      entered?.release();
+      bound.liveness?.release();
+    }
+  }
+}
+
+// Beyond the paused run's bound a call waits for its place, its body unread and holding no gateway
+// slot; it is never refused as busy (#4698 lab audit). Only a caller that left, or the run's end,
+// ends it. A call that waited met the pause: it is admitted again before it goes on (#4698 review).
+async function placedAtGate(
+  ctx: RouteContext,
+  pass: CodingRunPausePass | undefined,
+  slot: GatewaySlot,
+  waits: {
+    readonly signal: AbortSignal;
+    readonly disconnect: AbortSignal;
+    readonly runId: string;
+  },
+): Promise<RouteResult | "placed" | "waited"> {
+  if (pass?.queued() !== true) return "placed";
+  leaveGatewaySlot(slot);
+  // One hold of the receive deadline spans every wait before the body is read: the place, then the
+  // gateway slot (#4698 lab audit).
+  const placed = await pass.whileUnread(
+    ctx.req,
+    async () => (await pass.ready(waits.signal)) && retakeGatewaySlot(slot, waits.signal),
+  );
+  if (placed) return "waited";
+  // A run that ended (Stop) is answered only once its caller left or the settle bound passed, so
+  // the runtime's own abort ends the call as an interruption (#4698 lab audit).
+  await pauseEndedSettled(waits.disconnect);
+  return pauseRefusal(ctx, waits.runId);
+}
+
+/**
+ * A model call that reaches a paused run waits for the run to leave the pause, booking nothing and
+ * holding no gateway slot (#4698 R10 and review). Resume sends it back through the whole admission
+ * (the run, its live gateway profile and route); a pause that ends any other way (Stop, the run
+ * gone, the sidecar leaving) ends the call as an interruption, never a failed turn.
+ */
+async function passGatewayPause(
+  ctx: RouteContext,
+  intake: GatewayIntake,
+  slot: GatewaySlot,
+): Promise<RouteResult | "not-held" | "resumed"> {
+  const { pass, signal } = intake;
+  if (pass === undefined) return "not-held";
+  if (!pass.holdsNow()) return intake.waited ? "resumed" : "not-held";
+  // The first hold gives the call's gate place back; a pause that begins again while the call
+  // retook its gateway slot holds it again, without a place, until the run leaves the pause.
+  let wait = pass.wait;
+  do {
+    leaveGatewaySlot(slot);
+    const outcome = await wait(signal);
+    wait = pass.waitSend;
+    if (outcome === "ended" || !(await retakeGatewaySlot(slot, signal))) {
+      await pauseEndedSettled(intake.disconnect);
+      return pauseRefusal(ctx, intake.authentication.runId);
+    }
+  } while (pass.holdsNow());
+  // The call met the pause, so it is admitted again whatever Resume raced it (#4698 review).
+  return "resumed";
+}
+
+function pauseRefusal(ctx: RouteContext, runId: string): RouteResult {
+  const answer: RouteResult = {
+    status: 403,
+    body: errorBody(
+      "CODING_RUN_PAUSE_ENDED",
+      "The run's pause ended without Resume.",
+      ctx.correlationId,
+    ),
+  };
+  logGatewayRejection(ctx, runId, answer.status, "pause-ended");
+  return answer;
 }
 
 function logChatRequestRejection(
@@ -6027,43 +6589,40 @@ function validateReasoningContinuation(
   return undefined;
 }
 
-async function readRoutedChatRequest(
-  ctx: RouteContext,
+function routedChatRequest(
+  body: Record<string, unknown> | RouteResult,
   deps: UiHandlerDeps,
   runProfile: AvailableGatewayProfile,
   authentication: AuthenticatedGatewayRequest,
-): Promise<{
+): {
   readonly parsed: CodingSidecarGatewayChatCompletionRequest | RouteResult;
   readonly resolved: AvailableGatewayProfile;
-}> {
+} {
   let resolved = runProfile;
-  const parsed = await readChatCompletionRequest(
-    ctx,
-    runProfile.result.runMetadata.maxRequestBytes,
-    (body) => {
-      resolved = agentModelProfile(
-        deps,
-        { model: typeof body.model === "string" ? body.model : undefined },
-        runProfile,
-        authentication,
-      );
-      return parseChatRequest(
-        body,
-        authentication.runtimeAuthenticated &&
-          requiresReasoningContinuation(resolved.config, resolved.result.modelAlias),
-      );
-    },
-  );
+  const parsed = chatCompletionRequestOf(body, (body) => {
+    resolved = agentModelProfile(
+      deps,
+      { model: typeof body.model === "string" ? body.model : undefined },
+      runProfile,
+      authentication,
+    );
+    return parseChatRequest(
+      body,
+      authentication.runtimeAuthenticated &&
+        requiresReasoningContinuation(resolved.config, resolved.result.modelAlias),
+    );
+  });
   return { parsed, resolved };
 }
 
-async function readValidatedChatRequest(
+function validatedChatRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  runProfile: AvailableGatewayProfile,
-  authentication: AuthenticatedGatewayRequest,
-): Promise<RouteResult | ValidatedChatRequest> {
-  const { parsed, resolved } = await readRoutedChatRequest(ctx, deps, runProfile, authentication);
+  admitted: GatewayRouteAdmission,
+  body: Record<string, unknown> | RouteResult,
+): RouteResult | ValidatedChatRequest {
+  const { runProfile, authentication } = admitted;
+  const { parsed, resolved } = routedChatRequest(body, deps, runProfile, authentication);
   const estimatedPromptTokens = isRouteResult(parsed) ? 0 : promptTokenEstimate(parsed, resolved);
   const validationError = validationErrorForChatRequest(
     parsed,
@@ -6124,15 +6683,12 @@ function validateRunContinuationRoute(
 async function runHandleCodingSidecarGatewayChatCompletions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
+  admitted: GatewayRouteAdmission,
+  body: Record<string, unknown> | RouteResult,
+  pause: GatewayCallPause | undefined,
 ): Promise<RouteResult | typeof STREAMING> {
-  const authentication = authenticateGatewayRequest(ctx, deps);
-  if (isRouteResult(authentication)) return authentication;
-  const runProfile = resolveAuthenticatedGatewayProfile(deps, authentication);
-  if (!isAvailableGatewayProfile(runProfile))
-    return unavailableGatewayProfile(ctx, deps, runProfile, authentication);
-  const routeRefusal = validateRunContinuationRoute(ctx, deps, authentication, runProfile);
-  if (routeRefusal !== undefined) return routeRefusal;
-  const validated = await readValidatedChatRequest(ctx, deps, runProfile, authentication);
+  const { authentication } = admitted;
+  const validated = validatedChatRequest(ctx, deps, admitted, body);
   if (isRouteResult(validated)) return validated;
   const { parsed, estimatedPromptTokens, resolved } = validated;
   logValidatedRequestBounds(
@@ -6159,7 +6715,7 @@ async function runHandleCodingSidecarGatewayChatCompletions(
     productive.parsed,
     authentication,
     productive.estimatedPromptTokens,
-    productiveChatOptions(ctx, deps, resolved, authentication, productive),
+    { ...productiveChatOptions(ctx, deps, resolved, authentication, productive), pause },
   );
 }
 
@@ -6517,6 +7073,7 @@ function executeBudgetedGatewayChat(
     readonly maxOutputTokens: number;
     readonly upstreamStreamingSupported: boolean;
     readonly protectRequest?: GatewayChatDelivery["protectRequest"];
+    readonly pause?: GatewayCallPause | undefined;
   },
 ): Promise<RouteResult | typeof STREAMING> {
   const promptTokenReservation = admitGatewayModelCall(
@@ -6537,6 +7094,7 @@ function executeBudgetedGatewayChat(
     ...profile,
     promptTokenReservation,
     toolProfile: gatewayReadinessRegistry(deps)?.toolProfile ?? "direct",
+    mappedMcpTools: gatewayReadinessRegistry(deps)?.mappedMcpTools?.(authentication.runId),
     // The native profile (#3897) forwards OpenCode's own tool definitions: the mapped handler
     // coverage neither applies nor is advertised, and its availability line would name `keiko_*`
     // tools the run never offers (#3897 lab, T7). `gateway.tool-catalog.projected` records the
@@ -6546,7 +7104,7 @@ function executeBudgetedGatewayChat(
         ? undefined
         : resolveToolCatalogHandlerCoverage(deps, authentication.runId, ctx.correlationId),
     offerLifetimeMs: opencodeGatewayOfferLifetimeMs(
-      codingSidecarGatewayRequestDeadlineMs(
+      codingSidecarGatewayTurnDeadlineMs(
         binding.config,
         profile.modelAlias,
         profile.maxOutputTokens,

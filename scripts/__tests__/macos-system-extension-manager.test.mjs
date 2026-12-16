@@ -29,15 +29,14 @@ const windowsProtocolHarness = readFileSync(
   new URL("../../native/runtime-supervisor/test-protocol.mjs", import.meta.url),
   "utf8",
 );
+const sharedProtocolHarness = readFileSync(
+  new URL("../../native/runtime-supervisor/protocol-harness.mjs", import.meta.url),
+  "utf8",
+);
 const supervisorSource = readFileSync(
   new URL("../../native/runtime-supervisor/macos/keiko_runtime_supervisor.c", import.meta.url),
   "utf8",
 );
-const protocolHarness = readFileSync(
-  new URL("../../native/runtime-supervisor/macos/test-protocol.mjs", import.meta.url),
-  "utf8",
-);
-
 function methodBody(signature) {
   const start = source.indexOf(signature);
   if (start === -1) throw new Error(`missing Objective-C method: ${signature}`);
@@ -106,14 +105,15 @@ describe("macOS system-extension activation manager", () => {
 
   it("terminates on monitor and poll failures and always reaps the protocol harness", () => {
     const supervise = functionBody(supervisorSource, "static int supervise(");
-    const qualify = functionBody(protocolHarness, "async function qualify(");
 
     expect(supervise).toContain("if (poll_result < 0)");
     expect(supervise).toContain("if (errno == EINTR) continue;");
     expect(supervise).toMatch(/KEIKO_MONITOR_ZERO_LIVE[\s\S]*else \{\s*return 0;/u);
-    expect(qualify).toContain("finally {");
-    expect(qualify).toContain('child.kill("SIGKILL")');
-    expect(qualify).toContain("await exited.catch");
+    for (const name of ["qualify", "assertControlEofFailsClosed", "withMacResourceFixture"]) {
+      expect(functionBody(macosProtocolHarness, `async function ${name}(`)).toContain(
+        "await withRuntimeSupervisorFixture(",
+      );
+    }
   });
 
   // KEIKO-0278: the pin above covered only the macOS `qualify`. The two Windows harness functions
@@ -123,20 +123,26 @@ describe("macOS system-extension activation manager", () => {
   describe.each([["qualifyWindows"], ["assertControlEofFailsClosed"]])(
     "%s carries the harness lifecycle guard",
     (name) => {
-      it("clears its deadline, SIGKILLs on an incomplete run, and awaits the exit", () => {
+      it("uses the common fixture watchdog and reap", () => {
         const body = functionBody(windowsProtocolHarness, `async function ${name}(`);
         expect(body).toContain("await withWindowsFixture(");
-        const lifecycle = functionBody(
-          windowsProtocolHarness,
-          "async function withWindowsFixture(",
-        );
-        expect(lifecycle).toContain("finally {");
-        expect(lifecycle).toContain("clearTimeout(deadline)");
-        expect(lifecycle).toContain('child.kill("SIGKILL")');
-        expect(lifecycle).toContain("await exited.catch");
+        expect(
+          functionBody(windowsProtocolHarness, "async function withWindowsFixture("),
+        ).toContain("await withRuntimeSupervisorFixture(");
       });
     },
   );
+
+  it("clears the fixture deadline, SIGKILLs on an incomplete run and awaits the exit", () => {
+    const lifecycle = functionBody(
+      sharedProtocolHarness,
+      "async function withRuntimeSupervisorFixture(",
+    );
+    expect(lifecycle).toContain("finally {");
+    expect(lifecycle).toContain("clearTimeout(deadline)");
+    expect(lifecycle).toContain('child.kill("SIGKILL")');
+    expect(lifecycle).toContain("await exited.catch");
+  });
 
   // KEIKO-0261: fd 3 and fd 4 are the supervisor's control and response pipes. The qualification
   // fixture never touches them, so nothing behavioural observes the close — this source pin is the

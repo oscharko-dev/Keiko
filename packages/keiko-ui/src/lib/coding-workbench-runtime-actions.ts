@@ -3,6 +3,7 @@ import type {
   CodingWorkbenchAgent,
   CodingWorkbenchCodexAuthMethod,
   CodingWorkbenchConnectorScope,
+  CodingWorkbenchKnowledgeScope,
   CodingWorkbenchMode,
   CodingWorkbenchPromptReference,
   CodingWorkbenchRuntimePreference,
@@ -36,6 +37,11 @@ export interface CodingWorkbenchStartOptions {
    */
   readonly expectedWorkspaceRoot: string;
   /**
+   * The branch the Workbench showed that root on, when its binding names one (#4681). The server
+   * refuses the start when a shared Local checkout has since been switched to another branch.
+   */
+  readonly expectedWorkspaceBranch?: string | null | undefined;
+  /**
    * Workspace files the first prompt references with `@`, by path relative to the workspace the run
    * starts in (ADR-0137 D10). The server resolves them when the first turn is dispatched.
    */
@@ -52,11 +58,27 @@ export interface CodingWorkbenchStartOptions {
   /** The Jira Pod the person picked for this run; the server checks it is theirs and ready. */
   readonly jiraPodId?: string | undefined;
   readonly githubPodId?: string | undefined;
+  /** The Knowledge Pods the person switched on for this run; the server checks each exists. */
+  readonly knowledgeScopes?: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   /** Explicit additional connector authority selected by the human for the ready Jira Pod. */
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   /** The MCP servers the person selected for this run; absent offers every enabled server. */
   readonly mcpServers?: readonly string[] | undefined;
 }
+
+/**
+ * The context the person selected in the composer for the next run: Project Memory and the Pods and
+ * MCP servers it may read. A start carries exactly this selection; a recovery Retry inherits its run's.
+ */
+export type CodingWorkbenchRunContextSelection = Pick<
+  CodingWorkbenchStartOptions,
+  | "projectMemoryEnabled"
+  | "jiraPodId"
+  | "githubPodId"
+  | "knowledgeScopes"
+  | "connectorScopes"
+  | "mcpServers"
+>;
 
 /** The public action surface: the run's mutations plus the profile, source and preference controls. */
 export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {

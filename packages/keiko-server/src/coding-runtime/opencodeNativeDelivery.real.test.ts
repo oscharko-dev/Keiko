@@ -49,6 +49,7 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of Git delivery for native runs (#3897, T12/B1): the pinned OpenCode loads
@@ -539,7 +540,7 @@ async function withRun(
   );
   try {
     const service = serviceAt(await childEndpoint(launched.child), launched.password);
-    expect((await service.client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(service.client);
     const session = await service.client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     await body({ fixture, gateway, facade, service, sessionId: session.id });

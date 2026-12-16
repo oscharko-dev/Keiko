@@ -193,7 +193,10 @@ export function vaultPort(vault: MemoryVaultStore): MemoryQueryPort {
   return {
     listByScope: (scope: MemoryScope, options?: ListByScopeOptions): readonly MemoryRecord[] =>
       vault.listMemoriesByScope(scope, {
-        includeExpired: true,
+        ...(options?.expiredOnly === true
+          ? { expiredOnly: true }
+          : { includeExpired: options?.includeExpired ?? true }),
+        ...(options?.nowMs === undefined ? {} : { nowMs: options.nowMs }),
         limit: options?.maxResults ?? 500,
       }),
     listOutgoingEdges: (id: MemoryId): readonly MemoryEdge[] => vault.listOutgoingEdges(id),
@@ -201,21 +204,60 @@ export function vaultPort(vault: MemoryVaultStore): MemoryQueryPort {
   };
 }
 
+// ─── Retrieval windows ───────────────────────────────────────────────────────
+// Retrieval reads each scope in two bounded windows: records valid at its clock, and records whose
+// validity ended, read only to omit them. An in-memory port answers each window the way the vault
+// does (memories.ts buildExpiryClause), so no record appears in both.
+export type RetrievalWindow = "valid" | "expired" | "all";
+
+export function retrievalWindowOf(options: ListByScopeOptions | undefined): RetrievalWindow {
+  if (options?.expiredOnly === true) return "expired";
+  return options?.includeExpired === false ? "valid" : "all";
+}
+
+export function inRetrievalWindow(
+  record: MemoryRecord,
+  options: ListByScopeOptions | undefined,
+): boolean {
+  const window = retrievalWindowOf(options);
+  const nowMs = options?.nowMs;
+  if (window === "all" || nowMs === undefined) return true;
+  const { validFrom, validUntil } = record.validity;
+  const ended = validUntil !== undefined && validUntil <= nowMs;
+  return window === "expired" ? ended : validFrom <= nowMs && !ended;
+}
+
 // ─── In-memory port — for scenarios that do not need SQLite ──────────────────
 // Mirrors the spy-port pattern in packages/keiko-memory-retrieval/src/retrieve.test.ts so
 // scenario tests can audit which scopes were touched (cross-scope-isolation needs this).
+// `calledWindows[i]` is the window of the read whose scope is `calledScopes[i]`.
 export interface SpyPort extends MemoryQueryPort {
   readonly calledScopes: readonly MemoryScope[];
+  readonly calledWindows: readonly RetrievalWindow[];
+}
+
+/** True when the port read each window exactly once and only `scope`: one bounded read per window. */
+export function readScopeOncePerWindow(port: SpyPort, scope: MemoryScope): boolean {
+  const windows = [...port.calledWindows].sort((a, b) => a.localeCompare(b));
+  return (
+    port.calledScopes.every((called) => sameScope(called, scope)) &&
+    windows.length === 2 &&
+    windows[0] === "expired" &&
+    windows[1] === "valid"
+  );
 }
 
 export function spyPortFromRecords(records: readonly MemoryRecord[]): SpyPort {
   const calls: MemoryScope[] = [];
+  const windows: RetrievalWindow[] = [];
   const edgeMap = new Map<MemoryId, MemoryEdge[]>();
   const port: SpyPort = {
     calledScopes: calls,
-    listByScope: (scope: MemoryScope): readonly MemoryRecord[] => {
+    calledWindows: windows,
+    listByScope: (scope: MemoryScope, options?: ListByScopeOptions): readonly MemoryRecord[] => {
       calls.push(scope);
-      return records.filter((r) => sameScope(r.scope, scope));
+      windows.push(retrievalWindowOf(options));
+      return records.filter((r) => sameScope(r.scope, scope) && inRetrievalWindow(r, options));
     },
     listOutgoingEdges: (id: MemoryId): readonly MemoryEdge[] => edgeMap.get(id) ?? [],
     listIncomingEdges: (id: MemoryId): readonly MemoryEdge[] => {
@@ -234,6 +276,7 @@ export function spyPortFromRecordsAndEdges(
   edges: readonly MemoryEdge[],
 ): SpyPort {
   const calls: MemoryScope[] = [];
+  const windows: RetrievalWindow[] = [];
   const byFrom = new Map<MemoryId, MemoryEdge[]>();
   for (const e of edges) {
     const list = byFrom.get(e.fromMemoryId) ?? [];
@@ -242,9 +285,11 @@ export function spyPortFromRecordsAndEdges(
   }
   return {
     calledScopes: calls,
-    listByScope: (scope: MemoryScope): readonly MemoryRecord[] => {
+    calledWindows: windows,
+    listByScope: (scope: MemoryScope, options?: ListByScopeOptions): readonly MemoryRecord[] => {
       calls.push(scope);
-      return records.filter((r) => sameScope(r.scope, scope));
+      windows.push(retrievalWindowOf(options));
+      return records.filter((r) => sameScope(r.scope, scope) && inRetrievalWindow(r, options));
     },
     listOutgoingEdges: (id: MemoryId): readonly MemoryEdge[] => byFrom.get(id) ?? [],
     listIncomingEdges: (id: MemoryId): readonly MemoryEdge[] => {

@@ -1,6 +1,8 @@
 "use client";
 
 import { measureMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+import { formatDateValue, toSafeIsoString } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -130,9 +132,22 @@ function isUnused(capture: JournalCapture): boolean {
   return (capture.currentStatus ?? capture.outcome) === "proposed";
 }
 
-function captureTime(occurredAt: number): string {
-  const date = new Date(occurredAt);
-  return Number.isNaN(date.getTime()) ? "—" : date.toISOString();
+// Shown in the UI language, never the browser's; the machine-readable value stays ISO.
+function CaptureTime({
+  occurredAt,
+  t,
+}: {
+  readonly occurredAt: number;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  const locale = useLocale();
+  return (
+    <time dateTime={toSafeIsoString(occurredAt)}>
+      {t("memoria.journal.capturedAt", {
+        time: formatDateValue(occurredAt, locale, "date-time") ?? "—",
+      })}
+    </time>
+  );
 }
 
 function JournalMetadata({
@@ -163,9 +178,7 @@ function JournalMetadata({
           {t("memoria.journal.reason", { reason: reasonLabel(capture, t) })}
         </span>
       )}
-      <time dateTime={captureTime(capture.occurredAt)}>
-        {t("memoria.journal.capturedAt", { time: captureTime(capture.occurredAt) })}
-      </time>
+      <CaptureTime occurredAt={capture.occurredAt} t={t} />
     </>
   );
 }
@@ -350,11 +363,15 @@ function useJournalVaultChanges(
                 capture.memoryId === undefined || !change.ids.includes(capture.memoryId),
             ),
           }));
-        } else if (change.kind === "edited") {
+        } else if (change.kind !== "updated") {
+          // Another tab, or a local invalidation such as the Memory switch, names nothing: the new
+          // vault view is unknown, so every memory excerpt waits for the reload (#4698 review).
+          const touched = (memoryId: string): boolean =>
+            change.kind !== "edited" || change.ids.includes(memoryId);
           setState((current) => ({
             ...current,
             rows: current.rows.map((row) =>
-              row.capture.memoryId !== undefined && change.ids.includes(row.capture.memoryId)
+              row.capture.memoryId !== undefined && touched(row.capture.memoryId)
                 ? { ...row, capture: { ...row.capture, bodyExcerpt: contentUnavailable } }
                 : row,
             ),

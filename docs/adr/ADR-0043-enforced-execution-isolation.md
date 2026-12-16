@@ -754,6 +754,10 @@ backend and, for a container, the existing default image identifier. That identi
 immutable OCI content digest. Invalid or unavailable target metadata fails closed through the
 existing bootstrap failure/refusal path and prevents script execution.
 
+The fixed Windows AppContainer metadata probe gives asynchronous supervisor preparation its own
+320-second ceiling. Queue wait and any renewed custody share that ceiling. The 15-second execution
+limit starts when the supervisor launches, and cancellation is available during both phases.
+
 npm still runs on the host through the existing registry proxy, with lifecycle scripts disabled.
 The fixed invocation adds only server-produced `--os`, `--cpu` and, where applicable, `--libc`
 values for the measured execution target. This selects optional prebuilt native dependencies for
@@ -1340,8 +1344,11 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   opens an instance to the runtime's port inside the container.
 - **Host admission.** A relayed request reaches the server with the container-side port in its
   `Host` header. The server's DNS-rebinding guard admits that only for the runtime routes (the
-  gateway completions, tool and MCP relay routes), with a loopback host name, no `Origin` and a
-  Bearer credential; every other route and every browser request keeps the exact-port rule.
+  gateway completions, tool, repository relay and MCP relay routes) with a loopback host name and
+  no `Origin`. The MCP relay accepts its dedicated capability header on the canonical relay path;
+  the model gateway and tool facade authenticate a bearer capability, and the repository relay
+  also accepts Basic credentials from Maven. Other routes and browser requests keep the
+  exact-port rule.
 - **Filesystem grants.** D18's KGG1 grants, sweep and per-user lock are unchanged. The worktree
   capability now also admits the operator's own checkout or folder on the system volume, except a
   drive root, the user profile itself, Keiko's state directory and any folder inside that state,
@@ -1357,11 +1364,18 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   (`scripts/testing/test-windows-relay-confinement.mjs`): the tree reaches the attested port
   through its pipe and is refused the host gateway port directly and the internet.
 - **Step mode (#4496, Gate G1 of #4493, owner approval of 2026-11-25).** The same supervisor runs
-  one governed verification step with `--step-supervised`. keiko-tools frames it a KRP1 launch and
+  one governed verification step with `--step-supervised-v2`. keiko-tools frames it a KRP1 launch and
   KGG1 grants on descriptor 3 and reads KRS1 answers on descriptor 4. The supervisor creates a
   per-run profile (`Keiko.Step.<owner>-<16 hex>`) without a network capability, so the step reaches neither
   the internet nor the host's loopback nor another process's pipe, and runs it as the root of a
   kill-on-close Job Object; a cancelled step is ended by KRC1, never by a separate tree kill.
+  The supervisor reports the prepared, suspended root on descriptor 4. The host can admit it with a
+  KRC1 start while the step's authority and deadline are live. The supervisor allows 15 seconds for
+  this response and checks for pending terminal control immediately before resuming the root. A
+  terminal control, a missing start, or an unusable channel refuses admission. The supervisor reaps
+  the suspended root and proceeds through its ordinary grant and profile cleanup. The step mode
+  argument identifies this admission protocol. A mismatched host and supervisor reject the mode
+  before creating a process.
   - **Approved differences (owner, 2026-11-27).** A Windows step differs from the container step
     of macOS and Linux in five rules, each described below: the toolchain is the person's own on
     the host, a toolchain folder one level below a drive is grantable, the step runs the shipped
@@ -1446,6 +1460,11 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     Windows Coding run and hands each step a private copy written from those bytes;
     `editor.verification.windows-step-supervisor` records whether it is available and whether a
     Maven step may read the person's repository (never its path).
+    A verification step's wall-time limit covers asynchronous custody, any wait for a slot, and
+    execution. The supervisor's valid in-budget proof of an empty job settles the step's exit code.
+    The host retains its reservation and copy until the supervisor closes. After the proof the
+    supervisor has 30 seconds for cleanup before termination and its existing grace period.
+    `command.terminated` records an observable cleanup failure as `supervisor-cleanup`.
   - **Confined step Node.js (#4492).** Inside the AppContainer every official Node.js 26.13.1 hangs
     as soon as it spawns a child with piped stdio, forks or runs `node --test`: libuv 1.52.1 names
     its child pipes uniquely in the global pipe namespace, `CreateNamedPipeW` answers access denied

@@ -42,6 +42,7 @@ import {
   type FixtureAuthStatus,
   type RuntimeFixtureState,
 } from "./coding-workbench-live-runtime-fixtures.js";
+import { multiplexedRunStream, requestedRunStream } from "./workbench-streams.js";
 
 type RuntimeOptions = Required<
   Pick<
@@ -49,7 +50,14 @@ type RuntimeOptions = Required<
     "deploymentCeiling" | "disconnectStreamOnce" | "eventCount" | "runtimeAvailable"
   >
 > &
-  Pick<LiveRuntimeFixtureOptions, "executionLocations" | "startRefusalCode">;
+  Pick<
+    LiveRuntimeFixtureOptions,
+    | "executionLocations"
+    | "startRefusalCode"
+    | "retryRefusalCode"
+    | "startingMcpServerCount"
+    | "podTools"
+  >;
 
 const FIXTURE_BRIDGE_DECISION_CAPABILITY = "A".repeat(
   EDITOR_AGENT_BRIDGE_DECISION_CAPABILITY_ENCODED_CHARS,
@@ -326,6 +334,7 @@ async function handleReadinessRoute(
     ...(options.executionLocations === undefined
       ? {}
       : { executionLocations: options.executionLocations }),
+    podTools: options.podTools ?? false,
   };
   expect(validateCodingWorkbenchRuntimeReadiness(readiness).ok).toBe(true);
   await fulfillJson(route, readiness);
@@ -350,21 +359,36 @@ async function handleRuntimeGet(
     await fulfillJson(route, approvalReview(fixture));
     return true;
   }
-  if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}/events`)) {
-    fixture.streamConnections += 1;
-    const disconnecting = options.disconnectStreamOnce && fixture.streamConnections === 1;
-    await route.fulfill({
-      status: 200,
-      contentType: "text/event-stream",
-      body: eventStream(disconnecting ? 0 : options.eventCount, disconnecting ? 10 : 60_000),
-    });
-    return true;
+  if (pathname === "/api/coding-workbench/streams") {
+    const served = await fulfillRunStream(route, options, fixture);
+    if (served) return true;
   }
   if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}`)) {
     await fulfillJson(route, snapshot(fixture));
     return true;
   }
   return false;
+}
+
+// The page's multiplexed connection asking for the fixture run's stream: the first connection may
+// drop at once (disconnectStreamOnce); a resumed stream carries only what follows its cursor.
+async function fulfillRunStream(
+  route: Route,
+  options: RuntimeOptions,
+  fixture: RuntimeFixtureState,
+): Promise<boolean> {
+  const runStream = requestedRunStream(route.request().url(), FIXTURE_RUN_ID);
+  if (runStream === undefined) return false;
+  fixture.streamConnections += 1;
+  const disconnecting = options.disconnectStreamOnce && fixture.streamConnections === 1;
+  const count = disconnecting || runStream.cursor !== undefined ? 0 : options.eventCount;
+  const starting = disconnecting ? undefined : options.startingMcpServerCount;
+  await route.fulfill({
+    status: 200,
+    contentType: "text/event-stream",
+    body: multiplexedRunStream(FIXTURE_RUN_ID, eventStream(count, undefined, starting)),
+  });
+  return true;
 }
 
 async function handleRunCommand(
@@ -414,10 +438,15 @@ async function handleApprovalCommand(route: Route, fixture: RuntimeFixtureState)
   return true;
 }
 
+function retryIntentOf(value: unknown): ReturnType<typeof parseCodingWorkbenchRuntimeStartRequest> {
+  return parseCodingWorkbenchRuntimeRetryRequest(value);
+}
+
 async function handleRecoveryCommand(
   route: Route,
   pathname: string,
   fixture: RuntimeFixtureState,
+  options: RuntimeOptions,
 ): Promise<boolean> {
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/recovery-ack`)) {
     const request = await parsedRequest(
@@ -433,7 +462,12 @@ async function handleRecoveryCommand(
     return true;
   }
   if (!pathname.endsWith(`/${FIXTURE_RUN_ID}/retry`)) return false;
-  const retry = await parsedRequest(route, parseCodingWorkbenchRuntimeRetryRequest, fixture);
+  // A Retry body is the start's intent plus its stated selection; the fixture reads the intent.
+  const retry = await parsedRequest(route, retryIntentOf, fixture);
+  if (retry !== null && options.retryRefusalCode !== undefined) {
+    await refuseStart(route, options.retryRefusalCode);
+    return true;
+  }
   if (retry !== null && fixture.recoveryAcknowledged) {
     fixture.recoveryAcknowledged = false;
     await transition(route, fixture, "running");
@@ -470,7 +504,7 @@ async function handleRuntimePost(
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/approvals`))
     return handleApprovalCommand(route, fixture);
   if (await handleRunCommand(route, pathname, fixture)) return true;
-  return handleRecoveryCommand(route, pathname, fixture);
+  return handleRecoveryCommand(route, pathname, fixture, options);
 }
 
 export async function installRuntimeRoutes(
@@ -485,6 +519,9 @@ export async function installRuntimeRoutes(
     runtimeAvailable: options.runtimeAvailable ?? true,
     executionLocations: options.executionLocations,
     startRefusalCode: options.startRefusalCode,
+    retryRefusalCode: options.retryRefusalCode,
+    startingMcpServerCount: options.startingMcpServerCount,
+    podTools: options.podTools,
   };
   const authStatus = options.authStatus ?? "connected";
   // #2386 fixed the product default at the supervised middle mode; the policy channel starts there

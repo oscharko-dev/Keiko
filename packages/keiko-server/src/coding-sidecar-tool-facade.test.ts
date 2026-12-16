@@ -24,6 +24,12 @@ import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { API_ROUTES, matchRoute, type RouteContext, type HandlerOutcome } from "./routes.js";
 import { mockRequest, mockResponse } from "./_support.js";
 import { handleCodingSidecarToolFacade } from "./coding-sidecar-tool-facade.js";
+import {
+  CODING_RUN_PAUSE_GATE_MAX_CALLS,
+  CodingRunPauseGate,
+  CODING_RUN_PAUSE_ENDED_SETTLE_MS,
+  type CodingRunPauseEnter,
+} from "./coding-runtime/codingRunPauseHold.js";
 import { invalidBranchNameToolResult } from "./coding-runtime/codingToolFacade.js";
 import { CODING_TOOL_MAX_REQUEST_BODY_BYTES } from "./coding-runtime/codingToolIpc.js";
 import {
@@ -39,6 +45,7 @@ function captureServerLog(): BufferedServerLogSink {
 
 afterEach(() => {
   resetServerLogger();
+  vi.useRealTimers();
 });
 
 function toolFacadeContext(
@@ -46,9 +53,11 @@ function toolFacadeContext(
     readonly body?: string | Buffer;
     readonly origin?: string;
     readonly bearer?: string;
+    readonly generation?: string;
   } = {},
 ): RouteContext {
   const headers: Record<string, string> = {};
+  if (options.generation !== undefined) headers["x-keiko-call-generation"] = options.generation;
   if (options.origin !== undefined) headers.origin = options.origin;
   if (options.bearer !== undefined) headers.authorization = `Bearer ${options.bearer}`;
   return {
@@ -62,6 +71,45 @@ function toolFacadeContext(
     res: mockResponse().res,
     params: {},
     url: new URL("http://127.0.0.1/api/coding-sidecar/tool"),
+  };
+}
+
+// A real pause gate over a run whose state the test controls.
+function controllablePauseGate(): {
+  readonly gate: CodingRunPauseGate;
+  readonly enterPause: CodingRunPauseEnter;
+  readonly resume: () => void;
+} {
+  let paused = true;
+  const gate = new CodingRunPauseGate(() => createBufferedServerLogSink());
+  return {
+    gate,
+    enterPause: (_capability, call) =>
+      gate.enter(
+        "run-gated-0001",
+        { holds: () => paused, resumed: () => !paused, deadlineMs: undefined, now: Date.now },
+        call,
+      ),
+    resume: (): void => {
+      paused = false;
+      gate.wake();
+    },
+  };
+}
+
+function pausedRunDeps(
+  handle: CodingRuntimeToolFacadeBridge["handle"],
+  enterPause: CodingRunPauseEnter,
+): UiHandlerDeps {
+  return {
+    ...depsWith(bridge(handle)),
+    runtimeCapabilityAuthenticator: {
+      authenticate: (capability, audience) =>
+        capability === "tool-of-paused-run" && audience === "tool-facade"
+          ? { ok: true, binding: { runId: "run-paused" } }
+          : { ok: false },
+      enterPause,
+    },
   };
 }
 
@@ -134,6 +182,154 @@ describe("coding-sidecar tool facade route", () => {
     expect(call?.method).toBe("POST");
     expect(call?.headers.get("authorization")).toBe("Bearer tool-capability-material");
     expect(call?.body).toBe('{"action":"read"}');
+  });
+
+  it("routes an authenticated capability to its run and records the refusal on that run", async () => {
+    const log = captureServerLog();
+    const handle = vi.fn(() => Promise.resolve({ status: 401, body: "{}" }));
+    const resolve = vi.fn((runId?: string) =>
+      runId === "run-9876" ? bridge(handle).resolve() : undefined,
+    );
+    const deps: UiHandlerDeps = {
+      ...depsWith({ resolve }),
+      runtimeCapabilityAuthenticator: {
+        authenticate: (capability, audience) =>
+          capability === "tool-bound-to-this-run" && audience === "tool-facade"
+            ? { ok: true, binding: { runId: "run-9876" } }
+            : { ok: false },
+      },
+    };
+    const result = await handleCodingSidecarToolFacade(
+      toolFacadeContext({ bearer: "tool-bound-to-this-run" }),
+      deps,
+    );
+
+    expect(result).toMatchObject({ status: 401 });
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("run-9876");
+    expect(log.events[0]).toMatchObject({
+      op: "coding-sidecar.tool-facade.rejected",
+      correlationId: "run-9876",
+      errorKind: "permission-denied",
+      extra: { runId: "run-9876" },
+    });
+    expect(log.lines().join("\n")).not.toContain("tool-bound-to-this-run");
+  });
+
+  // #4698 R10 and review: a tool call that reaches a paused run waits at the run's pause gate for
+  // Resume; the bridge learns how long it was held (a held Web Search keeps its grant for as long).
+  it("holds a tool call of a paused run until Resume, then dispatches it with its held time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    const pending = handleCodingSidecarToolFacade(
+      toolFacadeContext({ bearer: "tool-of-paused-run" }),
+      deps,
+    );
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(1);
+    });
+    expect(handle).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 5_000);
+    run.resume();
+    await expect(pending).resolves.toMatchObject({ status: 200 });
+    expect(handle).toHaveBeenCalledOnce();
+    const [dispatched] = handle.mock.calls[0] as unknown as [{ readonly heldMs?: number }];
+    expect(dispatched.heldMs).toBeGreaterThanOrEqual(5_000);
+    expect(run.gate.places).toBe(0);
+  });
+
+  // #4698 review: a busy answer hands the call its generation; the retry carries it back, so a
+  // replaced task's retry that arrives after the replacement took over is ended like its first
+  // attempt and never reaches the bridge as the successor's work.
+  it("ends a busy retry of a replaced task instead of dispatching it as its successor's work", async () => {
+    vi.useFakeTimers();
+    const handle = vi.fn(() => Promise.resolve({ status: 429, body: "" }));
+    const run = controllablePauseGate();
+    run.resume();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    const busy = await handleCodingSidecarToolFacade(
+      toolFacadeContext({ bearer: "tool-of-paused-run" }),
+      deps,
+    );
+    expect(busy).toMatchObject({ status: 429 });
+    const generation = (busy as { readonly headers?: Record<string, string> }).headers?.[
+      "x-keiko-call-generation"
+    ];
+    if (generation === undefined) throw new Error("expected the busy answer's generation");
+    expect(generation).toMatch(/^[1-9]\d*$/u);
+    run.gate.supersede(run.gate.mark());
+    const retry = handleCodingSidecarToolFacade(
+      toolFacadeContext({ bearer: "tool-of-paused-run", generation }),
+      deps,
+    );
+    await vi.advanceTimersByTimeAsync(CODING_RUN_PAUSE_ENDED_SETTLE_MS);
+    await expect(retry).resolves.toMatchObject({
+      status: 410,
+      body: { error: { code: "CODING_RUN_PAUSE_ENDED" } },
+    });
+    expect(handle).toHaveBeenCalledOnce();
+    // A new call of the successor goes on.
+    await handleCodingSidecarToolFacade(toolFacadeContext({ bearer: "tool-of-paused-run" }), deps);
+    expect(handle).toHaveBeenCalledTimes(2);
+    expect(run.gate.places).toBe(0);
+  });
+
+  it("lets a native read's later packets of a paused run through at once", async () => {
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    for (const phase of ["readBytes", "stat", "list", "close"]) {
+      await handleCodingSidecarToolFacade(
+        toolFacadeContext({
+          bearer: "tool-of-paused-run",
+          body: JSON.stringify({ action: "native-read-invocation", phase }),
+        }),
+        deps,
+      );
+    }
+    expect(handle).toHaveBeenCalledTimes(4);
+    expect(run.gate.held).toBe(0);
+    expect(run.gate.places).toBe(0);
+  });
+
+  it("answers a tool call whose pause ended without Resume with the closed pause-ended code", async () => {
+    const log = captureServerLog();
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    const ctx = toolFacadeContext({ bearer: "tool-of-paused-run" });
+    const pending = handleCodingSidecarToolFacade(ctx, deps);
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(1);
+    });
+    ctx.res.emit("close");
+    await expect(pending).resolves.toMatchObject({
+      status: 410,
+      body: { error: { code: "CODING_RUN_PAUSE_ENDED" } },
+    });
+    expect(handle).not.toHaveBeenCalled();
+    expect(log.events.map((event) => event.extra?.reason)).toContain("pause-ended");
+  });
+
+  // #4698 lab audit: a paused run's tool calls beyond the gate's bound are never refused as busy
+  // (a model or policy would read that as a denial); they wait unread, and go on after Resume.
+  it("lets a paused run's tool calls beyond the parking bound wait and go on after Resume", async () => {
+    const handle = vi.fn(() => Promise.resolve({ status: 200, body: "{}" }));
+    const run = controllablePauseGate();
+    const deps = pausedRunDeps(handle, run.enterPause);
+    const calls = Array.from({ length: CODING_RUN_PAUSE_GATE_MAX_CALLS + 1 }, () =>
+      handleCodingSidecarToolFacade(toolFacadeContext({ bearer: "tool-of-paused-run" }), deps),
+    );
+    await vi.waitFor(() => {
+      expect(run.gate.held).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS + 1);
+    });
+    expect(run.gate.places).toBe(CODING_RUN_PAUSE_GATE_MAX_CALLS);
+    expect(handle).not.toHaveBeenCalled();
+    run.resume();
+    for (const call of await Promise.all(calls)) expect(call).toMatchObject({ status: 200 });
+    expect(handle).toHaveBeenCalledTimes(CODING_RUN_PAUSE_GATE_MAX_CALLS + 1);
+    expect(run.gate.places).toBe(0);
   });
 
   it("rejects a browser-origin request with 403 before reaching the bridge, and logs one body-free rejected line", async () => {

@@ -1,3 +1,10 @@
+import type { CodingRunLiveness } from "./codingRunLiveness.js";
+import {
+  CODING_KNOWLEDGE_SERVER_NAME,
+  codingKnowledgeServerDefinition,
+  createCodingKnowledgePods,
+} from "./codingKnowledgePodMcp.js";
+import { podFixture, specification } from "../_requirementSupport.js";
 import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -82,8 +89,19 @@ import {
   type ScheduledWakePlan,
   type ScheduledWakeStart,
 } from "./codingScheduledWakes.js";
-import { createRetainedSessionStore } from "./opencodeSessionRetention.js";
-import { startScheduledWakeTurn } from "./opencodeScheduledWakeTurn.js";
+import { createCodingSessionContinuity, NO_MEMORY_PROVENANCE } from "./codingSessionContinuity.js";
+import {
+  continuationWorkspaceKey,
+  retainSettledRun,
+  seedContinuation,
+  type SessionContinuationContext,
+} from "./opencodeSessionContinuation.js";
+import {
+  createRetainedSessionStore,
+  type RetainedSessionStore,
+  type RetainedWakePredecessor,
+} from "./opencodeSessionRetention.js";
+import { startScheduledWakeTurn, type ScheduledWakeRun } from "./opencodeScheduledWakeTurn.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import {
   openCodeNativeMcpAdmission,
@@ -95,8 +113,10 @@ import {
   MCP_RELAY_PATH_PREFIX,
   serveMcpRelayRequest,
   type McpRelayMethod,
+  type McpRelayPauseEntry,
 } from "../mcp/mcpCredentialRelay.js";
 import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
+import { awaitOpenCodeMcpReadiness } from "./opencodeNativeMcpReadiness.js";
 import {
   holdSchedulerLease,
   releaseSchedulerLease,
@@ -122,6 +142,23 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
+
+// The relay fixtures' runs are never paused: every exchange passes the run's gate at once.
+const NEVER_PAUSED: McpRelayPauseEntry = () => ({
+  generation: 1,
+  ready: () => Promise.resolve(true),
+  queued: () => false,
+  wait: () => Promise.resolve("not-held"),
+  waitSend: () => Promise.resolve("resumed"),
+  heldMs: () => 0,
+  holdsNow: () => false,
+  whileUnread: (_request, waits) => waits(),
+  release: () => undefined,
+});
 
 /**
  * Original-runtime qualification of five native parity rows (#3897, docs/qa/opencode-capability-
@@ -749,7 +786,7 @@ async function withRun(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+    await assertRealBinaryOpenCodeIdentity(client);
     const session = await client.createSession(fixture.workspace);
     if (typeof session.id !== "string") throw new Error("fixture-session-invalid");
     const location = `location%5Bdirectory%5D=${encodeURIComponent(fixture.workspace)}`;
@@ -2484,7 +2521,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
         for (const secret of [GATEWAY_CAPABILITY, FACADE_CAPABILITY])
           expect(environment).not.toContain(secret);
         // The runtime keeps working from its own copy of the password.
-        expect((await run.client.info()).version).toBe(OPENCODE_PINNED_VERSION);
+        await assertRealBinaryOpenCodeIdentity(run.client);
       });
     },
     120_000,
@@ -3974,6 +4011,49 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     120_000,
   );
 
+  // Codex review #6: a server that is slow to start (a cold spawn, a busy Confluence) still reaches
+  // the run's FIRST turn, because Keiko reads the runtime's public MCP status before it posts the
+  // first prompt (`awaitOpenCodeMcpReadiness`, as `armAndPostTurn` does).
+  it.skipIf(skip)(
+    "gives the first turn the tools of a server that takes 20 s to start",
+    async () => {
+      const slow = MCP_FIXTURE_SERVER.replace(
+        'createInterface({ input: process.stdin }).on("line", (line) => {',
+        'const started = Date.now();\ncreateInterface({ input: process.stdin }).on("line", async (line) => {\n  if (Date.now() - started < 20000) await new Promise((r) => setTimeout(r, 20000 - (Date.now() - started)));',
+      );
+      expect(slow).not.toBe(MCP_FIXTURE_SERVER);
+      const launch = mcpLaunch("autonomous-delivery", true);
+      await withRun(
+        { ...launch, files: { ...launch.files, "mcp-server.cjs": slow } },
+        async (run) => {
+          const statuses: string[] = [];
+          const outcome = await awaitOpenCodeMcpReadiness({
+            runId: "real-mcp-readiness",
+            servers: ["fixture"],
+            listServers: async (signal) => {
+              const listed = await run.client.mcpServers(run.fixture.workspace, signal);
+              statuses.push(listed.find((server) => server.name === "fixture")?.status ?? "absent");
+              return listed;
+            },
+            signal: new AbortController().signal,
+            activityLog: undefined,
+          });
+          expect(outcome).toBe("ready");
+          // Positive control: the server was still starting when the wait began.
+          expect(statuses[0]).not.toBe("connected");
+          expect(statuses.at(-1)).toBe("connected");
+          // The run's first turn: its Code Mode already lists the slow server's tools.
+          const first = await scriptedTurn(
+            run,
+            viaCodeMode("return Object.keys(tools).join(',');"),
+          );
+          expect(first).toContain("fixture");
+        },
+      );
+    },
+    180_000,
+  );
+
   // C02/C04, #3903 AC3: an admitted server's prompt is one of the runtime's own commands, and it
   // runs as a turn whose model request carries the server's prompt text.
   it.skipIf(skip)(
@@ -4081,6 +4161,12 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
           {
             relay,
             upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
+            enterPause: NEVER_PAUSED,
+            watchRun: (): CodingRunLiveness => ({
+              admits: (): boolean => true,
+              signal: new AbortController().signal,
+              release: (): void => undefined,
+            }),
             activityLog: undefined,
             correlationId: "relay-fixture",
           },
@@ -4129,6 +4215,98 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
         expect(negotiated.every((version) => typeof version === "string")).toBe(true);
       } finally {
         generation.abort();
+        await closeStub({ server: listener, port: 0, requests: [] });
+      }
+    },
+    360_000,
+  );
+
+  // A Knowledge Pod the person picked reaches the run the same way: Keiko's own read-only
+  // knowledge.documents tool behind the relay, granted by the selection, read in every mode.
+  it.skipIf(skip)(
+    "reads the selected Knowledge Pod through Keiko's relay in every mode",
+    async () => {
+      const pods = await podFixture([{ capsuleId: "cap-real", text: specification(2).text }], {
+        bindPods: false,
+      });
+      const knowledge = createCodingKnowledgePods(undefined);
+      knowledge.attach(pods.deps);
+      const [capsuleId] = pods.capsuleIds;
+      const binding =
+        capsuleId === undefined
+          ? undefined
+          : knowledge.resolve(RUN_ID, [{ kind: "capsule", capsuleId }]);
+      if (binding === undefined) throw new Error("Expected a Knowledge Pod binding.");
+      const managed = knowledge.connections(undefined, binding, {
+        runId: RUN_ID,
+        currentScopes: () => [],
+      });
+      const servers: readonly McpServerDefinition[] = [codingKnowledgeServerDefinition(binding)];
+      const relay = createMcpCredentialRelay();
+      const listener = createServer((request, response) => {
+        void serveMcpRelayRequest(
+          request,
+          response,
+          {
+            relayId: (request.url ?? "").slice(MCP_RELAY_PATH_PREFIX.length),
+            method: request.method as McpRelayMethod,
+          },
+          {
+            relay,
+            upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
+            enterPause: NEVER_PAUSED,
+            watchRun: (): CodingRunLiveness => ({
+              admits: (): boolean => true,
+              signal: new AbortController().signal,
+              release: (): void => undefined,
+            }),
+            activityLog: undefined,
+            correlationId: "relay-fixture",
+          },
+        );
+      });
+      const port = await listenOnLoopback(listener);
+      try {
+        const measured: Record<string, string> = {};
+        for (const mode of ALL_MODES) {
+          const relays = bindNativeMcpRelays({
+            servers,
+            mode,
+            runId: RUN_ID,
+            relay: { relay, origin: `http://127.0.0.1:${String(port)}`, secrets: {}, managed },
+            activityLog: undefined,
+          });
+          const admission = openCodeNativeMcpAdmission({
+            servers,
+            mode,
+            home: "/unused",
+            relays,
+            managed: true,
+            grantedServers: new Set([CODING_KNOWLEDGE_SERVER_NAME]),
+          });
+          await withRun(
+            { ...mcpLaunch(mode, true), mcpServers: undefined, mcpAdmission: () => admission },
+            async (run) => {
+              await connected(run, CODING_KNOWLEDGE_SERVER_NAME);
+              measured[mode] = await scriptedTurn(
+                run,
+                viaCodeMode(
+                  [
+                    `const pod = tools[${JSON.stringify(CODING_KNOWLEDGE_SERVER_NAME)}];`,
+                    'const name = Object.keys(pod).find((key) => key.includes("documents"));',
+                    'return JSON.stringify(await pod[name]({ view: "inventory" }));',
+                  ].join(" "),
+                ),
+              );
+            },
+          );
+          relay.releaseRun(RUN_ID);
+        }
+        expect(Object.values(measured)).toHaveLength(ALL_MODES.length);
+        for (const result of Object.values(measured)) expect(result).toContain("succeeded");
+      } finally {
+        await knowledge.close();
+        pods.cleanup();
         await closeStub({ server: listener, port: 0, requests: [] });
       }
     },
@@ -4792,6 +4970,9 @@ describe("pinned native OpenCode decides every nested effect of a Code Mode prog
 // ─── C09: scheduled wakes on the producer's automations (#4271, #4546) ─────────────────────────
 
 describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", () => {
+  const wakeRunId = "run-wake-real";
+  const wakeTaskId = "task-wake";
+  const wakeWorkspaceId = "wake-workspace";
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
   const execute = (code: string): ScriptedCall => ({ name: "execute", arguments: { code } });
   const create = (request: Readonly<Record<string, unknown>>): ScriptedCall =>
@@ -4799,7 +4980,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
   const PROMPT = { type: "prompt", prompt: "Check the build again." };
   const LATER = { type: "at", at: "in 1 hour" };
 
-  function database(run: Run): string {
+  function database(run: Pick<Run, "fixture">): string {
     return join(run.fixture.state, "state", "opencode.db");
   }
 
@@ -4810,7 +4991,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
   const HELD_LEASE_CHECKS = 70;
 
   /** The owner named in the producer's scheduler election row, read-only. */
-  function leaseOwner(run: Run): unknown {
+  function leaseOwner(run: Pick<Run, "fixture">): unknown {
     const db = new DatabaseSync(database(run), { readOnly: true });
     try {
       const row = db.prepare("SELECT value FROM kv WHERE key = 'automation:leader'").get();
@@ -4823,7 +5004,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
   }
 
   /** The session's automations as the producer stores them, read-only. */
-  function automations(run: Run): readonly Readonly<Record<string, unknown>>[] {
+  function automations(run: Pick<Run, "fixture">): readonly Readonly<Record<string, unknown>>[] {
     const db = new DatabaseSync(database(run), { readOnly: true });
     try {
       return db
@@ -5109,7 +5290,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
             throw new Error(`the runtime fired or took the lease (check ${String(check)})`);
         }
 
-        expect(releaseSchedulerLease(database(run))).toBe(true);
+        expect(releaseSchedulerLease(database(run))).toBe("released");
         await expect
           .poll(() => automations(run)[0]?.run_count, { timeout: 60_000, interval: 500 })
           .toBe(1);
@@ -5142,6 +5323,7 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
         try {
           const store = createRetainedSessionStore({ root: storeRoot });
           await retainWakeTask(run, store);
+          await stopChild(run.child);
           await wakeThroughKeiko(run, store);
         } finally {
           rmSync(storeRoot, { recursive: true, force: true });
@@ -5152,29 +5334,85 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
   );
 
   /** Retains the run's task as Coding History does once a turn settled: no active session. */
-  async function retainWakeTask(
-    run: Run,
-    store: ReturnType<typeof createRetainedSessionStore>,
-  ): Promise<void> {
+  async function retainWakeTask(run: Run, store: RetainedSessionStore): Promise<void> {
+    await waitForIdleWakeSession(run.client);
+    expect(
+      store.retain({
+        binding: {
+          taskId: wakeTaskId,
+          workspaceKey: continuationWorkspaceKey(wakeWorkspaceId, run.fixture.workspace),
+          runtimeVersion: realBinaryOpenCodeIdentity().version,
+          maxInputTokens: 24_000,
+        },
+        sessionId: run.sessionId,
+        directory: run.fixture.workspace,
+        sourceDatabase: database(run),
+        scheduleConsentMode: "autonomous-delivery",
+        memoryProvenance: NO_MEMORY_PROVENANCE,
+      }),
+    ).toMatchObject({ ok: true });
+  }
+
+  async function waitForIdleWakeSession(client: OpenCodeV2HttpClient): Promise<void> {
     await expect
-      .poll(async () => Object.keys(await run.client.active()).length, {
+      .poll(async () => Object.keys(await client.active()).length, {
         timeout: 30_000,
         interval: 250,
       })
       .toBe(0);
-    const retained = store.retain({
-      binding: {
-        taskId: "task-wake",
-        workspaceKey: createHash("sha256").update("wake").digest("hex"),
-        runtimeVersion: OPENCODE_PINNED_VERSION,
-        maxInputTokens: 24_000,
-      },
-      sessionId: run.sessionId,
-      directory: run.fixture.workspace,
-      sourceDatabase: database(run),
-      scheduleConsentMode: "autonomous-delivery",
+  }
+
+  interface WakeSuccessor {
+    readonly fixture: Fixture;
+    readonly sink: ReturnType<typeof createBufferedServerLogSink>;
+    readonly context: SessionContinuationContext;
+    readonly turn: ScheduledWakeRun;
+    readonly fence: () => RetainedWakePredecessor;
+    readonly seen: WakeObservation;
+  }
+
+  /** Seeds a second private runtime database through the same checkout as the composition. */
+  function prepareWakeSuccessor(run: Run, store: RetainedSessionStore): WakeSuccessor {
+    const activityLog = createBufferedServerLogSink();
+    const service = createCodingSessionContinuity({ store, taskOfRun: () => wakeTaskId });
+    const context: SessionContinuationContext = {
+      activityLog,
+      service,
+      workspaceId: wakeWorkspaceId,
+      runtimeVersion: realBinaryOpenCodeIdentity().version,
+      maxInputTokens: 24_000,
+    };
+    service.declare(wakeRunId, { kind: "resume", taskId: wakeTaskId, scheduled: true });
+    const fixture = { ...run.fixture, state: join(run.fixture.root, "wake-run") };
+    mkdirSync(dirname(database({ fixture })), { recursive: true, mode: 0o700 });
+    const continuation = seedContinuation(context, {
+      runId: wakeRunId,
+      runRoot: fixture.state,
+      workspaceRoot: fixture.workspace,
     });
-    expect(retained).toMatchObject({ ok: true });
+    const fence = continuation?.fenceWakePredecessor;
+    if (continuation === undefined || fence === undefined)
+      throw new Error("scheduled qualification checkout did not supply the predecessor guard");
+    expect(continuation.sessionId).toBe(run.sessionId);
+    const seen: WakeObservation = { starts: [], atStart: [], cancelled: 0 };
+    return {
+      context,
+      fixture,
+      fence,
+      seen,
+      sink: activityLog,
+      turn: {
+        runId: wakeRunId,
+        runRoot: fixture.state,
+        sessionId: continuation.sessionId,
+        ready: true,
+        runtimeAdapter: {
+          cancelTurn: (): void => {
+            seen.cancelled += 1;
+          },
+        },
+      },
+    };
   }
 
   interface WakeObservation {
@@ -5184,62 +5422,87 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
   }
 
   /** The orchestrator side of the wake service: it starts the wake turn on the live real run. */
-  function wakeHost(
-    run: Run,
-    sink: ReturnType<typeof createBufferedServerLogSink>,
-    seen: WakeObservation,
-  ): ScheduledWakeHost {
-    const runId = "run-wake-real";
+  function wakeHost(run: Pick<Run, "gateway">, successor: WakeSuccessor): ScheduledWakeHost {
+    const { turn, seen } = successor;
     return {
       blocked: (): undefined => undefined,
       taskAdmitted: (): boolean => true,
       taskOwned: (): boolean => true,
       liveTaskId: (): undefined => undefined,
-      serial: <T>(work: () => T): Promise<T> => Promise.resolve(work()),
       start: (plan: ScheduledWakePlan): Promise<ScheduledWakeStart> => {
         seen.starts.push(plan);
         // The wake path is reached only after the automation is due; the runtime has not fired it.
         seen.atStart.push({
-          runCount: automations(run)[0]?.run_count,
+          runCount: automations(successor)[0]?.run_count,
           prompts: run.gateway.requests.length,
-          owner: leaseOwner(run),
+          owner: leaseOwner(successor),
         });
-        const armed = startScheduledWakeTurn(
-          {
-            runId,
-            runRoot: run.fixture.state,
-            sessionId: run.sessionId,
-            ready: true,
-            runtimeAdapter: {
-              cancelTurn: (): void => {
-                seen.cancelled += 1;
-              },
-            },
-          },
-          { activityLog: sink },
-        );
+        const armed = startScheduledWakeTurn(turn, {
+          activityLog: successor.context.activityLog,
+          fencePredecessor: successor.fence,
+        });
         return Promise.resolve(
           armed
-            ? { ok: true, runId, mode: "autonomous-delivery" }
+            ? { ok: true, runId: turn.runId, mode: "autonomous-delivery" }
             : { ok: false, refusal: "start-failed" },
         );
       },
     };
   }
 
-  async function wakeThroughKeiko(
-    run: Run,
-    store: ReturnType<typeof createRetainedSessionStore>,
+  async function wakeThroughKeiko(run: Run, store: RetainedSessionStore): Promise<void> {
+    if (BINARY === undefined || RESOURCE_ROOT === undefined)
+      throw new Error("fixture-binary-missing");
+    const successor = prepareWakeSuccessor(run, store);
+    const launched = launch(
+      successor.fixture,
+      realpathSync(BINARY),
+      realpathSync(RESOURCE_ROOT),
+      { gateway: run.gateway.port, facade: run.facade.port },
+      { ...PRODUCTION_LAUNCH, mode: "autonomous-delivery" },
+    );
+    try {
+      const endpoint = await childEndpoint(launched.child);
+      const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
+      await assertRealBinaryOpenCodeIdentity(client);
+      expect(
+        (await client.sessions()).some((session) => session.id === successor.turn.sessionId),
+      ).toBe(true);
+      const wakes = new CodingScheduledWakes({
+        store: (): RetainedSessionStore => store,
+        runtimeVersion: successor.context.runtimeVersion,
+        activityLog: successor.context.activityLog,
+        host: wakeHost(run, successor),
+      });
+      await observeWake(run, successor, wakes, store);
+      await waitForIdleWakeSession(client);
+      await stopChild(launched.child);
+      retainSettledRun(
+        successor.context,
+        {
+          runId: wakeRunId,
+          runRoot: successor.fixture.state,
+          workspaceRoot: successor.fixture.workspace,
+          sessionId: successor.turn.sessionId,
+          mode: "autonomous-delivery",
+          scheduledWakeHandoff: successor.turn.scheduledWakeHandoff,
+        },
+        "succeeded",
+      );
+      await observeWakeSettlement(successor, wakes, store);
+    } finally {
+      await stopChild(launched.child);
+    }
+  }
+
+  async function observeWake(
+    run: Pick<Run, "gateway">,
+    successor: WakeSuccessor,
+    wakes: CodingScheduledWakes,
+    store: RetainedSessionStore,
   ): Promise<void> {
-    const sink = createBufferedServerLogSink();
-    const seen: WakeObservation = { starts: [], atStart: [], cancelled: 0 };
     const prompts = run.gateway.requests.length;
-    const wakes = new CodingScheduledWakes({
-      store: (): typeof store => store,
-      activityLog: sink,
-      host: wakeHost(run, sink, seen),
-    });
-    const { starts, atStart } = seen;
+    const { starts, atStart } = successor.seen;
     await expect
       .poll(
         async () => {
@@ -5249,18 +5512,21 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
         { timeout: 60_000, interval: 500 },
       )
       .toBe(1);
-    expect(starts[0]).toMatchObject({ taskId: "task-wake", intent: PROMPT.prompt });
+    expect(starts[0]).toMatchObject({ taskId: wakeTaskId, intent: PROMPT.prompt });
     expect(atStart).toEqual([{ runCount: 0, prompts, owner: SCHEDULER_HOLD_OWNER }]);
+    // The original is ineligible while the real runtime is free to fire from its private copy.
+    expect(store.listTaskIds()).toEqual([]);
+    expect(successor.turn.scheduledWakeHandoff?.disposition).toBe("released");
     // Only now does the runtime fire: once, into the run's session. The runtime fires only as the
     // elected leader, and while Keiko holds the lease it looks and stands back (the held-lease
     // test above), so this fire is the evidence that Keiko's release handed the lease over. The
     // runtime's own tenure is too short to sample reliably; the take-back below then proves Keiko
     // holds it again.
     await expect
-      .poll(() => automations(run)[0]?.run_count, { timeout: 90_000, interval: 100 })
+      .poll(() => automations(successor)[0]?.run_count, { timeout: 90_000, interval: 100 })
       .toBe(1);
     await expect
-      .poll(() => leaseOwner(run), { timeout: 30_000, interval: 250 })
+      .poll(() => leaseOwner(successor), { timeout: 30_000, interval: 250 })
       .toBe(SCHEDULER_HOLD_OWNER);
     // The fire counts on the row before its prompt reaches the model, so the delivery is awaited,
     // and it must still be exactly one.
@@ -5268,24 +5534,31 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
       run.gateway.requests.filter((request) => lastUserText(request.body)?.includes(PROMPT.prompt))
         .length;
     await expect.poll(delivered, { timeout: 30_000, interval: 100 }).toBe(1);
-    expect(seen.cancelled).toBe(0);
-    const leaseOutcomes = sink.events
+    expect(successor.seen.cancelled).toBe(0);
+    const leaseOutcomes = successor.sink.events
       .filter((event) => event.op === "coding-runtime.schedule.lease")
       .map((event) => event.extra?.outcome);
     expect(leaseOutcomes).toEqual(expect.arrayContaining(["released", "fired"]));
-    const wakeOutcomes = sink.events
+    const wakeOutcomes = successor.sink.events
       .filter((event) => event.op === "coding-runtime.schedule.wake")
       .map((event) => event.extra?.outcome);
     expect(wakeOutcomes).toContain("started");
-    // The next look settles the wake against the entry its run retained: the schedule fired.
-    await retainWakeTask(run, store);
+  }
+
+  async function observeWakeSettlement(
+    successor: WakeSuccessor,
+    wakes: CodingScheduledWakes,
+    store: RetainedSessionStore,
+  ): Promise<void> {
+    // The next look settles against the audited successor retained by the wake run.
+    expect(store.listTaskIds()).toEqual([wakeTaskId]);
     await wakes.tick();
-    const settled = sink.events.filter(
+    const settled = successor.sink.events.filter(
       (event) => event.op === "coding-runtime.schedule.wake" && event.extra?.outcome === "fired",
     );
     expect(settled).toHaveLength(1);
     expect(settled[0]?.extra?.firedCount).toBe(1);
-    expect(starts).toHaveLength(1);
+    expect(successor.seen.starts).toHaveLength(1);
   }
 });
 

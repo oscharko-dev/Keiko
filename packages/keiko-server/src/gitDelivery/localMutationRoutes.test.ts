@@ -9,7 +9,15 @@
 //     prove evidence is recorded and the mutation never bypasses the kernel.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -49,6 +57,18 @@ import {
 import { assertManagedRootOwned } from "../task-workspace/managed-root.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+import {
+  holdWorkbenchCheckout,
+  sameCheckout,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
 
 // The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
 const pairedBrowser = createPairedBrowserFixture();
@@ -628,6 +648,61 @@ describe("local mutation routes — governed execution (direct handler + seams)"
     expect(adapter.calls()).toEqual(["stage"]);
   });
 
+  it("preserves the same one-use branch switch approval while a Workbench owns the checkout", async () => {
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const command = { kind: "branch-switch" as const, branchName: "feature/x" };
+    const binding = { projectId, operation: "local-mutation" as const, command };
+    const issued = approvalStore.issue({
+      binding,
+      approvedByUserId: "local-operator",
+      nowMs: 1_700_000_000_000,
+    });
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(
+      {
+        pattern: SWITCH,
+        allowedKeys: new Set(["schemaVersion", "projectId", "approval", "branchName"]),
+        parse: () => ({ ok: true, command }),
+      },
+      { execution: seams({ adapterFactory: () => adapter.adapter, approvalStore }) },
+    );
+    const workspaceRoot = realpathSync(projectId);
+    const modeDeps = deps({
+      gitDeliveryAuthority: permittedGitDeliveryAuthority(
+        () => projectId,
+        () => projectId,
+        "governed-assist",
+        LOCAL_BRANCH_AUTHORITY,
+      ),
+      reserveCodingCheckoutMutation: (root): (() => void) | undefined =>
+        holdWorkbenchCheckout(realpathSync(root)),
+    });
+    const execute = (): Promise<RouteResult> =>
+      handler(
+        ctxFor(SWITCH, { schemaVersion: "1", projectId, approval: issued.approval }),
+        modeDeps,
+      );
+    const release = holdWorkbenchCheckout(workspaceRoot);
+    if (release === undefined) throw new Error("Expected the peer to own the checkout");
+    try {
+      const refused = await execute();
+      expect(
+        approvalStore.matches({ binding, approval: issued.approval, nowMs: 1_700_000_000_000 }),
+      ).toBe(true);
+      expect(refused).toMatchObject({
+        status: 200,
+        body: { status: "blocked", blockReason: "checkout-busy" },
+      });
+      expect(adapter.calls()).toEqual([]);
+    } finally {
+      release();
+    }
+
+    expect(await execute()).toMatchObject({ status: 200, body: { status: "succeeded" } });
+    expect(await execute()).toMatchObject({ status: 403 });
+    expect(adapter.calls()).toEqual(["switchBranch"]);
+  });
+
   // Unlike a delivery effect (commit/push/…), a local mutation has no downstream soft
   // "approval-required" response of its own to fall back to — the coarse admission gate IS the
   // approval-required enforcement point here, so refusing without a matching claim surfaces as its
@@ -898,6 +973,50 @@ describe("local mutation routes — real specs through the route group (direct h
     expect(a2.calls()).toEqual(["unstage"]);
   });
 
+  // Codex review of #4681: the Git Client's ordinary Stage reported a held index lock as
+  // `precondition-failed`, so the UI skipped its "another Git operation is running" message.
+  it("answers a conflict through the Git Client's Stage while another Git operation holds the index", async () => {
+    const git = (args: readonly string[]): void => {
+      execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: projectId });
+    };
+    git(["init", "-q", "-b", "main"]);
+    git([
+      "-c",
+      "user.email=t@example.invalid",
+      "-c",
+      "user.name=T",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "base",
+    ]);
+    writeFileSync(join(projectId, "a.txt"), "new\n", "utf8");
+    const lock = join(projectId, ".git", "index.lock");
+    writeFileSync(lock, "other");
+    const stage = (): Promise<RouteResult> =>
+      handlerFor(STAGE, seams({ processEnv: { PATH: process.env.PATH ?? "" } }))(
+        ctxFor(STAGE, {
+          schemaVersion: "1",
+          projectId,
+          pathspecs: ["a.txt"],
+          includeUntracked: true,
+        }),
+        deps(),
+      );
+
+    const refused = await stage();
+    // `recovery-required` + `conflict` is the pair the Git Client words as "another Git operation".
+    expect(refused.body).toMatchObject({
+      status: "recovery-required",
+      executionErrorCode: "conflict",
+    });
+    expect(readFileSync(lock, "utf8")).toBe("other");
+
+    rmSync(lock);
+    expect((await stage()).body).toMatchObject({ status: "succeeded" });
+  });
+
   it("400s when a required field is missing or malformed", async () => {
     const missing = await handlerFor(CREATE, seams())(
       ctxFor(CREATE, { schemaVersion: "1", projectId, branchName: "x" }),
@@ -948,5 +1067,215 @@ describe("local mutation routes — real specs through the route group (direct h
   it("400s an unparseable JSON body", async () => {
     const res = await handlerFor(SWITCH, seams())(ctxFor(SWITCH, "{ not json"), deps());
     expect(res.status).toBe(400);
+  });
+});
+
+// #4681 (parallel Workbenches): the Git Client switched the branch of a Local checkout a running
+// Workbench worked in, and left that run on another branch than it recorded.
+describe("a branch switch of a checkout a Workbench uses", () => {
+  const switchSpec: Parameters<typeof createHandleLocalMutation>[0] = {
+    pattern: SWITCH,
+    allowedKeys: new Set(["schemaVersion", "projectId", "approval", "branchName"]),
+    parse: () => ({
+      ok: true as const,
+      command: { kind: "branch-switch" as const, branchName: "feature/x" },
+    }),
+  };
+
+  function workbenchIn(
+    repositoryRoot: string,
+    cause: "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held",
+    undoWindowOpen = false,
+  ): Partial<UiHandlerDeps> {
+    return {
+      workbenchCheckoutInUse: (
+        candidate: string,
+        exceptRunId?: string,
+        targetBranch?: string,
+      ): boolean =>
+        (cause !== "runtime-slot-held" || undoWindowOpen) &&
+        exceptRunId !== "run-1" &&
+        (targetBranch === undefined || targetBranch !== "keiko/task-a") &&
+        sameCheckout(candidate, repositoryRoot),
+    };
+  }
+
+  it.each(["run-starting", "run-executing", "recovery-unacknowledged"] as const)(
+    "is refused as a busy repository while a Workbench run is %s there, and nothing runs",
+    async (cause) => {
+      const adapter = recordingAdapter();
+      const handler = createHandleLocalMutation(switchSpec, {
+        execution: seams({ adapterFactory: () => adapter.adapter }),
+      });
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "debug" }));
+
+      let res: RouteResult;
+      try {
+        res = await handler(
+          ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+          deps(workbenchIn(realpathSync(projectId), cause)),
+        );
+      } finally {
+        resetServerLogger();
+      }
+
+      const lines = sink.events
+        .filter((event) => event.op === "coding-runtime.workbench-checkout.refused")
+        .map(formatActivityLogProofLine);
+      expect(
+        lines.map((line) =>
+          expectActivityLogProof("coding-runtime.workbench-checkout.refused.line", line),
+        ),
+      ).toMatchObject([{ reason: "workbench-run-active" }]);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        status: "failed",
+        actionKind: "branch-switch",
+        executionErrorCode: "conflict",
+      });
+      expect(adapter.calls()).toEqual([]);
+    },
+  );
+
+  it("still switches when the Workbench's run has settled or works in another repository", async () => {
+    for (const workbench of [
+      workbenchIn(realpathSync(projectId), "runtime-slot-held"),
+      workbenchIn("/another/repository", "run-executing"),
+    ]) {
+      const adapter = recordingAdapter();
+      const handler = createHandleLocalMutation(switchSpec, {
+        execution: seams({ adapterFactory: () => adapter.adapter }),
+      });
+      const res = await handler(
+        ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+        deps(workbench),
+      );
+      expect((res.body as { status: string }).status).toBe("succeeded");
+      expect(adapter.calls()).toEqual(["switchBranch"]);
+    }
+  });
+
+  it("refuses a switch while a settled run still holds its undo window", async () => {
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => adapter.adapter }),
+    });
+    const res = await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+      deps(workbenchIn(realpathSync(projectId), "runtime-slot-held", true)),
+    );
+    expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
+    expect(adapter.calls()).toEqual([]);
+  });
+
+  it("holds the checkout while the switch runs, so no Workbench starts there meanwhile", async () => {
+    const root = realpathSync(projectId);
+    let heldDuringSwitch = false;
+    const adapter = recordingAdapter();
+    const switching = {
+      ...adapter.adapter,
+      switchBranch: (): Promise<GitDeliveryExecutionResult> => {
+        heldDuringSwitch = workbenchCheckoutHeld(root);
+        return Promise.resolve(execResult());
+      },
+    };
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => switching }),
+    });
+
+    await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+      deps(),
+    );
+
+    expect(heldDuringSwitch).toBe(true);
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
+  it("compares the checkout by its real path, however the Workbench spells it", async () => {
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => adapter.adapter }),
+    });
+
+    const res = await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+      deps(workbenchIn(`${projectId}/.`, "run-executing")),
+    );
+
+    expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
+    expect(adapter.calls()).toEqual([]);
+  });
+
+  // Codex review of #4681: the Git Client may name the checkout by its registered alias while the
+  // Workbench binds the real directory; string comparison let the switch through.
+  it("refuses a switch through a registered alias of the checkout a Workbench runs in", async () => {
+    const real = realpathSync(mkdtempSync(join(tmpdir(), "keiko-gd-real-")));
+    const alias = join(mkdtempSync(join(tmpdir(), "keiko-gd-alias-")), "checkout");
+    symlinkSync(real, alias, "dir");
+    const aliasId = store.createProject(alias).path;
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => adapter.adapter }),
+    });
+
+    const res = await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId: aliasId, branchName: "feature/x" }),
+      deps({
+        ...workbenchIn(real, "run-executing"),
+        gitDeliveryAuthority: permittedGitDeliveryAuthority(
+          () => aliasId,
+          () => aliasId,
+          "autonomous-delivery",
+          LOCAL_BRANCH_AUTHORITY,
+        ),
+      }),
+    );
+
+    expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
+    expect(adapter.calls()).toEqual([]);
+    const release = holdWorkbenchCheckout(alias);
+    expect(release).toBeDefined();
+    expect(holdWorkbenchCheckout(real)).toBeUndefined();
+    release?.();
+  });
+
+  it("gives the checkout back when the switch itself fails", async () => {
+    const root = realpathSync(projectId);
+    const failing = {
+      ...recordingAdapter().adapter,
+      switchBranch: (): Promise<GitDeliveryExecutionResult> =>
+        Promise.reject(new Error("switch failed")),
+    };
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => failing }),
+    });
+
+    await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+      deps(),
+    ).catch(() => undefined);
+
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
+  it("refuses a second switch while the first still holds the checkout", async () => {
+    const release = holdWorkbenchCheckout(realpathSync(projectId));
+    try {
+      const adapter = recordingAdapter();
+      const handler = createHandleLocalMutation(switchSpec, {
+        execution: seams({ adapterFactory: () => adapter.adapter }),
+      });
+      const res = await handler(
+        ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+        deps(),
+      );
+      expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
+      expect(adapter.calls()).toEqual([]);
+    } finally {
+      release?.();
+    }
   });
 });

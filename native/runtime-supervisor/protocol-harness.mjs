@@ -6,6 +6,7 @@
 // not by whichever version was moved first.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // SUPERVISOR-006 kept: `fileURLToPath` for platform paths — the raw `.pathname` off a `new URL`
@@ -30,15 +31,17 @@ export function header(magic, kind, payloadLength) {
  * @param {string} cwd         working directory
  * @param {readonly [string,string][]=} envPairs  parent env vars to forward, `[["K","V"], …]`
  * @param {readonly string[]=} args               positional arguments to pass to the executable
+ * @param {string=} recoveryHandle               distinct Job identities for concurrent launches
  */
 export function launchPacket(
   executable,
   cwd,
   envPairs = [["KEIKO_ALPHA", "one"]],
   args = ["--qualified", "second-argument"],
+  recoveryHandle = "0123456789abcdef0123456789abcdef",
 ) {
   const strings = [
-    "0123456789abcdef0123456789abcdef",
+    recoveryHandle,
     executable,
     cwd,
     ...args,
@@ -148,9 +151,9 @@ export function readBytes(reader, length) {
  */
 // KEIKO-0690: keep the per-kind payload contract in one place. Both Windows and macOS
 // supervisors emit the exact same three response kinds through the shared KRS1 codec:
-//   kind 1 RESPONSE_LAUNCHED  → 0 bytes; 8 bytes for a confined Windows launch, admitted only with
-//                               `{ confinedLaunch: true }` (u32 grants removed, u32 failures; #4068)
-//   kind 2 RESPONSE_REAPED    → exactly 8 bytes (JOBOBJECT_BASIC_ACCOUNTING_INFORMATION excerpt)
+//   kind 1 RESPONSE_LAUNCHED  → 0 bytes; 16 bytes for a confined Windows launch, admitted only with
+//                               `{ confinedLaunch: true }` (four sweep counts)
+//   kind 2 RESPONSE_REAPED    → 8 bytes; 12 bytes with `{ resourceReap: true }` (u32 reason)
 //   kind 3 RESPONSE_ERROR     → exactly 2 bytes (little-endian error code)
 // Confirmed against `enum response_kind` in native/runtime-supervisor/{windows,macos}/keiko_
 // runtime_supervisor.c. A pre-fix short frame would drop past the `length <= 64` upper bound and
@@ -172,19 +175,18 @@ const CONFINED_LAUNCH_PAYLOAD_BYTES = 16;
  * Read one KRS1 response.
  *
  * @param {object} reader                       a `streamReader` queue
- * @param {{ confinedLaunch?: boolean }=} options  `confinedLaunch` admits the 16-byte launch sweeps
+ * @param {{ confinedLaunch?: boolean, resourceReap?: boolean }=} options
  */
-export async function response(reader, { confinedLaunch = false } = {}) {
+export async function response(reader, { confinedLaunch = false, resourceReap = false } = {}) {
   const responseHeader = await readBytes(reader, 12);
   assert.equal(responseHeader.subarray(0, 4).toString("ascii"), "KRS1");
   assert.equal(responseHeader.readUInt16LE(4), 1);
   const kind = responseHeader.readUInt16LE(6);
   const length = responseHeader.readUInt32LE(8);
   assert.ok(length <= 64);
-  const expected =
-    confinedLaunch && kind === 1
-      ? CONFINED_LAUNCH_PAYLOAD_BYTES
-      : EXPECTED_PAYLOAD_LENGTH_BY_KIND.get(kind);
+  let expected = EXPECTED_PAYLOAD_LENGTH_BY_KIND.get(kind);
+  if (confinedLaunch && kind === 1) expected = CONFINED_LAUNCH_PAYLOAD_BYTES;
+  if (resourceReap && kind === 2) expected = 12;
   assert.notEqual(
     expected,
     undefined,
@@ -297,4 +299,39 @@ export function raiseControlPipeErrorIfIncomplete(stage, controlPipeErrorState, 
       cause: streamError,
     });
   }
+}
+
+/** Owns the fixture watchdog, stream guard and reap for every supervised launch probe. */
+export async function withRuntimeSupervisorFixture(helper, options, verify) {
+  const { args = [], env = {}, deadlineMs, label, packet } = options;
+  const child = spawn(helper, args, { env, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] });
+  const exited = new Promise((resolveExit, reject) => {
+    child.once("error", reject);
+    child.once("close", resolveExit);
+  });
+  const stderr = [];
+  child.stderr.on("data", (chunk) => stderr.push(chunk));
+  const responses = streamReader(child.stdio[4]);
+  const output = streamReader(child.stdout);
+  const controlPipeErrorState = installControlPipeErrorGuard(child);
+  const deadline = setTimeout(() => child.kill(), deadlineMs);
+  let completed = false;
+  try {
+    child.stdio[3].write(packet);
+    await verify({ child, responses, output, exited, stderr });
+    completed = true;
+  } finally {
+    clearTimeout(deadline);
+    if (!completed) child.kill("SIGKILL");
+    await exited.catch(() => undefined);
+  }
+  raiseControlPipeErrorIfIncomplete(label, controlPipeErrorState, completed);
+}
+
+/** Supplies the same split control header to exercise both platforms' short-read handling. */
+export async function writeSplitControlFrame(control) {
+  const frame = header("KRC1", 3, 0);
+  control.write(frame.subarray(0, 5));
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+  control.write(frame.subarray(5));
 }

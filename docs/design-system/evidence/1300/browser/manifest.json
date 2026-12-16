@@ -1,7 +1,7 @@
 {
   "issue": 1300,
   "epic": 1290,
-  "captureSha256": "904770800285cb6059af4a276e885e04ebba3f480bb9e5f9c6fac6390d2edce4",
+  "captureSha256": "ac4aa7518a33a3e6d50227d317b6ee08b49aea27a2b338c90c1dbfa1974679ce",
   "sourceFiles": [
     {
       "path": "design-system/keiko-ai.css",
@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "904770800285cb6059af4a276e885e04ebba3f480bb9e5f9c6fac6390d2edce4"
+      "sha256": "ac4aa7518a33a3e6d50227d317b6ee08b49aea27a2b338c90c1dbfa1974679ce"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -65,11 +65,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "02acfde52a9b67e9c3abb2fb90e28368b26828ba57c0f4bf9028aa60538cac0e"
+      "sha256": "21aef2a0e0a6fe1f76a35da9a1f6a797d3a68e11b3fab084c844b8eb26ab8d1e"
     },
     {
       "path": "package.json",
-      "sha256": "b65d27a5c9dd3be23b3a323f38a9457c22088fe0dad4cfe3faf7d0091acf9e2d"
+      "sha256": "2d5e740889390675ad46b611aa7f07c2248c793021d1f114b675ce6aad6eb0a0"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "620a1576c58c24bc21673512969c56a215ad6d6c5c7564077787000cb278c126"
+      "sha256": "c84ccd34629dc5856ee36d2d7670c86b0b7815e530134bf80bb0d2c91f88f50f"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
@@ -128,8 +128,8 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "e5dac60925e2bdadf9d1e2f5eee15971fbd144b4a55c9ae331ebb487157c4c47",
-  "renderedCssBundleSha256": "12ccfd6d50cabc4f06541f8e10b95a7a15830a00aafaeeb192f83459239594f6",
+  "postCssSha256": "e7da2de809f0085694168b3d198eab4978d3ce9d276390af3e0dd40fe08c0bf1",
+  "renderedCssBundleSha256": "daf3d3602e3c25d963d07dc763721d24a2a42d8466f10cb351a7974815d6833d",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,
@@ -161,6 +161,7 @@
       "description": "seeded workspace windows: chat, Quality Intelligence, Local Knowledge",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ]
@@ -251,6 +252,7 @@
       "mode": "dark",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -260,7 +262,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1368,
+      "textLen": 1366,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -287,7 +289,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1085,
+      "textLen": 1205,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -340,7 +342,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 661,
+      "textLen": 668,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -368,7 +370,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 663,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -405,6 +407,7 @@
       "mode": "light",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -414,7 +417,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1368,
+      "textLen": 1366,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -441,7 +444,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1085,
+      "textLen": 1205,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -494,7 +497,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 661,
+      "textLen": 668,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -522,7 +525,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 663,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -559,6 +562,7 @@
       "mode": "dark-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -568,7 +572,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1368,
+      "textLen": 1366,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -595,7 +599,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1085,
+      "textLen": 1205,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -648,7 +652,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 661,
+      "textLen": 668,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -676,7 +680,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 663,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -713,6 +717,7 @@
       "mode": "light-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -722,7 +727,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1368,
+      "textLen": 1366,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -749,7 +754,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1085,
+      "textLen": 1205,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -802,7 +807,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 661,
+      "textLen": 668,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -830,7 +835,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 663,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -867,6 +872,7 @@
       "mode": "reduced-motion",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -876,7 +882,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1368,
+      "textLen": 1366,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -903,7 +909,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1085,
+      "textLen": 1205,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -956,7 +962,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 661,
+      "textLen": 668,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -984,7 +990,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 663,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1021,6 +1027,7 @@
       "mode": "forced-colors",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -1030,7 +1037,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1368,
+      "textLen": 1366,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1057,7 +1064,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1085,
+      "textLen": 1205,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1110,7 +1117,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 661,
+      "textLen": 668,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1138,7 +1145,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 656,
+      "textLen": 663,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1175,6 +1182,7 @@
       "mode": "dark",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -1184,7 +1192,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1362,
+      "textLen": 1360,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1211,7 +1219,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1079,
+      "textLen": 1199,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1264,7 +1272,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 655,
+      "textLen": 662,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1292,7 +1300,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1329,6 +1337,7 @@
       "mode": "light",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -1338,7 +1347,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1362,
+      "textLen": 1360,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1365,7 +1374,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1079,
+      "textLen": 1199,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1418,7 +1427,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 655,
+      "textLen": 662,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1446,7 +1455,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1483,6 +1492,7 @@
       "mode": "dark-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -1492,7 +1502,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1362,
+      "textLen": 1360,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1519,7 +1529,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1079,
+      "textLen": 1199,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1572,7 +1582,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 655,
+      "textLen": 662,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1600,7 +1610,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1637,6 +1647,7 @@
       "mode": "light-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -1646,7 +1657,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1362,
+      "textLen": 1360,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1673,7 +1684,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1079,
+      "textLen": 1199,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1726,7 +1737,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 655,
+      "textLen": 662,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1754,7 +1765,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1791,6 +1802,7 @@
       "mode": "reduced-motion",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -1800,7 +1812,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1362,
+      "textLen": 1360,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1827,7 +1839,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1079,
+      "textLen": 1199,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1880,7 +1892,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 655,
+      "textLen": 662,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1908,7 +1920,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1945,6 +1957,7 @@
       "mode": "forced-colors",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -1954,7 +1967,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1362,
+      "textLen": 1360,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1981,7 +1994,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1079,
+      "textLen": 1199,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2034,7 +2047,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 655,
+      "textLen": 662,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2062,7 +2075,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2099,6 +2112,7 @@
       "mode": "dark",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -2108,7 +2122,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1352,
+      "textLen": 1350,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2135,7 +2149,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1069,
+      "textLen": 1189,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2188,7 +2202,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2216,7 +2230,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2253,6 +2267,7 @@
       "mode": "light",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -2262,7 +2277,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1352,
+      "textLen": 1350,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2289,7 +2304,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1069,
+      "textLen": 1189,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2342,7 +2357,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2370,7 +2385,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2407,6 +2422,7 @@
       "mode": "dark-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -2416,7 +2432,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1352,
+      "textLen": 1350,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2443,7 +2459,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1069,
+      "textLen": 1189,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2496,7 +2512,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2524,7 +2540,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2561,6 +2577,7 @@
       "mode": "light-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -2570,7 +2587,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1352,
+      "textLen": 1350,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2597,7 +2614,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1069,
+      "textLen": 1189,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2650,7 +2667,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2678,7 +2695,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2715,6 +2732,7 @@
       "mode": "reduced-motion",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -2724,7 +2742,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1352,
+      "textLen": 1350,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2751,7 +2769,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1069,
+      "textLen": 1189,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2804,7 +2822,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2832,7 +2850,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2869,6 +2887,7 @@
       "mode": "forced-colors",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-chat\"]",
+        "[data-window-id=\"issue-1300-chat\"] [data-markdown-composer][contenteditable=\"true\"]",
         "[data-window-id=\"issue-1300-quality\"]",
         "[data-window-id=\"issue-1300-local-knowledge\"]"
       ],
@@ -2878,7 +2897,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1352,
+      "textLen": 1350,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2905,7 +2924,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1069,
+      "textLen": 1189,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2958,7 +2977,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2986,7 +3005,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 650,
+      "textLen": 657,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []

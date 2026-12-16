@@ -8,13 +8,18 @@ import {
   type McpServerDefinition,
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { ManagedMcpError, type ExternalMcpClientOptions } from "@oscharko-dev/keiko-mcp";
+import {
+  localDeadlineError,
+  ManagedMcpError,
+  type ExternalMcpClientOptions,
+} from "@oscharko-dev/keiko-mcp";
 import {
   createConfiguredMcpConnections,
   type ConfiguredMcpConnections,
 } from "./mcpConfiguredConnections.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
+import { deferred } from "../_support.js";
 
 const roots: string[] = [];
 const managers: ConfiguredMcpConnections[] = [];
@@ -84,6 +89,38 @@ function probeRequest(): Request {
 }
 
 describe("configured MCP connections", () => {
+  it("closes a connection that arrives after its Settings generation is replaced", async () => {
+    const f = fixture();
+    const started = deferred<undefined>();
+    const receipt = deferred<Awaited<ReturnType<ConfiguredMcpConnections["connect"]>>>();
+    const close = vi.fn(() => Promise.resolve());
+    const manager = createConfiguredMcpConnections({
+      settings: f.store,
+      stateDir: f.root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      connect: () => {
+        started.resolve(undefined);
+        return receipt.promise;
+      },
+    });
+    managers.push(manager);
+    const connecting = manager.connect("notes", "test");
+    await started.promise;
+    f.store.update(
+      { expectedRevision: f.store.read("test").revision, servers: [], secrets: {} },
+      "test",
+    );
+    receipt.resolve({
+      signal: new AbortController().signal,
+      tools,
+      call: () => Promise.resolve({}),
+      close,
+    });
+    await expect(connecting).rejects.toMatchObject({ reason: "not-admitted" });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("never installs a stale connection's endpoint on its replacement generation", async () => {
     const f = fixture();
     const dispatch = vi.fn(() => Promise.resolve({ content: [{ type: "text", text: "fresh" }] }));
@@ -217,10 +254,11 @@ describe("configured MCP connections", () => {
     );
     let transport: ExternalMcpClientOptions["transport"] | undefined;
     const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+    const log = { write: (): void => undefined };
     const manager = createConfiguredMcpConnections({
       settings: f.store,
       stateDir: f.root,
-      log: { write: () => undefined },
+      log,
       egress: () => ({ allowLinkLocalAndMetadata: true, allowPrivateNetwork: true }),
       fetch,
       connect: (options) => {
@@ -244,9 +282,17 @@ describe("configured MCP connections", () => {
 
     const request = fetch.mock.calls[0] as unknown as [
       string,
-      { headers: Headers; redirect: string; egress: Record<string, unknown> },
+      {
+        headers: Headers;
+        redirect: string;
+        egress: Record<string, unknown>;
+        log: unknown;
+        logContext: unknown;
+      },
     ];
     expect(request[1].redirect).toBe("manual");
+    expect(request[1].log).toBe(log);
+    expect(request[1].logContext).toEqual({ correlationId: "test" });
     expect(request[1].egress).toMatchObject({
       requiredTargetClass: "private",
       allowLinkLocalAndMetadata: false,
@@ -254,6 +300,16 @@ describe("configured MCP connections", () => {
       pinProxiedConnectTarget: true,
     });
     expect(request[1].headers.get("Authorization")).toBe(`Bearer ${token}`);
+    // Another run calls a tool over the same connection: its request logs under that run.
+    await transport.fetch(
+      "https://synthetic.example.test/mcp",
+      { method: "POST", body: "{}" },
+      context(),
+    );
+    expect(fetch.mock.calls.at(-1)).toMatchObject([
+      "https://synthetic.example.test/mcp",
+      { log, logContext: { correlationId: "synthetic-correlation" } },
+    ]);
     expect(JSON.stringify(await connection.call("probe", {}, context()))).not.toContain(token);
     f.store.update(
       { expectedRevision: f.store.read("test").revision, servers: [], secrets: {} },
@@ -262,7 +318,7 @@ describe("configured MCP connections", () => {
     await expect(transport.fetch("https://synthetic.example.test/mcp")).rejects.toMatchObject({
       reason: "not-admitted",
     });
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it("imports .env into the existing vault and calls a real stdio tool through the production SDK", async () => {
     const f = fixture();
@@ -474,6 +530,36 @@ describe("a hung or crashing server (finding 4)", () => {
     expect(second).not.toBe(first);
     expect(connect).toHaveBeenCalledTimes(2);
     await expect(second.call("probe", {}, context())).resolves.toEqual({ content: [] });
+  });
+
+  // Codex review #10: calls that expired in Keiko's own declaration queue never asked the server,
+  // so three of them do not recycle a connection whose dispatched call is still making progress.
+  it("does not recycle on deadlines spent in Keiko's own queue", async () => {
+    const f = fixture();
+    let release: (value: { content: [] }) => void = () => undefined;
+    const dispatched = new Promise<{ content: [] }>((resolve) => {
+      release = resolve;
+    });
+    const calls = [
+      (): Promise<{ content: [] }> => dispatched,
+      (): Promise<{ content: [] }> => Promise.reject(localDeadlineError()),
+      (): Promise<{ content: [] }> => Promise.reject(localDeadlineError()),
+      (): Promise<{ content: [] }> => Promise.reject(localDeadlineError()),
+    ];
+    const busy = mortal(() =>
+      (calls.shift() ?? ((): Promise<never> => Promise.reject(new Error("unexpected"))))(),
+    );
+    const manager = managerFor(f, () => Promise.resolve(busy.connection));
+    const connection = await manager.connect("notes", "test");
+    const running = connection.call("probe", {}, context());
+    for (let queued = 0; queued < 3; queued++)
+      await expect(connection.call("probe", {}, context())).rejects.toMatchObject({
+        reason: "deadline-exceeded",
+        effect: "none",
+      });
+    expect(busy.closed()).toBe(0);
+    release({ content: [] });
+    await expect(running).resolves.toEqual({ content: [] });
   });
 
   it("does not recycle when a success separates the timeouts", async () => {

@@ -82,6 +82,37 @@ const REQUEST: GatewayRequest = {
 };
 
 describe("Gateway.chat", () => {
+  // #4698 review: for an adapter that does not own its HTTP boundary, one attempt is one send, so
+  // the gateway passes the attempt through the caller's gate and refresh right before dispatch.
+  it("gates and refreshes the send of an adapter without its own HTTP boundary", async () => {
+    const order: string[] = [];
+    const sent: string[] = [];
+    const gateway = new Gateway(config([provider()]), {
+      adapter: fakeAdapter((request) => {
+        order.push("send");
+        sent.push(request.messages.map((message) => message.content).join("|"));
+        return Promise.resolve(okResponse(request.modelId));
+      }),
+    });
+    await gateway.chat({
+      ...REQUEST,
+      sendGate: {
+        held: (): boolean => {
+          order.push("gate");
+          return false;
+        },
+        released: (): Promise<void> => Promise.resolve(),
+      },
+      refreshAttemptMessages: (messages) => {
+        order.push("refresh");
+        return messages.map((message) => ({ ...message, content: "refreshed" }));
+      },
+    });
+    // Read before admission, then right before the send.
+    expect(order).toEqual(["gate", "gate", "refresh", "send"]);
+    expect(sent).toEqual(["refreshed"]);
+  });
+
   it("sends the bounded answer allocation used by spend admission", async () => {
     const capability = {
       ...createDefaultChatCapability("example-chat-model"),

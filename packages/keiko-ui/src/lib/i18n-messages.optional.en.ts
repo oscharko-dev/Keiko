@@ -1,6 +1,28 @@
 import { EN_AUTONOMY_MODE_LABELS } from "./autonomy-mode-labels";
 export const OPTIONAL_WIDGET_EN_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
+  "rail.openCount.chat": "{count} of {limit} chats open",
+  "rail.openCount.coding": "{count} of {limit} Coding Workbenches open",
+  "rail.openCount.full": "Limit reached",
+  "workspace.typeLimit.chat.titleOne": "1 chat is open",
+  "workspace.typeLimit.chat.title": "{count} chats are open",
+  "workspace.typeLimit.chat.body":
+    "Keiko keeps up to {limit} chats open at the same time. Close one and your new chat opens in its place. A closed chat stays in Chat History.",
+  "workspace.typeLimit.coding.titleOne": "1 Coding Workbench is open",
+  "workspace.typeLimit.coding.title": "{count} Coding Workbenches are open",
+  "workspace.typeLimit.coding.body":
+    "Keiko runs up to {limit} Coding Workbenches at the same time. Close a workbench whose task is done, then open the new one.",
+  "workspace.typeLimit.chat.overBody":
+    "Keiko now keeps up to {limit} chats open at the same time. Close {close} of them, then open your new chat. A closed chat stays in Chat History.",
+  "workspace.typeLimit.coding.overBody":
+    "Keiko now runs up to {limit} Coding Workbenches at the same time. Close {close} workbenches whose tasks are done, then open the new one.",
+  "workspace.typeLimit.list": "Open windows of this kind",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Show",
+  "workspace.typeLimit.showNamed": "Show {title}",
+  "workspace.typeLimit.replace": "Close and open new",
+  "workspace.typeLimit.replaceNamed": "Close {title} and open the new chat",
+  "workspace.typeLimit.dismiss": "Not now",
   "atlassianConnectors.action.unlock-user-anonymization": "Request Jira anonymization unlock",
   "chat.jira.accountWrite.executingNode": "Observed task owner node",
   "chat.jira.accountWrite.unlockScope":
@@ -1025,7 +1047,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.permissionDenied": "The remote does not allow this account to push here.",
   "chat.git.reason.diverged":
     "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
-  "chat.git.reason.branchChanged": "The branch changed while Keiko was working. Ask again.",
+  "chat.git.reason.branchChanged":
+    "The branch changed, or another Git operation was running in this repository, while Keiko was working. Ask again.",
   "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
   "chat.git.reason.mergeInProgress":
     "A merge is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
@@ -2580,7 +2603,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.liveUnavailable":
     "Jira Pod unavailable; open the Local Knowledge window to verify or reconnect.",
   "chat.connectors.title": "Connectors",
-  "chat.connectors.active": "Connectors: {count} active",
+  "chat.connectors.active": "Connectors: {count} selected",
   "chat.connectors.mcp": "MCP servers",
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub Pods",
@@ -2588,6 +2611,19 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "GitHub tools are unavailable until this model passes the tool-calling check in Settings.",
   "chat.connectors.githubUnavailable": "GitHub Pod unavailable",
   "chat.connectors.githubVerify": "Update the GitHub Pod's connection",
+  "chat.connectors.knowledge": "Knowledge Pods",
+  "chat.connectors.noKnowledgePods": "No Knowledge Pods yet",
+  "chat.connectors.knowledgeLoadFailed": "Knowledge Pods could not be loaded.",
+  "chat.connectors.knowledgePolicyDenied": "Its policy keeps models from reading it",
+  "chat.connectors.knowledgeLimit":
+    "Limit: {limit} Knowledge Pods per task. Switch one off to choose another.",
+  "chat.connectors.knowledgeUnavailable": "Knowledge Pod unavailable",
+  "chat.connectors.knowledgeNotReady": "Not ready yet",
+  "chat.connectors.knowledgeHelp": "The task reads only the Pods switched on here.",
+  "chat.connectors.jiraLoadFailed": "Jira Pods could not be loaded.",
+  "chat.connectors.reloadList": "Load again",
+  "chat.connectors.checking": "Checking…",
+  "chat.connectors.clearUnavailable": "Clear unavailable choices",
   "chat.grounding.githubOnly": "GitHub Pod only",
   "chat.grounding.jiraAndGithub": "Jira and GitHub Pods only",
   "githubPods.create": "Create GitHub Pod",
@@ -3166,7 +3202,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.textLeftOut": "The text of this entry does not fit on this page.",
   "githubResults.diffDialogTitle": "Combined diff",
   "githubResults.diffDialogClose": "Close diff window",
-  "githubResults.diffDialogDone": "Close",
   "githubResults.diffCopy": "Copy diff",
   "githubResults.diffCopied": "Diff copied.",
   "githubResults.diffPartial":
@@ -3180,6 +3215,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffLayoutUnified": "One column",
   "githubResults.diffLayoutSplit": "Side by side",
   "githubResults.diffFiles": "Files in this diff",
+  "githubResults.diffChanges": "Changes",
   "githubResults.diffRawText": "Diff text",
   "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
   "githubResults.diffRefused":
@@ -3235,6 +3271,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Separately allow changes to shared Jira configuration, such as screens and monitoring, for this selected Pod. Ordinary Jira writes continue to follow the chosen mode. Full access does not enable instance administration; Jira's own permissions still apply.",
   "chat.connectors.manage": "Manage",
   "chat.connectors.noServers": "No MCP servers set up",
+  "chat.connectors.mcpLoadFailed": "MCP servers could not be loaded.",
+  "chat.connectors.jiraAdministrationWaiting":
+    "The Jira Pod is not ready right now. The grant stays stored and applies again once the Pod is ready; you can switch it off here.",
+  "chat.connectors.pods": "Pods",
+  "chat.connectors.podsUnsupported":
+    "Pods need OpenCode's own tools, which this coding runtime does not run.",
   "chat.connectors.noPods": "No Jira Pods yet",
   "chat.connectors.attention": "Check",
   "chat.connectors.access": "Access",
@@ -3344,6 +3386,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The change was made. The issue already breaks these template rules in fields this change did not touch. Ask Keiko to repair them, or fix them in Jira.",
   "chat.jira.outcome.failure.releaseScope":
     "Attachments are not part of this release, so nothing was changed in Jira. Describe the file in a comment instead, or add it in Jira itself.",
+  "chat.jira.failure.unavailable":
+    "This request is no longer available. It was already decided, has expired or was withdrawn. Reload the chat and check the state in Jira.",
+  "chat.jira.failure.invalid":
+    "Keiko could not accept this as it is. Check the entries and try again.",
+  "chat.jira.failure.tooLarge": "This is too large to send. Reduce the selection and try again.",
+  "chat.jira.failure.connection":
+    "The Jira connection is not ready. Open the Local Knowledge window and verify the connection.",
+  "chat.jira.failure.authentication":
+    "Jira rejected the token of this connection. Open the Local Knowledge window and replace the token on the Jira Pod.",
+  "chat.jira.failure.unsupportedVersion":
+    "This Jira release is not supported: Keiko requires Jira Data Center 10.3.0 or later. Upgrade Jira, or choose another Jira Pod.",
   "chat.jira.tool": "Jira action",
   "chat.jira.catalog.discover": "Find Jira actions",
   "chat.jira.catalog.describe": "Select Jira actions",
@@ -3897,7 +3950,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.confirm.branchSwitch.action": "Switch branch",
   "gitClientWindow.confirm.pull.title": "Confirm pull",
   "gitClientWindow.confirm.pull.body":
-    "Pull remote changes into the working tree? Open editor buffers will be reconciled after Git succeeds.",
+    "Pull changes from {upstream} into {branch}? Open editor buffers will be reconciled after Git succeeds.",
   "gitClientWindow.confirm.pull.action": "Pull changes",
   "gitClientWindow.confirm.cancel": "Cancel",
   "gitClientWindow.branch.createdPendingSwitch":
@@ -4455,6 +4508,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitDelivery.remediation.user-actionable": "You can fix this",
   "gitDelivery.remediation.internal": "Handled internally",
   "gitDelivery.blockReason.authority-denied": "Runtime authority no longer permits this action",
+  "gitDelivery.blockReason.checkout-busy":
+    "Another operation is using this checkout. Try again shortly.",
   "gitDelivery.blockReason.policy-pack-blocked": "Denied by the policy pack",
   "gitDelivery.blockReason.protected-branch": "Target is a protected branch",
   "gitDelivery.blockReason.provider-capability-absent": "Required provider capability is absent",
@@ -5307,6 +5362,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.copy.failedStatus": "Clipboard access failed. Select the answer manually and copy it.",
   "chat.copy.copied": "Copied",
   "chat.copy.message": "Copy answer",
+  "chat.answer.startCodingTask": "Start a coding task from this answer",
   "chat.regenerate.cancelled": "Regeneration cancelled",
   "chat.regenerate.running": "Regenerating response",
   "chat.regenerate.cancel": "Cancel regeneration",
@@ -5429,6 +5485,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Your next message can be sent when this response is complete, or cancel the response first.",
   "chat.send.statusQueued": "Submitting your message…",
   "chat.send.statusContacting": "Preparing response…",
+  "chat.send.statusWaitingForConnection":
+    "Waiting for a free connection. Other chats and Workbenches are answering right now; this answer starts as soon as one finishes.",
   "chat.send.statusAwaitingDecision": "Waiting for your decision",
   "chat.send.statusStreaming": "Receiving response…",
   "chat.send.statusCancelled": "Response cancelled.",
@@ -5528,6 +5586,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.enablement.operatorInvalid": "Memory is off because of an operator setting.",
   "memoria.enablement.personUnreadable": "Your setting could not be read. Memory is off.",
   "memoria.enablement.retry": "Reload memory setting",
+  "memoria.enablement.runningTasks":
+    "Applies from the next message. A coding task that is already running keeps what it already received until its run ends.",
   "memoria.learned.title": "Where this comes from",
   "memoria.learned.chat": "Learned in a chat on {date}",
   "memoria.learned.workflow": "Learned in a workflow run on {date}",
@@ -5573,7 +5633,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.loadingMemory": "Loading memory...",
   "memoria.retry": "Retry",
   "memoria.removedTitle": "Memory removed",
-  "memoria.removedBody": "The memory is deleted and Keiko will not use it again.",
+  "memoria.removedBody": "The memory is deleted. No new chat or task will use it.",
+  "memory.liveCodingSessionKeeps":
+    "A running coding task already received this memory. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+  "memory.liveCodingSessionKeepsMany":
+    "A running coding task already received some of these memories. Until its run ends, it can still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+  "memory.liveCodingSessionMayKeep":
+    "A running coding task may have received this memory. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
+  "memory.liveCodingSessionMayKeepMany":
+    "A running coding task may have received some of these memories. Until its run ends, it may still use that text in its next model requests. Stop the task in its Workbench if it must not use it.",
   "memoria.notFoundTitle": "Memory not found",
   "memoria.notFoundBody": "This memory may have been deleted. Open a memory from the list instead.",
   "memoria.articleLabel": "Memory record: {preview}",
@@ -5596,6 +5664,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.clearEntryCount":
     "{count} entries will be deleted, including pinned and earlier entries.",
   "memoria.clearOneEntry": "1 entry will be deleted.",
+  "memoria.clearRunningTasks":
+    "A coding task that is already running keeps what it already received until its run ends.",
   "memoria.nothingToDelete": "There are no memories or unused proposals to delete.",
   "memoria.deletedAll": "The memories and unused proposals have been deleted.",
   "memoria.deleteRecord": "Delete",
@@ -6534,7 +6604,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Showing only the first {count} entries — this folder contains more.",
   "filesWidget.directory.showMore": "Show {count} more entries",
   "filesWidget.directory.empty": "Empty folder.",
-  "filesWidget.diff.backToFiles": "Back to files",
   "filesWidget.diff.langLabel": "git diff",
   "filesWidget.diff.close": "Close diff",
   "filesWidget.diff.loading": "Loading diff…",
@@ -7025,7 +7094,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.update": "Update",
   "runtimeHub.ui.commands": "Commands",
   "runtimeHub.ui.containers": "Containers",
-  "gitClientWindow.ui.new": "New",
   "gitClientWindow.ui.recent": "Recent",
   "gitClientWindow.ui.repositoryUnavailable": "Unavailable",
   "gitClientWindow.ui.repositoryUnreadableNote":
@@ -7033,6 +7101,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.error": "Error",
   "gitClientWindow.ui.commitLateError":
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",
+  "gitClientWindow.ui.repositoryBusy":
+    "Another Git operation has this repository locked or just changed it, for example in another Workbench. Nothing was changed. Wait until it has finished, then try again.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git could not sign this commit. Check this repository's signing key (user.signingKey) and format (gpg.format). Make sure Keiko can run the signing tool (gpg for OpenPGP or ssh-keygen for SSH). Then click Commit again.",
   "figmaJson.ui.qiSource": "QI source",
@@ -7187,7 +7257,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.button.aria": "Help for {label}",
   "help.guide.eyebrow": "Guide · {label}",
   "help.guide.contents": "Steps in this guide",
-  "help.guide.figure": "Fig. {number} · {caption}",
   "help.guide.noteLabel": "Good to know.",
   "help.guide.otherTopics": "Other guides",
   "help.guide.askChat": "Ask in a chat",
@@ -7240,8 +7309,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The Chat window is a conversation with a model you activated. Keiko can ground the answer in Knowledge Pods or in a connected Files window and shows where the answer comes from.",
   "help.topic.chat.step1.title": "Choose a model",
   "help.topic.chat.step1.body":
-    "Open the model button in the composer (Change model) and pick one of your activated models. Without an activated model the chat points you to Settings > Models.",
-  "help.topic.chat.step1.caption": "A chat with the composer at the bottom",
+    "Open the model button in the composer at the bottom (Change model) and pick one of your activated models. Without an activated model the chat points you to Settings > Models.",
   "help.topic.chat.step2.title": "Choose the sources",
   "help.topic.chat.step2.body":
     "In the source menu choose Model only, Live Files context or a ready Knowledge Pod or Pod Set. Live Files context is available once a Files window is connected to the chat.",
@@ -7251,7 +7319,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.chat.step4.title": "Ask and send",
   "help.topic.chat.step4.body":
     "Type your question into Ask Keiko... and send it. While the answer is being written you can stop it with Cancel response.",
-  "help.topic.chat.step4.caption": "The composer with the model button and the send button",
   "help.topic.chat.step5.title": "Work with the answer",
   "help.topic.chat.step5.body":
     "Check the cited sources, ask a follow-up question or use Regenerate response for a new answer.",
@@ -7262,8 +7329,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The Files window shows the tree of a folder on your computer. You preview files read-only, manage files and folders, and hand a file to the Editor when you want to change it.",
   "help.topic.files.step1.title": "Open a folder",
   "help.topic.files.step1.body":
-    "Enter the folder path in the path field and choose Open. The tree of that folder appears.",
-  "help.topic.files.step1.caption": "The Files window with a folder tree",
+    "Enter the folder path in the path field at the top and choose Open. The tree of that folder appears.",
   "help.topic.files.step2.title": "Preview a file",
   "help.topic.files.step2.body":
     "Expand folders and click a file. The preview is read-only, so nothing changes by looking.",
@@ -7283,7 +7349,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.chatHistory.step1.title": "Search",
   "help.topic.chatHistory.step1.body":
     "Type into Search. The list matches the title, the model name and the branch.",
-  "help.topic.chatHistory.step1.caption": "The Chat History with the search field above the list",
   "help.topic.chatHistory.step2.title": "Choose a tab",
   "help.topic.chatHistory.step2.body":
     "Active shows your current chats, Deleted the chats you removed. Each tab shows how many chats it holds.",
@@ -7304,8 +7369,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.codingHistory.step1.title": "Search and filter",
   "help.topic.codingHistory.step1.body":
     "Type into Search coding tasks; the list matches the title, the project path and the branch. Active and Completed narrow the list.",
-  "help.topic.codingHistory.step1.caption":
-    "The Coding History with the search field and both tabs",
   "help.topic.codingHistory.step2.title": "Continue a task",
   "help.topic.codingHistory.step2.body":
     "Click a task to open it in the Coding Workbench. New task starts a fresh one.",
@@ -7314,7 +7377,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Choose Rename and give the task a clear title of up to 100 characters.",
   "help.topic.codingHistory.step4.title": "Export",
   "help.topic.codingHistory.step4.body":
-    "Export as JSON or Export as Markdown saves a redacted copy on your computer. Nothing is uploaded.",
+    "Export JSON or Export Markdown saves a redacted copy on your computer. Nothing is uploaded.",
   "help.topic.codingHistory.step5.title": "Import",
   "help.topic.codingHistory.step5.body":
     "Import task reads a Keiko JSON export or an OpenCode transcript into the open workspace. Refresh reloads the list.",
@@ -7326,7 +7389,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.memoria.step1.title": "Find memories",
   "help.topic.memoria.step1.body":
     "What Keiko knows about you shows the facts Keiko can take into your chats. The other memories are listed below; Search memories finds a particular one.",
-  "help.topic.memoria.step1.caption": "MemoriaViva with the search field above the memories",
   "help.topic.memoria.step2.title": "Open a memory",
   "help.topic.memoria.step2.body":
     "Click a memory to see where it comes from. If what you said is still available, Show what you said displays it.",
@@ -7350,7 +7412,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.quality.step1.title": "Choose the source",
   "help.topic.quality.step1.body":
     "Under New run pick the Source type: requirements, folder, file, Knowledge Pod or Knowledge Pod Set. Paste the requirements or choose the path with Browse.",
-  "help.topic.quality.step1.caption": "A new run with pasted requirements",
   "help.topic.quality.step2.title": "Set the options",
   "help.topic.quality.step2.body":
     "Optionally name the source and choose a Policy profile and a Seed for repeatable results.",
@@ -7370,7 +7431,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The Prompt Enhancer turns a rough task description into a structured prompt and checks it before you use it. It works without a model; a model can improve the result further.",
   "help.topic.promptEnhancer.step1.title": "Describe the task",
   "help.topic.promptEnhancer.step1.body": "Type your rough prompt into Raw prompt.",
-  "help.topic.promptEnhancer.step1.caption": "The Prompt Enhancer with a rough prompt",
   "help.topic.promptEnhancer.step2.title": "Choose how it is improved",
   "help.topic.promptEnhancer.step2.body":
     "Optionally choose a Profile and decide whether missing information becomes clarifying questions or explicit assumptions.",
@@ -7387,11 +7447,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Nothing in this window is saved; Clear or closing the window discards it. To ground the prompt in files, connect a Files window.",
   "help.topic.coding.title": "Working in the Coding Workbench",
   "help.topic.coding.lead":
-    "The Coding Workbench gives a coding agent a task in a repository or folder you choose. The mode you pick decides what the agent may do without asking; you review its approvals, changes and outcome.",
+    "The Coding Workbench gives a coding agent a task in a repository or folder you choose. The mode you pick decides what the agent may do without asking; you answer its requests and review the changes and the outcome.",
   "help.topic.coding.step1.title": "Bind the workspace",
   "help.topic.coding.step1.body":
     "Under Code setup choose the repository and the branch, then choose Bind workspace.",
-  "help.topic.coding.step1.caption": "The Coding Workbench with a bound repository",
   "help.topic.coding.step2.title": "Choose a model",
   "help.topic.coding.step2.body":
     "Pick the Coding model and, if offered, the reasoning level. The model must have passed the tool-calling check.",
@@ -7400,8 +7459,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Under Run authority choose Ask for approval, Supervised workspace or Full access. Modes above your installation's limit are unavailable.",
   "help.topic.coding.step4.title": "Describe the task and start",
   "help.topic.coding.step4.body":
-    "Describe what Keiko should do in this project and choose Start coding run.",
-  "help.topic.coding.step4.caption": "The task field with the model and the run authority below it",
+    "In the field at the bottom, describe what Keiko should do in this project and choose Start coding run.",
   "help.topic.coding.step5.title": "Answer approvals",
   "help.topic.coding.step5.body":
     "When the agent needs permission, an approval card appears. Choose Approve once or Deny.",
@@ -7418,8 +7476,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "If no repository is connected, choose Connect repository or Clone from URL.",
   "help.topic.governedGit.step2.title": "Stage changes",
   "help.topic.governedGit.step2.body":
-    "On the Changes tab select the files you want to commit, or choose Stage all.",
-  "help.topic.governedGit.step2.caption": "The Git window with one staged and one open change",
+    "On the Changes tab tick the box in front of each file you want to commit, or choose Stage all. Only ticked files go into the commit.",
   "help.topic.governedGit.step3.title": "Commit",
   "help.topic.governedGit.step3.body":
     "Write a Summary, or let Keiko draft one with Generate with Keiko, then commit to the current branch. On a protected branch, create a branch first.",
@@ -7443,7 +7500,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.editor.step2.title": "Pick a file",
   "help.topic.editor.step2.body":
     "Choose a file in the project tree. Show or hide project tree toggles the tree.",
-  "help.topic.editor.step2.caption": "The Editor with the project tree and an open file",
   "help.topic.editor.step3.title": "Edit and save",
   "help.topic.editor.step3.body":
     "Make your changes and choose Save. More file actions offers Format and Reload.",
@@ -7461,16 +7517,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.localKnowledge.step1.title": "Create a pod",
   "help.topic.localKnowledge.step1.body":
     "Choose Create Knowledge Pod, give it a name and confirm. The pod's details open.",
-  "help.topic.localKnowledge.step1.caption": "Local Knowledge with a Knowledge Pod",
   "help.topic.localKnowledge.step2.title": "Connect a source",
   "help.topic.localKnowledge.step2.body":
-    "Under Connect knowledge source choose a folder or documents and choose Connect.",
+    "Under Connect source choose a folder or documents and choose Connect.",
   "help.topic.localKnowledge.step3.title": "Index",
   "help.topic.localKnowledge.step3.body":
     "Choose Index now. The state shows Ready once the pod can be used.",
   "help.topic.localKnowledge.step4.title": "Combine pods",
   "help.topic.localKnowledge.step4.body":
-    "Create a Knowledge Pod Set to use several pods together, or add a pod to the workspace as a card.",
+    "Create a Knowledge Pod Set to use several pods together, or place a pod in the workspace as a card with Add to workspace.",
   "help.topic.localKnowledge.step5.title": "Use it as a source",
   "help.topic.localKnowledge.step5.body":
     "In a Chat choose the pod as a source. In the Knowledge Pod window pick it from the source list.",
@@ -7485,7 +7540,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.figma.step2.title": "Paste the board link",
   "help.topic.figma.step2.body":
     "Paste the link into Board link. Before the first snapshot of a board, confirm that the configured Figma token is read-only.",
-  "help.topic.figma.step2.caption": "The Figma window with the board link field",
   "help.topic.figma.step3.title": "Take the snapshot",
   "help.topic.figma.step3.body": "Choose Snapshot. Large boards can take a few minutes.",
   "help.topic.figma.step4.title": "Inspect a screen",
@@ -7493,7 +7547,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Click a screen to open it in a Figma view. There you can inspect or copy its JSON, or drag it out as a separate JSON or image window.",
   "help.topic.figma.step5.title": "Use it as a source",
   "help.topic.figma.step5.body":
-    "Choose Add to workspace to make a screen a Quality Intelligence source. Snapshot again captures the current state of the board.",
+    "Choose Add to workspace to make a screen a Quality Intelligence source. Re-snapshot captures the current state of the board.",
   "help.topic.figma.note":
     "Keiko needs a read-only Figma access token, which you enter in the model gateway setup. The token stays on the server and never reaches the page. Generated code is only a proposal and is never applied automatically.",
   "help.topic.settings.title": "Setting up Keiko",
@@ -7502,13 +7556,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "help.topic.settings.step1.title": "Connect models",
   "help.topic.settings.step1.body":
     "On the Models tab connect your model gateway with its address and access token, check readiness and activate the models you want to use. Credentials are stored locally and never sent back to the page.",
-  "help.topic.settings.step1.caption": "The Models tab with an activated model",
   "help.topic.settings.step2.title": "Add MCP servers",
   "help.topic.settings.step2.body":
     "On the MCP tab add MCP servers or import them as JSON. Chat and the Coding Workbench can then use them.",
   "help.topic.settings.step3.title": "Adjust general options",
   "help.topic.settings.step3.body":
-    "On the General tab choose the language, the assistant voice, the workspace background and how updates are handled.",
+    "On the General tab choose the language, the assistant voice, the workspace wallpaper and how updates are handled.",
   "help.topic.settings.step4.title": "Set up the editor",
   "help.topic.settings.step4.body":
     "The Editor, Languages and Debugging tabs hold editor settings, keyboard shortcuts, snippets, language servers and debugging.",
@@ -7606,6 +7659,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.files.copyPath": "Copy path: {path}",
   "grounded.files.copied": "Path copied.",
   "grounded.files.copyFailed": "Copy failed. Select the path and copy it manually.",
+  "modelSpeed.level.fast": "Fast",
+  "modelSpeed.level.moderate": "Moderate",
+  "modelSpeed.level.slow": "Slow",
+  "modelSpeed.rate": "{rate} tok/s",
+  "modelSpeed.details": "Model speed: {level}, about {rate} tokens per second.",
+  "modelSpeed.detailsWithFirst":
+    "Model speed: {level}, about {rate} tokens per second. First text after {firstToken}.",
+  "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
+  "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",
+  "modelWait.elapsed": "waiting {elapsed}",
+  "modelWait.tool": "{tool} is still answering. Keiko keeps waiting.",
 } as const;
 
 export type OptionalWidgetMessageKey = keyof typeof OPTIONAL_WIDGET_EN_MESSAGES;

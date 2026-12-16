@@ -286,15 +286,53 @@ function relayInvocationContext(
   permit: ManagedMcpMutationInvocation | undefined,
   readCapture: ManagedMcpReadCapture | undefined,
   observation: RelayObservation,
+  receipts: RelayReceipt[],
 ): ManagedMcpInvocationContext {
   const signal = AbortSignal.any([context.signal, input.signal]);
   return {
     ...context,
     signal,
+    // This call's own receipt queue: a sibling call of the same request never settles it.
+    onDelivered: (receipt, possible): void => {
+      receipts.push({ receipt, ...(possible === undefined ? {} : { possible }) });
+    },
     invocationId: permit?.invocationId ?? readCapture?.invocationId ?? context.invocationId,
     ...dispatchAdmission(input.connection, permit, observation),
     ...resultCapture(permit ?? readCapture, observation),
   };
+}
+
+/** A call's receipt, and what records a delivery that can be neither confirmed nor ruled out. */
+interface RelayReceipt {
+  readonly receipt: () => void;
+  readonly possible?: () => void;
+}
+
+/**
+ * The result goes to the client now: only a successful result may have its use recorded, and only
+ * once the response that carries it finished sending to the native client where a transport tells
+ * (`onResponseSettled`). A response that ends unfinished records no use, but the client may already
+ * hold the result (a streamed client dispatches it as soon as its event is parsed), so each
+ * receipt's `possible` runs instead. A structured error result (a managed host's refusal) drops the
+ * call's receipts at once.
+ */
+function settleReceipts(
+  receipts: RelayReceipt[],
+  result: CallToolResult,
+  context: ManagedMcpInvocationContext,
+): void {
+  const delivered = receipts.splice(0);
+  if (result.isError === true || delivered.length === 0) return;
+  if (context.onResponseSettled === undefined) {
+    for (const { receipt } of delivered) receipt();
+    return;
+  }
+  context.onResponseSettled((sent) => {
+    for (const { receipt, possible } of delivered) {
+      if (sent) receipt();
+      else possible?.();
+    }
+  });
 }
 
 async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
@@ -305,8 +343,16 @@ async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
   const observation: RelayObservation = {
     dispatched: input.mutation && permit?.dispatch === undefined,
   };
+  const receipts: RelayReceipt[] = [];
   try {
-    const invocation = relayInvocationContext(input, context, permit, readCapture, observation);
+    const invocation = relayInvocationContext(
+      input,
+      context,
+      permit,
+      readCapture,
+      observation,
+      receipts,
+    );
     const result = await input.connection.call(input.name, input.argumentsValue, invocation);
     if (!isCallToolResult(result)) throw new ManagedMcpError("protocol-error");
     assertRetainedResult(result, observation);
@@ -318,6 +364,7 @@ async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
     }
     permit?.acknowledge();
     assertCurrent(context, input.active, invocation.signal);
+    settleReceipts(receipts, result, context);
     return result;
   } catch (error) {
     const { reason, effect } = failureOf(error);

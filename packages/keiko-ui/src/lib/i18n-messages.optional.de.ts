@@ -2,6 +2,28 @@ import { DE_AUTONOMY_MODE_LABELS } from "./autonomy-mode-labels";
 import type { OptionalWidgetMessageCatalog } from "./i18n-messages.optional.en";
 export const OPTIONAL_WIDGET_DE_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
+  "rail.openCount.chat": "{count} von {limit} Chats offen",
+  "rail.openCount.coding": "{count} von {limit} Coding Workbenches offen",
+  "rail.openCount.full": "Limit erreicht",
+  "workspace.typeLimit.chat.titleOne": "1 Chat ist geöffnet",
+  "workspace.typeLimit.chat.title": "{count} Chats sind geöffnet",
+  "workspace.typeLimit.chat.body":
+    "Keiko hält bis zu {limit} Chats gleichzeitig offen. Schließe einen, dann öffnet sich dein neuer Chat an seiner Stelle. Ein geschlossener Chat bleibt im Chatverlauf.",
+  "workspace.typeLimit.coding.titleOne": "1 Coding Workbench ist geöffnet",
+  "workspace.typeLimit.coding.title": "{count} Coding Workbenches sind geöffnet",
+  "workspace.typeLimit.coding.body":
+    "Keiko führt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe eine Workbench, deren Aufgabe erledigt ist, und öffne dann die neue.",
+  "workspace.typeLimit.chat.overBody":
+    "Keiko hält jetzt bis zu {limit} Chats gleichzeitig offen. Schließe {close} davon, dann öffne deinen neuen Chat. Ein geschlossener Chat bleibt im Chatverlauf.",
+  "workspace.typeLimit.coding.overBody":
+    "Keiko führt jetzt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe {close} Workbenches, deren Aufgabe erledigt ist, und öffne dann die neue.",
+  "workspace.typeLimit.list": "Geöffnete Fenster dieser Art",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Anzeigen",
+  "workspace.typeLimit.showNamed": "{title} anzeigen",
+  "workspace.typeLimit.replace": "Schließen und neu öffnen",
+  "workspace.typeLimit.replaceNamed": "{title} schließen und den neuen Chat öffnen",
+  "workspace.typeLimit.dismiss": "Jetzt nicht",
   "atlassianConnectors.action.unlock-user-anonymization":
     "Entsperren der Jira-Anonymisierung anfordern",
   "chat.jira.accountWrite.executingNode": "Beobachteter Eigentümerknoten des Auftrags",
@@ -1082,7 +1104,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.diverged":
     "Dieser Branch und der Remote-Branch haben sich beide geändert. Keiko übernimmt nur Änderungen, die sich sauber anwenden lassen.",
   "chat.git.reason.branchChanged":
-    "Der Branch hat sich geändert, während Keiko gearbeitet hat. Erneut fragen.",
+    "Der Branch hat sich geändert oder ein anderer Git-Vorgang lief in diesem Repository, während Keiko gearbeitet hat. Erneut fragen.",
   "chat.git.reason.gitRefused":
     "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
   "chat.git.reason.mergeInProgress":
@@ -2737,7 +2759,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.liveUnavailable":
     "Jira Pod nicht verfügbar; öffne das Fenster Lokales Wissen, um ihn zu prüfen oder neu zu verbinden.",
   "chat.connectors.title": "Konnektoren",
-  "chat.connectors.active": "Konnektoren: {count} aktiv",
+  "chat.connectors.active": "Konnektoren: {count} ausgewählt",
   "chat.connectors.mcp": "MCP-Server",
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub-Pods",
@@ -2745,6 +2767,19 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "GitHub-Werkzeuge stehen erst zur Verfügung, wenn dieses Modell die Werkzeugprüfung in den Einstellungen bestanden hat.",
   "chat.connectors.githubUnavailable": "GitHub-Pod nicht verfügbar",
   "chat.connectors.githubVerify": "Verbindung des GitHub-Pods aktualisieren",
+  "chat.connectors.knowledge": "Knowledge Pods",
+  "chat.connectors.noKnowledgePods": "Noch keine Knowledge Pods",
+  "chat.connectors.knowledgeLoadFailed": "Knowledge Pods konnten nicht geladen werden.",
+  "chat.connectors.knowledgePolicyDenied": "Seine Richtlinie erlaubt Modellen kein Lesen",
+  "chat.connectors.knowledgeLimit":
+    "Limit: {limit} Knowledge Pods pro Aufgabe. Schalte einen aus, um einen anderen zu wählen.",
+  "chat.connectors.knowledgeUnavailable": "Knowledge Pod nicht verfügbar",
+  "chat.connectors.knowledgeNotReady": "Noch nicht bereit",
+  "chat.connectors.knowledgeHelp": "Die Aufgabe liest nur die hier eingeschalteten Pods.",
+  "chat.connectors.jiraLoadFailed": "Jira Pods konnten nicht geladen werden.",
+  "chat.connectors.reloadList": "Erneut laden",
+  "chat.connectors.checking": "Wird geprüft …",
+  "chat.connectors.clearUnavailable": "Nicht verfügbare Auswahl entfernen",
   "chat.grounding.githubOnly": "Nur GitHub-Pod",
   "chat.grounding.jiraAndGithub": "Nur Jira- und GitHub-Pod",
   "githubPods.create": "GitHub-Pod erstellen",
@@ -3344,7 +3379,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.textLeftOut": "Der Text dieses Eintrags passt nicht auf diese Seite.",
   "githubResults.diffDialogTitle": "Kombinierter Diff",
   "githubResults.diffDialogClose": "Diff-Fenster schließen",
-  "githubResults.diffDialogDone": "Schließen",
   "githubResults.diffCopy": "Diff kopieren",
   "githubResults.diffCopied": "Diff kopiert.",
   "githubResults.diffPartial":
@@ -3358,6 +3392,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffLayoutUnified": "Untereinander",
   "githubResults.diffLayoutSplit": "Nebeneinander",
   "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffChanges": "Änderungen",
   "githubResults.diffRawText": "Diff-Text",
   "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",
   "githubResults.diffRefused":
@@ -3418,6 +3453,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Änderungen an gemeinsamer Jira-Konfiguration, etwa Masken und Monitoring, für diesen ausgewählten Pod gesondert erlauben. Gewöhnliche Jira-Schreibaktionen folgen weiterhin dem gewählten Modus. Vollzugriff aktiviert die Instanzverwaltung nicht; Jiras eigene Berechtigungen gelten weiterhin.",
   "chat.connectors.manage": "Verwalten",
   "chat.connectors.noServers": "Keine MCP-Server eingerichtet",
+  "chat.connectors.mcpLoadFailed": "MCP-Server konnten nicht geladen werden.",
+  "chat.connectors.jiraAdministrationWaiting":
+    "Der Jira Pod ist gerade nicht bereit. Die Freigabe bleibt gespeichert und gilt wieder, sobald der Pod bereit ist; du kannst sie hier ausschalten.",
+  "chat.connectors.pods": "Pods",
+  "chat.connectors.podsUnsupported":
+    "Pods brauchen die eigenen Tools von OpenCode, die diese Coding-Runtime nicht ausführt.",
   "chat.connectors.noPods": "Noch keine Jira Pods",
   "chat.connectors.attention": "Prüfen",
   "chat.connectors.access": "Zugriff",
@@ -3532,6 +3573,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Änderung wurde vorgenommen. Der Vorgang verletzt bereits diese Vorlagenregeln in Feldern, die diese Änderung nicht berührt hat. Bitte Keiko, sie zu beheben, oder korrigiere sie in Jira.",
   "chat.jira.outcome.failure.releaseScope":
     "Anhänge gehören nicht zu diesem Release, deshalb wurde in Jira nichts geändert. Beschreibe die Datei stattdessen in einem Kommentar oder füge sie direkt in Jira hinzu.",
+  "chat.jira.failure.unavailable":
+    "Diese Anfrage ist nicht mehr verfügbar. Sie wurde bereits entschieden, ist abgelaufen oder wurde zurückgezogen. Lade den Chat neu und prüfe den Stand in Jira.",
+  "chat.jira.failure.invalid":
+    "Keiko konnte das so nicht annehmen. Prüfe die Eingaben und versuche es noch einmal.",
+  "chat.jira.failure.tooLarge":
+    "Das ist zu groß zum Senden. Verkleinere die Auswahl und versuche es noch einmal.",
+  "chat.jira.failure.connection":
+    "Die Jira-Verbindung ist nicht bereit. Öffne das Fenster Lokales Wissen und verifiziere die Verbindung.",
+  "chat.jira.failure.authentication":
+    "Jira hat das Token dieser Verbindung abgelehnt. Öffne das Fenster Lokales Wissen und ersetze das Token am Jira Pod.",
+  "chat.jira.failure.unsupportedVersion":
+    "Diese Jira-Version wird nicht unterstützt: Keiko benötigt Jira Data Center 10.3.0 oder neuer. Aktualisiere Jira oder wähle einen anderen Jira Pod.",
   "chat.jira.tool": "Jira-Aktion",
   "chat.jira.catalog.discover": "Jira-Aktionen finden",
   "chat.jira.catalog.describe": "Jira-Aktionen auswählen",
@@ -4107,7 +4160,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.confirm.branchSwitch.action": "Branch wechseln",
   "gitClientWindow.confirm.pull.title": "Pull bestätigen",
   "gitClientWindow.confirm.pull.body":
-    "Remote-Änderungen in den Arbeitsbaum übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
+    "Änderungen von {upstream} in {branch} übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
   "gitClientWindow.confirm.pull.action": "Änderungen übernehmen",
   "gitClientWindow.confirm.cancel": "Abbrechen",
   "gitClientWindow.branch.createdPendingSwitch":
@@ -4698,6 +4751,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitDelivery.remediation.internal": "Wird intern behandelt",
   "gitDelivery.blockReason.authority-denied":
     "Die Laufzeitberechtigung erlaubt diese Aktion nicht mehr",
+  "gitDelivery.blockReason.checkout-busy":
+    "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
   "gitDelivery.blockReason.policy-pack-blocked": "Durch das Richtlinienpaket abgelehnt",
   "gitDelivery.blockReason.protected-branch": "Ziel ist ein geschützter Branch",
   "gitDelivery.blockReason.provider-capability-absent": "Erforderliche Provider-Fähigkeit fehlt",
@@ -5582,6 +5637,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle die Antwort manuell aus und kopiere sie.",
   "chat.copy.copied": "Kopiert",
   "chat.copy.message": "Antwort kopieren",
+  "chat.answer.startCodingTask": "Coding-Aufgabe aus dieser Antwort starten",
   "chat.regenerate.cancelled": "Regenerierung abgebrochen",
   "chat.regenerate.running": "Antwort wird neu generiert",
   "chat.regenerate.cancel": "Regenerierung abbrechen",
@@ -5706,6 +5762,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Deine nächste Nachricht kann gesendet werden, sobald diese Antwort fertig ist – oder brich die Antwort zuerst ab.",
   "chat.send.statusQueued": "Nachricht wird gesendet…",
   "chat.send.statusContacting": "Antwort wird vorbereitet…",
+  "chat.send.statusWaitingForConnection":
+    "Wartet auf eine freie Verbindung. Andere Chats und Workbenches antworten gerade; diese Antwort beginnt, sobald eine davon fertig ist.",
   "chat.send.statusAwaitingDecision": "Deine Entscheidung steht aus",
   "chat.send.statusStreaming": "Antwort wird empfangen…",
   "chat.send.statusCancelled": "Antwort abgebrochen.",
@@ -5813,6 +5871,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.enablement.personUnreadable":
     "Deine Einstellung konnte nicht gelesen werden. Das Gedächtnis ist aus.",
   "memoria.enablement.retry": "Gedächtniseinstellung neu laden",
+  "memoria.enablement.runningTasks":
+    "Gilt ab der nächsten Nachricht. Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",
   "memoria.learned.title": "Woher Keiko das weiß",
   "memoria.learned.chat": "Im Chat gelernt am {date}",
   "memoria.learned.workflow": "In einem Workflow-Lauf gelernt am {date}",
@@ -5861,7 +5921,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.loadingMemory": "Erinnerung wird geladen…",
   "memoria.retry": "Erneut versuchen",
   "memoria.removedTitle": "Erinnerung entfernt",
-  "memoria.removedBody": "Die Erinnerung ist gelöscht und Keiko nutzt sie nicht mehr.",
+  "memoria.removedBody":
+    "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
+  "memory.liveCodingSessionKeeps":
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+  "memory.liveCodingSessionKeepsMany":
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+  "memory.liveCodingSessionMayKeep":
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+  "memory.liveCodingSessionMayKeepMany":
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
@@ -5885,6 +5954,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.clearEntryCount":
     "{count} Einträge werden gelöscht, einschließlich angehefteter und früherer Einträge.",
   "memoria.clearOneEntry": "1 Eintrag wird gelöscht.",
+  "memoria.clearRunningTasks":
+    "Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",
   "memoria.nothingToDelete": "Es gibt keine Erinnerungen oder ungenutzten Vorschläge zum Löschen.",
   "memoria.deletedAll": "Die Erinnerungen und ungenutzten Vorschläge wurden gelöscht.",
   "memoria.deleteRecord": "Löschen",
@@ -6862,7 +6933,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Es werden nur die ersten {count} Einträge angezeigt — dieser Ordner enthält weitere.",
   "filesWidget.directory.showMore": "{count} weitere Einträge anzeigen",
   "filesWidget.directory.empty": "Leerer Ordner.",
-  "filesWidget.diff.backToFiles": "Zurück zu den Dateien",
   "filesWidget.diff.langLabel": "Git-Diff",
   "filesWidget.diff.close": "Diff schließen",
   "filesWidget.diff.loading": "Diff wird geladen…",
@@ -7375,7 +7445,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.update": "Aktualisieren",
   "runtimeHub.ui.commands": "Befehle",
   "runtimeHub.ui.containers": "Container",
-  "gitClientWindow.ui.new": "Neu",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
   "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
   "gitClientWindow.ui.repositoryUnreadableNote":
@@ -7383,6 +7452,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.error": "Fehler",
   "gitClientWindow.ui.commitLateError":
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
+  "gitClientWindow.ui.repositoryBusy":
+    "Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er fertig ist, und versuche es dann erneut.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git konnte diesen Commit nicht signieren. Prüfe den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stelle sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicke danach erneut auf Commit.",
   "figmaJson.ui.qiSource": "QI-Quelle",
@@ -7543,7 +7614,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.button.aria": "Hilfe zu {label}",
   "help.guide.eyebrow": "Anleitung · {label}",
   "help.guide.contents": "Schritte dieser Anleitung",
-  "help.guide.figure": "Abb. {number} · {caption}",
   "help.guide.noteLabel": "Gut zu wissen.",
   "help.guide.otherTopics": "Weitere Anleitungen",
   "help.guide.askChat": "Im Chat nachfragen",
@@ -7598,8 +7668,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Chat-Fenster ist ein Gespräch mit einem Modell, das du aktiviert hast. Keiko kann die Antwort auf Knowledge Pods oder ein verbundenes Dateien-Fenster stützen und zeigt, woher die Antwort stammt.",
   "help.topic.chat.step1.title": "Modell wählen",
   "help.topic.chat.step1.body":
-    "Öffne im Eingabebereich die Modellauswahl (Modell wechseln) und wähle eines deiner aktivierten Modelle. Ohne aktiviertes Modell verweist der Chat auf Einstellungen > Modelle.",
-  "help.topic.chat.step1.caption": "Ein Chat mit dem Eingabebereich unten",
+    "Öffne unten im Eingabebereich die Modellauswahl (Modell wechseln) und wähle eines deiner aktivierten Modelle. Ohne aktiviertes Modell verweist der Chat auf Einstellungen > Modelle.",
   "help.topic.chat.step2.title": "Quellen wählen",
   "help.topic.chat.step2.body":
     "Wähle im Quellenmenü Nur Modell, Live-Dateikontext oder einen bereiten Knowledge Pod oder ein Pod Set. Live-Dateikontext steht bereit, sobald ein Dateien-Fenster mit dem Chat verbunden ist.",
@@ -7609,7 +7678,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.chat.step4.title": "Fragen und senden",
   "help.topic.chat.step4.body":
     "Gib deine Frage in Frag Keiko… ein und sende sie. Während die Antwort entsteht, kannst du sie mit Antwort abbrechen stoppen.",
-  "help.topic.chat.step4.caption": "Der Eingabebereich mit Modellauswahl und Senden",
   "help.topic.chat.step5.title": "Mit der Antwort arbeiten",
   "help.topic.chat.step5.body":
     "Prüfe die angegebenen Quellen, stelle eine Rückfrage oder erzeuge mit Antwort neu generieren eine neue Antwort.",
@@ -7620,8 +7688,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Dateien-Fenster zeigt den Baum eines Ordners auf deinem Computer. Du siehst Dateien schreibgeschützt an, verwaltest Dateien und Ordner und übergibst eine Datei an den Editor, wenn du sie ändern möchtest.",
   "help.topic.files.step1.title": "Ordner öffnen",
   "help.topic.files.step1.body":
-    "Gib den Pfad des Ordners in das Pfadfeld ein und wähle Öffnen. Der Baum des Ordners erscheint.",
-  "help.topic.files.step1.caption": "Das Dateien-Fenster mit einem Ordnerbaum",
+    "Gib den Pfad des Ordners oben in das Pfadfeld ein und wähle Öffnen. Der Baum des Ordners erscheint.",
   "help.topic.files.step2.title": "Datei ansehen",
   "help.topic.files.step2.body":
     "Klappe Ordner auf und klicke auf eine Datei. Die Vorschau ist schreibgeschützt, beim Ansehen ändert sich nichts.",
@@ -7642,7 +7709,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.chatHistory.step1.title": "Suchen",
   "help.topic.chatHistory.step1.body":
     "Gib einen Begriff in Suchen ein. Die Liste vergleicht Titel, Modellname und Branch.",
-  "help.topic.chatHistory.step1.caption": "Der Chatverlauf mit dem Suchfeld über der Liste",
   "help.topic.chatHistory.step2.title": "Reiter wählen",
   "help.topic.chatHistory.step2.body":
     "Aktiv zeigt deine aktuellen Chats, Gelöscht die entfernten. Jeder Reiter zeigt, wie viele Chats er enthält.",
@@ -7656,14 +7722,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.chatHistory.step5.body":
     "Löschen verschiebt einen Chat in den Reiter Gelöscht. Markiere mehrere Chats, um sie gemeinsam zu löschen. Im Reiter Gelöscht wählst du Wiederherstellen oder löschst den Chat endgültig.",
   "help.topic.chatHistory.note":
-    "Löschen im Reiter Aktiv lässt sich rückgängig machen. Endgültiges Löschen im Reiter Gelöscht fragt vorher nach und entfernt den Chat mit seinen gespeicherten Nachrichten dauerhaft.",
+    "Löschen im Reiter Aktiv lässt sich rückgängig machen. Vor dem endgültigen Löschen im Reiter Gelöscht fragt Keiko nach; danach sind der Chat und seine gespeicherten Nachrichten dauerhaft entfernt.",
   "help.topic.codingHistory.title": "Coding-Aufgaben fortsetzen",
   "help.topic.codingHistory.lead":
     "Die Coding History listet die Aufgaben, die du dem Coding-Agenten gegeben hast. Du öffnest eine Aufgabe wieder, benennst sie um oder bringst sie als Export auf einen anderen Computer.",
   "help.topic.codingHistory.step1.title": "Suchen und filtern",
   "help.topic.codingHistory.step1.body":
     "Gib einen Begriff in Coding-Aufgaben suchen ein; die Liste vergleicht Titel, Projektpfad und Branch. Aktiv und Abgeschlossen grenzen die Liste ein.",
-  "help.topic.codingHistory.step1.caption": "Die Coding History mit Suchfeld und beiden Reitern",
   "help.topic.codingHistory.step2.title": "Aufgabe fortsetzen",
   "help.topic.codingHistory.step2.body":
     "Klicke auf eine Aufgabe, um sie in der Coding Workbench zu öffnen. Neue Aufgabe beginnt eine neue.",
@@ -7675,16 +7740,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Als JSON exportieren oder Als Markdown exportieren speichert eine bereinigte Kopie auf deinem Computer. Es wird nichts hochgeladen.",
   "help.topic.codingHistory.step5.title": "Importieren",
   "help.topic.codingHistory.step5.body":
-    "Aufgabe importieren liest einen Keiko-JSON-Export oder ein OpenCode-Transkript in den geöffneten Arbeitsbereich. Aktualisieren lädt die Liste neu.",
+    "Aufgabe importieren liest einen Keiko-JSON-Export oder ein OpenCode-Transkript in den geöffneten Workspace. Aktualisieren lädt die Liste neu.",
   "help.topic.codingHistory.note":
-    "Ein Import bleibt auf deinem Computer und braucht einen geöffneten Arbeitsbereich. Keiko lehnt zu große, ungültige oder von einer neueren Keiko-Version erstellte Dateien ab und lässt bei langen Aufgaben unter Umständen ältere Nachrichten weg.",
+    "Ein Import bleibt auf deinem Computer und braucht einen geöffneten Workspace. Keiko lehnt zu große, ungültige oder von einer neueren Keiko-Version erstellte Dateien ab und lässt bei langen Aufgaben unter Umständen ältere Nachrichten weg.",
   "help.topic.memoria.title": "Prüfen, was Keiko sich merkt",
   "help.topic.memoria.lead":
     "MemoriaViva ist Keikos kontrollierter Speicher. Er zeigt, was Keiko aus deinen Gesprächen gelernt hat, und du entscheidest, was bleibt, was sich ändert und was gelöscht wird.",
   "help.topic.memoria.step1.title": "Erinnerungen finden",
   "help.topic.memoria.step1.body":
     "Das weiß Keiko über dich zeigt die Angaben, die Keiko in deine Chats mitnehmen kann. Darunter stehen die übrigen Erinnerungen; eine bestimmte findest du über Erinnerungen suchen.",
-  "help.topic.memoria.step1.caption": "MemoriaViva mit dem Suchfeld über den Erinnerungen",
   "help.topic.memoria.step2.title": "Erinnerung öffnen",
   "help.topic.memoria.step2.body":
     "Klicke auf eine Erinnerung, um zu sehen, woher sie stammt. Ist deine Aussage noch vorhanden, blendet Zeig, was du gesagt hast sie ein.",
@@ -7708,7 +7772,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.quality.step1.title": "Quelle wählen",
   "help.topic.quality.step1.body":
     "Wähle unter Neuer Lauf den Quellentyp: Anforderungen, Ordner, Datei, Knowledge Pod oder Knowledge Pod Set. Füge die Anforderungen ein oder wähle den Pfad mit Durchsuchen.",
-  "help.topic.quality.step1.caption": "Ein neuer Lauf mit eingefügten Anforderungen",
   "help.topic.quality.step2.title": "Optionen setzen",
   "help.topic.quality.step2.body":
     "Gib der Quelle bei Bedarf ein Label und wähle ein Policy-Profil und einen Seed für wiederholbare Ergebnisse.",
@@ -7728,7 +7791,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Prompt Enhancer macht aus einer groben Aufgabenbeschreibung einen strukturierten Prompt und prüft ihn, bevor du ihn verwendest. Er arbeitet ohne Modell; ein Modell kann das Ergebnis weiter verbessern.",
   "help.topic.promptEnhancer.step1.title": "Aufgabe beschreiben",
   "help.topic.promptEnhancer.step1.body": "Gib deinen rohen Prompt in Roher Prompt ein.",
-  "help.topic.promptEnhancer.step1.caption": "Der Prompt Enhancer mit einem rohen Prompt",
   "help.topic.promptEnhancer.step2.title": "Art der Verbesserung wählen",
   "help.topic.promptEnhancer.step2.body":
     "Wähle bei Bedarf ein Profil und lege fest, ob fehlende Informationen zu Klärungsfragen oder zu ausdrücklichen Annahmen werden.",
@@ -7745,11 +7807,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "In diesem Fenster wird nichts gespeichert; Leeren oder Schließen verwirft den Inhalt. Um den Prompt auf Dateien zu stützen, verbinde ein Dateien-Fenster.",
   "help.topic.coding.title": "Mit der Coding Workbench arbeiten",
   "help.topic.coding.lead":
-    "Die Coding Workbench gibt einem Coding-Agenten eine Aufgabe in einem Repository oder Ordner deiner Wahl. Der gewählte Modus legt fest, was der Agent ohne Rückfrage darf; du prüfst seine Freigaben, Änderungen und das Ergebnis.",
-  "help.topic.coding.step1.title": "Arbeitsbereich binden",
+    "Die Coding Workbench gibt einem Coding-Agenten eine Aufgabe in einem Repository oder Ordner deiner Wahl. Der gewählte Modus legt fest, was der Agent ohne Rückfrage darf; du entscheidest über seine Anfragen und prüfst Änderungen und Ergebnis.",
+  "help.topic.coding.step1.title": "Workspace binden",
   "help.topic.coding.step1.body":
     "Wähle unter Code-Einrichtung das Repository und den Branch und dann Workspace binden.",
-  "help.topic.coding.step1.caption": "Die Coding Workbench mit gebundenem Repository",
   "help.topic.coding.step2.title": "Modell wählen",
   "help.topic.coding.step2.body":
     "Wähle das Coding-Modell und, falls angeboten, die Reasoning-Stufe. Das Modell muss die Prüfung der Tool-Aufrufe bestanden haben.",
@@ -7758,8 +7819,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Wähle unter Rechte für diesen Lauf Um Genehmigung bitten, Überwachter Workspace oder Vollzugriff. Modi oberhalb der Grenze deiner Installation sind nicht wählbar.",
   "help.topic.coding.step4.title": "Aufgabe beschreiben und starten",
   "help.topic.coding.step4.body":
-    "Beschreibe, was Keiko in diesem Projekt tun soll, und wähle Coding-Lauf starten.",
-  "help.topic.coding.step4.caption": "Das Aufgabenfeld mit Modell und Befugnis darunter",
+    "Beschreibe unten im Eingabefeld, was Keiko in diesem Projekt tun soll, und wähle Coding-Lauf starten.",
   "help.topic.coding.step5.title": "Freigaben beantworten",
   "help.topic.coding.step5.body":
     "Braucht der Agent eine Erlaubnis, erscheint eine Freigabekarte. Wähle Einmal genehmigen oder Ablehnen.",
@@ -7767,7 +7827,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.coding.step6.body":
     "Verfolge den Lauf und seine Änderungen. Wenn du fertig bist, schließt du die Aufgabe ab oder beginnst eine neue; die Coding History bewahrt sie auf.",
   "help.topic.coding.note":
-    "Geheime Dateien und Dateien außerhalb des Arbeitsbereichs sind in keinem Modus zugänglich. Commit, Push und Pull Request führt Keiko aus, nicht der Agent; ein Merge braucht immer eine eigene Freigabe. Ein Ordner ohne Git erlaubt keine Commits oder Pushes.",
+    "Geheime Dateien und Dateien außerhalb des Workspace sind in keinem Modus zugänglich. Commit, Push und Pull Request führt Keiko aus, nicht der Agent; ein Merge braucht immer eine eigene Freigabe. Ein Ordner ohne Git erlaubt keine Commits oder Pushes.",
   "help.topic.governedGit.title": "Committen, pushen und Pull Requests öffnen",
   "help.topic.governedGit.lead":
     "Das Git-Fenster ist die Zentrale eines Repositorys. Du prüfst Änderungen, committest sie, gleichst mit dem Remote ab und öffnest die Bereiche Pull Request und Merge. Jeder Schritt wird gegen die Richtlinie geprüft.",
@@ -7776,23 +7836,21 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Ist noch kein Repository verbunden, wähle Repository verbinden oder Aus URL klonen.",
   "help.topic.governedGit.step2.title": "Änderungen vormerken",
   "help.topic.governedGit.step2.body":
-    "Wähle im Reiter Änderungen die Dateien aus, die du committen möchtest, oder wähle Alle vormerken.",
-  "help.topic.governedGit.step2.caption":
-    "Das Git-Fenster mit einer vorgemerkten und einer offenen Änderung",
+    "Setze im Reiter Änderungen ein Häkchen vor jede Datei, die du committen möchtest, oder wähle Alle vormerken. Nur Dateien mit Häkchen kommen in den Commit.",
   "help.topic.governedGit.step3.title": "Committen",
   "help.topic.governedGit.step3.body":
-    "Schreibe eine Zusammenfassung oder lass Keiko mit Mit Keiko erzeugen einen Entwurf schreiben, und committe in den aktuellen Branch. Auf einem geschützten Branch erstellst du zuerst einen Branch.",
+    "Schreibe eine Zusammenfassung oder lass dir über Mit Keiko erzeugen einen Entwurf schreiben. Committe dann in den aktuellen Branch. Auf einem geschützten Branch erstellst du zuerst einen neuen Branch.",
   "help.topic.governedGit.step4.title": "Pushen",
   "help.topic.governedGit.step4.body":
-    "Wähle Pushen oder für einen neuen Branch Upstream veröffentlichen. Keiko pusht nie mit Gewalt und prüft jeden Push gegen die Richtlinie.",
+    "Wähle Pushen oder für einen neuen Branch Upstream veröffentlichen. Keiko erzwingt nie einen Push und prüft jeden Push gegen die Richtlinie.",
   "help.topic.governedGit.step5.title": "Pull Request öffnen",
   "help.topic.governedGit.step5.body":
-    "Wähle Pull Request erstellen, prüfe Vorschau und Titel und erstelle oder aktualisiere den Pull Request. Jedes Erstellen oder Aktualisieren fragt nach deiner Freigabe.",
+    "Wähle Pull Request erstellen, prüfe Vorschau und Titel und erstelle oder aktualisiere den Pull Request. Keiko holt dafür jedes Mal deine Freigabe ein.",
   "help.topic.governedGit.step6.title": "Mergen",
   "help.topic.governedGit.step6.body":
     "Wähle Mergen, gib die Pull-Request-Nummer ein, prüfe die Vorschau, wähle eine Strategie und merge. Ein Merge mit hohem Risiko braucht deine ausdrückliche Bestätigung.",
   "help.topic.governedGit.note":
-    "Branch wechseln und Pull fragen vorher nach. Ein Entwurf der Commit-Nachricht braucht ein aktiviertes Modell. Dein Repository kann signierte Commits verlangen oder Pushes auf geschützte Branches sperren.",
+    "Vor einem Branch-Wechsel und vor einem Pull fragt Keiko nach. Ein Entwurf der Commit-Nachricht braucht ein aktiviertes Modell. Dein Repository kann signierte Commits verlangen oder Pushes auf geschützte Branches sperren.",
   "help.topic.editor.title": "Dateien bearbeiten",
   "help.topic.editor.lead":
     "Der Editor ist ein Dateieditor für einen Projektordner. Du bearbeitest Dateien selbst, teilst die Ansicht und hast einen lokalen Dateiverlauf mit Wiederherstellungspunkten.",
@@ -7802,7 +7860,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.editor.step2.title": "Datei wählen",
   "help.topic.editor.step2.body":
     "Wähle eine Datei im Projektbaum. Projektbaum anzeigen oder ausblenden schaltet den Baum um.",
-  "help.topic.editor.step2.caption": "Der Editor mit Projektbaum und geöffneter Datei",
   "help.topic.editor.step3.title": "Bearbeiten und speichern",
   "help.topic.editor.step3.body":
     "Nimm deine Änderungen vor und wähle Speichern. Weitere Dateiaktionen bietet Formatieren und Neu laden.",
@@ -7811,16 +7868,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Teile eine Datei nach rechts oder nach unten, um an zwei Stellen gleichzeitig zu arbeiten.",
   "help.topic.editor.step5.title": "Dateiverlauf nutzen",
   "help.topic.editor.step5.body":
-    "Öffne den Dateiverlauf, um eine frühere Version mit der aktuellen zu vergleichen oder sie wiederherzustellen. Vor dem Wiederherstellen sichert Keiko die aktuelle Datei als Wiederherstellungspunkt.",
+    "Wähle Dateiverlauf öffnen, um eine frühere Version mit der aktuellen zu vergleichen oder sie wiederherzustellen. Vor dem Wiederherstellen sichert Keiko die aktuelle Datei als Wiederherstellungspunkt.",
   "help.topic.editor.note":
-    "Schließt du eine Datei mit ungespeicherten Änderungen, fragt der Editor, ob du speichern, verwerfen oder abbrechen möchtest. Ändert sich eine geöffnete Datei auf dem Datenträger, wählst du, welche Version gilt. Das Arbeitsbereichsvertrauen kann Skripte des Arbeitsbereichs einschränken.",
+    "Schließt du eine Datei mit ungespeicherten Änderungen, fragt der Editor, ob du speichern, verwerfen oder abbrechen möchtest. Ändert sich eine geöffnete Datei auf dem Datenträger, wählst du, welche Version gilt. Das Arbeitsbereichsvertrauen kann Skripte des Workspace einschränken.",
   "help.topic.localKnowledge.title": "Knowledge Pods anlegen und nutzen",
   "help.topic.localKnowledge.lead":
     "In Lokales Wissen legst du Knowledge Pods an und pflegst sie: indexierte lokale Ordner oder Dokumente, die Chat und Quality Intelligence als Quelle nutzen können. Das Fenster Knowledge Pod wählt einen bereiten Pod oder ein Pod Set als Quelle.",
   "help.topic.localKnowledge.step1.title": "Pod anlegen",
   "help.topic.localKnowledge.step1.body":
     "Wähle Knowledge Pod erstellen, gib einen Namen ein und bestätige. Die Details des Pods öffnen sich.",
-  "help.topic.localKnowledge.step1.caption": "Lokales Wissen mit einem Knowledge Pod",
   "help.topic.localKnowledge.step2.title": "Quelle verbinden",
   "help.topic.localKnowledge.step2.body":
     "Wähle unter Knowledgequelle verbinden einen Ordner oder Dokumente und dann Verbinden.",
@@ -7829,12 +7885,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Wähle Jetzt indexieren. Der Zustand zeigt Bereit, sobald der Pod genutzt werden kann.",
   "help.topic.localKnowledge.step4.title": "Pods kombinieren",
   "help.topic.localKnowledge.step4.body":
-    "Erstelle ein Knowledge Pod Set, um mehrere Pods gemeinsam zu nutzen, oder füge einen Pod als Karte zum Arbeitsbereich hinzu.",
+    "Erstelle ein Knowledge Pod Set, um mehrere Pods gemeinsam zu nutzen, oder lege einen Pod über Zum Arbeitsbereich hinzufügen als Karte in den Workspace.",
   "help.topic.localKnowledge.step5.title": "Als Quelle nutzen",
   "help.topic.localKnowledge.step5.body":
     "Wähle den Pod in einem Chat als Quelle. Im Fenster Knowledge Pod wählst du ihn aus der Quellenliste.",
   "help.topic.localKnowledge.note":
-    "Pods werden lokal gespeichert. Auch Jira- und GitHub-Pods legst du hier an. Das Trennen einer Quelle und das Löschen eines Sets fragen vorher nach, beim Löschen eines Pods gibst du seinen Namen ein.",
+    "Pods werden lokal gespeichert. Auch Jira- und GitHub-Pods legst du hier an. Vor dem Trennen einer Quelle und dem Löschen eines Sets fragt Keiko nach; um einen Pod zu löschen, gibst du seinen Namen ein.",
   "help.topic.figma.title": "Figma-Screens erfassen",
   "help.topic.figma.lead":
     "Das Fenster Figma-Snapshot erfasst die Screens eines Abschnitts eines Figma-Boards als gespeicherten Snapshot, der sich danach nicht mehr ändert. Du siehst einzelne Screens an und nutzt sie als Quelle für Quality Intelligence.",
@@ -7844,7 +7900,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.figma.step2.title": "Board-Link einfügen",
   "help.topic.figma.step2.body":
     "Füge den Link in Board-Link ein. Vor dem ersten Snapshot eines Boards bestätigst du, dass das eingerichtete Figma-Token nur lesen darf.",
-  "help.topic.figma.step2.caption": "Das Figma-Fenster mit dem Feld für den Board-Link",
   "help.topic.figma.step3.title": "Snapshot erstellen",
   "help.topic.figma.step3.body": "Wähle Snapshot. Große Boards können einige Minuten dauern.",
   "help.topic.figma.step4.title": "Screen ansehen",
@@ -7861,13 +7916,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.topic.settings.step1.title": "Modelle verbinden",
   "help.topic.settings.step1.body":
     "Verbinde im Reiter Modelle dein Modell-Gateway mit Adresse und Zugriffstoken, prüfe die Bereitschaft und aktiviere die Modelle, die du nutzen möchtest. Zugangsdaten werden lokal gespeichert und nie an die Seite zurückgegeben.",
-  "help.topic.settings.step1.caption": "Der Reiter Modelle mit einem aktivierten Modell",
   "help.topic.settings.step2.title": "MCP-Server hinzufügen",
   "help.topic.settings.step2.body":
     "Füge im Reiter MCP Server hinzu oder importiere sie als JSON. Chat und Coding Workbench können sie dann nutzen.",
   "help.topic.settings.step3.title": "Allgemeines einstellen",
   "help.topic.settings.step3.body":
-    "Wähle im Reiter Allgemein die Sprache, die Assistenzstimme, den Hintergrund des Arbeitsbereichs und den Umgang mit Updates.",
+    "Wähle im Reiter Allgemein die Sprache, die Assistenzstimme, den Arbeitsbereich-Hintergrund und den Umgang mit Updates.",
   "help.topic.settings.step4.title": "Editor einrichten",
   "help.topic.settings.step4.body":
     "Die Reiter Editor, Sprachen und Debugging enthalten Editor-Einstellungen, Tastenkürzel, Snippets, Language Server und das Debugging.",
@@ -7968,4 +8022,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.files.copyPath": "Pfad kopieren: {path}",
   "grounded.files.copied": "Pfad kopiert.",
   "grounded.files.copyFailed": "Kopieren fehlgeschlagen. Den Pfad auswählen und manuell kopieren.",
+  "modelSpeed.level.fast": "Zügig",
+  "modelSpeed.level.moderate": "Mäßig",
+  "modelSpeed.level.slow": "Langsam",
+  "modelSpeed.rate": "{rate} Token/s",
+  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
+  "modelSpeed.detailsWithFirst":
+    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erster Text nach {firstToken}.",
+  "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
+  "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
+  "modelWait.elapsed": "wartet seit {elapsed}",
+  "modelWait.tool": "{tool} antwortet noch. Keiko wartet weiter.",
 } satisfies OptionalWidgetMessageCatalog;

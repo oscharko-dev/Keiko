@@ -408,13 +408,22 @@ async function timedJsonResponse(baseUrl, path, init, timeoutMs) {
     throw new UsageError("invalid-request-timeout");
   }
   const { gatewayFetch } = await importBuilt("keiko-model-gateway", "http.js");
+  const { nullModelGatewayLogSink } = await importBuilt("keiko-model-gateway", "observability.js");
   // Native fetch has a separate response-header deadline that an AbortSignal cannot extend.
   // Reuse the vetted, DNS-pinned transport and its response byte bound for explicit deadlines;
-  // the same signal remains attached while callJson consumes the complete response body.
-  return gatewayFetch(`${labBaseUrl(baseUrl, {})}${path}`, { ...init, timeoutMs });
+  // the same signal remains attached while callJson consumes the complete response body. The lab is
+  // a client of the server under test and keeps no Activity Log of its own, so the transport's lines
+  // go to the null sink; the server logs the request under its own correlation id.
+  return gatewayFetch(`${labBaseUrl(baseUrl, {})}${path}`, {
+    ...init,
+    timeoutMs,
+    log: nullModelGatewayLogSink,
+    logContext: { correlationId: undefined },
+  });
 }
 
-async function callJson(baseUrl, headers, method, path, body, { signal, timeoutMs } = {}) {
+/** One JSON request to the server under test; `timeoutMs` bounds the whole request. */
+export async function callJson(baseUrl, headers, method, path, body, { signal, timeoutMs } = {}) {
   const init = {
     method,
     headers,

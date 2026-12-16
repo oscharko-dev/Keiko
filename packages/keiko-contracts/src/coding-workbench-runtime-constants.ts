@@ -66,6 +66,9 @@ export type CodingWorkbenchRuntimeFailureCode =
   | "authority-budget-exceeded"
   | "source-drift"
   | "runtime-failed"
+  | "native-memory-bound"
+  | "native-process-bound"
+  | "native-resource-monitor-unavailable"
   | "revoked"
   | "recovery-required"
   // KEIKO-0722: distinct code for the per-run replay-dedup bookkeeping cap being exhausted
@@ -166,12 +169,42 @@ export type CodingWorkbenchRuntimeFailureCode =
  * `expected-workspace-missing` is the same kind: the start stated no repository at all (a window
  * whose bundle predates the field), so the guard above cannot run. The start stays refused, and the
  * window is told to reload rather than shown a contract error.
+ * `knowledge-pod-unavailable` names a selected Knowledge Pod that went away since the picker read
+ * it, so the Workbench can ask the person to refresh or remove the Pod instead of checking their files.
+ * `pod-runtime-unsupported` names a selected Jira, GitHub or Knowledge Pod on a runtime that cannot
+ * serve Pods at all (it runs Keiko's mapped tools, not OpenCode's native ones); readiness reports
+ * `podTools` so the Workbench offers none there, and a direct caller gets this closed reason.
+ * `jira-pod-unavailable` and `github-pod-unavailable` name a selected Jira or GitHub Pod that is
+ * not ready, changed or gone at admission: a Workbench keeps a chosen Pod chosen while its list
+ * cannot say otherwise, so the server's refusal is what names it (#4698).
+ * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
+ * Keiko's own managed servers: it is refused, never hidden behind the managed one.
+ * `mcp-server-unavailable` names a configured MCP server the start selected by name that the run
+ * cannot admit as chosen: it is missing or disabled now. The start is refused rather than run
+ * without it (#4698). A Retry whose server changed under the same name is `retry-binding-changed`.
+ * `retry-selection-widened` refuses a recovery Retry that asks for a broader access mode than its
+ * predecessor was last allowed; the refusal names `requestedMode` (#4698). A Retry states no
+ * selection, so no selection field can widen.
+ * `retry-predecessor-unreadable` refuses a Retry of a run whose start selection cannot be read or
+ * was never frozen: it has nothing to inherit, so the person starts a new task (#4698 review).
+ * `retry-binding-changed` refuses a Retry whose interrupted run's Jira Pod credential identity or
+ * configured MCP server definition changed since that run admitted it, or whose run recorded no
+ * identity to compare. No restore mends that, so the person starts a new task (#4698 review).
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
   | "workspace-location-unsupported"
   | "workspace-volume-unsupported"
   | "workspace-selection-mismatch"
-  | "expected-workspace-missing";
+  | "expected-workspace-missing"
+  | "knowledge-pod-unavailable"
+  | "pod-runtime-unsupported"
+  | "jira-pod-unavailable"
+  | "github-pod-unavailable"
+  | "mcp-server-name-reserved"
+  | "mcp-server-unavailable"
+  | "retry-selection-widened"
+  | "retry-predecessor-unreadable"
+  | "retry-binding-changed";
 
 /** What a refused start answers with: a run failure code, or a start-only refusal (#4068). */
 export type CodingWorkbenchRuntimeStartFailureCode =
@@ -276,6 +309,9 @@ export const CODING_WORKBENCH_RUNTIME_FAILURE_CODES: readonly CodingWorkbenchRun
     "authority-budget-exceeded",
     "source-drift",
     "runtime-failed",
+    "native-memory-bound",
+    "native-process-bound",
+    "native-resource-monitor-unavailable",
     "revoked",
     "recovery-required",
     "replay-cap-exhausted",

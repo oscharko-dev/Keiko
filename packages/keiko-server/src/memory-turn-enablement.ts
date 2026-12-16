@@ -17,9 +17,14 @@ import {
   memoryTurnEnabled,
 } from "./memory-enablement.js";
 import { logWithdrawnRecall } from "./memory-enablement-log.js";
+import {
+  memoryResultStillHeld,
+  memoryWithdrawnFromTurn,
+  withMemoryAttemptRefresh,
+} from "./memory-attempt-refresh.js";
 import { logExplicitMemoryRemember } from "./memory-explicit-statement-log.js";
-import { guardedModelPort, withAttemptCheck } from "./gateway-attempt-check.js";
-import { UiStoreError } from "./store/errors.js";
+import { guardedModelPort } from "./gateway-attempt-check.js";
+import { publicConversationMemoryResult } from "./memory-public-projection.js";
 
 interface MemoryTurn {
   readonly content: string;
@@ -55,18 +60,16 @@ export function protectMemoryPromptRequest(
 ): GatewayCallRequest {
   if (memory.context.memories.length === 0 && !memory.context.profile?.entries.length)
     return request;
-  const check = (): void => {
+  // Memory switched off while the answer waited leaves the turn's memory out of the next attempt;
+  // the answer goes on without it and says so (#4698 review, owner decision 2026-12-12).
+  const memoryOff = (): boolean => {
     const reason = memoryCaptureDisabledReason(deps);
-    if (reason === undefined) return;
+    if (reason === undefined) return false;
     logWithdrawnRecall("provider", reason, request.logContext?.correlationId);
-    throw new UiStoreError(
-      "INVALID_REQUEST",
-      "Memory was switched off. Send your message again.",
-      409,
-    );
+    return true;
   };
-  check();
-  return withAttemptCheck(request, check);
+  // Every attempt reads which of the turn's memories still hold and sends only those (#4698).
+  return withMemoryAttemptRefresh(deps.memoryVault, memory, request, memoryOff);
 }
 
 export function withMemoryPromptAdmission(
@@ -133,4 +136,34 @@ export function allowMemoryCaptureOutcome(deps: UiHandlerDeps, outcome: CaptureO
     (outcome.kind === "rejected" && outcome.statement === "forget") ||
     memoryEffectivelyEnabled(deps)
   );
+}
+
+/** The turn's memory result as its answer may still show and credit it (#4698 review). */
+export function memoryAsDelivered(
+  deps: UiHandlerDeps,
+  memory: ConversationMemoryResultWire,
+): ConversationMemoryResultWire {
+  // Only what the attempts sent decides: an attempt that went out without memory because Memory
+  // was switched off shows the calm "disabled for the last request" note. Switching it off after
+  // the last attempt went out with memory changes nothing about what this answer received.
+  if (memoryWithdrawnFromTurn(memory))
+    return { ...emptyMemoryResult(false), actions: memory.actions };
+  // The rendered versions were the send boundaries' own: the answer carries what it shows only.
+  return publicConversationMemoryResult(memoryResultStillHeld(deps.memoryVault, memory));
+}
+
+/**
+ * The memory result an answer shows (#4698 review). A precomputed result is what the turn's
+ * attempts already sent: it shows exactly that, whatever the switch says now. Only a fresh recall
+ * asks the live switch first.
+ */
+export async function answerMemoryResult(
+  deps: UiHandlerDeps,
+  memoryRequest: { readonly enabled: boolean } | undefined,
+  precomputed: ConversationMemoryResultWire | undefined,
+  recall: () => Promise<ConversationMemoryResultWire>,
+): Promise<ConversationMemoryResultWire> {
+  if (precomputed !== undefined) return memoryAsDelivered(deps, precomputed);
+  if (memoryRequestForRecall(deps, memoryRequest) === undefined) return emptyMemoryResult(false);
+  return publicConversationMemoryResult(await recall());
 }

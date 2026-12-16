@@ -5,6 +5,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
 import type { JiraStagedDraft } from "@/lib/atlassian-connectors-api";
+import { jiraFailureCode } from "./jiraFailureText";
 
 // A large backlog draft is staged on the server in pages; its `jira.draft` call then carries only the
 // draft's id and digest (#4178). The human still reviews every item, so the card reads them from the
@@ -12,7 +13,7 @@ import type { JiraStagedDraft } from "@/lib/atlassian-connectors-api";
 export type StagedJiraDraft =
   | { readonly status: "inline"; readonly args: unknown }
   | { readonly status: "loading" }
-  | { readonly status: "unavailable" }
+  | { readonly status: "unavailable"; readonly code?: string | undefined }
   | { readonly status: "ready"; readonly args: { readonly items: readonly unknown[] } };
 
 interface Reference {
@@ -31,6 +32,7 @@ function referenceOf(args: unknown): Reference | undefined {
 interface Loaded {
   readonly key: string;
   readonly items?: readonly unknown[];
+  readonly code?: string | undefined;
 }
 
 export function useStagedJiraDraft(input: {
@@ -58,7 +60,7 @@ export function useStagedJiraDraft(input: {
           errorKind: bffRequestErrorKind(error),
           errorEvidence: clientErrorEvidence(error),
         });
-        if (active) setLoaded({ key });
+        if (active) setLoaded({ key, code: jiraFailureCode(error) });
       },
     );
     return (): void => {
@@ -69,7 +71,7 @@ export function useStagedJiraDraft(input: {
     if (reference === undefined) return { status: "inline", args };
     if (loaded?.key !== key) return { status: "loading" };
     return loaded.items === undefined
-      ? { status: "unavailable" }
+      ? { status: "unavailable", code: loaded.code }
       : { status: "ready", args: { items: loaded.items } };
   }, [reference, args, loaded, key]);
 }

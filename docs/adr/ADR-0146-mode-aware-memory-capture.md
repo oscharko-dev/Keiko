@@ -271,11 +271,127 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   stored it. A span from inside a sentence starts with a capital letter, a trailing comma or dash is
   dropped, and a resolved leading pronoun is replaced by what it stood for. Provenance keeps the exact
   span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
-  person's turns it came from (`sourceMessageIds`). A decision keeps its reason in the key-value
-  payload, and a stated end in the future closes validity; both are parsed from the words, never
-  taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
+  person's turns it came from (`sourceMessageIds`). A stated end in the future closes validity; it
+  is parsed from the words, never taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
   A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
   day. A day given without a year uses its next calendar occurrence, including February 29.
+- **Decisions (#4697, 2026-12-13).** The model classifies a choice and capture only verifies the
+  classification; no word or pattern list decides whether a choice was negated, taken back,
+  hypothetical or one-off, or whose reason it is, because such rules never converged across review
+  rounds (#4684).
+  - _Schema._ A choice is read only from an answer that matches the schema as a whole: the root is
+    exactly the envelope (`{"items": [...]}`, nothing else), it holds at most sixteen items, and
+    every item matches the item schema exactly (non-empty `body` and `evidence`, `type` one of the
+    schema's values, a resolvable `related` number) with its `decision` as `null` or `status`, a
+    non-empty `option`, and `reason` as null or an object of `text`, `by` (`self`, `other`), `mood`
+    (`stated`, `asked`, `supposed`) and `polarity` (`affirmed`, `negated`). Only a Markdown fence
+    around the whole reply is removed before this check; text inside JSON strings is never rewritten.
+    Any other answer (a recovered array, a truncated envelope, an extra root key, one malformed
+    sibling, a `same`, `update` or `contradiction` item that names no fact the model was shown)
+    still feeds ordinary capture, but every
+    choice in it is unstructured. The check is the same whether the gateway enforced the
+    `json_schema` response format (`supportsResponseFormat`) or the model only read the schema in
+    the prompt, because a local model may offer no structured output; the extraction line names the
+    path the request took (`schemaPath`) and counts the decisions and reasons capture proposed;
+    `memory.learn.settled` counts what was stored once policy, novelty and the write settled them. An answer over 64,000 characters is read as none, and only
+    its first sixteen items are checked.
+  - _Verification._ A choice is kept only with `status: "chosen"`, its option quoted from its own
+    evidence and any reason text quoted from the evidence's own admitted sentence. A quote covers
+    whole names (letters, digits and marks of every plane, and `#`, `+`, `_`, so "C" is no quote
+    from "C#") and whole characters (never half of a surrogate pair) after Unicode NFC and
+    whitespace normalisation, case-sensitive; admission works on
+    the person's original span, whatever spacing the model used. An absent reason is `null`: a
+    blank reason, like any invented quote, voids the answer whatever its marks. Only a reason marked
+    `self`, `stated` and `affirmed` is kept; a decision with another reason is kept without one.
+    Failures drop as `decision-unstructured`, `decision-not-chosen` or `decision-unanchored`.
+  - _The whole answer._ Words the model classifies as a choice the person did not make, carries in
+    a malformed choice, types as a decision without a decision object, or marks as a choice in an
+    entry that cannot be read at all, teach nothing under any type: from no other item, in any
+    order, and not from the stated-preference fallback. They are compared by their places in the
+    person's message (every place, after the same normalisation as quotes, whatever its spacing),
+    not by their text, and against the words admission finally keeps, so a quote
+    that admission widens is covered too. Words that do not stand in the message refer to none of
+    it and block nothing. Two choices in one sentence, or one reason quoted for two choices, keep
+    their choices but no reason; a later reason the model marks as not the person's own claims no
+    reason from the others. These are settled before any outcome is emitted. A reason comes only
+    from the decision's own sentence: a new decision whose reason the model quotes from an earlier
+    turn or from another sentence of the same message is unanchored and not learned. Within the
+    sentence, a semicolon closes a clause: the decision's admitted words must stand in exactly one
+    clause and its reason in that same clause, otherwise the decision is kept without a reason. A
+    later reason that names its decision explicitly must likewise share one clause with the option.
+  - _The stored reason._ It is checked once against the Vault's payload contract (bounds, control
+    characters) and the capture content policy; a reason that fails drops the decision with it
+    (`denied-content`), never an independent item. The reason is classified for sensitivity with the
+    words it rests on, so a confidential reason makes the decision need a person's approval. Recall
+    shows a decision with its reason, inside the entry's own token budget.
+  - _A later reason._ It is learned only for a decision Keiko learned in the person's own scope
+    from this conversation, so forgetting the conversation's messages always finds the decision,
+    when the model names that decision by its number with relation `update` or `same` (a restatement
+    with a reason) and `about: "self"`,
+    quotes the option from it and the reason inside words that stand in one sentence of this
+    message, and marks the reason `self`, `stated` and `affirmed` (any other mark drops it as
+    `decision-reason-disowned`). A question (a sentence whose first stop after the words is a
+    question mark, whatever follows it), or evidence the person marked as a quote (quotation marks,
+    code, a `>` line), adds nothing. The person, not the model's number, must tell which decision it
+    explains: the option names no other learned changeable decision, and either the reason's own
+    sentence names it in the clause that holds the reason (a sentence that names the option binds
+    only this way; when that fails, nothing binds), or the whole message is that one sentence of one
+    clause, names no option and no word that sets another learned changeable decision apart from
+    this one (a set difference of the two decisions' words, letter case ignored, not a list), says
+    nothing but the reason to the sentence's end behind at most one leading word (a position, not a
+    list), the answer holds nothing else and
+    the decision is the one Keiko learned last in this conversation, which the prompt marks as such (decisions learned in one turn
+    share their time, so a tie names none). The latest decision is always among the facts the model
+    is shown. Competing reasons (two for one decision, one for two) add nothing
+    (`decision-ambiguous`); a repeat counts once, and only bindings the model marks as the person's
+    own compete. Only a decision without a reason gains one; the same reason only confirms it and a
+    different one leaves it alone (`decision-reason-kept`). The reason is added in place
+    (`reason-added`, basis `details-added`): the decision keeps its record, words, pin, validity,
+    embedding and evidence, its payload gains the reason and the reason's message joins its sources,
+    in an update checked against the revision the learner saw, so a decision another turn changed
+    meanwhile, or whose validity ended by the time of the write, is left alone. A reason that would
+    need a person's review, or that the person forgot or rejected, changes nothing; a new decision
+    whose reason the person forgot or rejected is refused by the same gate. An option that names
+    any other learned decision, shown to the model or not, or a sentence that repeats another
+    learned decision's words, tells nothing. Because the
+    reason's message becomes a source of the decision, forgetting that message forgets the decision
+    too, as for any memory resting on it. A reason given together with a new end date replaces the
+    decision, in its stored words, through the governed validity change by one that carries both.
+    The end date is the one admission derives from the clause that names the option and holds the
+    reason, and only from the part of it between two marks (comma, colon, dash, bracket) that names
+    the option: a date in another clause or part, a sentence that names no option, or the end the
+    decision already has only adds the reason in place. When the
+    person later only gives the decision another end date in the same conversation, the replacement
+    keeps the reason and the messages it rests on, unless the person forgot or rejected that reason;
+    in another conversation it carries neither. Every such replacement keeps the person's pin, and
+    replaces only the live fact the turn saw: one the person archived, forgot or edited while the
+    turn was learned, or whose validity ended meanwhile, stores nothing (`refused`), immediately
+    before the write. The write itself applies the same rule under its own status and revision
+    precondition and never stores a restatement beside a predecessor that is gone, whatever other
+    writer changed or deleted it; a predecessor deleted inside the write window fails that
+    precondition, and the turn settles only that candidate. A restatement too weak to replace its
+    predecessor writes nothing (`unconfirmed-dropped`).
+  - _Request._ The salience call waits for a slow gateway like a coding turn (the coding timeout
+    floors and outage window), and a newer turn's abort ends it. The gateway may still end the call
+    on a provider failure or when its outage budget is spent; the turn then learns nothing. A model that samples
+    deterministically (`supportsSeeding`) is asked at temperature zero with the seed; a model
+    profile without seeding keeps its default temperature, because the seed flag is the only
+    profile fact that says sampling parameters are honoured.
+  - _Model trust._ What the code cannot see stays the model's call: a choice reported as `chosen`
+    although the person negated it, a negated choice reported as another type without a `decision`
+    object, someone else's reason marked as the person's own, or, when the model returns a single
+    item, which clause of one sentence a reason belongs to, or that the sentence also names a choice
+    the model left out, passes only the ordinary admission checks; telling clauses apart would need
+    a word list. The lab corpus measures this. The extraction prompt grew from about 990 to about 1735
+    characters for this classification, and to about 1931 for the subject instruction below; it
+    stays under 2000, and its effect on small models is measured in the lab.
+  - _The subject._ `about` names whose words the item is, not its topic: the prompt gives the
+    person's own choice for a project ("I chose X for project Y") as `self` and what the person
+    heard, read or saw of others as `other`. The code honours only `self` (and `team` under the team
+    check); any other label is refused and never re-read from the person's grammar, so a mislabel is
+    fixed in the extraction contract, not by widening the parser (#4698 lab). The extraction line
+    counts the labels (`subjectSelfCount`, `subjectTeamCount`, `subjectOtherCount`,
+    `subjectUnclearCount`) so a lab sees a mislabel.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
   A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
   for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,
@@ -369,7 +485,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   stated change, and a statement that only adds ("auch", "also") never replaces. A claim of sameness that neither the lexical
   nor the semantic duplicate gate confirms stores nothing. A changed value is never a duplicate.
 - **Supersession** reuses the `supersedes` edge, the `superseded` status and the closed validity of
-  the human correction path, in one transaction with a precondition on the older fact. A superseded
+  the human correction path, in one transaction with a precondition on the older fact.
+  The Memory window binds wording and metadata edits to the accepted revision opened for editing.
+  While that revision is unverified, the whole draft stays hidden. A newer confirmed revision
+  requires an explicit reload before editing. A superseded
   record is history (#4223): the maintenance pass never forgets it, even though its closed window has
   ended, and only the person's own forget, or an operator's opt-in retention policy, deletes it. A
   fact and the earlier values it replaced are one fact to the person: forgetting a live record, by a
@@ -456,11 +575,34 @@ The operator's `KEIKO_MEMORY` setting and the person's persisted **Allow memory*
 recall and learning in private and project scopes (#4214). The operator resolves at startup. An
 absent value permits the person's choice, while an invalid value fails closed. An unreadable
 personal setting fails closed. Chat still requires its own opt-in and remains off by default.
-Coding Workbench also honors its existing per-run project-memory control. Git change description
-and the native Workflow route have no active memory input.
+Coding Workbench has no per-run Memory control in its window: the global Memory switch is the one
+control a person uses (owner decision, 2026-12-14). The server keeps the per-run `projectMemory`
+selection and enforces it: a run's start selection is frozen, a Retry restates it and may not widen
+it, a scheduled wake resumes without memory, and every send boundary admits memory again under the
+global switch. A later private window mode can set that selection without a new server path. Git
+change description and the native Workflow route have no active memory input.
+
+The model gateway refreshes messages and admits the resulting body immediately before a connected
+transport queues each physical request. Direct TLS and proxy tunnels authenticate the configured
+provider first, including providers addressed by IP. A failed handshake queues no protected body.
+A CA fallback or a provider compatibility redispatch applies the same admission on its own
+connection. Caller and spend admission use the refreshed messages selected for that dispatch.
+
+**A running Coding task keeps what it already received (#4698).** Every new memory delivery to a
+Coding run (start context, a recall answer up to its last byte, a seeded continuation) is admitted
+under the current switch and revision. Text a run's native session already received stays in that
+session's history, which the runtime replays into the run's later model requests and which Keiko
+cannot scrub through the runtime's public surfaces. So switching memory off, a Forget or a
+Delete-all takes effect from the next message for every new delivery, while a task that is already
+running keeps what it received until its run ends. The global switch and the Delete-all
+confirmation say so, and a Forget reports when a running task keeps, or may keep, the text
+(`liveCodingSessionKeeps`). A retained session is continued only while every memory it holds still
+holds (`admitSeededCopy`); otherwise the successor starts with fresh context.
 
 Disabling memory suppresses pending learning, cancels an active learning pass and prevents new
-marks. A capture must recheck enablement after embedding before it can write to the vault.
+marks. An invalid operator value or an unreadable personal setting disables memory too, but keeps
+pending learning for when the switch is readable again: a fault or a typo is nobody's decision. A
+capture must recheck enablement after embedding before it can write to the vault.
 Chat rechecks enablement after preparing its prompt. Each provider attempt, including a retry,
 must still be allowed to send any prepared memory, including in grounded synthesis.
 Pending forgets retain the information required for a retry. Viewing, correcting and

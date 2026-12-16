@@ -30,6 +30,7 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { guardedWorkspaceLifecycle } from "../workspace-write-guard.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import {
   expectActivityLogProof,
@@ -37,7 +38,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { runMigrations } from "../store/schema.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
-import { withLocalCheckout } from "./local-checkout.js";
+import { readLocalCheckoutBinding, withLocalCheckout } from "./local-checkout.js";
 import { buildWorkspaceInstanceStoreOverDatabase } from "./store.js";
 import type { WorkspaceLifecycleService } from "./types.js";
 
@@ -66,16 +67,39 @@ function git(...args: readonly string[]): string {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 }
 
+async function withFailingFeatureSwitch(
+  interrupt: (switchBranch: () => void) => never,
+  exercise: () => void,
+): Promise<void> {
+  const { execFileSync: runGit } =
+    await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  const mock = vi.mocked(execFileSync);
+  mock.mockImplementation((...args) => {
+    const [, command] = args;
+    if (Array.isArray(command) && command.includes("switch") && command.at(-1) === "feature") {
+      interrupt(() => {
+        runGit(...args);
+      });
+    }
+    return runGit(...args);
+  });
+  try {
+    exercise();
+  } finally {
+    mock.mockImplementation(runGit);
+  }
+}
+
 function fixture(
   activityLog?: ServerLogSink,
   registeredRoot = root,
   now: () => number = Date.now,
   evidenceStore: EvidenceStore = capturingEvidenceStore(),
+  instances = buildWorkspaceInstanceStoreOverDatabase(db),
+  pointer = buildActiveWorkspacePointerStoreOverDatabase(db),
 ): ReturnType<typeof withLocalCheckout> {
   const uiStore = createInMemoryUiStore();
   uiStore.createProject(registeredRoot, "local-checkout-fixture");
-  const instances = buildWorkspaceInstanceStoreOverDatabase(db);
-  const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
   const managed = {
     list: (): readonly [] => [],
     listAll: (): readonly [] => [],
@@ -160,6 +184,28 @@ describe("local checkout selection", () => {
     expect(git("branch", "--show-current")).toBe("main");
   });
 
+  it("records a body-free diagnostic when checkout admission cannot read the Git binding", () => {
+    const sink = createBufferedServerLogSink();
+    const correlationId = "req-unreadable-local-binding";
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      expect(
+        readLocalCheckoutBinding(join(root, "missing-checkout"), correlationId),
+      ).toBeUndefined();
+    } finally {
+      resetServerLogger();
+    }
+
+    expect(sink.events).toHaveLength(1);
+    expect(sink.events[0]).toMatchObject({
+      op: "task-workspace.lifecycle",
+      correlationId,
+      extra: { operation: "verify-head", failureKind: "REPOSITORY_UNREACHABLE" },
+    });
+    expect(JSON.stringify(sink.events)).not.toContain(root);
+    expect(JSON.stringify(sink.events)).not.toContain("missing-checkout");
+  });
+
   it("binds a checkout registered under another spelling of the same directory (#4404)", () => {
     // The route always passes the native real path; Windows keeps the spelling a person typed or a
     // dialog returned (drive-letter case, 8.3 short names, a mapped drive, a junction). A symbolic
@@ -205,6 +251,23 @@ describe("local checkout selection", () => {
     ).toBe(true);
   });
 
+  it("reports a new binding when the checkout is selected on another branch, not on the same", () => {
+    const service = fixture();
+    let changes = 0;
+    service.onBindingChange(() => {
+      changes += 1;
+    });
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    expect(changes).toBe(1);
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    expect(changes).toBe(1);
+    const switched = service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(switched.instance.taskBranch).toBe("feature");
+    expect(changes).toBe(2);
+    service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(changes).toBe(2);
+  });
+
   it("switches the real checkout and restores a durable active binding", () => {
     const service = fixture();
     const selected = service.selectLocal({ root, branch: "feature", requestedBy: "test" });
@@ -219,7 +282,8 @@ describe("local checkout selection", () => {
   });
 
   it("refuses to switch the checkout while a runtime revert write runs, and switches once it ended", async () => {
-    const service = fixture();
+    const selectLocal = guardedWorkspaceLifecycle(fixture(), () => ({})).selectLocal;
+    if (selectLocal === undefined) throw new Error("Missing guarded Local selection");
     let enter: () => void = () => undefined;
     const entered = new Promise<void>((resolve) => {
       enter = resolve;
@@ -238,7 +302,7 @@ describe("local checkout selection", () => {
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     try {
       expect(() =>
-        service.selectLocal({
+        selectLocal({
           root,
           branch: "feature",
           requestedBy: "test",
@@ -261,7 +325,7 @@ describe("local checkout selection", () => {
     await native;
 
     // Positive control: the same switch succeeds once no runtime write runs.
-    service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    selectLocal({ root, branch: "feature", requestedBy: "test" });
     expect(git("branch", "--show-current")).toBe("feature");
   });
 
@@ -580,6 +644,64 @@ describe("local checkout selection", () => {
     expect(service.getActive()?.instance.workspaceId).toBe(original.instance.workspaceId);
   });
 
+  it.each([
+    [
+      "peer selection deletion",
+      `CREATE TRIGGER refuse_peer_selection_delete
+       BEFORE DELETE ON task_workspace_slot_pointer
+       WHEN OLD.slot = 2
+       BEGIN SELECT RAISE(ABORT, 'fixture peer selection deletion failed'); END`,
+    ],
+    [
+      "transaction commit",
+      `CREATE TABLE deferred_peer_effect (
+         workspace_id TEXT REFERENCES task_workspace_instances(workspace_id)
+         DEFERRABLE INITIALLY DEFERRED
+       );
+       CREATE TRIGGER refuse_peer_selection_commit
+       AFTER DELETE ON task_workspace_slot_pointer
+       WHEN OLD.slot = 2
+       BEGIN INSERT INTO deferred_peer_effect VALUES ('missing-rollback-workspace'); END`,
+    ],
+  ])("rolls back the Local selection when %s fails", (_phase, trigger) => {
+    git("switch", "feature");
+    writeFileSync(join(root, "README.md"), "feature content\n");
+    git("add", "README.md");
+    git("commit", "-qm", "feature content");
+    git("switch", "main");
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const primary = buildActiveWorkspacePointerStoreOverDatabase(db);
+    const selecting = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    const peer = buildActiveWorkspacePointerStoreOverDatabase(db, 2);
+    const service = fixture(
+      undefined,
+      root,
+      Date.now,
+      capturingEvidenceStore(),
+      instances,
+      selecting,
+    );
+    const { pointer } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    const { workspaceId, setAt: atIso } = pointer;
+    primary.set({ workspaceId, atIso, setBy: "primary" });
+    peer.set({ workspaceId, atIso, setBy: "peer" });
+    const pointers = [primary, selecting, peer];
+    const before = pointers.map((current) => current.get());
+    const beforeInstance = instances.getById(workspaceId);
+    const changed = vi.fn();
+    for (const current of pointers) current.onBindingChange(changed);
+    const head = git("rev-parse", "HEAD");
+    db.exec(trigger);
+
+    expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow();
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("fixture\n");
+    expect(instances.getById(workspaceId)).toEqual(beforeInstance);
+    expect(pointers.map((current) => current.get())).toEqual(before);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it("rejects a conflicting branch switch and keeps local changes", () => {
     const service = fixture();
     git("switch", "feature");
@@ -592,6 +714,86 @@ describe("local checkout selection", () => {
     expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow();
     expect(git("branch", "--show-current")).toBe("main");
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe("uncommitted\n");
+  });
+
+  it("restores the checkout if Git reports a failure after switching branches", async () => {
+    git("switch", "feature");
+    writeFileSync(join(root, "README.md"), "feature content\n");
+    git("add", "README.md");
+    git("commit", "-qm", "feature content");
+    const featureHead = git("rev-parse", "HEAD");
+    git("switch", "main");
+    const originalHead = git("rev-parse", "HEAD");
+    const service = fixture();
+    const { pointer } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const original = instances.getById(pointer.workspaceId);
+    const changedHead = vi.fn();
+
+    await withFailingFeatureSwitch(
+      (switchBranch) => {
+        switchBranch();
+        changedHead(git("rev-parse", "HEAD"));
+        throw new Error("fixture switch failed after changing HEAD");
+      },
+      () => {
+        expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow(
+          expect.objectContaining({ code: "BRANCH_CONFLICT" }),
+        );
+      },
+    );
+
+    expect(changedHead).toHaveBeenCalledExactlyOnceWith(featureHead);
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(git("rev-parse", "HEAD")).toBe(originalHead);
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("fixture\n");
+    expect(instances.getById(pointer.workspaceId)).toEqual(original);
+    expect(service.getActive()?.pointer).toEqual(pointer);
+  });
+
+  it("reports checkout drift if a failed switch changes the index before HEAD", async () => {
+    const service = fixture();
+    const { pointer } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    const originalHead = git("rev-parse", "HEAD");
+    const originalChanges = "uncommitted local content\n";
+    writeFileSync(join(root, "README.md"), originalChanges);
+
+    await withFailingFeatureSwitch(
+      () => {
+        writeFileSync(join(root, "partial.txt"), "partially applied change\n");
+        git("add", "partial.txt");
+        throw new Error("fixture switch failed before changing HEAD");
+      },
+      () => {
+        expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow(
+          expect.objectContaining({ code: "POINTER_DRIFT" }),
+        );
+      },
+    );
+
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(git("rev-parse", "HEAD")).toBe(originalHead);
+    expect(git("diff", "--cached", "--name-only")).toBe("partial.txt");
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe(originalChanges);
+    expect(buildActiveWorkspacePointerStoreOverDatabase(db).get()?.workspaceId).toBe(
+      pointer.workspaceId,
+    );
+  });
+
+  it("keeps ignored local files when the selected branch tracks the same path", () => {
+    git("switch", "feature");
+    writeFileSync(join(root, "local.txt"), "tracked content\n");
+    git("add", "local.txt");
+    git("commit", "-qm", "track local path");
+    git("switch", "main");
+    writeFileSync(join(root, ".gitignore"), "local.txt\n");
+    writeFileSync(join(root, "local.txt"), "ignored local content\n");
+    const service = fixture();
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+
+    expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow();
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(readFileSync(join(root, "local.txt"), "utf8")).toBe("ignored local content\n");
   });
 
   it("refuses a partial target tree before switching or replacing the active binding", () => {
@@ -832,6 +1034,24 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     expect(service.admitTaskBranch(instance.workspaceId)).toBe("not-on-base");
   });
 
+  it("re-proves and adopts the run's checkout after the Workbench selection is cleared", () => {
+    const service = fixture();
+    const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    service.clearActive();
+    expect(service.getActive()).toBeUndefined();
+    expect(service.getBoundWorkspace?.(instance.workspaceId)?.binding.activeRoot).toBe(root);
+    git("switch", "-c", "task/x");
+    expect(service.getBoundWorkspace?.(instance.workspaceId)).toBeUndefined();
+    expect(
+      service.adoptTaskBranch({
+        workspaceId: instance.workspaceId,
+        branch: "task/x",
+        baseBranch: "main",
+      }).instance.taskBranch,
+    ).toBe("task/x");
+    expect(service.getActive()).toBeUndefined();
+  });
+
   it("keeps the base branch when the task's branch is selected again", async () => {
     const service = fixture();
     const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
@@ -870,13 +1090,15 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     expect(service.getActive()?.instance.taskBranch).toBe(switched ? undefined : "main");
   });
 
-  // #4170 review: an adoption whose active view cannot be verified afterwards leaves the record on
+  // #4170 review: an adoption whose binding cannot be verified afterwards leaves the record on
   // its base branch, so the rolled-back run can ask for its task branch again.
-  it("restores the instance when the adopted checkout cannot be verified as active", () => {
-    const service = fixture();
+  it("restores the instance when the adopted checkout cannot be re-proven", () => {
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const service = fixture(undefined, root, Date.now, capturingEvidenceStore(), instances);
     const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
     git("switch", "-c", "task/x");
-    service.clearActive();
+    const getById = instances.getById.bind(instances);
+    vi.spyOn(instances, "getById").mockImplementationOnce(getById).mockReturnValueOnce(undefined);
     expect(() =>
       service.adoptTaskBranch({
         workspaceId: instance.workspaceId,
@@ -893,13 +1115,11 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     uiStore.createProject(root, "local-checkout-fixture");
     const instances = buildWorkspaceInstanceStoreOverDatabase(db);
     const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
-    const failure = new Error("active-read-failed");
+    const failure = new Error("bound-read-failed");
     const managed = {
       list: (): readonly [] => [],
       listAll: (): readonly [] => [],
-      getActive: (): never => {
-        throw failure;
-      },
+      getActive: (): undefined => undefined,
       clearActive: (): void => {
         pointer.clear();
       },
@@ -911,7 +1131,12 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     });
     const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
     git("switch", "-c", "task/x");
-    service.clearActive();
+    const getById = instances.getById.bind(instances);
+    vi.spyOn(instances, "getById")
+      .mockImplementationOnce(getById)
+      .mockImplementationOnce(() => {
+        throw failure;
+      });
     expect(() =>
       service.adoptTaskBranch({
         workspaceId: instance.workspaceId,

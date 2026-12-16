@@ -3,6 +3,7 @@
 // Shared presentational helpers for the Quality Intelligence workspace windows (Epic #270).
 // Used by the QI hub (run list) and the per-run result card. Pure, no data fetching.
 
+import { formatMediumDateTime } from "@/lib/format";
 import type { ReactNode } from "react";
 import type {
   QualityIntelligenceReviewState,
@@ -65,12 +66,8 @@ export function formatError(err: unknown): string {
   return translateQi("en", "common.error.unexpected");
 }
 
-export function formatDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  } catch {
-    return iso;
-  }
+export function formatDate(iso: string, locale: string): string {
+  return formatMediumDateTime(iso, locale);
 }
 
 type RunStatus = QualityIntelligenceRunStatus;

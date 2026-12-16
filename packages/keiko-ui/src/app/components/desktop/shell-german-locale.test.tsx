@@ -27,6 +27,8 @@ import type { WorkspaceApi } from "./hooks/useWorkspace.types";
 import type { UseWorkspaceResult } from "./hooks/useWorkspace.types";
 import { cutResult } from "../../../test-utils/workspace-api-fixture";
 
+const NO_LAUNCHED = { open: 0, limit: 5 } as const;
+
 vi.mock("./WorkspaceShader", () => ({
   WorkspaceShader: (): null => null,
 }));
@@ -79,6 +81,9 @@ describe("left rail launch buttons under the German locale", () => {
         onTool={vi.fn()}
         onNewChat={vi.fn()}
         onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -214,6 +219,7 @@ describe("Workspace clipboard status pill under the German locale", () => {
       cutSelectedWindows: vi.fn(() => cutResult({ captured: 0, skipped: 0, overflow: 0 })),
       pasteCopiedWindows: vi.fn(() => ({ pasted: 0, limitReached: false })),
       close: vi.fn(),
+      closeSettled: vi.fn(() => Promise.resolve(true)),
       minimize: vi.fn(),
       restore: vi.fn(),
       maximize: vi.fn(),

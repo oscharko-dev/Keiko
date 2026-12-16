@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useGitHubIssueReaderAuthorization } from "../../hooks/useGitHubIssueReaderAuthorization";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { IssueIntakeState } from "./useCodingWorkbenchIssueIntake";
@@ -21,6 +22,8 @@ export function CodingWorkbenchIssueIntake({
   readonly repositoryPath: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  // Several Workbenches are open at once: the alert id is this Workbench's own (#4681).
+  const alertId = useWorkbenchDomId()(ALERT_ID);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (state.kind === "failed") alert.current?.focus();
@@ -38,7 +41,7 @@ export function CodingWorkbenchIssueIntake({
   return (
     <div className={styles["cmp-issue-feedback"]}>
       <p
-        id={ALERT_ID}
+        id={alertId}
         ref={alert}
         role="alert"
         tabIndex={-1}
@@ -53,7 +56,7 @@ export function CodingWorkbenchIssueIntake({
         {t("codingWorkbench.issue.retry")}
       </button>
       {state.failure === "auth-required" ? (
-        <GitHubIssueAccessGrant repositoryPath={repositoryPath} />
+        <GitHubIssueAccessGrant repositoryPath={repositoryPath} alertId={alertId} />
       ) : null}
     </div>
   );
@@ -74,8 +77,10 @@ function IssueSupportId({
 
 function GitHubIssueAccessGrant({
   repositoryPath,
+  alertId,
 }: {
   readonly repositoryPath: string;
+  readonly alertId: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const path = repositoryPath.trim();
@@ -87,7 +92,7 @@ function GitHubIssueAccessGrant({
         type="button"
         className={workbenchStyles.button}
         disabled={grant.pending}
-        aria-describedby={ALERT_ID}
+        aria-describedby={alertId}
         onClick={() => grant.change(true)}
       >
         {t("codingWorkbench.issue.enableAccess")}

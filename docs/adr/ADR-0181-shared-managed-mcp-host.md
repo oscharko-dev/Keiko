@@ -323,8 +323,11 @@ requests and selecting a Pod alone preserve that absence.
 
 The start resolves the Pod before the one-use start confirmation is consumed: it must be the
 caller's own (server principal) and ready, on a native `keiko-sidecar` run with the managed relay;
-otherwise the start is refused as `invalid-intent` with a closed reason (`pod-not-found`,
-`pod-not-ready`, `unsupported-runtime`, `unavailable`). The Pod, its credential generation and
+otherwise the start is refused with a closed reason (`pod-not-found`, `pod-not-ready`,
+`unsupported-runtime`, `unavailable`). A runtime that cannot serve Pods at all (one rule,
+`runtimeServesPods`, for Jira, GitHub and Knowledge Pods) answers `pod-runtime-unsupported` on the
+wire, and readiness reports it as `podTools: false`, so the Workbench offers no Pod there and says
+why (#4698 review); the other reasons answer as the Pod's own unavailability. The Pod, its credential generation and
 its verification revision join the confirmation claim, so the binding cannot be swapped, and they
 are the `credentialGeneration` of the run's synthetic server definition (`jira`, a placeholder
 remote URL naming the Pod), which therefore also enters the native mutation journal's
@@ -687,6 +690,14 @@ in the import enter the same encrypted custody. Import does not start a process,
 to the provider, connect a browser account or grant a tool permission. The registry size check uses
 the private writer's exact serialization and the registry reader's bound before staging secrets.
 
+The Windows mapped Coding profile admits configured MCP servers only when the person explicitly
+selects them for the run and the approved Windows gateway helper can serve their managed relay.
+A Settings connection must first save tool names and their risk classifications. The run freezes
+those definitions and starts only after every selected connection initialized and the authenticated
+readiness request offered a declared tool from every selected server. Unselected servers contribute
+no tools. A missing or failed selection refuses Start. Tools and writes use the existing managed
+relay, run-scoped permission policy and mutation journal.
+
 A native managed MCP write requires the owning run's recovery callback before dispatch. A lost,
 malformed or error result after invoking the write, including observed cancellation, synchronously
 revokes all MCP relay capabilities for that run and asks the existing authority lifecycle to revoke
@@ -874,12 +885,20 @@ points; they refine D5 and the section above, they do not widen any authority.
   boundaries; the listing line carries `omittedToolCount` and `truncatedDescriptionCount`. Automatic
   discovery keeps the whole catalog and the 64-tool cap.
 - **Closed failure reasons and budgets.** A request deadline is `deadline-exceeded`, a caller abort
-  `aborted`, a lost transport `closed`. A call has its own 30 s idle budget (progress notifications
-  extend it) up to a 300 s hard cap; the declaration check has a separate 15 s deadline and its queue
-  wait ends with the call's abort. A failed connect records `connectCause`
+  `aborted`, a lost transport `closed`. A call has its own 15 min idle budget (progress notifications
+  extend it) up to a 30 min hard cap (a call that may ask the person to confirm a write gets one hour
+  more for that answer), a connect and its first tool listing wait up to 120 s and a later listing
+  up to 60 s, so a slow but healthy server is waited for (owner decision 2026-12-12); a connection
+  closed because its declarations drifted lets its running calls finish for up to 5 min, while
+  every other close aborts them at once; a Chat turn admits the servers that connected within 30 s
+  and a slower one joins a later turn; the declaration check before a call shares the 60 s listing
+  deadline, its wait behind other calls' checks on the same connection ends with the call's abort
+  or after 5 min (`deadline-exceeded`, no effect), and the Chat catalog's own deadline adds both
+  phases to the call cap, so queueing never shortens a call's execution. A failed connect records `connectCause`
   (`timeout`, `spawn`, `aborted`, `closed`, `protocol`, `unknown`).
 - **Server composition.** Three consecutive timeouts without a success recycle a connected but hung
-  server. Consecutive failures back off 5 s doubling to 60 s (the first reconnect is immediate); a
+  server. Only a deadline the server let pass counts; a call that expired in Keiko's own
+  declaration queue never asked the server (`isLocalDeadlineError`) and recycles nothing. Consecutive failures back off 5 s doubling to 60 s (the first reconnect is immediate); a
   call during backoff fails at once with the closed `backoff` code, recorded as
   `coding-runtime.mcp-relay` `reconnect-backoff` / `server-hung-recycled`. A revoked relay binding
   answers `binding-revoked` with a fixed message when the caller proves the old capability. The

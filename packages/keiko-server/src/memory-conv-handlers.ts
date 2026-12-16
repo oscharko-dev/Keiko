@@ -24,7 +24,6 @@ import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import {
   retrieveMemoryContext,
-  type MemoryQueryPort,
   type MemoryRetrievalRequest,
 } from "@oscharko-dev/keiko-memory-retrieval";
 import {
@@ -38,19 +37,18 @@ import type {
   ConversationMemoryCaptureOutcomeWire,
 } from "@oscharko-dev/keiko-contracts";
 import { MEMORY_TYPES } from "@oscharko-dev/keiko-contracts/runtime/memory";
-import { MEMORY_STATUSES, isMemoryStatusRecallable } from "@oscharko-dev/keiko-contracts/memory";
 import type {
   MemoryAuditEvent,
   MemoryId,
   MemoryProposalId,
   MemoryRecord,
   MemoryScope,
-  MemoryStatus,
   MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
 import { memoryOffRefusal } from "./memory-enablement.js";
+import { vaultAsQueryPort } from "./memory-query-port.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
 import { createMemoryTargetResolver } from "./memory-target-resolver.js";
@@ -75,12 +73,14 @@ import {
   resolvePersistedMemoryAutonomyMode,
 } from "./memory-capture-policy.js";
 import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
+import { publicMemoryContextBlock } from "./memory-public-projection.js";
 import {
   buildConversationRetrievalSignals,
   conversationFusionMode,
   retrieveMemoryWithZeroBudget,
   semanticRetrievalGateForText,
   type ConversationRetrievalSignals,
+  retrievalRequestSignals,
 } from "./memory-retrieval-signals.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -134,35 +134,7 @@ function parseTypes(raw: unknown): readonly MemoryType[] | null {
   return out;
 }
 
-// Only statuses recall can ever supply are read, so archived, proposed, rejected and other retired
-// rows never take a place in the bounded read window ahead of a live record (#4223, lab
-// scale-archiviert-de and scale-vorschlaege-en). History joins only when a caller asks for it.
-const RECALL_HISTORY_STATUSES: readonly MemoryStatus[] =
-  MEMORY_STATUSES.filter(isMemoryStatusRecallable);
-const RECALL_LIST_STATUSES: readonly MemoryStatus[] = RECALL_HISTORY_STATUSES.filter(
-  (status) => status !== "superseded",
-);
-export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
-  // Retrieval must see accepted rows whose validity ended so it can omit them with a concrete
-  // suppression reason instead of having storage silently drop them. Rows whose status alone keeps
-  // them out of recall are not read at all, so they cannot fill the bounded window and are not
-  // reported as omitted either.
-  return {
-    listByScope: (scope, options): readonly MemoryRecord[] => {
-      const limit = options?.maxResults;
-      return vault.listMemoriesByScope(scope, {
-        includeExpired: true,
-        status:
-          options?.includeSuperseded === true ? RECALL_HISTORY_STATUSES : RECALL_LIST_STATUSES,
-        ...(limit === undefined ? {} : { limit }),
-      });
-    },
-    getMemory: (memoryId) => vault.getMemory(memoryId),
-    listOutgoingEdges: (memoryId) => vault.listOutgoingEdges(memoryId),
-    listIncomingEdges: (memoryId) => vault.listIncomingEdges(memoryId),
-    listEdgesForMemories: (memoryIds) => vault.listEdgesForMemories(memoryIds),
-  };
-}
+export { vaultAsQueryPort };
 
 interface ContextInput {
   readonly projectPath: string;
@@ -266,12 +238,7 @@ function buildRetrievalRequest(
   // Embedding-cosine (#204, O-F4), reinforcement (O-P1), and MMR-diversity (O-F3) signals, same as
   // the chat path. Passed only when present so a vault with no embeddings / no access history ranks
   // byte-identically.
-  if (signals.semanticById !== undefined) req.semanticById = signals.semanticById;
-  if (signals.semanticMinScore !== undefined) req.semanticMinScore = signals.semanticMinScore;
-  if (signals.strengthById.size > 0) req.strengthById = signals.strengthById;
-  if (signals.embeddingById.size > 0) req.embeddingById = signals.embeddingById;
-  if (signals.mmrLambda !== undefined) req.mmrLambda = signals.mmrLambda;
-  return req;
+  return { ...req, ...retrievalRequestSignals(signals) };
 }
 
 // Builds the embedding + reinforcement signals and runs scoped retrieval — the same ranking pipeline
@@ -353,7 +320,7 @@ export async function handleMemoryRetrieveContext(
   return {
     status: 200,
     body: deps.redactor({
-      contextBlock: result.contextBlock,
+      contextBlock: publicMemoryContextBlock(result.contextBlock),
       included: result.included,
       omitted: result.omitted,
       budget: result.budget,

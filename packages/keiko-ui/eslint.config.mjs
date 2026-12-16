@@ -94,6 +94,31 @@ const config = [
       "@typescript-eslint/explicit-function-return-type": "error",
     },
   },
+  // #4698: every displayed date, time and number follows the language the person chose in Keiko,
+  // never the browser's. A locale-sensitive call must name its locale (`useLocale()` or a
+  // `@/lib/format` helper that takes it): no argument, `undefined` or `[]` falls back to the
+  // browser and is refused.
+  {
+    files: ["**/*.ts", "**/*.tsx"],
+    ignores: ["**/*.test.ts", "**/*.test.tsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.length=0]",
+          "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='Identifier'][arguments.0.name='undefined']",
+          "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='ArrayExpression']",
+          "NewExpression[callee.object.name='Intl'][arguments.length=0]",
+          "NewExpression[callee.object.name='Intl'][arguments.0.type='Identifier'][arguments.0.name='undefined']",
+          "NewExpression[callee.object.name='Intl'][arguments.0.type='ArrayExpression']",
+        ].map((selector) => ({
+          selector,
+          message:
+            "Name the UI locale (useLocale() or a @/lib/format helper): a missing locale formats in the browser's language, not the one chosen in Keiko.",
+        })),
+      ],
+    },
+  },
   // Mirrors eslint.config.js: a describe() block legitimately groups many it() cases, so test files
   // are exempt from max-lines-per-function only — complexity and return types still apply.
   {

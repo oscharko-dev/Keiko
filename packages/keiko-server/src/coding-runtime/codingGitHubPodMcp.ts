@@ -31,7 +31,11 @@ import { gitHubTemplateOptions, recordGitHubReviewFacts } from "../github/review
 import type { GitHubConnectionRuntime } from "../github/wiring.js";
 import { recordMcpRelay } from "../mcp/mcpCredentialRelay.js";
 import type { UiStore } from "../store/types.js";
-import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
+import {
+  keepBasePrewarm,
+  type CodingJiraConnections,
+  type CodingJiraRunAuthority,
+} from "./codingJiraPodMcp.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
   createCodingGitHubReviews,
@@ -288,7 +292,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
     // Once the relay observes a run's generation, a later close cannot re-open that generation.
     let entry: Entry | undefined;
     const runEntry = (): Entry => (entry ??= this.#entry(binding, authority));
-    return {
+    return keepBasePrewarm(base, CODING_GITHUB_SERVER_NAME, {
       generation: (server, correlationId): AbortSignal => {
         if (server.name !== CODING_GITHUB_SERVER_NAME)
           return base?.generation(server, correlationId) ?? AbortSignal.abort();
@@ -305,7 +309,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
         if (base === undefined) return Promise.reject(denied());
         return base.serve(name, request, context);
       },
-    };
+    });
   }
 
   reviewAdmission(

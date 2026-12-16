@@ -54,7 +54,7 @@ const PROMPT_ADMISSION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["disabled", "available", "unavailable", "invalid"],
+      values: ["disabled", "withheld", "available", "unavailable", "invalid"],
     },
     tokenizer: {
       type: "string",

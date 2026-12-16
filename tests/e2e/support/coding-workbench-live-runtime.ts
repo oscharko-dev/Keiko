@@ -25,6 +25,15 @@ export interface LiveRuntimeFixtureOptions {
   readonly executionLocations?: readonly CodingWorkbenchExecutionLocation[] | undefined;
   /** A start the server refuses with this wire code and HTTP 409, before any run exists (#4068). */
   readonly startRefusalCode?: string | undefined;
+  /** A recovery Retry the server refuses with this wire code and HTTP 409, before any run (#4698). */
+  readonly retryRefusalCode?: string | undefined;
+  /** How many selected MCP servers the run's stream reports still starting, after its events. */
+  readonly startingMcpServerCount?: number | undefined;
+  /**
+   * Whether readiness says the runtime serves Pods (#4698 review). Absent, it does not: the fixture
+   * runtime is a mapped profile, which carries no Pod tools.
+   */
+  readonly podTools?: boolean | undefined;
 }
 
 export interface LiveRuntimeFixture {
@@ -52,10 +61,11 @@ export async function installLiveCodingWorkbenchRuntime(
       const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
       const heading = page.getByRole("heading", { name: "Coding Workbench", exact: true });
       // Exact names avoid the window controls; retry only while a pre-hydration click is ignored.
+      // The launcher opens one more Workbench per click, so it is clicked only while none is open.
       await expect(launcher).toBeVisible();
       await expect(async () => {
-        if ((await launcher.getAttribute("aria-pressed")) !== "true") await launcher.click();
-        await expect(launcher).toHaveAttribute("aria-pressed", "true", { timeout: 2_000 });
+        if ((await heading.count()) === 0) await launcher.click();
+        await expect(heading).toBeVisible({ timeout: 2_000 });
       }).toPass({ timeout: 15_000 });
       await expect(heading).toBeVisible({ timeout: 15_000 });
     },

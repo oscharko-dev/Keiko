@@ -116,6 +116,29 @@ describe("CodingWorkbenchRunStatus", () => {
     vi.useRealTimers();
   });
 
+  it("announces why Start is waiting and removes the reason when startup resumes", () => {
+    const queued = runState(snapshot("starting", { startupMemoryWait: "memory-pressure" }), []);
+    const mutation = {
+      status: "pending",
+      kind: "start",
+      requestId: "start-1",
+      error: null,
+    } as const;
+    const view = render(
+      <CodingWorkbenchRunStatus
+        state={{ ...queued, mutation }}
+        researchGrant={null}
+        phase={null}
+        starting
+      />,
+    );
+    const announcement = screen.getByTestId("coding-runtime-announcement");
+    expect(announcement).toHaveTextContent("Waiting for more free memory");
+
+    view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
+    expect(announcement).not.toHaveTextContent("Waiting for more free memory");
+  });
+
   it("records human readiness disclosure activation without publishing its facts", () => {
     const writer = vi.fn<ClientDiagnosticWriter>();
     setClientDiagnosticWriter(writer);
@@ -721,6 +744,39 @@ describe("CodingWorkbenchRunStatus unchanged failing check", () => {
     );
     expect(screen.queryByTestId("coding-runtime-verification-gap-detail")).not.toBeInTheDocument();
   });
+});
+
+it.each([
+  ["en", 1, "Waiting for 1 MCP server to start"],
+  ["en", 2, "Waiting for 2 MCP servers to start"],
+  ["de", 1, "Wartet auf den Start von 1 MCP-Server"],
+  ["de", 2, "Wartet auf den Start von 2 MCP-Servern"],
+] as const)("says it waits for MCP servers to start in %s (%i)", async (locale, count, text) => {
+  await loadLocaleMessages(locale);
+  window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+  const fact: CodingWorkbenchRuntimeSseEvent = {
+    schemaVersion: "1",
+    cursor: "run-1:2",
+    sequence: 2,
+    occurredAt: NOW,
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-mcp-starting-changed",
+    startingMcpServerCount: count,
+  };
+  render(
+    <I18nProvider>
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot("running"), [...RUNNING.events, fact])}
+        researchGrant={null}
+        phase="mcp"
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent(text);
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
 it.each([

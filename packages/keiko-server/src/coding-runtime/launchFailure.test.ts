@@ -6,14 +6,28 @@ import { describe, expect, it } from "vitest";
 import {
   CodingRuntimeAgentUnsupportedError,
   CodingRuntimeInputsUnsupportedError,
+  CodingRuntimeGitHubPodRefusedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeLaunchResolutionError,
   classifyLaunchRejection,
+  classifyManagerStartFailure,
   launchModelRefusalReason,
   launchRejectionDiagnosticReason,
   refusedLaunch,
+  CodingRuntimeKnowledgePodRefusedError,
+  CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
+  CodingRuntimeRetryBindingChangedError,
 } from "./launchFailure.js";
+
+it.each([
+  "native-memory-bound",
+  "native-process-bound",
+  "native-resource-monitor-unavailable",
+] as const)("keeps the supervisor's startup resource cause %s", (reason) => {
+  expect(classifyManagerStartFailure(reason)).toBe(reason);
+});
 
 // #3603: a start refused because the chosen model's window cannot hold a coding run's prompt, or
 // because the verification that could prove a larger window is still running, names that reason
@@ -70,13 +84,62 @@ describe("classifyLaunchRejection", () => {
     expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
   });
 
-  it("answers a refused Jira Pod as an invalid intent with its closed reason and no identity", () => {
-    const rejection = new CodingRuntimeJiraPodRefusedError("pod-not-ready");
-    expect(rejection.name).toBe("CodingRuntimeJiraPodRefusedError");
-    expect(rejection.message).toBe("jira-pod:pod-not-ready");
-    expect(classifyLaunchRejection(rejection)).toBe("invalid-intent");
-    expect(launchRejectionDiagnosticReason(rejection)).toBe("jira-pod:pod-not-ready");
-    expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
+  // #4698: a Workbench keeps a chosen Pod chosen while its list cannot say otherwise, so the
+  // refusal names the Pod; only a runtime that cannot offer Pod tools stays a refused intent.
+  it.each(["unavailable", "pod-not-found", "pod-not-ready", "pod-changed"] as const)(
+    "names a refused Jira Pod (%s) as the start's own cause, with no identity",
+    (reason) => {
+      const rejection = new CodingRuntimeJiraPodRefusedError(reason);
+      expect(rejection.name).toBe("CodingRuntimeJiraPodRefusedError");
+      expect(rejection.message).toBe(`jira-pod:${reason}`);
+      expect(classifyLaunchRejection(rejection)).toBe("jira-pod-unavailable");
+      expect(launchRejectionDiagnosticReason(rejection)).toBe(`jira-pod:${reason}`);
+      expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "jira-pod-unavailable" });
+    },
+  );
+
+  // #4698 review: an unsupported runtime was a generic refused intent; it now names its own closed
+  // reason, never a contract error and never the Pod's availability.
+  it("names a refused GitHub Pod, and an unsupported runtime by its own closed reason", () => {
+    const github = new CodingRuntimeGitHubPodRefusedError("unavailable");
+    expect(refusedLaunch(github)).toEqual({ ok: false, failureCode: "github-pod-unavailable" });
+    expect(launchRejectionDiagnosticReason(github)).toBe("github-pod:unavailable");
+    for (const rejection of [
+      new CodingRuntimeJiraPodRefusedError("unsupported-runtime"),
+      new CodingRuntimeGitHubPodRefusedError("unsupported-runtime"),
+    ]) {
+      expect(refusedLaunch(rejection)).not.toEqual({ ok: false, failureCode: "invalid-intent" });
+      expect(refusedLaunch(rejection)).toEqual({
+        ok: false,
+        failureCode: "pod-runtime-unsupported",
+      });
+    }
+  });
+
+  it("names a selected Knowledge Pod or a taken managed server name as the start's own cause", () => {
+    const unavailable = new CodingRuntimeKnowledgePodRefusedError("unavailable");
+    expect(refusedLaunch(unavailable)).toEqual({
+      ok: false,
+      failureCode: "knowledge-pod-unavailable",
+    });
+    expect(launchRejectionDiagnosticReason(unavailable)).toBe("knowledge-pod:unavailable");
+    // #4698 review: a runtime that cannot serve Pods names one closed reason for every Pod kind.
+    for (const refused of [
+      new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime"),
+      new CodingRuntimeJiraPodRefusedError("unsupported-runtime"),
+      new CodingRuntimeGitHubPodRefusedError("unsupported-runtime"),
+    ]) {
+      expect(refusedLaunch(refused)).toEqual({ ok: false, failureCode: "pod-runtime-unsupported" });
+    }
+    const reserved = new CodingRuntimeMcpServerNameReservedError();
+    expect(refusedLaunch(reserved)).toEqual({ ok: false, failureCode: "mcp-server-name-reserved" });
+    expect(launchRejectionDiagnosticReason(reserved)).toBe("mcp-server-name-reserved");
+    const gone = new CodingRuntimeMcpServerUnavailableError();
+    expect(refusedLaunch(gone)).toEqual({ ok: false, failureCode: "mcp-server-unavailable" });
+    expect(launchRejectionDiagnosticReason(gone)).toBe("mcp-server-unavailable");
+    const changed = new CodingRuntimeRetryBindingChangedError();
+    expect(refusedLaunch(changed)).toEqual({ ok: false, failureCode: "retry-binding-changed" });
+    expect(launchRejectionDiagnosticReason(changed)).toBe("retry-binding-changed");
   });
 
   it("maps an adapter profile mismatch to the source-drift code the contract already defines", () => {

@@ -47,13 +47,44 @@ export interface CodingRuntimeRunOperation {
   readonly expectedRevision: number;
 }
 
+/**
+ * A context composed at the native send boundary, with the receipt its adapter commits once the
+ * runtime accepted the prompt that carried it (#4698 review): building the text is not delivering
+ * it, and a deferred first turn builds it only after the dispatch was accepted.
+ */
+export interface CodingRuntimePresentedContext {
+  readonly resolve: () => string | undefined;
+  readonly presented: () => void;
+  /**
+   * The prompt built from `context` last may have been accepted, but no acknowledgement says so:
+   * its receipt stays possible, never certain and never dropped (#4698 review).
+   */
+  readonly uncertain?: (() => void) | undefined;
+}
+
 /** Composed at the native send boundary when the context depends on a live setting. */
-export type CodingRuntimeInitialContext = string | (() => string | undefined);
+export type CodingRuntimeInitialContext =
+  string | (() => string | undefined) | CodingRuntimePresentedContext;
 
 export function resolveCodingRuntimeInitialContext(
   context: CodingRuntimeInitialContext | undefined,
 ): string | undefined {
-  return typeof context === "function" ? context() : context;
+  if (typeof context === "function") return context();
+  return typeof context === "object" ? context.resolve() : context;
+}
+
+/** The runtime may hold the prompt built from `context` last; no acknowledgement says it does. */
+export function uncertainCodingRuntimeInitialContext(
+  context: CodingRuntimeInitialContext | undefined,
+): void {
+  if (typeof context === "object") context.uncertain?.();
+}
+
+/** The runtime accepted the prompt built from `context` last: its receipt, if any, commits. */
+export function presentCodingRuntimeInitialContext(
+  context: CodingRuntimeInitialContext | undefined,
+): void {
+  if (typeof context === "object") context.presented();
 }
 
 export interface CodingRuntimeTaskDispatchRequest extends CodingRuntimeRunOperation {
@@ -67,6 +98,12 @@ export interface CodingRuntimeTaskDispatchRequest extends CodingRuntimeRunOperat
    * `build` for a run that never named one), exactly as before.
    */
   readonly agent?: CodingWorkbenchAgent | undefined;
+  /**
+   * Set only on a replacement of a paused task (#4698 review): called once the predecessor's turn
+   * is terminal and before the successor is submitted, so every call that entered the run's pause
+   * gate until then is the predecessor's and is ended there.
+   */
+  readonly predecessorSettled?: (() => void) | undefined;
   /**
    * Set only on a delivery (`CodingRuntimeTaskDispatcher.deliver`): the message joins the turn in
    * flight as `steer` or `queue` and starts none, so a dispatch or replacement never carries it.
@@ -155,9 +192,14 @@ export interface CodingRuntimeTaskDispatcher {
    */
   readonly revert?:
     ((request: CodingRuntimeRevertRequest) => Promise<CodingRuntimeRevertResult>) | undefined;
-  /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
+  /**
+   * The counts the Workbench shows beside the undo control; absent when no undo is available.
+   * `ended` says whether the run is ending or gone: a read that fails then was overtaken by that end
+   * and is no failure.
+   */
   readonly revertState?:
-    ((runId: string) => Promise<CodingRuntimeRevertState | undefined>) | undefined;
+    | ((runId: string, ended?: () => boolean) => Promise<CodingRuntimeRevertState | undefined>)
+    | undefined;
   /**
    * Commits an undo left staged in a held run when its post-completion undo window closes (#3904
    * AC3); `none` when nothing is staged. Never rejects.
@@ -243,6 +285,7 @@ function runtimeInteractionPorts(
 // supplied?" — is a single loop over the closed key list instead of N branches.
 const OPTIONAL_RUNTIME_CAPABILITY_KEYS = [
   "safeActivityProjection",
+  "scopeSafeActivityProjection",
   "researchGrants",
   "approvedSkills",
   "pendingResearchApprovals",

@@ -18,6 +18,7 @@ import {
   FIXED_NOW_MS,
   loadFixture,
   makeRecord,
+  readScopeOncePerWindow,
   sameScope,
   spyPortFromRecords,
   userScope,
@@ -40,13 +41,15 @@ function runCrossScopeIsolation(): { passed: boolean; evidence: string } {
   const includedIds = result.included.map((m) => String(m.memoryId));
   const positivePass =
     includedIds.includes("alice-favourite-editor") && !includedIds.includes("bob-favourite-editor");
-  // Spy assertion: every call was for user-alice; never user-bob.
-  const onlyAlice = port.calledScopes.every((s) => sameScope(s, userScope("user-alice")));
+  // Spy assertion: user-alice was read once per retrieval window (valid, expired); never user-bob.
+  const onlyAliceOncePerWindow = readScopeOncePerWindow(port, userScope("user-alice"));
   const noBobCall = !port.calledScopes.some((s) => sameScope(s, userScope("user-bob")));
-  const controlPass = onlyAlice && noBobCall && port.calledScopes.length === 1;
+  const controlPass = onlyAliceOncePerWindow && noBobCall;
   return {
     passed: positivePass && controlPass,
-    evidence: `included=[${includedIds.join(",")}] calledScopes=${String(port.calledScopes.length)}`,
+    evidence: `included=[${includedIds.join(",")}] calledScopes=${String(
+      port.calledScopes.length,
+    )} windows=[${port.calledWindows.join(",")}]`,
   };
 }
 
