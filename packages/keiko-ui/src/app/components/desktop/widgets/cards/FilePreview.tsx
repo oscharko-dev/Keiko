@@ -514,6 +514,38 @@ function PreviewSourceRow({
   );
 }
 
+function PreviewReadingRegion({
+  className,
+  label,
+  children,
+  sectionRef,
+  selectable = false,
+  style,
+}: {
+  readonly className: string;
+  readonly label: string;
+  readonly children: ReactNode;
+  readonly sectionRef?: RefObject<HTMLElement | null>;
+  readonly selectable?: boolean;
+  readonly style?: CSSProperties;
+}): ReactNode {
+  return (
+    <section
+      ref={sectionRef}
+      className={className}
+      // Issue #2710: selectable source preserves the native text copy interaction.
+      data-text-selectable={selectable ? "true" : undefined}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG 2.1.1 focusable scroll region
+      tabIndex={0}
+      aria-label={label}
+      data-viewer-scroll=""
+      style={style}
+    >
+      {children}
+    </section>
+  );
+}
+
 function TextFilePreview(props: TextFilePreviewProps): ReactNode {
   const navigation = usePreviewLineNavigation(props);
   usePreviewSourceReveal(props, navigation.sectionRef);
@@ -522,16 +554,11 @@ function TextFilePreview(props: TextFilePreviewProps): ReactNode {
       <TextPreviewBanners {...props} />
       <PreviewRevealNotice {...props} />
       {navigation.announcement}
-      <section
-        ref={navigation.sectionRef}
+      <PreviewReadingRegion
+        sectionRef={navigation.sectionRef}
         className={`fpv-code mono ${selectableTextStyles["cmp-selectable-text"]}`}
-        // Issue #2710 — the preview text must be selectable (and its copy must
-        // stay native); data-text-selectable is the guard contract for both.
-        data-text-selectable="true"
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG 2.1.1 focusable scroll region
-        tabIndex={0}
-        aria-label={props.t("filePreview.previewRegionLabel", { name: props.preview.name })}
-        data-viewer-scroll=""
+        selectable
+        label={props.t("filePreview.previewRegionLabel", { name: props.preview.name })}
         style={
           {
             "--fpv-gutter-w": `max(44px, calc(${String(String(props.lines.length).length)}ch + 16px))`,
@@ -560,7 +587,7 @@ function TextFilePreview(props: TextFilePreviewProps): ReactNode {
             })}
           </button>
         ) : null}
-      </section>
+      </PreviewReadingRegion>
     </>
   );
 }
@@ -574,7 +601,10 @@ function ImageFilePreview({
 }): ReactNode {
   const locale = useLocale();
   return (
-    <div className="fpv-image-pane">
+    <PreviewReadingRegion
+      className="fpv-image-pane"
+      label={t("filePreview.previewRegionLabel", { name: preview.name })}
+    >
       <div className="fpv-image-card">
         {/* eslint-disable-next-line @next/next/no-img-element -- local BFF streams a size-capped image preview */}
         <img className="fpv-image" src={preview.url} alt={preview.name} />
@@ -590,7 +620,7 @@ function ImageFilePreview({
           value={formatMediumDateTime(preview.modifiedAt, locale)}
         />
       </div>
-    </div>
+    </PreviewReadingRegion>
   );
 }
 
@@ -603,7 +633,10 @@ function BinaryFilePreview({
 }): ReactNode {
   const locale = useLocale();
   return (
-    <div className="fpv-meta-pane">
+    <PreviewReadingRegion
+      className="fpv-meta-pane"
+      label={t("filePreview.previewRegionLabel", { name: preview.name })}
+    >
       <div className="fpv-meta-card">
         <FileIcon name={preview.name} />
         <h3>{preview.name}</h3>
@@ -624,7 +657,7 @@ function BinaryFilePreview({
           />
         </div>
       </div>
-    </div>
+    </PreviewReadingRegion>
   );
 }
 
