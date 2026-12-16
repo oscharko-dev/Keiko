@@ -2068,6 +2068,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       source: "coding-runtime-manager.exit",
       errorClass: "RuntimeUnexpectedExit",
       message: "runtime-start-failed",
+      runtimeStartupPhase: "awaiting-sidecar-readiness",
       ...startup.finish(),
     });
   }

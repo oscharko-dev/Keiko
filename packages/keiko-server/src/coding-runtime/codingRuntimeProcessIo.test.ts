@@ -86,16 +86,20 @@ describe("coding runtime process I/O", () => {
   });
 
   it.each([
-    ["SQLiteError: unable to open database file", "database-open-failed"],
-    ["Error: listen EADDRINUSE: address already in use", "listener-unavailable"],
-    ["Error: EACCES: permission denied, open", "filesystem-access-denied"],
-    ["Error: ENOENT: no such file or directory, stat", "filesystem-path-missing"],
-    ["Error: Cannot find module", "module-load-failed"],
-  ])("returns a closed label for the fatal line %s", (line, expected) => {
+    ["SQLiteError: unable to open database file", "database-open-failed", undefined],
+    ["Error: listen EADDRINUSE: address already in use", "listener-unavailable", undefined],
+    ["Error: EACCES: permission denied, open", "filesystem-access-denied", "EACCES"],
+    ["Error: EPERM: operation not permitted, open", "filesystem-access-denied", "EPERM"],
+    ["Error: ENOENT: no such file or directory, stat", "filesystem-path-missing", "ENOENT"],
+    ["Error: Cannot find module", "module-load-failed", undefined],
+  ])("returns closed facts for the fatal line %s", (line, failure, errno) => {
     const startup = createCodingRuntimeStartupStderr();
     startup.push(Buffer.from(line.slice(0, 3)));
     startup.push(Buffer.from(line.slice(3) + " 'synthetic-private-path'"));
-    expect(startup.finish()).toEqual({ runtimeStartupFailure: expected });
+    expect(startup.finish()).toEqual({
+      runtimeStartupFailure: failure,
+      runtimeStartupErrno: errno,
+    });
   });
 
   it.each([
@@ -110,6 +114,7 @@ describe("coding runtime process I/O", () => {
     const facts = startup.finish();
     expect(facts).toEqual({
       runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupErrno: "EACCES",
       runtimeStartupFsOperation: "realpath",
       runtimeStartupPathRole: "run-state",
     });
@@ -139,6 +144,7 @@ describe("coding runtime process I/O", () => {
       startup.push(`EPERM: operation not permitted, realpath '${path}'\n`);
       expect(startup.finish()).toEqual({
         runtimeStartupFailure: "filesystem-access-denied",
+        runtimeStartupErrno: "EPERM",
         runtimeStartupFsOperation: "realpath",
         runtimeStartupPathDisposition: disposition,
       });
@@ -152,6 +158,7 @@ describe("coding runtime process I/O", () => {
     startup.push("EACCES: permission denied, realpath\n");
     expect(startup.finish()).toEqual({
       runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupErrno: "EACCES",
       runtimeStartupFsOperation: "realpath",
       runtimeStartupPathDisposition: "omitted",
     });
@@ -166,6 +173,7 @@ describe("coding runtime process I/O", () => {
     );
     expect(startup.finish()).toEqual({
       runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupErrno: "EACCES",
       runtimeStartupFsOperation: "rename",
       runtimeStartupPathDisposition: "conflicting",
     });
@@ -182,6 +190,7 @@ describe("coding runtime process I/O", () => {
     startup.push(String.raw`EACCES: permission denied, realpath 'C:\synthetic\run\tmp\two'`);
     expect(startup.finish()).toEqual({
       runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupErrno: "EACCES",
       runtimeStartupFsOperation: "realpath",
       runtimeStartupPathDisposition: "conflicting",
     });
@@ -194,7 +203,22 @@ describe("coding runtime process I/O", () => {
     });
     startup.push(String.raw`EACCES: permission denied, mkdir 'C:\synthetic\run\state\one'` + "\n");
     startup.push(String.raw`EACCES: permission denied, open 'C:\synthetic\run\tmp\two'`);
-    expect(startup.finish()).toEqual({ runtimeStartupFailure: "filesystem-access-denied" });
+    expect(startup.finish()).toEqual({
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupErrno: "EACCES",
+    });
+  });
+
+  it("withholds a disagreeing errno without discarding the shared syscall and path role", () => {
+    const startup = createCodingRuntimeStartupStderr({ "run-state": "C:\\synthetic" });
+    startup.push("EACCES: permission denied, open 'C:\\synthetic\\one'\n");
+    startup.push("EPERM: operation not permitted, open 'C:\\synthetic\\two'\n");
+    startup.push("EACCES: permission denied, open 'C:\\synthetic\\three'\n");
+    expect(startup.finish()).toEqual({
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupFsOperation: "open",
+      runtimeStartupPathRole: "run-state",
+    });
   });
 
   it("keeps incomplete, empty, ambiguous and unrelated output distinct", () => {

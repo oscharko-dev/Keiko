@@ -681,8 +681,16 @@ function npmRuntimeStartupFields(line, schema, runRelated) {
   )
     return {};
   const failure = npmDiagnosticField(line, schema, "runtimeStartupFailure");
-  if (line.runtimeStartupFailure !== "filesystem-access-denied") return Object.fromEntries(failure);
-  return Object.fromEntries([...failure, ...npmStartupFilesystemFields(line, schema)]);
+  const reportedFailure = failure[0]?.[1];
+  if (reportedFailure === undefined || reportedFailure === "[redacted]") {
+    return Object.fromEntries(failure);
+  }
+  const startup = [...failure, ...npmDiagnosticField(line, schema, "runtimeStartupPhase")];
+  if (["filesystem-access-denied", "filesystem-path-missing"].includes(reportedFailure))
+    startup.push(...npmDiagnosticField(line, schema, "runtimeStartupErrno"));
+  if (reportedFailure === "filesystem-access-denied")
+    startup.push(...npmStartupFilesystemFields(line, schema));
+  return Object.fromEntries(startup);
 }
 
 function npmStartupFilesystemFields(line, schema) {

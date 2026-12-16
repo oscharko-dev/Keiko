@@ -329,6 +329,8 @@ describe("npm runtime admission failure evidence", () => {
     const op = "server.diagnostic.failure";
     const diagnosticOperation = "coding-runtime.exit";
     const runtimeStartupFailure = "filesystem-access-denied";
+    const runtimeStartupPhase = "awaiting-sidecar-readiness";
+    const runtimeStartupErrno = "EACCES";
     const privateText = "synthetic-unregistered-startup-field";
     const runtimeStartupFsOperation = "mkdir";
     const runtimeStartupPathRole = "run-state";
@@ -338,6 +340,8 @@ describe("npm runtime admission failure evidence", () => {
       source,
       diagnosticOperation,
       runtimeStartupFailure,
+      runtimeStartupPhase,
+      runtimeStartupErrno,
       runtimeStartupFsOperation,
       runtimeStartupPathRole,
     };
@@ -355,10 +359,18 @@ describe("npm runtime admission failure evidence", () => {
         { ...unmatched, correlationId: "another-start" },
         {
           ...event,
+          runtimeStartupPhase: privateText,
+          runtimeStartupErrno: privateText,
           runtimeStartupFsOperation: privateText,
           runtimeStartupPathRole: privateText,
         },
         { ...event, runtimeStartupFailure: privateText },
+        {
+          ...event,
+          runtimeStartupFailure: "filesystem-path-missing",
+          runtimeStartupErrno: "ENOENT",
+        },
+        { ...event, runtimeStartupFailure: "module-load-failed", runtimeStartupErrno: "EACCES" },
         { ...event, source: "another-producer" },
         { ...event, diagnosticOperation: "coding-runtime.handshake" },
       ];
@@ -379,6 +391,8 @@ describe("npm runtime admission failure evidence", () => {
           diagnosticOperation,
           runRelated: true,
           runtimeStartupFailure,
+          runtimeStartupPhase,
+          runtimeStartupErrno,
           runtimeStartupFsOperation,
           runtimeStartupPathRole,
         },
@@ -387,6 +401,8 @@ describe("npm runtime admission failure evidence", () => {
           diagnosticOperation,
           runRelated: true,
           runtimeStartupFailure,
+          runtimeStartupPhase,
+          runtimeStartupErrno,
           runtimeStartupFsOperation,
           runtimeStartupPathDisposition,
         },
@@ -395,6 +411,8 @@ describe("npm runtime admission failure evidence", () => {
           diagnosticOperation,
           runRelated: true,
           runtimeStartupFailure,
+          runtimeStartupPhase,
+          runtimeStartupErrno,
           runtimeStartupFsOperation,
         },
         { op, diagnosticOperation, runRelated: false },
@@ -403,9 +421,26 @@ describe("npm runtime admission failure evidence", () => {
           diagnosticOperation,
           runRelated: true,
           runtimeStartupFailure,
+          runtimeStartupPhase: "[redacted]",
+          runtimeStartupErrno: "[redacted]",
           runtimeStartupFsOperation: "[redacted]",
         },
         { op, diagnosticOperation, runRelated: true, runtimeStartupFailure: "[redacted]" },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure: "filesystem-path-missing",
+          runtimeStartupPhase,
+          runtimeStartupErrno: "ENOENT",
+        },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure: "module-load-failed",
+          runtimeStartupPhase,
+        },
         { op, diagnosticOperation, runRelated: true },
         { op, diagnosticOperation: "coding-runtime.handshake", runRelated: true },
       ]);

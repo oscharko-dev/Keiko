@@ -1,6 +1,7 @@
 import { createHash, type Hash } from "node:crypto";
 import { win32 } from "node:path";
 import {
+  RUNTIME_STARTUP_ERRNOS,
   RUNTIME_STARTUP_FS_OPERATIONS,
   RUNTIME_STARTUP_PATH_ROLES,
   type RuntimeStartupFailure,
@@ -78,7 +79,7 @@ const STARTUP_FAILURE_MATCHERS: readonly [RegExp, RuntimeStartupFailure][] = [
 ];
 
 const FILESYSTEM_STARTUP_ERROR =
-  /^\s*(?:Error:\s+)?(?:(?<denied>EACCES|EPERM): (?:permission denied|operation not permitted)|ENOENT: no such file or directory), (?<operation>[a-z]+)\b/u;
+  /^\s*(?:Error:\s+)?(?:(?<denied>EACCES|EPERM): (?:permission denied|operation not permitted)|(?<missing>ENOENT): no such file or directory), (?<operation>[a-z]+)\b/u;
 
 // Bun 1.4.4's SystemError formatter emits the path in single quotes and appends the
 // destination with " -> " for two-path operations. It does not escape embedded quotes.
@@ -140,10 +141,15 @@ function classifyStartupFilesystemError(
   const operation = RUNTIME_STARTUP_FS_OPERATIONS.find(
     (value) => value === match.groups?.operation,
   );
-  if (operation === undefined) return undefined;
-  if (match.groups?.denied === undefined)
-    return { runtimeStartupFailure: "filesystem-path-missing" };
-  const denial: StartupObservation = { runtimeStartupFailure: "filesystem-access-denied" };
+  const reportedErrno = match.groups?.denied ?? match.groups?.missing;
+  const runtimeStartupErrno = RUNTIME_STARTUP_ERRNOS.find((value) => value === reportedErrno);
+  if (operation === undefined || runtimeStartupErrno === undefined) return undefined;
+  if (runtimeStartupErrno === "ENOENT")
+    return { runtimeStartupFailure: "filesystem-path-missing", runtimeStartupErrno };
+  const denial: StartupObservation = {
+    runtimeStartupFailure: "filesystem-access-denied",
+    runtimeStartupErrno,
+  };
   if (paths === undefined) return denial;
 
   return { ...denial, ...filesystemDenialDetails(line.slice(match[0].length), operation, paths) };
@@ -181,15 +187,21 @@ function combineStartupObservations(
   if (previous === undefined) return next;
   if (previous.runtimeStartupFailure !== next.runtimeStartupFailure)
     return { runtimeStartupFailure: "multiple-startup-errors" };
-  if (previous.runtimeStartupFsOperation !== next.runtimeStartupFsOperation)
-    return { runtimeStartupFailure: previous.runtimeStartupFailure };
+  const common = {
+    runtimeStartupFailure: previous.runtimeStartupFailure,
+    runtimeStartupErrno:
+      previous.runtimeStartupErrno === next.runtimeStartupErrno
+        ? previous.runtimeStartupErrno
+        : undefined,
+  };
+  if (previous.runtimeStartupFsOperation !== next.runtimeStartupFsOperation) return common;
   if (
     previous.runtimeStartupPathRole === next.runtimeStartupPathRole &&
     previous.runtimeStartupPathDisposition === next.runtimeStartupPathDisposition
   )
-    return previous;
+    return { ...previous, ...common };
   return {
-    runtimeStartupFailure: previous.runtimeStartupFailure,
+    ...common,
     runtimeStartupFsOperation: previous.runtimeStartupFsOperation,
     runtimeStartupPathDisposition: "conflicting",
   };

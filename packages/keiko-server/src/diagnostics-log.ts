@@ -44,6 +44,12 @@ const RUNTIME_STARTUP_FAILURES = [
 ] as const;
 export type RuntimeStartupFailure = (typeof RUNTIME_STARTUP_FAILURES)[number];
 
+const RUNTIME_STARTUP_PHASES = ["awaiting-sidecar-readiness"] as const;
+type RuntimeStartupPhase = (typeof RUNTIME_STARTUP_PHASES)[number];
+
+export const RUNTIME_STARTUP_ERRNOS = ["EACCES", "EPERM", "ENOENT"] as const;
+type RuntimeStartupErrno = (typeof RUNTIME_STARTUP_ERRNOS)[number];
+
 export const RUNTIME_STARTUP_FS_OPERATIONS = [
   "access",
   "mkdir",
@@ -77,6 +83,8 @@ type RuntimeStartupPathDisposition = (typeof RUNTIME_STARTUP_PATH_DISPOSITIONS)[
 
 export interface RuntimeStartupFields {
   readonly runtimeStartupFailure?: RuntimeStartupFailure | undefined;
+  readonly runtimeStartupPhase?: RuntimeStartupPhase | undefined;
+  readonly runtimeStartupErrno?: RuntimeStartupErrno | undefined;
   readonly runtimeStartupFsOperation?: RuntimeStartupFsOperation | undefined;
   readonly runtimeStartupPathRole?: RuntimeStartupPathRole | undefined;
   readonly runtimeStartupPathDisposition?: RuntimeStartupPathDisposition | undefined;
@@ -96,6 +104,15 @@ function diagnosticRuntimeStartupFields(record: ServerDiagnosticRecord): Runtime
       : RUNTIME_STARTUP_PATH_ROLES.find((value) => value === record.runtimeStartupPathRole);
   return {
     runtimeStartupFailure,
+    runtimeStartupPhase:
+      runtimeStartupFailure === undefined
+        ? undefined
+        : RUNTIME_STARTUP_PHASES.find((value) => value === record.runtimeStartupPhase),
+    runtimeStartupErrno:
+      runtimeStartupFailure === "filesystem-access-denied" ||
+      runtimeStartupFailure === "filesystem-path-missing"
+        ? RUNTIME_STARTUP_ERRNOS.find((value) => value === record.runtimeStartupErrno)
+        : undefined,
     runtimeStartupFsOperation,
     runtimeStartupPathRole,
     runtimeStartupPathDisposition:
@@ -169,6 +186,18 @@ const SERVER_DIAGNOSTIC_FAILURE_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: RUNTIME_STARTUP_FAILURES,
+    },
+    runtimeStartupPhase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_PHASES,
+    },
+    runtimeStartupErrno: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_ERRNOS,
     },
     runtimeStartupFsOperation: {
       type: "string",

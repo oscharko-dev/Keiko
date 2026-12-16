@@ -1037,12 +1037,17 @@ function windowsJourneyFixture(scratch, kind, outcome, progress) {
     "../../packages/keiko-server/dist/coding-runtime/runtimeGatewayProcessSandbox.js",
     import.meta.url,
   ).href;
+  const diagnostics = new URL(
+    "../../packages/keiko-server/dist/diagnostics-log.js",
+    import.meta.url,
+  ).href;
   const entry = join(scratch, "fixture-journey.mjs");
   write(
     entry,
     `import { readFileSync, writeFileSync } from "node:fs";
 import { createActivityLogSink } from ${JSON.stringify(logger)};
 import { recordWindowsTreeReaped } from ${JSON.stringify(sandbox)};
+import { emitServerDiagnostic } from ${JSON.stringify(diagnostics)};
 const input=JSON.parse(readFileSync(process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT, "utf8"));
 if (input.kind !== ${JSON.stringify(kind)} || input.stateDir !== process.env.KEIKO_STATE_DIR) process.exit(2);
 const outcome = ${JSON.stringify(outcome)};
@@ -1056,6 +1061,23 @@ if (outcome === "worker-deadline") {
     recordWindowsTreeReaped(sink, ${JSON.stringify(QUALIFICATION_RUN_ID)}, 1);
     recordWindowsTreeReaped(sink, ${JSON.stringify(UNRELATED_RUN_ID)}, 13);
     sink.close?.();
+    const startupExit = {
+      timestamp: new Date().toISOString(),
+      source: "coding-runtime-manager.exit",
+      operation: "coding-runtime.exit",
+      errorClass: "RuntimeUnexpectedExit",
+      message: "runtime-start-failed",
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupPhase: "awaiting-sidecar-readiness",
+      runtimeStartupErrno: "EPERM",
+      runtimeStartupFsOperation: "realpath",
+      runtimeStartupPathDisposition: "omitted",
+      path: ${JSON.stringify(PRIVATE_OUTPUT)},
+    };
+    emitServerDiagnostic(undefined, { ...startupExit, correlationId: ${JSON.stringify(QUALIFICATION_RUN_ID)} });
+    emitServerDiagnostic(undefined, {
+      ...startupExit, correlationId: ${JSON.stringify(UNRELATED_RUN_ID)}, runtimeStartupErrno: "EACCES",
+    });
     writeFileSync(input.progressPath, ${JSON.stringify(progress)});
   }
   if (outcome === "journey-failed" || outcome === "stream-missing") {
@@ -1141,6 +1163,23 @@ describe("Windows candidate journey failure evidence", () => {
       expect(reaps).toEqual([
         { op: "runtime.confinement.tree-reaped", runRelated: true, rootExitCode: 1 },
         { op: "runtime.confinement.tree-reaped", runRelated: false },
+      ]);
+      const selectedExit = {
+        op: "server.diagnostic.failure",
+        diagnosticOperation: "coding-runtime.exit",
+        errorKind: "internal",
+      };
+      expect(evidence.timeline.filter(({ op }) => op === selectedExit.op)).toEqual([
+        {
+          ...selectedExit,
+          runRelated: true,
+          runtimeStartupFailure: "filesystem-access-denied",
+          runtimeStartupPhase: "awaiting-sidecar-readiness",
+          runtimeStartupErrno: "EPERM",
+          runtimeStartupFsOperation: "realpath",
+          runtimeStartupPathDisposition: "omitted",
+        },
+        { ...selectedExit, runRelated: false },
       ]);
     },
   );

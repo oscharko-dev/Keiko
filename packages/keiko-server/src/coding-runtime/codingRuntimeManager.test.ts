@@ -5306,6 +5306,8 @@ describe("coding runtime manager", () => {
       .filter((record) => record.operation === "coding-runtime.exit");
     expect(exits).toEqual([expect.objectContaining({ code: "1" })]);
     expect(exits[0]?.runtimeStartupFailure).toBeUndefined();
+    expect(exits[0]?.runtimeStartupPhase).toBeUndefined();
+    expect(exits[0]?.runtimeStartupErrno).toBeUndefined();
   });
 
   it.each(["ordinary", "windows-sync", "windows-async"] as const)(
@@ -5318,10 +5320,14 @@ describe("coding runtime manager", () => {
       const confidentialPath = `${runStateRoot}\\synthetic-private-startup-path`;
       const windowsPath = win32.toNamespacedPath(confidentialPath);
       const diagnosticsByLaunch = {
-        ordinary: { suffix: ` '${confidentialPath}'`, runtimeFacts: {} },
+        ordinary: {
+          suffix: ` '${confidentialPath}'`,
+          runtimeFacts: { runtimeStartupErrno: "EACCES" },
+        },
         "windows-sync": {
           suffix: ` '${windowsPath}'`,
           runtimeFacts: {
+            runtimeStartupErrno: "EACCES",
             runtimeStartupFsOperation: "realpath",
             runtimeStartupPathRole: "run-state",
           },
@@ -5329,6 +5335,7 @@ describe("coding runtime manager", () => {
         "windows-async": {
           suffix: "",
           runtimeFacts: {
+            runtimeStartupErrno: "EPERM",
             runtimeStartupFsOperation: "realpath",
             runtimeStartupPathDisposition: "omitted",
           },
@@ -5372,9 +5379,13 @@ describe("coding runtime manager", () => {
         await vi.waitFor(() => {
           expect(handshake).toHaveBeenCalledOnce();
         });
-        child.stderr.write("Error: EAC");
+        const [prefix, tail] =
+          kind === "windows-async"
+            ? ["Error: EP", "ERM: operation not permitted"]
+            : ["Error: EAC", "CES: permission denied"];
+        child.stderr.write(prefix);
         child.notifyExit(1);
-        child.stderr.end(`CES: permission denied, realpath${suffix}\r\n`);
+        child.stderr.end(`${tail}, realpath${suffix}\r\n`);
         child.stdout.end();
         await expect(starting).resolves.toMatchObject({ ok: false });
         await vi.waitFor(() => {
@@ -5383,12 +5394,14 @@ describe("coding runtime manager", () => {
               correlationId: "run-1988",
               operation: "coding-runtime.exit",
               runtimeStartupFailure: "filesystem-access-denied",
+              runtimeStartupPhase: "awaiting-sidecar-readiness",
               ...runtimeFacts,
             }),
           );
         });
         const persisted = readPersistedActivityLog(stateDir);
         expect(persisted).toContain('"runtimeStartupFailure":"filesystem-access-denied"');
+        expect(persisted).toContain('"runtimeStartupPhase":"awaiting-sidecar-readiness"');
         expect(persisted).not.toContain("synthetic-private-startup-path");
         for (const [field, value] of Object.entries(runtimeFacts)) {
           expect(persisted).toContain(`"${field}":"${value}"`);
