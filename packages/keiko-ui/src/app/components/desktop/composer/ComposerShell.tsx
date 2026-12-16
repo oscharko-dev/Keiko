@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { ComposerKeyEvent } from "./composer-editor-types";
 import { clipboardFiles } from "./clipboardFiles";
+import styles from "./composerParts.module.css";
 
 /**
  * The one composer shell every conversational surface renders: the input stack (optional content
@@ -156,7 +157,7 @@ export function ComposerShell({
         <div className="cmp-input-combobox">{input ?? <ComposerTextarea {...textarea} />}</div>
         {belowInput}
       </div>
-      <div className="cmp-footer-row">{footer}</div>
+      <div className={`cmp-footer-row ${styles.cmpComposerFooter ?? ""}`}>{footer}</div>
     </>
   );
 }
