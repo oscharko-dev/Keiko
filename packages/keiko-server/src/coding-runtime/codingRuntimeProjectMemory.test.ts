@@ -203,6 +203,30 @@ describe("memories a Coding run used", () => {
     },
   );
 
+  it.each([
+    ["Which formatter uses Prettier?", "uses"],
+    ["Which formatter is using Prettier?", "using"],
+    ["Which formatter used Prettier?", "used"],
+    ["Welcher Formatter verwendet Prettier?", "verwendet"],
+  ])("requires a topic beyond the shared verb in %s", async (question, sharedVerb) => {
+    const vault = vaultWithProjectFact("/repo");
+    const unrelated = [
+      { id: "mem-ci", body: `CI ${sharedVerb} isolated runners.` },
+      { id: "mem-ui", body: `UI ${sharedVerb} dedicated assets.` },
+      { id: "mem-go", body: `The Go module ${sharedVerb} isolated sockets.` },
+    ];
+    for (const fact of unrelated) addProjectFact(vault, "/repo", fact.id as MemoryId, fact.body);
+    const port = portFor(vault, () => true);
+    const recalled = await port.recallForRun?.({
+      runId: "run-topic-precision",
+      taskIntent: question,
+      scopes,
+    });
+    expect(recalled?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+    expect(recalled?.text).toContain(PROJECT_FACT_BODY);
+    for (const fact of unrelated) expect(recalled?.text).not.toContain(fact.body);
+  });
+
   it("uses a decision's delivered reason to match a short coding term", async () => {
     const vault = vaultWithProjectFact("/repo");
     const sample = vault.getMemory(PROJECT_FACT_ID);

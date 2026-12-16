@@ -63,6 +63,17 @@ const FUNCTION_WORDS: ReadonlySet<string> = new Set(
     .trim()
     .split(/\s+/u),
 );
+// A usage verb can connect different Coding topics without naming either of them. Normalize the
+// English and German forms with the same tokenizer as the query and fact. Other profiles retain
+// their existing vocabulary.
+const CODING_FUNCTION_WORDS: ReadonlySet<string> = new Set([
+  ...FUNCTION_WORDS,
+  ...tokenize(
+    "what which use uses used using " +
+      "nutze nutzt nutzen nutzte nutzten benutze benutzt benutzen benutzte benutzten " +
+      "verwende verwendet verwenden verwendete verwendeten",
+  ),
+]);
 const MIN_INFORMATIVE_CHARS = 3;
 
 // Exact casing distinguishes the Go language and common technical abbreviations from ordinary
@@ -80,9 +91,9 @@ function shortCodingTerms(text: string): ReadonlySet<string> {
   return terms;
 }
 
-function informativeWords(text: string): readonly string[] {
+function informativeWords(text: string, functionWords: ReadonlySet<string>): readonly string[] {
   return tokenize(text).filter(
-    (word) => word.length >= MIN_INFORMATIVE_CHARS && !FUNCTION_WORDS.has(word),
+    (word) => word.length >= MIN_INFORMATIVE_CHARS && !functionWords.has(word),
   );
 }
 
@@ -103,10 +114,18 @@ export function sharedInformativeWordCountInText(
   queryText: string | undefined,
   text: string,
 ): number {
+  return countSharedTopicWords(queryText, text, FUNCTION_WORDS);
+}
+
+function countSharedTopicWords(
+  queryText: string | undefined,
+  text: string,
+  functionWords: ReadonlySet<string>,
+): number {
   if (queryText === undefined || queryText === "") return 0;
-  const recordWords = informativeWords(text);
+  const recordWords = informativeWords(text, functionWords);
   if (recordWords.length === 0) return 0;
-  return informativeWords(queryText).filter((word) =>
+  return informativeWords(queryText, functionWords).filter((word) =>
     recordWords.some((recordWord) => sameMemoryWord(word, recordWord)),
   ).length;
 }
@@ -117,7 +136,7 @@ export function sharedCodingInformativeWordCountInText(
   text: string,
 ): number {
   if (queryText === undefined || queryText.length === 0) return 0;
-  const normalCount = sharedInformativeWordCountInText(queryText, text);
+  const normalCount = countSharedTopicWords(queryText, text, CODING_FUNCTION_WORDS);
   const queryTerms = shortCodingTerms(queryText);
   if (queryTerms.size === 0) return normalCount;
   const recordTerms = shortCodingTerms(text);
