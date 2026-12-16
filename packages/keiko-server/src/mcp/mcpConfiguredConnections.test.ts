@@ -175,6 +175,59 @@ function legacySseFixture(): {
   };
 }
 
+it("resolves the selected server and its current generation from one Settings read", async () => {
+  const { root, store, server } = fixture();
+  const connect = vi.fn((options: ExternalMcpClientOptions) =>
+    Promise.resolve({
+      tools,
+      signal: options.signal,
+      call: () => Promise.resolve({ content: [] }),
+      close: () => Promise.resolve(),
+    }),
+  );
+  const manager = createConfiguredMcpConnections({
+    settings: store,
+    stateDir: root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect,
+  });
+  managers.push(manager);
+  const admitted = await manager.connect(server.name, "initial-attach");
+  const read = vi.spyOn(store, "read");
+  try {
+    await expect(manager.connect(server.name, "same-decision")).resolves.toBe(admitted);
+    expect(read).toHaveBeenCalledExactlyOnceWith("same-decision");
+    expect(connect).toHaveBeenCalledTimes(1);
+  } finally {
+    read.mockRestore();
+  }
+  const disabled = store.update(
+    {
+      expectedRevision: store.read("disable-fixture").revision,
+      secrets: {},
+      servers: [{ ...server, enabled: false }],
+    },
+    "disable-fixture",
+  );
+  expect(admitted.signal.aborted).toBe(true);
+  await expect(async () => manager.connect(server.name, "after-revoke")).rejects.toMatchObject({
+    reason: "not-admitted",
+  });
+  const enabled = store.update(
+    {
+      expectedRevision: disabled.snapshot.revision,
+      secrets: {},
+      servers: [server],
+    },
+    "enable-fixture",
+  );
+  expect(enabled.ok).toBe(true);
+  const replacement = await manager.connect(server.name, "re-enabled");
+  expect(replacement).not.toBe(admitted);
+  expect(replacement.signal.aborted).toBe(false);
+});
+
 describe("admitting a configured local stdio owner", () => {
   const verifiedOwner = { acquire: vi.fn<McpNativeStdioOwner["acquire"]>() };
   function withDeferredOwner(

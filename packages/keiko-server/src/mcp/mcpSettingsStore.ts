@@ -93,9 +93,16 @@ const UPDATED = defineActivityLogOperation({
   releaseImpact: "minor",
 });
 
+interface McpServerAdmission {
+  readonly server: McpServerDefinition;
+  readonly generation: AbortSignal;
+}
+
 export interface McpSettingsStore {
   readonly revoke: (name: string, correlationId: string) => void;
   readonly read: (correlationId: string) => McpSettingsSnapshot;
+  /** Select the enabled definition and its generation from the same verified Settings read. */
+  readonly admitServer: (name: string, correlationId: string) => McpServerAdmission | undefined;
   /** Revoked synchronously when the committed definition changes, is disabled, or disappears. */
   readonly generation: (server: McpServerDefinition, correlationId: string) => AbortSignal;
   /** Whole-catalog authority changes also when an unrelated server is added. */
@@ -450,6 +457,13 @@ class SettingsStore implements McpSettingsStore {
       ? this.#revision.controller.signal
       : AbortSignal.abort();
   };
+  readonly admitServer = (name: string, correlationId: string): McpServerAdmission | undefined => {
+    const server = this.read(correlationId).servers.find(
+      (entry) => entry.name === name && entry.enabled,
+    );
+    if (server === undefined) return undefined;
+    return { server, generation: this.generationForServer(server.name, JSON.stringify(server)) };
+  };
   readonly generation = (server: McpServerDefinition, correlationId: string): AbortSignal => {
     const definition = JSON.stringify(server);
     if (
@@ -458,13 +472,16 @@ class SettingsStore implements McpSettingsStore {
       )
     )
       throw new TypeError("MCP server is unavailable");
-    let generation = this.#generations.get(server.name);
+    return this.generationForServer(server.name, definition);
+  };
+  private generationForServer(name: string, definition: string): AbortSignal {
+    let generation = this.#generations.get(name);
     if (generation === undefined) {
       generation = { definition, controller: new AbortController() };
-      this.#generations.set(server.name, generation);
+      this.#generations.set(name, generation);
     }
     return generation.controller.signal;
-  };
+  }
   readonly secret = (reference: string, server: McpServerDefinition): string | undefined => {
     const current = this.read(UNKNOWN_CORRELATION_ID).servers.find(
       (entry) => entry.name === server.name,

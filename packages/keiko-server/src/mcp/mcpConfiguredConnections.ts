@@ -626,8 +626,9 @@ function connectCurrent(
   correlationId: string,
 ): Promise<ExternalMcpConnection> {
   if (lifetime.aborted) return Promise.reject(new ManagedMcpError("closed"));
-  const server = currentServer(options, name, correlationId);
-  const generation = currentGeneration(options, server, correlationId);
+  const admitted = options.settings.admitServer(name, correlationId);
+  if (admitted === undefined) throw new ManagedMcpError("not-admitted");
+  const { server, generation } = admitted;
   const existing = connections.get(name);
   if (
     existing !== undefined &&
