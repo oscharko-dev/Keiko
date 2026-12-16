@@ -1067,8 +1067,10 @@ attestation on the registry. The governed local publish is a recovery path when 
 cannot complete. When a version ships that way, record that it carries no publish attestation — of
 the 0.3.x line only 0.3.8 does.
 
-Run local stable recovery on **Linux** from the exact release tag. Set `KEIKO_NPM_RELEASE_RUN_ID`
-to the authorized tagged `release.yml` run ID and `KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
+Run local stable recovery on **Linux** from the exact release tag once every tagged `release.yml`
+run for that tag has completed. The protected workflow proves its own active `npm-publish` job with
+GitHub OIDC. Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
+`KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
 `npm-root-release-<attempt>` artifact ID. Look up both IDs in GitHub Actions. The publisher checks the
 workflow, tag, commit, authorization, successful staging attempt, the customer-shape and macOS native
 boundary results, and the three effective native job attempts. It downloads the root tarball and its matching receipts by immutable artifact ID and checks

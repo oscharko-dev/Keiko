@@ -918,6 +918,16 @@ function latestQualificationJob(jobs, run, name, maximumAttempt = run.run_attemp
   return effective.length === 1 ? effective[0] : undefined;
 }
 
+/** The only job allowed to act before the tagged workflow completes. */
+export function activeNpmPublishJob(jobs, run) {
+  const job = latestQualificationJob(jobs, run, "Publish to npm");
+  return job?.status === "in_progress" &&
+    job.run_attempt === run.run_attempt &&
+    positiveReleaseId(job.id)
+    ? job
+    : undefined;
+}
+
 function successfulQualificationJob(job) {
   return job?.status === "completed" && job.conclusion === "success";
 }

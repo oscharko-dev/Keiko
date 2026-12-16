@@ -60,6 +60,7 @@ import {
   isVersionEndpointCurl,
   RELEASE_VERSION_IS_PRERELEASE,
   NO_REGISTRY_TOKEN_ENV,
+  ACTIVE_NPM_PUBLISHER_OIDC_ENV,
   assertReleaseBuildPresent,
   expectNoPublicationSideEffect,
 } from "./support/release-publish-pipeline-harness.mjs";
@@ -169,6 +170,51 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         expectNoPublicationSideEffect(lastRun.calls);
       },
     );
+
+    it("refuses a local invocation while its qualified tagged publisher is active", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmQualificationOptions: { run: { status: "in_progress", conclusion: null } },
+        qualificationEnv: { GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "59170004561" },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "local stable npm recovery requires a completed tagged release run",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it.each([
+      ["wrong job", { claim: { check_run_id: "123" } }],
+      ["wrong attempt", { claim: { run_attempt: "3" } }],
+      ["wrong signing key", { wrongKey: true }],
+    ])("refuses an active publisher proof with the %s before any publication", (_case, oidc) => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmQualificationOptions: { run: { status: "in_progress", conclusion: null }, oidc },
+        qualificationEnv: ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "local stable npm recovery requires a completed tagged release run",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses local recovery from a completed run while another publisher on the tag is active", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmQualificationOptions: {
+          otherRuns: [{ id: 4943, head_branch: `v${RELEASE_VERSION}`, status: "in_progress" }],
+        },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("blocked by an active tagged release publisher");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
 
     it("refuses a native receipt for different root bytes before any publication", () => {
       lastRun = runPublish({
@@ -1072,8 +1118,16 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       lastRun = runPublish({
         npmBody,
         initState: { published: false },
-        qualificationEnv: { ...NO_REGISTRY_TOKEN_ENV, KEIKO_NPM_PRODUCT_SHA256: undefined },
-        npmQualificationOptions: { receiptAttempts: { "macos-x64": 2, "windows-x64": 2 } },
+        qualificationEnv: {
+          ...NO_REGISTRY_TOKEN_ENV,
+          ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+          KEIKO_NPM_PRODUCT_SHA256: undefined,
+        },
+        npmQualificationOptions: {
+          run: { status: "in_progress", conclusion: null },
+          oidc: {},
+          receiptAttempts: { "macos-x64": 2, "windows-x64": 2 },
+        },
       });
 
       expect(lastRun.status).toBe(0);
@@ -1083,8 +1137,9 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(publishLine).toMatch(/npm \["publish","[^"]*keiko-root\.tgz",/u);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["run","prepack"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["pack"'))).toBe(false);
-      expect(lastRun.calls.filter((line) => line.includes('"--config","-"'))).toHaveLength(4);
+      expect(lastRun.calls.filter((line) => line.includes('"--config","-"'))).toHaveLength(6);
       expect(lastRun.calls.join("\n")).not.toContain("actions-store.example.invalid");
+      expect(lastRun.calls.join("\n")).not.toContain("synthetic-publisher-request");
       // Where the OIDC endpoint exists, the publish attests provenance — and only there.
       expect(publishLine).toContain('"--provenance"');
       // The whole point of this scenario: no dist-tag WRITE was needed or attempted.

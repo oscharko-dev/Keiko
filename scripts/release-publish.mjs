@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   chmodSync,
@@ -51,7 +51,14 @@ import {
 } from "./lib/portable-setup-companion.mjs";
 import { PORTABLE_EVALUATION_MANIFEST_ASSET_NAME } from "./lib/portable-evaluation-manifest.mjs";
 import { FIRST_CLASS_ARCHIVE_NAME, folderPackageUploads } from "./lib/folder-package-release.mjs";
-import { provenancePublishArgs, releaseImpactChildEnv } from "./lib/npm-publish-preflight.mjs";
+import {
+  GITHUB_OIDC_JWKS,
+  npmPublishOidcRequest,
+  provenancePublishArgs,
+  releaseImpactChildEnv,
+  verifiesNpmPublisherOidc,
+} from "./lib/npm-publish-preflight.mjs";
+import { readReleaseDispatchRuns } from "./lib/release-candidate.mjs";
 import {
   jsonFromCommand,
   portableAssetInputFailure,
@@ -60,6 +67,7 @@ import {
 } from "./lib/portable-release-verification.mjs";
 import { sha256, sha256FileChunked } from "./lib/digest.mjs";
 import {
+  activeNpmPublishJob,
   assertNpmQualificationRun,
   assertNpmReleaseReceipts,
   assertNpmReleaseTarball,
@@ -1886,6 +1894,63 @@ function npmQualificationCoordinates(manifest) {
   return { repository, runId, artifactId, commit, tag };
 }
 
+const LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN =
+  "local stable npm recovery requires a completed tagged release run. The active run can publish only from its verified npm-publish job.";
+
+function readPublisherOidcJson(url, bearer) {
+  const maxBytes = 64 * 1024;
+  const config =
+    bearer === undefined
+      ? `url = ${JSON.stringify(url)}\n`
+      : `url = ${JSON.stringify(url)}\nheader = ${JSON.stringify(`Authorization: Bearer ${bearer}`)}\n`;
+  const env = networkEnvironment();
+  Reflect.deleteProperty(env, "ACTIONS_ID_TOKEN_REQUEST_TOKEN");
+  const result = commandResult(
+    "curl",
+    [
+      "-q",
+      "--silent",
+      "--show-error",
+      "--fail",
+      "--proto",
+      "=https",
+      "--max-time",
+      "15",
+      "--max-filesize",
+      String(maxBytes),
+      "--config",
+      "-",
+    ],
+    { input: config, env, killSignal: "SIGKILL", timeout: REGISTRY_OBSERVATION_TIMEOUT_MS },
+  );
+  if ((result.stdout?.length ?? 0) > maxBytes) return undefined;
+  return jsonFromCommand(result);
+}
+
+function authorizeActiveNpmPublisher(run, jobs, coordinates) {
+  if (run.status === "completed") return undefined;
+  const job = activeNpmPublishJob(jobs, run);
+  if (run.status !== "in_progress" || job === undefined)
+    fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+  const audience = `https://github.com/${coordinates.repository}/npm-publish-admission/${randomUUID()}`;
+  const request = npmPublishOidcRequest(process.env, audience);
+  const minted =
+    request === undefined ? undefined : readPublisherOidcJson(request.url, request.token);
+  if (typeof minted?.value !== "string") fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+  const jwks = readPublisherOidcJson(GITHUB_OIDC_JWKS);
+  if (
+    !verifiesNpmPublisherOidc(minted.value, jwks, {
+      ...coordinates,
+      audience,
+      repositoryId: run.repository.id,
+      runAttempt: run.run_attempt,
+      checkRunUrl: job.check_run_url,
+    })
+  )
+    fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+  return job;
+}
+
 function readQualifiedNpmArtifactSet(manifest) {
   const coordinates = npmQualificationCoordinates(manifest);
   const { repository, runId, artifactId, commit, tag } = coordinates;
@@ -1915,19 +1980,21 @@ function readQualifiedNpmArtifactSet(manifest) {
     "jobs",
     "the tagged run jobs",
   );
+  const qualified = qualifiedNpmArtifactSet({
+    run: workflowRun,
+    stage,
+    artifacts,
+    jobs,
+    artifactId,
+    archiveLimit: maxPortableArchiveBytes,
+    receiptLimit: maxPortableEvidenceBytes,
+  });
   return {
     ...coordinates,
     runPath,
     runAttempt: workflowRun.run_attempt,
-    ...qualifiedNpmArtifactSet({
-      run: workflowRun,
-      stage,
-      artifacts,
-      jobs,
-      artifactId,
-      archiveLimit: maxPortableArchiveBytes,
-      receiptLimit: maxPortableEvidenceBytes,
-    }),
+    ...qualified,
+    publisherJob: authorizeActiveNpmPublisher(workflowRun, jobs, coordinates),
   };
 }
 
@@ -2077,6 +2144,40 @@ function readQualifiedNpmRoot(
   return { tarballPath, sha256: productSha256, integrity: `sha512-${sha512}` };
 }
 
+function verifyNpmPublisherBeforeMutation(artifacts) {
+  const verifiedRun = readFound(
+    npmQualificationGithub,
+    artifacts.runPath,
+    "the current npm qualification run",
+  );
+  assertNpmQualificationRun(verifiedRun, artifacts);
+  if (verifiedRun.run_attempt !== artifacts.runAttempt) {
+    fail("the npm qualification run changed attempt during artifact verification.");
+  }
+  const { repository, tag, publisherJob } = artifacts;
+  if (publisherJob === undefined) {
+    if (verifiedRun.status !== "completed") fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+    const runs = readReleaseDispatchRuns(npmQualificationGithub, repository);
+    if (runs.some((run) => run?.head_branch === tag && run.status !== "completed")) {
+      fail("local stable npm recovery is blocked by an active tagged release publisher.");
+    }
+    return;
+  }
+  const job = readFound(
+    npmQualificationGithub,
+    `repos/${repository}/actions/jobs/${String(publisherJob.id)}`,
+    "the in-run npm publisher",
+  );
+  const current = activeNpmPublishJob([job], verifiedRun);
+  if (
+    verifiedRun.status !== "in_progress" ||
+    current?.id !== publisherJob.id ||
+    current.check_run_url !== publisherJob.check_run_url
+  ) {
+    fail("the verified npm-publish job is no longer active.");
+  }
+}
+
 function loadQualifiedNpmRoot(manifest, options) {
   if (!stableLatestRelease(manifest, options) || options.dryRun) return undefined;
   const artifacts = readQualifiedNpmArtifactSet(manifest);
@@ -2084,15 +2185,7 @@ function loadQualifiedNpmRoot(manifest, options) {
   const cleanup = () => rmSync(root, { force: true, recursive: true });
   try {
     const product = readQualifiedNpmRoot(manifest, artifacts, root);
-    const verifiedRun = readFound(
-      npmQualificationGithub,
-      artifacts.runPath,
-      "the current npm qualification run",
-    );
-    assertNpmQualificationRun(verifiedRun, artifacts);
-    if (verifiedRun.run_attempt !== artifacts.runAttempt) {
-      fail("the npm qualification run changed attempt during artifact verification.");
-    }
+    verifyNpmPublisherBeforeMutation(artifacts);
     return { ...product, cleanup };
   } catch (error) {
     cleanup();

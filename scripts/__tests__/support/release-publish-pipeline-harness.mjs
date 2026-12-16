@@ -539,7 +539,7 @@ const ZIP_ARCHIVE_LIB_URL = pathToFileURL(
 function stubPrologue(logFile, stateFile) {
   return [
     'import { Buffer } from "node:buffer";',
-    'import { createHash } from "node:crypto";',
+    'import { createHash, sign } from "node:crypto";',
     'import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";',
     'import { dirname, join } from "node:path";',
     `import { writeZipArchiveEntries } from ${JSON.stringify(ZIP_ARCHIVE_LIB_URL)};`,
@@ -1011,7 +1011,7 @@ function curlNpmQualificationStubLines() {
     'if (argv.includes("--config")) {',
     '  if (argv.includes("--location") || argv.includes("--header") || process.env.GH_TOKEN || process.env.GITHUB_TOKEN) process.exit(2);',
     '  const qualification = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
-    '  const location = new URL(JSON.parse(readFileSync(0, "utf8").split(" = ")[1]));',
+    "  const location = new URL(url);",
     "  const download = qualification.downloads[location.pathname.slice(1)];",
     '  if (location.origin !== "https://actions-store.example.invalid" || !download) process.exit(2);',
     "  const bytes = readFileSync(download.archivePath);",
@@ -1022,10 +1022,34 @@ function curlNpmQualificationStubLines() {
   ];
 }
 
+function curlPublisherOidcStubLines() {
+  return [
+    'if (url === "https://token.actions.githubusercontent.com/.well-known/jwks") {',
+    '  const { oidc } = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
+    '  if (!oidc || config.includes("header =") || argv.includes("--location") || process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) process.exit(2);',
+    "  process.stdout.write(JSON.stringify({ keys: [oidc.jwk] }));",
+    "  process.exit(0);",
+    "}",
+    'if (url.startsWith("https://pipelines.actions.githubusercontent.com/idtoken?")) {',
+    '  const { oidc } = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
+    '  if (!oidc || !config.includes("Authorization: Bearer synthetic-publisher-request") || argv.includes("--location") || process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) process.exit(2);',
+    "  const now = Math.floor(Date.now() / 1000);",
+    '  const claim = { ...oidc.claim, aud: new URL(url).searchParams.get("audience"), nbf: now - 1, exp: now + 60 };',
+    '  const encoded = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");',
+    '  const data = `${encoded({ alg: "RS256", kid: oidc.jwk.kid })}.${encoded(claim)}`;',
+    '  const signature = sign("RSA-SHA256", Buffer.from(data), oidc.privateKey).toString("base64url");',
+    "  process.stdout.write(JSON.stringify({ value: `${data}.${signature}` }));",
+    "  process.exit(0);",
+    "}",
+  ];
+}
+
 function curlStubBody() {
   return [
-    "const url = argv.at(-1);",
+    'const config = argv.includes("--config") ? readFileSync(0, "utf8") : "";',
+    'const url = config === "" ? argv.at(-1) : JSON.parse(config.split("\\n")[0].slice("url = ".length));',
     'log("curl");',
+    ...curlPublisherOidcStubLines(),
     ...curlNpmQualificationStubLines(),
     `const versionEndpointSuffix = "/" + VERSION;`,
     "if (url.endsWith(versionEndpointSuffix)) {",
@@ -1417,6 +1441,8 @@ const npmQualificationRunId = 59170004561;
 const npmRootArtifactId = 39810002379;
 const npmQualificationRepositoryId = 1040361698;
 const npmQualificationApi = "repos/oscharko-dev/Keiko/actions";
+const npmFixturePublishJobId = 68380496512;
+const npmFixturePublishCheckId = 76830572455;
 
 function writeNpmQualificationZip(directory, artifact, file, bytes, config, downloads) {
   const archivePath = join(directory, `${String(artifact.id)}.zip`);
@@ -1527,6 +1553,74 @@ function fixtureReleaseQualificationJobs(options) {
   return jobs;
 }
 
+function npmPublisherOidcFixture(run, options) {
+  if (options === undefined) return undefined;
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const signingKey =
+    options.wrongKey === true
+      ? generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
+      : privateKey;
+  const ref = `refs/tags/${run.head_branch}`;
+  return {
+    privateKey: signingKey.export({ format: "pem", type: "pkcs8" }),
+    jwk: {
+      ...publicKey.export({ format: "jwk" }),
+      alg: "RS256",
+      use: "sig",
+      kid: "fixture-signing-key",
+    },
+    claim: {
+      iss: "https://token.actions.githubusercontent.com",
+      repository: "oscharko-dev/Keiko",
+      repository_id: String(npmQualificationRepositoryId),
+      ref,
+      ref_type: "tag",
+      sha: HEAD_SHA,
+      workflow_ref: `oscharko-dev/Keiko/.github/workflows/release.yml@${ref}`,
+      workflow_sha: HEAD_SHA,
+      event_name: "workflow_dispatch",
+      run_id: String(run.id),
+      run_attempt: String(run.run_attempt),
+      environment: "npm-publish",
+      runner_environment: "github-hosted",
+      check_run_id: String(npmFixturePublishCheckId),
+      ...options.claim,
+    },
+  };
+}
+
+function writeNpmQualificationState(directory, { downloads, stage, receipts, jobs, run, options }) {
+  const runPath = `${npmQualificationApi}/runs/${String(npmQualificationRunId)}`;
+  const dispatchPath = `${npmQualificationApi}/workflows/release.yml/runs`;
+  const job =
+    run.status === "in_progress"
+      ? npmQualificationJob("Publish to npm", run.run_attempt, {
+          id: npmFixturePublishJobId,
+          status: "in_progress",
+          conclusion: null,
+          check_run_url: `https://api.github.com/repos/oscharko-dev/Keiko/check-runs/${String(npmFixturePublishCheckId)}`,
+        })
+      : undefined;
+  const path = join(directory, "npm-qualification.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      downloads,
+      oidc: npmPublisherOidcFixture(run, options.oidc),
+      afterRunAttempt: options.afterRunAttempt,
+      api: {
+        [runPath]: run,
+        [dispatchPath]: { workflow_runs: [run, ...(options.otherRuns ?? [])] },
+        [`${runPath}/artifacts`]: { artifacts: [stage, ...receipts] },
+        [`${runPath}/jobs`]: { jobs: job === undefined ? jobs : [...jobs, job] },
+        [`${npmQualificationApi}/jobs/${String(npmFixturePublishJobId)}`]: job,
+        [`${npmQualificationApi}/artifacts/${String(npmRootArtifactId)}`]: stage,
+      },
+    }),
+  );
+  return path;
+}
+
 function writeNpmQualificationFixture(directory, archive, receipts, options) {
   const downloads = {};
   const stage = writeNpmQualificationZip(
@@ -1547,22 +1641,14 @@ function writeNpmQualificationFixture(directory, archive, receipts, options) {
     ...Object.values(options.receiptAttempts ?? {}),
     ...jobs.map((job) => job.run_attempt),
   );
-  const runPath = `${npmQualificationApi}/runs/${String(npmQualificationRunId)}`;
-  const path = join(directory, "npm-qualification.json");
-  writeFileSync(
-    path,
-    JSON.stringify({
-      downloads,
-      afterRunAttempt: options.afterRunAttempt,
-      api: {
-        [runPath]: fixtureNpmQualificationRun(attempt, options.run),
-        [`${runPath}/artifacts`]: { artifacts: [stage, ...native.artifacts] },
-        [`${runPath}/jobs`]: { jobs },
-        [`${npmQualificationApi}/artifacts/${String(npmRootArtifactId)}`]: stage,
-      },
-    }),
-  );
-  return path;
+  return writeNpmQualificationState(directory, {
+    downloads,
+    stage,
+    receipts: native.artifacts,
+    jobs,
+    run: fixtureNpmQualificationRun(attempt, options.run),
+    options,
+  });
 }
 
 function qualifiedNpmReceiptBytes(
@@ -1696,6 +1782,12 @@ export function npmPackStubLines() {
     "}",
   ];
 }
+
+export const ACTIVE_NPM_PUBLISHER_OIDC_ENV = {
+  ACTIONS_ID_TOKEN_REQUEST_URL:
+    "https://pipelines.actions.githubusercontent.com/idtoken?api-version=2.0",
+  ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-publisher-request",
+};
 
 export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchive = false } = {}) {
   return [
