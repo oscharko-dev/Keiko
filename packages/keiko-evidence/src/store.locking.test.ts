@@ -8,7 +8,15 @@
 // throws (deadline exceeded). POST-FIX: it is reclaimed and the update succeeds.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNodeEvidenceStore } from "./store.js";
@@ -54,7 +62,7 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
 
     expect(store.update?.("run-1", (existing) => `${existing ?? "[]"},2`)).toMatch(/run-1\.json$/);
     expect(store.get("run-1")).toBe("[1],2");
-    expect(existsSync(lockPath)).toBe(false);
+    expect(readdirSync(dir)).toEqual(["run-1.json"]);
   });
 
   it("stamps the acquiring process PID into the lock during the critical section", () => {
@@ -69,7 +77,11 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
       return `${existing ?? "[]"},2`;
     });
 
-    expect(pidInsideCriticalSection?.trim()).toBe(String(process.pid));
+    expect(pidInsideCriticalSection?.split("\n")).toEqual([
+      String(process.pid),
+      expect.stringMatching(/^[a-f0-9-]{36}$/u),
+      "",
+    ]);
     // Lock removed after release.
     expect(existsSync(join(dir, "run-1.lock"))).toBe(false);
   });
@@ -81,6 +93,118 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
 // its live owner is still forming and both processes enter the critical section. The window is
 // closed by never publishing an unstamped lock, and by releasing only the file we still own.
 describe("acquireManifestLock — mutual exclusion across processes", () => {
+  it.each([
+    { name: "live foreign owner", pid: process.pid + 1, code: undefined },
+    { name: "live same-process owner", pid: process.pid, code: undefined },
+    { name: "owner whose liveness cannot be checked", pid: process.pid + 1, code: "EIO" },
+  ])("keeps an aged lock held by a $name", ({ pid, code }) => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    store.put("run-1", "[1]");
+    const lockPath = join(dir, "run-1.lock");
+    const now = Date.now();
+    const old = new Date(now - 10_000);
+    const stamp = `${String(pid)}\n`;
+    writeFileSync(lockPath, stamp);
+    utimesSync(lockPath, old, old);
+    const update = vi.fn(() => "[2]");
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      if (code !== undefined) throw Object.assign(new Error("liveness check failed"), { code });
+      return true;
+    });
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockReturnValueOnce(now)
+      .mockReturnValue(now + 5_000);
+    try {
+      expect(() => store.update?.("run-1", update)).toThrow("evidence update lock failed");
+      expect(update).not.toHaveBeenCalled();
+      expect(store.get("run-1")).toBe("[1]");
+      expect(readFileSync(lockPath, "utf8")).toBe(stamp);
+    } finally {
+      kill.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("leaves a replacement lock alone when another process reclaims the observed owner", () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    store.put("run-1", "[1]");
+    const lockPath = join(dir, "run-1.lock");
+    const retired = 2147483646;
+    const replacement = `${String(process.pid + 1)}\nreplacement-owner\n`;
+    writeFileSync(lockPath, `${String(retired)}\n`);
+    const now = Date.now();
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockReturnValueOnce(now)
+      .mockReturnValue(now + 5_000);
+    const kill = vi.spyOn(process, "kill").mockImplementation((pid) => {
+      if (pid !== retired) return true;
+      // The first liveness probe saw the abandoned generation. Another reaper wins before
+      // this contender can remove it and leaves a new writer holding the canonical lock.
+      rmSync(lockPath);
+      writeFileSync(lockPath, replacement);
+      store.put("run-1", "[2]");
+      throw Object.assign(new Error("retired owner"), { code: "ESRCH" });
+    });
+    const update = vi.fn(() => "[3]");
+    try {
+      expect(() => store.update?.("run-1", update)).toThrow("evidence update lock failed");
+      expect(update).not.toHaveBeenCalled();
+      expect(store.get("run-1")).toBe("[2]");
+      expect(readFileSync(lockPath, "utf8")).toBe(replacement);
+    } finally {
+      kill.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("leaves an abandoned generation held by an interrupted reaper", async () => {
+    const dir = freshDir();
+    const lockPath = join(dir, "run-1.lock");
+    const retired = "2147483646\n";
+    const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    let orphan: string | undefined;
+    vi.resetModules();
+    vi.doMock("node:fs", () => ({
+      ...actualFs,
+      default: actualFs,
+      openSync: (...args: readonly unknown[]): number => {
+        const [path] = args;
+        if (typeof path === "string" && path.split(/[/\\]/u).at(-1)?.startsWith(".reclaim-")) {
+          orphan = path;
+          actualFs.writeFileSync(path, "");
+        }
+        return (actualFs.openSync as (...forwarded: readonly unknown[]) => number)(...args);
+      },
+    }));
+    const { createNodeEvidenceStore: createStore } = await import("./store.js");
+    const store = createStore(dir);
+    store.put("run-1", "[1]");
+    writeFileSync(lockPath, retired);
+    const now = Date.now();
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockReturnValueOnce(now)
+      .mockReturnValue(now + 5_000);
+    const update = vi.fn(() => "[2]");
+    try {
+      expect(() => store.update?.("run-1", update)).toThrow("evidence update lock failed");
+      expect(update).not.toHaveBeenCalled();
+      expect(store.get("run-1")).toBe("[1]");
+      expect(readFileSync(lockPath, "utf8")).toBe(retired);
+      expect(orphan).toBeDefined();
+      rmSync(lockPath);
+      store.update?.("run-1", update);
+      expect(store.get("run-1")).toBe("[2]");
+      expect(orphan === undefined ? false : existsSync(orphan)).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("writes the owner stamp before the lock is observable at its canonical path", async () => {
     // The window is entirely inside one synchronous acquisition, so it cannot be observed from
     // another task. Observe it at the stamp itself instead: when the owner PID is written, the
@@ -88,7 +212,7 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     // — the shape this pins against — makes that assertion false.
     const dir = freshDir();
     const lockPath = join(dir, "run-1.lock");
-    const stamp = `${String(process.pid)}\n`;
+    const pidLine = `${String(process.pid)}\n`;
     const lockExistedAtStamp: boolean[] = [];
 
     vi.resetModules();
@@ -97,7 +221,8 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
       ...actualFs,
       default: actualFs,
       writeSync: (...args: readonly unknown[]): number => {
-        if (args[1] === stamp) lockExistedAtStamp.push(actualFs.existsSync(lockPath));
+        if (typeof args[1] === "string" && args[1].startsWith(pidLine))
+          lockExistedAtStamp.push(actualFs.existsSync(lockPath));
         return (actualFs.writeSync as (...forwarded: readonly unknown[]) => number)(...args);
       },
     }));
@@ -110,8 +235,8 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     expect(lockExistedAtStamp).toEqual([false]);
     expect(store.get("run-1")).toBe("[1],2");
     expect(existsSync(lockPath)).toBe(false);
-    // The staging file used to publish the lock is not left behind in the evidence directory.
-    expect(readdirSync(dir).filter((name) => name.includes("pidtmp"))).toEqual([]);
+    // Neither temporary stamp nor reclaim marker remains after a completed update.
+    expect(readdirSync(dir)).toEqual(["run-1.json"]);
   });
 
   it("wraps a staging failure as EvidenceWriteError and leaves no temp file behind", async () => {

@@ -20,7 +20,7 @@ import {
   rmSync,
   writeSync,
 } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
 import { resolveWithinWorkspace, type WorkspaceFs } from "@oscharko-dev/keiko-workspace";
@@ -278,44 +278,31 @@ function sleepSync(ms: number): void {
   Atomics.wait(waitView, 0, 0, ms);
 }
 
-// GEN-PERF-PERSISTENCE-007 — the `EvidenceStore.update` contract is synchronous (many callers rely
-// on the sync signature), so the wait between poll attempts cannot yield the event loop. The fix is
-// therefore to make the busy-wait UNNECESSARY in the common case: record the holder's PID in the
-// lock file and reclaim it IMMEDIATELY when that PID is no longer alive (a crashed writer, or a
-// test-created lock with no live owner) instead of blocking up to MANIFEST_LOCK_TIMEOUT_MS on the
-// mtime-staleness fallback. A lock held by a LIVE foreign process is still honoured (cross-process
-// serialisation is preserved) — only dead/ownerless locks are reclaimed without waiting, so the
-// event loop is not blocked on locks that will never be released on their own.
-function readLockOwnerPid(lockPath: string): number | undefined {
+// Reading a vanished or inaccessible lock does not prove that the name is safe to remove.
+function readLockStamp(lockPath: string): string | undefined {
   try {
-    const raw = readFileSync(lockPath, "utf8").trim();
-    const pid = Number.parseInt(raw, 10);
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+    return readFileSync(lockPath, "utf8");
   } catch {
     return undefined;
   }
 }
 
-// True when no live process owns the lock: the recorded PID is absent/unparseable, or the process is
-// gone (kill(pid, 0) throws ESRCH). A live owner (kill succeeds, or EPERM = alive but not ours) keeps
-// the lock. Never treats our OWN pid as a live foreign holder — a same-process leftover is reclaimable.
-function lockOwnerIsDead(lockPath: string): boolean {
-  const pid = readLockOwnerPid(lockPath);
-  if (pid === undefined) return true;
-  if (pid === process.pid) return true;
+// The first line holds the PID, including for locks written before the generation stamp existed.
+// File age does not revoke a live or unconfirmed owner.
+function lockOwnerIsDead(stamp: string): boolean {
+  const pid = Number.parseInt(stamp, 10);
+  if (!Number.isInteger(pid) || pid <= 0) return true;
   try {
     process.kill(pid, 0);
     return false;
   } catch (error) {
-    return errorCode(error) !== "EPERM";
+    return errorCode(error) === "ESRCH";
   }
 }
 
-// Stages the owner PID in a per-attempt file, fsynced before it is ever linked into place. Content
-// is byte-identical to the original writeLockOwnerPid output ("<pid>\n") so readLockOwnerPid/
-// lockOwnerIsDead (unchanged, per doNot) and the "stamps the acquiring PID" pin need no changes.
-function stageLockOwnerPid(tempPath: string): string {
-  const stamp = `${String(process.pid)}\n`;
+// A per-acquisition nonce distinguishes even successive owners in one process.
+function stageLockOwner(tempPath: string, nonce: string): string {
+  const stamp = `${String(process.pid)}\n${nonce}\n`;
   const fd = openSync(tempPath, "wx");
   try {
     writeSync(fd, stamp);
@@ -336,13 +323,14 @@ function publishManifestLock(realBase: string, lockPath: string, deadline: numbe
     // A fixed-length staging name (not `<lockPath>.<uuid>`) keeps the filename inside the POSIX
     // limit for every runId the lock name itself admits, so a long runId cannot surface an
     // ENAMETOOLONG carrying the absolute path (CWE-209, guarded above for the lock itself).
-    const tempPath = resolveWithinWorkspace(realBase, `.${randomUUID()}.pidtmp`);
+    const nonce = randomUUID();
+    const tempPath = resolveWithinWorkspace(realBase, `.${nonce}.pidtmp`);
     try {
-      const stamp = stageLockOwnerPid(tempPath);
+      const stamp = stageLockOwner(tempPath, nonce);
       linkSync(tempPath, lockPath);
       return stamp;
     } catch (error) {
-      if (retryManifestLock(error, lockPath, deadline)) continue;
+      if (retryManifestLock(error, realBase, lockPath, deadline)) continue;
       throw new EvidenceWriteError(
         `evidence update lock failed: ${error instanceof Error ? error.message : "unknown"}`,
       );
@@ -360,36 +348,49 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   const ownedStamp = publishManifestLock(realBase, lockPath, deadline);
 
   return (): void => {
-    // Release only while the lock's content is still the stamp we published. Removing by path
-    // alone would drop a process that legitimately reclaimed this lock (as dead-owned or stale)
-    // out of its own critical section — and comparing by inode instead of content would not: a
-    // deleted inode can be reused by the very next create on the same path, so two genuinely
-    // different lock files could transiently share an inode number. A lock we decline to remove
-    // here is not stranded: the dead-owner and mtime-staleness reclaims still recover it.
-    let current: string | undefined;
-    try {
-      current = readFileSync(lockPath, "utf8");
-    } catch {
-      current = undefined;
-    }
-    if (current === ownedStamp) {
-      rmSync(lockPath, { force: true });
-    }
+    // A later acquisition, including in the same process, owns a different stamp.
+    if (readLockStamp(lockPath) === ownedStamp) rmSync(lockPath, { force: true });
   };
 }
 
-function retryManifestLock(error: unknown, lockPath: string, deadline: number): boolean {
-  if (errorCode(error) !== "EEXIST") {
-    return false;
+function acquireReclaimMarker(marker: string): boolean {
+  try {
+    closeSync(openSync(marker, "wx"));
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") return false;
+    throw new EvidenceWriteError("evidence update reclaim marker could not be created");
   }
-  // Reclaim IMMEDIATELY (no wait) when the recorded owner is dead/ownerless or the mtime is stale.
-  if (lockOwnerIsDead(lockPath) || lockIsStale(lockPath)) {
+}
+
+function reclaimDeadManifestLock(realBase: string, lockPath: string): boolean {
+  const stamp = readLockStamp(lockPath);
+  if (stamp === undefined || !lockOwnerIsDead(stamp)) return false;
+  // Only one contender may retire this observed lock generation. An abandoned marker keeps
+  // that generation closed. Case aliases share a marker on case-insensitive volumes.
+  const identity = createHash("sha256")
+    .update(JSON.stringify([lockPath.toLowerCase(), stamp]))
+    .digest("hex");
+  const marker = resolveWithinWorkspace(realBase, `.reclaim-${identity}.lock`);
+  if (!acquireReclaimMarker(marker)) return false;
+  try {
+    if (readLockStamp(lockPath) !== stamp || !lockOwnerIsDead(stamp)) return false;
     rmSync(lockPath, { force: true });
     return true;
+  } finally {
+    rmSync(marker, { force: true });
   }
-  if (Date.now() >= deadline) {
-    return false;
-  }
+}
+
+function retryManifestLock(
+  error: unknown,
+  realBase: string,
+  lockPath: string,
+  deadline: number,
+): boolean {
+  if (errorCode(error) !== "EEXIST") return false;
+  if (reclaimDeadManifestLock(realBase, lockPath)) return true;
+  if (Date.now() >= deadline) return false;
   sleepSync(MANIFEST_LOCK_POLL_MS);
   return true;
 }
@@ -399,14 +400,6 @@ function errorCode(error: unknown): string | undefined {
     return undefined;
   }
   return typeof error.code === "string" ? error.code : undefined;
-}
-
-function lockIsStale(lockPath: string): boolean {
-  try {
-    return Date.now() - lstatSync(lockPath).mtimeMs >= MANIFEST_LOCK_TIMEOUT_MS;
-  } catch {
-    return true;
-  }
 }
 
 function readManifestForUpdate(target: string, fs: WorkspaceFs): string | undefined {
