@@ -88,7 +88,7 @@ describe("secure workspace read compiler environment", () => {
     });
   });
 
-  it("resolves the Windows runtime toolchain even in a Developer Command Prompt", () => {
+  it("resolves the approved toolchain even in a Developer Command Prompt (#3084, #4713)", () => {
     let resolved = 0;
     const environment = buildCompilerEnvironment(
       "windows-x64",

@@ -510,7 +510,9 @@ the same inputs reproducible, so the build also checks the actual compiler and l
 bootstrapper when the approved installation is absent. It checks Microsoft's Authenticode signature
 and the bootstrapper digest before a side-by-side installation. Both helper builders resolve that
 installation through `scripts/lib/windows-msvc.mjs`, which requests x64, the exact toolset and SDK
-and verifies the compiler and linker before compiling. Portable staging still compares both
+and verifies the compiler and linker before compiling. An active Developer Command Prompt does not
+replace that resolution: its toolset can differ from the approved one and then builds other bytes.
+Portable staging still compares both
 unsigned helpers with the existing server pins. [Microsoft release history](https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history)
 [MSVC command-line toolchain selection](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line?view=msvc-170)
 

@@ -80,6 +80,10 @@ try {
     throw "The mount manager did not keep the application package entry."
   }
   Write-Output "windows-container-access: PASS - restored the stock application package entry."
+  if ($env:GITHUB_STEP_SUMMARY) {
+    "This Windows image lacked the stock application package entry on the mount manager, and the job restored it. The result does not cover a machine without that entry (#4774)." |
+      Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+  }
 }
 finally {
   $device.Dispose()
