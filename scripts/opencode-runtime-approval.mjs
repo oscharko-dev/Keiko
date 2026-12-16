@@ -11,11 +11,9 @@
 //                          id, after checking that the keychain holds exactly that key.
 //   qualify <package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex>
 //        --protocol-surface-sha256 <hex> --receipt <file>
-//                          Runs the shipping build's real-binary suites (every
-//                          opencode*.real.test.ts) on the OpenCode inside <package-dir>, with that
-//                          candidate's identity and no write flag, and only when they pass writes a
-//                          body-free qualification receipt: the package, the candidate, its payload
-//                          digests, the pin it was qualified against and this checkout's commit.
+//                          Runs the shipping build's required suites for this package's native
+//                          target. A successful body-free receipt names the host and suite evidence,
+//                          exact candidate and payload digests, shipping pin and checkout commit.
 //   sign <package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex>
 //        --protocol-surface-sha256 <hex> --qualification <file>
 //                          Signs the runtime package in <package-dir> (its own payload digests are
@@ -44,16 +42,19 @@ import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { Buffer } from "node:buffer";
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdtempSync,
-  readdirSync,
+  openSync,
   readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { machine, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
@@ -72,34 +73,142 @@ const TARGET_BY_PACKAGE = {
 const SILENT_SINK = Object.freeze({ write: () => undefined });
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const QUALIFICATION_KIND = "keiko-opencode-runtime-qualification";
-const REAL_SUITE = /^opencode.*\.real\.test\.ts$/u;
+const QUALIFICATION_SCHEMA = 2;
+const SERVER_ROOT = join(REPO_ROOT, "packages", "keiko-server");
+const SUITE_ROOT = join(SERVER_ROOT, "src", "coding-runtime");
+const WINDOWS_TARGET = "windows-x64";
+const WINDOWS_RELAY_PROBE = "windows-relay-confinement";
+const PORTABLE_SUITES = [
+  "opencodeNativeSessionCrossRoot.real.test.ts",
+  "opencodeNativeSessionResume.real.test.ts",
+  "opencodeServiceInventory.real.test.ts",
+];
+const DARWIN_SUITES = [
+  ...PORTABLE_SUITES,
+  "opencodeNativeChildLifecycle.real.test.ts",
+  "opencodeNativeDelivery.real.test.ts",
+  "opencodeNativeFilesystem.real.test.ts",
+  "opencodeNativeFormatter.real.test.ts",
+  "opencodeNativeMediaInput.real.test.ts",
+  "opencodeNativeProjectBoundary.real.test.ts",
+  "opencodeNativePromptInputs.real.test.ts",
+  "opencodeNativeQualification.real.test.ts",
+  "opencodeNativeRepositoryItems.real.test.ts",
+  "opencodeNativeRevert.real.test.ts",
+  "opencodeRipgrep.real.test.ts",
+  "opencodeRuntime.real.test.ts",
+].toSorted((left, right) => left.localeCompare(right, "en"));
+
+// These optional controls use a previous runtime or a separately provisioned canary account.
+// Every other assertion in a selected suite must run and pass.
+const OPTIONAL_ASSERTIONS = new Map([
+  [
+    "opencodeRuntime.real.test.ts",
+    ["starts under the current profile, answers info and exits cleanly on stdin EOF"],
+  ],
+  [
+    "opencodeNativeQualification.real.test.ts",
+    [
+      "keeps the account's credential files and its home out of a shell's reach in every mode, while the account reads and writes them",
+      "keeps a Keychain item out of a shell's reach in every mode, while the account itself reads it",
+    ],
+  ],
+]);
 
 /** This checkout's commit and whether its tracked and untracked files are unmodified. */
 function shippingCheckout() {
   // The trusted Git binary, never one found through PATH (javascript:S4036).
   const executable = resolveHostExecutable("git");
-  const git = (args) =>
-    spawnSync(executable, args, { cwd: REPO_ROOT, encoding: "utf8" }).stdout?.trim() ?? "";
+  const git = (args) => {
+    const run = spawnSync(executable, args, { cwd: REPO_ROOT, encoding: "utf8" });
+    return run.status === 0 ? run.stdout.trim() : undefined;
+  };
   return { commit: git(["rev-parse", "HEAD"]), clean: git(["status", "--porcelain"]) === "" };
 }
 
-/**
- * Runs every OpenCode real-binary suite of this build on one binary, as qualification does: the
- * candidate's identity set, every write flag and every other OpenCode override cleared, and the
- * counts read from Vitest's own JSON report.
- */
-function runRealSuites({ binary, resourceRoot, candidate }) {
-  const server = join(REPO_ROOT, "packages", "keiko-server");
-  const suites = readdirSync(join(server, "src", "coding-runtime"))
-    .filter((name) => REAL_SUITE.test(name))
-    .map((name) => join("src", "coding-runtime", name));
+function qualificationSuites(target) {
+  return target === WINDOWS_TARGET ? PORTABLE_SUITES : DARWIN_SUITES;
+}
+
+function readMacCpuBrand() {
+  const probe = spawnSync("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  return probe.status === 0 ? probe.stdout.trim() : "";
+}
+
+function readWindowsCpuArchitecture(windowsSystem) {
+  const systemRoot = windowsSystem.resolveWindowsSystemDirectory();
+  const powershell = windowsSystem.resolveWindowsPowerShellExecutable({ SystemRoot: systemRoot });
+  const script =
+    "$ErrorActionPreference = 'Stop'; " +
+    "(Get-CimInstance -ClassName Win32_Processor).Architecture -join ','";
+  const probe = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8",
+    timeout: 10_000,
+    windowsHide: true,
+    env: {
+      SystemRoot: systemRoot,
+      WINDIR: systemRoot,
+      PSModulePath: join(dirname(powershell), "Modules"),
+    },
+  });
+  return probe.status === 0 ? probe.stdout.trim() : "";
+}
+
+function readNativeHost(windowsSystem) {
+  const { platform, arch } = process;
+  if (platform === "win32") {
+    return { platform, arch, hardware: readWindowsCpuArchitecture(windowsSystem) };
+  }
+  if (platform === "darwin")
+    return { platform, arch, machine: machine(), hardware: readMacCpuBrand() };
+  return { platform, arch };
+}
+
+const MAC_HOSTS = new Map([
+  ["arm64", { machine: "arm64", hardware: /Apple/u, target: "macos-arm64" }],
+  ["x64", { machine: "x86_64", hardware: /Intel/u, target: "macos-x64" }],
+]);
+
+function nativeHostTarget(host) {
+  if (host.platform === "win32") {
+    return host.arch === "x64" && /^9(?:,9)*$/u.test(host.hardware) ? WINDOWS_TARGET : undefined;
+  }
+  if (host.platform !== "darwin") return undefined;
+  const native = MAC_HOSTS.get(host.arch);
+  if (
+    native === undefined ||
+    native.machine !== host.machine ||
+    !native.hardware.test(host.hardware)
+  )
+    return undefined;
+  return native.target;
+}
+
+function qualificationEnvironment(input) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => {
+      const canonical = name.toUpperCase();
+      return !canonical.startsWith("KEIKO_WRITE_") && !canonical.startsWith("KEIKO_OPENCODE_");
+    }),
+  );
+  return {
+    ...env,
+    KEIKO_OPENCODE_REAL_BINARY: input.binary,
+    KEIKO_OPENCODE_REAL_RESOURCE_ROOT: input.resourceRoot,
+    KEIKO_OPENCODE_REAL_CANDIDATE_VERSION: input.candidate.version,
+    KEIKO_OPENCODE_REAL_CANDIDATE_COMMIT: input.candidate.commit,
+    KEIKO_OPENCODE_REAL_CANDIDATE_RAW_SCHEMA_SHA256: input.candidate.rawSchemaSha256,
+    ...(input.target === WINDOWS_TARGET ? { KEIKO_OPENCODE_REAL_TOOL_PROFILE: "direct" } : {}),
+  };
+}
+
+/** Run the selected files and retain Vitest's report for the qualification verdict. */
+function runRealSuites(input) {
   const scratch = mkdtempSync(join(tmpdir(), "keiko-qualify-"));
   const report = join(scratch, "report.json");
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) => !name.startsWith("KEIKO_WRITE_") && !name.startsWith("KEIKO_OPENCODE_"),
-    ),
-  );
   try {
     const run = spawnSync(
       process.execPath,
@@ -109,44 +218,150 @@ function runRealSuites({ binary, resourceRoot, candidate }) {
         "--reporter=default",
         "--reporter=json",
         `--outputFile.json=${report}`,
-        ...suites,
+        "--maxWorkers=4",
+        ...input.suites.map((name) => join(SUITE_ROOT, name)),
       ],
-      {
-        cwd: server,
-        stdio: "inherit",
-        env: {
-          ...env,
-          KEIKO_OPENCODE_REAL_BINARY: binary,
-          KEIKO_OPENCODE_REAL_RESOURCE_ROOT: resourceRoot,
-          KEIKO_OPENCODE_REAL_CANDIDATE_VERSION: candidate.version,
-          KEIKO_OPENCODE_REAL_CANDIDATE_COMMIT: candidate.commit,
-          KEIKO_OPENCODE_REAL_CANDIDATE_RAW_SCHEMA_SHA256: candidate.rawSchemaSha256,
-        },
-      },
+      { cwd: SERVER_ROOT, stdio: "inherit", env: qualificationEnvironment(input) },
     );
-    const counts = existsSync(report) ? JSON.parse(readFileSync(report, "utf8")) : {};
     return {
       exitCode: run.status ?? 1,
-      suites: suites.length,
-      passed: counts.numPassedTests ?? 0,
-      failed: (counts.numFailedTests ?? 0) + (counts.numFailedTestSuites ?? 0),
-      skipped: (counts.numPendingTests ?? 0) + (counts.numTodoTests ?? 0),
+      report: existsSync(report) ? JSON.parse(readFileSync(report, "utf8")) : undefined,
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
+function suiteResult(file, name) {
+  if (file.status !== "passed" || !Array.isArray(file.assertionResults)) return undefined;
+  let passed = 0;
+  const skipped = [];
+  for (const assertion of file.assertionResults) {
+    if (assertion?.status === "passed") {
+      passed += 1;
+    } else if (assertion?.status === "skipped" && typeof assertion.title === "string") {
+      skipped.push(assertion.title);
+    } else {
+      return undefined;
+    }
+  }
+  return { name, passed, skipped };
+}
+
+function requiredSuiteResults(result, names) {
+  if (result.exitCode !== 0 || result.report?.success !== true) return undefined;
+  const files = result.report.testResults;
+  if (!Array.isArray(files) || files.length !== names.length) return undefined;
+  const results = new Map(
+    files.map((file) => {
+      if (typeof file?.name !== "string" || !isAbsolute(file.name)) return [undefined, undefined];
+      const name = relative(SUITE_ROOT, file.name);
+      return [name, suiteResult(file, name)];
+    }),
+  );
+  return names.map((name) => results.get(name));
+}
+
+function requiredSuiteEvidence(evidence, names) {
+  return (
+    Array.isArray(evidence) &&
+    evidence.length === names.length &&
+    names.every((name, index) => {
+      const result = evidence[index];
+      const optional = OPTIONAL_ASSERTIONS.get(name) ?? [];
+      return (
+        result?.name === name &&
+        Number.isSafeInteger(result.passed) &&
+        result.passed > 0 &&
+        Array.isArray(result.skipped) &&
+        new Set(result.skipped).size === result.skipped.length &&
+        result.skipped.every((title) => optional.includes(title))
+      );
+    })
+  );
+}
+
+function runWindowsConfinement(supervisor) {
+  const run = spawnSync(
+    process.execPath,
+    [
+      join(REPO_ROOT, "scripts", "testing", `test-${WINDOWS_RELAY_PROBE}.mjs`),
+      "--helper",
+      supervisor,
+    ],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      timeout: 120_000,
+      maxBuffer: 64 * 1024,
+    },
+  );
+  return run.status === 0 && /^windows-relay-confinement: PASS \(/mu.test(run.stdout);
+}
+
+/** Capture at most one byte beyond the compiled size to detect a growing or replaced file. */
+function readSupervisorSnapshot(path, size) {
+  const descriptor = openSync(path, "r");
+  try {
+    const held = fstatSync(descriptor);
+    if (!held.isFile() || held.size !== size) return undefined;
+    const bytes = Buffer.alloc(size + 1);
+    let used = 0;
+    while (used < bytes.length) {
+      const count = readSync(descriptor, bytes, used, bytes.length - used, used);
+      if (count === 0) break;
+      used += count;
+    }
+    return used === size ? bytes.subarray(0, size) : undefined;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function approvedWindowsSupervisor(packageDir, deps) {
+  const pin = deps.compiledApprovals[WINDOWS_TARGET]?.runtimeSupervisor;
+  const path = join(
+    packageDir,
+    "runtime",
+    `${deps.runtime.DEV_LANE_RUNTIME_SUPERVISOR_RELATIVE_PATH}.exe`,
+  );
+  const status = lstatSync(path, { throwIfNoEntry: false });
+  if (pin === undefined || !status?.isFile() || status.size !== pin.sizeBytes)
+    throw new Error("the package needs the shipping Windows runtime supervisor");
+  const bytes = readSupervisorSnapshot(path, pin.sizeBytes);
+  if (bytes === undefined || createHash("sha256").update(bytes).digest("hex") !== pin.sha256)
+    throw new Error("the package needs the shipping Windows runtime supervisor");
+  return { bytes, sha256: pin.sha256 };
+}
+
+function proveWindowsConfinement(packageDir, deps) {
+  const supervisor = approvedWindowsSupervisor(packageDir, deps);
+  const scratch = mkdtempSync(join(tmpdir(), "keiko-qualify-supervisor-"));
+  try {
+    const snapshot = join(scratch, "keiko-runtime-supervisor.exe");
+    writeFileSync(snapshot, supervisor.bytes, { flag: "wx" });
+    if (deps.runWindowsConfinement(snapshot) !== true)
+      throw new Error("the shipped supervisor did not pass Windows confinement");
+    approvedWindowsSupervisor(packageDir, deps);
+    return { probe: WINDOWS_RELAY_PROBE, supervisorSha256: supervisor.sha256 };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 async function defaultDeps() {
-  const [trust, keychain, admission, pins, attestation, runtime, approvals] = await Promise.all([
-    import("../packages/keiko-security/dist/opencode-runtime-approval-trust.js"),
-    import("../packages/keiko-security/dist/macos-keychain.js"),
-    import("../packages/keiko-server/dist/coding-runtime/opencodeRuntimeAdmission.js"),
-    import("../packages/keiko-contracts/dist/opencode-runtime-pins.js"),
-    import("../packages/keiko-security/dist/portable-tree-attestation.js"),
-    import("../packages/keiko-server/dist/coding-runtime/devLanePortableCodingRuntime.js"),
-    import("../packages/keiko-server/dist/coding-runtime/npmLaneRuntimeApprovals.js"),
-  ]);
+  const [trust, keychain, admission, pins, attestation, runtime, approvals, windowsSystem] =
+    await Promise.all([
+      import("../packages/keiko-security/dist/opencode-runtime-approval-trust.js"),
+      import("../packages/keiko-security/dist/macos-keychain.js"),
+      import("../packages/keiko-server/dist/coding-runtime/opencodeRuntimeAdmission.js"),
+      import("../packages/keiko-contracts/dist/opencode-runtime-pins.js"),
+      import("../packages/keiko-security/dist/portable-tree-attestation.js"),
+      import("../packages/keiko-server/dist/coding-runtime/devLanePortableCodingRuntime.js"),
+      import("../packages/keiko-server/dist/coding-runtime/npmLaneRuntimeApprovals.js"),
+      import("../packages/keiko-security/dist/windows-system-directory.js"),
+    ]);
   return {
     trust,
     admission,
@@ -158,7 +373,9 @@ async function defaultDeps() {
     treeDigest: attestation.computePortableSidecarPayloadTreeDigest,
     platform: process.platform,
     shippingCheckout,
+    readNativeHost: () => readNativeHost(windowsSystem),
     runRealSuites,
+    runWindowsConfinement,
     now: () => new Date(),
     readKey: () =>
       keychain.readMacosKeychainSecret(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, { sink: SILENT_SINK }),
@@ -232,8 +449,9 @@ function packageFacts(packageDir) {
   if (!isAbsolute(packageDir))
     throw new TypeError("the package directory must be an absolute path");
   const manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
+  if (!Object.hasOwn(TARGET_BY_PACKAGE, manifest.name))
+    throw new Error("not a Keiko coding runtime package");
   const target = TARGET_BY_PACKAGE[manifest.name];
-  if (target === undefined) throw new Error("not a Keiko coding runtime package");
   const executable = `bin/opencode${target === "windows-x64" ? ".exe" : ""}`;
   const payload = join(packageDir, ...PAYLOAD);
   const files = {
@@ -322,45 +540,79 @@ export function qualify(packageDir, options, deps) {
   if (!COMMIT.test(checkout.commit) || !checkout.clean) {
     throw new Error("qualify from an unmodified checkout of the shipping Keiko version");
   }
-  const resourceRoot = dirname(join(packageDir, ...PAYLOAD));
+  const hostTarget = nativeHostTarget(deps.readNativeHost());
+  if (hostTarget !== body.target) {
+    const host = body.target === WINDOWS_TARGET ? "Windows x64" : body.target;
+    throw new Error(`qualify this package on native ${host} hardware`);
+  }
+  const names = qualificationSuites(hostTarget);
   const result = deps.runRealSuites({
+    target: hostTarget,
+    suites: names,
     binary: packageFacts(packageDir).files.executable,
-    resourceRoot,
+    resourceRoot: dirname(join(packageDir, ...PAYLOAD)),
     candidate: {
       version: body.upstream.version,
       commit: body.upstream.commit,
       rawSchemaSha256: body.upstream.rawSchemaSha256,
     },
   });
-  if (result.exitCode !== 0 || result.failed > 0 || result.passed === 0) {
-    throw new Error(
-      `the real-binary suites did not qualify this release (${String(result.passed)} passed, ${String(result.failed)} failed)`,
-    );
+  const suites = requiredSuiteResults(result, names);
+  if (!requiredSuiteEvidence(suites, names)) {
+    throw new Error("the required real-binary suites did not qualify this release");
   }
-  // The payload is read again after the suites: bytes that changed while they ran qualify nothing.
+  const windowsConfinement =
+    hostTarget === WINDOWS_TARGET ? proveWindowsConfinement(packageDir, deps) : undefined;
+  // The payload is read again after qualification: changed bytes qualify nothing.
   if (qualifiedFacts(approvalBody(packageDir, options, deps)) !== qualifiedFacts(body)) {
     throw new Error("the package payload changed while it was qualified");
   }
+  if (!sameCleanCheckout(checkout.commit, deps)) {
+    throw new Error("the shipping checkout changed while the package was qualified");
+  }
   return {
-    schemaVersion: 1,
+    schemaVersion: QUALIFICATION_SCHEMA,
     kind: QUALIFICATION_KIND,
     ...JSON.parse(qualifiedFacts(body)),
+    hostTarget,
     shippingCommit: checkout.commit,
-    suites: { files: result.suites, passed: result.passed, skipped: result.skipped },
+    suites,
+    ...(windowsConfinement === undefined ? {} : { windowsConfinement }),
     qualifiedAt: deps.now().toISOString(),
   };
 }
 
-/** Why a receipt does not qualify this package for signing, or `undefined` when it does. */
-function qualificationRefusal(receipt, body, deps) {
-  if (receipt?.schemaVersion !== 1 || receipt.kind !== QUALIFICATION_KIND) {
+function sameCleanCheckout(commit, deps) {
+  const actual = deps.shippingCheckout();
+  return actual.clean && COMMIT.test(commit ?? "") && commit === actual.commit;
+}
+
+function boundaryEvidenceMatches(receipt, packageDir, deps) {
+  const evidence = receipt.windowsConfinement;
+  if (receipt.target !== WINDOWS_TARGET) return evidence === undefined;
+  return (
+    evidence?.probe === WINDOWS_RELAY_PROBE &&
+    evidence.supervisorSha256 === approvedWindowsSupervisor(packageDir, deps).sha256
+  );
+}
+
+/** Why a receipt does not qualify this exact package for signing. */
+function qualificationRefusal(receipt, packageDir, body, deps) {
+  if (receipt?.schemaVersion !== QUALIFICATION_SCHEMA || receipt.kind !== QUALIFICATION_KIND) {
     return "--qualification is not a qualification receipt";
   }
   if (qualifiedFacts(receipt) !== qualifiedFacts(body)) {
     return "the package is not the one that was qualified (its payload, candidate or pin differ)";
   }
-  if (receipt.shippingCommit !== deps.shippingCheckout().commit) {
-    return "the release was qualified in another Keiko checkout; sign where it was qualified";
+  if (!sameCleanCheckout(receipt.shippingCommit, deps)) {
+    return "the release was qualified in another Keiko checkout; sign from the same unmodified commit";
+  }
+  if (
+    receipt.hostTarget !== body.target ||
+    !requiredSuiteEvidence(receipt.suites, qualificationSuites(body.target)) ||
+    !boundaryEvidenceMatches(receipt, packageDir, deps)
+  ) {
+    return "the qualification receipt is missing required native target or suite evidence";
   }
   return undefined;
 }
@@ -369,7 +621,7 @@ export function sign(packageDir, options, deps) {
   const out = join(packageDir, ...APPROVAL_PATH);
   if (existsSync(out)) throw new Error("the package already carries an approval; build it afresh");
   const body = approvalBody(packageDir, options, deps);
-  const refusal = qualificationRefusal(options.qualification, body, deps);
+  const refusal = qualificationRefusal(options.qualification, packageDir, body, deps);
   if (refusal !== undefined) throw new Error(refusal);
   const stored = deps.readKey();
   if (stored.kind !== "found") throw new Error("no owner key in the keychain; run keygen first");
@@ -473,8 +725,9 @@ function runQualify(packageDir, rest, deps, print) {
     flag: "wx",
     mode: 0o644,
   });
+  const passed = receipt.suites.reduce((sum, suite) => sum + suite.passed, 0);
   print(
-    `Qualified OpenCode ${receipt.upstream.version} for ${receipt.target}: ${String(receipt.suites.passed)} tests passed`,
+    `Qualified OpenCode ${receipt.upstream.version} for ${receipt.target}: ${String(passed)} tests passed`,
   );
   return 0;
 }

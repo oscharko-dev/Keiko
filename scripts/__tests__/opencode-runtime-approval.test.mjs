@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -11,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -40,6 +42,16 @@ const HELPER = "helper-binary";
 const LICENSE = "MIT\n";
 const SBOM = "{}\n";
 const PACKAGE_NAME = "@oscharko-dev/keiko-coding-runtime-darwin-arm64";
+const WINDOWS_PACKAGE = "@oscharko-dev/keiko-coding-runtime-win32-x64";
+const WINDOWS_SUPERVISOR = "reviewed-supervisor";
+const WINDOWS_SUITES = [
+  "opencodeNativeSessionCrossRoot.real.test.ts",
+  "opencodeNativeSessionResume.real.test.ts",
+  "opencodeServiceInventory.real.test.ts",
+];
+const REAL_SUITE_ROOT = fileURLToPath(
+  new URL("../../packages/keiko-server/src/coding-runtime/", import.meta.url),
+);
 
 function sha256(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -79,7 +91,10 @@ function runtimePackage(name = PACKAGE_NAME) {
   roots.push(root);
   write(join(root, "package.json"), JSON.stringify({ name }));
   const payload = join(root, "runtime", "opencode-compatible", "payload");
-  write(join(payload, "bin", "opencode"), EXECUTABLE, 0o755);
+  const binary = name === WINDOWS_PACKAGE ? "opencode.exe" : "opencode";
+  write(join(payload, "bin", binary), EXECUTABLE, 0o755);
+  if (name === WINDOWS_PACKAGE)
+    write(join(root, "runtime", "native", "keiko-runtime-supervisor.exe"), WINDOWS_SUPERVISOR);
   write(join(payload, "evidence", "LICENSE"), LICENSE);
   write(join(payload, "evidence", "sbom.cdx.json"), SBOM);
   write(join(root, "runtime", "native", "keiko-secure-workspace-read"), HELPER, 0o755);
@@ -102,7 +117,8 @@ function deps(overrides = {}) {
     treeDigest: computePortableSidecarPayloadTreeDigest,
     platform: "darwin",
     shippingCheckout: () => CHECKOUT,
-    runRealSuites: () => PASSED,
+    readNativeHost: () => MAC_HOST,
+    runRealSuites: ({ suites }) => suiteReport(suites),
     now: () => new Date("2026-12-12T06:00:00.000Z"),
     readKey: () => (stored === undefined ? { kind: "absent" } : { kind: "found", secret: stored }),
     // Like the keychain's create-only add: an existing item is left alone.
@@ -116,7 +132,49 @@ function deps(overrides = {}) {
 }
 
 const CHECKOUT = { commit: "f".repeat(40), clean: true };
-const PASSED = { exitCode: 0, suites: 15, passed: 120, failed: 0, skipped: 2 };
+const MAC_HOST = { platform: "darwin", arch: "arm64", machine: "arm64", hardware: "Apple M4" };
+const INTEL_HOST = {
+  platform: "darwin",
+  arch: "x64",
+  machine: "x86_64",
+  hardware: "Intel processor",
+};
+const MAC_SUITES = readdirSync(REAL_SUITE_ROOT)
+  .filter((name) => /^opencode.*\.real\.test\.ts$/u.test(name))
+  .toSorted();
+const WINDOWS_HOST = { platform: "win32", arch: "x64", hardware: "9" };
+const WINDOWS_PIN = {
+  sha256: sha256(WINDOWS_SUPERVISOR),
+  sizeBytes: WINDOWS_SUPERVISOR.length,
+};
+
+function suiteReport(suites, skippedFile) {
+  return {
+    exitCode: 0,
+    report: {
+      success: true,
+      testResults: suites.map((name) => {
+        const status = name === skippedFile ? "skipped" : "passed";
+        const title = "candidate proof";
+        return {
+          name: join(REAL_SUITE_ROOT, name),
+          status: "passed",
+          assertionResults: [{ status, title, fullName: title }],
+        };
+      }),
+    },
+  };
+}
+
+function windowsOwner(overrides = {}) {
+  return deps({
+    compiledApprovals: { "windows-x64": { runtimeSupervisor: WINDOWS_PIN } },
+    readNativeHost: () => WINDOWS_HOST,
+    runRealSuites: ({ suites }) => suiteReport(suites),
+    runWindowsConfinement: () => true,
+    ...overrides,
+  });
+}
 
 /** The sign options with a receipt of the package as it is now, qualified in the shipping build. */
 function qualified(packageDir, owner, options = OPTIONS) {
@@ -403,7 +461,7 @@ describe("opencode-runtime-approval", () => {
     const owner = deps({
       runRealSuites: (input) => {
         runs.push(input);
-        return PASSED;
+        return suiteReport(input.suites);
       },
     });
     keygen(owner);
@@ -412,6 +470,8 @@ describe("opencode-runtime-approval", () => {
     const receipt = qualify(packageDir, OPTIONS, owner);
     expect(runs).toEqual([
       {
+        target: "macos-arm64",
+        suites: MAC_SUITES,
         binary: join(compatible, "payload", "bin", "opencode"),
         resourceRoot: compatible,
         candidate: {
@@ -426,7 +486,9 @@ describe("opencode-runtime-approval", () => {
       target: "macos-arm64",
       packageName: PACKAGE_NAME,
       shippingCommit: CHECKOUT.commit,
-      suites: { files: 15, passed: 120, skipped: 2 },
+      schemaVersion: 2,
+      hostTarget: "macos-arm64",
+      suites: MAC_SUITES.map((name) => ({ name, passed: 1, skipped: [] })),
       qualifiedAgainst: {
         version: OPENCODE_PINNED_VERSION,
         protocolSurfaceSha256: OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
@@ -460,13 +522,19 @@ describe("opencode-runtime-approval", () => {
   it("qualifies nothing unless every suite ran green on unchanged bytes in a clean checkout", () => {
     const packageDir = runtimePackage();
     const refused = (overrides) => () => qualify(packageDir, OPTIONS, deps(overrides));
-    expect(refused({ runRealSuites: () => ({ ...PASSED, failed: 1 }) })).toThrow(
-      /did not qualify/u,
-    );
-    expect(refused({ runRealSuites: () => ({ ...PASSED, exitCode: 1 }) })).toThrow(
-      /did not qualify/u,
-    );
-    expect(refused({ runRealSuites: () => ({ ...PASSED, passed: 0 }) })).toThrow(
+    expect(
+      refused({
+        runRealSuites: ({ suites }) => {
+          const result = suiteReport(suites);
+          result.report.testResults[0].assertionResults[0].status = "failed";
+          return result;
+        },
+      }),
+    ).toThrow(/did not qualify/u);
+    expect(
+      refused({ runRealSuites: ({ suites }) => ({ ...suiteReport(suites), exitCode: 1 }) }),
+    ).toThrow(/did not qualify/u);
+    expect(refused({ runRealSuites: ({ suites }) => suiteReport(suites.slice(1)) })).toThrow(
       /did not qualify/u,
     );
     expect(refused({ shippingCheckout: () => ({ ...CHECKOUT, clean: false }) })).toThrow(
@@ -484,12 +552,169 @@ describe("opencode-runtime-approval", () => {
       "opencode",
     );
     const swapped = {
-      runRealSuites: () => {
+      runRealSuites: ({ suites }) => {
         write(executable, "#!/bin/sh\necho swapped\n", 0o755);
-        return PASSED;
+        return suiteReport(suites);
       },
     };
     expect(refused(swapped)).toThrow(/changed while it was qualified/u);
+  });
+
+  it("refuses a Windows x64 process on ARM hardware before launching qualification", () => {
+    const owner = windowsOwner({
+      readNativeHost: () => ({ ...WINDOWS_HOST, hardware: "12" }),
+      runRealSuites: () => {
+        throw new Error("the selected suites must not launch");
+      },
+    });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /native Windows x64/u,
+    );
+  });
+
+  it("rejects a fully skipped required suite even when tests pass in other files", () => {
+    const owner = windowsOwner({
+      runRealSuites: ({ suites }) => suiteReport(suites, WINDOWS_SUITES[1]),
+    });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /did not qualify/u,
+    );
+  });
+
+  it("recognizes the previous-binary control when the Vitest reporter marks it skipped", () => {
+    const optional =
+      "starts under the current profile, answers info and exits cleanly on stdin EOF";
+    const file = join(REAL_SUITE_ROOT, "opencodeRuntime.real.test.ts");
+    const run = (status) =>
+      deps({
+        runRealSuites: ({ suites }) => {
+          const result = suiteReport(suites);
+          result.report.testResults
+            .find(({ name }) => name === file)
+            .assertionResults.push({
+              title: optional,
+              status,
+            });
+          return result;
+        },
+      });
+    const packageDir = runtimePackage();
+    const receipt = qualify(packageDir, OPTIONS, run("skipped"));
+    expect(receipt.suites).toContainEqual({
+      name: "opencodeRuntime.real.test.ts",
+      passed: 1,
+      skipped: [optional],
+    });
+    expect(() => qualify(packageDir, OPTIONS, run("pending"))).toThrow(/did not qualify/u);
+  });
+
+  it("requires the shipped Windows supervisor's native boundary proof", () => {
+    const owner = windowsOwner({ runWindowsConfinement: () => false });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /did not pass Windows confinement/u,
+    );
+  });
+
+  it("qualifies Intel macOS with the same boundary suites as Apple silicon", () => {
+    const packageDir = runtimePackage("@oscharko-dev/keiko-coding-runtime-darwin-x64");
+    const runs = [];
+    const owner = deps({
+      readNativeHost: () => INTEL_HOST,
+      runRealSuites: (input) => {
+        runs.push(input);
+        return suiteReport(input.suites);
+      },
+    });
+    const translated = {
+      ...owner,
+      readNativeHost: () => ({ ...INTEL_HOST, hardware: "Apple M4" }),
+    };
+    expect(() => qualify(packageDir, OPTIONS, translated)).toThrow(/on native macos-x64/u);
+    expect(runs).toEqual([]);
+
+    const receipt = qualify(packageDir, OPTIONS, owner);
+    expect(receipt.hostTarget).toBe("macos-x64");
+    expect(runs[0].suites).toEqual(MAC_SUITES);
+    expect(receipt.suites.map(({ name }) => name)).toEqual(MAC_SUITES);
+    expect(receipt.windowsConfinement).toBeUndefined();
+  });
+
+  it("binds the Windows suite set and shipped relay proof when signing on macOS", () => {
+    const packageDir = runtimePackage(WINDOWS_PACKAGE);
+    const runs = [];
+    const probes = [];
+    const owner = windowsOwner({
+      runRealSuites: (input) => {
+        runs.push(input);
+        return suiteReport(input.suites);
+      },
+      runWindowsConfinement: (snapshot) => {
+        probes.push(snapshot);
+        expect(readFileSync(snapshot, "utf8")).toBe(WINDOWS_SUPERVISOR);
+        expect(snapshot.startsWith(packageDir)).toBe(false);
+        return true;
+      },
+    });
+    const receipt = qualify(packageDir, OPTIONS, owner);
+    expect(runs).toEqual([
+      expect.objectContaining({
+        target: "windows-x64",
+        binary: join(
+          packageDir,
+          "runtime",
+          "opencode-compatible",
+          "payload",
+          "bin",
+          "opencode.exe",
+        ),
+        suites: WINDOWS_SUITES,
+      }),
+    ]);
+    expect(probes).toHaveLength(1);
+    expect(() => readFileSync(probes[0])).toThrow();
+    expect(receipt).toMatchObject({
+      schemaVersion: 2,
+      hostTarget: "windows-x64",
+      target: "windows-x64",
+      suites: WINDOWS_SUITES.map((name) => ({ name, passed: 1, skipped: [] })),
+      windowsConfinement: {
+        probe: "windows-relay-confinement",
+        supervisorSha256: WINDOWS_PIN.sha256,
+      },
+    });
+    expect(JSON.stringify(receipt)).not.toContain(packageDir);
+
+    const signer = { ...owner, readNativeHost: () => MAC_HOST };
+    keygen(signer);
+    for (const patch of [
+      { hostTarget: "macos-arm64" },
+      { suites: receipt.suites.slice(1) },
+      { suites: [receipt.suites[0], receipt.suites[0], receipt.suites[2]] },
+      {
+        suites: [
+          { ...receipt.suites[0], skipped: ["required child boundary"] },
+          ...receipt.suites.slice(1),
+        ],
+      },
+      { windowsConfinement: { ...receipt.windowsConfinement, supervisorSha256: "f".repeat(64) } },
+      { windowsConfinement: undefined },
+    ]) {
+      expect(() =>
+        sign(packageDir, { ...OPTIONS, qualification: { ...receipt, ...patch } }, signer),
+      ).toThrow(/missing required native target or suite evidence/u);
+    }
+    const legacy = { ...receipt, schemaVersion: 1 };
+    expect(() => sign(packageDir, { ...OPTIONS, qualification: legacy }, signer)).toThrow(
+      /not a qualification receipt/u,
+    );
+    const supervisor = join(packageDir, "runtime", "native", "keiko-runtime-supervisor.exe");
+    write(supervisor, "x".repeat(WINDOWS_SUPERVISOR.length));
+    expect(() => sign(packageDir, { ...OPTIONS, qualification: receipt }, signer)).toThrow(
+      /shipping Windows runtime supervisor/u,
+    );
+    write(supervisor, WINDOWS_SUPERVISOR);
+    expect(sign(packageDir, { ...OPTIONS, qualification: receipt }, signer).version).toBe(NEWER);
+    expect(probes).toHaveLength(1);
   });
 
   it("writes the receipt from the command line and requires it to sign", async () => {
@@ -522,7 +747,9 @@ describe("opencode-runtime-approval", () => {
     expect(
       await main(["sign", packageDir, ...candidate, "--qualification", receiptFile], owner, print),
     ).toBe(0);
-    expect(printed.join("\n")).toMatch(/Qualified OpenCode .* 120 tests passed/u);
+    expect(printed.join("\n")).toContain(
+      `Qualified OpenCode ${NEWER} for macos-arm64: ${String(MAC_SUITES.length)} tests passed`,
+    );
   });
 
   it("prints usage for an unknown command", async () => {
