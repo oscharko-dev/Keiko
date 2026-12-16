@@ -163,7 +163,7 @@ export function ViewerDialog({
   useModalInteractionLock({
     initialFocusRef,
     returnFocusFallback,
-    modalFocusScopeRef: returnFocusFallback === undefined ? undefined : dialog,
+    modalFocusScopeRef: dialog,
   });
   useFocusLateScrollRegion(dialog);
   return createPortal(
