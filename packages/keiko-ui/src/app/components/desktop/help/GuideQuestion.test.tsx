@@ -13,6 +13,12 @@ import { guideSegments, guideText } from "./guideReading";
 import { helpContent } from "./helpContent";
 import { HelpWindow } from "./HelpWindow";
 
+// jsdom has neither WebGL nor the prebuilt browser module.
+vi.mock("./keikoAvatarModule", () => ({
+  loadKeikoAvatar: (): Promise<unknown> =>
+    Promise.resolve({ mountKeiko: () => (): void => undefined }),
+}));
+
 vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
   reportClientDiagnostic: vi.fn(),

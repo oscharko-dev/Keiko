@@ -2425,6 +2425,15 @@ including pauses. A `read` carries no `helpTrigger` and no `navigationOutcome`. 
 again is a new session with its own correlation id. A started line without its settled line means the
 page itself went away while Keiko was reading.
 
+The orb reads aloud when the gateway offers speech output with a mapped voice (#4655); otherwise, and
+after a voice failed, it shows the steps as text. The speech requests and their failures are the chat's
+own read-aloud lines. A spoken question is the chat's batch dialogue: its `voice.dialogue.stage` lines
+(`started`, `turn-submitted`, `answer-ready`, `interrupted`, `stopped`) frame the same
+`help.answer.completed` line a typed question has. A mascot that could not be drawn (no WebGL, module
+not loaded) and a clip that could not be analysed for his mouth are client diagnostics with error
+evidence only; the still picture and an estimated mouth movement stand in. No spoken text, transcript
+or audio enters these lines.
+
 A question typed into the orb's panel (#4654) is one `help.answer.completed` line, written by the
 server under the request's correlation id once the question is settled. `outcome` is `answered`,
 `not-covered` (the guide does not hold the answer), `invalid-request`, `model-unavailable` (no chat

@@ -11,12 +11,14 @@ import { startGuideReadSession } from "./guideReadSession";
 
 /**
  * The reading of one guide. A read session runs from the start of a reading until it finishes, is
- * stopped or its component goes away; pausing stays inside the session.
+ * stopped or its component goes away; pausing stays inside the session. A voice that comes or goes
+ * during a reading starts another session.
  */
 export function useGuideReading(
   topic: HelpTopic,
   stepCount: number,
   segmentCount: number,
+  mode: "text" | "voice",
 ): readonly [GuideReadingState, Dispatch<GuideReadingAction>] {
   const [state, dispatch] = useReducer(
     (current: GuideReadingState, action: GuideReadingAction) =>
@@ -30,10 +32,10 @@ export function useGuideReading(
   const active = state.status !== "idle";
   useEffect(() => {
     if (!active) return;
-    const endSession = startGuideReadSession(topic, { mode: "text", stepCount });
+    const endSession = startGuideReadSession(topic, { mode, stepCount });
     return (): void => {
       endSession(stepsReached(furthest.current, stepCount));
     };
-  }, [active, topic, stepCount]);
+  }, [active, topic, stepCount, mode]);
   return [state, dispatch];
 }

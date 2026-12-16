@@ -1,12 +1,12 @@
-import type { Dispatch, ReactNode, Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import type { OptionalWidgetMessageKey } from "@/lib/i18n-messages.optional.en";
 import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
 import type { GuideReadingAction, GuideReadingState, GuideSegment } from "./guideReading";
 import { ExchangeCaption, exchangeText, QuestionArea } from "./GuideQuestion";
 import type { KeikoOrbState } from "./KeikoOrb";
-import { PacedText } from "./PacedText";
-import type { GuideQuestion } from "./useGuideQuestion";
+import { PacedText, SpokenText } from "./PacedText";
+import type { GuideSession } from "./useGuideSession";
 import styles from "./GuideOrb.module.css";
 
 const CloseIcon = Icons.close;
@@ -26,21 +26,18 @@ const STATE_KEYS = {
 interface GuideOrbPanelProps {
   readonly t: OptionalWidgetTranslate;
   readonly guideTitle: string;
-  readonly orbState: KeikoOrbState;
-  readonly reading: GuideReadingState;
+  readonly session: GuideSession;
   readonly segment: GuideSegment;
   readonly segments: readonly GuideSegment[];
-  readonly questions: GuideQuestion;
-  readonly noModel: boolean;
   readonly onOpenModelSettings: () => void;
-  readonly dispatch: Dispatch<GuideReadingAction>;
   readonly onClose: () => void;
   readonly playRef: Ref<HTMLButtonElement>;
 }
 
-/** The panel under the orb: what Keiko reads or answers, the question field, the reading controls. */
+/** The panel Keiko stands on: what he reads or answers, the question field, the controls. */
 export function GuideOrbPanel(props: GuideOrbPanelProps): ReactNode {
-  const { t, guideTitle, reading, questions, segments, dispatch, onClose, playRef } = props;
+  const { t, guideTitle, session, segment, segments, onClose, playRef } = props;
+  const { reading, questions, dispatch, spoken } = session;
   const { exchange } = questions;
   const asked = exchange === null ? null : exchangeText(exchange, segments, t);
   const act = (action: GuideReadingAction): void => {
@@ -53,56 +50,56 @@ export function GuideOrbPanel(props: GuideOrbPanelProps): ReactNode {
       className={styles.cmpPanel}
       aria-label={t("help.orb.panel", { title: guideTitle })}
     >
-      <PanelHeader {...props} onClose={onClose} />
-      {/* The visible words are paced for the eye; assistive technology gets each text once, whole. */}
-      <output className="sr-only">
+      <PanelHeader t={t} session={session} segment={segment} onClose={onClose} />
+      {/* The visible words are paced for the eye; assistive technology gets each text once, whole,
+          and does not talk over Keiko's own voice. */}
+      <output className="sr-only" aria-live={spoken === null ? "polite" : "off"}>
         {asked === null
-          ? announcement(props)
+          ? announcement(t, session, segment)
           : joined([asked.question, asked.answer, asked.source ?? undefined])}
       </output>
       <div className={styles.cmpCaption} aria-hidden="true">
-        {asked === null ? <Caption {...props} /> : <ExchangeCaption text={asked} />}
+        {asked === null ? (
+          <Caption t={t} session={session} segment={segment} />
+        ) : (
+          <ExchangeCaption text={asked} />
+        )}
       </div>
       <QuestionArea
         t={t}
         exchange={exchange}
-        noModel={props.noModel}
-        onAsk={(question) => {
-          dispatch("pause");
-          questions.ask(question);
-        }}
+        noModel={session.noModel}
+        dialogue={session.dialogue}
+        onAsk={session.ask}
         onOpenModelSettings={props.onOpenModelSettings}
       />
+      {session.voiceFailed ? (
+        <output className={styles.cmpNotice}>{t("help.orb.voice.failed")}</output>
+      ) : null}
       <ReadingControls t={t} status={reading.status} act={act} playRef={playRef} />
     </dialog>
   );
 }
 
-function stateKey({
-  orbState,
-  reading,
-}: Pick<GuideOrbPanelProps, "orbState" | "reading">): OptionalWidgetMessageKey {
-  return orbState === "idle" && reading.status === "paused"
+type SegmentProps = Pick<GuideOrbPanelProps, "t" | "session" | "segment">;
+
+function stateKey({ presence, reading }: GuideSession): OptionalWidgetMessageKey {
+  return presence.state === "idle" && reading.status === "paused"
     ? "help.orb.state.paused"
-    : STATE_KEYS[orbState];
+    : STATE_KEYS[presence.state];
 }
 
 function PanelHeader({
   t,
-  orbState,
-  reading,
+  session,
   segment,
-  questions,
   onClose,
-}: Pick<
-  GuideOrbPanelProps,
-  "t" | "orbState" | "reading" | "segment" | "questions" | "onClose"
->): ReactNode {
+}: SegmentProps & Pick<GuideOrbPanelProps, "onClose">): ReactNode {
   // While a question is open, the panel is not about the place in the reading.
-  const placed = reading.status !== "idle" && questions.exchange === null;
+  const placed = session.reading.status !== "idle" && session.questions.exchange === null;
   return (
     <header className={styles.cmpHeader}>
-      <span className={styles.cmpState}>{t(stateKey({ orbState, reading }))}</span>
+      <span className={styles.cmpState}>{t(stateKey(session))}</span>
       {placed ? <span className={styles.cmpPosition}>{segment.label}</span> : null}
       <IconButton label={t("help.orb.close")} onPress={onClose}>
         <CloseIcon size={16} />
@@ -116,40 +113,43 @@ function joined(parts: readonly (string | undefined)[]): string {
 }
 
 // What the reading says right now, as one text.
-function announcement({
-  t,
-  reading,
-  segment,
-}: Pick<GuideOrbPanelProps, "t" | "reading" | "segment">): string {
+function announcement(
+  t: OptionalWidgetTranslate,
+  { reading, spoken }: GuideSession,
+  segment: GuideSegment,
+): string {
   if (reading.status === "idle")
     return t(reading.finished ? "help.orb.finished" : "help.orb.ready");
+  if (spoken?.kind === "greeting") return spoken.text;
   return joined([segment.label, segment.title, segment.text]);
 }
 
-function Caption({
-  t,
-  reading,
-  segment,
-  dispatch,
-}: Pick<GuideOrbPanelProps, "t" | "reading" | "segment" | "dispatch">): ReactNode {
+function Caption({ t, session, segment }: SegmentProps): ReactNode {
+  const { reading, spoken, dispatch } = session;
   if (reading.status === "idle")
     return (
       <p className={styles.cmpText}>
         {t(reading.finished ? "help.orb.finished" : "help.orb.ready")}
       </p>
     );
+  if (spoken?.kind === "greeting")
+    return <SpokenText text={spoken.text} spoken={spoken.text} progress={spoken.progress} />;
   return (
     <>
       {segment.title === undefined ? null : <p className={styles.cmpStepTitle}>{segment.title}</p>}
-      <PacedText
-        key={reading.visit}
-        text={segment.text}
-        leadIn={segment.title ?? ""}
-        running={reading.status === "reading"}
-        onRead={() => {
-          dispatch("read");
-        }}
-      />
+      {spoken === null ? (
+        <PacedText
+          key={reading.visit}
+          text={segment.text}
+          leadIn={segment.title ?? ""}
+          running={reading.status === "reading"}
+          onRead={() => {
+            dispatch("read");
+          }}
+        />
+      ) : (
+        <SpokenText text={segment.text} spoken={spoken.text} progress={spoken.progress} />
+      )}
     </>
   );
 }
