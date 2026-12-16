@@ -107,11 +107,11 @@ function Assert-WindowsRuntimeInstallerElevated {
   }
 }
 
-function Assert-WindowsRuntimeBootstrapper([string]$Path, [string]$Sha256) {
+function Assert-WindowsRuntimeBootstrapper([string]$Path, [string]$Sha256, [hashtable]$BootstrapperCommands) {
   if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $Sha256) {
     throw "Windows runtime bootstrapper SHA-256 does not match the reviewed pin."
   }
-  $signature = Get-AuthenticodeSignature -LiteralPath $Path
+  $signature = & $BootstrapperCommands.ReadSignature -LiteralPath $Path
   if ($signature.Status -ne "Valid" -or $null -eq $signature.SignerCertificate) {
     throw "Windows runtime bootstrapper has no valid Authenticode signature."
   }
@@ -121,20 +121,20 @@ function Assert-WindowsRuntimeBootstrapper([string]$Path, [string]$Sha256) {
   }
 }
 
-function Invoke-WindowsRuntimeBootstrapper($VisualStudio, [string]$InstallationPath) {
+function Invoke-WindowsRuntimeBootstrapper($VisualStudio, [string]$InstallationPath, [hashtable]$BootstrapperCommands) {
   $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) "keiko-toolchain-$([guid]::NewGuid().ToString('N'))"
   $null = New-Item -ItemType Directory -Path $temporaryRoot
   try {
     $bootstrapper = Join-Path $temporaryRoot "vs_BuildTools.exe"
-    Invoke-WebRequest -Uri $VisualStudio.bootstrapperUrl -OutFile $bootstrapper -MaximumRedirection 0 -TimeoutSec 120
-    Assert-WindowsRuntimeBootstrapper $bootstrapper $VisualStudio.bootstrapperSha256
+    & $BootstrapperCommands.Download -Uri $VisualStudio.bootstrapperUrl -OutFile $bootstrapper -MaximumRedirection 0 -TimeoutSec 120
+    Assert-WindowsRuntimeBootstrapper $bootstrapper $VisualStudio.bootstrapperSha256 $BootstrapperCommands
 
     # Start-Process joins arguments into one command line. Quote the fixed path as a single value.
     $arguments = @("--quiet", "--wait", "--norestart", "--noUpdateInstaller", "--installPath", ('"{0}"' -f $InstallationPath))
     foreach ($component in $VisualStudio.components) {
       $arguments += @("--add", $component)
     }
-    $result = Start-Process -FilePath $bootstrapper -ArgumentList $arguments -Wait -PassThru
+    $result = & $BootstrapperCommands.RunInstaller -FilePath $bootstrapper -ArgumentList $arguments -Wait -PassThru
     if ($result.ExitCode -eq 3010) { throw "A restart is required before the pinned Windows runtime toolchain can be used." }
     if ($result.ExitCode -ne 0) { throw "Pinned Windows runtime toolchain installation failed (exit $($result.ExitCode))." }
   }
@@ -143,10 +143,18 @@ function Invoke-WindowsRuntimeBootstrapper($VisualStudio, [string]$InstallationP
   }
 }
 
-function Install-WindowsRuntimeToolchain($Pin, [string]$ProgramFiles) {
+function Install-WindowsRuntimeToolchain(
+  $Pin,
+  [string]$ProgramFiles,
+  [hashtable]$BootstrapperCommands = @{
+    ReadSignature = "Microsoft.PowerShell.Security\Get-AuthenticodeSignature"
+    Download = "Microsoft.PowerShell.Utility\Invoke-WebRequest"
+    RunInstaller = "Microsoft.PowerShell.Management\Start-Process"
+  }
+) {
   $vsVersion = $Pin.visualStudio.installationVersion
   if (Find-WindowsRuntimeToolchain $Pin $ProgramFiles) {
-    Write-Host "Reusing pinned Visual Studio $vsVersion and Windows SDK $($Pin.windowsSdk.version)."
+    Write-Information "Reusing pinned Visual Studio $vsVersion and Windows SDK $($Pin.windowsSdk.version)." -InformationAction Continue
     return
   }
 
@@ -166,11 +174,11 @@ function Install-WindowsRuntimeToolchain($Pin, [string]$ProgramFiles) {
   }
 
   Assert-WindowsRuntimeInstallerElevated
-  Invoke-WindowsRuntimeBootstrapper $Pin.visualStudio $installationPath
+  Invoke-WindowsRuntimeBootstrapper $Pin.visualStudio $installationPath $BootstrapperCommands
   if (-not (Find-WindowsRuntimeToolchain $Pin $ProgramFiles $installationPath)) {
     throw "The installer did not expose the pinned Visual Studio, MSVC and Windows SDK at the dedicated path."
   }
-  Write-Host "Installed pinned Visual Studio $vsVersion and Windows SDK $($Pin.windowsSdk.version)."
+  Write-Information "Installed pinned Visual Studio $vsVersion and Windows SDK $($Pin.windowsSdk.version)." -InformationAction Continue
 }
 
 if ($MyInvocation.InvocationName -ne ".") {

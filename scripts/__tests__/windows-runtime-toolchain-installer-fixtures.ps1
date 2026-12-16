@@ -15,6 +15,13 @@ function Assert-Refused([scriptblock]$Operation, [string]$Expected) {
   throw "Expected refusal: $Expected"
 }
 
+function Assert-ToolchainInformation([object[]]$Records, [string]$Expected) {
+  if ($Records.Count -ne 1 -or $Records[0] -isnot [System.Management.Automation.InformationRecord] -or
+      $Records[0].MessageData -isnot [string] -or $Records[0].MessageData -cne $Expected) {
+    throw "Expected one plain-text toolchain information record and no success output."
+  }
+}
+
 $fixture = Join-Path ([IO.Path]::GetTempPath()) "keiko-toolchain-fixture-$([guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $fixture
 try {
@@ -45,7 +52,9 @@ try {
 
   $script:signatureStatus = "Valid"
   $script:signaturePublisher = "Microsoft Corporation"
-  function Get-AuthenticodeSignature([string]$LiteralPath) {
+  $bootstrapperCommands = @{}
+  $bootstrapperCommands.ReadSignature = {
+    param([string]$LiteralPath)
     if (-not (Test-Path -LiteralPath $LiteralPath -PathType Leaf)) { throw "fixture signed path missing" }
     $certificate = [pscustomobject]@{}
     $certificate | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value {
@@ -56,13 +65,14 @@ try {
     return [pscustomobject]@{ Status = $script:signatureStatus; SignerCertificate = $certificate }
   }
 
-  Assert-WindowsRuntimeBootstrapper $sample $hash
-  Assert-Refused { Assert-WindowsRuntimeBootstrapper $sample ("0" * 64) } "SHA-256"
+  $checkSignature = { Assert-WindowsRuntimeBootstrapper $sample $hash $bootstrapperCommands }
+  & $checkSignature
+  Assert-Refused { Assert-WindowsRuntimeBootstrapper $sample ("0" * 64) $bootstrapperCommands } "SHA-256"
   $script:signatureStatus = "HashMismatch"
-  Assert-Refused { Assert-WindowsRuntimeBootstrapper $sample $hash } "valid Authenticode"
+  Assert-Refused $checkSignature "valid Authenticode"
   $script:signatureStatus = "Valid"
   $script:signaturePublisher = "Unexpected Publisher"
-  Assert-Refused { Assert-WindowsRuntimeBootstrapper $sample $hash } "Microsoft publisher"
+  Assert-Refused $checkSignature "Microsoft publisher"
   $script:signaturePublisher = "Microsoft Corporation"
 
   $script:fixtureProgramFiles = Join-Path $fixture "Program Files (x86)"
@@ -107,15 +117,18 @@ try {
     return $script:instances | Where-Object { $_.installationVersion -eq $vsVersion }
   }
   function Assert-WindowsRuntimeInstallerElevated { }
-  function Invoke-WebRequest([uri]$Uri, [string]$OutFile, [int]$MaximumRedirection, [int]$TimeoutSec) {
-    if ($Uri.AbsoluteUri -ne $pin.visualStudio.bootstrapperUrl -or $MaximumRedirection -ne 0 -or $TimeoutSec -le 0) {
+  $bootstrapperCommands.Download = {
+    param([uri]$Uri, [string]$OutFile, [int]$MaximumRedirection, [int]$TimeoutSec)
+    if ($Uri.AbsoluteUri -ne $pin.visualStudio.bootstrapperUrl -or -not $PSBoundParameters.ContainsKey("MaximumRedirection") -or
+        $MaximumRedirection -ne 0 -or $TimeoutSec -ne 120) {
       throw "unexpected bootstrapper download"
     }
     $script:downloads++
     $script:lastDownloadDirectory = Split-Path -Parent $OutFile
     Copy-Item -LiteralPath $sample -Destination $OutFile
   }
-  function Start-Process([string]$FilePath, [string[]]$ArgumentList, [switch]$Wait, [switch]$PassThru) {
+  $bootstrapperCommands.RunInstaller = {
+    param([string]$FilePath, [string[]]$ArgumentList, [switch]$Wait, [switch]$PassThru)
     if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf) -or -not $Wait -or -not $PassThru) {
       throw "unexpected installer launch"
     }
@@ -140,36 +153,37 @@ try {
   if (Test-WindowsRuntimeCompiler $installRoot "14.52.37029") { throw "a different compiler folder was accepted" }
   if (Test-WindowsRuntimeSdk "10.0.28000.0") { throw "a different SDK folder was accepted" }
 
-  Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles
+  $install = { Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles $bootstrapperCommands }
+  Assert-ToolchainInformation @(& $install 6>&1) "Reusing pinned Visual Studio $vsVersion and Windows SDK $sdkVersion."
   if ($script:downloads -ne 0) { throw "matching installation was downloaded again" }
 
   $instance.installationVersion = "18.13.12503.80"
   foreach ($channel in @("VisualStudio.18.Release", "VisualStudio.18.Stable")) {
     $instance.channelId = $channel
-    Assert-Refused { Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles } "existing Visual Studio Build Tools"
+    Assert-Refused $install "existing Visual Studio Build Tools"
   }
   if ($script:downloads -ne 0) { throw "conflicting installation was downloaded over" }
   $instance.installationVersion = $vsVersion
   $script:instances = @()
-  Assert-Refused { Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles } "dedicated Windows runtime toolchain path"
+  Assert-Refused $install "dedicated Windows runtime toolchain path"
   Remove-Item -LiteralPath $installRoot -Recurse -Force
 
   $script:signaturePublisher = "Unexpected Publisher"
-  Assert-Refused { Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles } "Microsoft publisher"
+  Assert-Refused $install "Microsoft publisher"
   if ($script:installCalled) { throw "unverified bootstrapper was executed" }
   if (Test-Path -LiteralPath $script:lastDownloadDirectory) { throw "unverified bootstrapper was left behind" }
   $script:signaturePublisher = "Microsoft Corporation"
 
   $script:exitCode = 3010
-  Assert-Refused { Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles } "restart is required"
+  Assert-Refused $install "restart is required"
   $script:exitCode = 0
   $script:publishMatchingInstance = $false
-  Assert-Refused { Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles } "did not expose the pinned"
+  Assert-Refused $install "did not expose the pinned"
 
   $script:publishMatchingInstance = $true
-  Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles
+  Assert-ToolchainInformation @(& $install 6>&1) "Installed pinned Visual Studio $vsVersion and Windows SDK $sdkVersion."
   $downloads = $script:downloads
-  Install-WindowsRuntimeToolchain $pin $script:fixtureProgramFiles
+  & $install
   if ($script:downloads -ne $downloads) { throw "post-install reuse performed another download" }
 
   Write-Host "Windows runtime toolchain installer fixtures passed."
