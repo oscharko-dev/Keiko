@@ -120,6 +120,18 @@ const retrievalFixtures = readFileSync(
   "utf8",
 );
 
+it("runs the selected Windows OpenCode proof without release authority", () => {
+  const job = parse(ci).jobs["cross-platform-smoke"];
+  const proof = job.steps.find(
+    (step) => step.name === "Qualify the selected Windows OpenCode through the shipping supervisor",
+  );
+  expect(proof).toMatchObject({
+    if: "runner.os == 'Windows'",
+    run: 'node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"',
+  });
+  expect(job.permissions).toEqual({ contents: "read" });
+});
+
 // GEN-TEST-E2E-005: the editor/git/LK browser suites were wired into no workflow and could silently
 // rot. e2e-extended.yml runs them on a schedule; pin that they stay wired.
 // #2474: the Code-task journeys (#2385/#2386) joined the same workflow after shipping orphaned;

@@ -1848,6 +1848,12 @@ jobs:
         # existing-install revalidation, launch failure, tamper rejection, and adversarial arguments.
         timeout-minutes: 20
         run: node scripts/__tests__/windows-setup-bootstrap-smoke.mjs
+      - name: Qualify the selected Windows OpenCode through the shipping supervisor
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        # The installed, lockfile-pinned package is checked against its compiled approval.
+        # This smoke has no signing credentials or release attestation permissions.
+        run: node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"
 
   firefox-smoke:
     name: Firefox smoke (shard ${{ matrix.shard }}/2)
