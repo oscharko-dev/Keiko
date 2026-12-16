@@ -157,10 +157,12 @@ describe("selected coding-runtime release gate", () => {
     root.optionalDependencies[WIN] = version;
 
     expect(gate(root, reviewed, openCode, CURRENT_WITH_WINDOWS)).toEqual([]);
-    delete root.optionalDependencies[missing];
-    expect(gate(root, reviewed, openCode, CURRENT_WITH_WINDOWS)).toEqual([
-      `${missing} is required by this build but missing from optionalDependencies`,
-    ]);
+    const optionalDependencies = Object.fromEntries(
+      Object.entries(root.optionalDependencies).filter(([name]) => name !== missing),
+    );
+    expect(
+      gate({ ...root, optionalDependencies }, reviewed, openCode, CURRENT_WITH_WINDOWS),
+    ).toEqual([`${missing} is required by this build but missing from optionalDependencies`]);
   });
 
   // #4679: a product release must stop until the manifest and lockfile select the runtime packages
