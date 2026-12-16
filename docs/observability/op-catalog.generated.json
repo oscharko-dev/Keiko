@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "eb0f2540dd361f5f52cb7e71ccf2d98bffea011754e84cd059a694afe3dda3a3",
+    "catalogDigest": "dc57443652825d9cf43d6046011dd57110fc32e250d0dc0bba3eb35916873ab4",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3321,8 +3321,8 @@
         },
         "failureClasses": ["chat-deletion"],
         "proofIds": ["chat.deletion.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:228",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:242"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:231",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:245"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -52600,8 +52600,8 @@
         },
         "failureClasses": ["project-removal"],
         "proofIds": ["project.removal.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:184",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:810"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:187",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:813"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -52634,8 +52634,8 @@
         },
         "failureClasses": ["workspace-reconnect"],
         "proofIds": ["project.workspace.reconnect.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:160",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:676"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:163",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:679"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -59197,8 +59197,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:165",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1149"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:166",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1152"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -143399,7 +143399,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:1904",
+      "site": "packages/keiko-server/src/store-handlers.ts:1907",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143441,7 +143441,7 @@
     {
       "op": "DELETE /api/projects",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:883",
+      "site": "packages/keiko-server/src/store-handlers.ts:886",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143950,7 +143950,7 @@
     {
       "op": "chat.deletion",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:230",
+      "site": "packages/keiko-server/src/store-handlers.ts:233",
       "package": "keiko-server"
     },
     {
@@ -148023,26 +148023,26 @@
     {
       "op": "project.create.trust.grant",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:527",
+      "site": "packages/keiko-server/src/store-handlers.ts:530",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "project.removal",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:186",
+      "site": "packages/keiko-server/src/store-handlers.ts:189",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:162",
+      "site": "packages/keiko-server/src/store-handlers.ts:165",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:692",
+      "site": "packages/keiko-server/src/store-handlers.ts:695",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148401,7 +148401,7 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:168",
+      "site": "packages/keiko-server/src/store/db.ts:169",
       "package": "keiko-server"
     },
     {
