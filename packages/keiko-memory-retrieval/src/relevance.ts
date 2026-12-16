@@ -205,14 +205,14 @@ function endsShortTopicObject(
 ): boolean {
   if (next === undefined) return true;
   const gap = text.slice(topicEnd, next.start);
-  if (/[.!?;:\r\n]/u.test(gap)) return true;
-  // A role assignment is explicit about what the alias denotes, even after a comma.
-  if (ROLE_MODIFIERS.has(next.folded) && /^[,\t\p{Zs}]+$/u.test(gap)) {
-    return hasTechnicalNominal(text, next.end, complement);
-  }
+  if (/[.!?;]/u.test(gap)) return true;
+  const hasAppositionSeparator = /^\s*[,:–—]\s*$/u.test(gap);
+  if (!hasAppositionSeparator && !/^\s+$/u.test(gap)) return false;
+  // Role assignments and nominal appositions can override the ordinary object reading.
+  if (ROLE_MODIFIERS.has(next.folded)) return hasTechnicalNominal(text, next.end, complement);
   return (
-    gap.includes(",") ||
-    (horizontalGap(text, topicEnd, next.start) && TOPIC_ADJUNCTS.has(next.folded))
+    TOPIC_ADJUNCTS.has(next.folded) ||
+    (hasAppositionSeparator && TECHNICAL_TOPIC_HEADS.has(next.nominalHead))
   );
 }
 

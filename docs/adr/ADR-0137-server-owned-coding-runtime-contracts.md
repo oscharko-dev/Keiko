@@ -3754,9 +3754,9 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   `CI` and `DB` in the substantive text, including a decision's stored reason. In both the question
   and the substantive text, an ambiguous term such as `Go` counts as the object of explicit use,
   explanation or definition, or when the head of its compound or complement names a technical
-  domain. A following adjunct can qualify a governed object. An explicit assignment such as
-  “use Go as …” requires a technical role. Quotation preserves the phrase's syntax. Generic labels
-  with technical modifiers and occurrences without a recognized role supply no short-term match.
+  domain. A following adjunct can qualify a governed object. A role assignment or nominal
+  apposition must itself name a technical domain. Quotation preserves the phrase's syntax. Generic
+  labels with technical modifiers and occurrences without a recognized role supply no short-term match.
   Retrieval decides validity before its bounded read (one window of records valid at its clock,
   one of expired records read only to omit them), and semantic recall reads only the valid window.
   "Valid at" is one vault condition, started and not ended, so a memory that starts later or has
