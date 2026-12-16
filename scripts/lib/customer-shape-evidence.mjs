@@ -11,13 +11,16 @@ import {
 import {
   ACTIVITY_LOG_ERROR_KINDS,
   ACTIVITY_LOG_OPERATION_REGISTRY,
+  ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
   DIAGNOSTIC_SUFFICIENCY_REASONS,
   diagnosticSufficiencyStatus,
+  isActivityLogCorrelationId,
 } from "../../packages/keiko-contracts/dist/observability.js";
 import {
   CODING_WORKBENCH_RUNTIME_FAILURE_CODES,
   CODING_WORKBENCH_RUNTIME_STATE_NAMES,
 } from "../../packages/keiko-contracts/dist/coding-workbench-runtime-constants.js";
+import { validateCodingWorkbenchRuntimeSnapshot } from "../../packages/keiko-contracts/dist/coding-workbench-runtime-api.js";
 import { reviewedRelease } from "./coding-runtime-releases.mjs";
 import {
   platformRuntimePackageName,
@@ -612,6 +615,9 @@ const NPM_RUN_START_ERROR_CODES = new Set([
     REGISTERED_OPERATIONS.get("coding-runtime.operation.refused")?.fields.reason?.values ?? []
   ).map((failure) => "CODING_RUNTIME_" + failure.replaceAll("-", "_").toUpperCase()),
   "CODING_RUNTIME_UNAVAILABLE",
+  // The BFF can refuse session and slot authority before reaching the runtime start route.
+  "BROWSER_SESSION_REQUIRED",
+  "WORKBENCH_SLOT_UNAVAILABLE",
   "FORBIDDEN_CSRF",
   "FORBIDDEN_HOST",
   "PAYLOAD_TOO_LARGE",
@@ -735,21 +741,45 @@ function npmRuntimeFailureTimeline(lines, runId) {
     });
 }
 
-function readNpmRuntimeFailureActivity(stateDir, runId) {
+function readNpmRuntimeFailureActivity(stateDir, runId, startFailure) {
   try {
+    const lines = activityLogLines(stateDir);
+    const related =
+      startFailure === undefined
+        ? lines
+        : lines.filter(
+            (line) =>
+              startFailure.requestId !== undefined &&
+              line?.correlationId === startFailure.requestId,
+          );
     return {
       activityLog: "read",
-      timeline: npmRuntimeFailureTimeline(activityLogLines(stateDir), runId),
+      timeline: npmRuntimeFailureTimeline(related, runId),
     };
   } catch {
     return { activityLog: "unavailable", timeline: [] };
   }
 }
 
-function npmRunStartRejection(value) {
-  const status = value?.status;
-  if (!Number.isInteger(status) || status < 400 || status > 599) return undefined;
-  return { status, ...closedField(value, "code", NPM_RUN_START_ERROR_CODES) };
+function npmRunStartFailure(value) {
+  const { kind, status } = value ?? {};
+  if (kind === "no-response") return { kind };
+  if (kind === "invalid-snapshot" && status === 200) return { kind, status };
+  if (
+    kind !== "http-rejection" ||
+    !Number.isInteger(status) ||
+    status < 100 ||
+    status > 599 ||
+    status === 200
+  )
+    return undefined;
+  return { kind, status, ...closedField(value, "code", NPM_RUN_START_ERROR_CODES) };
+}
+
+function observedRequestId(value) {
+  return isActivityLogCorrelationId(value) && value !== ACTIVITY_LOG_UNKNOWN_CORRELATION_ID
+    ? value
+    : undefined;
 }
 
 async function readQualificationJson(readBody) {
@@ -777,21 +807,43 @@ export async function assertCustomerShapeModelActivation(status, modelId, readBo
   }
 }
 
-/** Preserve a pre-snapshot refusal through the closed qualification evidence channel. */
-export async function assertNpmRuntimeRunStart(status, readBody, recordRejection) {
-  if (status === 200) return;
-  const response = await readQualificationJson(readBody);
-  const rejection = npmRunStartRejection({ status, code: response?.error?.code });
-  if (rejection !== undefined) recordRejection(rejection);
-  throw new Error("the installed runtime start was refused");
+/** Admit an actual run snapshot and capture closed evidence for any failure before it. */
+export async function assertNpmRuntimeRunStart(dispatch, recordFailure) {
+  let response;
+  try {
+    response = await dispatch();
+  } catch {
+    recordFailure({ kind: "no-response" }, undefined);
+    throw new Error("the installed runtime start returned no response");
+  }
+  const { status, readBody, requestId } = response;
+  const body = await readQualificationJson(readBody);
+  if (status !== 200) {
+    const refusal = npmRunStartFailure({ kind: "http-rejection", status, code: body?.error?.code });
+    if (refusal !== undefined) recordFailure(refusal, observedRequestId(requestId));
+    throw new Error("the installed runtime start was refused");
+  }
+  const snapshot = validateCodingWorkbenchRuntimeSnapshot(body);
+  if (!snapshot.ok || snapshot.value.runId === undefined) {
+    recordFailure({ kind: "invalid-snapshot", status: 200 }, observedRequestId(requestId));
+    throw new Error("the installed runtime start returned no valid run snapshot");
+  }
+  return snapshot.value;
+}
+
+function npmRunStartEvidence(progress) {
+  if (progress.stage !== "run-start" || progress.runId !== undefined) return undefined;
+  const failure = npmRunStartFailure(progress.runStartFailure);
+  const requestId =
+    failure === undefined || failure.kind === "no-response"
+      ? undefined
+      : observedRequestId(progress.startRequestId);
+  return { failure, requestId };
 }
 
 function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
   const { stage, runId, snapshot } = progress;
-  const runStartRejection =
-    stage === "run-start" && runId === undefined
-      ? npmRunStartRejection(progress.runStartRejection)
-      : undefined;
+  const start = npmRunStartEvidence(progress);
   const evidence = {
     schemaVersion: 1,
     kind: "keiko-npm-runtime-failure",
@@ -799,10 +851,10 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
     status: "failed",
     stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
     ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
-    ...(runStartRejection === undefined ? {} : { runStartRejection }),
+    ...(start?.failure === undefined ? {} : { runStartFailure: start.failure }),
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
-    ...readNpmRuntimeFailureActivity(stateDir, runId),
+    ...readNpmRuntimeFailureActivity(stateDir, runId, start),
   };
   report(`npm runtime qualification failure: ${JSON.stringify(evidence)}`);
   try {

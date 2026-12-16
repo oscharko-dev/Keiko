@@ -132,7 +132,7 @@ function readPrivateJson(path, maximumBytes) {
 }
 
 function readJourneyProgress(path) {
-  const { stage, runId, state, failureCode, runStartRejection } =
+  const { stage, runId, state, failureCode, runStartFailure, startRequestId } =
     readPrivateJson(path, MAX_PROGRESS_BYTES) ?? {};
   if (typeof stage !== "string") return {};
   if (
@@ -141,7 +141,7 @@ function readJourneyProgress(path) {
     isActivityLogCorrelationId(runId)
   )
     return { stage, runId, snapshot: { state, failureCode } };
-  return stage === "run-start" ? { stage, runStartRejection } : { stage };
+  return stage === "run-start" ? { stage, runStartFailure, startRequestId } : { stage };
 }
 
 function isJourneyFile(file) {

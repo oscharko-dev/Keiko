@@ -29,6 +29,7 @@ import {
 } from "../installable-package-smoke.mjs";
 import { customerShapeRipgrepEnvironment } from "../lib/customer-shape-ripgrep.mjs";
 import { workspaceStorageArgs } from "../lib/workspace-storage-fixture.mjs";
+import { isMainModule } from "../lib/is-main-module.mjs";
 import {
   CUSTOMER_SHAPE_API_KEY,
   CUSTOMER_SHAPE_MODEL,
@@ -68,7 +69,7 @@ import {
   openApiSession,
   selectLabCheckout,
 } from "./coding-workbench-lab/lab-common.mjs";
-import { startRun as startApiRun, watchRunWithCleanup } from "./coding-workbench-lab/wb-run.mjs";
+import { requestRunStart, watchRunWithCleanup } from "./coding-workbench-lab/wb-run.mjs";
 
 const CSRF = { "X-Keiko-CSRF": "1" };
 const TURN_TIMEOUT_MS = 120_000;
@@ -884,7 +885,7 @@ async function prepareNpmRuntimeSession(port, pairingSecret, runtime, progress, 
   return { session, request, mode };
 }
 
-async function admitNpmRuntime(port, pairingSecret, repository, runtime, progress) {
+export async function admitNpmRuntime(port, pairingSecret, repository, runtime, progress) {
   const deadline = Date.now() + TURN_TIMEOUT_MS;
   const { session, request, mode } = await prepareNpmRuntimeSession(
     port,
@@ -896,32 +897,32 @@ async function admitNpmRuntime(port, pairingSecret, repository, runtime, progres
   progress.stage = "workspace-selection";
   await selectLabCheckout((path, body) => request("POST", path, body), repository, "main");
   progress.stage = "run-start";
-  const runId = await startApiRun(
-    {
-      request: async (method, path, body) => {
-        const started = await request(method, path, body);
-        await assertNpmRuntimeRunStart(
-          started.status,
-          () => started.json,
-          (rejection) => {
-            progress.runStartRejection = rejection;
-          },
-        );
-        return started;
-      },
+  const started = await assertNpmRuntimeRunStart(
+    async () => {
+      const response = await requestRunStart(
+        { request },
+        {
+          repository,
+          text: "Reply briefly without using a tool or changing any file.",
+          mode: { id: mode, label: "Supervised workspace" },
+          model: CUSTOMER_SHAPE_MODEL,
+        },
+      );
+      return {
+        status: response.status,
+        requestId: response.correlationId,
+        readBody: () => response.json,
+      };
     },
-    {
-      repository,
-      text: "Reply briefly without using a tool or changing any file.",
-      mode: { id: mode, label: "Supervised workspace" },
-      model: CUSTOMER_SHAPE_MODEL,
+    (failure, requestId) => {
+      progress.runStartFailure = failure;
+      progress.startRequestId = requestId;
     },
   );
-  if (typeof runId !== "string" || runId.length === 0) {
-    throw new Error("the installed runtime returned no run id");
-  }
+  const { runId } = started;
   progress.runId = runId;
   progress.stage = "run-observation";
+  progress.snapshot = started;
   const snapshot = await watchRunWithCleanup(session, runId, { approve: "none", deadline });
   progress.snapshot = snapshot;
   if (snapshot?.state !== "succeeded") throw new Error("the installed runtime did not succeed");
@@ -1028,20 +1029,22 @@ function writeNpmRuntimeReceipt(receiptPath, { commit, target, productSha256, re
   writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
 }
 
-const [mode, target, receiptPath, tarballPath, productSha256] = process.argv.slice(2);
-if (mode === "--npm-runtime-target" && process.argv.length === 5) {
-  await qualifyNpmRuntime(target, receiptPath);
-} else if (mode === "--npm-runtime-release" && process.argv.length === 7) {
-  await qualifyNpmRuntime(target, receiptPath, {
-    tarballPath: resolve(tarballPath),
-    sha256: productSha256,
-  });
-} else if (mode === undefined) {
-  // Fail before packing when the earlier qualification's ripgrep is not provisioned.
-  customerShapeRipgrepEnvironment();
-  await main();
-} else {
-  throw new Error(
-    "usage: qualify-coding-workbench-customer-shape [--npm-runtime-target TARGET FILE | --npm-runtime-release TARGET FILE TARBALL SHA256]",
-  );
+if (isMainModule(import.meta.url)) {
+  const [mode, target, receiptPath, tarballPath, productSha256] = process.argv.slice(2);
+  if (mode === "--npm-runtime-target" && process.argv.length === 5) {
+    await qualifyNpmRuntime(target, receiptPath);
+  } else if (mode === "--npm-runtime-release" && process.argv.length === 7) {
+    await qualifyNpmRuntime(target, receiptPath, {
+      tarballPath: resolve(tarballPath),
+      sha256: productSha256,
+    });
+  } else if (mode === undefined) {
+    // Fail before packing when the earlier qualification's ripgrep is not provisioned.
+    customerShapeRipgrepEnvironment();
+    await main();
+  } else {
+    throw new Error(
+      "usage: qualify-coding-workbench-customer-shape [--npm-runtime-target TARGET FILE | --npm-runtime-release TARGET FILE TARBALL SHA256]",
+    );
+  }
 }

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +10,8 @@ import {
   segmentIdentity,
   writeFixtureSegment,
 } from "../../tests/support/activity-log-segments.ts";
+import { admitNpmRuntime } from "../testing/qualify-coding-workbench-customer-shape.mjs";
+import { CUSTOMER_SHAPE_MODEL } from "../lib/customer-shape-litellm-twin.mjs";
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
 import {
   activityLogLines,
@@ -251,6 +254,191 @@ describe("customer-shaped live model activation", () => {
   });
 });
 
+const REGISTRY_TEST_CORRELATION = "synthetic-registry-start-request";
+const REGISTRY_TEST_VERSION = "2.5.1";
+const REGISTRY_TEST_RUN = "synthetic-registry-run";
+
+function registrySnapshot(state, extra = {}) {
+  return {
+    schemaVersion: "1",
+    state,
+    revision: 1,
+    updatedAt: "2026-12-16T15:00:00.000Z",
+    ...extra,
+  };
+}
+
+function writeRegistryFailureActivity(f) {
+  const process = fixtureProcess(4242, "aabbccdd");
+  const log = (correlationId, reason) =>
+    fixtureLine(process, ADMISSION_TIMESTAMP, {
+      op: "coding-runtime.workbench-slot.refused",
+      level: "warn",
+      correlationId,
+      fields: { reason },
+    });
+  writeFixtureSegment(f.stateDir, segmentIdentity(process, ADMISSION_TIMESTAMP, 1), [
+    log(REGISTRY_TEST_CORRELATION, "not-open"),
+    log("synthetic-unrelated-start-request", "run-owner-closed"),
+  ]);
+}
+
+function replyRegistryStart(response, start) {
+  if (start === undefined) {
+    response.destroy();
+    return;
+  }
+  response.writeHead(start.status, {
+    "Content-Type": "application/json",
+    "X-Keiko-Correlation-Id": REGISTRY_TEST_CORRELATION,
+  });
+  response.end(JSON.stringify(start.body));
+}
+
+async function startRegistryFixture(start) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    request.resume();
+    switch (request.url) {
+      case "/api/coding-workbench/app-session/pair":
+        response.setHeader("Set-Cookie", "keiko_coding_app_session=synthetic-test");
+        response.end("{}");
+        return;
+      case "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding":
+        response.end(
+          JSON.stringify({
+            runtimeAvailable: true,
+            runtimeEvidenceClass: "functional-not-platform-qualified",
+            runtimeVersion: {
+              origin: "npm-runtime-package",
+              opencode: REGISTRY_TEST_VERSION,
+              pinned: REGISTRY_TEST_VERSION,
+            },
+          }),
+        );
+        return;
+      case "/api/gateway/readiness":
+        response.end(
+          JSON.stringify({
+            modelId: CUSTOMER_SHAPE_MODEL,
+            overallStatus: "ready",
+            probes: [{ name: "chat", status: "passed" }],
+          }),
+        );
+        return;
+      case "/api/projects":
+      case "/api/task-workspaces/local":
+        response.end("{}");
+        return;
+      case "/api/coding-workbench/runtime/runs":
+        replyRegistryStart(response, start);
+        return;
+      case `/api/coding-workbench/runtime/runs/${REGISTRY_TEST_RUN}`:
+        response.end(JSON.stringify(start.body));
+        return;
+      default:
+        response.writeHead(404);
+        response.end(JSON.stringify({ state: "failed" }));
+    }
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  return {
+    port: server.address().port,
+    requests,
+    close: () => new Promise((resolveClose) => server.close(resolveClose)),
+  };
+}
+
+describe("fresh npm runtime Start evidence", () => {
+  it.each([
+    ["no response", undefined, { kind: "no-response" }],
+    [
+      "missing run identity",
+      { status: 200, body: registrySnapshot("running") },
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "unsafe run identity",
+      { status: 200, body: registrySnapshot("running", { runId: "../private" }) },
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "expired session",
+      { status: 401, body: { error: { code: "BROWSER_SESSION_REQUIRED" } } },
+      { kind: "http-rejection", status: 401, code: "BROWSER_SESSION_REQUIRED" },
+    ],
+    [
+      "unavailable slot",
+      { status: 409, body: { error: { code: "WORKBENCH_SLOT_UNAVAILABLE" } } },
+      { kind: "http-rejection", status: 409, code: "WORKBENCH_SLOT_UNAVAILABLE" },
+    ],
+  ])("retains exactly the closed outcome for %s", async (_label, start, runStartFailure) => {
+    const f = failureOutputFixture();
+    const fixture = await startRegistryFixture(start);
+    try {
+      mkdirSync(join(f.root, ".git"));
+      writeRegistryFailureActivity(f);
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) =>
+          admitNpmRuntime(
+            fixture.port,
+            "a".repeat(32),
+            f.root,
+            { opencodeVersion: REGISTRY_TEST_VERSION },
+            progress,
+          ),
+        ),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      expect(fixture.requests.at(-1)).toBe("/api/coding-workbench/runtime/runs");
+      const output = readFileSync(f.diagnosticPath, "utf8");
+      expect(output).not.toContain(REGISTRY_TEST_CORRELATION);
+      expect(output).not.toContain("../private");
+      expect(JSON.parse(output)).toMatchObject({
+        stage: "run-start",
+        runStartFailure,
+        timeline:
+          start === undefined
+            ? []
+            : [{ op: "coding-runtime.workbench-slot.refused", reason: "not-open" }],
+      });
+      expect(output).not.toContain("run-owner-closed");
+    } finally {
+      await fixture.close();
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["succeeded", "failed"])(
+    "keeps a valid %s snapshot in admitted run observation",
+    async (state) => {
+      const f = failureOutputFixture();
+      const snapshot = registrySnapshot(state, { runId: REGISTRY_TEST_RUN });
+      const fixture = await startRegistryFixture({ status: 200, body: snapshot });
+      const progress = {};
+      try {
+        mkdirSync(join(f.root, ".git"));
+        const admission = admitNpmRuntime(
+          fixture.port,
+          "a".repeat(32),
+          f.root,
+          { opencodeVersion: REGISTRY_TEST_VERSION },
+          progress,
+        );
+        if (state === "succeeded") await expect(admission).resolves.toBe(REGISTRY_TEST_RUN);
+        else await expect(admission).rejects.toThrow(/^the installed runtime did not succeed$/u);
+        expect(progress).toEqual({ stage: "run-observation", runId: REGISTRY_TEST_RUN, snapshot });
+        expect(fixture.requests.at(-1)).toBe(
+          `/api/coding-workbench/runtime/runs/${REGISTRY_TEST_RUN}`,
+        );
+      } finally {
+        await fixture.close();
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
 describe("npm runtime admission failure evidence", () => {
   it.each([
     ["CODING_RUNTIME_MODEL_UNAVAILABLE", "CODING_RUNTIME_MODEL_UNAVAILABLE"],
@@ -263,10 +451,15 @@ describe("npm runtime admission failure evidence", () => {
         withNpmRuntimeFailureEvidence(f, async (progress) => {
           progress.stage = "run-start";
           await assertNpmRuntimeRunStart(
-            409,
-            () => ({ error: { code: received, message: privateText, correlationId: privateText } }),
-            (rejection) => {
-              progress.runStartRejection = rejection;
+            async () => ({
+              status: 409,
+              requestId: null,
+              readBody: () => ({
+                error: { code: received, message: privateText, correlationId: privateText },
+              }),
+            }),
+            (failure) => {
+              progress.runStartFailure = failure;
             },
           );
         }),
@@ -275,7 +468,7 @@ describe("npm runtime admission failure evidence", () => {
       expect(JSON.parse(evidence)).toMatchObject({
         stage: "run-start",
         runState: "unobserved",
-        runStartRejection: { status: 409, code: projected },
+        runStartFailure: { kind: "http-rejection", status: 409, code: projected },
       });
       expect(evidence).not.toContain(privateText);
       expect(evidence).not.toContain("synthetic-private-refusal-code");
@@ -286,12 +479,15 @@ describe("npm runtime admission failure evidence", () => {
     }
   });
 
-  it("does not read or record a successful start's private response", async () => {
-    const readBody = vi.fn();
+  it("does not record a valid admitted snapshot as a pre-Start failure", async () => {
+    const snapshot = registrySnapshot("running", { runId: REGISTRY_TEST_RUN });
+    const readBody = vi.fn(() => snapshot);
     const record = vi.fn();
 
-    await expect(assertNpmRuntimeRunStart(200, readBody, record)).resolves.toBeUndefined();
-    expect(readBody).not.toHaveBeenCalled();
+    await expect(
+      assertNpmRuntimeRunStart(async () => ({ status: 200, requestId: null, readBody }), record),
+    ).resolves.toEqual(snapshot);
+    expect(readBody).toHaveBeenCalledOnce();
     expect(record).not.toHaveBeenCalled();
   });
 

@@ -1195,30 +1195,38 @@ describe("Windows candidate journey failure evidence", () => {
     return evidence;
   }
 
-  it.each(["compiled-pin", "signed-candidate"])(
-    "passes only closed %s HTTP start evidence from worker progress to the failure receipt",
-    async (kind) => {
-      const evidence = await failingProbe(
-        kind,
-        "journey-failed",
-        JSON.stringify({
+  describe.each(["compiled-pin", "signed-candidate"])("%s Start failure evidence", (kind) => {
+    it.each([
+      { kind: "http-rejection", status: 409, code: "CODING_RUNTIME_WORKSPACE_SELECTION_MISMATCH" },
+      { kind: "invalid-snapshot", status: 200 },
+      { kind: "no-response" },
+    ])(
+      "passes only closed $kind evidence from the worker into the failure receipt",
+      async (failure) => {
+        const hasResponse = failure.kind !== "no-response";
+        const evidence = await failingProbe(
+          kind,
+          "journey-failed",
+          JSON.stringify({
+            stage: "run-start",
+            ...(hasResponse ? { startRequestId: QUALIFICATION_RUN_ID } : {}),
+            runStartFailure: { ...failure, private: PRIVATE_OUTPUT },
+          }),
+        );
+        expect(evidence).toMatchObject({
           stage: "run-start",
-          runStartRejection: {
-            status: 409,
-            code: "CODING_RUNTIME_WORKSPACE_SELECTION_MISMATCH",
-            private: PRIVATE_OUTPUT,
-          },
-        }),
-      );
-      expect(evidence).toMatchObject({
-        stage: "run-start",
-        workerOutcome: "journey-failed",
-        runState: "unobserved",
-        runStartRejection: { status: 409, code: "CODING_RUNTIME_WORKSPACE_SELECTION_MISMATCH" },
-      });
-      expect(evidence.runStartRejection).not.toHaveProperty("private");
-    },
-  );
+          workerOutcome: "journey-failed",
+          runState: "unobserved",
+          runStartFailure: failure,
+        });
+        expect(evidence.runStartFailure).not.toHaveProperty("private");
+        expect(evidence.timeline.map(({ op }) => op)).toEqual(
+          hasResponse ? ["runtime.confinement.tree-reaped", "server.diagnostic.failure"] : [],
+        );
+        if (hasResponse) expect(evidence.timeline[0]).not.toHaveProperty("rootExitCode");
+      },
+    );
+  });
 
   it.each(["compiled-pin", "signed-candidate"])(
     "reports closed evidence for the exact failed %s journey while withholding raw child output",

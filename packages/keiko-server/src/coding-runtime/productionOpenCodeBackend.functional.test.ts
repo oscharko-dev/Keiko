@@ -39,8 +39,9 @@ import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   assertCustomerShapeModelActivation,
   assertNpmRuntimeRunStart,
-  type NpmRuntimeRunStartRejection,
+  type NpmRuntimeRunStartFailure,
 } from "../../../../scripts/lib/customer-shape-evidence.mjs";
+import { CORRELATION_RESPONSE_HEADER } from "../correlation.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -293,10 +294,141 @@ describe("production OpenCode backend functional pipeline", () => {
 
     await expect(turn).rejects.toThrow(/^the installed runtime start was refused$/u);
     expect(request).toHaveBeenCalledTimes(2);
-    expect(progress).toHaveBeenLastCalledWith("run-start", undefined, {
-      status: 409,
-      code: "CODING_RUNTIME_WORKSPACE_UNQUALIFIED",
-    });
+    expect(progress).toHaveBeenLastCalledWith(
+      "run-start",
+      undefined,
+      {
+        kind: "http-rejection",
+        status: 409,
+        code: "CODING_RUNTIME_WORKSPACE_UNQUALIFIED",
+      },
+      undefined,
+    );
+  });
+
+  it.each([
+    ["no response", undefined, { kind: "no-response" }],
+    [
+      "missing run identity",
+      Response.json({
+        schemaVersion: "1",
+        revision: 0,
+        updatedAt: "2026-12-16T15:00:00.000Z",
+        state: "running",
+      }),
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "invalid run identity",
+      Response.json({
+        schemaVersion: "1",
+        revision: 0,
+        updatedAt: "2026-12-16T15:00:00.000Z",
+        state: "failed",
+        runId: "../private",
+      }),
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+  ] as const)("records closed candidate evidence for %s", async (_label, response, evidence) => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi.fn<typeof post>().mockResolvedValueOnce(
+      Response.json({
+        modelId: model.id,
+        overallStatus: "ready",
+        probes: [{ name: "chat", status: "passed" }],
+      }),
+    );
+    if (response === undefined)
+      request.mockRejectedValueOnce(new Error("synthetic-private-dispatch"));
+    else request.mockResolvedValueOnce(response);
+
+    await expect(
+      completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request),
+    ).rejects.toThrow();
+    expect(JSON.stringify(progress.mock.calls)).not.toContain("../private");
+    expect(progress).toHaveBeenLastCalledWith("run-start", undefined, evidence, undefined);
+  });
+
+  it.each([
+    [false, 401, "BROWSER_SESSION_REQUIRED"],
+    [true, 409, "WORKBENCH_SLOT_UNAVAILABLE"],
+  ] as const)(
+    "preserves the BFF Start refusal with paired=%s",
+    async (paired, status, code) => {
+      const fixture = await setupWorkspace();
+      const scripted = createScriptedOpenCodeHarness();
+      disposers.push(() => scripted.closeAll());
+      const pipeline = await bootPipeline(
+        fixture,
+        scriptedFunctionalPortable(fixture.root),
+        scripted.createSupervisor,
+      );
+      const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+      const requestId = "synthetic-qualified-start-request";
+      const progress = vi.fn<WindowsCandidateProgress>();
+      const cookie = paired ? await pipelineSessionCookie(pipeline.baseUrl) : undefined;
+      const request = vi
+        .fn<typeof post>()
+        .mockResolvedValueOnce(
+          Response.json({
+            modelId: model.id,
+            overallStatus: "ready",
+            probes: [{ name: "chat", status: "passed" }],
+          }),
+        )
+        .mockImplementationOnce((base, path, body) =>
+          fetch(`${base}${path}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Keiko-CSRF": "1",
+              Origin: base,
+              [CORRELATION_RESPONSE_HEADER]: requestId,
+              ...(cookie === undefined
+                ? {}
+                : { Cookie: cookie, "X-Keiko-Workbench-Slot": "invalid" }),
+            },
+            body: JSON.stringify(body),
+          }),
+        );
+      await expect(
+        completeWindowsCandidateTurn(pipeline.baseUrl, {}, model, progress, request),
+      ).rejects.toThrow(/^the installed runtime start was refused$/u);
+      expect(progress).toHaveBeenLastCalledWith(
+        "run-start",
+        undefined,
+        { kind: "http-rejection", status, code },
+        requestId,
+      );
+    },
+    60_000,
+  );
+
+  it("observes a valid candidate failure rather than refusing its Start snapshot", async () => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const run = {
+      schemaVersion: "1",
+      revision: 1,
+      updatedAt: "2026-12-16T15:00:00.000Z",
+      state: "failed",
+      runId: "synthetic-native-run",
+    };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi
+      .fn<typeof post>()
+      .mockResolvedValueOnce(
+        Response.json({
+          modelId: model.id,
+          overallStatus: "ready",
+          probes: [{ name: "chat", status: "passed" }],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(run));
+    await expect(
+      completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request),
+    ).rejects.toThrow();
+    expect(progress).toHaveBeenLastCalledWith("run-observation", run);
   });
 
   it("leaves no available feed when backend construction fails", async () => {
@@ -1055,14 +1187,22 @@ type WindowsCandidateProgress = (
     | "run-start"
     | "run-observation",
   snapshot?: CodingWorkbenchRuntimeSnapshot,
-  runStartRejection?: NpmRuntimeRunStartRejection,
+  runStartFailure?: NpmRuntimeRunStartFailure,
+  startRequestId?: string,
 ) => void;
 
 function windowsCandidateProgress(path: string): WindowsCandidateProgress {
   let last: string | undefined;
-  return (stage, snapshot, runStartRejection): void => {
+  return (stage, snapshot, runStartFailure, startRequestId): void => {
     const { runId, state, failureCode } = snapshot ?? {};
-    const progress = JSON.stringify({ stage, runId, state, failureCode, runStartRejection });
+    const progress = JSON.stringify({
+      stage,
+      runId,
+      state,
+      failureCode,
+      runStartFailure,
+      startRequestId,
+    });
     if (progress === last) return;
     // Keep the last complete observation if the wrapper has to stop the child mid-write.
     const pending = `${path}.pending`;
@@ -1238,23 +1378,25 @@ async function completeWindowsCandidateTurn(
   });
   await assertCustomerShapeModelActivation(activation.status, model.id, () => activation.json());
   progress("run-start");
-  const started = await request(base, "/api/coding-workbench/runtime/runs", {
-    ...startBody("windows-candidate-qualification"),
-    taskIntent: "Return a short synthetic confirmation without changing any files.",
-    modelId: model.id,
-  });
-  await assertNpmRuntimeRunStart(
-    started.status,
-    () => started.json(),
-    (rejection) => {
-      progress("run-start", undefined, rejection);
+  const run = await assertNpmRuntimeRunStart(
+    async () => {
+      const response = await request(base, "/api/coding-workbench/runtime/runs", {
+        ...startBody("windows-candidate-qualification"),
+        taskIntent: "Return a short synthetic confirmation without changing any files.",
+        modelId: model.id,
+      });
+      return {
+        status: response.status,
+        requestId: response.headers.get(CORRELATION_RESPONSE_HEADER),
+        readBody: (): Promise<unknown> => response.json(),
+      };
+    },
+    (failure, requestId): void => {
+      progress("run-start", undefined, failure, requestId);
     },
   );
-  const run = (await started.json()) as CodingWorkbenchRuntimeSnapshot;
-  progress("run-start", run);
-  expect(["running", "succeeded"]).toContain(run.state);
-  if (run.runId === undefined) throw new Error("Windows candidate run id missing");
   progress("run-observation", run);
+  expect(["running", "succeeded"]).toContain(run.state);
   await waitForParallelSuccess(base, [run.runId], (snapshot) => {
     if (snapshot.runId === run.runId) progress("run-observation", snapshot);
   });

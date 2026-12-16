@@ -76,14 +76,14 @@ export function selectCheckout(session, repo, branch) {
  * elsewhere. `statesRepository: false` speaks the protocol of a published release older than the
  * field, which refuses it; every current server requires it, so it is the default.
  */
-export async function startRun(
+export async function requestRunStart(
   session,
   { text, mode, model, repository, statesRepository = true },
 ) {
   if (statesRepository && typeof repository !== "string") {
     throw new Error("a start against a current server must state its repository");
   }
-  const started = await session.request("POST", "/api/coding-workbench/runtime/runs", {
+  return session.request("POST", "/api/coding-workbench/runtime/runs", {
     requestId: `lab-${randomUUID()}`,
     taskIntent: text,
     requestedMode: mode.id,
@@ -92,6 +92,11 @@ export async function startRun(
     modelId: model,
     projectMemory: { enabled: false },
   });
+}
+
+export async function startRun(session, input) {
+  const started = await requestRunStart(session, input);
+  const { mode, model } = input;
   if (started.status >= 300) {
     const body = JSON.stringify(started.json).slice(0, 600);
     throw new Error(
