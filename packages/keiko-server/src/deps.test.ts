@@ -45,6 +45,7 @@ import {
   resolveMemoryCaptureAutonomyMode,
   resolvePersistedMemoryAutonomyMode,
 } from "./memory-capture-policy.js";
+import { listMemoryAuditDays, readVerifiedMemoryAuditDay } from "./memory-audit-ledger.js";
 import { deriveRepositoryId } from "./task-workspace/naming.js";
 import { resolveAtlassianActionApprovalRegistry } from "./atlassian/actionApprovals.js";
 import { resolveAtlassianSyncJobRegistry } from "./atlassian/syncService.js";
@@ -258,15 +259,10 @@ function requiredMemoryVault(deps: UiHandlerDeps): NonNullable<UiHandlerDeps["me
 }
 
 function memoryAuditEvents(deps: UiHandlerDeps): readonly MemoryAuditEvent[] {
-  const runId = deps.evidenceStore.list().find((value) => value.startsWith("memory-audit-"));
-  if (runId === undefined) {
-    throw new TypeError("Expected memory audit evidence.");
-  }
-  const json = deps.evidenceStore.get(runId);
-  if (json === undefined) {
-    throw new TypeError("Expected readable memory audit evidence.");
-  }
-  return JSON.parse(json) as MemoryAuditEvent[];
+  const { evidenceStore } = deps;
+  return listMemoryAuditDays(evidenceStore, 0).flatMap(([day, indices]) =>
+    readVerifiedMemoryAuditDay(evidenceStore, day, indices),
+  );
 }
 
 function operatorDapDocument(): Record<string, unknown> {
@@ -2879,10 +2875,10 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       vault.updateMemory(fixture.id, { status: "archived" }, fixture.updatedAt + 1);
       vault.updateMemory(fixture.id, { tags: ["metadata-change"] }, fixture.updatedAt + 2);
 
-      expect(memoryAuditEvents(restarted).map((event) => event.kind)).toEqual([
-        "memory:accepted",
-        "memory:archived",
-        "memory:updated",
+      expect(memoryAuditEvents(restarted)).toMatchObject([
+        { kind: "memory:accepted", memoryId: fixture.id },
+        { kind: "memory:archived", memoryId: fixture.id },
+        { kind: "memory:updated", memoryId: fixture.id },
       ]);
     } finally {
       restarted.store.close();

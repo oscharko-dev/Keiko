@@ -11,6 +11,7 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { validateActivityLogOperationRecord } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   CodingWorkbenchMode,
@@ -38,7 +39,7 @@ import { maybeRunChatAutoMaintenance } from "./chat-handlers.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
-import type { MemoryAuditSink } from "./memory-audit-handler.js";
+import { auditRunIdFor, readVerifiedMemoryAuditDay } from "./memory-audit-ledger.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 const DAY = 864e5;
@@ -837,25 +838,14 @@ describe("applyForgets refuses to delete history even from a plan that names it 
     const history = insert(vault, { id: "history", status: "superseded" });
     const accepted = insert(vault, { id: "accepted", status: "accepted" });
     const rejected = insert(vault, { id: "rejected", status: "rejected" });
-    const puts: unknown[] = [];
-    const sink: MemoryAuditSink = {
-      evidenceStore: {
-        put: (...args: unknown[]): string => {
-          puts.push(args);
-          return "";
-        },
-        list: () => [],
-        get: () => undefined,
-        delete: () => undefined,
-      },
-      redactString: (value) => value,
-    };
+    const evidenceStore = createInMemoryEvidenceStore();
+    const now = Date.now();
     const counts = zeroCounts();
 
     applyForgets(
       vault,
-      sink,
-      Date.now(),
+      { evidenceStore, redactString: (value) => value },
+      now,
       [history, accepted, rejected].map((record) => ({ id: record.id, reason: "planned" })),
       new Map([history, accepted, rejected].map((record) => [record.id, record])),
       counts,
@@ -869,7 +859,9 @@ describe("applyForgets refuses to delete history even from a plan that names it 
       rejected.id,
     ]);
     // One audit event, for the one record that was forgotten; the skips record nothing.
-    expect(puts).toHaveLength(1);
+    expect(readVerifiedMemoryAuditDay(evidenceStore, auditRunIdFor(now))).toMatchObject([
+      { kind: "memory:forgotten", memoryId: rejected.id, tombstoned: true },
+    ]);
   });
 });
 
