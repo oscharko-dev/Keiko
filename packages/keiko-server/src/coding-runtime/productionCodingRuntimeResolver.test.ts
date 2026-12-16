@@ -2269,7 +2269,7 @@ describe("production coding runtime resolver", () => {
     return { recall, activity, workspace, confirmations, createRun, host };
   }
 
-  it("offers MemoriaViva recall to a native run without changing its confirmation, and unbinds on stop", async ({
+  it("offers recall without treating backend construction as a relay binding", async ({
     onTestFinished,
   }) => {
     const f = memoryRecallFixture(onTestFinished, "native");
@@ -2293,10 +2293,7 @@ describe("production coding runtime resolver", () => {
     expect(f.createRun.mock.calls[0]?.[0].request.memoryRecall?.scopes).toEqual(memoryRecallScopes);
     expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
     const lines = f.activity.events.filter(({ op }) => op === "coding-runtime.memory-recall");
-    expect(lines.map(({ extra }) => extra)).toMatchObject([
-      { action: "bind", outcome: "completed" },
-      { action: "unbind", outcome: "completed" },
-    ]);
+    expect(lines).toEqual([]);
   });
 
   it("leaves a run that cannot take recall with its start context, refusing nothing", ({

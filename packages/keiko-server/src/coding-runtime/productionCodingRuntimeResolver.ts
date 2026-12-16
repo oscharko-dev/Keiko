@@ -1577,7 +1577,6 @@ function recordConfirmedPodBindings(
   const knowledge = request.knowledgePod;
   if (knowledge !== undefined)
     input.knowledgePods?.recordBind(request.runId, "completed", knowledge.scopes.length);
-  if (request.memoryRecall !== undefined) input.memoryRecall?.recordBind(request.runId);
 }
 
 function runPrivateFinalizer(

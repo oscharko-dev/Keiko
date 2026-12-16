@@ -52,6 +52,7 @@ import type {
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { createRepositoryCredentialRelay } from "../repository-relay/repositoryCredentialRelay.js";
+import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
 import {
   devLaneCheckoutRoot,
   discoverDevLaneOpenCode,
@@ -1043,11 +1044,12 @@ describe("production OpenCode backend composition", () => {
         tools: {},
       });
       const stepAside = vi.fn<(runId: string) => void>();
+      const recordBind = vi.fn<(runId: string) => void>();
       const recall = {
         attach: () => undefined,
         useProjectMemory: () => undefined,
         resolve: () => undefined,
-        recordBind: () => undefined,
+        recordBind,
         connections: vi.fn((base: CodingJiraConnections | undefined) => base),
         closeRun: () => Promise.resolve(),
         stepAside,
@@ -1064,12 +1066,24 @@ describe("production OpenCode backend composition", () => {
       const input = runInput(root);
       let servers = [own(CODING_MEMORY_SERVER_NAME), own(CODING_KNOWLEDGE_SERVER_NAME)];
       const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+      const bindRecall = (runId: string): boolean => {
+        const composed = compose.mock.lastCall?.[0];
+        if (composed === undefined) throw new Error("Missing runtime composition");
+        return bindNativeMcpRelays({
+          servers: composed.mcpServers?.(runId) ?? [],
+          mode: "autonomous-delivery",
+          runId,
+          relay: composed.mcpRelay,
+          activityLog: undefined,
+        }).has(CODING_MEMORY_SERVER_NAME);
+      };
       const backend = createProductionOpenCodeBackend({
         ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
         gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
         codingMemoryRecall: recall,
         codingKnowledgePods: knowledgePods,
         mcpRelay: createMcpCredentialRelay(),
+        mcpConnections: unconnectedMcpFixture(),
         mcpServers: () => servers,
       });
       const authority: CodingJiraRunAuthority = {
@@ -1091,6 +1105,8 @@ describe("production OpenCode backend composition", () => {
       ]);
       // The person's own server keeps its ordinary tool rows (#4698 review).
       expect(composed?.memoryRecallRows).toBe("configured");
+      expect(bindRecall(input.request.runId)).toBe(true);
+      expect(recordBind).not.toHaveBeenCalled();
       await run.dispose?.();
       expect(() =>
         backend.createRun({
@@ -1132,9 +1148,15 @@ describe("production OpenCode backend composition", () => {
         },
         jiraAuthority: { ...authority, runId: managedRunId },
       });
-      expect(compose.mock.calls.at(-1)?.[0].memoryRecallRows).toBe("managed");
+      const managedComposition = compose.mock.lastCall?.[0];
+      if (managedComposition === undefined) throw new Error("Missing managed runtime composition");
+      expect(managedComposition.memoryRecallRows).toBe("managed");
       // A retained session's memory text must still hold in the scopes this run's start chose.
-      expect(compose.mock.calls.at(-1)?.[0].memoryContinuationScopes).toEqual([{ kind: "global" }]);
+      expect(managedComposition.memoryContinuationScopes).toEqual([{ kind: "global" }]);
+      expect(recordBind).not.toHaveBeenCalled();
+      expect(bindRecall(managedRunId)).toBe(true);
+      expect(recordBind).toHaveBeenCalledExactlyOnceWith(managedRunId);
+      expect(stepAside).toHaveBeenCalledExactlyOnceWith(input.request.runId);
       await managed.dispose?.();
     } finally {
       rmSync(root, { force: true, recursive: true });

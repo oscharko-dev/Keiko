@@ -701,6 +701,7 @@ function mcpRelayFor(
           pods.knowledge.binding,
           pods.knowledge.authority,
         );
+  const { memory } = pods;
   return {
     mcpRelay: {
       relay: input.mcpRelay,
@@ -708,13 +709,13 @@ function mcpRelayFor(
       secrets: input.processEnv ?? {},
       connectMappedCatalog: mapped ? input.mcpConnections?.connect : undefined,
       managed:
-        pods.memory === undefined
+        memory === undefined
           ? withKnowledge
-          : pods.memory.recall.connections(
-              withKnowledge,
-              pods.memory.binding,
-              pods.memory.authority,
-            ),
+          : memory.recall.connections(withKnowledge, memory.binding, memory.authority),
+      onManagedBound: (serverName): void => {
+        if (serverName === CODING_MEMORY_SERVER_NAME && memory !== undefined)
+          memory.recall.recordBind(memory.authority.runId);
+      },
     },
   };
 }

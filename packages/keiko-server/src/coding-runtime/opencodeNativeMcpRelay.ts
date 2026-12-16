@@ -44,6 +44,8 @@ import {
  */
 export interface OpenCodeMcpRelayInput {
   readonly managed?: CodingJiraConnections | undefined;
+  /** Receives a managed server name only after the broker has reserved its relay. */
+  readonly onManagedBound?: ((serverName: string) => void) | undefined;
   readonly connectMappedCatalog?: ConfiguredMcpConnections["connect"] | undefined;
   readonly relay: McpCredentialRelay;
   /** Keiko's attested loopback origin. */
@@ -260,6 +262,7 @@ function managedTarget(
       },
     };
     const bound = (): void => {
+      input.relay?.onManagedBound?.(server.name);
       if (mappedCatalogCheck === undefined) prewarmManaged(manager, server, runId, log);
     };
     return { name: server.name, target, bound };
