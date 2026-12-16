@@ -5936,13 +5936,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.removedBody":
     "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
   "memory.liveCodingSessionKeeps":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionKeepsMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionMayKeep":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Falls eine laufende Coding-Aufgabe diese Erinnerung schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionMayKeepMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Falls eine laufende Coding-Aufgabe einige dieser Erinnerungen schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
