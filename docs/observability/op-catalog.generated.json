@@ -143035,7 +143035,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1947",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1935",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143894,7 +143894,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2333",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2321",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144024,7 +144024,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1515",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1503",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
