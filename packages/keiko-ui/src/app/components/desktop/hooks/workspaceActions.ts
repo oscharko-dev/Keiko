@@ -119,7 +119,8 @@ type Mutations = Pick<
   | "openEditorFile"
   | "toggleTool"
   | "setToolOpen"
->;
+> &
+  Required<Pick<WorkspaceApi, "updateCfgIf">>;
 
 // `/\/+$/u` looks harmless (one quantified atom anchored at `$`) but on a string that does NOT
 // end in "/" the engine still retries the greedy run from every start position before giving up
@@ -243,17 +244,24 @@ function sameWorkspaceValue(left: unknown, right: unknown): boolean {
   );
 }
 
-function makeUpdate(setWins: MutateArgs["setWins"]): WorkspaceApi["update"] {
+function makeUpdate(
+  setWins: MutateArgs["setWins"],
+): (
+  id: string,
+  patch: Partial<AppWindow> | ((current: AppWindow) => Partial<AppWindow> | undefined),
+) => void {
   return (id, patch) =>
     setWins((ws) => {
       if (ws === null) return ws;
       let changed = false;
       const next = ws.map((w) => {
         if (w.id !== id) return w;
-        for (const [key, value] of Object.entries(patch)) {
+        const update = typeof patch === "function" ? patch(w) : patch;
+        if (update === undefined) return w;
+        for (const [key, value] of Object.entries(update)) {
           if (!sameWorkspaceValue(w[key as keyof AppWindow], value)) {
             changed = true;
-            return { ...w, ...patch };
+            return { ...w, ...update };
           }
         }
         return w;
@@ -900,8 +908,13 @@ function makeToolMutation(args: MutateArgs, mode: ToolMode): WorkspaceApi["toggl
 }
 
 export function makeMutations(args: MutateArgs): Mutations {
+  const update = makeUpdate(args.setWins);
   return {
-    update: makeUpdate(args.setWins),
+    update,
+    updateCfgIf: (id, patch, accepts): void =>
+      update(id, (current) =>
+        accepts?.(current.cfg) === false ? undefined : { cfg: { ...current.cfg, ...patch } },
+      ),
     focus: makeFocus(args.setWins, args.zc),
     close: makeClose(args.setWins),
     minimize: makeMinimize(args.setWins),

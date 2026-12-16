@@ -31,6 +31,7 @@ import {
 } from "../../hooks/useChatDraft";
 import {
   chatHandoffReferenceOf,
+  workbenchHandoffReference,
   workbenchHandoffReviewKey,
   type ChatHandoffReference,
 } from "../../hooks/codingWorkbenchSlots";
@@ -220,7 +221,11 @@ function useTaskSeedClosePreparation(
       if (seed === undefined || seed.draft?.waiting === true) return false;
       return (await (pending.current ?? submit(owner, seed.id, "dismiss"))) ?? false;
     };
-    return registerWindowClosePreparation(windowId, prepare, isReady);
+    const acceptsConfig = (cfg: WindowCfgRecord): boolean => {
+      const owner = workbenchHandoffReference(cfg);
+      return owner === undefined || latest.current.seed?.draft?.binding === sourceBinding(owner);
+    };
+    return registerWindowClosePreparation(windowId, prepare, isReady, acceptsConfig);
   }, [handled, latest, pending, submit, windowId]);
 }
 
@@ -578,12 +583,31 @@ function useTaskSeedReferences(
   return { pending, active };
 }
 
+function useHandoffLayoutUpdater(
+  cfg: WindowCfgRecord,
+  updateCfg: WindowRenderContext["updateCfg"],
+): (patch: WindowCfgRecord) => void {
+  const { taskSeedId, taskSeedPendingReference, taskSeedReference } = cfg;
+  return useCallback(
+    (patch): void =>
+      updateCfg(
+        patch,
+        (current) =>
+          current["taskSeedId"] === taskSeedId &&
+          current["taskSeedPendingReference"] === taskSeedPendingReference &&
+          current["taskSeedReference"] === taskSeedReference,
+      ),
+    [taskSeedId, taskSeedPendingReference, taskSeedReference, updateCfg],
+  );
+}
+
 /** Keeps edited text and its source under the paired, revision-checked owner of the reused slot. */
 export function useWindowTaskSeed(
   cfg: WindowCfgRecord,
   context: Pick<WindowRenderContext, "windowId" | "updateCfg">,
 ): { readonly seed: CodingWorkbenchTaskSeed | undefined; readonly handled: () => void } {
-  const { windowId, updateCfg } = context;
+  const { windowId } = context;
+  const updateCfg = useHandoffLayoutUpdater(cfg, context.updateCfg);
   const key = workbenchHandoffReviewKey({ id: windowId, cfg });
   const custody = usePrivateDraft(key, "coding-workbench");
   const review = custody.controller.entry(key ?? "").base;

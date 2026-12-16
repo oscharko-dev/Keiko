@@ -45,6 +45,7 @@ import {
   localizedWindowTitle,
   WIN_TYPES,
   type WindowCfgByType,
+  type WindowRenderContext,
   type WindowType,
 } from "./WindowsRegistry";
 import { WindowBodyBoundary } from "./WindowBodyBoundary";
@@ -210,7 +211,7 @@ interface SelectBodyOptions {
   readonly activeRoot: string | null;
   readonly activeBinding: WorkspaceBinding | null;
   readonly activeInstance: WorkspaceInstance | null;
-  readonly updateCfg: (patch: AppWindow["cfg"]) => void;
+  readonly updateCfg: WindowRenderContext["updateCfg"];
   readonly openWindow: (type: WindowType, cfg?: AppWindow["cfg"]) => string | null;
   readonly focusWindow: (id: string) => void;
   readonly currentWindowStack: (() => readonly string[]) | undefined;
@@ -1028,8 +1029,13 @@ function WindowFrameImpl({
   // authoritative. Multiple widget callbacks in one commit must not restore older root fields.
   const cfgRef = useRef(win.cfg);
   cfgRef.current = win.cfg;
-  const updateCfg = useCallback(
-    (patch: AppWindow["cfg"]): void => {
+  const updateCfg = useCallback<WindowRenderContext["updateCfg"]>(
+    (patch, accepts) => {
+      if (api.updateCfgIf !== undefined) {
+        api.updateCfgIf(win.id, patch, accepts);
+        return;
+      }
+      if (accepts !== undefined) return;
       const cfg = { ...cfgRef.current, ...patch };
       cfgRef.current = cfg;
       api.update(win.id, { cfg });

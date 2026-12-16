@@ -126,6 +126,12 @@ export interface WorkspaceApi {
   readonly restore: (id: string) => void;
   readonly maximize: (id: string) => void;
   readonly update: (id: string, patch: Partial<AppWindow>) => void;
+  /** Merges content into the current window only if its live config still admits the update. */
+  readonly updateCfgIf?: (
+    id: string,
+    patch: AppWindow["cfg"],
+    accepts?: (current: AppWindow["cfg"]) => boolean,
+  ) => void;
   readonly setSnap: (zone: SnapZone | null) => void;
   readonly commitSnap: (id: string) => void;
   readonly tileAll: () => void;

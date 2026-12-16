@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import type { ChatConnectedScope } from "@/lib/types";
+import type { AppWindow } from "./types";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
 
@@ -27,6 +28,7 @@ interface ChatWindowRuntimeState {
 interface WindowClosePreparation {
   readonly prepare: (() => Promise<boolean>) | undefined;
   readonly isReady: (() => boolean) | undefined;
+  readonly acceptsConfig: ((cfg: AppWindow["cfg"]) => boolean) | undefined;
 }
 
 export type ChatScopeTransition = "pending" | "failed" | undefined;
@@ -315,8 +317,9 @@ export function registerWindowClosePreparation(
   windowId: string,
   prepare?: () => Promise<boolean>,
   isReady?: () => boolean,
+  acceptsConfig?: (cfg: AppWindow["cfg"]) => boolean,
 ): () => void {
-  const preparation = { prepare, isReady };
+  const preparation = { prepare, isReady, acceptsConfig };
   closePreparations.set(windowId, preparation);
   return (): void => {
     if (closePreparations.get(windowId) === preparation) closePreparations.delete(windowId);

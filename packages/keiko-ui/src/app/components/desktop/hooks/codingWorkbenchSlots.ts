@@ -5,6 +5,7 @@ import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtim
 import {
   codingWorkbenchHandoffDraftIdForWindow,
   codingWorkbenchWindowId,
+  decodeCodingWorkbenchHandoffSource,
   type CodingWorkbenchHandoffSource,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { WindowType } from "../windows/WindowsRegistry";
@@ -91,4 +92,11 @@ export function codingTaskHandoffCfg(
 
 export type ChatHandoffMessageSource = Omit<CodingWorkbenchHandoffSource, "id">;
 export type ChatHandoffReference = CodingWorkbenchHandoffSource;
-export { decodeCodingWorkbenchHandoffSource as chatHandoffReferenceOf } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+export { decodeCodingWorkbenchHandoffSource as chatHandoffReferenceOf };
+
+export function workbenchHandoffReference(cfg: AppWindow["cfg"]): ChatHandoffReference | undefined {
+  return (
+    decodeCodingWorkbenchHandoffSource(cfg["taskSeedPendingReference"]) ??
+    decodeCodingWorkbenchHandoffSource(cfg["taskSeedReference"])
+  );
+}

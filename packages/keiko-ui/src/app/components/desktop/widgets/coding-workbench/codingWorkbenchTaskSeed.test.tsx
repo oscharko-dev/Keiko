@@ -370,7 +370,10 @@ function renderWindowSeed(window: AppWindow, commit?: CommitTaskHandoff): Window
     });
   const view = renderHook(
     (current: AppWindow) => {
-      const handoff = useWindowTaskSeed(current.cfg, { windowId: current.id, updateCfg });
+      const handoff = useWindowTaskSeed(current.cfg, {
+        windowId: current.id,
+        updateCfg: (patch) => updateCfg(patch),
+      });
       return useCodingWorkbenchTaskSeed(
         handoff.seed,
         "My existing draft",
@@ -779,6 +782,7 @@ function renderWorkbenchClose(
   layout: AppWindow,
   mountHandoff = true,
   commitHandoff?: CommitTaskHandoff,
+  writeThrough = false,
 ): {
   readonly result: { readonly current: WorkbenchCloseView };
   readonly other: AppWindow;
@@ -798,7 +802,17 @@ function renderWorkbenchClose(
       const window = workspace.winsById.get(layout.id);
       const { seed, handled } = useWindowTaskSeed(mountHandoff ? (window?.cfg ?? {}) : {}, {
         windowId: layout.id,
-        updateCfg,
+        updateCfg: (patch, accepts) => {
+          if (!writeThrough) {
+            updateCfg(patch);
+            return;
+          }
+          workspace.api.updateCfgIf?.(layout.id, patch, (current) => {
+            if (accepts?.(current) === false) return false;
+            updateCfg(patch);
+            return true;
+          });
+        },
       });
       const notice = useCodingWorkbenchTaskSeed(
         seed,
@@ -851,9 +865,9 @@ async function renderLiveHandoffWorkspace(): Promise<LiveHandoffWorkspace> {
       const windowId = "coding-slot-1";
       const cfg = workspace.winsById.get(windowId)?.cfg;
       const updateCfg = useCallback(
-        (patch: AppWindow["cfg"]): void =>
-          workspace.api.update(windowId, { cfg: { ...cfg, ...patch } }),
-        [cfg, workspace.api],
+        (patch: AppWindow["cfg"], accepts?: (current: AppWindow["cfg"]) => boolean): void =>
+          workspace.api.updateCfgIf?.(windowId, patch, accepts),
+        [workspace.api],
       );
       useWindowTaskSeed(cfg ?? {}, { windowId, updateCfg });
       return workspace;
@@ -896,6 +910,17 @@ async function renderUnconfirmedHandoff(): Promise<{
     releaseRead: (): void => finishRead?.(saved),
     acknowledgeClaim: (): void => acknowledgeClaim?.(),
   };
+}
+
+function syncWorkbenchLayout(layout: AppWindow, other: AppWindow): void {
+  const key = "keiko.workspace.v4";
+  window.localStorage.setItem(key, JSON.stringify([layout, other]));
+  const event = new Event("storage");
+  Object.defineProperties(event, {
+    key: { value: key },
+    storageArea: { value: window.localStorage },
+  });
+  window.dispatchEvent(event);
 }
 
 describe("explicit workspace close of a pending Workbench handoff", () => {
@@ -1010,6 +1035,99 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
     expect(custody.read).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1");
     expect(custody.write).not.toHaveBeenCalled();
     expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false);
+  });
+
+  it("keeps a handoff restored by another tab while an older empty review read settles", async () => {
+    let finishRead: ((draft: ChatDraft) => void) | undefined;
+    custody.read.mockImplementation(
+      () =>
+        new Promise<ChatDraft>((resolve) => {
+          finishRead = resolve;
+        }),
+    );
+    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const replacement = persistedOwnedHandoffWindow("Selected reply");
+    const view = renderWorkbenchClose(layout, false);
+    await waitFor(() => expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true));
+    let closed = Promise.resolve(false);
+    act(() => {
+      closed = view.result.current.workspace.api.closeSettled(layout.id);
+    });
+    await waitFor(() => expect(custody.read).toHaveBeenCalledOnce());
+    await act(async () => {
+      syncWorkbenchLayout(replacement, view.other);
+      expect(
+        view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"],
+      ).toBeUndefined();
+      finishRead?.({ text: "", revision: 0 });
+      await expect(closed).resolves.toBe(false);
+    });
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+      replacement.cfg["taskSeedReference"],
+    );
+    expect(custody.write).not.toHaveBeenCalled();
+  });
+
+  it("keeps a replacement restored before the formerly mounted handoff's dismissal settles", async () => {
+    let acknowledge: ((draft: ChatDraft) => void) | undefined;
+    custody.write.mockImplementation(
+      () =>
+        new Promise<ChatDraft>((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    const layout = persistedOwnedHandoffWindow("Selected reply");
+    const replacement = {
+      ...layout,
+      cfg: {
+        ...layout.cfg,
+        taskSeedReference: JSON.stringify({ ...HANDOFF_SOURCE, id: "replacement-handoff" }),
+      },
+    };
+    const view = renderWorkbenchClose(layout, true, undefined, true);
+    await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
+    let closed = Promise.resolve(false);
+    act(() => {
+      closed = view.result.current.workspace.api.closeSettled(layout.id);
+    });
+    await waitFor(() => expect(custody.write).toHaveBeenCalledOnce());
+    await act(async () => {
+      syncWorkbenchLayout(replacement, view.other);
+      expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+        layout.cfg["taskSeedReference"],
+      );
+      acknowledge?.({ text: "", revision: 4 });
+      await expect(closed).resolves.toBe(false);
+    });
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+      replacement.cfg["taskSeedReference"],
+    );
+    expect(custody.write).toHaveBeenCalledOnce();
+    expect(view.updateCfg).not.toHaveBeenCalled();
+  });
+
+  it("does not start Dismiss from a mounted owner replaced before the next render", async () => {
+    const layout = persistedOwnedHandoffWindow("Selected reply");
+    const replacement = {
+      ...layout,
+      cfg: {
+        ...layout.cfg,
+        taskSeedReference: JSON.stringify({ ...HANDOFF_SOURCE, id: "replacement-handoff" }),
+      },
+    };
+    const view = renderWorkbenchClose(layout);
+    await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
+    await act(async () => {
+      syncWorkbenchLayout(replacement, view.other);
+      expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+        layout.cfg["taskSeedReference"],
+      );
+      await expect(view.result.current.workspace.api.closeSettled(layout.id)).resolves.toBe(false);
+    });
+    expect(custody.write).not.toHaveBeenCalled();
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg["taskSeedReference"]).toBe(
+      replacement.cfg["taskSeedReference"],
+    );
   });
 
   it("awaits exact Dismiss before closing only the owning slot", async () => {
