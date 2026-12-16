@@ -44,7 +44,7 @@ function sourceTree(checkedOut, helper) {
   return sha256;
 }
 
-async function buildHelper(helper, scratch, environment) {
+async function buildHelper(helper, scratch, environment, report) {
   const output = join(scratch, `${helper.name}.exe`);
   const status = await helper.build({
     argv: [process.execPath, helper.name, TARGET, output],
@@ -56,16 +56,20 @@ async function buildHelper(helper, scratch, environment) {
   if (file === undefined || !file.isFile() || file.nlink !== 1) {
     throw new Error(`${helper.name} build did not produce one regular file.`);
   }
-  return {
+  const result = {
     name: helper.name,
     sizeBytes: file.size,
     unsignedSha256: sha256FileChunked(output, file.size),
     sourceTreeSha256: helper.sourceTreeSha256,
   };
+  report(
+    `${result.name} unsigned SHA-256=${result.unsignedSha256} size=${String(result.sizeBytes)} source SHA-256=${result.sourceTreeSha256}`,
+  );
+  return result;
 }
 
 function reportToolchain(environment, toolchain, report) {
-  const sdk = environment.WindowsSDKVersion?.replace(/[\\/]+$/u, "");
+  const sdk = environment.WindowsSDKVersion;
   const tools = environment.VCToolsVersion;
   if (tools !== toolchain.msvc.version) {
     throw new Error("The Windows runtime toolchain resolved an unapproved MSVC tools version.");
@@ -116,15 +120,12 @@ export async function verifyWindowsRuntimeHelperBuild(options = {}) {
   const environment = resolveEnvironment();
   reportToolchain(environment, toolchain, report);
   const scratch = mkdtempSync(join(tmpdir(), "keiko-windows-runtime-helpers-"));
+  const [secureReadHelper, supervisorHelper] = helpers;
   try {
-    const built = [];
-    for (const helper of helpers) {
-      const result = await buildHelper(helper, scratch, environment);
-      built.push(result);
-      report(
-        `${result.name} unsigned SHA-256=${result.unsignedSha256} size=${String(result.sizeBytes)} source SHA-256=${result.sourceTreeSha256}`,
-      );
-    }
+    const built = [
+      await buildHelper(secureReadHelper, scratch, environment, report),
+      await buildHelper(supervisorHelper, scratch, environment, report),
+    ];
     for (const helper of helpers) sourceTree(root, helper);
     const failures = windowsNativeHelperApprovalFailures(built, approval);
     if (failures.length !== 0) throw new Error(failures.join("\n"));

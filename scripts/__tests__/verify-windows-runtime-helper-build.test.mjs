@@ -55,7 +55,7 @@ function fixture() {
       sourceTreeSha256: supervisorSource,
     },
   };
-  const environment = { VCToolsVersion: "14.52.37025", WindowsSDKVersion: sdkVersion + "\\" };
+  const environment = { VCToolsVersion: "14.52.37025", WindowsSDKVersion: sdkVersion };
   const files = [];
   const secureRead = vi.fn(buildFixture(SECURE_READ, files));
   const supervisor = vi.fn(buildFixture(SUPERVISOR, files));

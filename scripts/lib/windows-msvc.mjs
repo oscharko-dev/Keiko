@@ -144,20 +144,52 @@ export function resolveWindowsMsvcEnv(baseEnv = process.env) {
   return resolved;
 }
 
-const PREVIOUS_VCVARS =
-  /^(CL|_CL_|LINK|_LINK_|INCLUDE|LIB|LIBPATH|VCTools.*|VCINSTALLDIR|VCIDEINSTALLDIR|VSINSTALLDIR|VisualStudioVersion|WindowsSDK.*|UniversalCRTSDKDir|UCRTVersion|WindowsLibPath|ExtensionSdkDir|_*VSCMD.*|Platform)$/iu;
+const PREVIOUS_VCVARS = new Set([
+  "CL",
+  "_CL_",
+  "LINK",
+  "_LINK_",
+  "INCLUDE",
+  "LIB",
+  "LIBPATH",
+  "VCINSTALLDIR",
+  "VCIDEINSTALLDIR",
+  "VSINSTALLDIR",
+  "VISUALSTUDIOVERSION",
+  "UNIVERSALCRTSDKDIR",
+  "UCRTVERSION",
+  "WINDOWSLIBPATH",
+  "EXTENSIONSDKDIR",
+  "PLATFORM",
+]);
+
+function isPreviousToolchainVariable(name) {
+  const key = name.toUpperCase();
+  return (
+    PREVIOUS_VCVARS.has(key) ||
+    key.startsWith("VCTOOLS") ||
+    key.startsWith("WINDOWSSDK") ||
+    key.replace(/^_+/u, "").startsWith("VSCMD")
+  );
+}
 
 function freshToolchainEnvironment(baseEnv) {
   // An inherited Developer Command Prompt can make vcvars skip setup for a different version.
   return Object.fromEntries(
-    Object.entries(baseEnv).filter(([name]) => !PREVIOUS_VCVARS.test(name)),
+    Object.entries(baseEnv).filter(([name]) => !isPreviousToolchainVariable(name)),
   );
+}
+
+function withoutTrailingSeparators(value = "") {
+  let end = value.length;
+  while (value[end - 1] === "\\" || value[end - 1] === "/") end -= 1;
+  return value.slice(0, end);
 }
 
 function validateRuntimeMsvcEnvironment(resolved, installation) {
   const { msvc, windowsSdk } = runtimeToolchain;
   const { VCToolsVersion, VCToolsInstallDir, WindowsSDKVersion } = resolved;
-  const sdk = WindowsSDKVersion?.replace(/[\\/]+$/u, "");
+  const sdk = withoutTrailingSeparators(WindowsSDKVersion);
   const expectedToolRoot = win32.join(installation, "VC", "Tools", "MSVC", VCToolsVersion ?? "");
   if (
     resolved.INCLUDE === undefined ||
@@ -184,7 +216,7 @@ function usesRuntimeSdk(env, version) {
   if (
     !win32.isAbsolute(WindowsSdkDir ?? "") ||
     !win32.isAbsolute(UniversalCRTSdkDir ?? "") ||
-    env.UCRTVersion?.replace(/[\\/]+$/u, "") !== version
+    withoutTrailingSeparators(env.UCRTVersion) !== version
   ) {
     return false;
   }
@@ -202,10 +234,7 @@ function usesRuntimeSdk(env, version) {
 }
 
 function windowsPathIdentity(path) {
-  return win32
-    .normalize(path)
-    .replace(/[\\/]+$/u, "")
-    .toLowerCase();
+  return withoutTrailingSeparators(win32.normalize(path)).toLowerCase();
 }
 
 function verifyRuntimeTool(env, name, args, expectedVersion) {
