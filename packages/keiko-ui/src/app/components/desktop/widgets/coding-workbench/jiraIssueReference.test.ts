@@ -52,6 +52,29 @@ describe("jiraIssueSuggestion", () => {
     ).toEqual({ key: "OPS-7", pod: acme });
   });
 
+  it.each([
+    ["Please investigate https://ctx.test/jira/browse/PAY-42.", "PAY-42", ctx],
+    ["See (https://ctx.test/jira/browse/PAY-42!), then report back.", "PAY-42", ctx],
+    ["See “https://ctx.test/jira/browse/PAY-42…” for the details.", "PAY-42", ctx],
+    [
+      "Link https://jira.acme.test/secure/RapidBoard.jspa?selectedIssue=OPS-7, please.",
+      "OPS-7",
+      acme,
+    ],
+  ])("recognizes the issue link in %s", (draft, key, pod) => {
+    expect(jiraIssueSuggestion(draft, [acme, ctx], undefined)).toEqual({ key, pod });
+  });
+
+  it.each([
+    "https://jira.acme.test/browse/APP-12.more.",
+    "https://jira.acme.test/browse/APP-12%2E.",
+    "https://jira.acme.test/secure/RapidBoard.jspa?selectedIssue=APP-12%2E.",
+    "https://jira.acme.test/browse/APP-0.",
+    "https://jira.acme.test.other.test/browse/APP-12.",
+  ])("keeps the exact issue key and site checks for %s", (draft) => {
+    expect(jiraIssueSuggestion(draft, [acme], undefined)).toBeUndefined();
+  });
+
   it("names the most specific site whatever the catalog order, and leaves a tie to the person", () => {
     const root: PodChoice = {
       id: "pod-root",
