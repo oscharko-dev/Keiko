@@ -22,6 +22,7 @@ import {
   assertNpmRuntimeRunStart,
   npmRuntimeCandidateIdentity,
   npmRuntimeInstalledPath,
+  NPM_WORKSPACE_SELECTION_ERROR_CODES,
   qualifiedNpmArtifactSet,
   withNpmRuntimeFailureEvidence,
 } from "../lib/customer-shape-evidence.mjs";
@@ -301,11 +302,15 @@ function replyRegistryStart(response, start) {
   }
 }
 
-async function startRegistryFixture(start) {
+async function startRegistryFixture(start, selection = {}) {
   const requests = [];
   const server = createServer((request, response) => {
     requests.push(request.url);
     request.resume();
+    if (Object.hasOwn(selection, request.url)) {
+      replyRegistryStart(response, selection[request.url]);
+      return;
+    }
     switch (request.url) {
       case "/api/coding-workbench/app-session/pair":
         response.setHeader("Set-Cookie", "keiko_coding_app_session=synthetic-test");
@@ -454,6 +459,143 @@ describe("fresh npm runtime Start evidence", () => {
       }
     },
   );
+});
+
+describe("fresh npm workspace selection evidence", () => {
+  const refusal = (status, code) => ({
+    status,
+    body: { error: { code, message: "synthetic-private-partial" } },
+  });
+
+  function writeSelectionActivity(f) {
+    const process = fixtureProcess(4243, "aabbccde");
+    const log = (correlationId, failureKind) =>
+      fixtureLine(process, ADMISSION_TIMESTAMP, {
+        op: "task-workspace.lifecycle",
+        level: "warn",
+        correlationId,
+        fields: { operation: "activate", outcome: "retry-required", failureKind },
+      });
+    writeFixtureSegment(f.stateDir, segmentIdentity(process, ADMISSION_TIMESTAMP, 1), [
+      log(REGISTRY_TEST_CORRELATION, "IDENTITY_PROOF_FAILED"),
+      log("synthetic-unrelated-selection", "LOCK_CONTENTION"),
+    ]);
+  }
+
+  it.each([
+    [
+      "registration",
+      true,
+      { "/api/projects": refusal(403, "FORBIDDEN_CSRF") },
+      {
+        operation: "project-registration",
+        kind: "http-rejection",
+        status: 403,
+        code: "FORBIDDEN_CSRF",
+      },
+    ],
+    [
+      "Local selection",
+      true,
+      { "/api/task-workspaces/local": refusal(503, "IDENTITY_PROOF_FAILED") },
+      {
+        operation: "local-selection",
+        kind: "http-rejection",
+        status: 503,
+        code: "IDENTITY_PROOF_FAILED",
+      },
+    ],
+    [
+      "Local selection with an unknown code",
+      true,
+      { "/api/task-workspaces/local": refusal(503, "synthetic-private-code") },
+      { operation: "local-selection", kind: "http-rejection", status: 503, code: "[redacted]" },
+    ],
+    [
+      "Local selection without an answer",
+      true,
+      { "/api/task-workspaces/local": undefined },
+      { operation: "local-selection", kind: "no-response" },
+    ],
+    [
+      "Folder reservation without a token",
+      false,
+      { "/api/task-workspaces/folder/attempt": { status: 201, body: {} } },
+      { operation: "folder-reservation", kind: "unexpected-answer", status: 201 },
+    ],
+    [
+      "Folder selection",
+      false,
+      {
+        "/api/task-workspaces/folder/attempt": {
+          status: 201,
+          body: { attemptToken: "t".repeat(43) },
+        },
+        "/api/task-workspaces/folder": refusal(503, "REPOSITORY_UNREACHABLE"),
+      },
+      {
+        operation: "folder-selection",
+        kind: "http-rejection",
+        status: 503,
+        code: "REPOSITORY_UNREACHABLE",
+      },
+    ],
+  ])("names the closed refusal of %s", async (_label, checkout, selection, failure) => {
+    const f = failureOutputFixture();
+    const fixture = await startRegistryFixture(undefined, selection);
+    try {
+      if (checkout) mkdirSync(join(f.root, ".git"));
+      writeSelectionActivity(f);
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) =>
+          admitNpmRuntime(
+            fixture.port,
+            "a".repeat(32),
+            f.root,
+            { opencodeVersion: REGISTRY_TEST_VERSION },
+            progress,
+          ),
+        ),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      const output = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(output)).toMatchObject({
+        stage: "workspace-selection",
+        workspaceSelectionFailure: failure,
+        timeline:
+          failure.kind === "no-response"
+            ? []
+            : [
+                {
+                  op: "task-workspace.lifecycle",
+                  operation: "activate",
+                  outcome: "retry-required",
+                  failureKind: "IDENTITY_PROOF_FAILED",
+                },
+              ],
+      });
+      expect(JSON.parse(output).workspaceSelectionFailure).toEqual(failure);
+      for (const privateText of [
+        REGISTRY_TEST_CORRELATION,
+        "synthetic-private",
+        "LOCK_CONTENTION",
+        f.root,
+      ])
+        expect(output).not.toContain(privateText);
+    } finally {
+      await fixture.close();
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("knows every refusal code of the task-workspace routes", () => {
+    const source = readFileSync(
+      resolve(import.meta.dirname, "../../packages/keiko-server/src/task-workspace/errors.ts"),
+      "utf8",
+    );
+    const codes = [...source.matchAll(/^ {2}([A-Z_]+): \{ status: \d+/gmu)].map(([, code]) => code);
+    expect(codes.length).toBeGreaterThan(15);
+    expect(codes.filter((code) => !NPM_WORKSPACE_SELECTION_ERROR_CODES.has(code))).toEqual([]);
+  });
 });
 
 describe("npm runtime admission failure evidence", () => {

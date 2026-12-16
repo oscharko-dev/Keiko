@@ -57,6 +57,7 @@ import {
   linkedFailureEvidence,
   npmRuntimeCandidateIdentity,
   npmRuntimeInstalledPath,
+  npmWorkspaceSelectionPost,
   withNpmRuntimeFailureEvidence,
 } from "../lib/customer-shape-evidence.mjs";
 import { CODING_RUNTIME_RELEASES_FILE } from "../lib/coding-runtime-releases.mjs";
@@ -882,12 +883,12 @@ async function prepareNpmRuntimeSession(port, pairingSecret, runtime, progress, 
     CUSTOMER_SHAPE_MODEL,
     () => activated.json,
   );
-  return { session, request, mode };
+  return { session, mode };
 }
 
 export async function admitNpmRuntime(port, pairingSecret, repository, runtime, progress) {
   const deadline = Date.now() + TURN_TIMEOUT_MS;
-  const { session, request, mode } = await prepareNpmRuntimeSession(
+  const { session, mode } = await prepareNpmRuntimeSession(
     port,
     pairingSecret,
     runtime,
@@ -895,7 +896,14 @@ export async function admitNpmRuntime(port, pairingSecret, repository, runtime, 
     deadline,
   );
   progress.stage = "workspace-selection";
-  await selectLabCheckout((path, body) => request("POST", path, body), repository, "main");
+  await selectLabCheckout(
+    npmWorkspaceSelectionPost(progress, (path, body) =>
+      session.requestResponse("POST", path, body, deadline),
+    ),
+    repository,
+    "main",
+  );
+  delete progress.workspaceSelection;
   progress.stage = "run-start";
   const started = await assertNpmRuntimeRunStart(
     () =>

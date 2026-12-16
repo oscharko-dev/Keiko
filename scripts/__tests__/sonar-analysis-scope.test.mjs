@@ -509,17 +509,31 @@ describe("Sonar analysis scope", () => {
     expect(optionValue([], "--base")).toBeUndefined();
   });
 
-  it("keeps every PowerShell test out of the scanner's duplication findings", () => {
-    const failuresFor = (files, properties = repositorySonarProperties) =>
-      analysisScopeFailures({ files, nativeEntries: [], properties });
+  it("excludes exactly the classified tests from the duplication measurement", () => {
+    const [, patterns] = /^sonar\.cpd\.exclusions=(.*)$/mu.exec(repositorySonarProperties);
+    const excluded = patterns.split(",").map(sonarWildcardMatcher);
+    const isExcluded = (path) => excluded.some((matches) => matches(path));
+    for (const path of [
+      "scripts/__tests__/windows-runtime-toolchain-installer-fixtures.ps1",
+      "scripts/testing/nested/new-setup.ps1",
+      "tests/support/new-host.ps1",
+      "scripts/installer.test.ps1",
+      "scripts/test-support/start.ps1",
+    ]) {
+      expect(isTestPath(path), path).toBe(true);
+      expect(isExcluded(path), path).toBe(true);
+    }
+    for (const path of ["scripts/install-windows-runtime-toolchain.ps1", "scripts/check.ps1"])
+      expect(isExcluded(path), path).toBe(false);
     expect(
-      failuresFor(["scripts/__tests__/new-fixture.ps1", "scripts/testing/nested/new-setup.ps1"]),
-    ).toEqual([]);
-    expect(failuresFor(["tests/support/new-host.ps1"])).toEqual([
-      "sonar.cpd.exclusions does not cover the PowerShell test tests/support/new-host.ps1",
-    ]);
-    // Product scripts stay in the duplication measurement.
-    expect(failuresFor(["scripts/install-windows-runtime-toolchain.ps1"])).toEqual([]);
+      analysisScopeFailures({
+        files: [],
+        nativeEntries: [],
+        properties: repositorySonarProperties.replace(/^sonar\.cpd\.exclusions=.*$/mu, (line) =>
+          line.replace(",**/*.test.*", ""),
+        ),
+      }),
+    ).toEqual(["sonar.cpd.exclusions is missing test pattern **/*.test.*"]);
   });
 
   it("keeps the repository free of scanner properties the pinned scanner reports as deprecated", () => {

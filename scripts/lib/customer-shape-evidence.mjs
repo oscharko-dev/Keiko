@@ -622,6 +622,41 @@ const NPM_RUN_START_ERROR_CODES = new Set([
   "FORBIDDEN_HOST",
   "PAYLOAD_TOO_LARGE",
 ]);
+/** The closed refusal codes of the task-workspace routes and of the authority checks before them. */
+export const NPM_WORKSPACE_SELECTION_ERROR_CODES = new Set([
+  "INVALID_REQUEST",
+  "MISSING_REPOSITORY",
+  "INVALID_BASE_BRANCH",
+  "UNSAFE_PATH",
+  "BRANCH_CONFLICT",
+  "EXISTING_UNMANAGED_PATH",
+  "LOCK_CONTENTION",
+  "RUN_ACTIVE",
+  "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE",
+  "BROWSER_SESSION_REQUIRED",
+  "POINTER_DRIFT",
+  "PROVISIONING_FAILED",
+  "WORKSPACE_NOT_FOUND",
+  "ILLEGAL_TRANSITION",
+  "OPERATOR_APPROVAL_REQUIRED",
+  "REPAIR_NOT_APPLICABLE",
+  "REPAIR_FAILED",
+  "CLEANUP_NOT_ELIGIBLE",
+  "CLEANUP_FAILED",
+  "IDENTITY_PROOF_FAILED",
+  "REPOSITORY_UNREACHABLE",
+  "WORKSPACE_PROVISIONING_UNAVAILABLE",
+  "FORBIDDEN_CSRF",
+  "FORBIDDEN_HOST",
+  "PAYLOAD_TOO_LARGE",
+]);
+const NPM_WORKSPACE_SELECTION_OPERATIONS = new Map([
+  ["/api/projects", "project-registration"],
+  ["/api/task-workspaces/folder/attempt", "folder-reservation"],
+  ["/api/task-workspaces/folder", "folder-selection"],
+  ["/api/task-workspaces/local", "local-selection"],
+]);
+const WORKSPACE_LIFECYCLE_OPERATION = "task-workspace.lifecycle";
 const WINDOWS_TREE_REAPED_OPERATION = "runtime.confinement.tree-reaped";
 const MAX_WINDOWS_EXIT_CODE = 2 ** 32 - 1;
 const NPM_FAILURE_OPERATIONS = new Set([
@@ -633,6 +668,7 @@ const NPM_FAILURE_OPERATIONS = new Set([
   "coding-runtime.workbench-activation",
   "coding-runtime.workbench-checkout.refused",
   "coding-runtime.workbench-slot.refused",
+  WORKSPACE_LIFECYCLE_OPERATION,
   WINDOWS_TREE_REAPED_OPERATION,
   "security.windows-local-volume.refused",
   "security.windows-owner-private.refused",
@@ -720,6 +756,14 @@ function npmStartupFilesystemFields(line, schema) {
   return disposition[0]?.[1] === "[redacted]" ? operation : [...operation, ...disposition];
 }
 
+function npmWorkspaceLifecycleFields(line, schema) {
+  if (line.op !== WORKSPACE_LIFECYCLE_OPERATION) return {};
+  return {
+    ...Object.fromEntries(npmDiagnosticField(line, schema, "operation")),
+    ...closedField(line, "failureKind", NPM_WORKSPACE_SELECTION_ERROR_CODES),
+  };
+}
+
 function npmRuntimeFailureTimeline(lines, runId) {
   return lines
     .filter((line) => NPM_FAILURE_OPERATIONS.has(line?.op))
@@ -733,6 +777,7 @@ function npmRuntimeFailureTimeline(lines, runId) {
         ...Object.fromEntries(
           NPM_DIAGNOSTIC_FIELDS.flatMap((name) => npmDiagnosticField(line, schema, name)),
         ),
+        ...npmWorkspaceLifecycleFields(line, schema),
         ...npmRuntimeStartupFields(line, schema, runRelated),
         ...(runRelated === true && line.op === WINDOWS_TREE_REAPED_OPERATION
           ? npmRuntimeReapFields(line, schema)
@@ -741,16 +786,14 @@ function npmRuntimeFailureTimeline(lines, runId) {
     });
 }
 
-function readNpmRuntimeFailureActivity(stateDir, runId, startFailure) {
+function readNpmRuntimeFailureActivity(stateDir, runId, request) {
   try {
     const lines = activityLogLines(stateDir);
     const related =
-      startFailure === undefined
+      request === undefined
         ? lines
         : lines.filter(
-            (line) =>
-              startFailure.requestId !== undefined &&
-              line?.correlationId === startFailure.requestId,
+            (line) => request.requestId !== undefined && line?.correlationId === request.requestId,
           );
     return {
       activityLog: "read",
@@ -761,18 +804,15 @@ function readNpmRuntimeFailureActivity(stateDir, runId, startFailure) {
   }
 }
 
+function isHttpStatus(status) {
+  return Number.isInteger(status) && status >= 100 && status <= 599;
+}
+
 function npmRunStartFailure(value) {
   const { kind, status } = value ?? {};
   if (kind === "no-response") return { kind };
   if (kind === "invalid-snapshot" && status === 200) return { kind, status };
-  if (
-    kind !== "http-rejection" ||
-    !Number.isInteger(status) ||
-    status < 100 ||
-    status > 599 ||
-    status === 200
-  )
-    return undefined;
+  if (kind !== "http-rejection" || !isHttpStatus(status) || status === 200) return undefined;
   return { kind, status, ...closedField(value, "code", NPM_RUN_START_ERROR_CODES) };
 }
 
@@ -831,6 +871,36 @@ export async function assertNpmRuntimeRunStart(dispatch, recordFailure) {
   return snapshot.value;
 }
 
+/**
+ * Sends the requests of the workspace selection and keeps the closed outcome of the last one. The
+ * selection stops at the first refusal, so in a failed selection this is the request that failed.
+ */
+export function npmWorkspaceSelectionPost(progress, dispatch) {
+  return async (path, body) => {
+    const operation = NPM_WORKSPACE_SELECTION_OPERATIONS.get(path);
+    progress.workspaceSelection = { operation };
+    const { status, readBody, requestId } = await dispatch(path, body);
+    const json = await readQualificationJson(readBody);
+    progress.workspaceSelection = { operation, status, code: json?.error?.code, requestId };
+    return { status, json };
+  };
+}
+
+function npmWorkspaceSelectionEvidence({ stage, workspaceSelection }) {
+  if (stage !== "workspace-selection" || workspaceSelection === undefined) return undefined;
+  const { operation, status, requestId } = workspaceSelection;
+  if (operation === undefined) return undefined;
+  const failure = isHttpStatus(status)
+    ? {
+        operation,
+        kind: status < 300 ? "unexpected-answer" : "http-rejection",
+        status,
+        ...closedField(workspaceSelection, "code", NPM_WORKSPACE_SELECTION_ERROR_CODES),
+      }
+    : { operation, kind: "no-response" };
+  return { failure, requestId: observedRequestId(requestId) };
+}
+
 function npmRunStartEvidence(progress) {
   if (progress.stage !== "run-start" || progress.runId !== undefined) return undefined;
   const failure = npmRunStartFailure(progress.runStartFailure);
@@ -844,6 +914,7 @@ function npmRunStartEvidence(progress) {
 function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
   const { stage, runId, snapshot } = progress;
   const start = npmRunStartEvidence(progress);
+  const selection = npmWorkspaceSelectionEvidence(progress);
   const evidence = {
     schemaVersion: 1,
     kind: "keiko-npm-runtime-failure",
@@ -852,9 +923,10 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
     stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
     ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
     ...(start?.failure === undefined ? {} : { runStartFailure: start.failure }),
+    ...(selection === undefined ? {} : { workspaceSelectionFailure: selection.failure }),
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
-    ...readNpmRuntimeFailureActivity(stateDir, runId, start),
+    ...readNpmRuntimeFailureActivity(stateDir, runId, start ?? selection),
   };
   report(`npm runtime qualification failure: ${JSON.stringify(evidence)}`);
   try {

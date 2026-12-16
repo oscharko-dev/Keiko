@@ -1367,6 +1367,27 @@ describe("Windows candidate journey failure evidence", () => {
   );
 
   it.each(["compiled-pin", "signed-candidate"])(
+    "reports a %s worker that connects and never registers within its bound",
+    async (kind) => {
+      const scratch = runtimePackage(WINDOWS_PACKAGE);
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
+          vitestEntry: join(import.meta.dirname, "fixtures", "silent-journey-worker.mjs"),
+          report: () => undefined,
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+      const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
+      expect(evidence).toMatchObject({
+        stage: "server-start",
+        workerOutcome: "worker-failed",
+        runState: "unobserved",
+      });
+    },
+    15_000,
+  );
+
+  it.each(["compiled-pin", "signed-candidate"])(
     "reads the events the production writer recorded inside the real %s Vitest worker",
     async (kind) => {
       const scratch = runtimePackage(WINDOWS_PACKAGE);

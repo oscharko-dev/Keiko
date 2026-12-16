@@ -528,7 +528,7 @@ function requiredPropertyFailures(properties) {
     "sonar.plsql.file.suffixes=-",
     "sonar.test.inclusions=",
     "sonar.test.exclusions=native/portable-launcher/**,scripts/native-quality/**,packages/keiko-quality-intelligence/src/export/__tests__/textSafety.test.ts",
-    "sonar.cpd.exclusions=packages/keiko-ui/src/lib/i18n-messages.*.ts,packages/keiko-ui/src/**/*-i18n.ts,packages/keiko-ui/src/**/*-i18n.de.ts,packages/keiko-ui/src/**/*-i18n.en.ts,**/__tests__/**/*.ps1,**/testing/**/*.ps1",
+    "sonar.cpd.exclusions=packages/keiko-ui/src/lib/i18n-messages.*.ts,packages/keiko-ui/src/**/*-i18n.ts,packages/keiko-ui/src/**/*-i18n.de.ts,packages/keiko-ui/src/**/*-i18n.en.ts",
     "native/portable-launcher/**",
     "scripts/windows-portable-rfc3161.cs",
   ];
@@ -579,15 +579,13 @@ function testInclusionContractFailures(properties) {
   ];
 }
 
-// The scanner warns for each PowerShell test it finds duplicated, and the log check rejects every
-// scanner warning.
-function powerShellTestFailures(files, properties) {
-  const excluded = propertyPatterns(properties, "sonar.cpd.exclusions").map(sonarWildcardMatcher);
-  return files
-    .map(normalizePath)
-    .filter((path) => path.endsWith(".ps1") && isTestPath(path))
-    .filter((path) => !excluded.some((matches) => matches(path)))
-    .map((path) => `sonar.cpd.exclusions does not cover the PowerShell test ${path}`);
+// Duplication is measured in product files only. The scanner warns when an analyzer submits a test
+// file all the same, and the log check rejects every scanner warning.
+function testDuplicationFailures(properties) {
+  const excluded = new Set(propertyPatterns(properties, "sonar.cpd.exclusions"));
+  return SONAR_TEST_INCLUSION_PATTERNS.filter((pattern) => !excluded.has(pattern)).map(
+    (pattern) => `sonar.cpd.exclusions is missing test pattern ${pattern}`,
+  );
 }
 
 export function analysisScopeFailures({ files, nativeEntries, properties }) {
@@ -604,7 +602,7 @@ export function analysisScopeFailures({ files, nativeEntries, properties }) {
     ...sourceTestDisjointnessFailures(properties),
     ...nativeEntries.flatMap(nativeEntryFailures),
     ...nativeExclusionFailures(nativeEntries, properties),
-    ...powerShellTestFailures(files, properties),
+    ...testDuplicationFailures(properties),
   );
   for (const path of nativeSources) {
     if (!tracked.has(path)) failures.push(`native quality source is not tracked: ${path}`);
