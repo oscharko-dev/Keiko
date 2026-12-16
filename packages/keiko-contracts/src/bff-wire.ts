@@ -49,7 +49,6 @@ import type {
 import type { HtmlManualSourceKind } from "./html-manual-source.js";
 import type { KnowledgePodRetrievalActivity } from "./local-knowledge-retrieval-activity.js";
 import type { MemorySensitivity, MemorySourceKind, MemoryStatus } from "./memory-contracts.js";
-import type { MemoryRenderedVersion } from "./memory-workflow-port.js";
 import type {
   MemoryForget,
   MemoryProposal,
@@ -1344,19 +1343,12 @@ export interface ConversationMemoryContextEntryWire {
    * under the memory for a question about what held before. The answer marker shows `bodyExcerpt`.
    */
   readonly earlierValues?: readonly string[] | undefined;
-  /**
-   * The version the entry was rendered from (#4698 review): every send boundary of the answer
-   * admits the memory only while the record and each rendered earlier value still read as it.
-   */
-  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** One fact of the standing profile (#4228): supplied with every answer, not marked per answer. */
 export interface ConversationStandingProfileEntryWire {
   readonly memoryId: string;
   readonly text: string;
-  /** The version the line was rendered from (#4698 review), as for a recalled entry. */
-  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** An entry as shown by the personal memory window before question-specific recall. */

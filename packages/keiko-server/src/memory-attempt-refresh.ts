@@ -42,7 +42,11 @@ import {
   logMemoryLeftOutOfAttempt,
   type MemoryAttemptRefusal,
 } from "./memory-enablement-log.js";
-import { renderedMemoryHolds, type MemoryPlacementRule } from "./memory-admission.js";
+import {
+  chatMemoryRenderedVersion,
+  renderedMemoryHolds,
+  type MemoryPlacementRule,
+} from "./memory-admission.js";
 import { UiStoreError } from "./store/errors.js";
 
 type Messages = GatewayCallRequest["messages"];
@@ -227,7 +231,6 @@ function carriedAs(
 /** A recalled entry or a profile line, with the version retrieval rendered it from. */
 interface RenderedMemory {
   readonly memoryId: string;
-  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 function heldVersion(
@@ -236,7 +239,7 @@ function heldVersion(
   entry: RenderedMemory,
   nowMs: number,
 ): MemoryRenderedVersion | undefined {
-  const { version } = entry;
+  const version = chatMemoryRenderedVersion(entry);
   if (version === undefined) return undefined;
   const id = entry.memoryId as MemoryId;
   return renderedMemoryHolds(vault, undefined, id, version, nowMs, PLACEMENT_RULES[placement])

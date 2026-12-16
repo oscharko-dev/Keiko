@@ -421,6 +421,8 @@ describe("Chat memory with the standing profile (#4228)", () => {
     const result = await buildMemoryResult(ask("Wie heißt mein Hund?"), deps(store), ctx);
     expect(result.context.memories.map((memory) => memory.memoryId)).toEqual(["dog"]);
     expect(result.context.profile?.entries.map((entry) => entry.memoryId)).toEqual(["tables"]);
+    expect.soft(result.context.memories[0]).not.toHaveProperty("version");
+    expect.soft(result.context.profile?.entries[0]).not.toHaveProperty("version");
     expect(result.context.profileRetrievedCount).toBeUndefined();
   });
 
@@ -509,6 +511,7 @@ describe("Chat memory with the standing profile (#4228)", () => {
     expect(past.context.memories[0]?.earlierValues).toEqual([
       "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.",
     ]);
+    expect(JSON.stringify(past)).not.toContain('"tables"');
   });
 
   it("keeps the profile line when recall could send only a shorter excerpt", async () => {

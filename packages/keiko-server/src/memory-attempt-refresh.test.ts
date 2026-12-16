@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   ConversationMemoryContextEntryWire,
   ConversationMemoryResultWire,
+  ConversationStandingProfileEntryWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   MemoryEdgeId,
@@ -34,6 +35,7 @@ import {
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
 import { selectGatewayPromptAssembly, type GatewayPromptAssembly } from "./chat-prompt-budget.js";
+import { bindChatMemoryRenderedVersion } from "./memory-admission.js";
 import {
   memoryAsAssembled,
   memoryResultStillHeld,
@@ -112,26 +114,24 @@ function entry(
   const earlierValues = earlierIds?.map(
     (earlierId) => vault.getMemory(earlierId as MemoryId)?.body ?? "",
   );
-  return {
-    memoryId,
-    bodyExcerpt,
-    inclusionReason: "relevant",
-    sourceKind: "explicit-user-instruction",
-    sensitivity: "public",
-    confidence: 1,
-    status: "accepted",
-    capturedAt: 1,
-    ...(earlierValues === undefined ? {} : { earlierValues }),
-    ...(version === undefined ? {} : { version }),
-  };
+  return bindChatMemoryRenderedVersion(
+    {
+      memoryId,
+      bodyExcerpt,
+      inclusionReason: "relevant",
+      sourceKind: "explicit-user-instruction",
+      sensitivity: "public",
+      confidence: 1,
+      status: "accepted",
+      capturedAt: 1,
+      ...(earlierValues === undefined ? {} : { earlierValues }),
+    },
+    version,
+  );
 }
 
-function profileLine(
-  memoryId: string,
-  text: string,
-): { readonly memoryId: string; readonly text: string; readonly version?: MemoryRenderedVersion } {
-  const version = versionOf(memoryId);
-  return { memoryId, text, ...(version === undefined ? {} : { version }) };
+function profileLine(memoryId: string, text: string): ConversationStandingProfileEntryWire {
+  return bindChatMemoryRenderedVersion({ memoryId, text }, versionOf(memoryId));
 }
 
 function superseded(id: string, body: string, successor: string): void {
@@ -690,7 +690,7 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
   it("never sends a memory the turn received without a rendered version", () => {
     accepted("mem-a", FIRST);
     accepted("mem-b", SECOND);
-    const { version: _dropped, ...unversioned } = entry("mem-a", FIRST);
+    const unversioned = { ...entry("mem-a", FIRST) };
     const memory = memoryResult([unversioned, entry("mem-b", SECOND)]);
     const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
     expect(attempt(request)[1]?.content).not.toContain(FIRST);
