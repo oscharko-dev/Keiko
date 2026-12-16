@@ -242,7 +242,7 @@ function measuredCharge(
   usage: UsageMetadata | undefined,
   upper: number,
 ): number {
-  if (usage === undefined) return upper;
+  if (usage === undefined || usage.unmeasuredTokens !== undefined) return upper;
   const promptTokens = knownPromptTokenCount(usage);
   if (
     promptTokens === undefined ||

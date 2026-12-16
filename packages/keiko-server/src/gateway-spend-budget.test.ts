@@ -398,6 +398,32 @@ describe("shared persistent model spend admission", () => {
     );
   });
 
+  it.each([{ prompt_tokens: 10 }, { completion_tokens: 7 }])(
+    "retains the reservation for a successful reply reporting only %j",
+    async (usage) => {
+      const shared = budget();
+      const gateway = new Gateway(config, {
+        spendBudget: shared,
+        fetchImpl: (): Promise<Response> =>
+          Promise.resolve(
+            Response.json({
+              choices: [{ message: { content: "Provider answer" }, finish_reason: "stop" }],
+              usage,
+            }),
+          ),
+      });
+
+      await expect(gateway.chat(request)).resolves.toMatchObject({ content: "Provider answer" });
+      expect(events.find((event) => event.op === "gateway.spend.settled")?.extra).toMatchObject({
+        chargedNanoUsd: 120_000_000_000,
+        measured: false,
+      });
+      expect(() => shared.reserve(capability, request, "after-incomplete-usage")).toThrow(
+        "spend-budget-exceeded",
+      );
+    },
+  );
+
   it("records a violated provider cost bound and closes the ledger against further calls", () => {
     const hold = budget().reserve(capability, request, "bounded");
     expect(() => {

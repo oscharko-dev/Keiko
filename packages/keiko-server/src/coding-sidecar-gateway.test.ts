@@ -13948,6 +13948,81 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     },
   );
 
+  function textualProviderAnswer(
+    stream: boolean,
+    content: string,
+    usage: { readonly prompt_tokens?: number; readonly completion_tokens: number },
+  ): Response {
+    if (!stream) {
+      return Response.json({
+        choices: [{ message: { content }, finish_reason: "stop" }],
+        usage,
+      });
+    }
+    const chunks = [
+      { choices: [{ delta: { content }, finish_reason: "stop" }] },
+      { choices: [], usage },
+    ];
+    return new Response(
+      chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }
+
+  it.each([
+    { mode: "buffered", stream: false, promptTokens: undefined },
+    { mode: "buffered", stream: false, promptTokens: 0 },
+    { mode: "live", stream: true, promptTokens: undefined },
+    { mode: "live", stream: true, promptTokens: 0 },
+  ])(
+    "distinguishes unobserved prompt usage from explicit zero in a $mode textual retry ($promptTokens)",
+    async ({ stream, promptTokens }) => {
+      const sink = captureServerLog("info");
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          textualProviderAnswer(stream, GEMMA_MARKUP, {
+            completion_tokens: 7,
+            ...(promptTokens === undefined ? {} : { prompt_tokens: promptTokens }),
+          }),
+        )
+        .mockResolvedValueOnce(
+          textualProviderAnswer(stream, "The file is ready.", {
+            prompt_tokens: 120,
+            completion_tokens: 10,
+          }),
+        );
+      const gateway = new Gateway(
+        configValue(provider({ maxRetries: 0 }), capability({ streaming: stream })),
+        { fetchImpl },
+      );
+      await handleCodingSidecarGatewayChatCompletions(
+        {
+          ...authenticatedContext({
+            model: "coding",
+            stream,
+            messages: TASK_MESSAGES,
+            tools: NATIVE_RECOVERY_TOOLS,
+          }),
+          res: mockResponse({ captureBody: true }).res,
+        },
+        recoveryDeps(
+          (request) => gateway.chat(request),
+          (request) => gateway.chatStream(request),
+        ),
+      );
+
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      const usage = lineOf(sink.events, "coding-sidecar.gateway.usage-settled")?.extra;
+      expect(usage).toMatchObject({
+        discardedAttemptCount: 1,
+        discardedPromptTokens: 0,
+        discardedCompletionTokens: 7,
+      });
+      expect(usage?.discardedUnknownPromptCount).toBe(promptTokens === undefined ? 1 : undefined);
+    },
+  );
+
   const bodyText = (result: RouteResult | typeof STREAMING): string =>
     JSON.stringify((result as { readonly body?: unknown }).body);
   const liveText = (body: string): string =>

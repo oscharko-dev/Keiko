@@ -75,8 +75,7 @@ interface PromptLayout {
   readonly ambiguous?: true;
 }
 
-function reportedPromptLayout(usage: Record<string, unknown>): PromptLayout {
-  const promptTokens = asCount(usage.prompt_tokens);
+function reportedPromptLayout(usage: Record<string, unknown>, promptTokens: number): PromptLayout {
   const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
   const openAiCached = asCount(details.cached_tokens);
   const anthropicCached =
@@ -88,11 +87,23 @@ function reportedPromptLayout(usage: Record<string, unknown>): PromptLayout {
 
 type TokenUsage = Omit<PartialStreamUsage, "streamedChars">;
 
+function missingTokenMeasurement(
+  promptTokens: number | undefined,
+  completionTokens: number | undefined,
+): UsageMetadata["unmeasuredTokens"] {
+  if (promptTokens === undefined) return completionTokens === undefined ? "both" : "prompt";
+  return completionTokens === undefined ? "completion" : undefined;
+}
+
 export function normalizedTokenUsage(usage: Record<string, unknown> = {}): TokenUsage {
-  const layout = reportedPromptLayout(usage);
+  const promptTokens = reportedCount(usage.prompt_tokens);
+  const completionTokens = reportedCount(usage.completion_tokens);
+  const unmeasuredTokens = missingTokenMeasurement(promptTokens, completionTokens);
+  const layout = promptTokens === undefined ? {} : reportedPromptLayout(usage, promptTokens);
   return {
-    promptTokens: asCount(usage.prompt_tokens),
-    completionTokens: asCount(usage.completion_tokens),
+    promptTokens: promptTokens ?? 0,
+    completionTokens: completionTokens ?? 0,
+    ...(unmeasuredTokens === undefined ? {} : { unmeasuredTokens }),
     ...(layout.totalPromptTokens === undefined
       ? {}
       : { totalPromptTokens: layout.totalPromptTokens }),
@@ -101,34 +112,31 @@ export function normalizedTokenUsage(usage: Record<string, unknown> = {}): Token
 }
 
 export function partialUsageFromAnswer(usage: UsageMetadata): PartialStreamUsage {
-  const { promptTokens, completionTokens, totalPromptTokens, promptCacheLayoutAmbiguous } = usage;
+  const {
+    promptTokens,
+    completionTokens,
+    totalPromptTokens,
+    promptCacheLayoutAmbiguous,
+    unmeasuredTokens,
+  } = usage;
   return {
     promptTokens,
     completionTokens,
     streamedChars: 0,
     ...(totalPromptTokens === undefined ? {} : { totalPromptTokens }),
     ...(promptCacheLayoutAmbiguous === undefined ? {} : { promptCacheLayoutAmbiguous }),
+    ...(unmeasuredTokens === undefined ? {} : { unmeasuredTokens }),
   };
 }
 
-/** Extracts observed token fields before normalization can supply a numeric default. */
+/** A partial transport report carries the same measurement presence as a successful answer. */
 export function reportedPartialTokenUsage(
   usage: unknown,
   streamedChars: number,
 ): PartialStreamUsage | undefined {
   if (!isRecord(usage)) return undefined;
-  const promptTokens = reportedCount(usage.prompt_tokens);
-  const completionTokens = reportedCount(usage.completion_tokens);
-  if (promptTokens === undefined) {
-    if (completionTokens === undefined) return undefined;
-    return { promptTokens: 0, completionTokens, streamedChars, unmeasuredTokens: "prompt" };
-  }
-  return {
-    ...normalizedTokenUsage(usage),
-    completionTokens: completionTokens ?? 0,
-    streamedChars,
-    ...(completionTokens === undefined ? { unmeasuredTokens: "completion" } : {}),
-  };
+  const normalized = normalizedTokenUsage(usage);
+  return normalized.unmeasuredTokens === "both" ? undefined : { ...normalized, streamedChars };
 }
 
 export function reportedCount(value: unknown): number | undefined {

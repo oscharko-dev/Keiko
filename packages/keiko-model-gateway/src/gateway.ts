@@ -1011,9 +1011,10 @@ function emptyDiscardedUsage(): DiscardedUsageTally {
 function tallyDiscardedAttempt(tally: DiscardedUsageTally, failure: Error | undefined): void {
   if (!(failure instanceof GatewayError) || failure.partialUsage === undefined) return;
   const usage = failure.partialUsage;
+  if (usage.unmeasuredTokens === "both") return;
   const promptTokens = knownPromptTokenCount(usage);
   const { completionTokens } = usage;
-  if (!isTokenCount(promptTokens ?? usage.promptTokens) || !isTokenCount(completionTokens)) return;
+  if (!isTokenCount(usage.promptTokens) || !isTokenCount(completionTokens)) return;
   if (promptTokens === 0 && completionTokens === 0) return;
   tally.attemptCount += 1;
   if (promptTokens === undefined) tally.unknownPromptCount = (tally.unknownPromptCount ?? 0) + 1;

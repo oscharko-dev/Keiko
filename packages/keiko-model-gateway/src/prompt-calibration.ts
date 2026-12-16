@@ -100,7 +100,12 @@ export function calibrationLayout(usage: PromptUsage): "known" | "ambiguous" {
 export function knownPromptTokenCount(
   usage: PromptUsage & Pick<PartialStreamUsage, "unmeasuredTokens">,
 ): number | undefined {
-  if (usage.unmeasuredTokens === "prompt" || calibrationLayout(usage) !== "known") return undefined;
+  if (
+    usage.unmeasuredTokens === "prompt" ||
+    usage.unmeasuredTokens === "both" ||
+    calibrationLayout(usage) !== "known"
+  )
+    return undefined;
   const promptTokens = calibrationPromptTokens(usage);
   return Number.isSafeInteger(usage.promptTokens) &&
     usage.promptTokens >= 0 &&

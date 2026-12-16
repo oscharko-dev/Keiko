@@ -908,6 +908,8 @@ export interface UsageMetadata {
   readonly requestId: string;
   readonly promptTokens: number;
   readonly completionTokens: number;
+  /** Missing or invalid provider measurements keep zero placeholders for numeric consumers. */
+  readonly unmeasuredTokens?: "prompt" | "completion" | "both" | undefined;
   readonly latencyMs: number;
   readonly costClass: CostClass;
   /**

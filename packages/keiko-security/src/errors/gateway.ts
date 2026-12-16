@@ -48,11 +48,13 @@ export type GatewayEgressErrorCode =
 // Numeric counts and the closed cache-layout marker keep partial usage body-free.
 export interface PartialStreamUsage extends Pick<
   UsageMetadata,
-  "promptTokens" | "completionTokens" | "totalPromptTokens" | "promptCacheLayoutAmbiguous"
+  | "promptTokens"
+  | "completionTokens"
+  | "totalPromptTokens"
+  | "promptCacheLayoutAmbiguous"
+  | "unmeasuredTokens"
 > {
   readonly streamedChars: number;
-  /** A missing provider field uses zero in its numeric slot for existing consumers. */
-  readonly unmeasuredTokens?: "prompt" | "completion";
 }
 
 /** Spend settlement needs a complete report from the individual provider attempt. */
