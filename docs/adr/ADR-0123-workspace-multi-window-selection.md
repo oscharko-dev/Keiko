@@ -93,26 +93,43 @@ operation, not a permanent group object. It must not mutate:
   naturally moves the visible endpoints of an already existing connection.
 
 New local windows use the actual workspace world viewport and their existing registry minima at
-all three allocation paths: generic add, tool toggle and explicit Editor open. A transient geometry
-record lets an unchanged fresh frame shrink and move within a later reduced work area, including a
-late browser-approval notice. A manual geometry change, maximize, minimize or closure relinquishes
-that automatic record. Configuration and focus alone do not. Applying a persisted, sibling or server
-snapshot retires local allocation provenance even when identifiers and geometry match. Acknowledging
-an own server PUT or ignoring an unchanged storage echo does not. Saved and externally restored frames
-are not enrolled; maximized restore geometry keeps its existing semantics. A viewport smaller than
-the type minimum retains that usable minimum. These records do not enter persistence or grant
-authority.
+all three allocation paths: generic add, tool toggle and explicit Editor open. From then on a fresh
+window, a window the person placed and a window from a persisted, sibling or server snapshot follow
+the same rule; there is no separate automatic sizing.
 
-A workspace resize, such as moving the browser to a monitor with another resolution or scaling,
-never rewrites the stored frame of a floating window the person placed (#4587). Only maximized
-frames and the automatic records above follow the new viewport. Title-bar recovery for a floating
-window that the smaller workspace strands (audit C132) is a display-only fit: the window is shown at
-the nearest position that keeps a grabbable title-bar strip, and its stored frame returns as soon as
-the workspace is large enough again. A drag from the shown position stores the new position as usual.
+The arrangement belongs to the person, and a workspace resize never rewrites it (#4587, #4756).
+Moving the browser to a monitor with another resolution or scaling, or dragging its edge, scales the
+arrangement as a whole:
 
-The existing registered `workspace-viewport-fitted` and `workspace-window-sizing-retired` client
-activities report fitting, display-only recovery of stranded windows, and external ownership
-retirement without window identifiers, configuration, paths or content.
+- A stored frame records the `canvas` it was placed on: the workspace size at that moment. The shown
+  frame is derived from it with one factor for each axis. Edges are scaled and then rounded, so
+  windows that did not overlap never overlap at another size, and the original size shows the exact
+  original frames again. Correcting windows one by one, as before, pushed them over each other.
+- Only a window whose frame the person changes is stored again, with the canvas of that moment.
+  Focus, configuration and other changes keep the stored frame. A resize causes no write to browser
+  storage and no request to the server.
+- A window never falls below its registry minimum. When the workspace is too small for that, the
+  canvas stays larger than the workspace and the camera zooms out, down to the smallest workspace
+  zoom. The saved view carries an anchor that says which part of the arrangement it shows, so a
+  reload on a screen of another size shows the same part. The layout lock does not stop this: it
+  protects the arrangement, which a resize does not change. The stylesheet's small-screen caps are
+  divided by the scene zoom, so they limit what is painted and not the frame before the zoom.
+- A maximized window keeps filling the workspace; the frame it returns to is scaled like any other.
+- A layout saved without a canvas is adopted as placed on the current workspace. If a window would be
+  out of reach there while the camera is unmoved, the layout came from a larger screen, and its
+  extents become the canvas.
+
+When a layout is restored and when a window reappears, a display-only fit may still move a window up
+above the dock or keep a grabbable title-bar strip in reach (audit C132). A resize refreshes a fit
+that is already shown and never adds one. A drag from the shown position stores the new position as
+usual. `canvas` and the view anchor are layout data: they are validated like the rest of the
+persisted layout, an invalid value is ignored, and they grant no authority.
+
+The existing registered `workspace-viewport-fitted` client activity reports the fitting of maximized
+windows, display-only recovery of stranded windows, and one line for each finished size change of
+the arrangement, without window identifiers, configuration, paths or content. The registered
+`workspace-window-sizing-retired` activity belonged to the removed automatic sizing. It stays
+registered so that logs of earlier versions remain readable, and is no longer emitted.
 
 ### D3 - Marquee selection belongs to `Workspace.tsx`, not embedded windows
 

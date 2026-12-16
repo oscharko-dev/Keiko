@@ -6854,12 +6854,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useWorkspace.ts",
-      "owner": "readView",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useWorkspaceManifest.ts",
       "owner": "useWorkspaceManifest",
       "kind": "unregistered-catch",

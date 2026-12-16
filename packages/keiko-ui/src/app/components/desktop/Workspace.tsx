@@ -1155,6 +1155,8 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
       transform: scale === 1 ? translate : `${translate} scale(${String(scale)})`,
       transformOrigin: "0 0",
       zoom: settledZoom,
+      // Small screens cap a window to the screen; inside a zoomed-out scene that cap is longer.
+      ["--workspace-scene-zoom" as string]: Math.min(1, settledZoom),
     };
   }, [view, settledZoom]);
 

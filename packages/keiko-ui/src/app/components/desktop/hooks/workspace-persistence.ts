@@ -884,6 +884,16 @@ function sanitizePrev(prev: unknown): AppWindow["prev"] | undefined {
   };
 }
 
+// The canvas a frame was placed on (workspaceArrangement.ts). Every shown frame is divided by it, so
+// anything but a plausible size is dropped and the frame counts as placed on the current canvas.
+function sanitizeCanvas(canvas: unknown): AppWindow["canvas"] | undefined {
+  if (!isRecord(canvas)) return undefined;
+  const { w, h } = canvas;
+  if (!isFiniteNumber(w) || !isFiniteNumber(h)) return undefined;
+  if (w !== clampWindowSize(w) || h !== clampWindowSize(h)) return undefined;
+  return { w, h };
+}
+
 // A window id reaches DOM attributes, connection ids and the binding evidence, so a restored one is
 // held to the closed shape the app itself mints (`type` or `type-<base36>…`); a window with any
 // other id is dropped rather than repaired (#3557 review).
@@ -921,12 +931,14 @@ function sanitizeWindow(win: unknown): AppWindow | null {
     max: win["max"],
   };
   const prev = sanitizePrev(win["prev"]);
+  const canvas = sanitizeCanvas(win["canvas"]);
   return {
     ...next,
     ...(win["minimized"] === true ? { minimized: true } : {}),
     ...(win["parked"] === true ? { parked: true } : {}),
     ...(prev !== undefined ? { prev } : {}),
     ...(isFiniteNumber(win["zoom"]) ? { zoom: clampWindowContentZoom(win["zoom"]) } : {}),
+    ...(canvas !== undefined ? { canvas } : {}),
   };
 }
 
