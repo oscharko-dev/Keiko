@@ -1427,9 +1427,10 @@ An unexpected OpenCode exit before readiness also records a closed `runtimeStart
 the status of the inspection. Supervisor and resource refusals keep their own diagnostics. The
 failed npm admission receipt retains the closed startup classification for its matching run.
 A Windows AppContainer filesystem denial may also identify a fixed file operation and one
-path role from the admitted launch. Ambiguous, malformed, incomplete or out-of-scope paths
-leave the role absent. The diagnostic and the failed npm receipt carry only these closed
-values and the startup classification.
+path role from the admitted launch. A validated extended DOS path is compared in its ordinary
+drive form. When no role is confirmed, the diagnostic may record that the path was omitted,
+unsupported, outside known roots, or conflicting. The failed npm receipt carries the same
+closed values and startup classification.
 
 A runtime Git `status` reads the repository once: its facts and its answer come from the same raw
 scan. `git.raw-status.conversion-settled` (and `.conversion-failed`) additionally carry `listingMs`,

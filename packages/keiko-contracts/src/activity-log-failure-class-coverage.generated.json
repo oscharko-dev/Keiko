@@ -55205,6 +55205,12 @@
               "required": false
             },
             {
+              "name": "runtimeStartupPathDisposition",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "runtimeStartupPathRole",
               "type": "string",
               "dataClass": "closed-enum",

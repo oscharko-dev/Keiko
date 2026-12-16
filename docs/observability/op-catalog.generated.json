@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f5779f12b374a1174e4f0b741e12c4e3b6ffaf1e92fa9c72710319b2909fa89f",
+    "catalogDigest": "f80297c0f464b931bea8f98ef7cbdb772d594633d7f88e196a2b496554473eb9",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -57843,6 +57843,12 @@
               "runtime-image"
             ]
           },
+          "runtimeStartupPathDisposition": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["omitted", "unsupported-form", "outside-known-roots", "conflicting"]
+          },
           "diagnosticOutcome": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -58081,8 +58087,8 @@
         "failureClasses": ["server-diagnostic"],
         "proofIds": ["server.diagnostic.failure.activity-log-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/diagnostics-log.ts:131",
-        "emitterSites": ["packages/keiko-server/src/diagnostics-log.ts:690"]
+        "registrationSite": "packages/keiko-server/src/diagnostics-log.ts:147",
+        "emitterSites": ["packages/keiko-server/src/diagnostics-log.ts:712"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58144,8 +58150,8 @@
         "failureClasses": ["server-diagnostic"],
         "proofIds": ["server.diagnostic.observation.activity-log-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/diagnostics-log.ts:279",
-        "emitterSites": ["packages/keiko-server/src/diagnostics-log.ts:661"]
+        "registrationSite": "packages/keiko-server/src/diagnostics-log.ts:301",
+        "emitterSites": ["packages/keiko-server/src/diagnostics-log.ts:683"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -132628,6 +132634,12 @@
                   "required": false
                 },
                 {
+                  "name": "runtimeStartupPathDisposition",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "runtimeStartupPathRole",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -144835,7 +144847,7 @@
     {
       "op": "coding-runtime.functional-workspace-read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.ts:532",
+      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.ts:506",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148387,7 +148399,7 @@
     {
       "op": "server-log.initialize",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/diagnostics-log.ts:760",
+      "site": "packages/keiko-server/src/diagnostics-log.ts:782",
       "package": "keiko-server"
     },
     {
@@ -148400,19 +148412,19 @@
     {
       "op": "server.diagnostic.failure",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/diagnostics-log.ts:1218",
+      "site": "packages/keiko-server/src/diagnostics-log.ts:1240",
       "package": "keiko-server"
     },
     {
       "op": "server.diagnostic.failure",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/diagnostics-log.ts:134",
+      "site": "packages/keiko-server/src/diagnostics-log.ts:150",
       "package": "keiko-server"
     },
     {
       "op": "server.diagnostic.observation",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/diagnostics-log.ts:282",
+      "site": "packages/keiko-server/src/diagnostics-log.ts:304",
       "package": "keiko-server"
     },
     {

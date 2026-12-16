@@ -55761,6 +55761,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["run-config", "run-state", "run-home", "run-temp", "workspace", "runtime-image"],
       },
+      runtimeStartupPathDisposition: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["omitted", "unsupported-form", "outside-known-roots", "conflicting"],
+      },
       diagnosticOutcome: {
         type: "string",
         dataClass: "closed-enum",
